@@ -1,0 +1,74 @@
+//! The fndn design system for GPUI.
+//!
+//! fndn describes itself in files that no framework owns: its tokens, its
+//! icons and what each component is. This crate is the GPUI reading of them.
+//! The tokens and icons are generated from the spec files in `spec/` when the
+//! crate is built, so a change of the design system is a change of those files.
+//!
+//! Call [`init`] once when the application starts, and serve [`Assets`].
+
+mod assets;
+mod components;
+mod elevated;
+mod icon;
+pub mod motion;
+mod theme;
+
+/// The design tokens, generated from `spec/tokens.json`.
+pub mod tokens {
+    use crate::motion::CubicBezier;
+    use gpui::Rgba;
+    use std::time::Duration;
+
+    /// One layer of an elevation's shadow, in pixels.
+    #[derive(Clone, Copy, Debug)]
+    pub struct ShadowLayer {
+        pub x: f32,
+        pub y: f32,
+        pub blur: f32,
+        pub spread: f32,
+        pub color: Rgba,
+    }
+
+    include!(concat!(env!("OUT_DIR"), "/tokens.rs"));
+
+    /// The family every text is set in, as the design system names it. A
+    /// platform may know it by another name: set text in
+    /// [`Theme::font_family`](crate::Theme::font_family).
+    pub const FONT_SANS: &str = "Inter Variable";
+}
+
+#[cfg(test)]
+#[path = "../build/oklch.rs"]
+mod oklch;
+
+pub use assets::Assets;
+pub use components::{
+    alert_dialog::AlertDialog,
+    button::{Button, ButtonSize, ButtonVariant, Shape},
+    card::{Card, CardBody},
+    glide_list::GlideList,
+    input_group::InputGroup,
+    kbd::{Kbd, KbdVariant},
+    option_row::OptionRow,
+    progress_line::ProgressLine,
+    segmented_control::SegmentedControl,
+    select::Select,
+    spinner::Spinner,
+    switch::Switch,
+    table::{Column, Table},
+    tabs::Tabs,
+    text_field::{TextField, TextFieldEvent},
+    tooltip::Tooltip,
+};
+pub use elevated::Elevated;
+pub use icon::{Icon, IconName};
+pub use theme::{ActiveTheme, Mode, Theme, elevation};
+
+/// Prepares an application to use the design system: its fonts, its theme and
+/// the keys of its text fields.
+pub fn init(cx: &mut gpui::App) {
+    let font_family = assets::register_fonts(cx);
+    cx.set_global(Theme::new(Mode::Dark, font_family));
+    components::text_field::bind_keys(cx);
+}

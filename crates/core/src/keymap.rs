@@ -1,0 +1,279 @@
+//! Which key runs which command.
+//!
+//! A key can reach the browser from the shell's own window or from a page that
+//! has the keyboard. Both are turned into a [`Chord`] and looked up here, so a
+//! shortcut behaves the same wherever the keyboard is.
+
+use crate::Command;
+use std::{collections::HashMap, fmt, str::FromStr};
+
+/// A key pressed with modifiers, as in `ctrl-shift-t`.
+///
+/// The key is named in lower case: a letter or digit, or a name such as `tab`,
+/// `left`, `f5`, `=`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Chord {
+    pub key: String,
+    pub ctrl: bool,
+    pub shift: bool,
+    pub alt: bool,
+}
+
+impl Chord {
+    pub fn new(key: impl Into<String>, ctrl: bool, shift: bool, alt: bool) -> Self {
+        Self {
+            key: key.into().to_lowercase(),
+            ctrl,
+            shift,
+            alt,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct ParseChordError(String);
+
+impl fmt::Display for ParseChordError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "not a key chord: {:?}", self.0)
+    }
+}
+
+impl std::error::Error for ParseChordError {}
+
+impl FromStr for Chord {
+    type Err = ParseChordError;
+
+    /// Parses `ctrl-shift-t`. Modifiers come first, in any order; the key is last.
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let error = || ParseChordError(text.to_string());
+        // The key itself may be `-`, as in `ctrl--`.
+        let (modifiers, key) = if text == "-" {
+            ("", "-")
+        } else if let Some(modifiers) = text.strip_suffix("--") {
+            (modifiers, "-")
+        } else {
+            text.rsplit_once('-').unwrap_or(("", text))
+        };
+        if key.is_empty() {
+            return Err(error());
+        }
+        let mut chord = Chord::new(key, false, false, false);
+        for modifier in modifiers.split('-').filter(|modifier| !modifier.is_empty()) {
+            let flag = match modifier {
+                "ctrl" => &mut chord.ctrl,
+                "shift" => &mut chord.shift,
+                "alt" => &mut chord.alt,
+                _ => return Err(error()),
+            };
+            if std::mem::replace(flag, true) {
+                return Err(error());
+            }
+        }
+        Ok(chord)
+    }
+}
+
+impl fmt::Display for Chord {
+    /// The chord as shown to the user: `Ctrl+Shift+T`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (held, name) in [
+            (self.ctrl, "Ctrl"),
+            (self.alt, "Alt"),
+            (self.shift, "Shift"),
+        ] {
+            if held {
+                write!(f, "{name}+")?;
+            }
+        }
+        let key = match self.key.as_str() {
+            "left" => "←".to_string(),
+            "right" => "→".to_string(),
+            "pageup" => "Page Up".to_string(),
+            "pagedown" => "Page Down".to_string(),
+            key if key.chars().count() == 1 => key.to_uppercase(),
+            key => {
+                let mut name = key.to_string();
+                name[..1].make_ascii_uppercase();
+                name
+            }
+        };
+        f.write_str(&key)
+    }
+}
+
+/// The chords that run commands.
+#[derive(Clone, Debug, Default)]
+pub struct Keymap {
+    commands: HashMap<Chord, Command>,
+    /// In the order they were bound, so that a command's first chord is the
+    /// one shown next to it.
+    bindings: Vec<(Chord, Command)>,
+}
+
+impl Keymap {
+    /// The keys the browser comes with. They follow what browsers have taught
+    /// people, and leave alone the chords that web applications rely on
+    /// (`ctrl-k`, `ctrl-b`, `ctrl-s`).
+    pub fn standard() -> Self {
+        let mut keymap = Self::default();
+        let bindings = [
+            ("ctrl-t", Command::NewTab),
+            ("ctrl-w", Command::CloseTab),
+            ("ctrl-f4", Command::CloseTab),
+            ("ctrl-shift-t", Command::ReopenClosedTab),
+            ("ctrl-tab", Command::NextTab),
+            ("ctrl-pagedown", Command::NextTab),
+            ("ctrl-shift-tab", Command::PreviousTab),
+            ("ctrl-pageup", Command::PreviousTab),
+            ("ctrl-9", Command::SelectLastTab),
+            ("ctrl-l", Command::EditAddress),
+            ("alt-d", Command::EditAddress),
+            ("f6", Command::EditAddress),
+            ("ctrl-shift-b", Command::ToggleSidebar),
+            ("alt-left", Command::Back),
+            ("alt-right", Command::Forward),
+            ("ctrl-r", Command::Reload),
+            ("f5", Command::Reload),
+            ("ctrl-shift-r", Command::ReloadFresh),
+            ("ctrl-f5", Command::ReloadFresh),
+            ("ctrl-=", Command::ZoomIn),
+            ("ctrl--", Command::ZoomOut),
+            ("ctrl-0", Command::ResetZoom),
+            ("f12", Command::OpenDevTools),
+            ("ctrl-shift-i", Command::OpenDevTools),
+            ("ctrl-shift-p", Command::ShowCommands),
+            ("ctrl-h", Command::ShowHistory),
+            ("ctrl-,", Command::OpenSettings),
+        ];
+        for (chord, command) in bindings {
+            keymap.bind(
+                chord.parse().expect("the standard chords are well formed"),
+                command,
+            );
+        }
+        for position in 1..=8u8 {
+            let chord = Chord::new(position.to_string(), true, false, false);
+            keymap.bind(chord, Command::SelectTab(position));
+        }
+        keymap
+    }
+
+    /// Makes `chord` run `command`, instead of what it ran before.
+    pub fn bind(&mut self, chord: Chord, command: Command) {
+        self.bindings.retain(|(bound, _)| *bound != chord);
+        self.bindings.push((chord.clone(), command));
+        self.commands.insert(chord, command);
+    }
+
+    pub fn command_for(&self, chord: &Chord) -> Option<Command> {
+        self.commands.get(chord).copied()
+    }
+
+    /// The chord to show next to `command`: the first one bound to it.
+    pub fn chord_for(&self, command: Command) -> Option<&Chord> {
+        self.bindings
+            .iter()
+            .find_map(|(chord, bound)| (*bound == command).then_some(chord))
+    }
+
+    /// Every chord that runs a command.
+    /// Every chord that runs `command`, the first one bound first.
+    pub fn chords_for(&self, command: Command) -> impl Iterator<Item = &Chord> {
+        self.bindings
+            .iter()
+            .filter_map(move |(chord, bound)| (*bound == command).then_some(chord))
+    }
+
+    pub fn chords(&self) -> impl Iterator<Item = &Chord> {
+        self.bindings.iter().map(|(chord, _)| chord)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn chord(text: &str) -> Chord {
+        text.parse().expect("a well formed chord")
+    }
+
+    #[test]
+    fn a_chord_is_read_from_text() {
+        assert_eq!(chord("ctrl-shift-t"), Chord::new("t", true, true, false));
+        assert_eq!(chord("shift-ctrl-t"), Chord::new("t", true, true, false));
+        assert_eq!(chord("f5"), Chord::new("f5", false, false, false));
+        assert_eq!(chord("alt-left"), Chord::new("left", false, false, true));
+    }
+
+    #[test]
+    fn the_minus_key_can_be_bound() {
+        assert_eq!(chord("ctrl--"), Chord::new("-", true, false, false));
+        assert_eq!(chord("-"), Chord::new("-", false, false, false));
+    }
+
+    #[test]
+    fn malformed_chords_are_refused() {
+        for text in ["", "ctrl-", "super-t", "ctrl-ctrl-t"] {
+            assert!(text.parse::<Chord>().is_err(), "{text:?} should not parse");
+        }
+    }
+
+    #[test]
+    fn a_key_is_named_the_same_in_any_case() {
+        assert_eq!(Chord::new("T", true, false, false), chord("ctrl-t"));
+    }
+
+    #[test]
+    fn the_standard_keys_run_their_commands() {
+        let keymap = Keymap::standard();
+        assert_eq!(keymap.command_for(&chord("ctrl-t")), Some(Command::NewTab));
+        assert_eq!(
+            keymap.command_for(&chord("ctrl-3")),
+            Some(Command::SelectTab(3))
+        );
+        assert_eq!(
+            keymap.command_for(&chord("ctrl-9")),
+            Some(Command::SelectLastTab)
+        );
+        assert_eq!(
+            keymap.command_for(&chord("ctrl-shift-tab")),
+            Some(Command::PreviousTab)
+        );
+        assert_eq!(keymap.command_for(&chord("t")), None);
+    }
+
+    #[test]
+    fn chords_that_web_applications_use_are_left_to_the_page() {
+        let keymap = Keymap::standard();
+        for text in ["ctrl-k", "ctrl-b", "ctrl-s", "ctrl-f", "ctrl-p"] {
+            assert_eq!(keymap.command_for(&chord(text)), None, "{text} is taken");
+        }
+    }
+
+    #[test]
+    fn binding_a_chord_again_replaces_its_command() {
+        let mut keymap = Keymap::standard();
+        keymap.bind(chord("ctrl-t"), Command::Reload);
+        assert_eq!(keymap.command_for(&chord("ctrl-t")), Some(Command::Reload));
+        assert_eq!(
+            keymap
+                .chords()
+                .filter(|bound| **bound == chord("ctrl-t"))
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_command_shows_its_first_chord() {
+        let keymap = Keymap::standard();
+        let shown = keymap.chord_for(Command::Reload).map(ToString::to_string);
+        assert_eq!(shown.as_deref(), Some("Ctrl+R"));
+        let back = keymap.chord_for(Command::Back).map(ToString::to_string);
+        assert_eq!(back.as_deref(), Some("Alt+←"));
+        assert_eq!(chord("ctrl-shift-tab").to_string(), "Ctrl+Shift+Tab");
+        assert_eq!(chord("f12").to_string(), "F12");
+        assert_eq!(chord("ctrl-pagedown").to_string(), "Ctrl+Page Down");
+    }
+}

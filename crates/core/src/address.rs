@@ -1,0 +1,393 @@
+//! What the text typed in the command bar means: an address to load, or a search.
+
+/// Where typed text leads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Destination {
+    /// The text is an address; this is the full URL to load.
+    Address(String),
+    /// The text is a search, run on `engine`.
+    Search {
+        query: String,
+        engine: &'static SearchEngine,
+    },
+}
+
+impl Destination {
+    pub fn url(&self) -> String {
+        match self {
+            Destination::Address(url) => url.clone(),
+            Destination::Search { query, engine } => engine.url_for(query),
+        }
+    }
+}
+
+/// A site that can be searched from the command bar.
+#[derive(Debug, PartialEq, Eq)]
+pub struct SearchEngine {
+    pub name: &'static str,
+    /// Typed as `!bang` anywhere in the text to search this site.
+    pub bang: &'static str,
+    /// The search URL, with `%s` where the query goes.
+    template: &'static str,
+}
+
+impl SearchEngine {
+    pub fn url_for(&self, query: &str) -> String {
+        self.template.replace("%s", &encode_query(query))
+    }
+}
+
+/// The engine a plain search goes to until the user chooses another.
+pub const DEFAULT_SEARCH: &SearchEngine = &SEARCH_ENGINES[0];
+
+/// Bangs are resolved here, on the user's machine: the text is only ever sent
+/// to the site it names.
+pub const SEARCH_ENGINES: &[SearchEngine] = &[
+    SearchEngine {
+        name: "DuckDuckGo",
+        bang: "ddg",
+        template: "https://duckduckgo.com/?q=%s",
+    },
+    SearchEngine {
+        name: "Google",
+        bang: "g",
+        template: "https://www.google.com/search?q=%s",
+    },
+    SearchEngine {
+        name: "Wikipedia",
+        bang: "w",
+        template: "https://en.wikipedia.org/wiki/Special:Search?search=%s",
+    },
+    SearchEngine {
+        name: "GitHub",
+        bang: "gh",
+        template: "https://github.com/search?q=%s",
+    },
+    SearchEngine {
+        name: "YouTube",
+        bang: "yt",
+        template: "https://www.youtube.com/results?search_query=%s",
+    },
+    SearchEngine {
+        name: "MDN",
+        bang: "mdn",
+        template: "https://developer.mozilla.org/search?q=%s",
+    },
+    SearchEngine {
+        name: "crates.io",
+        bang: "crates",
+        template: "https://crates.io/search?q=%s",
+    },
+    SearchEngine {
+        name: "npm",
+        bang: "npm",
+        template: "https://www.npmjs.com/search?q=%s",
+    },
+];
+
+/// The engine with this bang, whatever its case.
+pub fn search_engine(bang: &str) -> Option<&'static SearchEngine> {
+    SEARCH_ENGINES
+        .iter()
+        .find(|engine| engine.bang.eq_ignore_ascii_case(bang))
+}
+
+/// Reads typed text. A search without a bang goes to `search`. `None` when
+/// there is nothing to act on.
+pub fn resolve(input: &str, search: &'static SearchEngine) -> Option<Destination> {
+    let input = input.trim();
+    if input.is_empty() {
+        return None;
+    }
+    if let Some(search) = bang_search(input) {
+        return Some(search);
+    }
+    if let Some(url) = as_address(input) {
+        return Some(Destination::Address(url));
+    }
+    Some(Destination::Search {
+        query: input.to_string(),
+        engine: search,
+    })
+}
+
+/// A `!bang` word names the site to search; the rest of the text is the query.
+fn bang_search(input: &str) -> Option<Destination> {
+    let (engine, bang_word) = input.split_whitespace().find_map(|word| {
+        let engine = search_engine(word.strip_prefix('!')?)?;
+        Some((engine, word))
+    })?;
+    let query = input
+        .split_whitespace()
+        .filter(|word| !std::ptr::eq(*word, bang_word))
+        .collect::<Vec<_>>()
+        .join(" ");
+    if query.is_empty() {
+        return None;
+    }
+    Some(Destination::Search { query, engine })
+}
+
+/// Schemes that are addresses without `//` after the colon.
+const OPAQUE_SCHEMES: &[&str] = &["about", "data", "view-source", "blob", "javascript"];
+
+fn as_address(input: &str) -> Option<String> {
+    if input.contains(char::is_whitespace) {
+        return None;
+    }
+    if let Some((scheme, rest)) = input.split_once(':') {
+        let is_scheme = !scheme.is_empty()
+            && scheme.starts_with(|first: char| first.is_ascii_alphabetic())
+            && scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
+        if is_scheme && rest.starts_with("//") {
+            return Some(input.to_string());
+        }
+        if OPAQUE_SCHEMES.contains(&scheme.to_ascii_lowercase().as_str()) && !rest.is_empty() {
+            return Some(input.to_string());
+        }
+    }
+
+    let authority = input.split(['/', '?', '#']).next().unwrap_or(input);
+    let host = match authority.rsplit_once(':') {
+        Some((host, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => host,
+        Some(_) if !authority.starts_with('[') => return None,
+        _ => authority,
+    };
+    match host_kind(host)? {
+        HostKind::Local => Some(format!("http://{input}")),
+        HostKind::Public => Some(format!("https://{input}")),
+    }
+}
+
+enum HostKind {
+    /// This machine or a bare IP address: plain HTTP is the expected default.
+    Local,
+    Public,
+}
+
+fn host_kind(host: &str) -> Option<HostKind> {
+    if host.eq_ignore_ascii_case("localhost") || host.ends_with(".localhost") {
+        return Some(HostKind::Local);
+    }
+    if host.starts_with('[') && host.ends_with(']') && host.contains(':') {
+        return Some(HostKind::Local);
+    }
+    let labels: Vec<&str> = host.split('.').collect();
+    if labels.len() < 2 || labels.iter().any(|label| label.is_empty()) {
+        return None;
+    }
+    let is_label = |label: &&str| {
+        label
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_'))
+    };
+    if !labels.iter().all(is_label) {
+        return None;
+    }
+    if labels.len() == 4 && labels.iter().all(|label| label.parse::<u8>().is_ok()) {
+        return Some(HostKind::Local);
+    }
+    // A name's last label is a top-level domain: letters, at least two.
+    // This is what keeps "3.14" and "file.j" searches.
+    let top_level = labels.last()?;
+    let is_top_level = top_level.chars().count() >= 2 && top_level.chars().all(char::is_alphabetic)
+        || top_level.starts_with("xn--");
+    is_top_level.then_some(HostKind::Public)
+}
+
+fn encode_query(query: &str) -> String {
+    let mut encoded = String::with_capacity(query.len());
+    for byte in query.bytes() {
+        match byte {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                encoded.push(byte as char);
+            }
+            b' ' => encoded.push('+'),
+            _ => encoded.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    encoded
+}
+
+/// The part of a URL that says whose page it is: the host without `www.`.
+/// For a URL without a host (`about:blank`), the URL itself.
+pub fn site_of(url: &str) -> &str {
+    let Some((_, rest)) = url.split_once("://") else {
+        return url;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let host = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    host.strip_prefix("www.").unwrap_or(host)
+}
+
+/// A URL as shown to the user: without the scheme of a web page, without
+/// `www.` and without a trailing slash.
+pub fn display(url: &str) -> &str {
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+        .unwrap_or(url);
+    let rest = rest.strip_prefix("www.").unwrap_or(rest);
+    rest.strip_suffix('/').unwrap_or(rest)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_plain_search_goes_to_the_engine_given() {
+        let wikipedia = search_engine("W").expect("a known engine");
+        assert_eq!(
+            super::resolve("rust book", wikipedia),
+            Some(Destination::Search {
+                query: "rust book".into(),
+                engine: wikipedia
+            })
+        );
+        // A bang still wins over it.
+        assert_eq!(
+            super::resolve("!gh rust", wikipedia).map(|destination| destination.url()),
+            Some("https://github.com/search?q=rust".into())
+        );
+    }
+
+    fn resolve(input: &str) -> Option<Destination> {
+        super::resolve(input, DEFAULT_SEARCH)
+    }
+
+    fn address(input: &str) -> Option<String> {
+        match resolve(input)? {
+            Destination::Address(url) => Some(url),
+            Destination::Search { .. } => None,
+        }
+    }
+
+    fn search(input: &str) -> Option<(String, &'static str)> {
+        match resolve(input)? {
+            Destination::Search { query, engine } => Some((query, engine.name)),
+            Destination::Address(_) => None,
+        }
+    }
+
+    #[test]
+    fn nothing_typed_leads_nowhere() {
+        assert_eq!(resolve(""), None);
+        assert_eq!(resolve("   "), None);
+    }
+
+    #[test]
+    fn a_domain_is_loaded_over_https() {
+        assert_eq!(
+            address("example.com").as_deref(),
+            Some("https://example.com")
+        );
+        assert_eq!(
+            address(" example.com/a?b=c#d ").as_deref(),
+            Some("https://example.com/a?b=c#d")
+        );
+        assert_eq!(
+            address("sub.example.co.uk:8443/x").as_deref(),
+            Some("https://sub.example.co.uk:8443/x")
+        );
+    }
+
+    #[test]
+    fn a_full_url_is_kept_as_typed() {
+        for url in [
+            "http://example.com",
+            "https://example.com/path",
+            "file:///C:/notes.html",
+            "about:blank",
+            "view-source:https://example.com",
+            "chrome://version",
+        ] {
+            assert_eq!(address(url).as_deref(), Some(url));
+        }
+    }
+
+    #[test]
+    fn this_machine_and_ip_addresses_are_loaded_over_http() {
+        assert_eq!(address("localhost").as_deref(), Some("http://localhost"));
+        assert_eq!(
+            address("localhost:3000/app").as_deref(),
+            Some("http://localhost:3000/app")
+        );
+        assert_eq!(
+            address("192.168.1.10:8080").as_deref(),
+            Some("http://192.168.1.10:8080")
+        );
+        assert_eq!(address("[::1]:8080").as_deref(), Some("http://[::1]:8080"));
+        assert_eq!(
+            address("app.localhost").as_deref(),
+            Some("http://app.localhost")
+        );
+    }
+
+    #[test]
+    fn words_are_searched() {
+        assert_eq!(
+            search("rust borrow checker"),
+            Some(("rust borrow checker".into(), "DuckDuckGo"))
+        );
+        assert_eq!(search("gpui"), Some(("gpui".into(), "DuckDuckGo")));
+    }
+
+    #[test]
+    fn text_with_a_dot_that_is_not_a_domain_is_searched() {
+        assert!(search("3.14").is_some());
+        assert!(search("what is node.js").is_some());
+        assert!(search("file.j").is_some());
+        assert!(search("a..b").is_some());
+        assert!(search("note: buy milk").is_some());
+    }
+
+    #[test]
+    fn a_bang_searches_the_site_it_names() {
+        assert_eq!(search("!w rust"), Some(("rust".into(), "Wikipedia")));
+        assert_eq!(
+            search("tokio select !gh"),
+            Some(("tokio select".into(), "GitHub"))
+        );
+        assert_eq!(search("!G cats"), Some(("cats".into(), "Google")));
+    }
+
+    #[test]
+    fn an_unknown_or_lone_bang_is_plain_text() {
+        assert_eq!(
+            search("!nope cats"),
+            Some(("!nope cats".into(), "DuckDuckGo"))
+        );
+        assert_eq!(search("!w"), Some(("!w".into(), "DuckDuckGo")));
+    }
+
+    #[test]
+    fn a_search_url_carries_the_query_encoded() {
+        let destination = resolve("c++ & rust/go").expect("text was typed");
+        assert_eq!(
+            destination.url(),
+            "https://duckduckgo.com/?q=c%2B%2B+%26+rust%2Fgo"
+        );
+        let unicode = resolve("café").expect("text was typed");
+        assert_eq!(unicode.url(), "https://duckduckgo.com/?q=caf%C3%A9");
+    }
+
+    #[test]
+    fn a_site_is_the_host_without_www() {
+        assert_eq!(site_of("https://www.example.com/a/b"), "example.com");
+        assert_eq!(site_of("http://localhost:3000/"), "localhost:3000");
+        assert_eq!(site_of("https://user@example.com/"), "example.com");
+        assert_eq!(site_of("about:blank"), "about:blank");
+    }
+
+    #[test]
+    fn a_displayed_url_drops_what_says_nothing() {
+        assert_eq!(display("https://www.example.com/"), "example.com");
+        assert_eq!(display("https://example.com/a/b?c"), "example.com/a/b?c");
+        assert_eq!(display("file:///C:/notes.html"), "file:///C:/notes.html");
+    }
+}

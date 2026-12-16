@@ -1,0 +1,641 @@
+//! The tabs of a window: which exist, in what order, and which one is active.
+
+use crate::{BuiltIn, address};
+use serde::{Deserialize, Serialize};
+
+/// How many closed tabs can be reopened.
+const CLOSED_TABS_KEPT: usize = 25;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct TabId(u64);
+
+impl TabId {
+    /// The number behind the id, for naming the tab's page to the engine.
+    pub fn as_u64(self) -> u64 {
+        self.0
+    }
+
+    pub fn from_u64(id: u64) -> Self {
+        Self(id)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tab {
+    id: TabId,
+    url: String,
+    title: String,
+    opener: Option<TabId>,
+    awake: bool,
+    loading: bool,
+    progress: f32,
+    can_go_back: bool,
+    can_go_forward: bool,
+}
+
+impl Tab {
+    pub fn id(&self) -> TabId {
+        self.id
+    }
+
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
+    /// The built-in page the tab is on, when it is on one.
+    pub fn built_in(&self) -> Option<BuiltIn> {
+        BuiltIn::of(&self.url)
+    }
+
+    /// What to call the tab: its page's title, or its address until there is one.
+    pub fn title(&self) -> &str {
+        match (self.title.is_empty(), self.built_in()) {
+            (false, _) => &self.title,
+            (true, Some(page)) => page.title(),
+            (true, None) => address::display(&self.url),
+        }
+    }
+
+    /// Whether the engine is to hold a page for this tab: it is awake, and
+    /// what it shows is not drawn by the browser itself.
+    pub fn has_page(&self) -> bool {
+        self.awake && self.built_in().is_none()
+    }
+
+    /// An awake tab has been used since the browser started: its page is
+    /// loaded, or its built-in page is ready to show. An asleep one keeps only
+    /// its address and title, and wakes when it is activated.
+    pub fn is_awake(&self) -> bool {
+        self.awake
+    }
+
+    pub fn is_loading(&self) -> bool {
+        self.loading
+    }
+
+    /// How much of the page has loaded, from 0 to 1.
+    pub fn progress(&self) -> f32 {
+        self.progress
+    }
+
+    pub fn can_go_back(&self) -> bool {
+        self.can_go_back
+    }
+
+    pub fn can_go_forward(&self) -> bool {
+        self.can_go_forward
+    }
+}
+
+/// Where a new tab goes in the list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Placement {
+    /// After every other tab: a tab the user opened themselves.
+    End,
+    /// Next to the tab whose page opened it, after the tabs that page already opened.
+    OpenedBy(TabId),
+}
+
+/// What a tab's page reports about itself.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PageUpdate {
+    Title(String),
+    Url(String),
+    Load {
+        loading: bool,
+        can_go_back: bool,
+        can_go_forward: bool,
+    },
+    /// From 0 to 1.
+    Progress(f32),
+}
+
+#[derive(Clone, Debug)]
+struct ClosedTab {
+    url: String,
+    title: String,
+    position: usize,
+}
+
+/// What is saved of a session between runs.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SessionSnapshot {
+    pub tabs: Vec<TabSnapshot>,
+    /// The position of the active tab in `tabs`.
+    pub active: Option<usize>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TabSnapshot {
+    pub url: String,
+    #[serde(default)]
+    pub title: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Session {
+    tabs: Vec<Tab>,
+    active: Option<TabId>,
+    closed: Vec<ClosedTab>,
+    last_id: u64,
+}
+
+impl Session {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Brings back a saved session. Only the active tab is awake: the others
+    /// load when the user goes to them.
+    pub fn restore(snapshot: SessionSnapshot) -> Self {
+        let mut session = Self::new();
+        for tab in snapshot.tabs {
+            let id = session.insert(session.tabs.len(), tab.url, None, false);
+            if let Some(restored) = session.tab_mut(id) {
+                restored.title = tab.title;
+            }
+        }
+        let active = snapshot
+            .active
+            .filter(|position| *position < session.tabs.len())
+            .or_else(|| session.tabs.len().checked_sub(1));
+        if let Some(position) = active {
+            session.activate(session.tabs[position].id);
+        }
+        session
+    }
+
+    pub fn snapshot(&self) -> SessionSnapshot {
+        SessionSnapshot {
+            tabs: self
+                .tabs
+                .iter()
+                .map(|tab| TabSnapshot {
+                    url: tab.url.clone(),
+                    title: tab.title.clone(),
+                })
+                .collect(),
+            active: self.active.and_then(|id| self.position(id)),
+        }
+    }
+
+    pub fn tabs(&self) -> &[Tab] {
+        &self.tabs
+    }
+
+    pub fn tab(&self, id: TabId) -> Option<&Tab> {
+        self.tabs.iter().find(|tab| tab.id == id)
+    }
+
+    pub fn active(&self) -> Option<&Tab> {
+        self.active.and_then(|id| self.tab(id))
+    }
+
+    pub fn active_id(&self) -> Option<TabId> {
+        self.active
+    }
+
+    pub fn can_reopen(&self) -> bool {
+        !self.closed.is_empty()
+    }
+
+    /// Opens a tab on `url`. A tab that is not activated loads in the background.
+    pub fn open(&mut self, url: impl Into<String>, placement: Placement, activate: bool) -> TabId {
+        let (position, opener) = match placement {
+            Placement::End => (self.tabs.len(), None),
+            Placement::OpenedBy(opener) => match self.position(opener) {
+                Some(opener_position) => {
+                    let opened_already = self.tabs[opener_position + 1..]
+                        .iter()
+                        .take_while(|tab| tab.opener == Some(opener))
+                        .count();
+                    (opener_position + 1 + opened_already, Some(opener))
+                }
+                None => (self.tabs.len(), None),
+            },
+        };
+        let id = self.insert(position, url.into(), opener, true);
+        if activate {
+            self.activate(id);
+        }
+        id
+    }
+
+    /// Closes a tab. When it was the active one, the tab that takes its place
+    /// in the list becomes active, or the one before it when it was last.
+    pub fn close(&mut self, id: TabId) {
+        let Some(position) = self.position(id) else {
+            return;
+        };
+        let tab = self.tabs.remove(position);
+        self.closed.push(ClosedTab {
+            url: tab.url,
+            title: tab.title,
+            position,
+        });
+        if self.closed.len() > CLOSED_TABS_KEPT {
+            self.closed.remove(0);
+        }
+        if self.active == Some(id) {
+            self.active = None;
+            let successor = self
+                .tabs
+                .get(position)
+                .or_else(|| self.tabs.last())
+                .map(|tab| tab.id);
+            if let Some(successor) = successor {
+                self.activate(successor);
+            }
+        }
+    }
+
+    /// Brings back the tab closed last, where it was, and activates it.
+    pub fn reopen_closed(&mut self) -> Option<TabId> {
+        let closed = self.closed.pop()?;
+        let position = closed.position.min(self.tabs.len());
+        let id = self.insert(position, closed.url, None, true);
+        if let Some(tab) = self.tab_mut(id) {
+            tab.title = closed.title;
+        }
+        self.activate(id);
+        Some(id)
+    }
+
+    /// Makes a tab the active one, waking it if it was asleep.
+    pub fn activate(&mut self, id: TabId) {
+        let Some(tab) = self.tab_mut(id) else {
+            return;
+        };
+        if !tab.awake {
+            tab.awake = true;
+            tab.loading = tab.built_in().is_none();
+        }
+        self.active = Some(id);
+    }
+
+    /// Activates the tab after the active one, going around at the end.
+    pub fn activate_next(&mut self) {
+        self.activate_by_offset(1);
+    }
+
+    /// Activates the tab before the active one, going around at the start.
+    pub fn activate_previous(&mut self) {
+        self.activate_by_offset(self.tabs.len().saturating_sub(1));
+    }
+
+    fn activate_by_offset(&mut self, offset: usize) {
+        let Some(position) = self.active.and_then(|id| self.position(id)) else {
+            return;
+        };
+        let next = (position + offset) % self.tabs.len();
+        self.activate(self.tabs[next].id);
+    }
+
+    /// Activates the tab at a position counted from 1. Does nothing when
+    /// there is no tab there.
+    pub fn activate_position(&mut self, position: usize) {
+        let tab = position
+            .checked_sub(1)
+            .and_then(|index| self.tabs.get(index));
+        if let Some(id) = tab.map(|tab| tab.id) {
+            self.activate(id);
+        }
+    }
+
+    pub fn activate_last(&mut self) {
+        if let Some(id) = self.tabs.last().map(|tab| tab.id) {
+            self.activate(id);
+        }
+    }
+
+    /// Records that a tab was sent to a new address, before its page says so.
+    pub fn navigate(&mut self, id: TabId, url: impl Into<String>) {
+        if let Some(tab) = self.tab_mut(id) {
+            tab.url = url.into();
+            tab.title.clear();
+            tab.progress = 0.;
+            // A built-in page is there at once, and starts a tab over: the
+            // engine's page, with what it could go back to, is let go.
+            tab.loading = tab.built_in().is_none();
+            if !tab.loading {
+                tab.can_go_back = false;
+                tab.can_go_forward = false;
+            }
+        }
+    }
+
+    /// Takes in what a tab's page reports.
+    pub fn update(&mut self, id: TabId, update: PageUpdate) {
+        let Some(tab) = self.tab_mut(id) else {
+            return;
+        };
+        match update {
+            PageUpdate::Title(title) => tab.title = title,
+            PageUpdate::Url(url) => {
+                if tab.url != url {
+                    tab.url = url;
+                }
+            }
+            PageUpdate::Load {
+                loading,
+                can_go_back,
+                can_go_forward,
+            } => {
+                tab.loading = loading;
+                tab.can_go_back = can_go_back;
+                tab.can_go_forward = can_go_forward;
+                if !loading {
+                    tab.progress = 1.;
+                }
+            }
+            PageUpdate::Progress(progress) => tab.progress = progress.clamp(0., 1.),
+        }
+    }
+
+    pub fn position(&self, id: TabId) -> Option<usize> {
+        self.tabs.iter().position(|tab| tab.id == id)
+    }
+
+    fn tab_mut(&mut self, id: TabId) -> Option<&mut Tab> {
+        self.tabs.iter_mut().find(|tab| tab.id == id)
+    }
+
+    fn insert(
+        &mut self,
+        position: usize,
+        url: String,
+        opener: Option<TabId>,
+        awake: bool,
+    ) -> TabId {
+        self.last_id += 1;
+        let id = TabId(self.last_id);
+        self.tabs.insert(
+            position,
+            Tab {
+                id,
+                title: String::new(),
+                opener,
+                awake,
+                loading: awake && BuiltIn::of(&url).is_none(),
+                url,
+                progress: 0.,
+                can_go_back: false,
+                can_go_forward: false,
+            },
+        );
+        id
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn urls(session: &Session) -> Vec<&str> {
+        session.tabs().iter().map(Tab::url).collect()
+    }
+
+    fn active_url(session: &Session) -> Option<&str> {
+        session.active().map(Tab::url)
+    }
+
+    fn session_of(urls: &[&str]) -> (Session, Vec<TabId>) {
+        let mut session = Session::new();
+        let ids = urls
+            .iter()
+            .map(|url| session.open(*url, Placement::End, true))
+            .collect();
+        (session, ids)
+    }
+
+    #[test]
+    fn a_new_session_has_no_tabs() {
+        let session = Session::new();
+        assert!(session.tabs().is_empty());
+        assert_eq!(session.active(), None);
+    }
+
+    #[test]
+    fn a_tab_the_user_opens_goes_last_and_becomes_active() {
+        let (session, _) = session_of(&["a", "b", "c"]);
+        assert_eq!(urls(&session), ["a", "b", "c"]);
+        assert_eq!(active_url(&session), Some("c"));
+    }
+
+    #[test]
+    fn a_background_tab_loads_without_becoming_active() {
+        let (mut session, ids) = session_of(&["a"]);
+        let background = session.open("b", Placement::OpenedBy(ids[0]), false);
+        assert_eq!(active_url(&session), Some("a"));
+        let tab = session.tab(background).expect("the tab was opened");
+        assert!(tab.is_awake() && tab.is_loading());
+    }
+
+    #[test]
+    fn tabs_a_page_opens_follow_it_in_the_order_they_were_opened() {
+        let (mut session, ids) = session_of(&["a", "b"]);
+        session.open("a1", Placement::OpenedBy(ids[0]), false);
+        session.open("a2", Placement::OpenedBy(ids[0]), false);
+        assert_eq!(urls(&session), ["a", "a1", "a2", "b"]);
+    }
+
+    #[test]
+    fn a_tab_opened_by_a_closed_tab_goes_last() {
+        let (mut session, ids) = session_of(&["a", "b"]);
+        session.close(ids[0]);
+        session.open("c", Placement::OpenedBy(ids[0]), true);
+        assert_eq!(urls(&session), ["b", "c"]);
+    }
+
+    #[test]
+    fn closing_the_active_tab_activates_the_one_that_takes_its_place() {
+        let (mut session, ids) = session_of(&["a", "b", "c"]);
+        session.activate(ids[1]);
+        session.close(ids[1]);
+        assert_eq!(active_url(&session), Some("c"));
+    }
+
+    #[test]
+    fn closing_the_last_tab_in_the_list_activates_the_one_before() {
+        let (mut session, ids) = session_of(&["a", "b", "c"]);
+        session.close(ids[2]);
+        assert_eq!(active_url(&session), Some("b"));
+    }
+
+    #[test]
+    fn closing_another_tab_keeps_the_active_one() {
+        let (mut session, ids) = session_of(&["a", "b", "c"]);
+        session.close(ids[0]);
+        assert_eq!(active_url(&session), Some("c"));
+    }
+
+    #[test]
+    fn closing_the_only_tab_leaves_none() {
+        let (mut session, ids) = session_of(&["a"]);
+        session.close(ids[0]);
+        assert!(session.tabs().is_empty());
+        assert_eq!(session.active(), None);
+    }
+
+    #[test]
+    fn a_closed_tab_comes_back_where_it_was() {
+        let (mut session, ids) = session_of(&["a", "b", "c"]);
+        session.update(ids[1], PageUpdate::Title("Bee".into()));
+        session.close(ids[1]);
+        assert!(session.can_reopen());
+        session.reopen_closed();
+        assert_eq!(urls(&session), ["a", "b", "c"]);
+        assert_eq!(session.active().map(Tab::title), Some("Bee"));
+        assert!(!session.can_reopen());
+    }
+
+    #[test]
+    fn closed_tabs_come_back_most_recent_first() {
+        let (mut session, ids) = session_of(&["a", "b", "c"]);
+        session.close(ids[0]);
+        session.close(ids[1]);
+        session.reopen_closed();
+        assert_eq!(active_url(&session), Some("b"));
+        session.reopen_closed();
+        assert_eq!(active_url(&session), Some("a"));
+        assert_eq!(session.reopen_closed(), None);
+    }
+
+    #[test]
+    fn going_to_the_next_tab_goes_around() {
+        let (mut session, _) = session_of(&["a", "b", "c"]);
+        session.activate_next();
+        assert_eq!(active_url(&session), Some("a"));
+        session.activate_previous();
+        assert_eq!(active_url(&session), Some("c"));
+        session.activate_previous();
+        assert_eq!(active_url(&session), Some("b"));
+    }
+
+    #[test]
+    fn tabs_are_reached_by_position() {
+        let (mut session, _) = session_of(&["a", "b", "c"]);
+        session.activate_position(1);
+        assert_eq!(active_url(&session), Some("a"));
+        session.activate_position(7);
+        assert_eq!(active_url(&session), Some("a"));
+        session.activate_position(0);
+        assert_eq!(active_url(&session), Some("a"));
+        session.activate_last();
+        assert_eq!(active_url(&session), Some("c"));
+    }
+
+    #[test]
+    fn a_tab_is_called_by_its_address_until_its_page_has_a_title() {
+        let (mut session, ids) = session_of(&["https://www.example.com/"]);
+        assert_eq!(session.active().map(Tab::title), Some("example.com"));
+        session.update(ids[0], PageUpdate::Title("Example Domain".into()));
+        assert_eq!(session.active().map(Tab::title), Some("Example Domain"));
+    }
+
+    #[test]
+    fn a_tab_on_a_built_in_page_has_its_name_and_no_page_to_load() {
+        let (mut session, ids) = session_of(&["about:settings"]);
+        let tab = session.active().expect("an active tab");
+        assert_eq!(tab.built_in(), Some(BuiltIn::Settings));
+        assert_eq!(tab.title(), "Settings");
+        assert!(!tab.is_loading());
+        assert!(!tab.has_page());
+
+        // Sent to a site, it is a tab like any other.
+        session.navigate(ids[0], "https://a.example");
+        let tab = session.active().expect("an active tab");
+        assert_eq!(tab.built_in(), None);
+        assert!(tab.is_loading());
+        assert!(tab.has_page());
+    }
+
+    #[test]
+    fn a_tab_sent_to_a_built_in_page_starts_over() {
+        let (mut session, ids) = session_of(&["https://a.example"]);
+        session.update(
+            ids[0],
+            PageUpdate::Load {
+                loading: false,
+                can_go_back: true,
+                can_go_forward: true,
+            },
+        );
+        session.navigate(ids[0], "about:newtab");
+        let tab = session.active().expect("an active tab");
+        assert_eq!(tab.title(), "New tab");
+        assert!(!tab.is_loading());
+        assert!(!tab.can_go_back() && !tab.can_go_forward());
+    }
+
+    #[test]
+    fn navigating_shows_the_new_address_at_once() {
+        let (mut session, ids) = session_of(&["https://a.example"]);
+        session.update(ids[0], PageUpdate::Title("A".into()));
+        session.update(
+            ids[0],
+            PageUpdate::Load {
+                loading: false,
+                can_go_back: false,
+                can_go_forward: false,
+            },
+        );
+        session.navigate(ids[0], "https://b.example");
+        let tab = session.active().expect("a tab is active");
+        assert_eq!(tab.title(), "b.example");
+        assert!(tab.is_loading());
+        assert_eq!(tab.progress(), 0.);
+    }
+
+    #[test]
+    fn a_page_that_finished_loading_is_fully_loaded() {
+        let (mut session, ids) = session_of(&["a"]);
+        session.update(ids[0], PageUpdate::Progress(0.4));
+        session.update(
+            ids[0],
+            PageUpdate::Load {
+                loading: false,
+                can_go_back: true,
+                can_go_forward: false,
+            },
+        );
+        let tab = session.active().expect("a tab is active");
+        assert!(!tab.is_loading() && tab.can_go_back() && !tab.can_go_forward());
+        assert_eq!(tab.progress(), 1.);
+    }
+
+    #[test]
+    fn a_restored_session_wakes_only_its_active_tab() {
+        let (mut session, ids) = session_of(&["a", "b", "c"]);
+        session.update(ids[0], PageUpdate::Title("Ay".into()));
+        session.activate(ids[1]);
+
+        let restored = Session::restore(session.snapshot());
+        assert_eq!(urls(&restored), ["a", "b", "c"]);
+        assert_eq!(active_url(&restored), Some("b"));
+        assert_eq!(restored.tabs()[0].title(), "Ay");
+        let awake: Vec<bool> = restored.tabs().iter().map(Tab::is_awake).collect();
+        assert_eq!(awake, [false, true, false]);
+    }
+
+    #[test]
+    fn an_asleep_tab_wakes_when_activated() {
+        let (session, _) = session_of(&["a", "b"]);
+        let mut restored = Session::restore(session.snapshot());
+        restored.activate_position(1);
+        assert!(restored.tabs()[0].is_awake());
+    }
+
+    #[test]
+    fn a_snapshot_with_a_wrong_active_position_still_restores() {
+        let snapshot = SessionSnapshot {
+            tabs: vec![TabSnapshot {
+                url: "a".into(),
+                title: String::new(),
+            }],
+            active: Some(9),
+        };
+        assert_eq!(active_url(&Session::restore(snapshot)), Some("a"));
+        assert_eq!(Session::restore(SessionSnapshot::default()).active(), None);
+    }
+}

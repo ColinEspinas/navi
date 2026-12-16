@@ -1,0 +1,27 @@
+[package]
+name = "engine"
+description = "The web engine behind the browser: pages, their windows and their events"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+futures.workspace = true
+log.workspace = true
+raw-window-handle.workspace = true
+serde_json.workspace = true
+# Without the default `sandbox` feature: on Windows the sandbox needs CEF's
+# bootstrap executable, which this application does not ship yet.
+cef = { version = "158.1.1", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[lints]
+workspace = true

@@ -1,0 +1,31 @@
+[package]
+name = "browser"
+description = "The browser: its window, its sidebar and its command bar"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+blocker.workspace = true
+browser-core.workspace = true
+engine.workspace = true
+fndn.workspace = true
+futures.workspace = true
+gpui.workspace = true
+gpui_platform.workspace = true
+log.workspace = true
+serde.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+# The workspace's patched copy: see the root Cargo.toml.
+gpui_renderer_d3d11 = "=0.3.0"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Time",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[lints]
+workspace = true

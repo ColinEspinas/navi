@@ -1,0 +1,57 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/app",
+    "crates/blocker",
+    "crates/core",
+    "crates/engine",
+    "crates/fndn",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[workspace.dependencies]
+blocker = { path = "crates/blocker" }
+browser-core = { path = "crates/core" }
+engine = { path = "crates/engine" }
+fndn = { path = "crates/fndn" }
+
+anyhow = "1"
+futures = "0.3"
+gpui = "=0.3.0"
+gpui_platform = "=0.3.0"
+log = "0.4"
+raw-window-handle = "0.6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+unicode-segmentation = "1"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unwrap_used = "warn"
+
+# GPUI's Windows renderer with two changes, marked PATCHED in
+# vendor/gpui_renderer_d3d11/src: its content is composited in front of child
+# windows instead of behind them, and it can show one colour behind them. The
+# engine's pages are child windows: the first lets the shell draw over a page,
+# the second is what shows where a page has not drawn yet.
+[patch.crates-io]
+gpui_renderer_d3d11 = { path = "vendor/gpui_renderer_d3d11" }
+
+[profile.dev]
+# Keep debug builds small and quick to link: the dependency tree (GPUI, CEF bindings) is large.
+debug = "line-tables-only"
+
+# GPUI lays out and paints every frame in the dependencies, so an unoptimized
+# build of them makes the UI stutter. The workspace's own crates stay quick to rebuild.
+[profile.dev.package."*"]
+opt-level = 2

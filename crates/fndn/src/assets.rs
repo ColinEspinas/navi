@@ -1,0 +1,48 @@
+//! The files the design system brings: its icons and its font.
+
+use crate::tokens;
+use gpui::{App, AssetSource, SharedString};
+use std::borrow::Cow;
+
+/// Inter, the system's typeface (SIL Open Font License, see `assets/fonts`).
+const INTER: &[u8] = include_bytes!("../assets/fonts/InterVariable.ttf");
+
+/// Serves the system's icons to GPUI. An application with assets of its own
+/// asks this source for the paths under `fndn/`.
+pub struct Assets;
+
+impl AssetSource for Assets {
+    fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
+        Ok(crate::icon::svg_file(path).map(Cow::Borrowed))
+    }
+
+    fn list(&self, _path: &str) -> gpui::Result<Vec<SharedString>> {
+        Ok(Vec::new())
+    }
+}
+
+/// The names a platform may give the family of the Inter variable font.
+/// DirectWrite splits it by optical size and calls the text sizes
+/// "Inter Variable Text".
+const INTER_FAMILIES: [&str; 2] = [tokens::FONT_SANS, "Inter Variable Text"];
+
+/// What GPUI resolves to the platform's own interface font.
+const PLATFORM_FONT: &str = ".SystemUIFont";
+
+/// Loads the system's typeface and returns the family to set text in.
+///
+/// Without the font the text falls back to the platform's own, which is
+/// usable: a failure here does not stop the application.
+pub(crate) fn register_fonts(cx: &App) -> SharedString {
+    if let Err(error) = cx.text_system().add_fonts(vec![Cow::Borrowed(INTER)]) {
+        log::warn!("the Inter font could not be loaded: {error:#}");
+    }
+    let known = cx.text_system().all_font_names();
+    let family = INTER_FAMILIES
+        .into_iter()
+        .find(|family| known.iter().any(|name| name == family));
+    if family.is_none() {
+        log::warn!("the Inter font is not among the fonts loaded: using the platform's font");
+    }
+    family.unwrap_or(PLATFORM_FONT).into()
+}

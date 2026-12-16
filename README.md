@@ -1,2 +1,176 @@
-# navi
-A personal web browser made to try new ways of navigating the web
+# Browser
+
+A desktop web browser: a minimal interface driven from the keyboard, built to
+be extended with mods. The product has no name yet.
+
+The vocabulary used here and in the code is defined in [CONTEXT.md](CONTEXT.md).
+
+## Status
+
+Windows only for now. What works today:
+
+- Tabs in a sidebar that folds to a rail, with site icons and loading state.
+- A command bar on Arc's chords (`Ctrl+T` for a new tab, `Ctrl+L` on the
+  current address) that opens addresses, searches, switches to open tabs,
+  returns to visited pages and runs the commands it is given the name of.
+  Bangs such as `!w`, `!gh`, `!mdn` are resolved locally.
+- A command palette (`Ctrl+Shift+P`): the command bar listing every command
+  with its chord.
+- A new tab page with the sites visited most.
+- A history page (`Ctrl+H`): the pages visited, the last first, searched by
+  word and narrowed to a period.
+- Ads and trackers are blocked from the first start: requests that EasyList
+  and EasyPrivacy name are refused before they leave the computer. A site can
+  be exempted with the command "Block or allow ads on this site".
+- Settings (`Ctrl+,`), sorted in tabs: startup and search engine; theme,
+  layout (the sidebar on the left or on the right) and motion; the blocker,
+  the history and clearing it; the keyboard shortcuts. They are kept in
+  `settings.json` in the profile.
+- The usual keys while a page has the keyboard: close, reopen, next and
+  previous tab, tab by number, back, forward, reload, zoom, developer tools.
+- The session is restored on start; only the active tab is loaded, the others
+  stay asleep until used.
+- Light and dark, following the system or the settings. Sites are told the
+  same, so those with a dark version show it.
+
+Not built yet: mods, hiding the empty places ads leave in a page, find in
+page, downloads, permission prompts, full-screen video, changing the keymap,
+Linux and macOS.
+
+## Building
+
+Requirements: Rust (the toolchain is pinned in `rust-toolchain.toml`), Visual
+Studio 2022 build tools with the Windows SDK, and CMake and Ninja. With
+[mise](https://mise.jdx.dev) the last two come from `mise.toml`:
+
+```sh
+mise install
+mise exec -- cargo run -p browser
+```
+
+The first build downloads the Chromium Embedded Framework (about 1 GB) into
+`.cef/`, where it survives `cargo clean`.
+
+```sh
+mise exec -- cargo test --workspace
+mise exec -- cargo clippy --workspace --all-targets
+```
+
+Two environment variables help while developing:
+
+- `BROWSER_PROFILE=<directory>` uses another profile, leaving your own tabs
+  and history alone.
+- `BROWSER_LOG=info|debug|trace` says more on the terminal.
+
+## How it is put together
+
+Five crates, each a small interface over what it hides:
+
+| Crate | What it is | Knows about |
+| --- | --- | --- |
+| `crates/core` (`browser-core`) | The browser's own logic: the session, what typed text means, the keymap, the history, suggestions, the settings. | Nothing but itself. No UI toolkit, no engine: all of it is tested without a window. |
+| `crates/fndn` | The [fndn](https://github.com/ColinEspinas/fndn-ui) design system for GPUI. Tokens and icons are generated from fndn's spec files at build time. | GPUI. |
+| `crates/engine` | The web engine: pages, where they go in the window, what happens in them, and which of their requests may leave. | Chromium (through CEF) and Win32. Nothing outside this crate knows Chromium. |
+| `crates/blocker` | Whether a request is for an ad or a tracker, and the filter lists that say so, kept on disk. | Brave's `adblock` engine. No UI toolkit, no web engine, no network. |
+| `crates/app` (`browser`) | The shell: the window, the sidebar, the command bar, the built-in pages, and the loop that keeps the engine working. | The four crates above. |
+
+A few rules hold the design together:
+
+- **The session is the truth.** Keys, buttons and page events change the
+  session; one function, `Shell::settle`, then makes the pages, the keyboard
+  and the saved profile follow. Which pages must exist is computed by the pure
+  function `browser_core::pages::plan`.
+- **One path for every key.** A key becomes a `Chord` whether it came from the
+  UI toolkit or from a page, the keymap turns it into a `Command`, and
+  `Shell::run` runs it.
+- **The engine is asked, never driven.** Every request to the engine is queued
+  and carried out when the engine is pumped from the top of the event loop, so
+  the shell can call it from anywhere. Placing the visible page is the one
+  exception: it happens at once, in step with the frame being drawn.
+- **A built-in page is a tab like another.** The new tab page, the settings and
+  the history page have an address (`about:newtab`, `about:settings`,
+  `about:history`), so they are listed,
+  closed, reopened and restored as any tab. The engine holds no page for them:
+  the shell draws them in the page area.
+- **Views show and report.** The sidebar, the page area and the command bar
+  are given what to show and say what the user asked for; they change nothing
+  themselves.
+
+### Blocking
+
+Three parts, none of which knows the two others' insides:
+
+- The engine asks a `RequestFilter` before each request a page makes for a
+  resource, on Chromium's network thread, and refuses the request when the
+  answer is no. It is never asked about the page the user chose to go to.
+- `blocker::Blocker` answers whether a request is named by the filter lists.
+  `blocker::Library` keeps the lists in the profile, says which are due (every
+  two days), and keeps the compiled blocker beside them so that a start does
+  not parse two megabytes of rules.
+- `app::blocking` joins them. Its `Guard` is the filter given to the engine:
+  the setting, the exempt sites and the current blocker behind locks. Its
+  `Blocking` reads the library when the browser starts, has the engine fetch
+  the lists that are due (through Chromium's network stack, without cookies),
+  and builds the next blocker off the main thread.
+
+Until the lists have arrived on the very first start, nothing is refused.
+What is not covered yet: requests made by a page's service worker and its
+WebSockets do not pass the filter, a request that is redirected is not asked
+about again, and nothing is hidden in the page itself, so the place of a
+refused ad can stay empty and consent banners stay.
+
+### Motion
+
+Motion follows fndn's motion book, and all of it goes through `fndn::motion`:
+
+- A change is a transition, never a replayed animation. `motion::follow`
+  gives a value that goes where it is sent from wherever it is, so a fold
+  toggled twice turns around instead of jumping.
+- Timings are the named ones of the design system (`Timing::FAST`, `MOVE`,
+  `REVEAL`, `POPUP`, `GLIDE`), taken from its tokens.
+- The command bar opens and closes at once, from the pointer too: it is used
+  many times a day.
+- What a key does is drawn at once; what the pointer does may take the time of
+  a transition. The shell keeps track of which was used last. The one
+  exception is a list's highlight, which glides under the arrow keys too.
+- Nothing plays when the window is first drawn: restored tabs are simply there.
+- With "Animation effects" turned off in Windows, or motion set to reduced in
+  the settings, travel is dropped and fades stay.
+
+The agent skills in `.claude/skills/` are the ones fndn names for design work
+(see `NOTICE`). Read `animate` and `choreograph` before adding motion, and
+`review-animations/STANDARDS.md` before calling it done.
+
+### Edges
+
+fndn edges a surface with a ring, a shadow spread by one pixel, and not with a
+border. GPUI rounds the shape of a shadow outward to whole device pixels, so
+on a display scaled by 125% such a ring comes out two pixels wide. Shadow
+stacks therefore go through `fndn::Elevated::elevated` and never through
+`.shadow(...)` directly: it draws the rings itself, one whole device pixel
+for a pixel of the spec, with corners concentric to the surface's, and leaves
+the blurred layers to GPUI.
+
+### How pages share the window with the shell
+
+A page is a child window of the browser's window, drawn by Chromium. The shell
+is drawn by GPUI *above* it and leaves the page area unpainted. This relies on
+two patches to GPUI's Direct3D renderer, kept in `vendor/gpui_renderer_d3d11`
+(search for `PATCHED (browser)`):
+
+- its composition target is created above the window's children instead of
+  below them;
+- a second target, below the children, is filled with one colour: the
+  backdrop.
+
+When the sidebar folds, the page area follows its edge frame by frame. The
+page's window is placed in the same frame as the shell is drawn, but Chromium
+repaints a resized page a few frames late. While a page grows, the strip it
+has not painted yet shows the backdrop instead of nothing, which is black. The
+backdrop is kept the colour of the active page's own background, which the
+engine asks the page for, so the strip is not told apart from the page. The
+page's content still takes its new width those few frames late.
+
+A page that is resized names its icon again, sometimes many times. The engine
+fetches an icon once for each address it is named at, and the shell keeps the
+picture it has when the same one comes back: replacing it would blink.

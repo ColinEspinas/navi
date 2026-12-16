@@ -1,0 +1,294 @@
+//! glide list — a column of rows that share one highlight, which travels
+//! from row to row instead of each row lighting up on its own.
+//!
+//! The highlight follows the pointer, or the row the caller names (a list
+//! driven from the keyboard too: a command bar, a menu). It glides between
+//! rows, under the arrow keys as well, because it shows where the highlight
+//! went. Its first appearance lands on its row without travel and fades in;
+//! a row already highlighted when the list is first drawn is simply shown.
+//!
+//! A list given a height to stay within ([`GlideList::max_height`]) scrolls,
+//! and brings the row the caller names into view.
+//!
+//! Rows are all as tall as each other, which is what lets the list place the
+//! highlight without measuring. A row can take only a share of its room
+//! ([`GlideList::row_present`]): one arriving or leaving, as
+//! [`motion::presence`](crate::motion::presence) reports it.
+
+use crate::{
+    ActiveTheme as _,
+    motion::{Follower, Timing, faded},
+};
+use gpui::{
+    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
+    RenderOnce, ScrollHandle, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
+};
+use std::rc::Rc;
+
+type PointHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+
+#[derive(IntoElement)]
+pub struct GlideList {
+    id: ElementId,
+    rows: Vec<Row>,
+    row_height: Pixels,
+    gap: Pixels,
+    radius: Pixels,
+    max_height: Option<Pixels>,
+    follows: Follows,
+    on_point: Option<PointHandler>,
+}
+
+struct Row {
+    key: ElementId,
+    element: AnyElement,
+    presence: f32,
+}
+
+enum Follows {
+    Pointer,
+    /// The row at this position, as the caller keeps it.
+    Row(Option<usize>),
+}
+
+/// What the list keeps from one frame to the next.
+struct Glide {
+    /// The row the pointer is on.
+    pointed: Option<ElementId>,
+    /// The row the highlight stands on, or is going to.
+    on: Option<ElementId>,
+    top: Follower,
+    shown: Follower,
+    /// The share of a row's height the highlight has: that of its row, which
+    /// may be arriving or leaving.
+    height: f32,
+    drawn: bool,
+    scroll: ScrollHandle,
+    /// The named row last brought into view, so that it is done once and the
+    /// user can scroll away from it.
+    revealed: Option<usize>,
+}
+
+impl GlideList {
+    pub fn new(id: impl Into<ElementId>, row_height: Pixels) -> Self {
+        Self {
+            id: id.into(),
+            rows: Vec::new(),
+            row_height,
+            gap: px(0.),
+            radius: px(crate::tokens::RADIUS_CHIP),
+            max_height: None,
+            follows: Follows::Pointer,
+            on_point: None,
+        }
+    }
+
+    /// The space between two rows.
+    pub fn gap(mut self, gap: Pixels) -> Self {
+        self.gap = gap;
+        self
+    }
+
+    /// The highlight's corners: those of the rows.
+    pub fn radius(mut self, radius: Pixels) -> Self {
+        self.radius = radius;
+        self
+    }
+
+    /// Adds a row, under a key that stays its own as rows come and go.
+    pub fn row(self, key: impl Into<ElementId>, row: impl IntoElement) -> Self {
+        self.row_present(key, row, 1.)
+    }
+
+    /// Adds a row that takes `presence` of its room, from 0 to 1, and is as
+    /// opaque.
+    pub fn row_present(
+        mut self,
+        key: impl Into<ElementId>,
+        row: impl IntoElement,
+        presence: f32,
+    ) -> Self {
+        self.rows.push(Row {
+            key: key.into(),
+            element: row.into_any_element(),
+            presence: presence.clamp(0., 1.),
+        });
+        self
+    }
+
+    /// The most room the list takes. With more rows than fit, it scrolls.
+    pub fn max_height(mut self, height: Pixels) -> Self {
+        self.max_height = Some(height);
+        self
+    }
+
+    /// Makes the highlight stand on the row at this position, and no longer
+    /// follow the pointer by itself: the caller moves it, from the keyboard
+    /// and from [`Self::on_point`].
+    pub fn highlighted(mut self, row: Option<usize>) -> Self {
+        self.follows = Follows::Row(row);
+        self
+    }
+
+    /// Called with a row's position when the pointer comes onto it.
+    pub fn on_point(mut self, handler: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
+        self.on_point = Some(Rc::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for GlideList {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let color = cx.theme().colors().hover;
+        let glide = window.use_keyed_state(self.id.clone(), cx, |_, _| Glide {
+            pointed: None,
+            on: None,
+            top: Follower::at(0.),
+            shown: Follower::at(0.),
+            height: 1.,
+            drawn: false,
+            scroll: ScrollHandle::new(),
+            revealed: None,
+        });
+
+        // Where each row starts: every row before it takes its share of a row
+        // and of the gap after it.
+        let pitch = self.row_height + self.gap;
+        let mut top = px(0.);
+        let tops: Vec<Pixels> = self
+            .rows
+            .iter()
+            .map(|row| {
+                let own = top;
+                top += pitch * row.presence;
+                own
+            })
+            .collect();
+
+        let travel = Timing::MOVE.in_effect(cx);
+        let (layer_top, layer_height, shown, moving) = glide.update(cx, |glide, _| {
+            let target = match &self.follows {
+                Follows::Pointer => glide
+                    .pointed
+                    .as_ref()
+                    .and_then(|key| self.rows.iter().position(|row| row.key == *key)),
+                Follows::Row(row) => row.filter(|row| *row < self.rows.len()),
+            };
+            // The row the caller names is brought into view when it changes.
+            let named = match &self.follows {
+                Follows::Row(row) => target.and(*row),
+                Follows::Pointer => None,
+            };
+            if let (Some(limit), Some(row)) = (self.max_height, named)
+                && glide.revealed != named
+            {
+                let (top, bottom) = (tops[row], tops[row] + self.row_height);
+                let mut offset = glide.scroll.offset();
+                if top < -offset.y {
+                    offset.y = -top;
+                } else if bottom > limit - offset.y {
+                    offset.y = limit - bottom;
+                }
+                glide.scroll.set_offset(offset);
+            }
+            glide.revealed = named;
+            let first = !std::mem::replace(&mut glide.drawn, true);
+            match target {
+                Some(row) => {
+                    let key = &self.rows[row].key;
+                    let top = f32::from(tops[row]);
+                    if glide.shown.target() == 0. {
+                        // It appears: on its row, not from where it last was.
+                        glide.top.jump(top);
+                    } else if glide.on.as_ref() == Some(key) {
+                        // Its row moved under it: it moves with the row.
+                        glide.top.shift(top - glide.top.target());
+                    } else {
+                        glide.top.send(top, travel);
+                    }
+                    glide.on = Some(key.clone());
+                    // A row that is leaving takes its highlight with it.
+                    glide.height = self.rows[row].presence;
+                    if first {
+                        glide.shown.jump(1.);
+                    } else {
+                        glide.shown.send(1., Timing::BASE);
+                    }
+                }
+                None => {
+                    glide.on = None;
+                    glide.shown.send(0., Timing::BASE);
+                }
+            }
+            (
+                glide.top.value(),
+                glide.height,
+                glide.shown.value(),
+                glide.top.is_moving() || glide.shown.is_moving(),
+            )
+        });
+        if moving {
+            window.request_animation_frame();
+        }
+
+        let leave = glide.clone();
+        let scroll = glide.read(cx).scroll.clone();
+        div()
+            .id(self.id)
+            .relative()
+            .flex()
+            .flex_col()
+            .when_some(self.max_height, |list, height| {
+                list.max_h(height).overflow_y_scroll().track_scroll(&scroll)
+            })
+            .on_hover(move |hovered, _, cx| {
+                if !*hovered {
+                    leave.update(cx, |glide, cx| {
+                        if glide.pointed.take().is_some() {
+                            cx.notify();
+                        }
+                    });
+                }
+            })
+            .when(shown > 0., |list| {
+                list.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .top(px(layer_top))
+                        .h(self.row_height * layer_height)
+                        .rounded(self.radius)
+                        .bg(faded(color, shown)),
+                )
+            })
+            .children(self.rows.into_iter().enumerate().map(|(index, row)| {
+                let glide = glide.clone();
+                let on_point = self.on_point.clone();
+                let key = row.key.clone();
+                div()
+                    .id(row.key)
+                    .flex_none()
+                    .h(pitch * row.presence)
+                    .when(row.presence < 1., |slot| {
+                        slot.overflow_hidden().opacity(row.presence)
+                    })
+                    .on_hover(move |hovered, window, cx| {
+                        if !*hovered {
+                            return;
+                        }
+                        glide.update(cx, |glide, cx| {
+                            if glide.pointed.as_ref() != Some(&key) {
+                                glide.pointed = Some(key.clone());
+                                cx.notify();
+                            }
+                        });
+                        if let Some(on_point) = &on_point {
+                            on_point(index, window, cx);
+                        }
+                    })
+                    .child(row.element)
+            }))
+    }
+}

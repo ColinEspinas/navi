@@ -1,0 +1,254 @@
+//! The command bar: one field to go anywhere, to an address, a search, an
+//! open tab or a page visited before. Opened as the command palette, it
+//! lists the browser's commands instead.
+//!
+//! The bar holds what is typed and which row is highlighted. It does not know
+//! where its rows come from: the shell offers them for the text, and learns
+//! what the user chose.
+
+use browser_core::{
+    Command,
+    address::{self, Destination},
+    suggest::Suggestion,
+};
+use fndn::{
+    ActiveTheme as _, Elevated as _, GlideList, Icon, IconName, Kbd, OptionRow, TextField,
+    TextFieldEvent, elevation, tokens,
+};
+use gpui::{
+    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Render,
+    SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+};
+use std::collections::HashMap;
+
+const WIDTH: f32 = 640.;
+/// How many rows show at once. With more, the list scrolls.
+const ROWS_IN_VIEW: f32 = 9.;
+
+/// What the bar is listing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Listing {
+    /// Places to go.
+    Places,
+    /// Commands to run: the command palette.
+    Commands,
+}
+
+impl Listing {
+    fn prompt(self) -> &'static str {
+        match self {
+            Listing::Places => "Search or enter an address",
+            Listing::Commands => "Run a command",
+        }
+    }
+}
+
+pub enum CommandBarEvent {
+    /// The text changed: the rows offered for it are out of date.
+    Edited,
+    Chosen(Suggestion),
+    /// The user left the bar without choosing.
+    Dismissed,
+}
+
+pub struct CommandBar {
+    field: Entity<TextField>,
+    listing: Listing,
+    rows: Vec<Suggestion>,
+    highlighted: usize,
+    /// The chord of each command that has one, shown on its row.
+    shortcuts: HashMap<Command, SharedString>,
+}
+
+impl EventEmitter<CommandBarEvent> for CommandBar {}
+
+impl Focusable for CommandBar {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.field.focus_handle(cx)
+    }
+}
+
+impl CommandBar {
+    pub fn new(
+        shortcuts: HashMap<Command, SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let field = cx.new(|cx| TextField::new(window, cx).placeholder(Listing::Places.prompt()));
+        cx.subscribe(&field, |_, _, event, cx| match event {
+            TextFieldEvent::Changed => cx.emit(CommandBarEvent::Edited),
+        })
+        .detach();
+        Self {
+            field,
+            listing: Listing::Places,
+            rows: Vec::new(),
+            highlighted: 0,
+            shortcuts,
+        }
+    }
+
+    /// Starts the bar over for `listing`, with `text` selected so that
+    /// typing replaces it.
+    pub fn reset(&mut self, listing: Listing, text: &str, cx: &mut Context<Self>) {
+        self.listing = listing;
+        self.field.update(cx, |field, cx| {
+            field.set_placeholder(listing.prompt(), cx);
+            field.set_text(text.to_string(), cx);
+            field.select_all(cx);
+        });
+    }
+
+    pub fn text(&self, cx: &App) -> String {
+        self.field.read(cx).text().to_string()
+    }
+
+    /// Replaces the rows offered. The first one is highlighted: it is what
+    /// Enter does.
+    pub fn offer(&mut self, rows: Vec<Suggestion>, cx: &mut Context<Self>) {
+        self.rows = rows;
+        self.highlighted = 0;
+        cx.notify();
+    }
+
+    fn highlight(&mut self, row: usize, cx: &mut Context<Self>) {
+        if row < self.rows.len() && row != self.highlighted {
+            self.highlighted = row;
+            cx.notify();
+        }
+    }
+
+    fn choose(&mut self, row: usize, cx: &mut Context<Self>) {
+        if let Some(suggestion) = self.rows.get(row) {
+            cx.emit(CommandBarEvent::Chosen(suggestion.clone()));
+        }
+    }
+
+    fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let keystroke = &event.keystroke;
+        let modifiers = keystroke.modifiers;
+        if modifiers.control || modifiers.alt || modifiers.platform {
+            return;
+        }
+        let count = self.rows.len();
+        match (keystroke.key.as_str(), modifiers.shift) {
+            ("escape", _) => cx.emit(CommandBarEvent::Dismissed),
+            ("enter", _) => self.choose(self.highlighted, cx),
+            ("down", _) | ("tab", false) if count > 0 => {
+                self.highlight((self.highlighted + 1) % count, cx)
+            }
+            ("up", _) | ("tab", true) if count > 0 => {
+                self.highlight((self.highlighted + count - 1) % count, cx)
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+
+    fn row(&self, index: usize, cx: &mut Context<Self>) -> OptionRow {
+        let shortcut = match &self.rows[index] {
+            Suggestion::Run(command) => self.shortcuts.get(command).cloned(),
+            _ => None,
+        };
+        let (icon, text, description) = match &self.rows[index] {
+            Suggestion::Run(command) => (
+                IconName::Command,
+                command.label().to_string(),
+                String::new(),
+            ),
+            Suggestion::Go(Destination::Address(url)) => (
+                IconName::Globe,
+                address::display(url).to_string(),
+                "Open address".to_string(),
+            ),
+            Suggestion::Go(Destination::Search { query, engine }) => (
+                IconName::MagnifyingGlass,
+                query.clone(),
+                format!("Search {}", engine.name),
+            ),
+            Suggestion::SwitchToTab { title, url, .. } => (
+                IconName::Browsers,
+                title.clone(),
+                format!("Switch to tab · {}", address::display(url)),
+            ),
+            Suggestion::Visited { title, url } => {
+                let shown = address::display(url).to_string();
+                if title.is_empty() {
+                    (IconName::ClockCounterClockwise, shown, String::new())
+                } else {
+                    (IconName::ClockCounterClockwise, title.clone(), shown)
+                }
+            }
+        };
+        OptionRow::new(("suggestion", index), text)
+            .leading(Icon::new(icon).size(px(14.)))
+            .description(description)
+            // A command shows its chord.
+            .when_some(shortcut, |row, keys| row.meta(Kbd::new(keys)))
+            .on_click(cx.listener(move |bar, _, _, cx| bar.choose(index, cx)))
+    }
+}
+
+impl Render for CommandBar {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = cx.theme().colors();
+        let shadows = cx.theme().shadows();
+        // The rows share one highlight, which goes where the keys and the
+        // pointer send it.
+        let bar = cx.weak_entity();
+        let rows = (0..self.rows.len()).fold(
+            GlideList::new("suggestions", px(OptionRow::HEIGHT))
+                .radius(px(OptionRow::RADIUS))
+                .max_height(px(OptionRow::HEIGHT * ROWS_IN_VIEW))
+                .highlighted(Some(self.highlighted))
+                .on_point(move |row, _, cx| {
+                    // The bar outlives the rows it drew.
+                    let _ = bar.update(cx, |bar, cx| bar.highlight(row, cx));
+                }),
+            |list, index| list.row(("suggestion-slot", index), self.row(index, cx)),
+        );
+        let has_rows = !self.rows.is_empty();
+        div()
+            .id("command-bar")
+            .flex()
+            .flex_col()
+            .w(px(WIDTH))
+            .max_w_full()
+            .rounded(px(tokens::RADIUS_WINDOW))
+            .bg(colors.surface)
+            .elevated(px(tokens::RADIUS_WINDOW), elevation(shadows.overlay))
+            .on_key_down(cx.listener(Self::key_down))
+            // A click in the bar is not a click outside it.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down_out(cx.listener(|_, _, _, cx| cx.emit(CommandBarEvent::Dismissed)))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .h(px(44.))
+                    .px(px(14.))
+                    .gap(px(10.))
+                    .text_size(px(tokens::TEXT_MD))
+                    .child(
+                        Icon::new(match self.listing {
+                            Listing::Places => IconName::MagnifyingGlass,
+                            Listing::Commands => IconName::Command,
+                        })
+                        .size(px(16.))
+                        .color(colors.ink_3),
+                    )
+                    .child(div().flex_1().min_w_0().child(self.field.clone())),
+            )
+            .when(has_rows, |bar| {
+                bar.child(
+                    div()
+                        .p(px(tokens::SPACE_1))
+                        .border_t_1()
+                        .border_color(colors.line)
+                        .child(rows),
+                )
+            })
+    }
+}

@@ -1,0 +1,306 @@
+//! The rows the command bar offers for what is typed.
+
+use crate::{
+    BuiltIn, Command, History, Session, TabId,
+    address::{self, Destination, SearchEngine},
+    history::Timestamp,
+};
+
+/// How many open tabs are offered at most, so that they never crowd out the rest.
+const TABS_OFFERED: usize = 3;
+/// How many commands are offered among the places to go.
+const COMMANDS_OFFERED: usize = 2;
+/// A command is offered among the places to go once this much of its name is typed.
+const COMMAND_QUERY_LENGTH: usize = 2;
+
+/// What suggestions are made from.
+pub struct Sources<'a> {
+    pub session: &'a Session,
+    pub history: &'a History,
+    /// The engine a search without a bang goes to.
+    pub search: &'static SearchEngine,
+    pub now: Timestamp,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Suggestion {
+    /// Go where the typed text leads. Always the first row when text is typed,
+    /// so that Enter does what the text says.
+    Go(Destination),
+    /// Switch to a tab that is already open.
+    SwitchToTab {
+        tab: TabId,
+        title: String,
+        url: String,
+    },
+    /// Go back to a page visited before.
+    Visited { title: String, url: String },
+    /// Run a command.
+    Run(Command),
+}
+
+/// The places to go for `input`, at most `limit` of them, best first. A
+/// command whose name is being typed is offered among them.
+pub fn suggestions(input: &str, sources: &Sources, limit: usize) -> Vec<Suggestion> {
+    let Sources {
+        session,
+        history,
+        search,
+        now,
+    } = *sources;
+    let query = input.trim().to_lowercase();
+    let mut rows = Vec::new();
+    let mut offered_urls: Vec<String> = Vec::new();
+
+    if let Some(destination) = address::resolve(input, search) {
+        if let Destination::Address(url) = &destination {
+            offered_urls.push(url.clone());
+        }
+        rows.push(Suggestion::Go(destination));
+    }
+
+    if !query.is_empty() {
+        let matching_tabs = session
+            .tabs()
+            .iter()
+            .filter(|tab| Some(tab.id()) != session.active_id())
+            // A new tab page is nowhere to go back to.
+            .filter(|tab| tab.built_in() != Some(BuiltIn::NewTab))
+            .filter(|tab| {
+                tab.title().to_lowercase().contains(&query)
+                    || address::display(tab.url()).to_lowercase().contains(&query)
+            })
+            .take(TABS_OFFERED);
+        for tab in matching_tabs {
+            offered_urls.push(tab.url().to_string());
+            rows.push(Suggestion::SwitchToTab {
+                tab: tab.id(),
+                title: tab.title().to_string(),
+                url: tab.url().to_string(),
+            });
+        }
+    }
+
+    if query.chars().count() >= COMMAND_QUERY_LENGTH {
+        rows.extend(commands(&query, COMMANDS_OFFERED));
+    }
+
+    for visited in history.matching(&query, now, limit) {
+        if rows.len() >= limit {
+            break;
+        }
+        if offered_urls.iter().any(|url| same_page(url, &visited.url)) {
+            continue;
+        }
+        rows.push(Suggestion::Visited {
+            title: visited.title.clone(),
+            url: visited.url.clone(),
+        });
+    }
+    rows.truncate(limit);
+    rows
+}
+
+/// The commands whose name answers `input`, in the order they are listed, at
+/// most `limit` of them: all of them when nothing is typed. These are the
+/// rows of the command palette.
+pub fn commands(input: &str, limit: usize) -> Vec<Suggestion> {
+    let query = input.trim().to_lowercase();
+    Command::LISTED
+        .iter()
+        // The palette does not offer to open itself.
+        .filter(|command| **command != Command::ShowCommands)
+        .filter(|command| names(command.label(), &query))
+        .take(limit)
+        .map(|command| Suggestion::Run(*command))
+        .collect()
+}
+
+/// Whether every word typed starts a word of `label`.
+fn names(label: &str, query: &str) -> bool {
+    let label = label.to_lowercase();
+    query
+        .split_whitespace()
+        .all(|typed| label.split_whitespace().any(|word| word.starts_with(typed)))
+}
+
+/// Whether two URLs show the same page to the user, whatever their scheme
+/// and trailing slash.
+fn same_page(a: &str, b: &str) -> bool {
+    address::display(a) == address::display(b)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Placement;
+
+    const NOW: Timestamp = 1_000_000;
+
+    fn history(urls: &[&str]) -> History {
+        let mut history = History::new();
+        for url in urls {
+            history.record_visit(url, NOW);
+        }
+        history
+    }
+
+    fn suggestions(
+        input: &str,
+        session: &Session,
+        history: &History,
+        now: Timestamp,
+        limit: usize,
+    ) -> Vec<Suggestion> {
+        let sources = Sources {
+            session,
+            history,
+            search: address::DEFAULT_SEARCH,
+            now,
+        };
+        super::suggestions(input, &sources, limit)
+    }
+
+    fn kinds(rows: &[Suggestion]) -> Vec<&'static str> {
+        rows.iter()
+            .map(|row| match row {
+                Suggestion::Go(Destination::Address(_)) => "address",
+                Suggestion::Go(Destination::Search { .. }) => "search",
+                Suggestion::SwitchToTab { .. } => "tab",
+                Suggestion::Visited { .. } => "visited",
+                Suggestion::Run(_) => "command",
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_first_row_does_what_the_text_says() {
+        let rows = suggestions("rust book", &Session::new(), &History::new(), NOW, 8);
+        assert_eq!(kinds(&rows), ["search"]);
+        let rows = suggestions("example.com", &Session::new(), &History::new(), NOW, 8);
+        assert_eq!(
+            rows,
+            [Suggestion::Go(Destination::Address(
+                "https://example.com".into()
+            ))]
+        );
+    }
+
+    #[test]
+    fn an_open_tab_that_matches_is_offered_but_not_the_active_one() {
+        let mut session = Session::new();
+        session.open("https://docs.example/guide", Placement::End, true);
+        session.open("https://docs.example/api", Placement::End, true);
+        let rows = suggestions("docs", &session, &History::new(), NOW, 8);
+        assert_eq!(kinds(&rows), ["search", "tab"]);
+        assert!(matches!(
+            &rows[1],
+            Suggestion::SwitchToTab { url, .. } if url == "https://docs.example/guide"
+        ));
+    }
+
+    #[test]
+    fn visited_pages_follow_open_tabs() {
+        let mut session = Session::new();
+        session.open("https://docs.example/guide", Placement::End, true);
+        session.open("https://other.example/", Placement::End, true);
+        let history = history(&["https://docs.example/reference"]);
+        let rows = suggestions("docs", &session, &history, NOW, 8);
+        assert_eq!(kinds(&rows), ["search", "tab", "visited"]);
+    }
+
+    #[test]
+    fn a_page_is_not_offered_twice() {
+        let mut session = Session::new();
+        session.open("https://docs.example/guide", Placement::End, true);
+        session.open("https://other.example/", Placement::End, true);
+        let history = history(&["https://docs.example/guide", "http://example.com/"]);
+
+        let rows = suggestions("docs", &session, &history, NOW, 8);
+        assert_eq!(kinds(&rows), ["search", "tab"]);
+        let rows = suggestions("example.com", &session, &history, NOW, 8);
+        assert_eq!(kinds(&rows), ["address"]);
+    }
+
+    #[test]
+    fn nothing_typed_offers_the_most_visited_pages() {
+        let history = history(&["https://a.example/", "https://b.example/"]);
+        let rows = suggestions("", &Session::new(), &history, NOW, 8);
+        assert_eq!(kinds(&rows), ["visited", "visited"]);
+    }
+
+    #[test]
+    fn there_are_never_more_rows_than_asked_for() {
+        let urls: Vec<String> = (0..20)
+            .map(|n| format!("https://docs.example/{n}"))
+            .collect();
+        let history = history(&urls.iter().map(String::as_str).collect::<Vec<_>>());
+        let rows = suggestions("docs", &Session::new(), &history, NOW, 5);
+        assert_eq!(rows.len(), 5);
+    }
+
+    #[test]
+    fn a_plain_search_goes_to_the_engine_of_the_sources() {
+        let wikipedia = address::search_engine("w").expect("a known engine");
+        let sources = Sources {
+            session: &Session::new(),
+            history: &History::new(),
+            search: wikipedia,
+            now: NOW,
+        };
+        assert_eq!(
+            super::suggestions("rust book", &sources, 8),
+            [Suggestion::Go(Destination::Search {
+                query: "rust book".into(),
+                engine: wikipedia
+            })]
+        );
+    }
+
+    #[test]
+    fn a_command_being_named_is_offered_after_where_the_text_leads() {
+        let rows = suggestions("sett", &Session::new(), &History::new(), NOW, 8);
+        assert_eq!(
+            rows[1..],
+            [Suggestion::Run(Command::OpenSettings)],
+            "Enter still does what the text says"
+        );
+        assert_eq!(kinds(&rows), ["search", "command"]);
+        // Too little typed to mean a command.
+        let rows = suggestions("s", &Session::new(), &History::new(), NOW, 8);
+        assert_eq!(kinds(&rows), ["search"]);
+    }
+
+    #[test]
+    fn a_new_tab_page_is_not_a_tab_to_switch_to() {
+        let mut session = Session::new();
+        session.open("about:newtab", Placement::End, true);
+        session.open("https://other.example/", Placement::End, true);
+        let rows = suggestions("new tab page", &session, &History::new(), NOW, 8);
+        assert_eq!(kinds(&rows), ["search"]);
+    }
+
+    #[test]
+    fn the_palette_lists_every_command_until_one_is_named() {
+        let all = commands("", usize::MAX);
+        assert_eq!(all.len(), Command::LISTED.len() - 1);
+        assert!(!all.contains(&Suggestion::Run(Command::ShowCommands)));
+        assert_eq!(
+            commands("re", usize::MAX),
+            [
+                Suggestion::Run(Command::ReopenClosedTab),
+                Suggestion::Run(Command::Reload),
+                Suggestion::Run(Command::ReloadFresh),
+                Suggestion::Run(Command::ResetZoom),
+            ]
+        );
+        assert_eq!(
+            commands("tab cl", usize::MAX),
+            [
+                Suggestion::Run(Command::CloseTab),
+                Suggestion::Run(Command::ReopenClosedTab)
+            ]
+        );
+        assert_eq!(commands("nothing like it", usize::MAX), []);
+    }
+}

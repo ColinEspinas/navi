@@ -1,0 +1,4 @@
+[env]
+# Where the CEF binary distribution is downloaded and unpacked (about 1 GB).
+# Kept outside `target/` so `cargo clean` doesn't force a new download.
+CEF_PATH = { value = ".cef", relative = true }

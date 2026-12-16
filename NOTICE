@@ -1,0 +1,40 @@
+This project includes work by others.
+
+fndn
+----
+`crates/fndn/spec/` holds the design tokens and icon paths of fndn
+(https://github.com/ColinEspinas/fndn-ui), MIT licensed, and `crates/fndn` is
+that design system written for GPUI.
+
+Copyright (c) 2026 Colin Espinas.
+
+The icons are Phosphor Icons (https://phosphoricons.com), MIT licensed.
+
+Design skills
+-------------
+The agent skills in `.claude/skills/` (animate, animation-performance,
+break-ui, choreograph, emil-design-eng, find-animation-opportunities,
+review-animations) are copied, unchanged, from
+https://github.com/emilkowalski/skills, MIT licensed, at the versions fndn
+records in its `skills-lock.json`.
+
+Copyright (c) 2026 Emil Kowalski. The original license text applies to those
+files.
+
+GPUI
+----
+`vendor/gpui_renderer_d3d11/` is GPUI's Direct3D renderer
+(https://github.com/zed-industries/zed) with one change, marked
+`PATCHED (browser)`. Its own license applies to it.
+
+adblock-rust
+------------
+`crates/blocker` uses Brave's adblock engine
+(https://github.com/brave/adblock-rust), MPL-2.0 licensed, unchanged, as the
+`adblock` crate.
+
+Filter lists
+------------
+The browser fetches EasyList and EasyPrivacy (https://easylist.to) when it
+runs. They are not part of this repository. They are dual licensed, GPL-3.0
+or later and CC BY-SA 3.0 or later, by their authors.

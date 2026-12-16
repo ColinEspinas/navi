@@ -1,0 +1,25 @@
+//! The browser's own logic: what the user's tabs are, what typed text means,
+//! which key runs which command, what was visited.
+//!
+//! Nothing here knows about the UI toolkit or the web engine. The shell feeds
+//! this crate what happened (a command, an update from a page) and reads back
+//! what is now true, so all of it is tested without a window.
+
+pub mod address;
+pub mod built_in;
+pub mod calendar;
+pub mod command;
+pub mod history;
+pub mod keymap;
+pub mod pages;
+pub mod session;
+pub mod settings;
+pub mod store;
+pub mod suggest;
+
+pub use built_in::BuiltIn;
+pub use command::Command;
+pub use history::History;
+pub use keymap::{Chord, Keymap};
+pub use session::{Placement, Session, Tab, TabId};
+pub use settings::Settings;

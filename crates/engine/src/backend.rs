@@ -1,0 +1,1117 @@
+//! The CEF side: process setup, the queue of what was asked, the pages and
+//! the handlers through which CEF reports what happens in them.
+//!
+//! CEF runs on the main thread with an external message pump, so the
+//! application decides when it works. CEF calls the handlers back from inside
+//! the calls made here, which is why the state below is never borrowed across
+//! a call into CEF or Win32.
+
+use crate::{
+    ColorScheme, Config, Event, FetchError, FetchId, HostWindow, KeyPress, Overlay, PageEvent,
+    PageId, PageLook, Rect, RequestFilter, ResourceKind, ResourceRequest, StartError, Zoom,
+    background, keys,
+    layout::{Arrangement, Placement},
+    win32,
+};
+use cef::{args::Args, *};
+use futures::channel::mpsc::UnboundedSender;
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet, VecDeque},
+    os::raw::c_int,
+    sync::OnceLock,
+    time::Duration,
+};
+
+/// One request of the application, waiting for the next pump.
+#[derive(Debug)]
+pub enum Op {
+    ReserveKeys(Vec<KeyPress>),
+    SetLook(PageLook),
+    Open {
+        page: PageId,
+        host: HostWindow,
+        url: String,
+    },
+    Close(PageId),
+    Show(PageId),
+    HideAll,
+    SetOverlays(Vec<Overlay>),
+    SetInert(bool),
+    FocusPage(PageId),
+    FocusHost(HostWindow),
+    Navigate(PageId, String),
+    GoBack(PageId),
+    GoForward(PageId),
+    Reload {
+        page: PageId,
+        fresh: bool,
+    },
+    Zoom(PageId, Zoom),
+    OpenDevTools(PageId),
+    Fetch {
+        id: FetchId,
+        url: String,
+    },
+}
+
+/// Something being fetched for the application.
+#[derive(Default)]
+struct Fetch {
+    /// Keeps the request going.
+    request: Option<Urlrequest>,
+    body: Vec<u8>,
+    /// More arrived than is fetched this way; the request was cancelled.
+    too_large: bool,
+}
+
+/// The most that is fetched for the application in one request.
+const FETCH_LIMIT: usize = 32 * 1024 * 1024;
+
+struct Page {
+    /// `None` until CEF has created the browser, which it does a little after
+    /// being asked.
+    browser: Option<Browser>,
+    /// Where the page's window was last put.
+    placed: Option<Placement>,
+    /// An address asked for before the browser existed.
+    pending_url: Option<String>,
+    /// Where the page last said its icon is. A page may name the same icon
+    /// many times over; it is fetched once.
+    icon_url: Option<String>,
+    /// The background last reported for the page. `None` until one was.
+    background: Option<Option<[u8; 3]>>,
+    /// Keeps the page's answers about its background coming.
+    background_answers: Option<Registration>,
+}
+
+#[derive(Default)]
+struct State {
+    /// CEF's context is initialized: browsers can be created.
+    ready: bool,
+    /// The engine was shut down: nothing more is asked of CEF.
+    stopped: bool,
+    queue: VecDeque<Op>,
+    pages: HashMap<PageId, Page>,
+    fetches: HashMap<FetchId, Fetch>,
+    /// How pages look where they have not decided for themselves.
+    look: PageLook,
+    arrangement: Arrangement,
+    reserved_keys: HashSet<KeyPress>,
+    /// The page the application gave the keyboard to.
+    keyboard: Option<PageId>,
+    /// The browsers CEF has created and not yet destroyed.
+    live_browsers: usize,
+    /// The windows of browsers that are done closing, to destroy at the next
+    /// pump. See `do_close`.
+    doomed_windows: Vec<isize>,
+    pumping: bool,
+    pump_again: bool,
+}
+
+thread_local! {
+    static STATE: RefCell<State> = RefCell::new(State::default());
+}
+
+/// Reads or changes the state. `f` must not call into CEF or Win32.
+fn state<R>(f: impl FnOnce(&mut State) -> R) -> R {
+    STATE.with_borrow_mut(f)
+}
+
+/// What decides which requests pages may make. Global because CEF asks on
+/// its network thread.
+static FILTER: OnceLock<RequestFilter> = OnceLock::new();
+
+/// Where events go. Global because CEF asks for pump work from any thread.
+static EVENTS: OnceLock<UnboundedSender<Event>> = OnceLock::new();
+
+fn send(event: Event) {
+    if let Some(events) = EVENTS.get() {
+        // The receiver is gone only while the application shuts down.
+        let _ = events.unbounded_send(event);
+    }
+}
+
+fn send_page(page: PageId, event: PageEvent) {
+    send(Event::Page(page, event));
+}
+
+fn wake_now() {
+    send(Event::Wake {
+        delay: Duration::ZERO,
+    });
+}
+
+pub fn run_subprocess() -> Option<i32> {
+    let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
+    let args = Args::new();
+    let code = execute_process(Some(args.as_main_args()), None, std::ptr::null_mut());
+    (code >= 0).then_some(code)
+}
+
+pub fn start(config: &Config, events: UnboundedSender<Event>) -> Result<(), StartError> {
+    EVENTS.set(events).map_err(|_| StartError)?;
+    if let Some(filter) = &config.request_filter {
+        // Set once: the engine starts once in the life of a process.
+        let _ = FILTER.set(filter.clone());
+    }
+    let args = Args::new();
+    let mut app = EngineApp::new();
+    let path = |path: &std::path::Path| CefString::from(path.to_string_lossy().as_ref());
+    let background = opaque(config.look.background);
+    let settings = Settings {
+        // The sandbox needs CEF's bootstrap executable on Windows, which the
+        // application does not ship yet.
+        no_sandbox: 1,
+        external_message_pump: 1,
+        root_cache_path: path(&config.profile_dir),
+        // Without a cache path of its own, CEF keeps cookies and site data in
+        // memory only and forgets them when the application closes.
+        cache_path: path(&config.profile_dir.join("default")),
+        // Tabs are restored between runs, so the sessions of their sites are too.
+        persist_session_cookies: 1,
+        log_file: path(&config.profile_dir.join("engine.log")),
+        background_color: background,
+        ..Default::default()
+    };
+    let started = initialize(
+        Some(args.as_main_args()),
+        Some(&settings),
+        Some(&mut app),
+        std::ptr::null_mut(),
+    );
+    if started != 1 {
+        return Err(StartError);
+    }
+    state(|state| state.look = config.look);
+    Ok(())
+}
+
+/// A colour as CEF writes it, fully opaque.
+fn opaque([red, green, blue]: [u8; 3]) -> u32 {
+    let [red, green, blue] = [red, green, blue].map(u32::from);
+    0xFF00_0000 | red << 16 | green << 8 | blue
+}
+
+pub fn stop() {
+    let browsers: Option<Vec<Browser>> = state(|state| {
+        if std::mem::replace(&mut state.stopped, true) {
+            return None;
+        }
+        state.queue.clear();
+        Some(
+            state
+                .pages
+                .drain()
+                .filter_map(|(_, page)| page.browser)
+                .collect(),
+        )
+    });
+    let Some(browsers) = browsers else { return };
+    for browser in browsers {
+        if let Some(host) = browser.host() {
+            host.close_browser(1);
+        }
+    }
+    // CEF must see its browsers closed before it shuts down.
+    for _ in 0..200 {
+        destroy_doomed_windows();
+        do_message_loop_work();
+        if state(|state| state.live_browsers == 0) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    shutdown();
+}
+
+/// Puts the visible page in `area`, now. Moving a window needs nothing from
+/// CEF's own loop, so this does not wait for the pump.
+pub fn set_area(area: Rect) {
+    let stopped = state(|state| {
+        if !state.stopped {
+            state.arrangement.area = Some(area);
+        }
+        state.stopped
+    });
+    if !stopped {
+        lay_out();
+    }
+}
+
+pub fn ask(op: Op) {
+    let asked = state(|state| {
+        if !state.stopped {
+            state.queue.push_back(op);
+        }
+        !state.stopped
+    });
+    if asked {
+        wake_now();
+    }
+}
+
+pub fn pump() {
+    let entered = state(|state| {
+        if state.stopped {
+            return false;
+        }
+        if state.pumping {
+            // CEF dispatched a message that led back here. The work is done
+            // once the pump under way returns.
+            state.pump_again = true;
+            return false;
+        }
+        state.pumping = true;
+        true
+    });
+    if !entered {
+        return;
+    }
+    while let Some(op) = state(|state| state.ready.then(|| state.queue.pop_front()).flatten()) {
+        carry_out(op);
+    }
+    destroy_doomed_windows();
+    do_message_loop_work();
+    let again = state(|state| {
+        state.pumping = false;
+        std::mem::take(&mut state.pump_again)
+    });
+    if again {
+        wake_now();
+    }
+}
+
+/// Destroys the windows of the browsers that finished closing, which is what
+/// lets CEF destroy the browsers themselves.
+fn destroy_doomed_windows() {
+    for window in state(|state| std::mem::take(&mut state.doomed_windows)) {
+        win32::destroy(window as _);
+    }
+}
+
+fn browser_of(page: PageId) -> Option<Browser> {
+    state(|state| state.pages.get(&page)?.browser.clone())
+}
+
+fn carry_out(op: Op) {
+    log::debug!("carrying out {op:?}");
+    match op {
+        Op::ReserveKeys(keys) => state(|state| state.reserved_keys = keys.into_iter().collect()),
+        Op::Open { page, host, url } => open(page, host, &url),
+        Op::Close(page) => {
+            let browser = state(|state| {
+                if state.arrangement.shown == Some(page) {
+                    state.arrangement.shown = None;
+                }
+                state.pages.remove(&page).and_then(|page| page.browser)
+            });
+            if let Some(host) = browser.and_then(|browser| browser.host()) {
+                host.close_browser(1);
+            }
+        }
+        Op::Show(page) => {
+            state(|state| state.arrangement.shown = Some(page));
+            lay_out();
+            // It may have changed its colours while it was out of sight.
+            if let Some(browser) = browser_of(page) {
+                ask_background(&browser);
+            }
+        }
+        Op::SetLook(look) => {
+            let browsers: Vec<Browser> = state(|state| {
+                state.look = look;
+                state
+                    .pages
+                    .values()
+                    .filter_map(|page| page.browser.clone())
+                    .collect()
+            });
+            for browser in browsers {
+                prefer_scheme(&browser, look.scheme);
+            }
+        }
+        Op::HideAll => {
+            state(|state| state.arrangement.shown = None);
+            lay_out();
+        }
+        Op::SetOverlays(overlays) => {
+            state(|state| state.arrangement.overlays = overlays);
+            lay_out();
+        }
+        Op::SetInert(inert) => {
+            state(|state| state.arrangement.inert = inert);
+            lay_out();
+        }
+        Op::FocusPage(page) => {
+            state(|state| state.keyboard = Some(page));
+            if let Some(host) = browser_of(page).and_then(|browser| browser.host()) {
+                host.set_focus(1);
+            }
+        }
+        Op::FocusHost(host) => {
+            state(|state| state.keyboard = None);
+            win32::focus(host);
+        }
+        Op::Navigate(page, url) => match browser_of(page) {
+            Some(browser) => load(&browser, &url),
+            None => state(|state| {
+                if let Some(page) = state.pages.get_mut(&page) {
+                    page.pending_url = Some(url);
+                }
+            }),
+        },
+        Op::GoBack(page) => {
+            if let Some(browser) = browser_of(page) {
+                browser.go_back();
+            }
+        }
+        Op::GoForward(page) => {
+            if let Some(browser) = browser_of(page) {
+                browser.go_forward();
+            }
+        }
+        Op::Reload { page, fresh } => {
+            if let Some(browser) = browser_of(page) {
+                if fresh {
+                    browser.reload_ignore_cache();
+                } else {
+                    browser.reload();
+                }
+            }
+        }
+        Op::Zoom(page, zoom) => {
+            if let Some(host) = browser_of(page).and_then(|browser| browser.host()) {
+                // A level is a power of 1.2: half a level is about 10%.
+                let level = match zoom {
+                    Zoom::In => host.zoom_level() + 0.5,
+                    Zoom::Out => host.zoom_level() - 0.5,
+                    Zoom::Reset => 0.,
+                };
+                host.set_zoom_level(level.clamp(-7.5, 9.));
+            }
+        }
+        Op::Fetch { id, url } => fetch(id, &url),
+        Op::OpenDevTools(page) => {
+            if let Some(host) = browser_of(page).and_then(|browser| browser.host()) {
+                let window = WindowInfo::default()
+                    .set_as_popup(sys::HWND(std::ptr::null_mut()), "Developer tools");
+                host.show_dev_tools(Some(&window), None, Some(&BrowserSettings::default()), None);
+            }
+        }
+    }
+}
+
+fn open(page: PageId, host: HostWindow, url: &str) {
+    state(|state| {
+        state.pages.insert(
+            page,
+            Page {
+                browser: None,
+                placed: None,
+                pending_url: None,
+                icon_url: None,
+                background: None,
+                background_answers: None,
+            },
+        )
+    });
+    let window = WindowInfo {
+        runtime_style: RuntimeStyle::ALLOY,
+        ..Default::default()
+    }
+    .set_as_child(
+        sys::HWND(win32::host_handle(host).cast()),
+        &cef::Rect::default(),
+    );
+    // Created hidden: the page is shown once it is laid out, so that a page
+    // opened in the background never flashes over the visible one.
+    let window = WindowInfo {
+        style: window.style & !win32::VISIBLE_STYLE,
+        ..window
+    };
+    let mut client = PageClient::new(page);
+    let settings = BrowserSettings {
+        background_color: opaque(state(|state| state.look.background)),
+        ..Default::default()
+    };
+    browser_host_create_browser(
+        Some(&window),
+        Some(&mut client),
+        Some(&CefString::from(url)),
+        Some(&settings),
+        None,
+        None,
+    );
+}
+
+/// Tells a page which colour scheme the user prefers.
+///
+/// Chromium takes the preference from the system, and lets it be overridden
+/// in one way only: page by page, as its developer tools do. The override
+/// holds for the life of the page, across the documents it loads.
+fn prefer_scheme(browser: &Browser, scheme: ColorScheme) {
+    let preferred = match scheme {
+        // No override: the page follows the system again.
+        ColorScheme::System => "",
+        ColorScheme::Light => "light",
+        ColorScheme::Dark => "dark",
+    };
+    let message = format!(
+        r#"{{"id":1,"method":"Emulation.setEmulatedMedia","params":{{"features":[{{"name":"prefers-color-scheme","value":"{preferred}"}}]}}}}"#
+    );
+    if let Some(host) = browser.host() {
+        host.send_dev_tools_message(Some(message.as_bytes()));
+    }
+}
+
+/// Asks a page for the colour behind its content. The answer comes to its
+/// [`BackgroundAnswers`].
+fn ask_background(browser: &Browser) {
+    if let Some(host) = browser.host() {
+        host.send_dev_tools_message(Some(background::request().as_bytes()));
+    }
+}
+
+/// Starts fetching `url` for the application.
+fn fetch(id: FetchId, url: &str) {
+    let failed = || send(Event::Fetched(id, Err(FetchError::Network)));
+    let Some(mut request) = request_create() else {
+        return failed();
+    };
+    request.set_url(Some(&CefString::from(url)));
+    request.set_method(Some(&CefString::from("GET")));
+    state(|state| state.fetches.insert(id, Fetch::default()));
+    let mut client = FetchClient::new(id);
+    // Without a request context of its own, the request uses the engine's:
+    // its network settings and its cache. Stored credentials are not sent
+    // unless a flag asks for them, and none does.
+    let running = urlrequest_create(Some(&mut request), Some(&mut client), None);
+    let started = running.is_some();
+    // Dropped out of the state's borrow when the fetch is already over.
+    let _over = state(|state| match state.fetches.get_mut(&id) {
+        Some(fetch) if started => {
+            fetch.request = running;
+            None
+        }
+        _ => state.fetches.remove(&id).map(|fetch| (fetch, running)),
+    });
+    if !started {
+        failed();
+    }
+}
+
+wrap_urlrequest_client! {
+    struct FetchClient {
+        id: FetchId,
+    }
+
+    impl UrlrequestClient {
+        fn on_download_data(
+            &self,
+            request: Option<&mut Urlrequest>,
+            data: *const u8,
+            data_length: usize,
+        ) {
+            if data.is_null() || data_length == 0 {
+                return;
+            }
+            // SAFETY: CEF gives `data_length` bytes at `data`, which stay
+            // valid until this call returns.
+            let bytes = unsafe { std::slice::from_raw_parts(data, data_length) };
+            let id = self.id;
+            let too_large = state(|state| {
+                let Some(fetch) = state.fetches.get_mut(&id) else {
+                    return false;
+                };
+                if fetch.body.len() + bytes.len() > FETCH_LIMIT {
+                    fetch.too_large = true;
+                    fetch.body = Vec::new();
+                } else if !fetch.too_large {
+                    fetch.body.extend_from_slice(bytes);
+                }
+                fetch.too_large
+            });
+            if too_large && let Some(request) = request {
+                request.cancel();
+            }
+        }
+
+        fn on_request_complete(&self, request: Option<&mut Urlrequest>) {
+            let id = self.id;
+            let Some(fetch) = state(|state| state.fetches.remove(&id)) else {
+                return;
+            };
+            let finished = request
+                .as_ref()
+                .is_some_and(|request| request.request_status() == UrlrequestStatus::SUCCESS);
+            let status = request
+                .and_then(|request| request.response())
+                .map_or(0, |response| response.status());
+            let result = if fetch.too_large {
+                Err(FetchError::TooLarge)
+            } else if !finished {
+                Err(FetchError::Network)
+            } else if !(200..300).contains(&status) {
+                Err(FetchError::Status(u16::try_from(status).unwrap_or(0)))
+            } else {
+                Ok(fetch.body)
+            };
+            log::debug!("{id:?} is over: {:?}", result.as_ref().map(Vec::len));
+            send(Event::Fetched(id, result));
+        }
+    }
+}
+
+/// What a request is for, as the application is told. `None` for the page
+/// itself, which the application is not asked about.
+fn kind_of(resource: ResourceType) -> Option<ResourceKind> {
+    Some(match resource {
+        ResourceType::MAIN_FRAME | ResourceType::NAVIGATION_PRELOAD_MAIN_FRAME => return None,
+        ResourceType::SUB_FRAME | ResourceType::NAVIGATION_PRELOAD_SUB_FRAME => ResourceKind::Frame,
+        ResourceType::STYLESHEET => ResourceKind::Stylesheet,
+        ResourceType::SCRIPT
+        | ResourceType::WORKER
+        | ResourceType::SHARED_WORKER
+        | ResourceType::SERVICE_WORKER => ResourceKind::Script,
+        ResourceType::IMAGE | ResourceType::FAVICON => ResourceKind::Image,
+        ResourceType::FONT_RESOURCE => ResourceKind::Font,
+        ResourceType::MEDIA => ResourceKind::Media,
+        ResourceType::OBJECT | ResourceType::PLUGIN_RESOURCE => ResourceKind::Object,
+        ResourceType::XHR => ResourceKind::Fetch,
+        ResourceType::PING | ResourceType::CSP_REPORT => ResourceKind::Ping,
+        _ => ResourceKind::Other,
+    })
+}
+
+// Refuses the request it is made for.
+wrap_resource_request_handler! {
+    struct Refusal;
+
+    impl ResourceRequestHandler {
+        fn on_before_resource_load(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _request: Option<&mut Request>,
+            _callback: Option<&mut Callback>,
+        ) -> ReturnValue {
+            ReturnValue::CANCEL
+        }
+    }
+}
+
+wrap_dev_tools_message_observer! {
+    struct BackgroundAnswers {
+        page: PageId,
+    }
+
+    impl DevToolsMessageObserver {
+        fn on_dev_tools_method_result(
+            &self,
+            _browser: Option<&mut Browser>,
+            message_id: c_int,
+            success: c_int,
+            result: Option<&[u8]>,
+        ) {
+            if message_id != background::REQUEST || success == 0 {
+                return;
+            }
+            let Some(Ok(color)) = result.map(background::read) else {
+                return;
+            };
+            let page = self.page;
+            let changed = state(|state| {
+                state
+                    .pages
+                    .get_mut(&page)
+                    .is_some_and(|entry| entry.background.replace(color) != Some(color))
+            });
+            if changed {
+                send_page(page, PageEvent::Background(color));
+            }
+        }
+    }
+}
+
+fn load(browser: &Browser, url: &str) {
+    if let Some(frame) = browser.main_frame() {
+        frame.load_url(Some(&CefString::from(url)));
+    }
+}
+
+/// Puts every page's window where the arrangement says, touching only the
+/// pages whose placement changed.
+fn lay_out() {
+    let moved: Vec<(Browser, Placement)> = state(|state| {
+        let State {
+            pages, arrangement, ..
+        } = state;
+        // CEF creates a browser a moment after being asked. Until the page to
+        // show has one, the page it replaces stays: the user never sees the
+        // gap between the two.
+        let awaited = arrangement
+            .shown
+            .and_then(|shown| pages.get(&shown))
+            .is_some_and(|page| page.browser.is_none());
+        if awaited {
+            return Vec::new();
+        }
+        pages
+            .iter_mut()
+            .filter_map(|(id, page)| {
+                let browser = page.browser.clone()?;
+                let wanted = arrangement.placement_of(*id);
+                if page.placed.as_ref() == Some(&wanted) {
+                    return None;
+                }
+                page.placed = Some(wanted.clone());
+                Some((browser, wanted))
+            })
+            .collect()
+    });
+    for (browser, placement) in moved {
+        let Some(host) = browser.host() else { continue };
+        let window = host.window_handle().0;
+        if window.is_null() {
+            continue;
+        }
+        win32::place(window.cast(), &placement);
+        // A hidden page stops drawing and slows its timers down.
+        host.was_hidden(c_int::from(placement == Placement::Hidden));
+    }
+}
+
+/// Switches that stop Chromium's own background traffic to Google services.
+const QUIET_SWITCHES: &[&str] = &[
+    "disable-background-networking",
+    "disable-component-update",
+    "disable-domain-reliability",
+    "disable-sync",
+    "no-pings",
+    "no-default-browser-check",
+];
+
+wrap_app! {
+    struct EngineApp;
+
+    impl App {
+        fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
+            Some(EngineProcessHandler::new())
+        }
+
+        fn on_before_command_line_processing(
+            &self,
+            process_type: Option<&CefString>,
+            command_line: Option<&mut CommandLine>,
+        ) {
+            // An empty process type is the application's own process.
+            let in_browser_process = process_type.is_none_or(|kind| kind.to_string().is_empty());
+            if let (true, Some(command_line)) = (in_browser_process, command_line) {
+                for switch in QUIET_SWITCHES {
+                    command_line.append_switch(Some(&CefString::from(*switch)));
+                }
+                // Scrollbars that lie over the page and show while scrolling,
+                // instead of a permanent gutter with arrows.
+                command_line.append_switch_with_value(
+                    Some(&CefString::from("enable-features")),
+                    Some(&CefString::from("OverlayScrollbar")),
+                );
+            }
+        }
+    }
+}
+
+wrap_browser_process_handler! {
+    struct EngineProcessHandler;
+
+    impl BrowserProcessHandler {
+        fn on_context_initialized(&self) {
+            state(|state| state.ready = true);
+            wake_now();
+        }
+
+        fn on_schedule_message_pump_work(&self, delay_ms: i64) {
+            send(Event::Wake {
+                delay: Duration::from_millis(delay_ms.max(0).unsigned_abs()),
+            });
+        }
+    }
+}
+
+wrap_client! {
+    struct PageClient {
+        page: PageId,
+    }
+
+    impl Client {
+        fn life_span_handler(&self) -> Option<LifeSpanHandler> {
+            Some(PageLifeSpan::new(self.page))
+        }
+
+        fn display_handler(&self) -> Option<DisplayHandler> {
+            Some(PageDisplay::new(self.page))
+        }
+
+        fn load_handler(&self) -> Option<LoadHandler> {
+            Some(PageLoad::new(self.page))
+        }
+
+        fn request_handler(&self) -> Option<RequestHandler> {
+            Some(PageRequests::new(self.page))
+        }
+
+        fn keyboard_handler(&self) -> Option<KeyboardHandler> {
+            Some(PageKeyboard::new(self.page))
+        }
+    }
+}
+
+wrap_life_span_handler! {
+    struct PageLifeSpan {
+        page: PageId,
+    }
+
+    impl LifeSpanHandler {
+        /// A page that asks for a new window gets a new tab instead, which
+        /// the application opens: the engine never makes windows of its own.
+        fn on_before_popup(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _popup_id: c_int,
+            target_url: Option<&CefString>,
+            _target_frame_name: Option<&CefString>,
+            target_disposition: WindowOpenDisposition,
+            _user_gesture: c_int,
+            _popup_features: Option<&PopupFeatures>,
+            _window_info: Option<&mut WindowInfo>,
+            _client: Option<&mut Option<Client>>,
+            _settings: Option<&mut BrowserSettings>,
+            _extra_info: Option<&mut Option<DictionaryValue>>,
+            _no_javascript_access: Option<&mut c_int>,
+        ) -> c_int {
+            if let Some(url) = target_url.map(CefString::to_string).filter(|url| !url.is_empty()) {
+                send_page(self.page, PageEvent::OpenRequested {
+                    url,
+                    background: target_disposition == WindowOpenDisposition::NEW_BACKGROUND_TAB,
+                });
+            }
+            1
+        }
+
+        fn on_after_created(&self, browser: Option<&mut Browser>) {
+            let Some(browser) = browser.cloned() else { return };
+            let page = self.page;
+            let answers = browser.host().and_then(|host| {
+                host.add_dev_tools_message_observer(Some(&mut BackgroundAnswers::new(page)))
+            });
+            let wanted = state(|state| {
+                state.live_browsers += 1;
+                let entry = state.pages.get_mut(&page)?;
+                entry.browser = Some(browser.clone());
+                entry.background_answers = answers;
+                Some((
+                    entry.pending_url.take(),
+                    state.keyboard == Some(page),
+                    state.look.scheme,
+                ))
+            });
+            let Some((pending_url, has_keyboard, scheme)) = wanted else {
+                // The page was closed while CEF was creating its browser.
+                if let Some(host) = browser.host() {
+                    host.close_browser(1);
+                }
+                return;
+            };
+            lay_out();
+            if scheme != ColorScheme::System {
+                prefer_scheme(&browser, scheme);
+            }
+            if let Some(url) = pending_url {
+                load(&browser, &url);
+            }
+            if has_keyboard && let Some(host) = browser.host() {
+                host.set_focus(1);
+            }
+        }
+
+        /// A browser is ready to close. Left to itself, CEF would now ask the
+        /// top-level window to close, as if the browser were the whole
+        /// application. The engine closes only the page: it takes the closing
+        /// upon itself and destroys the browser's own window, from the pump
+        /// rather than from inside this call.
+        fn do_close(&self, browser: Option<&mut Browser>) -> c_int {
+            let window = browser
+                .and_then(|browser| browser.host())
+                .map(|host| host.window_handle().0 as isize);
+            if let Some(window) = window.filter(|window| *window != 0) {
+                state(|state| state.doomed_windows.push(window));
+                wake_now();
+            }
+            1
+        }
+
+        fn on_before_close(&self, browser: Option<&mut Browser>) {
+            let page = self.page;
+            state(|state| {
+                state.live_browsers = state.live_browsers.saturating_sub(1);
+                // The entry is still there when the window was destroyed from
+                // outside, with the host window. A page reopened under the
+                // same id has another browser and is left alone.
+                let same_browser = match (state.pages.get(&page), browser) {
+                    (Some(Page { browser: Some(known), .. }), Some(closing)) => {
+                        known.identifier() == closing.identifier()
+                    }
+                    _ => false,
+                };
+                if same_browser {
+                    state.pages.remove(&page);
+                }
+            });
+        }
+    }
+}
+
+wrap_display_handler! {
+    struct PageDisplay {
+        page: PageId,
+    }
+
+    impl DisplayHandler {
+        fn on_title_change(&self, browser: Option<&mut Browser>, title: Option<&CefString>) {
+            let title = title.map(CefString::to_string).unwrap_or_default();
+            send_page(self.page, PageEvent::Title(title));
+            // A page tells nobody when its colours change. It is asked at the
+            // moments it is most likely to have changed them: as it loads,
+            // and when it changes what it calls itself.
+            if let Some(browser) = browser {
+                ask_background(browser);
+            }
+        }
+
+        fn on_address_change(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            url: Option<&CefString>,
+        ) {
+            if frame.is_some_and(|frame| frame.is_main() != 0) {
+                let url = url.map(CefString::to_string).unwrap_or_default();
+                send_page(self.page, PageEvent::Url(url));
+            }
+        }
+
+        fn on_loading_progress_change(&self, browser: Option<&mut Browser>, progress: f64) {
+            send_page(self.page, PageEvent::Progress(progress as f32));
+            if let Some(browser) = browser {
+                ask_background(browser);
+            }
+        }
+
+        fn on_favicon_urlchange(
+            &self,
+            browser: Option<&mut Browser>,
+            icon_urls: Option<&mut CefStringList>,
+        ) {
+            // The list is read by taking it: a clone of it reads as empty.
+            let url = icon_urls.and_then(|urls| std::mem::take(urls).into_iter().next());
+            let host = browser.and_then(|browser| browser.host());
+            log::debug!("{:?} names its icon: {url:?}", self.page);
+            // Some pages name their icon again and again, as they are resized
+            // for one. The same address is the same icon.
+            let page = self.page;
+            let known = state(|state| {
+                let Some(entry) = state.pages.get_mut(&page) else {
+                    return true;
+                };
+                let known = entry.icon_url == url;
+                entry.icon_url.clone_from(&url);
+                known
+            });
+            if known {
+                return;
+            }
+            if let (Some(url), Some(host)) = (url, host) {
+                // Fetched by the engine like the page's other resources: it
+                // goes through the same cache, cookies and blocking.
+                let mut downloaded = IconDownloaded::new(self.page);
+                host.download_image(Some(&CefString::from(url.as_str())), 1, 64, 0, Some(&mut downloaded));
+            }
+        }
+    }
+}
+
+wrap_download_image_callback! {
+    struct IconDownloaded {
+        page: PageId,
+    }
+
+    impl DownloadImageCallback {
+        fn on_download_image_finished(
+            &self,
+            _image_url: Option<&CefString>,
+            http_status_code: c_int,
+            image: Option<&mut Image>,
+        ) {
+            let Some(image) = image else {
+                log::debug!("the icon of {:?} was not fetched: status {http_status_code}", self.page);
+                // Not known after all: the page may name it again.
+                let page = self.page;
+                state(|state| {
+                    if let Some(entry) = state.pages.get_mut(&page) {
+                        entry.icon_url = None;
+                    }
+                });
+                return;
+            };
+            let (mut width, mut height) = (0, 0);
+            let Some(png) = image.as_png(1., 1, Some(&mut width), Some(&mut height)) else {
+                log::debug!("the icon of {:?} could not be read as an image", self.page);
+                return;
+            };
+            let mut bytes = vec![0u8; png.size()];
+            let read = png.data(Some(&mut bytes), 0);
+            bytes.truncate(read);
+            log::debug!("the icon of {:?}: {width}x{height}, {read} bytes", self.page);
+            if !bytes.is_empty() {
+                send_page(self.page, PageEvent::Icon(bytes));
+            }
+        }
+    }
+}
+
+wrap_load_handler! {
+    struct PageLoad {
+        page: PageId,
+    }
+
+    impl LoadHandler {
+        fn on_loading_state_change(
+            &self,
+            browser: Option<&mut Browser>,
+            is_loading: c_int,
+            can_go_back: c_int,
+            can_go_forward: c_int,
+        ) {
+            if let Some(browser) = browser {
+                ask_background(browser);
+            }
+            send_page(self.page, PageEvent::Load {
+                loading: is_loading != 0,
+                can_go_back: can_go_back != 0,
+                can_go_forward: can_go_forward != 0,
+            });
+        }
+    }
+}
+
+wrap_request_handler! {
+    struct PageRequests {
+        page: PageId,
+    }
+
+    impl RequestHandler {
+        /// Asks the application whether the page may make a request. Called
+        /// on CEF's network thread: nothing here touches the engine's state.
+        fn resource_request_handler(
+            &self,
+            browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            _is_navigation: c_int,
+            _is_download: c_int,
+            request_initiator: Option<&CefString>,
+            _disable_default_handling: Option<&mut c_int>,
+        ) -> Option<ResourceRequestHandler> {
+            let filter = FILTER.get()?;
+            let request = request?;
+            let kind = kind_of(request.resource_type())?;
+            let text = |text: CefStringUserfree| CefString::from(&text).to_string();
+            // The page in the tab, or failing that who the engine says the
+            // request is for.
+            let page_url = browser
+                .and_then(|browser| browser.main_frame())
+                .map(|frame| text(frame.url()))
+                .filter(|url| !url.is_empty())
+                .or_else(|| Some(text(request.first_party_for_cookies())).filter(|url| !url.is_empty()))
+                .or_else(|| request_initiator.map(CefString::to_string))
+                .unwrap_or_default();
+            let asked = ResourceRequest {
+                url: text(request.url()),
+                page_url,
+                kind,
+            };
+            if filter(&asked) {
+                // The engine handles the request as it would have.
+                return None;
+            }
+            log::debug!("{:?} was refused {:?} {}", self.page, asked.kind, asked.url);
+            Some(Refusal::new())
+        }
+
+        /// A link the user opened for a new tab, with the middle button or
+        /// a modifier.
+        fn on_open_urlfrom_tab(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            target_url: Option<&CefString>,
+            target_disposition: WindowOpenDisposition,
+            _user_gesture: c_int,
+        ) -> c_int {
+            if let Some(url) = target_url.map(CefString::to_string).filter(|url| !url.is_empty()) {
+                send_page(self.page, PageEvent::OpenRequested {
+                    url,
+                    background: target_disposition == WindowOpenDisposition::NEW_BACKGROUND_TAB,
+                });
+            }
+            1
+        }
+    }
+}
+
+wrap_keyboard_handler! {
+    struct PageKeyboard {
+        page: PageId,
+    }
+
+    impl KeyboardHandler {
+        /// The page sees keys before the application does. The application's
+        /// reserved keys are taken here, before the page can use them.
+        fn on_pre_key_event(
+            &self,
+            _browser: Option<&mut Browser>,
+            event: Option<&KeyEvent>,
+            _os_event: Option<&mut sys::MSG>,
+            _is_keyboard_shortcut: Option<&mut c_int>,
+        ) -> c_int {
+            let Some(event) = event.filter(|event| event.type_ == KeyEventType::RAWKEYDOWN) else {
+                return 0;
+            };
+            let Some(press) = keys::key_press(event.windows_key_code, event.modifiers) else {
+                return 0;
+            };
+            if !state(|state| state.reserved_keys.contains(&press)) {
+                return 0;
+            }
+            send_page(self.page, PageEvent::KeyPressed(press));
+            1
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_application_is_asked_about_resources_and_not_about_the_page() {
+        assert_eq!(kind_of(ResourceType::MAIN_FRAME), None);
+        assert_eq!(kind_of(ResourceType::SUB_FRAME), Some(ResourceKind::Frame));
+        assert_eq!(kind_of(ResourceType::SCRIPT), Some(ResourceKind::Script));
+        assert_eq!(kind_of(ResourceType::XHR), Some(ResourceKind::Fetch));
+        assert_eq!(kind_of(ResourceType::PING), Some(ResourceKind::Ping));
+        assert_eq!(kind_of(ResourceType::PREFETCH), Some(ResourceKind::Other));
+    }
+}

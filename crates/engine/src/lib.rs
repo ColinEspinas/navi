@@ -1,0 +1,415 @@
+//! The web engine behind the browser.
+//!
+//! The rest of the application knows the engine only through this crate's
+//! interface: it asks for pages by [`PageId`], says where they go in its
+//! window, and receives what happens in them as [`Event`]s. That the engine
+//! is Chromium, embedded with CEF, and that a page is a child window on
+//! Windows, stays in here.
+//!
+//! # How to use it
+//!
+//! * The executable calls [`run_subprocess`] first thing in `main`: the engine
+//!   runs its renderer and utility processes from the same executable.
+//! * [`Engine::start`] is called once, on the main thread. Every method of
+//!   [`Engine`] must be called on that thread; the type cannot leave it.
+//! * A method of [`Engine`] does not act at once. It queues what was asked,
+//!   and the engine does it during [`Engine::pump`], in the order asked. So a
+//!   method can be called from anywhere in the UI code, including while the UI
+//!   toolkit is in the middle of an update. The one exception says so: it
+//!   only places a window, which must be done in the frame the application
+//!   is drawing.
+//! * [`Engine::pump`] is called whenever an [`Event::Wake`] arrives, after the
+//!   delay it gives. It must be called from the top of the event loop, not
+//!   from inside the UI toolkit's update: the engine dispatches window
+//!   messages while it works, and those reach the application's own window.
+//!
+//! * What a page asks the network for can be refused: see [`RequestFilter`].
+//!   It is the one thing the engine asks the application from its own
+//!   threads.
+//!
+//! Only Windows is supported so far.
+
+#[cfg(not(windows))]
+compile_error!("the engine only supports Windows so far");
+
+mod backend;
+mod background;
+mod keys;
+mod layout;
+mod win32;
+
+use futures::channel::mpsc::UnboundedSender;
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use std::{fmt, marker::PhantomData, path::PathBuf, sync::Arc, time::Duration};
+
+/// Names a page. The application chooses the ids and never reuses one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct PageId(pub u64);
+
+/// Names something fetched with [`Engine::fetch`]. The application chooses
+/// the ids and never reuses one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct FetchId(pub u64);
+
+/// A rectangle in device pixels, relative to the host window's content.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Rect {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+/// A part of the page area that the application draws over and wants the
+/// mouse in: a popup, a floating bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Overlay {
+    pub rect: Rect,
+    /// The radius of its corners, in device pixels.
+    pub radius: i32,
+}
+
+/// A key pressed with modifiers. The key is named in lower case: a letter or
+/// digit, or a name such as `tab`, `left`, `f5`, `=`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct KeyPress {
+    pub key: String,
+    pub ctrl: bool,
+    pub shift: bool,
+    pub alt: bool,
+}
+
+/// The application's window, in which pages are shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HostWindow(isize);
+
+impl HostWindow {
+    /// `None` when the window is not one this engine can put pages in.
+    pub fn of(window: &impl HasWindowHandle) -> Option<Self> {
+        match window.window_handle().ok()?.as_raw() {
+            RawWindowHandle::Win32(handle) => Some(Self(handle.hwnd.get())),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Zoom {
+    In,
+    Out,
+    Reset,
+}
+
+pub enum Event {
+    /// The engine has work to do: call [`Engine::pump`] after `delay`.
+    Wake { delay: Duration },
+    /// Something happened in a page.
+    Page(PageId, PageEvent),
+    /// What [`Engine::fetch`] was asked for arrived, or did not.
+    Fetched(FetchId, Result<Vec<u8>, FetchError>),
+}
+
+impl fmt::Debug for Event {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Event::Wake { delay } => f.debug_struct("Wake").field("delay", delay).finish(),
+            Event::Page(page, event) => f.debug_tuple("Page").field(page).field(event).finish(),
+            // What was fetched may be megabytes: its length says enough.
+            Event::Fetched(id, result) => f
+                .debug_tuple("Fetched")
+                .field(id)
+                .field(&result.as_ref().map(Vec::len))
+                .finish(),
+        }
+    }
+}
+
+/// Why something was not fetched.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FetchError {
+    /// The server was not reached, or the transfer did not finish.
+    Network,
+    /// The server answered with this status instead of the content.
+    Status(u16),
+    /// The content is larger than the engine fetches this way.
+    TooLarge,
+}
+
+impl fmt::Display for FetchError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            FetchError::Network => f.write_str("the server was not reached"),
+            FetchError::Status(status) => write!(f, "the server answered {status}"),
+            FetchError::TooLarge => f.write_str("the content is too large"),
+        }
+    }
+}
+
+impl std::error::Error for FetchError {}
+
+/// A request a page makes for one of the things it is made of.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResourceRequest {
+    pub url: String,
+    /// The address of the page the request is made for: the one in the tab,
+    /// also when the request comes from a frame inside it. Empty when the
+    /// engine does not know.
+    pub page_url: String,
+    pub kind: ResourceKind,
+}
+
+/// What a page asks for a resource to do with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ResourceKind {
+    /// A page inside the page.
+    Frame,
+    Stylesheet,
+    Script,
+    Image,
+    Font,
+    Media,
+    Object,
+    /// Data a script asks for.
+    Fetch,
+    /// A report sent without expecting an answer.
+    Ping,
+    Other,
+}
+
+/// Says whether a page may make a request: `false` refuses it, and the page
+/// is told the resource could not be loaded.
+///
+/// The engine asks before each request a page makes for a resource, on its
+/// own threads and for several requests at once, and waits for the answer:
+/// it must come quickly. It is never asked about the page itself, which is
+/// where the user chose to go, nor about what [`Engine::fetch`] fetches.
+///
+/// Not every request passes here yet: those of a page's service worker and
+/// its WebSocket connections do not.
+pub type RequestFilter = Arc<dyn Fn(&ResourceRequest) -> bool + Send + Sync>;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum PageEvent {
+    Title(String),
+    /// The address of the page changed.
+    Url(String),
+    Load {
+        loading: bool,
+        can_go_back: bool,
+        can_go_forward: bool,
+    },
+    /// How much of the page has loaded, from 0 to 1.
+    Progress(f32),
+    /// The site's icon, as a PNG file. Sent when the page names another
+    /// icon than the one it had.
+    Icon(Vec<u8>),
+    /// The colour the page paints behind its content, as red, green and
+    /// blue, or `None` when it names none: what the page looks like where it
+    /// has drawn nothing yet. Sent when it changes.
+    Background(Option<[u8; 3]>),
+    /// A reserved key was pressed while the page had the keyboard. The page
+    /// did not receive it. See [`Engine::reserve_keys`].
+    KeyPressed(KeyPress),
+    /// The page asked for an address to be opened in a new tab: a link meant
+    /// for a new tab or window, or one the user opened that way.
+    OpenRequested {
+        url: String,
+        background: bool,
+    },
+}
+
+/// Whether pages are told the user prefers light or dark: what a site reads
+/// to choose its own colours.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ColorScheme {
+    /// As the system is.
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+/// How pages look where they have not decided for themselves.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PageLook {
+    pub scheme: ColorScheme,
+    /// The colour of a page before its document is drawn, as red, green and
+    /// blue: what the user sees while a page starts loading.
+    pub background: [u8; 3],
+}
+
+pub struct Config {
+    /// Where the engine keeps the user's cookies, cache and site data.
+    pub profile_dir: PathBuf,
+    /// How pages look to begin with. See [`Engine::set_page_look`].
+    pub look: PageLook,
+    /// What decides which requests pages may make. Without one, all of them.
+    pub request_filter: Option<RequestFilter>,
+}
+
+#[derive(Debug)]
+pub struct StartError;
+
+impl fmt::Display for StartError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the web engine could not start")
+    }
+}
+
+impl std::error::Error for StartError {}
+
+/// When this process is one of the engine's own (a renderer, the GPU
+/// process), runs it and returns its exit code: the caller must then exit
+/// without doing anything else. Returns `None` in the application's process.
+pub fn run_subprocess() -> Option<i32> {
+    backend::run_subprocess()
+}
+
+/// The running engine.
+///
+/// It must be shut down with [`Engine::shut_down`] before the process exits.
+/// Dropping it does so too, which is only right where `shut_down` may be
+/// called: prefer the explicit call.
+pub struct Engine {
+    /// The engine belongs to the thread that started it.
+    _main_thread_only: PhantomData<*const ()>,
+}
+
+impl Engine {
+    /// Starts the engine. It can be started once in the life of a process.
+    pub fn start(config: Config, events: UnboundedSender<Event>) -> Result<Self, StartError> {
+        backend::start(&config, events)?;
+        Ok(Self {
+            _main_thread_only: PhantomData,
+        })
+    }
+
+    /// Lets the engine work: it carries out what was asked of it since the
+    /// last call, then runs its own pending tasks. See the crate's
+    /// documentation for where this may be called from.
+    pub fn pump(&self) {
+        backend::pump();
+    }
+
+    /// Closes every page and stops the engine. Like [`Engine::pump`], it must
+    /// be called from the top of the event loop. Afterwards the other methods
+    /// do nothing.
+    pub fn shut_down(&self) {
+        backend::stop();
+    }
+
+    /// The keys the application keeps for itself. When one is pressed while a
+    /// page has the keyboard, the page does not receive it and
+    /// [`PageEvent::KeyPressed`] is sent instead.
+    pub fn reserve_keys(&self, keys: impl IntoIterator<Item = KeyPress>) {
+        backend::ask(backend::Op::ReserveKeys(keys.into_iter().collect()));
+    }
+
+    /// Changes how pages look where they have not decided for themselves.
+    /// The colour scheme changes for the pages already open too; the
+    /// background, for the pages opened from now on.
+    pub fn set_page_look(&self, look: PageLook) {
+        backend::ask(backend::Op::SetLook(look));
+    }
+
+    /// Creates a page in `host` and loads `url` in it. The page stays hidden
+    /// until it is shown.
+    pub fn open_page(&self, page: PageId, host: HostWindow, url: &str) {
+        backend::ask(backend::Op::Open {
+            page,
+            host,
+            url: url.to_string(),
+        });
+    }
+
+    /// Destroys a page.
+    pub fn close_page(&self, page: PageId) {
+        backend::ask(backend::Op::Close(page));
+    }
+
+    /// Makes `page` the visible one. The others are hidden and stop drawing.
+    pub fn show_page(&self, page: PageId) {
+        backend::ask(backend::Op::Show(page));
+    }
+
+    /// Hides every page: for when the application shows something of its own
+    /// where the page was.
+    pub fn hide_pages(&self) {
+        backend::ask(backend::Op::HideAll);
+    }
+
+    /// Where the visible page goes in the host window.
+    ///
+    /// Unlike the other methods, this one acts at once: the application calls
+    /// it while it draws a frame, and the page must be in its new place when
+    /// that frame is shown, or the two are seen apart for a moment.
+    pub fn set_page_area(&self, area: Rect) {
+        backend::set_area(area);
+    }
+
+    /// The parts of the page area that the application draws over and wants
+    /// the mouse in. Replaces the previous ones.
+    pub fn set_overlays(&self, overlays: Vec<Overlay>) {
+        backend::ask(backend::Op::SetOverlays(overlays));
+    }
+
+    /// While pages are inert, the mouse over them goes to the host window:
+    /// for when the application shows something modal over the page.
+    pub fn set_pages_inert(&self, inert: bool) {
+        backend::ask(backend::Op::SetInert(inert));
+    }
+
+    /// Gives the keyboard to a page.
+    pub fn focus_page(&self, page: PageId) {
+        backend::ask(backend::Op::FocusPage(page));
+    }
+
+    /// Gives the keyboard to the host window, taking it from any page.
+    pub fn focus_host(&self, host: HostWindow) {
+        backend::ask(backend::Op::FocusHost(host));
+    }
+
+    pub fn navigate(&self, page: PageId, url: &str) {
+        backend::ask(backend::Op::Navigate(page, url.to_string()));
+    }
+
+    pub fn go_back(&self, page: PageId) {
+        backend::ask(backend::Op::GoBack(page));
+    }
+
+    pub fn go_forward(&self, page: PageId) {
+        backend::ask(backend::Op::GoForward(page));
+    }
+
+    /// Reloads a page; `fresh` fetches everything again instead of using the cache.
+    pub fn reload(&self, page: PageId, fresh: bool) {
+        backend::ask(backend::Op::Reload { page, fresh });
+    }
+
+    pub fn zoom(&self, page: PageId, zoom: Zoom) {
+        backend::ask(backend::Op::Zoom(page, zoom));
+    }
+
+    /// Fetches what is at `url` and reports it as [`Event::Fetched`]. The
+    /// request is the browser's own and not a page's: it carries none of the
+    /// user's cookies and does not pass the [`RequestFilter`]. It goes through
+    /// the engine's network stack, so through the proxy the user's system is
+    /// set to.
+    pub fn fetch(&self, id: FetchId, url: &str) {
+        backend::ask(backend::Op::Fetch {
+            id,
+            url: url.to_string(),
+        });
+    }
+
+    /// Opens the developer tools of a page, in a window of their own.
+    pub fn open_dev_tools(&self, page: PageId) {
+        backend::ask(backend::Op::OpenDevTools(page));
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        backend::stop();
+    }
+}

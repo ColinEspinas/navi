@@ -1,0 +1,140 @@
+//! option row — one row of a list the user picks from: search results, menu
+//! items, suggestions.
+//!
+//! A row does not light up by itself: the rows of a list share one highlight,
+//! which the list draws and glides between them. Put option rows in a
+//! [`GlideList`](crate::GlideList) with rows as tall as [`OptionRow::HEIGHT`].
+
+use crate::{ActiveTheme as _, tokens};
+use gpui::{
+    AnyElement, App, ClickEvent, ElementId, InteractiveElement as _, IntoElement,
+    ParentElement as _, RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window, div, prelude::FluentBuilder as _, px,
+};
+
+type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+
+#[derive(IntoElement)]
+pub struct OptionRow {
+    id: ElementId,
+    height: f32,
+    leading: Option<AnyElement>,
+    text: SharedString,
+    description: Option<SharedString>,
+    meta: Option<AnyElement>,
+    on_click: Option<ClickHandler>,
+}
+
+impl OptionRow {
+    /// The large row of the option scale, in pixels.
+    pub const HEIGHT: f32 = 36.;
+    /// The height of a row in the list of a select or a menu.
+    pub const HEIGHT_MD: f32 = 30.;
+    /// The corners of a row, and of the highlight under it.
+    pub const RADIUS: f32 = tokens::RADIUS_CHIP;
+
+    pub fn new(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            height: Self::HEIGHT,
+            leading: None,
+            text: text.into(),
+            description: None,
+            meta: None,
+            on_click: None,
+        }
+    }
+
+    /// What leads the row: an icon, or a site's own icon.
+    /// Makes the row this tall instead of [`OptionRow::HEIGHT`]. The list it
+    /// is in must be told the same.
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = height;
+        self
+    }
+
+    pub fn leading(mut self, leading: impl IntoElement) -> Self {
+        self.leading = Some(leading.into_any_element());
+        self
+    }
+
+    /// A second, quieter run after the label. It gives way to the label.
+    pub fn description(mut self, description: impl Into<SharedString>) -> Self {
+        self.description = Some(description.into());
+        self
+    }
+
+    /// A trailing note or shortcut.
+    pub fn meta(mut self, meta: impl IntoElement) -> Self {
+        self.meta = Some(meta.into_any_element());
+        self
+    }
+
+    pub fn on_click(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_click = Some(Box::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for OptionRow {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = cx.theme().colors();
+        div()
+            .id(self.id)
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(tokens::SPACE_2))
+            .h(px(self.height))
+            .px(px(tokens::SPACE_2))
+            .rounded(px(Self::RADIUS))
+            .text_size(px(tokens::TEXT_DENSE))
+            .text_color(colors.ink)
+            .cursor_pointer()
+            // Pressed: the background only, as every row.
+            .active(|style| style.bg(colors.hover_2))
+            .when_some(self.leading, |row, leading| {
+                row.child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .size(px(16.))
+                        .text_color(colors.ink_3)
+                        .child(leading),
+                )
+            })
+            .child(
+                div()
+                    .min_w_0()
+                    .max_w(gpui::relative(0.7))
+                    .truncate()
+                    .child(self.text),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(tokens::TEXT_XS))
+                    .text_color(colors.ink_2)
+                    .when_some(self.description, |description, text| {
+                        description.child(text)
+                    }),
+            )
+            .when_some(self.meta, |row, meta| {
+                row.child(
+                    div()
+                        .flex_none()
+                        .text_size(px(tokens::TEXT_2XS))
+                        .text_color(colors.ink_2)
+                        .child(meta),
+                )
+            })
+            .when_some(self.on_click, |row, handler| row.on_click(handler))
+    }
+}

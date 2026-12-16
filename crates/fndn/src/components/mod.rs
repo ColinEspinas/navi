@@ -1,0 +1,19 @@
+//! The components. Each follows the fndn component of the same name: its
+//! sizes, colors and states come from that component's recipe.
+
+pub mod alert_dialog;
+pub mod button;
+pub mod card;
+pub mod glide_list;
+pub mod input_group;
+pub mod kbd;
+pub mod option_row;
+pub mod progress_line;
+pub mod segmented_control;
+pub mod select;
+pub mod spinner;
+pub mod switch;
+pub mod table;
+pub mod tabs;
+pub mod text_field;
+pub mod tooltip;
