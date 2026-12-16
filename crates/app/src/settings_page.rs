@@ -1,10 +1,10 @@
 //! The settings page: what the user can choose about the browser.
 //!
-//! The page's title, a strip of tabs that sorts the settings by what they
-//! are about, and under it groups of settings. A group says what it is about
-//! and has a row for each setting: its name and what it does in a column on
-//! the left, its control in a column on the right, a line between rows.
-//! What is easier shown than named is chosen from small pictures.
+//! It follows fndn's settings screen: the page's title, a strip of tabs that
+//! sorts the settings by what they are about, and under it cards whose rows
+//! each name a setting, say what it does and end with its control. What is
+//! easier shown than named, the theme and the layout, is chosen from small
+//! pictures of the window.
 //!
 //! The page shows the settings it is given and reports each change as an
 //! [`Intent`]; the shell keeps them, applies them and saves them. A change
@@ -15,7 +15,7 @@ mod choices;
 
 use crate::{
     blocking::{Blocking, Status},
-    history_page,
+    history_page, page_area,
     shell::{Intent, IntentHandler},
 };
 use blocker::DEFAULT_LISTS;
@@ -25,10 +25,10 @@ use browser_core::{
     calendar::Clock,
     settings::{Appearance, Layout, Motion},
 };
-use choices::{Choices, system_picture, window_picture};
+use choices::{Choices, window_picture};
 use fndn::{
-    ActiveTheme as _, AlertDialog, Button, ButtonSize, ButtonVariant, Kbd, SegmentedControl,
-    Select, Shape, Switch, Tabs, tokens,
+    ActiveTheme as _, AlertDialog, Button, ButtonSize, ButtonVariant, Card, CardBody, Kbd,
+    SegmentedControl, Select, Shape, Switch, Tabs, tokens,
 };
 use gpui::{
     AnyElement, App, ClickEvent, FontWeight, InteractiveElement as _, IntoElement,
@@ -37,14 +37,7 @@ use gpui::{
 };
 use std::rc::Rc;
 
-/// The widths of the page, of the column that names the settings, and the
-/// least the column of their controls keeps before it goes under the names.
-const WIDTH: f32 = 880.;
-const NAMES_WIDTH: f32 = 280.;
-const CONTROLS_MIN_WIDTH: f32 = 240.;
-const SELECT_WIDTH: f32 = 200.;
-/// How wide the list of exempt sites gets.
-const SITES_WIDTH: f32 = 360.;
+const SELECT_WIDTH: f32 = 176.;
 /// How many chords are shown for a command that has several.
 const CHORDS_SHOWN: usize = 2;
 
@@ -176,7 +169,7 @@ impl SettingsPage {
         }
     }
 
-    fn general(&self) -> Vec<Group> {
+    fn general(&self) -> Vec<AnyElement> {
         let reopen = self.change(|settings, on| settings.restore_tabs = on == 1);
         let engine = self.settings.search_engine();
         let engines = SEARCH_ENGINES
@@ -196,28 +189,34 @@ impl SettingsPage {
                 self.change(|settings, choice| settings.set_search_engine(&SEARCH_ENGINES[choice])),
             );
         vec![
-            Group::new("Startup")
-                .description("What the browser opens with.")
-                .row(Row::new(
+            card(
+                Card::new().title("Startup"),
+                vec![Row::new(
                     "Reopen tabs",
                     "Start with the tabs that were open last time.",
                     Switch::new("restore-tabs", self.settings.restore_tabs)
                         .on_change(move |on, window, cx| reopen(usize::from(on), window, cx)),
-                )),
-            Group::new("Search")
-                .description("What you type in the command bar that is not an address.")
-                .row(Row::new(
+                )],
+            ),
+            card(
+                Card::new()
+                    .title("Search")
+                    .description("From the command bar."),
+                vec![Row::new(
                     "Search engine",
                     format!(
                         "Where a search goes. A bang sends one search elsewhere: !{} for {}.",
                         engine.bang, engine.name
                     ),
                     engines,
-                )),
+                )],
+            ),
         ]
     }
 
-    fn appearance(&self, cx: &App) -> Vec<Group> {
+    fn appearance(&self, cx: &App) -> Vec<AnyElement> {
+        let (light, dark) = (&tokens::LIGHT, &tokens::DARK);
+        let current = cx.theme().colors();
         let layout = self.settings.layout;
         let theme = Appearance::ALL
             .iter()
@@ -227,33 +226,24 @@ impl SettingsPage {
                     position(&Appearance::ALL, self.settings.appearance),
                 ),
                 |choices, appearance| {
-                    let (picture, hint) = match appearance {
-                        Appearance::System => (system_picture(layout), "As your system is."),
-                        Appearance::Light => (
-                            window_picture(&tokens::LIGHT, layout),
-                            "Bright, for the day.",
-                        ),
-                        Appearance::Dark => {
-                            (window_picture(&tokens::DARK, layout), "Dim, easy at night.")
-                        }
+                    let picture = match appearance {
+                        // Half of each: it is one or the other with the system.
+                        Appearance::System => window_picture(light, dark, layout),
+                        Appearance::Light => window_picture(light, light, layout),
+                        Appearance::Dark => window_picture(dark, dark, layout),
                     };
-                    choices.option(picture, appearance.label(), hint)
+                    choices.option(picture, appearance.label())
                 },
             )
             .on_change(
                 self.change(|settings, choice| settings.appearance = Appearance::ALL[choice]),
             );
-        let palette = cx.theme().colors();
         let layouts = Layout::ALL
             .iter()
             .fold(
                 Choices::new("layout", position(&Layout::ALL, layout)),
                 |choices, layout| {
-                    choices.option(
-                        window_picture(palette, *layout),
-                        layout.label(),
-                        layout.hint(),
-                    )
+                    choices.option(window_picture(current, current, *layout), layout.label())
                 },
             )
             .on_change(self.change(|settings, choice| settings.layout = Layout::ALL[choice]));
@@ -265,109 +255,87 @@ impl SettingsPage {
             )
             .shape(Shape::Rounded)
             .on_change(self.change(|settings, choice| settings.motion = Motion::ALL[choice]));
-        vec![
-            Group::new("Appearance")
-                .description("How the browser looks, and the sites in it.")
-                .row(Row::new(
+        vec![card(
+            Card::new()
+                .title("Appearance")
+                .description("How the browser looks, and the sites in it."),
+            vec![
+                Row::new(
                     "Theme",
-                    "Sites that have a light and a dark look follow the browser.",
+                    "Light, dark, or as your system is. Sites that have both follow.",
                     theme,
-                ))
-                .row(Row::new(
-                    "Layout",
-                    "Where the sidebar stands in the window.",
+                )
+                .tall(),
+                Row::new(
+                    "Sidebar",
+                    "Which side of the window the sidebar stands on.",
                     layouts,
-                ))
-                .row(Row::new(
+                )
+                .tall(),
+                Row::new(
                     "Motion",
                     "Reduced keeps fades and drops what travels across the screen.",
                     motion,
-                )),
-        ]
+                ),
+            ],
+        )]
     }
 
-    /// The blocker: whether it is on, what it did, and the sites it leaves
-    /// alone.
-    fn blocking(&self, cx: &App) -> Group {
+    /// The card of the blocker: whether it is on, what it did, and the
+    /// sites it leaves alone.
+    fn blocking(&self, cx: &App) -> AnyElement {
         let colors = cx.theme().colors();
         let toggle = self.change(|settings, on| settings.blocking = on == 1);
-        // An exempt site is named by its place among them: the settings hold
-        // them in the order they are shown.
-        let block_again = Rc::new(self.change(|settings, place| {
-            let site = settings.exempt_sites().nth(place).map(str::to_string);
-            if let Some(site) = site {
-                settings.set_exempt(&site, false);
-            }
-        }));
-        let sites = self
-            .settings
-            .exempt_sites()
-            .enumerate()
-            .map(|(place, site)| {
-                let block_again = block_again.clone();
+        let mut rows = vec![Row::new(
+            "Block ads and trackers",
+            format!(
+                "Requests for ads and trackers are refused before they leave your computer. \
+                 To leave a site alone, run “{}” from the command bar.",
+                Command::ToggleBlocking.label()
+            ),
+            Switch::new("blocking", self.settings.blocking)
+                .on_change(move |on, window, cx| toggle(usize::from(on), window, cx)),
+        )];
+        if self.settings.blocking {
+            rows.push(Row::new(
+                "Refused requests",
+                "Since the browser started.",
                 div()
-                    .flex()
-                    .items_center()
-                    .gap(px(tokens::SPACE_4))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(SharedString::from(site.to_string())),
-                    )
-                    .child(
-                        Button::new(("block-again", place))
-                            .label("Block again")
-                            .size(ButtonSize::Sm)
-                            .shape(Shape::Rounded)
-                            .on_click(move |_, window, cx| block_again(place, window, cx)),
-                    )
-            })
-            .collect::<Vec<_>>();
-        let sites = if sites.is_empty() {
-            div().text_color(colors.ink_3).child("None")
-        } else {
-            div()
-                .flex()
-                .flex_col()
-                .w(px(SITES_WIDTH))
-                .max_w_full()
-                .gap(px(tokens::SPACE_2))
-                .children(sites)
-        };
-
-        Group::new("Ads and trackers")
-            .description(self.blocking.summary())
-            .row(Row::new(
-                "Block ads and trackers",
-                "What the filter lists name as an ad or a tracker is refused before it leaves \
-                 your computer.",
-                Switch::new("blocking", self.settings.blocking)
-                    .on_change(move |on, window, cx| toggle(usize::from(on), window, cx)),
-            ))
-            .when(self.settings.blocking, |group| {
-                group
-                    .row(Row::new(
-                        "Refused requests",
-                        "Since the browser started.",
-                        div()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(grouped(self.blocking.refused)),
-                    ))
-                    .row(Row::new(
-                        "Allowed sites",
-                        format!(
-                            "Nothing is blocked on these sites. Add the one you are on with \
-                             “{}” in the command bar.",
-                            Command::ToggleBlocking.label()
-                        ),
-                        sites,
-                    ))
-            })
+                    .text_size(px(tokens::TEXT_SM))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(colors.ink_2)
+                    .child(grouped(self.blocking.refused)),
+            ));
+            // An exempt site is named by its place among them: the settings
+            // hold them in the order they are shown.
+            let block_again = Rc::new(self.change(|settings, place| {
+                let site = settings.exempt_sites().nth(place).map(str::to_string);
+                if let Some(site) = site {
+                    settings.set_exempt(&site, false);
+                }
+            }));
+            for (place, site) in self.settings.exempt_sites().enumerate() {
+                let block_again = block_again.clone();
+                rows.push(Row::new(
+                    site.to_string(),
+                    "Nothing is blocked on this site.",
+                    Button::new(("block-again", place))
+                        .label("Block again")
+                        .size(ButtonSize::Sm)
+                        .shape(Shape::Rounded)
+                        .on_click(move |_, window, cx| block_again(place, window, cx)),
+                ));
+            }
+        }
+        card(
+            Card::new()
+                .title("Ads and trackers")
+                .description(self.blocking.summary()),
+            rows,
+        )
     }
 
-    fn privacy(&self, window: &mut Window, cx: &mut App) -> Vec<Group> {
+    fn privacy(&self, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
         let remembered = self.pages_remembered;
         let confirming = window.use_keyed_state("confirming-clear-history", cx, |_, _| false);
         let is_confirming = *confirming.read(cx);
@@ -404,9 +372,11 @@ impl SettingsPage {
             });
         vec![
             self.blocking(cx),
-            Group::new("History")
-                .description("Kept on this computer only.")
-                .row(Row::new(
+            card(
+                Card::new()
+                    .title("History")
+                    .description("Kept on this computer only."),
+                vec![Row::new(
                     "Visited pages",
                     match remembered {
                         0 => "No page is remembered yet.".to_string(),
@@ -420,10 +390,13 @@ impl SettingsPage {
                         .size(ButtonSize::Sm)
                         .shape(Shape::Rounded)
                         .on_click(show_history),
-                ))
-                // The red-edged button says what the row is. The filled red
-                // is kept for the dialog, where it is decided.
-                .row(Row::new(
+                )],
+            ),
+            // The zone says what it is by its title and its red-edged button.
+            // The filled red is kept for the dialog, where it is decided.
+            card(
+                Card::new().title("Danger zone").danger().child(dialog),
+                vec![Row::new(
                     "Clear history",
                     "Forget every page you visited. Open tabs, cookies and site data stay.",
                     Button::new("clear-history")
@@ -436,25 +409,40 @@ impl SettingsPage {
                             let open = confirm(true);
                             move |_, _, cx| open(cx)
                         }),
-                ))
-                .child(dialog),
+                )],
+            ),
         ]
     }
 
-    fn shortcuts(&self) -> Vec<Group> {
-        vec![self.shortcuts.iter().fold(
-            Group::new("Keyboard shortcuts").description("They cannot be changed yet."),
-            |group, shortcut| {
-                group.row(Row::short(
-                    shortcut.command.clone(),
+    fn shortcuts(&self, cx: &App) -> Vec<AnyElement> {
+        let line = cx.theme().colors().line_soft;
+        let last = self.shortcuts.len().saturating_sub(1);
+        vec![
+            Card::new()
+                .title("Keyboard shortcuts")
+                .description("They cannot be changed yet.")
+                .children(self.shortcuts.iter().enumerate().map(|(index, shortcut)| {
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(tokens::SPACE_2))
-                        .children(shortcut.chords.iter().cloned().map(Kbd::new)),
-                ))
-            },
-        )]
+                        .gap(px(tokens::SPACE_4))
+                        .min_h(px(36.))
+                        .px(px(tokens::SPACE_3))
+                        .text_size(px(tokens::TEXT_SM))
+                        .border_color(line)
+                        .when(index < last, |row| row.border_b_1())
+                        .child(div().flex_1().min_w_0().child(shortcut.command.clone()))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .gap(px(tokens::SPACE_2))
+                                .children(shortcut.chords.iter().cloned().map(Kbd::new)),
+                        )
+                }))
+                .into_any_element(),
+        ]
     }
 }
 
@@ -462,11 +450,11 @@ impl RenderOnce for SettingsPage {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let shown = window.use_keyed_state("settings-section", cx, |_, _| Section::General);
         let section = *shown.read(cx);
-        let groups = match section {
+        let cards = match section {
             Section::General => self.general(),
             Section::Appearance => self.appearance(cx),
             Section::Privacy => self.privacy(window, cx),
-            Section::Shortcuts => self.shortcuts(),
+            Section::Shortcuts => self.shortcuts(cx),
         };
         let tabs = Section::ALL
             .iter()
@@ -494,11 +482,11 @@ impl RenderOnce for SettingsPage {
                     .flex()
                     .flex_col()
                     .flex_none()
-                    .w(px(WIDTH))
+                    .w(px(page_area::COLUMN_WIDTH))
                     .max_w_full()
                     .px(px(tokens::SPACE_6))
                     .py(px(32.))
-                    .gap(px(tokens::SPACE_5))
+                    .gap(px(tokens::SPACE_4))
                     // The page's one title.
                     .child(
                         div()
@@ -508,14 +496,7 @@ impl RenderOnce for SettingsPage {
                             .child("Settings"),
                     )
                     .child(tabs)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .pt(px(tokens::SPACE_2))
-                            .gap(px(tokens::SPACE_6))
-                            .children(groups),
-                    ),
+                    .children(cards),
             )
     }
 }
@@ -541,89 +522,28 @@ fn position<T: PartialEq>(choices: &[T], choice: T) -> usize {
         .unwrap_or(0)
 }
 
-/// Settings that go together: what they are about, then a row for each,
-/// with a line under the heading and between the rows.
-#[derive(IntoElement)]
-struct Group {
-    title: &'static str,
-    description: Option<SharedString>,
-    rows: Vec<Row>,
-    /// What belongs with the group and has no place of its own: a dialog.
-    others: Vec<AnyElement>,
+/// `card` with a row for each setting, a line between them.
+fn card(card: Card, rows: Vec<Row>) -> AnyElement {
+    let last = rows.len().saturating_sub(1);
+    card.children(
+        rows.into_iter()
+            .enumerate()
+            .map(|(place, row)| row.divided(place < last)),
+    )
+    .into_any_element()
 }
 
-impl Group {
-    fn new(title: &'static str) -> Self {
-        Self {
-            title,
-            description: None,
-            rows: Vec::new(),
-            others: Vec::new(),
-        }
-    }
-
-    fn description(mut self, description: impl Into<SharedString>) -> Self {
-        self.description = Some(description.into());
-        self
-    }
-
-    fn row(mut self, row: Row) -> Self {
-        self.rows.push(row);
-        self
-    }
-
-    fn child(mut self, other: impl IntoElement) -> Self {
-        self.others.push(other.into_any_element());
-        self
-    }
-
-    fn when(self, condition: bool, then: impl FnOnce(Self) -> Self) -> Self {
-        if condition { then(self) } else { self }
-    }
-}
-
-impl RenderOnce for Group {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let colors = cx.theme().colors();
-        let last = self.rows.len().saturating_sub(1);
-        div()
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .pb(px(tokens::SPACE_4))
-                    .border_b_1()
-                    .border_color(colors.line_soft)
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(self.title))
-                    .when_some(self.description, |heading, description| {
-                        heading.child(
-                            div()
-                                .text_size(px(tokens::TEXT_SM))
-                                .text_color(colors.ink_2)
-                                .child(description),
-                        )
-                    }),
-            )
-            .children(self.rows.into_iter().enumerate().map(|(place, row)| {
-                div()
-                    .border_color(colors.line_soft)
-                    .when(place < last, |line| line.border_b_1())
-                    .child(row)
-            }))
-            .children(self.others)
-    }
-}
-
-/// A setting: its name and what it does on the left, its control on the
-/// right. In a window too narrow for both, the control goes under the name.
+/// A setting: its name and what it does, and its control at the end.
 #[derive(IntoElement)]
 struct Row {
     title: SharedString,
-    hint: Option<SharedString>,
+    hint: SharedString,
     control: AnyElement,
+    /// A line parts the row from the next.
+    divided: bool,
+    /// The control is taller than the name and what it does: they start at
+    /// its top, and are not centred beside it.
+    tall: bool,
 }
 
 impl Row {
@@ -634,67 +554,57 @@ impl Row {
     ) -> Self {
         Self {
             title: title.into(),
-            hint: Some(hint.into()),
+            hint: hint.into(),
             control: control.into_any_element(),
+            divided: false,
+            tall: false,
         }
     }
 
-    /// A row of a list of many: one line, with nothing to explain.
-    fn short(title: impl Into<SharedString>, control: impl IntoElement) -> Self {
-        Self {
-            title: title.into(),
-            hint: None,
-            control: control.into_any_element(),
-        }
+    fn tall(mut self) -> Self {
+        self.tall = true;
+        self
+    }
+
+    fn divided(mut self, divided: bool) -> Self {
+        self.divided = divided;
+        self
     }
 }
 
 impl RenderOnce for Row {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let short = self.hint.is_none();
-        div()
-            .flex()
-            .flex_wrap()
-            .gap_x(px(tokens::SPACE_6))
-            .gap_y(px(tokens::SPACE_3))
-            .map(|row| {
-                if short {
-                    row.items_center()
-                        .py(px(tokens::SPACE_2))
-                        .text_size(px(tokens::TEXT_SM))
-                } else {
-                    row.items_start().py(px(tokens::SPACE_5))
-                }
-            })
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_none()
-                    .w(px(NAMES_WIDTH))
-                    .max_w_full()
-                    .gap(px(2.))
-                    .child(
-                        div()
-                            .when(!short, |title| title.font_weight(FontWeight::MEDIUM))
-                            .child(self.title),
-                    )
-                    .when_some(self.hint, |names, hint| {
-                        names.child(
+        CardBody::new().divided(self.divided).child(
+            div()
+                .flex()
+                .flex_wrap()
+                .map(|row| {
+                    if self.tall {
+                        row.items_start()
+                    } else {
+                        row.items_center()
+                    }
+                })
+                .justify_between()
+                .gap_x(px(tokens::SPACE_6))
+                .gap_y(px(tokens::SPACE_2))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w(px(200.))
+                        .gap(px(2.))
+                        .child(self.title)
+                        .child(
                             div()
                                 .text_size(px(tokens::TEXT_SM))
                                 .text_color(cx.theme().colors().ink_2)
-                                .child(hint),
-                        )
-                    }),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_w(px(CONTROLS_MIN_WIDTH))
-                    .child(self.control),
-            )
+                                .child(self.hint),
+                        ),
+                )
+                .child(div().flex_none().child(self.control)),
+        )
     }
 }
 

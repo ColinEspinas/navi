@@ -105,18 +105,11 @@ pub enum Layout {
 impl Layout {
     pub const ALL: [Layout; 2] = [Layout::SidebarLeft, Layout::SidebarRight];
 
+    /// The side of the window the sidebar stands on.
     pub fn label(self) -> &'static str {
         match self {
-            Layout::SidebarLeft => "Sidebar left",
-            Layout::SidebarRight => "Sidebar right",
-        }
-    }
-
-    /// What the layout is, in a few words.
-    pub fn hint(self) -> &'static str {
-        match self {
-            Layout::SidebarLeft => "Tabs before the page.",
-            Layout::SidebarRight => "Tabs after the page.",
+            Layout::SidebarLeft => "Left",
+            Layout::SidebarRight => "Right",
         }
     }
 }

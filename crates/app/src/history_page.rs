@@ -5,6 +5,7 @@
 //! copy of the history as the shell last gave it. It changes nothing itself:
 //! it tells the shell what the user asked for.
 
+use crate::page_area;
 use browser_core::{
     History, address,
     calendar::{Clock, Period},
@@ -22,7 +23,6 @@ use gpui::{
 use std::{collections::HashMap, rc::Rc, sync::Arc};
 
 /// The measure of the column: wide enough for a title beside its site.
-const WIDTH: f32 = 860.;
 const PERIOD_WIDTH: f32 = 176.;
 const WHEN_WIDTH: f32 = 150.;
 const SITE_ICON: f32 = 16.;
@@ -265,7 +265,7 @@ impl Render for HistoryPage {
                 div()
                     .flex()
                     .flex_col()
-                    .w(px(WIDTH))
+                    .w(px(page_area::COLUMN_WIDTH))
                     .max_w_full()
                     .h_full()
                     .min_h_0()

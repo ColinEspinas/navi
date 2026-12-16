@@ -1,12 +1,12 @@
 //! A choice among a few things that are easier shown than named.
 //!
 //! Each option is a small picture of what choosing it gives, with its name
-//! and a few words under it. The chosen one is edged in the accent and
-//! ticked at its corner.
+//! under it. The chosen one is edged in the accent and ticked.
 //!
-//! The pictures of the browser's own window are here too: they are drawn
-//! from the same colours as the window, so they cannot fall out of step
-//! with it.
+//! The pictures of the browser's own window are here too. They are drawn
+//! from the window's colours, so they cannot fall out of step with it, and
+//! every measure in them is a multiple of four: on a display scaled by 125%
+//! their parts still fall on whole device pixels.
 
 use browser_core::settings::Layout;
 use fndn::{
@@ -21,11 +21,14 @@ use gpui::{
 };
 use std::rc::Rc;
 
-const PICTURE_WIDTH: f32 = 160.;
-const PICTURE_HEIGHT: f32 = 100.;
-/// The tick of the chosen option, and how far it stands out of the corner.
-const TICK: f32 = 20.;
-const TICK_OUT: f32 = 7.;
+const PICTURE_WIDTH: f32 = 120.;
+const PICTURE_HEIGHT: f32 = 80.;
+/// The corners of a picture, and of the edge drawn around it.
+const PICTURE_RADIUS: f32 = tokens::RADIUS_CONTROL;
+/// The tick of the chosen option, and how far inside the picture's corner
+/// it sits.
+const TICK: f32 = 16.;
+const TICK_INSET: f32 = 8.;
 
 type ChangeHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
@@ -40,7 +43,6 @@ pub struct Choices {
 struct Choice {
     picture: AnyElement,
     name: SharedString,
-    hint: SharedString,
 }
 
 impl Choices {
@@ -54,17 +56,12 @@ impl Choices {
         }
     }
 
-    /// Adds an option. Its picture is as large as [`window_picture`] is.
-    pub fn option(
-        mut self,
-        picture: impl IntoElement,
-        name: impl Into<SharedString>,
-        hint: impl Into<SharedString>,
-    ) -> Self {
+    /// Adds an option. Its picture is as large as [`window_picture`] is and
+    /// rounds its own corners: nothing here clips it.
+    pub fn option(mut self, picture: impl IntoElement, name: impl Into<SharedString>) -> Self {
         self.options.push(Choice {
             picture: picture.into_any_element(),
             name: name.into(),
-            hint: hint.into(),
         });
         self
     }
@@ -92,10 +89,12 @@ impl RenderOnce for Choices {
             spread_radius: px(width),
             inset: false,
         };
-        let radius = px(tokens::RADIUS_CONTROL);
+        let radius = px(PICTURE_RADIUS);
 
-        div().flex().flex_wrap().gap(px(tokens::SPACE_4)).children(
-            options.into_iter().enumerate().map(|(place, option)| {
+        div()
+            .flex()
+            .gap(px(tokens::SPACE_3))
+            .children(options.into_iter().enumerate().map(|(place, option)| {
                 let key = |part: &str| {
                     ElementId::NamedInteger(format!("{id}-{part}").into(), place as u64)
                 };
@@ -107,19 +106,17 @@ impl RenderOnce for Choices {
                     cx,
                 );
                 let (hovered, on_hover) = motion::hover(key("hover"), window, cx);
+                // Inside the picture, at the corner every picture leaves empty.
                 let tick = div()
                     .absolute()
-                    .top(px(-TICK_OUT))
-                    .right(px(-TICK_OUT))
+                    .bottom(px(TICK_INSET))
+                    .right(px(TICK_INSET))
                     .flex()
                     .items_center()
                     .justify_center()
                     .size(px(TICK))
                     .rounded_full()
                     .bg(colors.accent)
-                    // Set off from the edge it sits on.
-                    .border_2()
-                    .border_color(colors.surface)
                     .opacity(is_chosen)
                     .child(
                         Icon::new(IconName::Check)
@@ -128,19 +125,11 @@ impl RenderOnce for Choices {
                     );
                 let picture = div()
                     .relative()
-                    .w_full()
+                    .flex_none()
+                    .w(px(PICTURE_WIDTH))
                     .h(px(PICTURE_HEIGHT))
-                    .mb(px(tokens::SPACE_2))
                     .rounded(radius)
-                    // The edges are outside the picture: what clips it is a
-                    // box inside.
-                    .child(
-                        div()
-                            .size_full()
-                            .rounded(radius)
-                            .overflow_hidden()
-                            .child(option.picture),
-                    )
+                    .child(option.picture)
                     .elevated(
                         radius,
                         vec![
@@ -155,8 +144,7 @@ impl RenderOnce for Choices {
                     .flex()
                     .flex_col()
                     .flex_none()
-                    .w(px(PICTURE_WIDTH))
-                    .gap(px(2.))
+                    .gap(px(tokens::SPACE_2))
                     .cursor_pointer()
                     .on_hover(on_hover)
                     .when_some(on_change.clone(), |option, on_change| {
@@ -167,107 +155,75 @@ impl RenderOnce for Choices {
                         div()
                             .text_size(px(tokens::TEXT_SM))
                             .font_weight(FontWeight::MEDIUM)
+                            .text_color(mix(colors.ink_2, colors.ink, is_chosen))
                             .child(option.name),
                     )
-                    .child(
-                        div()
-                            .text_size(px(tokens::TEXT_SM))
-                            .text_color(colors.ink_2)
-                            .child(option.hint),
-                    )
-            }),
-        )
+            }))
     }
 }
 
-/// The browser's window, very small: its sidebar and a page, in the colours
-/// of `palette` and laid out as `layout` says.
-pub fn window_picture(palette: &'static Palette, layout: Layout) -> Div {
-    let line = |width: f32, color: Rgba| {
+/// The browser's window, very small: the sidebar with a few tabs and the
+/// page beside it, laid out as `layout` says. Its left half is in the
+/// colours of `left` and its right half in those of `right`: one palette
+/// twice shows a theme, two show a window that follows the system.
+///
+/// It is made of two halves that each round their outer corners, and no
+/// part of it reaches a corner: it needs no clipping.
+pub fn window_picture(left: &'static Palette, right: &'static Palette, layout: Layout) -> Div {
+    const HALF: f32 = PICTURE_WIDTH / 2.;
+    const SIDEBAR: f32 = 32.;
+    const GUTTER: f32 = 4.;
+    const PAGE_RADIUS: f32 = 4.;
+
+    let sidebar = |palette: &'static Palette| {
+        let tab = |color: Rgba| div().w(px(16.)).h(px(4.)).rounded(px(2.)).bg(color);
         div()
+            .flex()
+            .flex_col()
             .flex_none()
-            .w(px(width))
-            .h(px(4.))
-            .rounded(px(2.))
-            .bg(color)
+            .w(px(SIDEBAR))
+            .pt(px(12.))
+            .px(px(8.))
+            .gap(px(4.))
+            .child(tab(palette.ink_2))
+            .child(tab(palette.line_strong))
+            .child(tab(palette.line_strong))
     };
-    let tab = |fill: Option<Rgba>, title: f32, color: Rgba| {
+    let page = |palette: &'static Palette| div().flex_1().my(px(GUTTER)).bg(palette.surface);
+    let gutter = || div().flex_none().w(px(GUTTER));
+    let half = |palette: &'static Palette| {
         div()
             .flex()
             .flex_none()
-            .items_center()
-            .h(px(10.))
-            .px(px(3.))
-            .rounded(px(3.))
-            .when_some(fill, |tab, fill| tab.bg(fill))
-            .child(line(title, color))
-    };
-    let sidebar = div()
-        .flex()
-        .flex_col()
-        .flex_none()
-        .w(px(46.))
-        .h_full()
-        .p(px(5.))
-        .gap(px(2.))
-        // Where the address is.
-        .child(
-            div()
-                .flex_none()
-                .h(px(10.))
-                .mb(px(3.))
-                .rounded(px(3.))
-                .bg(palette.hover),
-        )
-        .child(tab(Some(palette.hover_2), 20., palette.ink_2))
-        .child(tab(None, 26., palette.ink_3))
-        .child(tab(None, 16., palette.ink_3));
-    let page = div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_w_0()
-        .my(px(5.))
-        .p(px(8.))
-        .gap(px(5.))
-        .rounded(px(4.))
-        .bg(palette.surface)
-        .child(line(34., palette.ink_3))
-        .child(line(72., palette.line_strong))
-        .child(line(54., palette.line_strong));
-    let gutter = div().flex_none().w(px(5.));
-    let window = div()
-        .flex()
-        .flex_none()
-        .w(px(PICTURE_WIDTH))
-        .h(px(PICTURE_HEIGHT))
-        .bg(palette.canvas);
-    match layout {
-        Layout::SidebarLeft => window.child(sidebar).child(page).child(gutter),
-        Layout::SidebarRight => window.child(gutter).child(page).child(sidebar),
-    }
-}
-
-/// The window as it follows the system: light on one half and dark on the
-/// other.
-pub fn system_picture(layout: Layout) -> Div {
-    let half = |palette: &'static Palette, hidden: f32| {
-        div()
-            .flex_none()
-            .w(px(PICTURE_WIDTH / 2.))
+            .w(px(HALF))
             .h_full()
-            .overflow_hidden()
-            .child(
-                div()
-                    .relative()
-                    .left(px(-hidden))
-                    .child(window_picture(palette, layout)),
-            )
+            .bg(palette.canvas)
+    };
+    let left_half = half(left).rounded_l(px(PICTURE_RADIUS));
+    let right_half = half(right).rounded_r(px(PICTURE_RADIUS));
+
+    let (left_half, right_half) = match layout {
+        Layout::SidebarLeft => (
+            left_half
+                .child(sidebar(left))
+                .child(page(left).rounded_l(px(PAGE_RADIUS))),
+            right_half
+                .child(page(right).rounded_r(px(PAGE_RADIUS)))
+                .child(gutter()),
+        ),
+        Layout::SidebarRight => (
+            left_half
+                .child(gutter())
+                .child(page(left).rounded_l(px(PAGE_RADIUS))),
+            right_half
+                .child(page(right).rounded_r(px(PAGE_RADIUS)))
+                .child(sidebar(right)),
+        ),
     };
     div()
         .flex()
         .w(px(PICTURE_WIDTH))
         .h(px(PICTURE_HEIGHT))
-        .child(half(&tokens::LIGHT, 0.))
-        .child(half(&tokens::DARK, PICTURE_WIDTH / 2.))
+        .child(left_half)
+        .child(right_half)
 }

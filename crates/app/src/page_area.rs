@@ -19,6 +19,10 @@ use std::rc::Rc;
 
 const RADIUS: f32 = tokens::RADIUS_CARD;
 
+/// The width of the column a built-in page sets a list or a form in. It is
+/// the same on each of them: going from one to another moves nothing aside.
+pub const COLUMN_WIDTH: f32 = 860.;
+
 pub type AreaHandler = Rc<dyn Fn(Bounds<Pixels>, &mut Window, &mut App)>;
 
 pub enum Content {
