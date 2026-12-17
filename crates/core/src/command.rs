@@ -19,6 +19,9 @@ pub enum Command {
     MoveTabEarlier,
     /// Moves the active tab one place towards the end of the tabs.
     MoveTabLater,
+    /// Opens a tab on the address of the active tab, next to it, and goes
+    /// to it. A built-in page is open once and is not duplicated.
+    DuplicateTab,
     /// Pins the active tab, or unpins it when it is pinned.
     TogglePinned,
     /// Activates the tab at this position, counted from 1.
@@ -78,6 +81,7 @@ impl Command {
         Command::PreviousTab,
         Command::MoveTabEarlier,
         Command::MoveTabLater,
+        Command::DuplicateTab,
         Command::TogglePinned,
         Command::EditAddress,
         Command::CopyAddress,
@@ -115,6 +119,7 @@ impl Command {
             Command::PreviousTab => "Previous tab",
             Command::MoveTabEarlier => "Move tab earlier",
             Command::MoveTabLater => "Move tab later",
+            Command::DuplicateTab => "Duplicate tab",
             Command::TogglePinned => "Pin or unpin tab",
             Command::SelectTab(_) => "Go to tab",
             Command::SelectLastTab => "Go to last tab",

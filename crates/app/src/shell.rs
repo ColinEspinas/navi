@@ -650,6 +650,12 @@ impl Shell {
                     self.session.move_to(tab, next);
                 }
             }
+            Command::DuplicateTab => {
+                if let Some(tab) = active {
+                    self.duplicate(tab);
+                }
+                self.bar = None;
+            }
             Command::TogglePinned => {
                 let pinned = self.session.active().map(|tab| tab.is_pinned());
                 match (active, pinned) {
@@ -1276,6 +1282,15 @@ impl Shell {
         }
     }
 
+    /// Opens a tab on the address `tab` is on, next to it, and goes to it.
+    /// A built-in page is open once: its tab is not duplicated.
+    fn duplicate(&mut self, tab: TabId) {
+        let page = self.session.tab(tab).filter(|tab| tab.built_in().is_none());
+        if let Some(url) = page.map(|tab| tab.url().to_string()) {
+            self.session.open(url, Placement::OpenedBy(tab), true);
+        }
+    }
+
     /// Shows a built-in page that is open once: in its tab if it has one.
     /// A tab that went nowhere yet becomes it, rather than being left behind.
     /// A private tab does not: the settings and the history are the
@@ -1740,11 +1755,7 @@ impl Shell {
                     self.pages.reload(tab, false);
                 }
             }
-            Action::DuplicateTab => {
-                if let Some(url) = self.session.tab(tab).map(|tab| tab.url().to_string()) {
-                    self.session.open(url, Placement::OpenedBy(tab), true);
-                }
-            }
+            Action::DuplicateTab => self.duplicate(tab),
             Action::PinTab => self.session.pin(tab),
             Action::UnpinTab => self.session.unpin(tab),
             Action::CloseTab => self.close_tab(tab),

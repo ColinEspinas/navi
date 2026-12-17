@@ -327,6 +327,29 @@ mod tests {
     }
 
     #[test]
+    fn duplicating_a_tab_has_no_chord_until_it_is_given_one() {
+        // Browsers have taught no chord for it: it is run by its name, in
+        // the command bar.
+        let mut keymap = Keymap::standard();
+        assert_eq!(keymap.chord_for(Command::DuplicateTab), None);
+        assert!(
+            keymap
+                .chords()
+                .all(|chord| keymap.command_for(chord) != Some(Command::DuplicateTab))
+        );
+        // It takes one as any command does.
+        keymap.bind(chord("ctrl-shift-k"), Command::DuplicateTab);
+        assert_eq!(
+            keymap.command_for(&chord("ctrl-shift-k")),
+            Some(Command::DuplicateTab)
+        );
+        let shown = keymap
+            .chord_for(Command::DuplicateTab)
+            .map(ToString::to_string);
+        assert_eq!(shown.as_deref(), Some("Ctrl+Shift+K"));
+    }
+
+    #[test]
     fn chords_that_web_applications_use_are_left_to_the_page() {
         let keymap = Keymap::standard();
         for text in ["ctrl-k", "ctrl-b", "ctrl-s"] {
