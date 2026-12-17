@@ -7,10 +7,10 @@
 //! a call into CEF or Win32.
 
 use crate::{
-    ColorScheme, Config, DownloadEnd, DownloadEvent, DownloadId, Event, FetchError, FetchId,
-    HostWindow, KeyPress, Overlay, PageEvent, PageId, PageLook, Permission, PermissionAnswer,
-    PermissionRequestId, Rect, RequestFilter, ResourceKind, ResourceRequest, StartError, Zoom,
-    background, keys,
+    ColorScheme, Config, Document, DownloadEnd, DownloadEvent, DownloadId, Event, FetchError,
+    FetchId, Hider, Hiding, HostWindow, KeyPress, MoreHiding, Overlay, PageEvent, PageId, PageLook,
+    Permission, PermissionAnswer, PermissionRequestId, Rect, RequestFilter, ResourceKind,
+    ResourceRequest, StartError, Zoom, background, hiding, keys,
     layout::{Arrangement, Placement},
     win32,
 };
@@ -110,10 +110,27 @@ struct Page {
     icon_url: Option<String>,
     /// The background last reported for the page. `None` until one was.
     background: Option<Option<[u8; 3]>>,
-    /// Keeps the page's answers about its background coming.
-    background_answers: Option<Registration>,
+    /// Keeps the page's answers coming to what the engine asks it.
+    answers: Option<Registration>,
     /// The site the page was on and its zoom level, when last looked at.
     zoom: Option<(String, f64)>,
+    /// How the page's document is asked for the classes and ids it has,
+    /// when the application wants them.
+    naming: Option<Naming>,
+}
+
+/// How a page's own document is asked for the classes and ids it has, until
+/// another document takes its place.
+struct Naming {
+    /// What the application makes of the names.
+    more: MoreHiding,
+    /// The request the document has yet to answer.
+    awaited: c_int,
+    /// The document's watcher, by the name the developer tools protocol
+    /// gives it. `None` until the document gave one.
+    watcher: Option<String>,
+    /// How much the document told so far, as `hiding::Told` weighs it.
+    told: usize,
 }
 
 #[derive(Default)]
@@ -138,6 +155,8 @@ struct State {
     permissions: HashMap<PermissionRequestId, PendingPermission>,
     /// The id of the last request for permission.
     last_permission: u64,
+    /// The number of the last request made of a page about hiding.
+    last_hiding_request: c_int,
     /// The browsers CEF has created and not yet destroyed.
     live_browsers: usize,
     /// The windows of browsers that are done closing, to destroy at the next
@@ -159,6 +178,9 @@ fn state<R>(f: impl FnOnce(&mut State) -> R) -> R {
 /// What decides which requests pages may make. Global because CEF asks on
 /// its network thread.
 static FILTER: OnceLock<RequestFilter> = OnceLock::new();
+
+/// What says what documents are not to display.
+static HIDER: OnceLock<Hider> = OnceLock::new();
 
 /// Where events go. Global because CEF asks for pump work from any thread.
 static EVENTS: OnceLock<UnboundedSender<Event>> = OnceLock::new();
@@ -192,6 +214,9 @@ pub fn start(config: &Config, events: UnboundedSender<Event>) -> Result<(), Star
     if let Some(filter) = &config.request_filter {
         // Set once: the engine starts once in the life of a process.
         let _ = FILTER.set(filter.clone());
+    }
+    if let Some(hider) = &config.hider {
+        let _ = HIDER.set(hider.clone());
     }
     let args = Args::new();
     let mut app = EngineApp::new();
@@ -574,8 +599,9 @@ fn open(page: PageId, host: HostWindow, url: &str) {
                 pending_url: None,
                 icon_url: None,
                 background: None,
-                background_answers: None,
+                answers: None,
                 zoom: None,
+                naming: None,
             },
         )
     });
@@ -633,7 +659,7 @@ fn prefer_scheme(browser: &Browser, scheme: ColorScheme) {
 }
 
 /// Asks a page for the colour behind its content. The answer comes to its
-/// [`BackgroundAnswers`].
+/// [`PageAnswers`].
 fn ask_background(browser: &Browser) {
     if let Some(host) = browser.host() {
         host.send_dev_tools_message(Some(background::request().as_bytes()));
@@ -768,8 +794,10 @@ wrap_resource_request_handler! {
     }
 }
 
+// What a page answers to what the engine asks it through the developer
+// tools protocol: its background, and the names its document has.
 wrap_dev_tools_message_observer! {
-    struct BackgroundAnswers {
+    struct PageAnswers {
         page: PageId,
     }
 
@@ -781,6 +809,9 @@ wrap_dev_tools_message_observer! {
             success: c_int,
             result: Option<&[u8]>,
         ) {
+            if message_id >= hiding::FIRST_REQUEST {
+                return names_answered(self.page, message_id, success != 0, result);
+            }
             if message_id != background::REQUEST || success == 0 {
                 return;
             }
@@ -799,6 +830,165 @@ wrap_dev_tools_message_observer! {
             }
         }
     }
+}
+
+/// A document takes its place in a page or in a frame of it: asks the
+/// application what it is not to display, and has the document hide it.
+///
+/// The page's own document is told through the developer tools protocol,
+/// which brings back the watcher by which it is asked for its names. A
+/// frame's is not asked for them, and is told through CEF, which reaches
+/// every frame and brings nothing back.
+fn hide_in(page: PageId, browser: &Browser, frame: &Frame, main: bool) {
+    if main {
+        // The document before is gone, and what it was asked with it.
+        forget_naming(page);
+    }
+    let Some(hider) = HIDER.get() else { return };
+    let text = |text: CefStringUserfree| CefString::from(&text).to_string();
+    let url = text(frame.url());
+    if !hiding::is_for(&url) {
+        return;
+    }
+    let page_url = if main {
+        url.clone()
+    } else {
+        browser
+            .main_frame()
+            .map(|frame| text(frame.url()))
+            .unwrap_or_default()
+    };
+    let document = Document {
+        page,
+        url,
+        page_url,
+    };
+    let Some(Hiding { stylesheet, more }) = hider(&document) else {
+        return;
+    };
+    log::debug!(
+        "{page:?} hides {} bytes of rules in {}{}",
+        stylesheet.len(),
+        document.url,
+        match (main, more.is_some()) {
+            (false, _) => ", a frame",
+            (true, true) => ", and asks for its names",
+            (true, false) => "",
+        }
+    );
+    if !main {
+        if !stylesheet.is_empty() {
+            let script = hiding::script(&stylesheet, false);
+            frame.execute_java_script(Some(&CefString::from(script.as_str())), None, 0);
+        }
+        return;
+    }
+    if stylesheet.is_empty() && more.is_none() {
+        return;
+    }
+    let Some(host) = browser.host() else { return };
+    let request = state(next_hiding_request);
+    let watch = more.is_some();
+    if let Some(more) = more {
+        keep_naming(
+            page,
+            Naming {
+                more,
+                awaited: request,
+                watcher: None,
+                told: 0,
+            },
+        );
+    }
+    host.send_dev_tools_message(Some(hiding::start(request, &stylesheet, watch).as_bytes()));
+}
+
+/// A page's document answered what it was asked about its names. The first
+/// answer gives its watcher. Those after tell names: the application says
+/// what they lead to, and the document is given that and asked for the
+/// names to come.
+fn names_answered(page: PageId, request: c_int, success: bool, answer: Option<&[u8]>) {
+    // Out of the state while the application is asked. An answer to what
+    // another document was asked finds nothing here.
+    let naming = state(|state| {
+        let naming = &mut state.pages.get_mut(&page)?.naming;
+        naming.take_if(|naming| naming.awaited == request)
+    });
+    let Some(mut naming) = naming else { return };
+    // A failure reads as no answer at all.
+    let answer = answer.filter(|_| success).unwrap_or_default();
+    let (watcher, stylesheet) = match naming.watcher.take() {
+        None => match hiding::watcher(answer) {
+            Some(watcher) => (watcher, String::new()),
+            None => {
+                log::debug!("{page:?} gave no watcher for its names");
+                return;
+            }
+        },
+        Some(watcher) => match hiding::Told::read(answer) {
+            Ok(told) => {
+                naming.told += told.weight;
+                let stylesheet = if told.is_empty() {
+                    String::new()
+                } else {
+                    (naming.more)(&told.classes, &told.ids)
+                };
+                log::debug!(
+                    "{page:?} told {} classes and {} ids: {} bytes of rules more",
+                    told.classes.len(),
+                    told.ids.len(),
+                    stylesheet.len()
+                );
+                (watcher, stylesheet)
+            }
+            Err(hiding::Unreadable) => {
+                // Its document is gone, most often.
+                log::debug!("{page:?} is no longer asked for its names: it did not tell any");
+                return;
+            }
+        },
+    };
+    let Some(host) = browser_of(page).and_then(|browser| browser.host()) else {
+        return;
+    };
+    let request = state(next_hiding_request);
+    let message = hiding::ask(request, &watcher, &stylesheet);
+    if naming.told < hiding::TOLD_IN_ALL {
+        naming.awaited = request;
+        naming.watcher = Some(watcher);
+        keep_naming(page, naming);
+    } else {
+        log::debug!("{page:?} is no longer asked for its names: it told all a document may");
+        if stylesheet.is_empty() {
+            return;
+        }
+        // Asked once more all the same: that is how it is given the rules.
+    }
+    host.send_dev_tools_message(Some(message.as_bytes()));
+}
+
+fn next_hiding_request(state: &mut State) -> c_int {
+    state.last_hiding_request = hiding::request_after(state.last_hiding_request);
+    state.last_hiding_request
+}
+
+/// Keeps how a page's document is asked for its names, unless the page is
+/// gone or already has another. What is not kept comes back: it holds
+/// something of the application's, which is not dropped inside the state.
+fn keep_naming(page: PageId, naming: Naming) -> Option<Naming> {
+    state(|state| match state.pages.get_mut(&page) {
+        Some(entry) if entry.naming.is_none() => {
+            entry.naming = Some(naming);
+            None
+        }
+        _ => Some(naming),
+    })
+}
+
+/// A page's document is no longer asked for its names. What asked comes
+/// back, for the same reason as from `keep_naming`.
+fn forget_naming(page: PageId) -> Option<Naming> {
+    state(|state| state.pages.get_mut(&page)?.naming.take())
 }
 
 fn load(browser: &Browser, url: &str) {
@@ -1135,13 +1325,13 @@ wrap_life_span_handler! {
             let Some(browser) = browser.cloned() else { return };
             let page = self.page;
             let answers = browser.host().and_then(|host| {
-                host.add_dev_tools_message_observer(Some(&mut BackgroundAnswers::new(page)))
+                host.add_dev_tools_message_observer(Some(&mut PageAnswers::new(page)))
             });
             let wanted = state(|state| {
                 state.live_browsers += 1;
                 let entry = state.pages.get_mut(&page)?;
                 entry.browser = Some(browser.clone());
-                entry.background_answers = answers;
+                entry.answers = answers;
                 Some((
                     entry.pending_url.take(),
                     state.keyboard == Some(page),
@@ -1353,23 +1543,30 @@ wrap_load_handler! {
             });
         }
 
-        /// Another document takes the page's place: what the one before
-        /// asked permission for is over. CEF says so itself, except for
-        /// the camera, the microphone and the screen.
+        /// Another document takes its place, in the page or in a frame of
+        /// it. In the page, what the one before asked permission for is
+        /// over: CEF says so itself, except for the camera, the microphone
+        /// and the screen. In both, this is the first the engine hears of
+        /// the document, so the soonest it can hide anything in it.
         fn on_load_start(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             frame: Option<&mut Frame>,
             _transition_type: TransitionType,
         ) {
-            if frame.is_some_and(|frame| frame.is_main() != 0) {
-                let page = self.page;
+            let Some(frame) = frame else { return };
+            let main = frame.is_main() != 0;
+            let page = self.page;
+            if main {
                 let over = refuse_permissions(|pending| {
                     pending.page == page && matches!(pending.reply, PermissionReply::Media { .. })
                 });
                 for request in over {
                     send_page(page, PageEvent::PermissionWithdrawn(request));
                 }
+            }
+            if let Some(browser) = browser {
+                hide_in(page, browser, frame, main);
             }
         }
     }

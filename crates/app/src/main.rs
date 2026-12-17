@@ -91,6 +91,7 @@ fn start(profile: Profile, cx: &mut App) -> anyhow::Result<()> {
             profile_dir: profile.engine_directory(),
             look: appearance::page_look(&settings, cx),
             request_filter: Some(guard.filter()),
+            hider: None,
         },
         sender,
     )?);

@@ -26,6 +26,9 @@
 //! * What a page asks the network for can be refused: see [`RequestFilter`].
 //!   It is the one thing the engine asks the application from its own
 //!   threads.
+//! * Parts of the documents pages show can be kept from showing: see
+//!   [`Hider`]. The engine asks it on the application's thread, while it
+//!   works in [`Engine::pump`].
 //!
 //! Only Windows is supported so far.
 
@@ -34,6 +37,7 @@ compile_error!("the engine only supports Windows so far");
 
 mod backend;
 mod background;
+mod hiding;
 mod keys;
 mod layout;
 mod win32;
@@ -248,6 +252,68 @@ pub enum ResourceKind {
 /// its WebSocket connections do not.
 pub type RequestFilter = Arc<dyn Fn(&ResourceRequest) -> bool + Send + Sync>;
 
+/// A document that takes its place in a page: the page's own, or one in a
+/// frame inside it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Document {
+    /// The page the document is shown in.
+    pub page: PageId,
+    pub url: String,
+    /// The address of the page the document is shown in: the one in the
+    /// tab. It is `url` again unless the document is in a frame.
+    pub page_url: String,
+}
+
+/// Says what a document is not to display: `None` hides nothing in it.
+///
+/// The engine asks as each document takes its place, in a page or in a
+/// frame, and before the document has shown anything as far as it can: on
+/// the application's thread, from inside [`Engine::pump`], and it waits for
+/// the answer, which must come quickly. It asks for the documents of the
+/// web only, those fetched over HTTP: never for a page of its own, a file,
+/// or a document written in an address.
+///
+/// A document that is already shown keeps what it was given: what the
+/// hider would say now is for the documents to come. One the user goes back
+/// to may come back as it was left, with all that was hidden in it: the
+/// engine asks about it again, and only takes what says what more to hide.
+pub type Hider = Arc<dyn Fn(&Document) -> Option<Hiding> + Send + Sync>;
+
+/// What a document is not to display.
+pub struct Hiding {
+    /// CSS rules that stop the document from displaying it, each with
+    /// `display: none !important`. The engine adds them to the document as
+    /// they are. A rule the engine cannot read is left out, and no other.
+    pub stylesheet: String,
+    /// What says what more to hide once it is known what the document is
+    /// made of, when that is worth knowing.
+    pub more: Option<MoreHiding>,
+}
+
+impl fmt::Debug for Hiding {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Hiding")
+            .field("stylesheet", &self.stylesheet)
+            .field("more", &self.more.is_some())
+            .finish()
+    }
+}
+
+/// Told classes and ids that elements of a document have, in that order,
+/// says what more the document is not to display: CSS rules to add to it,
+/// as in [`Hiding::stylesheet`], or nothing.
+///
+/// The engine tells the names a few at a time, as the document comes and
+/// changes, each once, and drops this when the document is gone. It tells
+/// those of a page's own document only: not yet those of the documents in
+/// its frames.
+///
+/// The names are the page's word, and a page may say anything. The engine
+/// sees to it that they are short, without spaces, and no more than a
+/// document may tell; what they lead to must be fit for any page to have
+/// asked for.
+pub type MoreHiding = Box<dyn FnMut(&[String], &[String]) -> String + Send>;
+
 /// Names one time a page asked for permission. The engine chooses the ids
 /// and never reuses one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -382,6 +448,9 @@ pub struct Config {
     pub look: PageLook,
     /// What decides which requests pages may make. Without one, all of them.
     pub request_filter: Option<RequestFilter>,
+    /// What says what documents are not to display. Without one, nothing is
+    /// hidden in them.
+    pub hider: Option<Hider>,
 }
 
 #[derive(Debug)]
