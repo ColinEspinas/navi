@@ -221,7 +221,7 @@ What puts a **Dialog** to the user, over a corner of the **Page** that waits on 
 _Avoid_: alert box, JavaScript dialog, popup
 
 **App link**:
-An address that is not a **Page**'s but another program's of the system, as the mail program's for `mailto:`. A page may follow one; it is handed to the system only once the user agreed in a **Dialog prompt**, and some never are.
+An address that is not a **Page**'s but another program's of the system, as the mail program's for `mailto:`. A page may follow one; it is handed to the system only once the user agreed in a **Dialog prompt**, and some never are. The user may agree once for every app link of one scheme, as every `zoommtg:` link, until they have it forgotten.
 _Avoid_: external protocol, deep link, custom scheme, protocol handler
 
 ### What it runs on and keeps

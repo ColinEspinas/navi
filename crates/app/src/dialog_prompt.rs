@@ -17,7 +17,8 @@
 //! offers it, and [`Patience`] remembers what was chosen.
 //!
 //! One question is the browser's own, put in the same prompt: whether an
-//! app link the page followed is to be opened in another program.
+//! app link the page followed is to be opened in another program. The
+//! prompt then offers to open every link of its scheme without asking.
 
 use browser_core::TabId;
 use engine::{Dialog, DialogAnswer, Leaving};
@@ -43,6 +44,8 @@ const WORDS_SHOWN: usize = 1200;
 const LINK_SHOWN: usize = 240;
 /// How much of a program's name is shown, in characters.
 const PROGRAM_SHOWN: usize = 28;
+/// How much of an app link's scheme is shown, in characters.
+const SCHEME_SHOWN: usize = 28;
 
 /// `words` with no more than `shown` characters: what is left out is told
 /// by an ellipsis.
@@ -61,9 +64,13 @@ pub enum Question {
     /// The browser is closing, and the page says that what was done in it
     /// may be lost: whether it is to close all the same.
     Quitting,
-    /// The page followed an app link: whether it is to be opened in another
-    /// program, named where the system names it. The message is the link.
-    AppLink { program: Option<String> },
+    /// The page followed an app link of `scheme`: whether it is to be
+    /// opened in another program, named where the system names it. The
+    /// message is the link.
+    AppLink {
+        scheme: String,
+        program: Option<String>,
+    },
 }
 
 /// What a page puts to the user, as the prompt shows it.
@@ -90,6 +97,15 @@ impl Asked {
         )
     }
 
+    /// The scheme of the app link asked about, as `mailto`. `None` for what
+    /// a page asks itself.
+    pub fn app_link_scheme(&self) -> Option<&str> {
+        match &self.question {
+            Question::AppLink { scheme, .. } => Some(scheme),
+            Question::Page(_) | Question::Quitting => None,
+        }
+    }
+
     /// The header: who speaks comes first, as it is what the words are to
     /// be weighed by.
     fn title(&self) -> String {
@@ -100,7 +116,7 @@ impl Asked {
         let dialog = match &self.question {
             Question::Page(dialog) => dialog,
             Question::Quitting => return "Close the browser?".to_string(),
-            Question::AppLink { program } => {
+            Question::AppLink { program, .. } => {
                 return match program {
                     Some(program) => format!("Open {}?", cut(program, PROGRAM_SHOWN)),
                     None => "Open another program?".to_string(),
@@ -129,7 +145,7 @@ impl Asked {
             Question::Page(Dialog::Leaving(_)) => {
                 "What you changed in it may not be saved.".to_string()
             }
-            Question::AppLink { program } => {
+            Question::AppLink { program, .. } => {
                 let who = match self.site.as_str() {
                     "" => "This page",
                     site => site,
@@ -164,15 +180,29 @@ impl Asked {
         }
     }
 
+    /// What the choice offered beside the answers says, where there is one:
+    /// to stop a page that asks again, or to open every app link of one
+    /// scheme without asking.
+    fn choice(&self) -> Option<String> {
+        match &self.question {
+            Question::AppLink { scheme, .. } => {
+                Some(format!("Always open {} links", cut(scheme, SCHEME_SHOWN)))
+            }
+            Question::Page(_) | Question::Quitting => {
+                self.again.then(|| "Stop this page from asking".to_string())
+            }
+        }
+    }
+
     /// What the keys can be on, in the order Tab goes through them.
     fn parts(&self) -> Vec<Part> {
         let entry =
             matches!(self.question, Question::Page(Dialog::Entry { .. })).then_some(Part::Entry);
-        let silence = self.again.then_some(Part::Silence);
+        let choice = self.choice().map(|_| Part::Choice);
         let dismiss = self.answers().0.map(|_| Part::Dismiss);
         entry
             .into_iter()
-            .chain(silence)
+            .chain(choice)
             .chain(dismiss)
             .chain([Part::Accept])
             .collect()
@@ -180,9 +210,9 @@ impl Asked {
 }
 
 pub enum DialogPromptEvent {
-    /// The user answered, and with it chose whether the page is to be
-    /// stopped from asking.
-    Answered { answer: DialogAnswer, silence: bool },
+    /// The user answered, and with it took the choice offered beside the
+    /// answers, or not: see [`Asked::choice`].
+    Answered { answer: DialogAnswer, chosen: bool },
     /// The pointer was pressed in the prompt: the keys are for it again.
     Pressed,
     /// The keys left the prompt for something else of the shell's.
@@ -193,8 +223,8 @@ pub enum DialogPromptEvent {
 enum Part {
     /// The line the user types what the page asks for in.
     Entry,
-    /// The choice to stop the page from asking.
-    Silence,
+    /// The choice offered beside the answers.
+    Choice,
     Dismiss,
     Accept,
 }
@@ -203,7 +233,7 @@ enum Part {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Act {
     GoTo(Part),
-    /// Ticks the choice to stop the page from asking, or unticks it.
+    /// Ticks the choice offered beside the answers, or unticks it.
     Tick,
     Accept,
     Dismiss,
@@ -223,8 +253,8 @@ fn act(parts: &[Part], part: Part, key: &str, shift: bool) -> Option<Act> {
         ("tab", _) if shift => step(parts.len() - 1),
         ("tab", _) => step(1),
         // Enter answers from wherever it is not a press of its own.
-        ("enter", Part::Entry | Part::Silence) => Act::Accept,
-        ("space", Part::Silence) => Act::Tick,
+        ("enter", Part::Entry | Part::Choice) => Act::Accept,
+        ("space", Part::Choice) => Act::Tick,
         ("enter" | "space", Part::Accept) => Act::Accept,
         ("enter" | "space", Part::Dismiss) => Act::Dismiss,
         // The arrows go between the answers, as in the other prompts.
@@ -243,8 +273,8 @@ pub struct DialogPrompt {
     buttons: FocusHandle,
     /// What the keys are on, while `buttons` has them.
     on: Part,
-    /// The user chose to stop the page from asking.
-    silence: bool,
+    /// The user took the choice offered beside the answers.
+    chosen: bool,
     /// The keys that bring the keyboard to the prompt.
     shortcut: Option<SharedString>,
 }
@@ -286,7 +316,7 @@ impl DialogPrompt {
             entry_focus,
             buttons,
             on: Part::Accept,
-            silence: false,
+            chosen: false,
             shortcut,
         }
     }
@@ -356,19 +386,19 @@ impl DialogPrompt {
             .unwrap_or_default();
         cx.emit(DialogPromptEvent::Answered {
             answer: DialogAnswer::Accept { entered },
-            silence: self.silence,
+            chosen: self.chosen,
         });
     }
 
     fn dismiss(&mut self, cx: &mut Context<Self>) {
         cx.emit(DialogPromptEvent::Answered {
             answer: DialogAnswer::Dismiss,
-            silence: self.silence,
+            chosen: self.chosen,
         });
     }
 
-    fn tick(&mut self, silence: bool, cx: &mut Context<Self>) {
-        self.silence = silence;
+    fn tick(&mut self, chosen: bool, cx: &mut Context<Self>) {
+        self.chosen = chosen;
         cx.notify();
     }
 
@@ -387,7 +417,7 @@ impl DialogPrompt {
         cx.stop_propagation();
         match act {
             Act::GoTo(part) => self.go_to(part, window, cx),
-            Act::Tick => self.tick(!self.silence, cx),
+            Act::Tick => self.tick(!self.chosen, cx),
             Act::Accept => self.accept(cx),
             Act::Dismiss => self.dismiss(cx),
         }
@@ -402,7 +432,7 @@ impl Render for DialogPrompt {
         let header = CardHeader::new(self.asked.title());
         let words = self.asked.words();
         let (dismiss, accept) = self.asked.answers();
-        let again = self.asked.again;
+        let choice = self.asked.choice();
 
         div()
             .id("dialog-prompt")
@@ -431,7 +461,7 @@ impl Render for DialogPrompt {
                 None => header,
             })
             .when(
-                !words.is_empty() || self.entry.is_some() || again,
+                !words.is_empty() || self.entry.is_some() || choice.is_some(),
                 |prompt| {
                     prompt.child(
                         CardBody::new().child(
@@ -460,17 +490,17 @@ impl Render for DialogPrompt {
                                 .when_some(self.entry.clone(), |body, entry| {
                                     body.child(InputGroup::new("dialog-entry", entry))
                                 })
-                                .when(again, |body| {
+                                .when_some(choice, |body, choice| {
                                     body.child(
-                                        Checkbox::new("dialog-silence", self.silence)
-                                            .label("Stop this page from asking")
-                                            .focused(part == Some(Part::Silence))
+                                        Checkbox::new("dialog-choice", self.chosen)
+                                            .label(choice)
+                                            .focused(part == Some(Part::Choice))
                                             .on_change({
                                                 let prompt = cx.entity().downgrade();
-                                                move |silence, _, cx| {
+                                                move |chosen, _, cx| {
                                                     prompt
                                                         .update(cx, |prompt, cx| {
-                                                            prompt.tick(silence, cx)
+                                                            prompt.tick(chosen, cx)
                                                         })
                                                         .ok();
                                                 }
@@ -573,14 +603,17 @@ mod tests {
     #[test]
     fn an_app_link_is_asked_about_in_the_browsers_words_and_shown() {
         let mut link = asked("example.org", Dialog::Notice, "mailto:someone@example.org");
-        link.question = Question::AppLink { program: None };
+        link.question = Question::AppLink {
+            scheme: "mailto".to_string(),
+            program: None,
+        };
         assert_eq!(link.title(), "Open another program?");
         assert_eq!(link.answers(), (Some("Cancel"), "Open"));
         assert_eq!(
             link.words(),
             "example.org wants to open a link in another program:\nmailto:someone@example.org"
         );
-        assert_eq!(link.parts(), [Part::Dismiss, Part::Accept]);
+        assert_eq!(link.parts(), [Part::Choice, Part::Dismiss, Part::Accept]);
         // A link that runs long is cut: the prompt keeps its size.
         link.site = String::new();
         link.message = format!("thing:{}", "a".repeat(LINK_SHOWN));
@@ -593,6 +626,7 @@ mod tests {
     fn an_app_link_names_the_program_the_system_names() {
         let mut link = asked("example.org", Dialog::Notice, "mailto:someone@example.org");
         link.question = Question::AppLink {
+            scheme: "mailto".to_string(),
             program: Some("Mail".to_string()),
         };
         assert_eq!(link.title(), "Open Mail?");
@@ -602,9 +636,35 @@ mod tests {
         );
         // A name that runs long does not push the answers around.
         link.question = Question::AppLink {
+            scheme: "mailto".to_string(),
             program: Some("A program with a name that goes on and on".to_string()),
         };
         assert_eq!(link.title(), "Open A program with a name that g…?");
+    }
+
+    #[test]
+    fn an_app_link_offers_to_open_its_scheme_without_asking() {
+        let mut link = asked("example.org", Dialog::Notice, "zoommtg://zoom.us/join");
+        link.question = Question::AppLink {
+            scheme: "zoommtg".to_string(),
+            program: Some("Zoom".to_string()),
+        };
+        assert_eq!(link.choice().as_deref(), Some("Always open zoommtg links"));
+        let parts = link.parts();
+        assert_eq!(act(&parts, Part::Choice, "space", false), Some(Act::Tick));
+        assert_eq!(act(&parts, Part::Choice, "enter", false), Some(Act::Accept));
+        // A scheme that runs long does not push the answers around.
+        link.question = Question::AppLink {
+            scheme: "a".repeat(SCHEME_SHOWN + 10),
+            program: None,
+        };
+        let choice = link.choice().expect("a choice offered");
+        assert!(choice.ends_with("… links"), "{choice}");
+        // The page's own questions offer nothing until they come again.
+        assert_eq!(
+            asked("example.org", Dialog::Question, "Sure?").choice(),
+            None
+        );
     }
 
     #[test]
@@ -631,20 +691,21 @@ mod tests {
         let parts = again.parts();
         assert_eq!(
             parts,
-            [Part::Entry, Part::Silence, Part::Dismiss, Part::Accept]
-        );
-        assert_eq!(act(&parts, Part::Silence, "space", false), Some(Act::Tick));
-        assert_eq!(
-            act(&parts, Part::Silence, "enter", false),
-            Some(Act::Accept)
+            [Part::Entry, Part::Choice, Part::Dismiss, Part::Accept]
         );
         assert_eq!(
-            act(&parts, Part::Silence, "tab", false),
+            again.choice().as_deref(),
+            Some("Stop this page from asking")
+        );
+        assert_eq!(act(&parts, Part::Choice, "space", false), Some(Act::Tick));
+        assert_eq!(act(&parts, Part::Choice, "enter", false), Some(Act::Accept));
+        assert_eq!(
+            act(&parts, Part::Choice, "tab", false),
             Some(Act::GoTo(Part::Dismiss))
         );
         let mut notice = asked("example.org", Dialog::Notice, "Hi");
         notice.again = true;
-        assert_eq!(notice.parts(), [Part::Silence, Part::Accept]);
+        assert_eq!(notice.parts(), [Part::Choice, Part::Accept]);
     }
 
     fn entry() -> Dialog {

@@ -51,6 +51,10 @@ pub struct Settings {
     /// Whether the browser looks for its new versions, fetches them and
     /// installs them as it starts.
     pub update_by_itself: bool,
+    /// The schemes whose app links are opened without asking, in small
+    /// letters: `zoommtg` for every `zoommtg:` link.
+    #[serde(deserialize_with = "kept_schemes")]
+    app_links_always_opened: BTreeSet<String>,
 }
 
 impl Default for Settings {
@@ -72,6 +76,7 @@ impl Default for Settings {
             block_third_party_cookies: true,
             languages: Languages::default(),
             update_by_itself: true,
+            app_links_always_opened: BTreeSet::new(),
         }
     }
 }
@@ -227,6 +232,54 @@ impl Settings {
             self.exempt_sites.remove(site);
         }
     }
+
+    /// Whether the app links of `scheme` are opened without asking. A
+    /// scheme is the same in any case: `MailTo` is `mailto`.
+    pub fn always_opens(&self, scheme: &str) -> bool {
+        kept_scheme(scheme).is_some_and(|scheme| self.app_links_always_opened.contains(&scheme))
+    }
+
+    /// Has the app links of `scheme` opened without asking, or asked about
+    /// again. A scheme whose links are never handed to the system is never
+    /// kept.
+    pub fn set_always_opens(&mut self, scheme: &str, always: bool) {
+        let Some(scheme) = kept_scheme(scheme) else {
+            return;
+        };
+        if always {
+            self.app_links_always_opened.insert(scheme);
+        } else {
+            self.app_links_always_opened.remove(&scheme);
+        }
+    }
+
+    /// The schemes whose app links are opened without asking, in the order
+    /// of the alphabet.
+    pub fn always_opened(&self) -> impl Iterator<Item = &str> {
+        self.app_links_always_opened.iter().map(String::as_str)
+    }
+}
+
+/// `scheme` as the settings keep it, in small letters. `None` for what is
+/// not a scheme alone, and for a scheme whose links are never handed to the
+/// system: see [`address::app_link_scheme`].
+fn kept_scheme(scheme: &str) -> Option<String> {
+    let scheme = scheme.to_ascii_lowercase();
+    let link = format!("{scheme}:");
+    (address::app_link_scheme(&link) == Some(scheme.as_str())).then_some(scheme)
+}
+
+/// The schemes of a saved file, as the settings keep them: one written in
+/// capitals by hand is the same as in small letters, and one whose links
+/// are never handed to the system is left out.
+fn kept_schemes<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BTreeSet<String>, D::Error> {
+    let saved = Vec::<String>::deserialize(deserializer)?;
+    Ok(saved
+        .iter()
+        .filter_map(|scheme| kept_scheme(scheme))
+        .collect())
 }
 
 /// Whether the browser is light or dark.
@@ -573,6 +626,53 @@ mod tests {
                 .blocked_on("https://shop.example/")
                 .contains(Category::Ads)
         );
+    }
+
+    #[test]
+    fn every_app_link_is_asked_about_until_the_user_says_otherwise() {
+        let settings: Settings =
+            serde_json::from_str(r#"{ "appearance": "dark" }"#).expect("settings that load");
+        assert!(!settings.always_opens("mailto"));
+        assert_eq!(settings.always_opened().count(), 0);
+    }
+
+    #[test]
+    fn the_links_of_a_scheme_are_opened_without_asking_in_any_case() {
+        let mut settings = Settings::default();
+        settings.set_always_opens("ZoomMtg", true);
+        assert!(settings.always_opens("zoommtg"));
+        assert!(settings.always_opens("ZOOMMTG"));
+        assert!(!settings.always_opens("mailto"));
+        settings.set_always_opens("calculator", true);
+        assert_eq!(
+            settings.always_opened().collect::<Vec<_>>(),
+            ["calculator", "zoommtg"]
+        );
+
+        let saved = serde_json::to_string(&settings).expect("settings that save");
+        let loaded: Settings = serde_json::from_str(&saved).expect("settings that load");
+        assert!(loaded.always_opens("zoommtg"));
+
+        settings.set_always_opens("zoomMTG", false);
+        assert!(!settings.always_opens("zoommtg"));
+        assert_eq!(settings.always_opened().collect::<Vec<_>>(), ["calculator"]);
+    }
+
+    #[test]
+    fn what_is_never_handed_to_the_system_is_never_opened_without_asking() {
+        let mut settings = Settings::default();
+        for scheme in ["javascript", "ms-msdt", "https", "c", "", "mailto:x", "a b"] {
+            settings.set_always_opens(scheme, true);
+            assert!(!settings.always_opens(scheme), "{scheme:?}");
+        }
+        assert_eq!(settings.always_opened().count(), 0);
+        // Not from a file edited by hand either, where capitals are the
+        // same as small letters.
+        let settings: Settings = serde_json::from_str(
+            r#"{ "app-links-always-opened": ["Calculator", "search-ms", "file", ""] }"#,
+        )
+        .expect("settings that load");
+        assert_eq!(settings.always_opened().collect::<Vec<_>>(), ["calculator"]);
     }
 
     #[test]
