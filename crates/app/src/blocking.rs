@@ -347,6 +347,8 @@ pub struct Blocking {
     selection: Selection,
     /// The lists on their way, by the fetch that brings each.
     fetching: HashMap<FetchId, &'static FilterList>,
+    /// The number of the last fetch made here. They are counted from one:
+    /// whatever else fetches numbers its own apart from these.
     last_fetch: u64,
     /// The lists to make a blocker of changed since the last one was made.
     lists_changed: bool,

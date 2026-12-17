@@ -112,6 +112,17 @@ impl CommandBar {
         cx.notify();
     }
 
+    /// Adds rows after those offered, for the same text. The highlight
+    /// stays where it is: the user may have moved it since.
+    pub fn offer_more(
+        &mut self,
+        rows: impl IntoIterator<Item = Suggestion>,
+        cx: &mut Context<Self>,
+    ) {
+        self.rows.extend(rows);
+        cx.notify();
+    }
+
     fn highlight(&mut self, row: usize, cx: &mut Context<Self>) {
         if row < self.rows.len() && row != self.highlighted {
             self.highlighted = row;

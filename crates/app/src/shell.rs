@@ -35,6 +35,7 @@ use crate::{
     permission_prompt::{self, Asked, Choice, PermissionPrompt},
     profile::Profile,
     quitting::{Closed, Quitting},
+    search_suggestions::{self, SearchSuggestions},
     settings_page::{BlockingReport, Section, SettingsPage},
     sidebar::Sidebar,
     sign_in_prompt::{self, SignInPrompt, SignInPromptEvent},
@@ -317,6 +318,9 @@ pub struct Shell {
     visits_revision: u64,
     /// What the command bar lists, while it is open.
     bar: Option<Listing>,
+    /// What the search engine suggests for the text in the command bar, for
+    /// a user who has it asked.
+    search_suggestions: SearchSuggestions,
     focus_handle: FocusHandle,
     keyboard: Option<Keyboard>,
     sidebar_folded: bool,
@@ -536,6 +540,7 @@ impl Shell {
             blocking,
             visits_revision: 0,
             bar: None,
+            search_suggestions: SearchSuggestions::default(),
             focus_handle: cx.focus_handle(),
             keyboard: None,
             sidebar_folded: false,
@@ -918,7 +923,17 @@ impl Shell {
         result: Result<Vec<u8>, FetchError>,
         cx: &mut Context<Self>,
     ) {
-        // Filter lists are all that is fetched so far.
+        if SearchSuggestions::asked(fetch) {
+            // What the search engine suggests for the text in the command
+            // bar comes after the rows that are there.
+            let rows = self.search_suggestions.fetched(fetch, result).to_vec();
+            if !rows.is_empty() {
+                self.command_bar
+                    .update(cx, |bar, cx| bar.offer_more(rows, cx));
+            }
+            return;
+        }
+        // The blocker's filter lists.
         self.blocking
             .update(cx, |blocking, cx| blocking.fetched(fetch, result, cx));
     }
@@ -1484,6 +1499,10 @@ impl Shell {
         }
         if self.bar.is_some() {
             self.downloads_open = false;
+        } else {
+            // Nothing is kept of what was typed in a bar that closed, nor
+            // asked about it any more.
+            self.search_suggestions.forget();
         }
         // A page that stopped working is not shown: the shell says so in
         // its place. The find bar goes with the page it looks in.
@@ -2169,12 +2188,52 @@ impl Shell {
                     search: self.settings.search_engine(),
                     now: now(),
                 };
-                suggest::suggestions(&text, &sources, SUGGESTIONS)
+                let mut rows = suggest::suggestions(&text, &sources, SUGGESTIONS);
+                self.ask_search_engine(&text, cx);
+                // What the engine already suggested for this very text.
+                rows.extend_from_slice(self.search_suggestions.rows());
+                rows
             }
             // All of them: the list scrolls.
-            Listing::Commands => suggest::commands(&text, usize::MAX),
+            Listing::Commands => {
+                // The name of a command is not a search.
+                self.search_suggestions.forget();
+                suggest::commands(&text, usize::MAX)
+            }
         };
         self.command_bar.update(cx, |bar, cx| bar.offer(rows, cx));
+    }
+
+    /// Has the search engine asked what it suggests for `text`, typed in
+    /// the command bar among the places to go, once the user stopped typing
+    /// for a moment. Only for a user who turned this on, and never from a
+    /// private tab: what is typed there is sent nowhere before Enter. What
+    /// comes back is taken in by [`Shell::fetched`].
+    fn ask_search_engine(&mut self, text: &str, cx: &mut Context<Self>) {
+        let private = self.session.active().is_some_and(|tab| tab.is_private());
+        let question = (self.settings.search_suggestions && !private)
+            .then(|| {
+                browser_core::search_suggestions::Question::of(text, self.settings.search_engine())
+            })
+            .flatten();
+        let Some(pause) = self.search_suggestions.typed(question) else {
+            return;
+        };
+        cx.spawn(async move |shell, cx| {
+            cx.background_executor()
+                .timer(search_suggestions::PAUSE)
+                .await;
+            // Fails only when the browser is closing.
+            let _ = shell.update(cx, |shell, _| {
+                // Not when the text changed during the pause, or the bar
+                // closed.
+                if let Some((fetch, question)) = shell.search_suggestions.pause_over(pause) {
+                    log::debug!("asking {} what it suggests", question.engine().name);
+                    shell.engine.fetch(fetch, question.url());
+                }
+            });
+        })
+        .detach();
     }
 
     /// Has the page the find bar is open for searched for the bar's text:
