@@ -32,8 +32,8 @@ pub const FIELD_FROM_TOP: f32 = 0.2;
 const SITES: usize = 8;
 const SITES_PER_ROW: f32 = 4.;
 const SITE_GAP: f32 = 8.;
-const SITE_ICON_BOX: f32 = 40.;
-const SITE_ICON: f32 = 20.;
+const SITE_ICON_BOX: f32 = 48.;
+const SITE_ICON: f32 = 24.;
 
 #[derive(IntoElement)]
 pub struct NewTabPage {
@@ -251,14 +251,16 @@ impl Site {
                     .items_center()
                     .justify_center()
                     .size(px(SITE_ICON_BOX))
-                    .rounded(px(tokens::RADIUS_CONTROL))
-                    .bg(colors.inset)
+                    .rounded_full()
+                    .bg(colors.field)
                     .child(icon),
             )
             .child(
+                // A long name wraps, on two lines at most, as fndn's tiles
+                // do.
                 div()
                     .w_full()
-                    .truncate()
+                    .line_clamp(2)
                     .text_center()
                     .text_size(px(tokens::TEXT_XS))
                     .text_color(mix(colors.ink_2, colors.ink, hovered))
