@@ -93,7 +93,7 @@ Five crates, each a small interface over what it hides:
 | `crates/core` (`browser-core`) | The browser's own logic: the session, what typed text means, the keymap, the history, suggestions, the settings. | Nothing but itself. No UI toolkit, no engine: all of it is tested without a window. |
 | `crates/fndn` | The [fndn](https://github.com/ColinEspinas/fndn-ui) design system for GPUI. Tokens and icons are generated from fndn's spec files at build time. | GPUI. |
 | `crates/engine` | The web engine: pages, where they go in the window, what happens in them, and which of their requests may leave. | Chromium (through CEF) and Win32. Nothing outside this crate knows Chromium. |
-| `crates/blocker` | Whether a request is for an ad, a tracker or an annoyance, the filter lists that say so, kept on disk, and the count of what was refused. | Brave's `adblock` engine. No UI toolkit, no web engine, no network. |
+| `crates/blocker` | Whether a request is for an ad, a tracker or an annoyance, what of them to hide in a page, the filter lists that say so, kept on disk, and the count of what was refused. | Brave's `adblock` engine. No UI toolkit, no web engine, no network. |
 | `crates/app` (`browser`) | The shell: the window, the sidebar, the top bar and its tab strip, the command bar, the built-in pages, and the loop that keeps the engine working. | The four crates above. |
 
 A few rules hold the design together:
@@ -128,11 +128,18 @@ Three parts, none of which knows the two others' insides:
 - `blocker::Blocker` answers whether a request is named by the filter lists
   of the categories that are wanted, and for which category. It holds one set
   of rules per category, and an exception in one spares a request from the
-  others, as it would in a single set. `blocker::Library` keeps the lists in
-  the profile, says which are due (every two days), and keeps each category's
-  compiled rules beside them so that a start does not parse megabytes of
-  rules. `blocker::Ledger` counts the refusals: by category, by day (90 days
-  are kept) and by the site refused.
+  others, as it would in a single set. From the address of a page, it also
+  says what to hide in it: `Blocker::hides` gives a `Hidden`, the CSS
+  selectors the lists name there and the stylesheet that stops the page from
+  displaying them. The rules made for all sites are too many for one
+  stylesheet, so they are looked up for the classes and ids a page turns out
+  to have: `Blocker::hides_named` is told those and gives the rules to add.
+  Only hiding is followed, not the rules that run a script in a page or
+  change its styles. `blocker::Library` keeps the lists in the profile, says
+  which are due (every two days), and keeps each category's compiled rules
+  beside them so that a start does not parse megabytes of rules.
+  `blocker::Ledger` counts the refusals: by category, by day (90 days are
+  kept) and by the site refused.
 - `app::blocking` joins them. Its `Guard` is the filter given to the engine:
   the settings, the current blocker and the counts behind locks. It also
   counts what was refused to each page since that page was last loaded. Its
@@ -143,9 +150,10 @@ Three parts, none of which knows the two others' insides:
 Until the lists have arrived on the very first start, nothing is refused.
 What is not covered yet: requests made by a page's service worker and its
 WebSockets do not pass the filter, a request that is redirected is not asked
-about again, and nothing is hidden in the page itself, so the place of a
-refused ad can stay empty, and of the annoyances only those a page loads
-from elsewhere are kept out.
+about again, and nothing is hidden in the page itself: the blocker says what
+to hide, and nothing puts it in pages yet. So the place of a refused ad can
+stay empty, and of the annoyances only those a page loads from elsewhere are
+kept out.
 
 ### Motion
 

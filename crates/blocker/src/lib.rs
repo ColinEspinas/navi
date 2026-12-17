@@ -1,29 +1,29 @@
 //! The blocker: what refuses the requests a page makes for ads, trackers and
-//! annoyances.
+//! annoyances, and says what of them to hide in the page itself.
 //!
 //! A [`Blocker`] follows filter lists, the lists of rules that projects such
 //! as EasyList publish. Each list is for one [`Category`]. The blocker
-//! answers one question, [`Blocker::blocks`], from any thread: whether a
-//! request is to be refused, and for which category. The [`Library`] is
-//! where the lists are kept on the user's machine between runs, and where a
+//! answers two questions, from any thread. [`Blocker::blocks`]: whether a
+//! request is to be refused, and for which category. [`Blocker::hides`]:
+//! what a page is not to display, a [`Hidden`]. The [`Library`] is where
+//! the lists are kept on the user's machine between runs, and where a
 //! blocker that follows them comes from. A [`Ledger`] counts what was
 //! refused.
 //!
 //! This crate knows nothing of the web engine nor of where the lists are
-//! fetched from the network: it is given their text.
+//! fetched from the network: it is given their text, and what it says to
+//! hide is for the web engine to put in the page.
 
+mod hidden;
 mod library;
 mod tally;
 
 pub use browser_core::blocking::{Categories, Category, Region};
+pub use hidden::Hidden;
 pub use library::{FilterList, LISTS, Library, Selection};
 pub use tally::{Counts, Day, Ledger, Tally};
 
-use adblock::{
-    Engine, FilterSet,
-    lists::{ParseOptions, RuleTypes},
-    url_parser,
-};
+use adblock::{Engine, FilterSet, lists::ParseOptions, url_parser};
 use anyhow::{Context as _, Result};
 use std::{fmt, fs, path::Path};
 
@@ -100,18 +100,12 @@ pub(crate) struct Part {
 }
 
 impl Part {
-    /// Only the rules about requests are kept: those that hide parts of a
-    /// page are not followed yet.
+    /// The rules about requests are kept, and those that hide parts of a
+    /// page. Those that run a script in a page are read and never followed.
     pub(crate) fn following(category: Category, lists: impl IntoIterator<Item = String>) -> Self {
         let mut rules = FilterSet::new(false);
         for list in lists {
-            rules.add_filter_list(
-                list,
-                ParseOptions {
-                    rule_types: RuleTypes::NetworkOnly,
-                    ..ParseOptions::default()
-                },
-            );
+            rules.add_filter_list(list, ParseOptions::default());
         }
         Self {
             category,
@@ -180,11 +174,7 @@ impl Blocker {
             "",
         )
         .ok()?;
-        let wanted: Vec<&Part> = self
-            .parts
-            .iter()
-            .filter(|part| wanted.contains(part.category))
-            .collect();
+        let wanted: Vec<&Part> = self.wanted(wanted).collect();
         let mut naming: Option<usize> = None;
         let mut important = None;
         let mut excepted = false;
@@ -231,6 +221,46 @@ impl Blocker {
             category: part.category,
             host,
         })
+    }
+
+    /// What the lists of the `wanted` categories say to hide in the page at
+    /// `page_url`: the place left by a refused ad, a notice the page carries
+    /// itself. A page whose address the blocker cannot make sense of, such
+    /// as `about:blank`, has nothing hidden.
+    ///
+    /// The categories are followed as one set of rules: what the lists of
+    /// one except on the page is not hidden by the others, and where those
+    /// of one turn the rules made for all sites off, no category's are
+    /// followed.
+    ///
+    /// Only hiding is followed. The rules that run a script in the page,
+    /// change its styles, or choose what to hide by more than a CSS selector
+    /// are not.
+    pub fn hides(&self, page_url: &str, wanted: Categories) -> Hidden {
+        Hidden::of(self.wanted(wanted), page_url)
+    }
+
+    /// What more to hide in a page, now that it has elements with these
+    /// classes and ids: what the rules made for all sites name of them, as
+    /// a stylesheet to add to the page. `hidden` is the page's, as
+    /// [`Blocker::hides`] gave it. It keeps what is added, and nothing it
+    /// already holds is given again.
+    ///
+    /// Nothing is given for a page whose [`Hidden::wants_names`] is false.
+    pub fn hides_named(
+        &self,
+        hidden: &mut Hidden,
+        classes: &[impl AsRef<str>],
+        ids: &[impl AsRef<str>],
+    ) -> String {
+        hidden.look_up(&self.parts, classes, ids)
+    }
+
+    /// The parts of the `wanted` categories, in the order of the categories.
+    fn wanted(&self, wanted: Categories) -> impl Iterator<Item = &Part> {
+        self.parts
+            .iter()
+            .filter(move |part| wanted.contains(part.category))
     }
 }
 
@@ -476,6 +506,12 @@ example.org##.advert
             "https://news.example/",
             Kind::Script
         ));
+        assert!(
+            blocker
+                .hides("https://example.org/", all())
+                .selectors()
+                .eq([".advert"])
+        );
     }
 
     #[test]

@@ -141,7 +141,7 @@ _Avoid_: transfer, save, fetch
 ### Keeping things out
 
 **Blocker**:
-What keeps ads, trackers and annoyances out of pages: it refuses the requests a page makes that the filter lists name.
+What keeps ads, trackers and annoyances out of pages: it refuses the requests a page makes that the filter lists name, and hides the parts of a page they name.
 _Avoid_: ad blocker, shield, content blocker
 
 **Category**:
@@ -155,6 +155,10 @@ _Avoid_: blocklist, rules, subscription
 **Refusal**:
 One request the blocker did not let a page make: the category it was refused for, and the site it was going to.
 _Avoid_: block, hit, blocked request
+
+**Hidden part**:
+A part of a page the blocker keeps from showing because the filter lists name it: the empty place of a refused ad, a notice the page carries itself. Nothing is refused for it: it stays in the page, which does not display it.
+_Avoid_: cosmetic filter, element hiding, hidden element
 
 **Exempt site**:
 A site the user told the blocker to leave alone: nothing is refused on its pages.

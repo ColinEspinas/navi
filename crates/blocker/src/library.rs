@@ -174,9 +174,19 @@ struct Index {
     fetched: BTreeMap<String, Timestamp>,
 }
 
-/// The lists a kept part was made from, each with when it had been fetched:
-/// what the part begins with in its file.
-type Made = Vec<(String, Timestamp)>;
+/// How a part is made from its lists. It changes when the same lists would
+/// make another part, so that those a version made otherwise are made again:
+/// 2 since the rules that hide parts of a page are kept with those about
+/// requests.
+const MAKING: u32 = 2;
+
+/// How a kept part was made: what it begins with in its file.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Made {
+    making: u32,
+    /// The lists it was made from, each with when it had been fetched.
+    lists: Vec<(String, Timestamp)>,
+}
 
 impl Library {
     /// The library kept in `directory`, which need not exist yet. One that
@@ -263,10 +273,13 @@ impl Library {
         if lists.is_empty() {
             return None;
         }
-        let made: Made = lists
-            .iter()
-            .map(|(list, fetched)| (list.id.to_string(), *fetched))
-            .collect();
+        let made = Made {
+            making: MAKING,
+            lists: lists
+                .iter()
+                .map(|(list, fetched)| (list.id.to_string(), *fetched))
+                .collect(),
+        };
         let kept = self.directory.join(format!("{}.bin", category.id()));
         if let Some(part) = read_part(&kept, category, &made) {
             return Some(part);
@@ -296,9 +309,9 @@ impl Library {
     }
 }
 
-/// The part kept in the file at `path`, when it was made from the lists
-/// `made` names. A file from another version, or of other lists, is not
-/// read: the part is made again.
+/// The part kept in the file at `path`, when it was made as `made` says. A
+/// file from another version, or of other lists, is not read: the part is
+/// made again.
 fn read_part(path: &std::path::Path, category: Category, made: &Made) -> Option<Part> {
     let bytes = fs::read(path).ok()?;
     let end = bytes.iter().position(|byte| *byte == b'\n')?;
@@ -318,7 +331,7 @@ fn read_part(path: &std::path::Path, category: Category, made: &Made) -> Option<
     }
 }
 
-/// Writes a part with, on a first line, the lists it was made from.
+/// Writes a part with, on a first line, how it was made.
 fn write_part(path: &std::path::Path, part: &Part, made: &Made) -> Result<()> {
     let mut bytes = serde_json::to_vec(made)?;
     bytes.push(b'\n');
@@ -343,6 +356,7 @@ mod tests {
     const DAY: Timestamp = 24 * 60 * 60;
     const NOW: Timestamp = 1000 * DAY;
     const RULES: &str = "[Adblock Plus 2.0]\n||ads.example^\n";
+    const HIDING: &str = "[Adblock Plus 2.0]\n||ads.example^\nnews.example##.advert\n";
     const EASYLIST: &FilterList = &LISTS[0];
     const EASYPRIVACY: &FilterList = &LISTS[1];
 
@@ -367,6 +381,13 @@ mod tests {
             kind: Kind::Script,
         };
         blocker.blocks(&ad, blocker.categories()).is_some()
+    }
+
+    fn hides_the_advert(blocker: &Blocker) -> bool {
+        blocker
+            .hides("https://news.example/", blocker.categories())
+            .selectors()
+            .eq([".advert"])
     }
 
     #[test]
@@ -518,7 +539,10 @@ mod tests {
                 .is_some_and(|it| blocks_the_ad(&it))
         );
 
-        let made = serde_json::to_string(&vec![("easylist", NOW)])?;
+        let made = serde_json::to_string(&Made {
+            making: MAKING,
+            lists: vec![("easylist".to_string(), NOW)],
+        })?;
         fs::write(
             directory.path().join("ads.bin"),
             format!("{made}\nnot rules"),
@@ -528,6 +552,46 @@ mod tests {
                 .blocker(usual())
                 .is_some_and(|it| blocks_the_ad(&it))
         );
+        Ok(())
+    }
+
+    #[test]
+    fn what_is_hidden_is_kept_with_the_rules_about_requests() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let mut library = Library::open(directory.path());
+        library.keep(EASYLIST, HIDING, NOW)?;
+        // Made from the list, then read back from what was kept.
+        for _ in 0..2 {
+            let blocker = library.blocker(usual()).expect("a list was kept");
+            assert!(hides_the_advert(&blocker));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn rules_kept_when_nothing_was_hidden_are_made_again() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let mut library = Library::open(directory.path());
+        library.keep(EASYLIST, HIDING, NOW)?;
+
+        // As the version before kept them: the lists alone on the first
+        // line, then the rules about requests and no other.
+        let mut rules = adblock::FilterSet::new(false);
+        rules.add_filter_list(
+            HIDING.to_string(),
+            adblock::lists::ParseOptions {
+                rule_types: adblock::lists::RuleTypes::NetworkOnly,
+                ..Default::default()
+            },
+        );
+        let mut kept = serde_json::to_vec(&vec![("easylist", NOW)])?;
+        kept.push(b'\n');
+        kept.extend(adblock::Engine::new_with_filter_set(rules).serialize());
+        fs::write(directory.path().join("ads.bin"), kept)?;
+
+        let blocker = library.blocker(usual()).expect("a list was kept");
+        assert!(blocks_the_ad(&blocker));
+        assert!(hides_the_advert(&blocker));
         Ok(())
     }
 

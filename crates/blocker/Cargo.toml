@@ -1,6 +1,6 @@
 [package]
 name = "blocker"
-description = "Refusing the requests of ads and trackers, as published filter lists say"
+description = "Refusing the requests of ads and trackers and hiding what is left of them, as published filter lists say"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,7 +9,11 @@ publish.workspace = true
 [dependencies]
 # Brave's filter engine. Without `single-thread`, which is on by default, the
 # engine can be asked from any thread: the web engine asks from its own.
+# With `css-validation`, a rule that hides part of a page is kept only when
+# what it names reads as a CSS selector: no rule can break the stylesheet
+# made from them, nor put anything else than a selector in it.
 adblock = { version = "0.13.7", default-features = false, features = [
+    "css-validation",
     "embedded-domain-resolver",
     "full-regex-handling",
 ] }
