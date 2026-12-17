@@ -14,6 +14,7 @@
 //! undone and asks first.
 
 mod choices;
+mod group;
 
 use crate::{
     blocking::{Blocking, Status},
@@ -35,7 +36,7 @@ use browser_core::{
 };
 use choices::{Choices, window_picture};
 use fndn::{
-    ActiveTheme as _, AlertDialog, Button, ButtonSize, ButtonVariant, Card, CardBody, Kbd, Mode,
+    ActiveTheme as _, AlertDialog, Button, ButtonSize, ButtonVariant, CardBody, Kbd, Mode,
     SegmentedControl, Select, Shape, Switch, Tabs, tokens,
 };
 use gpui::{
@@ -43,6 +44,7 @@ use gpui::{
     ParentElement as _, RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _,
     Window, div, prelude::FluentBuilder as _, px,
 };
+use group::Group;
 use std::rc::Rc;
 
 const SELECT_WIDTH: f32 = 176.;
@@ -303,7 +305,7 @@ impl SettingsPage {
             .on_change(self.change(|settings, choice| settings.languages = Languages::ALL[choice]));
         vec![
             card(
-                Card::new().title("Startup"),
+                Group::new().title("Startup"),
                 [SettingRow::new(
                     "Reopen tabs",
                     "Start with the tabs that were open last time. Pinned tabs come back either way.",
@@ -315,7 +317,7 @@ impl SettingsPage {
                 .collect(),
             ),
             card(
-                Card::new()
+                Group::new()
                     .title("Search")
                     .description("From the command bar."),
                 vec![
@@ -337,7 +339,7 @@ impl SettingsPage {
             ),
             self.updates_card(update),
             card(
-                Card::new()
+                Group::new()
                     .title("Languages")
                     .description("What sites are told you read."),
                 vec![SettingRow::new(
@@ -427,7 +429,7 @@ impl SettingsPage {
                     .on_change(move |on, window, cx| update(usize::from(on), window, cx)),
             ));
         }
-        card(Card::new().title("Updates"), rows)
+        card(Group::new().title("Updates"), rows)
     }
 
     fn appearance(&self, cx: &App) -> Vec<AnyElement> {
@@ -522,13 +524,13 @@ impl SettingsPage {
         }
         vec![
             card(
-                Card::new()
+                Group::new()
                     .title("Appearance")
                     .description("How the browser looks, and the sites in it."),
                 appearance_rows,
             ),
             card(
-                Card::new()
+                Group::new()
                     .title("Window")
                     .description("What stands around the page."),
                 window_rows,
@@ -622,7 +624,7 @@ impl SettingsPage {
             ));
         }
         cards.push(card(
-            Card::new()
+            Group::new()
                 .title("Blocker")
                 .description(self.blocking.summary()),
             rows,
@@ -668,7 +670,7 @@ impl SettingsPage {
                 })
                 .collect();
             cards.push(card(
-                Card::new()
+                Group::new()
                     .title("Sites")
                     .description("Where the blocker does otherwise than everywhere."),
                 rows,
@@ -700,7 +702,7 @@ impl SettingsPage {
                 kept_out(&self.settings)
             ),
         };
-        let card = Card::new().title("Refused").description(description);
+        let card = Group::new().title("Refused").description(description);
         if total == 0 {
             return card.into_any_element();
         }
@@ -767,7 +769,7 @@ impl SettingsPage {
     /// and the buttons that have it forgotten.
     fn permissions(&self) -> AnyElement {
         let card_of =
-            |description: &'static str| Card::new().title("Permissions").description(description);
+            |description: &'static str| Group::new().title("Permissions").description(description);
         // As the card of what was refused: with nothing to list, its header
         // says so.
         if self.decided.is_empty() {
@@ -814,7 +816,7 @@ impl SettingsPage {
     /// asking, and the buttons that have each asked about again.
     fn app_links(&self) -> AnyElement {
         let card_of = |description: &'static str| {
-            Card::new()
+            Group::new()
                 .title("Links for other programs")
                 .description(description)
         };
@@ -861,7 +863,7 @@ impl SettingsPage {
         let remembered = self.downloads_remembered;
         let on_intent = self.on_intent.clone();
         card(
-            Card::new()
+            Group::new()
                 .title("Downloads")
                 .description("Kept on this computer only."),
             vec![SettingRow::new(
@@ -892,7 +894,7 @@ impl SettingsPage {
     fn cookies(&self) -> AnyElement {
         let toggle = self.change(|settings, on| settings.block_third_party_cookies = on == 1);
         card(
-            Card::new()
+            Group::new()
                 .title("Cookies")
                 .description("What a site keeps on this computer to know you again."),
             vec![SettingRow::new(
@@ -950,7 +952,7 @@ impl SettingsPage {
             self.permissions(),
             self.app_links(),
             card(
-                Card::new()
+                Group::new()
                     .title("History")
                     .description("Kept on this computer only."),
                 vec![SettingRow::new(
@@ -973,7 +975,7 @@ impl SettingsPage {
             // The zone says what it is by its title and its red-edged button.
             // The filled red is kept for the dialog, where it is decided.
             card(
-                Card::new().title("Danger zone").danger().child(dialog),
+                Group::new().title("Danger zone").danger().child(dialog),
                 vec![SettingRow::new(
                     "Clear history",
                     "Forget every page you visited. Open tabs, cookies and site data stay.",
@@ -1057,7 +1059,7 @@ impl SettingsPage {
         ));
         vec![
             card(
-                Card::new().title("Your mods").description(if none_yet {
+                Group::new().title("Your mods").description(if none_yet {
                     "None yet. A mod adds search engines, tracking parameters to take out of \
                      links, or keys."
                 } else {
@@ -1066,7 +1068,7 @@ impl SettingsPage {
                 yours,
             ),
             card(
-                Card::new()
+                Group::new()
                     .title("Shipped with Navi")
                     .description("Part of the browser, and written as any mod is."),
                 rows_of(Origin::Shipped),
@@ -1078,7 +1080,7 @@ impl SettingsPage {
         let line = cx.theme().colors().line_soft;
         let last = self.shortcuts.len().saturating_sub(1);
         vec![
-            Card::new()
+            Group::new()
                 .title("Keyboard shortcuts")
                 .description("A mod can give a key to a command, or take one away.")
                 .children(self.shortcuts.iter().enumerate().map(|(index, shortcut)| {
@@ -1158,7 +1160,16 @@ impl RenderOnce for SettingsPage {
                             .child("Settings"),
                     )
                     .child(tabs)
-                    .children(cards),
+                    .child(
+                        // Flat groups need more room between them than
+                        // cards did to read as apart.
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(tokens::SPACE_6 + tokens::SPACE_2))
+                            .pt(px(tokens::SPACE_2))
+                            .children(cards),
+                    ),
             )
     }
 }
@@ -1246,7 +1257,7 @@ fn position<T: PartialEq>(choices: &[T], choice: T) -> usize {
 }
 
 /// `card` with a row for each setting, a line between them.
-fn card(card: Card, rows: Vec<SettingRow>) -> AnyElement {
+fn card(card: Group, rows: Vec<SettingRow>) -> AnyElement {
     let last = rows.len().saturating_sub(1);
     card.children(
         rows.into_iter()

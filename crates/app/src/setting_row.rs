@@ -3,8 +3,8 @@
 
 use fndn::{ActiveTheme as _, CardBody, tokens};
 use gpui::{
-    AnyElement, App, IntoElement, ParentElement as _, RenderOnce, SharedString, Styled as _,
-    Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, FontWeight, IntoElement, ParentElement as _, RenderOnce, SharedString,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
 #[derive(IntoElement)]
@@ -99,11 +99,16 @@ impl RenderOnce for SettingRow {
                     .flex_1()
                     .min_w(px(if self.dense { 96. } else { 200. }))
                     .gap(px(2.))
-                    .child(self.title)
+                    .child(
+                        div()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(colors.ink)
+                            .child(self.title),
+                    )
                     .when_some(self.hint, |name, hint| {
                         name.child(
                             div()
-                                .text_size(px(tokens::TEXT_SM))
+                                .text_size(px(tokens::TEXT_XS))
                                 .text_color(colors.ink_2)
                                 .child(hint),
                         )
