@@ -172,8 +172,32 @@ pub fn of_launch(argument: &str) -> Option<String> {
 /// handing over their accounts.
 const OPAQUE_SCHEMES: &[&str] = &["about", "data", "view-source", "blob"];
 
+/// Addresses Chromium keeps for those who debug it, that end the whole
+/// browser when gone to. A tab that went to one would be opened again at
+/// the next start, and end that one too. The ones that only end a page are
+/// left: its tab says that it stopped working.
+const ENDS_THE_BROWSER: &[&str] = &[
+    "quit",
+    "restart",
+    "inducebrowsercrashforrealz",
+    "inducebrowserdcheckforrealz",
+    "inducebrowserheapcorruption",
+];
+
+fn ends_the_browser(input: &str) -> bool {
+    let lower = input.to_ascii_lowercase();
+    let Some(rest) = lower
+        .strip_prefix("chrome://")
+        .or_else(|| lower.strip_prefix("about:"))
+    else {
+        return false;
+    };
+    let name = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    ENDS_THE_BROWSER.contains(&name)
+}
+
 fn as_address(input: &str) -> Option<String> {
-    if input.contains(char::is_whitespace) {
+    if input.contains(char::is_whitespace) || ends_the_browser(input) {
         return None;
     }
     if let Some((scheme, rest)) = input.split_once(':') {
@@ -306,6 +330,35 @@ mod tests {
         for typed in ["javascript:alert(1)", "JavaScript:fetch(`/account`)"] {
             assert!(
                 matches!(resolve(typed), Some(Destination::Search { .. })),
+                "{typed}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_address_that_ends_the_browser_is_searched_for() {
+        for typed in [
+            "chrome://quit",
+            "chrome://restart/",
+            "Chrome://InduceBrowserCrashForRealz",
+            "about:quit",
+        ] {
+            assert!(
+                matches!(resolve(typed), Some(Destination::Search { .. })),
+                "{typed}"
+            );
+        }
+        // Those that end a page only, and the pages Chromium tells about
+        // itself in, are still gone to.
+        for typed in [
+            "chrome://crash",
+            "chrome://gpu",
+            "chrome://version",
+            "about:blank",
+        ] {
+            assert_eq!(
+                resolve(typed),
+                Some(Destination::Address(typed.into())),
                 "{typed}"
             );
         }
