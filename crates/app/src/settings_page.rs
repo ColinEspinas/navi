@@ -240,7 +240,7 @@ impl SettingsPage {
                 Card::new().title("Startup"),
                 vec![SettingRow::new(
                     "Reopen tabs",
-                    "Start with the tabs that were open last time.",
+                    "Start with the tabs that were open last time. Pinned tabs come back either way.",
                     Switch::new("restore-tabs", self.settings.restore_tabs)
                         .on_change(move |on, window, cx| reopen(usize::from(on), window, cx)),
                 )],

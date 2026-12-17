@@ -65,10 +65,16 @@ impl Profile {
             .unwrap_or_else(|| self.directory.join("downloads"))
     }
 
-    /// The tabs as they were left, or none.
-    pub fn load_session(&self) -> Session {
+    /// The tabs to start with: all of them as they were left, or, for a
+    /// user who does not have their tabs brought back, the pinned ones alone.
+    pub fn load_session(&self, restore_tabs: bool) -> Session {
+        let restore = if restore_tabs {
+            Session::restore
+        } else {
+            Session::restore_pinned
+        };
         self.load::<SessionSnapshot>("session.json")
-            .map(Session::restore)
+            .map(restore)
             .unwrap_or_default()
     }
 

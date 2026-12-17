@@ -462,11 +462,7 @@ impl Shell {
 
         let downloads = profile.load_downloads();
         let mut shell = Self {
-            session: if settings.restore_tabs {
-                profile.load_session()
-            } else {
-                Session::new()
-            },
+            session: profile.load_session(settings.restore_tabs),
             history: profile.load_history(),
             permissions: profile.load_permissions(),
             keymap,
@@ -519,8 +515,9 @@ impl Shell {
             history_unsaved: false,
         };
         shell.look_for_downloads(cx);
-        if shell.session.tabs().is_empty() {
-            // Nothing to come back to: ready to go somewhere.
+        if shell.session.active().is_none() {
+            // Nothing to come back to, or nothing but the pinned tabs of a
+            // user who starts without the others: ready to go somewhere.
             shell.open_bar(Listing::Places, window, cx);
         } else {
             shell.settle(window, cx);

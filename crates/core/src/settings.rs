@@ -22,7 +22,8 @@ pub struct Settings {
     /// Whether the address has a bar of its own at the top of the window,
     /// in a layout that could keep it in the sidebar.
     pub address_on_top: bool,
-    /// Whether the browser starts with the tabs of the last time.
+    /// Whether the browser starts with the tabs of the last time. The
+    /// pinned ones come back either way.
     pub restore_tabs: bool,
     /// Whether the blocker keeps anything out of pages.
     pub blocking: bool,
