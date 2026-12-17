@@ -513,6 +513,8 @@ impl Render for DialogPrompt {
             )
             .child(
                 CardFooter::new()
+                    // Every answer stands at the end, as in fndn's dialogs.
+                    .child(div().flex_1())
                     .when_some(dismiss, |footer, label| {
                         footer.child(
                             Button::new("dialog-dismiss")
@@ -526,8 +528,6 @@ impl Render for DialogPrompt {
                                 ),
                         )
                     })
-                    // The answer that agrees stands at the end.
-                    .child(div().flex_1())
                     .child(
                         Button::new("dialog-accept")
                             .label(accept)

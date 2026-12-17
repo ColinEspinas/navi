@@ -373,6 +373,8 @@ impl Render for SignInPrompt {
             )
             .child(
                 CardFooter::new()
+                    // Every answer stands at the end, as in fndn's dialogs.
+                    .child(div().flex_1())
                     .child(
                         Button::new("sign-in-cancel")
                             .label("Cancel")
@@ -384,8 +386,6 @@ impl Render for SignInPrompt {
                                 cx.emit(SignInPromptEvent::Answered(None))
                             })),
                     )
-                    // The answer that gives something stands at the end.
-                    .child(div().flex_1())
                     .child(
                         // The one thing the prompt is for.
                         Button::new("sign-in-give")

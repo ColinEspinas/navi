@@ -281,6 +281,8 @@ impl RenderOnce for PermissionPrompt {
             )
             .child(
                 CardFooter::new()
+                    // Every answer stands at the end, as in fndn's dialogs.
+                    .child(div().flex_1())
                     .child(
                         Button::new("permission-not-now")
                             .label("Not now")
@@ -290,8 +292,6 @@ impl RenderOnce for PermissionPrompt {
                             .focused(self.choice == Some(Choice::NotNow))
                             .on_click(not_now),
                     )
-                    // The answers that are kept stand together at the end.
-                    .child(div().flex_1())
                     .child(
                         Button::new("permission-refuse")
                             .label("Refuse")
