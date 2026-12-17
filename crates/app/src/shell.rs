@@ -179,7 +179,9 @@ struct PageNotice {
 const LEAVE_FULL_SCREEN: &str = "Esc";
 /// The space kept around the page.
 const GUTTER: f32 = 8.;
-const WINDOW_TITLE: &str = "Browser";
+/// The window's title while no page is in view: what the taskbar and the
+/// window switcher name it by.
+const WINDOW_TITLE: &str = "Navi";
 
 /// What a view asks of the shell.
 #[derive(Clone, Debug, PartialEq)]
