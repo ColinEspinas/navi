@@ -69,12 +69,12 @@ jobs:
       - name: Test
         run: cargo test --release --workspace
       - name: Make the application
-        run: scripts/bundle-macos.sh
+        run: sh scripts/bundle-macos.sh
       # Starts the application on a profile of its own, long enough to load
       # a page, and keeps a picture of the screen and what it logged.
       - name: Try the application
         continue-on-error: true
-        run: scripts/try-macos.sh smoke
+        run: sh scripts/try-macos.sh smoke
       - uses: actions/upload-artifact@v4
         if: always()
         with:
