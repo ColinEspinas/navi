@@ -299,4 +299,7 @@ Built on [Chromium](https://www.chromium.org) through CEF,
 [Phosphor Icons](https://phosphoricons.com). [NOTICE](NOTICE) lists what is
 included from others and under which terms.
 
+Navi is free software under the GNU General Public License, version 3 or
+later: see [LICENSE](LICENSE).
+
 The crates declare `GPL-3.0-or-later`.
