@@ -1,0 +1,67 @@
+# Builds Navi for each system it runs on, runs the tests there, and keeps the
+# result of each run as a download: a folder to unzip on Windows, an
+# application on macOS.
+name: Build
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+# A newer push to a branch replaces the run of the one before.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  windows:
+    name: Windows (x64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      # cmake and ninja, which build CEF's wrapper, and where CEF is kept.
+      - uses: jdx/mise-action@v2
+      - name: Install the Rust toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Keep the CEF download
+        uses: actions/cache@v4
+        with:
+          path: .cef
+          key: cef-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+      - name: Build
+        run: mise exec -- cargo build --release --workspace
+      - name: Test
+        run: mise exec -- cargo test --release --workspace
+      - name: Package
+        run: scripts/package-windows.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Navi-windows-x64
+          path: dist/Navi
+          if-no-files-found: error
+
+  macos:
+    name: macOS (Apple silicon)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v2
+      - name: Install the Rust toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Keep the CEF download
+        uses: actions/cache@v4
+        with:
+          path: .cef
+          key: cef-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+      # Until the engine and the shell are ported: what they stand on.
+      - name: Build what the port stands on
+        run: mise exec -- cargo build --release -p cef-dll-sys -p fndn -p blocker -p browser-core
+      - name: Test
+        run: mise exec -- cargo test --release -p fndn -p blocker -p browser-core
