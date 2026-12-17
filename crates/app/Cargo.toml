@@ -6,6 +6,11 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+# The program is named after the product.
+[[bin]]
+name = "navi"
+path = "src/main.rs"
+
 [dependencies]
 anyhow.workspace = true
 blocker.workspace = true
