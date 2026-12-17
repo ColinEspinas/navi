@@ -72,8 +72,12 @@ impl Asked {
     /// too long. A page is not let to say why it should not be left, so
     /// the browser says what leaving may cost.
     fn words(&self) -> String {
-        if let Dialog::Leaving(_) = self.dialog {
-            return "What you changed in its page may not be saved.".to_string();
+        match self.dialog {
+            Dialog::Leaving(Leaving::Closing) => {
+                return "What you changed in its page may not be saved.".to_string();
+            }
+            Dialog::Leaving(_) => return "What you changed in it may not be saved.".to_string(),
+            _ => {}
         }
         let words = self.message.trim_end();
         match words.char_indices().nth(WORDS_SHOWN) {
@@ -561,10 +565,7 @@ mod tests {
     fn leaving_is_asked_in_the_browser_s_words() {
         let leaving = asked("example.org", Dialog::Leaving(Leaving::Elsewhere), "");
         assert_eq!(leaving.title(), "Leave this page?");
-        assert_eq!(
-            leaving.words(),
-            "What you changed in its page may not be saved."
-        );
+        assert_eq!(leaving.words(), "What you changed in it may not be saved.");
         assert_eq!(leaving.answers(), (Some("Stay"), "Leave"));
         let reloading = asked("example.org", Dialog::Leaving(Leaving::Reloading), "");
         assert_eq!(reloading.title(), "Reload this page?");
@@ -572,6 +573,10 @@ mod tests {
         let closing = asked("example.org", Dialog::Leaving(Leaving::Closing), "");
         assert_eq!(closing.title(), "Close this tab?");
         assert_eq!(closing.answers(), (Some("Stay"), "Close"));
+        assert_eq!(
+            closing.words(),
+            "What you changed in its page may not be saved."
+        );
     }
 
     #[test]
