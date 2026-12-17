@@ -31,5 +31,5 @@ pub use downloads::Downloads;
 pub use history::History;
 pub use keymap::{Chord, Keyboard, Keymap};
 pub use permissions::Permissions;
-pub use session::{Placement, Session, Tab, TabId};
+pub use session::{Placement, Session, Tab, TabId, TabIds};
 pub use settings::Settings;

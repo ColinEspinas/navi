@@ -1,5 +1,5 @@
 //! The browser's executable: it starts the engine and the UI toolkit, opens
-//! the window, and keeps the engine working until the window closes.
+//! the main window, and keeps the engine working until the last window closes.
 
 // No terminal window alongside the browser's own, outside development.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -11,6 +11,7 @@ mod appearance;
 mod blocking;
 mod blocking_figures;
 mod blocking_panel;
+mod browser;
 mod command_bar;
 mod context_menu;
 mod default_browser;
@@ -51,19 +52,16 @@ mod updating;
 mod window_controls;
 
 use blocking::Guard;
-use engine::{Config, Engine, Event, HostWindow, StartError};
+use browser::Browser;
+use engine::{Config, Engine, Event, StartError};
 use futures::{
     FutureExt as _, StreamExt as _,
     channel::mpsc::{self, UnboundedReceiver},
     select_biased,
 };
-use gpui::{
-    AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, TaskExt as _, TitlebarOptions,
-    WeakEntity, WindowBackgroundAppearance, WindowBounds, WindowOptions, px, size,
-};
+use gpui::{App, AsyncApp, Entity};
 use profile::Profile;
 use profile_mods::ProfileMods;
-use shell::{Opened, Shell};
 use std::{
     process::ExitCode,
     rc::Rc,
@@ -225,114 +223,45 @@ fn start(
         Err(error) => return Err(error.into()),
     };
 
-    let options = WindowOptions {
-        titlebar: Some(TitlebarOptions {
-            title: None,
-            // The shell draws its own title bar.
-            appears_transparent: true,
-            traffic_light_position: window_controls::lights_position(),
-        }),
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-            None,
-            size(px(1280.), px(820.)),
-            cx,
-        ))),
-        window_min_size: Some(size(px(480.), px(360.))),
-        // On macOS the system would move the window from any press in the
-        // band its title bar has, a tab's included: the shell draws that
-        // band, and says itself which of its parts move the window.
-        app_owns_titlebar_drag: true,
-        window_background: window_background(),
-        ..Default::default()
+    let opened = browser::Opened {
+        profile,
+        settings,
+        mods,
+        guard,
+        updates: updating.updates,
+        install: updating.install,
     };
-    cx.open_window(options, move |window, cx| {
-        let host = HostWindow::of(window).expect("the window has a handle of its system");
-        system::keep_out_of_menu_mode(window);
-        let opened = Opened {
-            profile,
-            settings,
-            mods,
-            guard,
-            updates: updating.updates,
-            install: updating.install,
-        };
-        let shell = cx.new(|cx| Shell::new(engine.clone(), host, opened, window, cx));
-        // What the browser was started with: a link another program gives
-        // to open, for instance. Switches are the engine's.
-        let arguments: Vec<String> = std::env::args()
-            .skip(1)
-            .filter(|argument| !argument.starts_with("--"))
-            .collect();
-        shell.update(cx, |shell, cx| shell.launched(&arguments, window, cx));
-        // Links dragged onto the window from a page or another program.
-        if let Some(mut drags) = link_drop::listen(window) {
-            cx.spawn({
-                let shell = shell.downgrade();
-                let window = window.window_handle();
-                async move |cx| {
-                    while let Some(drag) = drags.next().await {
-                        let taken = window.update(cx, |_, window, cx| {
-                            shell.update(cx, |shell, cx| shell.link_drag(drag, window, cx))
-                        });
-                        if !matches!(taken, Ok(Ok(()))) {
-                            break;
-                        }
-                    }
-                }
-            })
-            .detach();
-        }
-        cx.spawn({
-            let shell = shell.downgrade();
-            let window = window.window_handle();
-            async move |cx| {
-                while let Some(urls) = given.next().await {
-                    let taken = window.update(cx, |_, window, cx| {
-                        shell.update(cx, |shell, cx| shell.launched(&urls, window, cx))
-                    });
-                    if !matches!(taken, Ok(Ok(()))) {
-                        break;
-                    }
-                }
+    // What the browser was started with: a link another program gives to
+    // open, for instance. Switches are the engine's.
+    let arguments: Vec<String> = std::env::args()
+        .skip(1)
+        .filter(|argument| !argument.starts_with("--"))
+        .collect();
+    let browser = browser::start(engine.clone(), opened, arguments, cx);
+    cx.spawn({
+        let browser = browser.clone();
+        async move |cx| {
+            while let Some(urls) = given.next().await {
+                cx.update(|cx| browser::launched(&browser, urls, cx));
             }
-        })
-        .detach();
-        cx.spawn({
-            let shell = shell.downgrade();
-            let window = window.window_handle();
-            async move |cx| drive_engine(engine, events, shell, window, cx).await
-        })
-        .detach();
-        shell
+        }
     })
-    .detach_and_log_err(cx);
+    .detach();
+    cx.spawn(async move |cx| drive_engine(engine, events, browser, cx).await)
+        .detach();
     Ok(())
 }
 
-/// What the window has behind what the shell draws. On Windows pages are
-/// windows of their own under the shell's, which must let them show. On
-/// macOS the toolkit sets a page's view under what it draws and opens the
-/// way to it by itself, and an opaque window is what lets it give the
-/// colour seen where a page has not caught up with its place.
-fn window_background() -> WindowBackgroundAppearance {
-    if cfg!(windows) {
-        WindowBackgroundAppearance::Transparent
-    } else {
-        WindowBackgroundAppearance::Opaque
-    }
-}
-
 /// Lets the engine work when it asks to, passes what happens in its pages on
-/// to the shell, and, once the window has closed, shuts the engine down and
-/// ends the application.
+/// to the windows they are in, and, once the last window has closed, shuts
+/// the engine down and ends the application.
 ///
 /// The engine works here and nowhere else: between two awaits of this task,
 /// which is the top of the event loop, as the engine requires.
 async fn drive_engine(
     engine: Rc<Engine>,
     mut events: UnboundedReceiver<Event>,
-    shell: WeakEntity<Shell>,
-    window: AnyWindowHandle,
+    browser: Entity<Browser>,
     cx: &mut AsyncApp,
 ) {
     let executor = cx.background_executor().clone();
@@ -345,59 +274,32 @@ async fn drive_engine(
             event = events.next() => match event {
                 Some(Event::Wake { delay }) => pump_at = pump_at.min(Instant::now() + delay),
                 Some(Event::Page(page, event)) => {
-                    let delivered = window.update(cx, |_, window, cx| {
-                        shell.update(cx, |shell, cx| shell.page_event(page, event, window, cx))
-                    });
-                    if !matches!(delivered, Ok(Ok(()))) {
-                        break;
-                    }
+                    cx.update(|cx| browser::page_event(&browser, page, event, cx));
                 }
                 Some(Event::Download(download, event)) => {
-                    let delivered = window.update(cx, |_, window, cx| {
-                        shell.update(cx, |shell, cx| {
-                            shell.download_event(download, event, window, cx);
-                        })
-                    });
-                    if !matches!(delivered, Ok(Ok(()))) {
-                        break;
-                    }
+                    cx.update(|cx| browser::download_event(&browser, download, event, cx));
                 }
                 Some(Event::Launched { arguments }) => {
-                    let delivered = window.update(cx, |_, window, cx| {
-                        shell.update(cx, |shell, cx| shell.launched(&arguments, window, cx))
-                    });
-                    if !matches!(delivered, Ok(Ok(()))) {
-                        break;
-                    }
+                    cx.update(|cx| browser::launched(&browser, arguments, cx));
                 }
                 Some(Event::Saving(fetch, saved)) => {
-                    let delivered = shell.update(cx, |shell, cx| shell.saving(fetch, saved, cx));
-                    if delivered.is_err() {
-                        break;
-                    }
+                    cx.update(|cx| browser::saving(&browser, fetch, saved, cx));
                 }
                 Some(Event::Saved(fetch, result)) => {
-                    let delivered = shell.update(cx, |shell, cx| shell.saved(fetch, result, cx));
-                    if delivered.is_err() {
-                        break;
-                    }
+                    cx.update(|cx| browser::saved(&browser, fetch, result, cx));
                 }
                 Some(Event::Fetched(fetch, result)) => {
-                    let delivered =
-                        shell.update(cx, |shell, cx| shell.fetched(fetch, result, cx));
-                    if delivered.is_err() {
-                        break;
-                    }
+                    cx.update(|cx| browser::fetched(&browser, fetch, result, cx));
                 }
                 None => break,
             },
             _ = timer => {
                 engine.pump();
                 pump_at = Instant::now() + ENGINE_HEARTBEAT;
-                if window.update(cx, |_, _, _| ()).is_err() {
-                    break;
-                }
             }
+        }
+        if cx.update(|cx| browser.read(cx).has_ended()) {
+            break;
         }
     }
     engine.shut_down();

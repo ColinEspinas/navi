@@ -52,11 +52,13 @@ pub enum Op {
     },
     Close(PageId),
     Show(PageId),
-    HideAll,
-    /// The page to show above the visible one, or none.
-    ShowAbove(Option<PageId>),
-    SetOverlays(Vec<Overlay>),
-    SetInert(bool),
+    HideAll(HostWindow),
+    /// The page to show above the visible one of its window.
+    ShowAbove(PageId),
+    /// No page is shown above the visible one of this window.
+    HideAbove(HostWindow),
+    SetOverlays(HostWindow, Vec<Overlay>),
+    SetInert(HostWindow, bool),
     FocusPage(PageId),
     FocusHost(HostWindow),
     Navigate(PageId, String),
@@ -208,6 +210,8 @@ impl Sink {
 const FETCH_LIMIT: usize = 32 * 1024 * 1024;
 
 struct Page {
+    /// The window of the application the page is in.
+    host: HostWindow,
     /// `None` until CEF has created the browser, which it does a little after
     /// being asked.
     browser: Option<Browser>,
@@ -352,7 +356,8 @@ struct State {
     downloads: HashMap<DownloadId, Download>,
     /// How pages look where they have not decided for themselves.
     look: PageLook,
-    arrangement: Arrangement,
+    /// What the application asked of the pages of each of its windows.
+    arrangements: HashMap<HostWindow, Arrangement>,
     reserved_keys: HashSet<KeyPress>,
     /// The keys the application takes when a page left them unused.
     unused_keys: HashSet<KeyPress>,
@@ -540,12 +545,12 @@ pub fn stop() {
     shutdown();
 }
 
-/// Puts the visible page in `area`, now. Moving a window needs nothing from
-/// CEF's own loop, so this does not wait for the pump.
-pub fn set_area(area: Rect) {
+/// Puts the visible page of `host` in `area`, now. Moving a window needs
+/// nothing from CEF's own loop, so this does not wait for the pump.
+pub fn set_area(host: HostWindow, area: Rect) {
     let stopped = state(|state| {
         if !state.stopped {
-            state.arrangement.area = Some(area);
+            state.arrangements.entry(host).or_default().area = Some(area);
         }
         state.stopped
     });
@@ -554,12 +559,13 @@ pub fn set_area(area: Rect) {
     }
 }
 
-/// Puts the page shown above the visible one in `area`, now, as `set_area`
-/// does the visible one. With `None` it has no place, and is not seen.
-pub fn set_area_above(area: Option<(Rect, crate::Corners)>) {
+/// Puts the page shown above the visible one of `host` in `area`, now, as
+/// `set_area` does the visible one. With `None` it has no place, and is not
+/// seen.
+pub fn set_area_above(host: HostWindow, area: Option<(Rect, crate::Corners)>) {
     let stopped = state(|state| {
         if !state.stopped {
-            state.arrangement.above_area = area;
+            state.arrangements.entry(host).or_default().above_area = area;
         }
         state.stopped
     });
@@ -612,17 +618,28 @@ pub fn pump() {
     }
 }
 
-/// Tells the application when the zoom of the page in view changed.
+/// Tells the application when the zoom of the page in view of one of its
+/// windows changed.
 ///
 /// CEF does not say when it does, and the application is not alone in
 /// changing it: the mouse wheel does too, in the page. So it is looked at
 /// after each round of work.
 fn report_zoom() {
     // With two pages in view, the one above is the one the user is in.
-    let in_view = state(|state| state.arrangement.above.or(state.arrangement.shown));
-    let Some(page) = in_view else {
-        return;
-    };
+    let in_view: Vec<PageId> = state(|state| {
+        state
+            .arrangements
+            .values()
+            .filter_map(|arrangement| arrangement.above.or(arrangement.shown))
+            .collect()
+    });
+    for page in in_view {
+        report_zoom_of(page);
+    }
+}
+
+/// Tells the application when the zoom of `page`, which is in view, changed.
+fn report_zoom_of(page: PageId) {
     let Some(now) = browser_of(page).and_then(|browser| zoom_of(&browser)) else {
         return;
     };
@@ -698,11 +715,13 @@ fn carry_out(op: Op) {
             cancel_sign_ins(|pending| pending.page == page);
             end_dialogs(|pending| pending.page == page);
             let browser = state(|state| {
-                if state.arrangement.shown == Some(page) {
-                    state.arrangement.shown = None;
-                }
-                if state.arrangement.above == Some(page) {
-                    state.arrangement.above = None;
+                for arrangement in state.arrangements.values_mut() {
+                    if arrangement.shown == Some(page) {
+                        arrangement.shown = None;
+                    }
+                    if arrangement.above == Some(page) {
+                        arrangement.above = None;
+                    }
                 }
                 state.pages.remove(&page).and_then(|page| page.browser)
             });
@@ -715,12 +734,14 @@ fn carry_out(op: Op) {
         }
         Op::Show(page) => {
             state(|state| {
-                state.arrangement.shown = Some(page);
+                let Some(entry) = state.pages.get_mut(&page) else {
+                    return;
+                };
                 // Its zoom may have changed while it was out of sight, with
                 // another page of its site: that is not news.
-                if let Some(page) = state.pages.get_mut(&page) {
-                    page.zoom = None;
-                }
+                entry.zoom = None;
+                let host = entry.host;
+                state.arrangements.entry(host).or_default().shown = Some(page);
             });
             lay_out();
             // It may have changed its colours while it was out of sight.
@@ -741,29 +762,35 @@ fn carry_out(op: Op) {
                 prefer_scheme(&browser, look.scheme);
             }
         }
-        Op::HideAll => {
-            state(|state| state.arrangement.shown = None);
+        Op::HideAll(host) => {
+            state(|state| state.arrangements.entry(host).or_default().shown = None);
             lay_out();
         }
         Op::ShowAbove(page) => {
             state(|state| {
-                state.arrangement.above = page;
+                let Some(entry) = state.pages.get_mut(&page) else {
+                    return;
+                };
                 // As for a page made the visible one: its zoom is not news.
-                if let Some(page) = page.and_then(|page| state.pages.get_mut(&page)) {
-                    page.zoom = None;
-                }
+                entry.zoom = None;
+                let host = entry.host;
+                state.arrangements.entry(host).or_default().above = Some(page);
             });
             lay_out();
-            if let Some(browser) = page.and_then(browser_of) {
+            if let Some(browser) = browser_of(page) {
                 ask_background(&browser);
             }
         }
-        Op::SetOverlays(overlays) => {
-            state(|state| state.arrangement.overlays = overlays);
+        Op::HideAbove(host) => {
+            state(|state| state.arrangements.entry(host).or_default().above = None);
             lay_out();
         }
-        Op::SetInert(inert) => {
-            state(|state| state.arrangement.inert = inert);
+        Op::SetOverlays(host, overlays) => {
+            state(|state| state.arrangements.entry(host).or_default().overlays = overlays);
+            lay_out();
+        }
+        Op::SetInert(host, inert) => {
+            state(|state| state.arrangements.entry(host).or_default().inert = inert);
             lay_out();
         }
         Op::FocusPage(page) => {
@@ -1000,6 +1027,7 @@ fn open(page: PageId, host: HostWindow, url: &str, storage: Storage) {
         state.pages.insert(
             page,
             Page {
+                host,
                 browser: None,
                 placed: None,
                 pending_url: None,
@@ -1535,24 +1563,35 @@ fn load(browser: &Browser, url: &str) {
     }
 }
 
-/// Puts every page's window where the arrangement says, touching only the
-/// pages whose placement changed.
+/// Puts every page's window where the arrangement of its window says,
+/// touching only the pages whose placement changed.
 fn lay_out() {
     let moved: Vec<(Browser, Placement)> = state(|state| {
         let State {
-            pages, arrangement, ..
+            pages,
+            arrangements,
+            ..
         } = state;
         // CEF creates a browser a moment after being asked. Until the page to
-        // show has one, the page it replaces stays: the user never sees the
-        // gap between the two.
-        let awaited = arrangement
-            .shown
-            .and_then(|shown| pages.get(&shown))
-            .is_some_and(|page| page.browser.is_none());
+        // show in a window has one, the page it replaces stays: the user
+        // never sees the gap between the two.
+        let awaited: HashSet<HostWindow> = arrangements
+            .iter()
+            .filter(|(_, arrangement)| {
+                arrangement
+                    .shown
+                    .and_then(|shown| pages.get(&shown))
+                    .is_some_and(|page| page.browser.is_none())
+            })
+            .map(|(host, _)| *host)
+            .collect();
+        let nothing_asked = Arrangement::default();
         pages
             .iter_mut()
             .filter_map(|(id, page)| {
                 let browser = page.browser.clone()?;
+                let arrangement = arrangements.get(&page.host).unwrap_or(&nothing_asked);
+                let awaited = awaited.contains(&page.host);
                 let wanted = arrangement.placement_of(*id);
                 if page.placed.as_ref() == Some(&wanted) {
                     return None;

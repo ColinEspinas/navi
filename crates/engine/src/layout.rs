@@ -1,9 +1,9 @@
 //! Where each page's window should be, worked out from what the application
 //! asked for.
 //!
-//! Two pages can be in view at once: the visible one, which fills the page
-//! area, and one shown above it, in an area of its own. Every other page is
-//! hidden.
+//! Two pages can be in view at once in each window of the application: the
+//! visible one, which fills the page area, and one shown above it, in an
+//! area of its own. Every other page is hidden.
 
 use crate::{Corners, Overlay, PageId, Rect};
 
@@ -47,7 +47,8 @@ pub enum Level {
     Above,
 }
 
-/// What the application asked for, all pages together.
+/// What the application asked for the pages of one of its windows, all of
+/// them together.
 #[derive(Clone, Debug, Default)]
 pub struct Arrangement {
     pub shown: Option<PageId>,

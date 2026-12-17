@@ -3,7 +3,7 @@
 
 use anyhow::{Context as _, Result};
 use browser_core::{
-    Downloads, History, Permissions, Session, Settings, downloads::DownloadsSnapshot,
+    Downloads, History, Permissions, Session, Settings, TabIds, downloads::DownloadsSnapshot,
     session::SessionSnapshot, store,
 };
 use std::path::{Path, PathBuf};
@@ -118,15 +118,14 @@ impl Profile {
 
     /// The tabs to start with: all of them as they were left, or, for a
     /// user who does not have their tabs brought back, the pinned ones alone.
-    pub fn load_session(&self, restore_tabs: bool) -> Session {
-        let restore = if restore_tabs {
-            Session::restore
-        } else {
-            Session::restore_pinned
-        };
-        self.load::<SessionSnapshot>("session.json")
-            .map(restore)
-            .unwrap_or_default()
+    /// The session of the main window, its tabs named from `ids`, as those
+    /// of the other windows are.
+    pub fn load_session(&self, restore_tabs: bool, ids: TabIds) -> Session {
+        match self.load::<SessionSnapshot>("session.json") {
+            Some(snapshot) if restore_tabs => Session::restore_from(snapshot, ids),
+            Some(snapshot) => Session::restore_pinned_from(snapshot, ids),
+            None => Session::drawing_from(ids),
+        }
     }
 
     pub fn save_session(&self, session: &Session) {

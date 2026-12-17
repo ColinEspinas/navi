@@ -144,8 +144,11 @@ pub struct KeyPress {
     pub cmd: bool,
 }
 
-/// The application's window, in which pages are shown.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A window of the application, in which pages are shown. The application
+/// may have several: each page is in the one it was opened in, and each
+/// window has its own visible page, its own page above that one, and its
+/// own place for them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct HostWindow(isize);
 
 impl HostWindow {
@@ -1080,22 +1083,23 @@ impl Engine {
         backend::ask(backend::Op::CloseIfAgreed(page));
     }
 
-    /// Makes `page` the visible one. The others are hidden and stop drawing,
-    /// but for the one shown above it: see [`Engine::show_page_above`].
+    /// Makes `page` the visible one of its window. The others of that window
+    /// are hidden and stop drawing, but for the one shown above it: see
+    /// [`Engine::show_page_above`].
     pub fn show_page(&self, page: PageId) {
         backend::ask(backend::Op::Show(page));
     }
 
-    /// Hides the visible page: for when the application shows something of
-    /// its own where the page was. A page shown above it is not hidden with
-    /// it: see [`Engine::hide_page_above`].
-    pub fn hide_pages(&self) {
-        backend::ask(backend::Op::HideAll);
+    /// Hides the visible page of `host`: for when the application shows
+    /// something of its own where the page was. A page shown above it is not
+    /// hidden with it: see [`Engine::hide_page_above`].
+    pub fn hide_pages(&self, host: HostWindow) {
+        backend::ask(backend::Op::HideAll(host));
     }
 
-    /// Shows `page` above the visible one, which stays in view under it:
-    /// two pages are then in view at once. One page at a time is shown this
-    /// way: it takes the place of the one that was.
+    /// Shows `page` above the visible one of its window, which stays in view
+    /// under it: two pages are then in view at once. One page at a time is
+    /// shown this way in a window: it takes the place of the one that was.
     ///
     /// The page is seen once it is told where it goes, with
     /// [`Engine::set_area_above`]. From this call on, and until
@@ -1104,49 +1108,50 @@ impl Engine {
     /// looked at, and what a press on it means is the application's to say.
     /// The keyboard goes where the application gives it, as ever.
     pub fn show_page_above(&self, page: PageId) {
-        backend::ask(backend::Op::ShowAbove(Some(page)));
+        backend::ask(backend::Op::ShowAbove(page));
     }
 
-    /// No page is shown above the visible one any more. The page that was
-    /// is hidden, unless it is made the visible one.
-    pub fn hide_page_above(&self) {
-        backend::ask(backend::Op::ShowAbove(None));
+    /// No page is shown above the visible one of `host` any more. The page
+    /// that was is hidden, unless it is made the visible one.
+    pub fn hide_page_above(&self, host: HostWindow) {
+        backend::ask(backend::Op::HideAbove(host));
     }
 
-    /// Where the visible page goes in the host window.
+    /// Where the visible page of `host` goes in that window.
     ///
     /// Unlike the other methods, this one acts at once: the application calls
     /// it while it draws a frame, and the page must be in its new place when
     /// that frame is shown, or the two are seen apart for a moment.
-    pub fn set_page_area(&self, area: Rect) {
-        backend::set_area(area);
+    pub fn set_page_area(&self, host: HostWindow, area: Rect) {
+        backend::set_area(host, area);
     }
 
-    /// Where the page shown above the visible one goes in the host window,
-    /// and how far its corners are rounded: the engine draws nothing outside
-    /// that shape, and what is under it shows there. With `None` that page
-    /// has no place and is not seen, whichever it is, until it is given one.
+    /// Where the page shown above the visible one of `host` goes in that
+    /// window, and how far its corners are rounded: the engine draws nothing
+    /// outside that shape, and what is under it shows there. With `None`
+    /// that page has no place and is not seen, whichever it is, until it is
+    /// given one.
     ///
     /// The engine does not smooth the rounded edge: the application draws
     /// its own line over it.
     ///
     /// Like [`Engine::set_page_area`], it acts at once.
-    pub fn set_area_above(&self, area: Option<(Rect, Corners)>) {
-        backend::set_area_above(area);
+    pub fn set_area_above(&self, host: HostWindow, area: Option<(Rect, Corners)>) {
+        backend::set_area_above(host, area);
     }
 
-    /// The parts of the page area that the application draws over and wants
-    /// the mouse in. Replaces the previous ones. They are left to the
-    /// application in each page they are over.
-    pub fn set_overlays(&self, overlays: Vec<Overlay>) {
-        backend::ask(backend::Op::SetOverlays(overlays));
+    /// The parts of the page area of `host` that the application draws over
+    /// and wants the mouse in. Replaces the previous ones of that window.
+    /// They are left to the application in each page they are over.
+    pub fn set_overlays(&self, host: HostWindow, overlays: Vec<Overlay>) {
+        backend::ask(backend::Op::SetOverlays(host, overlays));
     }
 
-    /// While pages are inert, the mouse over them goes to the host window:
-    /// for when the application shows something modal over the page. It
-    /// holds for the page shown above another too.
-    pub fn set_pages_inert(&self, inert: bool) {
-        backend::ask(backend::Op::SetInert(inert));
+    /// While the pages of `host` are inert, the mouse over them goes to that
+    /// window: for when the application shows something modal over the
+    /// page. It holds for the page shown above another too.
+    pub fn set_pages_inert(&self, host: HostWindow, inert: bool) {
+        backend::ask(backend::Op::SetInert(host, inert));
     }
 
     /// Gives the keyboard to a page.

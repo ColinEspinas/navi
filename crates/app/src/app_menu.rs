@@ -9,7 +9,6 @@
 //!
 //! Other systems show no such bar, and nothing is installed there.
 
-use crate::shell::Shell;
 use fndn::text_actions;
 use gpui::{App, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType, Window, actions};
 
@@ -39,21 +38,9 @@ pub fn install(cx: &mut App) {
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
     cx.on_action(|_: &Minimize, cx| in_window(cx, |window, _| window.minimize_window()));
     cx.on_action(|_: &Zoom, cx| in_window(cx, |window, _| window.zoom_window()));
-    cx.on_action(|_: &Quit, cx| {
-        let Some(window) = front_window(cx) else {
-            cx.quit();
-            return;
-        };
-        // The window closes as when its own button is pressed, and the
-        // application ends once it has.
-        let asked = window.update(cx, |root, window, cx| match root.downcast::<Shell>() {
-            Ok(shell) => shell.update(cx, |shell, cx| shell.quit_asked(window, cx)),
-            Err(_) => window.remove_window(),
-        });
-        if asked.is_err() {
-            cx.quit();
-        }
-    });
+    // Each window closes as when its own button is pressed, and the
+    // application ends once the last has.
+    cx.on_action(|_: &Quit, cx| crate::browser::quit_from_menu(cx));
     cx.set_menus(vec![
         Menu {
             name: NAME.into(),

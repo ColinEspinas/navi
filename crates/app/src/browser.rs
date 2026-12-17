@@ -1,0 +1,1019 @@
+//! The browser: what all of its windows share.
+//!
+//! The browser runs one engine, on one profile, and may have several
+//! windows, each a [`Shell`] with its own session and pages. What belongs to
+//! no window in particular is here: the engine, the profile and what is kept
+//! in it (the settings, the history, the downloads, what the user decided
+//! about permissions), the mods and what they make (the keymap, the search
+//! engines), the icons of sites, the blocker, the updates, the sites trusted
+//! anyway, and quitting. Each shell holds the browser and observes it: what
+//! is changed from one window is drawn in all of them.
+//!
+//! The engine tells what happens in a page without saying in which window it
+//! is. The tabs of every window are named from one source ([`TabIds`]), so a
+//! page names one tab of one window, and what the page says goes to that
+//! window: see [`page_event`]. What a page asks of the user (a permission, a
+//! download, an app link) is asked in the window of the page.
+//!
+//! The browser quits when its last window closes, and closes all of them
+//! when the user asks it to quit: see [`quit`].
+
+use crate::{
+    appearance,
+    blocking::{Blocking, Guard},
+    keys,
+    profile::Profile,
+    profile_mods::ProfileMods,
+    search_suggestions::SearchSuggestions,
+    shell::Shell,
+    system,
+    updating::Updating,
+    window_controls,
+};
+use browser_core::{
+    Downloads, History, Keymap, Permissions, Settings, TabIds,
+    address::Search,
+    downloads::{DownloadId, DownloadState},
+    permissions::{self, Decision, Permission},
+};
+use engine::{DialogAnswer, Engine, FetchError, FetchId, HostWindow, PageEvent, PermissionAnswer};
+use gpui::{
+    App, AppContext as _, Bounds, Context, Entity, EventEmitter, Global, Image, ImageFormat,
+    TaskExt as _, TitlebarOptions, WindowBackgroundAppearance, WindowBounds, WindowHandle,
+    WindowId, WindowOptions, px, size,
+};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    rc::Rc,
+    sync::Arc,
+};
+
+/// How many site icons are kept before those of closed sites are let go.
+const ICONS_KEPT: usize = 256;
+
+/// What the browser read of the profile before it started its engine, and
+/// goes on with.
+pub struct Opened {
+    pub profile: Profile,
+    pub settings: Settings,
+    pub mods: ProfileMods,
+    /// What keeps ads and trackers out of pages.
+    pub guard: Arc<Guard>,
+    /// The versions of the browser fetched for this profile.
+    pub updates: updater::Updates,
+    /// The browser as it is installed, or why it cannot update itself.
+    pub install: Result<updater::Install, updater::NotUpdatable>,
+}
+
+/// What the browser tells its windows, beyond that it changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BrowserEvent {
+    /// The mods changed which chords run which commands.
+    KeymapChanged,
+}
+
+/// A window of the browser, while it is open.
+#[derive(Clone, Copy)]
+struct OpenWindow {
+    handle: WindowHandle<Shell>,
+    /// Every tab of it is private, and nothing of it is kept.
+    private: bool,
+}
+
+pub struct Browser {
+    engine: Rc<Engine>,
+    profile: Profile,
+    settings: Settings,
+    history: History,
+    history_unsaved: bool,
+    /// Counts the changes to what the history page shows: the history and
+    /// the icons of its sites.
+    visits_revision: u64,
+    keymap: Keymap,
+    /// The mods of the profile, the browser's own among them.
+    mods: ProfileMods,
+    /// The sites the mods have the command bar search, a plain search
+    /// going to the one the settings choose.
+    search: Search,
+    /// The icons of sites, as their pages reported them, by site. Kept by
+    /// site and not by tab: a page brought back by Back does not report its
+    /// icon again.
+    icons: HashMap<String, Arc<Image>>,
+    blocking: Entity<Blocking>,
+    /// Keeps the browser up to date.
+    updating: Entity<Updating>,
+    /// The user asked to quit and start again on the version that is
+    /// ready.
+    restart_to_update: bool,
+    /// The sites the user went on to though their certificate is not
+    /// trusted, as the engine has them, until the browser quits: the
+    /// address field says so of their pages.
+    trusted_anyway: HashSet<String>,
+    /// Whether Navi is the system's browser, as last asked: when the
+    /// browser started and each time one of its windows came back to the
+    /// front, which it does after the system asked the user.
+    is_default_browser: Option<bool>,
+    /// The files kept from pages, in this run and in the ones before.
+    downloads: Downloads,
+    /// What the user decided sites may do.
+    permissions: Permissions,
+    /// Where the tabs of every window are named from.
+    tab_ids: TabIds,
+    /// The windows open, the first opened first.
+    windows: Vec<OpenWindow>,
+    /// The pages of private tabs, by the window they are in: the blocker
+    /// is told all of them at once.
+    private_pages: HashMap<WindowId, HashSet<engine::PageId>>,
+    /// The user asked the browser to quit: every window is closing.
+    quitting: bool,
+    /// The user agreed to quit though downloads have not ended: no window
+    /// asks again while the browser quits.
+    downloads_agreed: bool,
+    /// The last window closed: the browser has ended, and the engine is
+    /// to shut down.
+    ended: bool,
+}
+
+impl EventEmitter<BrowserEvent> for Browser {}
+
+/// The browser that runs, for what the application asks of it from outside
+/// any window: the menu bar of a Mac.
+struct Running(Entity<Browser>);
+
+impl Global for Running {}
+
+impl Browser {
+    pub fn new(engine: Rc<Engine>, opened: Opened, cx: &mut Context<Self>) -> Self {
+        let Opened {
+            profile,
+            settings,
+            mods,
+            guard,
+            updates,
+            install,
+        } = opened;
+        let keymap = mods.mods().keymap(browser_core::Keyboard::here());
+        engine.reserve_keys(keymap.reserved().map(keys::press_of_chord));
+        engine.take_unused_keys(keymap.page_first().map(keys::press_of_chord));
+        let search = mods.mods().search(settings.search());
+        let blocking = cx.new(|cx| {
+            Blocking::new(
+                guard,
+                &settings,
+                profile.blocker_directory(),
+                engine.clone(),
+                cx,
+            )
+        });
+        // What the settings say of blocking changes as lists arrive.
+        cx.observe(&blocking, |_, _, cx| cx.notify()).detach();
+        let updating = cx.new(|cx| {
+            Updating::new(
+                engine.clone(),
+                updates,
+                install,
+                settings.update_by_itself,
+                cx,
+            )
+        });
+        // What the settings say of updates changes as a version comes.
+        cx.observe(&updating, |_, _, cx| cx.notify()).detach();
+        let mut browser = Self {
+            history: profile.load_history(),
+            history_unsaved: false,
+            visits_revision: 0,
+            permissions: profile.load_permissions(),
+            downloads: profile.load_downloads(),
+            keymap,
+            mods,
+            search,
+            settings,
+            engine,
+            profile,
+            icons: HashMap::new(),
+            blocking,
+            updating,
+            restart_to_update: false,
+            trusted_anyway: HashSet::new(),
+            is_default_browser: crate::default_browser::is_default(),
+            tab_ids: TabIds::new(),
+            windows: Vec::new(),
+            private_pages: HashMap::new(),
+            quitting: false,
+            downloads_agreed: false,
+            ended: false,
+        };
+        browser.look_for_downloads(cx);
+        browser
+    }
+
+    pub fn engine(&self) -> &Rc<Engine> {
+        &self.engine
+    }
+
+    pub fn profile(&self) -> &Profile {
+        &self.profile
+    }
+
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    pub fn keymap(&self) -> &Keymap {
+        &self.keymap
+    }
+
+    pub fn history(&self) -> &History {
+        &self.history
+    }
+
+    /// Changes each time what the history page shows does.
+    pub fn visits_revision(&self) -> u64 {
+        self.visits_revision
+    }
+
+    pub fn mods(&self) -> &ProfileMods {
+        &self.mods
+    }
+
+    pub fn search(&self) -> &Search {
+        &self.search
+    }
+
+    pub fn icons(&self) -> &HashMap<String, Arc<Image>> {
+        &self.icons
+    }
+
+    pub fn blocking(&self) -> &Entity<Blocking> {
+        &self.blocking
+    }
+
+    pub fn updating(&self) -> &Entity<Updating> {
+        &self.updating
+    }
+
+    pub fn downloads(&self) -> &Downloads {
+        &self.downloads
+    }
+
+    pub fn permissions(&self) -> &Permissions {
+        &self.permissions
+    }
+
+    pub fn is_default_browser(&self) -> Option<bool> {
+        self.is_default_browser
+    }
+
+    /// Where a new window names its tabs from.
+    pub fn tab_ids(&self) -> TabIds {
+        self.tab_ids.clone()
+    }
+
+    /// Whether the user went on to the site of `url` though its certificate
+    /// is not trusted.
+    pub fn is_trusted_anyway(&self, url: &str) -> bool {
+        url.starts_with("https://") && self.trusted_anyway.contains(&engine::trusted_site(url))
+    }
+
+    /// The user goes on to the site of `url` though its certificate is not
+    /// trusted, until the browser quits.
+    pub fn trust_anyway(&mut self, url: &str) {
+        self.trusted_anyway.insert(engine::trusted_site(url));
+    }
+
+    /// Makes `settings` the settings: kept, saved and followed at once, in
+    /// every window.
+    pub fn change_settings(&mut self, settings: Settings, cx: &mut Context<Self>) {
+        if self.settings == settings {
+            return;
+        }
+        if self.settings.block_third_party_cookies != settings.block_third_party_cookies {
+            self.engine
+                .block_third_party_cookies(settings.block_third_party_cookies);
+        }
+        if self.settings.languages != settings.languages {
+            // What sites are told holds until the next start: the engine
+            // takes it once.
+            self.engine
+                .check_spelling_in(crate::system::languages(settings.languages).spelled);
+        }
+        if self.settings.update_by_itself != settings.update_by_itself {
+            let on = settings.update_by_itself;
+            self.updating
+                .update(cx, |updating, cx| updating.set_on(on, cx));
+        }
+        let mods_changed = self.settings.mods_off() != settings.mods_off();
+        self.settings = settings;
+        self.profile.save_settings(&self.settings);
+        self.search = self.mods.mods().search(self.settings.search());
+        if mods_changed {
+            self.reload_mods(cx);
+        }
+        self.apply_appearance(cx);
+        let settings = &self.settings;
+        self.blocking
+            .update(cx, |blocking, cx| blocking.follow(settings, cx));
+        cx.notify();
+    }
+
+    /// Makes the shell and the pages look as the settings ask, under the
+    /// system's light or dark.
+    pub fn apply_appearance(&self, cx: &mut App) {
+        appearance::apply(&self.settings, cx.window_appearance(), cx);
+        self.engine
+            .set_page_look(appearance::page_look(&self.settings, cx));
+    }
+
+    /// Reads the mods again, and follows them if anything changed: a file
+    /// edited, a mod added or taken away, one turned on or off.
+    pub fn reload_mods(&mut self, cx: &mut Context<Self>) {
+        if !self.mods.reload(self.settings.mods_off()) {
+            return;
+        }
+        log::info!("the mods changed: following them");
+        self.search = self.mods.mods().search(self.settings.search());
+        self.keymap = self.mods.mods().keymap(browser_core::Keyboard::here());
+        self.engine
+            .reserve_keys(self.keymap.reserved().map(keys::press_of_chord));
+        self.engine
+            .take_unused_keys(self.keymap.page_first().map(keys::press_of_chord));
+        cx.emit(BrowserEvent::KeymapChanged);
+        cx.notify();
+    }
+
+    /// The user is back in a window of the browser: a mod edited in another
+    /// program is followed, and so is the browser they chose in the
+    /// system's settings.
+    pub fn user_is_back(&mut self, cx: &mut Context<Self>) {
+        self.reload_mods(cx);
+        let is_default = crate::default_browser::is_default();
+        if self.is_default_browser != is_default {
+            self.is_default_browser = is_default;
+            cx.notify();
+        }
+    }
+
+    /// Offers Navi to the system as its browser.
+    pub fn make_default_browser(&self) {
+        if let Err(error) = crate::default_browser::make_default() {
+            log::error!("{error}");
+        }
+    }
+
+    /// Shows the folder the user's mods are in, in the system's file manager.
+    pub fn open_mods_folder(&self, cx: &App) {
+        match self.mods.folder() {
+            Ok(folder) => cx.open_with_system(folder),
+            Err(error) => log::error!("the folder of the mods could not be made: {error}"),
+        }
+    }
+
+    /// Puts a copy of the shipped mod with this id among the user's, to be
+    /// changed, and shows it.
+    pub fn copy_shipped_mod(&mut self, id: &str, cx: &mut Context<Self>) {
+        match self.mods.copy_shipped(id) {
+            Ok(copy) => {
+                self.reload_mods(cx);
+                cx.open_with_system(&copy);
+            }
+            Err(error) => log::error!("the mod {id} could not be copied: {error}"),
+        }
+    }
+
+    /// Looks for a new version of the browser now.
+    pub fn check_for_updates(&self, cx: &mut App) {
+        self.updating.update(cx, |updating, cx| updating.check(cx));
+    }
+
+    /// Starts counting what the blocker refuses over.
+    pub fn forget_blocking_counts(&self, cx: &mut App) {
+        self.blocking
+            .update(cx, |blocking, cx| blocking.forget_counts(cx));
+    }
+
+    /// Says which pages of a window are those of private tabs: what the
+    /// blocker refuses them is not written down. All of them, each time.
+    pub fn keep_private(&mut self, window: WindowId, pages: HashSet<engine::PageId>, cx: &App) {
+        if pages.is_empty() {
+            self.private_pages.remove(&window);
+        } else {
+            self.private_pages.insert(window, pages);
+        }
+        self.blocking.read(cx).keep_private(
+            self.private_pages
+                .values()
+                .flat_map(|pages| pages.iter().copied())
+                .collect(),
+        );
+    }
+
+    /// A page closed: the blocker forgets what it refused it.
+    pub fn forget_page(&self, page: engine::PageId, cx: &App) {
+        self.blocking.read(cx).forget_page(page);
+    }
+
+    /// A page was shown `url`, now.
+    pub fn record_visit(&mut self, url: &str, now: u64, cx: &mut Context<Self>) {
+        self.history.record_visit(url, now);
+        self.history_changed();
+        cx.notify();
+    }
+
+    /// The page on `url` is called `title`.
+    pub fn record_title(&mut self, url: &str, title: &str, cx: &mut Context<Self>) {
+        self.history.record_title(url, title);
+        self.history_changed();
+        cx.notify();
+    }
+
+    /// Forgets this visited page.
+    pub fn forget_visited(&mut self, url: &str, cx: &mut Context<Self>) {
+        self.history.forget(url);
+        self.history_changed();
+        cx.notify();
+    }
+
+    pub fn clear_history(&mut self, cx: &mut Context<Self>) {
+        self.history.clear();
+        self.history_changed();
+        cx.notify();
+    }
+
+    /// The history is not what was saved, nor what its page shows.
+    fn history_changed(&mut self) {
+        self.history_unsaved = true;
+        self.visits_revision += 1;
+    }
+
+    /// Keeps the icon a page of `site` reported. When there are too many,
+    /// those of the sites not in `open` are let go.
+    pub fn remember_icon(&mut self, site: &str, png: Vec<u8>, open: HashSet<&str>, cx: &mut App) {
+        // Each tab of a site reports its icon. The same picture is kept as
+        // it is: replacing it would blink while the new one is decoded.
+        if self
+            .icons
+            .get(site)
+            .is_some_and(|known| known.bytes() == png)
+        {
+            return;
+        }
+        self.visits_revision += 1;
+        let icon = Arc::new(Image::from_bytes(ImageFormat::Png, png));
+        let mut dropped: Vec<Arc<Image>> = self
+            .icons
+            .insert(site.to_string(), icon)
+            .into_iter()
+            .collect();
+        if self.icons.len() > ICONS_KEPT {
+            // Keep those of the sites still open in a tab.
+            let (kept, forgotten) = std::mem::take(&mut self.icons)
+                .into_iter()
+                .partition(|(site, _)| open.contains(site.as_str()));
+            self.icons = kept;
+            dropped.extend(HashMap::into_values(forgotten));
+        }
+        for icon in dropped {
+            // The toolkit keeps the decoded image until told to let go of it.
+            icon.remove_asset(cx);
+        }
+    }
+
+    /// What the user decided about all of `asked` for the site of `origin`,
+    /// when they decided the same for each.
+    pub fn decision_for(
+        &self,
+        origin: &str,
+        asked: impl IntoIterator<Item = Permission>,
+    ) -> Option<Decision> {
+        self.permissions.decision_for(origin, asked)
+    }
+
+    /// Keeps what the user decided about `asked` for the site of `origin`.
+    pub fn decide(
+        &mut self,
+        origin: &str,
+        asked: impl IntoIterator<Item = Permission>,
+        decision: Decision,
+        cx: &mut Context<Self>,
+    ) {
+        for permission in asked {
+            self.permissions.decide(origin, permission, decision);
+        }
+        self.profile.save_permissions(&self.permissions);
+        cx.notify();
+    }
+
+    /// Forgets what was decided about the permissions of `site`, or of
+    /// every site.
+    pub fn forget_permissions(&mut self, site: Option<&str>, cx: &mut Context<Self>) {
+        let sites: Vec<String> = match site {
+            Some(site) => {
+                self.permissions.forget_site(site);
+                vec![site.to_string()]
+            }
+            None => {
+                let sites = self.permissions.sites().map(str::to_string).collect();
+                self.permissions.forget_all();
+                sites
+            }
+        };
+        // The profile is written, and the engine forgets too. It keeps some
+        // answers by itself, origin by origin, and would go on giving them
+        // without asking.
+        self.profile.save_permissions(&self.permissions);
+        self.engine
+            .forget_permissions(sites.iter().flat_map(|site| permissions::origins_of(site)));
+        cx.notify();
+    }
+
+    /// A page gives a file to keep, named `name`. Says where it goes, and
+    /// whether it is a download of its own: the engine asks again for one
+    /// it takes up after a break, which goes on where it was going.
+    pub fn download_asked(
+        &mut self,
+        download: engine::DownloadId,
+        name: &str,
+        cx: &mut Context<Self>,
+    ) -> Begun {
+        let going = self
+            .downloads
+            .receiving()
+            .find(|one| one.id() == download.0)
+            .map(|one| one.path().to_path_buf());
+        if let Some(path) = going {
+            self.engine.save_download(download, path);
+            return Begun::TakenUp;
+        }
+        let directory = self.profile.downloads_directory();
+        let path = self.downloads.place(&directory, name, |path| path.exists());
+        self.engine.save_download(download, &path);
+        self.downloads.begin(download.0, path);
+        self.profile.save_downloads(&self.downloads);
+        cx.notify();
+        let begun = self.downloads.iter().next().map(|begun| begun.name());
+        Begun::New(begun)
+    }
+
+    /// So much of a file has arrived.
+    pub fn download_received(
+        &mut self,
+        download: DownloadId,
+        bytes: u64,
+        of: Option<u64>,
+        per_second: u64,
+        cx: &mut Context<Self>,
+    ) {
+        self.downloads.receive(download, bytes, of, per_second);
+        cx.notify();
+    }
+
+    /// A download is over. Tells what to say of it: nothing for one the
+    /// user stopped, who knows.
+    pub fn download_ended(
+        &mut self,
+        download: DownloadId,
+        state: DownloadState,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
+        let said = self
+            .downloads
+            .end(download, state)
+            .and_then(|ended| match state {
+                DownloadState::Saved => Some(format!("{} downloaded", ended.name())),
+                DownloadState::Failed => Some(format!("{} could not be downloaded", ended.name())),
+                _ => None,
+            });
+        self.profile.save_downloads(&self.downloads);
+        cx.notify();
+        said
+    }
+
+    /// Stops receiving this file. The list says it stopped when the engine
+    /// does.
+    pub fn cancel_download(&self, download: DownloadId) {
+        self.engine.cancel_download(engine::DownloadId(download));
+    }
+
+    /// Shows this file where it is, in the system's file manager. `false`
+    /// when there is nothing to show: a file gone since it was last looked
+    /// for is looked for again, so that its row says so, in place of a file
+    /// manager that opens on nothing.
+    pub fn reveal_download(&mut self, download: DownloadId, cx: &mut Context<Self>) -> bool {
+        let file: Option<PathBuf> = self
+            .downloads
+            .iter()
+            .find(|one| one.id() == download && one.has_file())
+            .map(|one| one.path().to_path_buf());
+        match file {
+            Some(file) if !file.exists() => {
+                self.look_for_downloads(cx);
+                false
+            }
+            Some(file) => {
+                cx.reveal_path(&file);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Forgets this download, which has ended, or all those that have
+    /// ended. Their files stay. The profile is written, so that they do not
+    /// come back.
+    pub fn forget_downloads(&mut self, download: Option<DownloadId>, cx: &mut Context<Self>) {
+        match download {
+            Some(download) => self.downloads.forget(download),
+            None => self.downloads.clear(),
+        }
+        self.profile.save_downloads(&self.downloads);
+        cx.notify();
+    }
+
+    /// Looks whether the files of the saved downloads are still where they
+    /// were saved, so that the list says which are gone. Not on the
+    /// windows' thread: a disk that does not answer is not waited for.
+    pub fn look_for_downloads(&mut self, cx: &mut Context<Self>) {
+        let files: Vec<PathBuf> = self
+            .downloads
+            .iter()
+            .filter(|download| download.state() == DownloadState::Saved)
+            .map(|download| download.path().to_path_buf())
+            .collect();
+        if files.is_empty() {
+            return;
+        }
+        let looked = cx.background_executor().spawn(async move {
+            let gone: HashSet<_> = files.into_iter().filter(|file| !file.exists()).collect();
+            gone
+        });
+        cx.spawn(async move |browser, cx| {
+            let gone = looked.await;
+            // Fails only when the browser is closing.
+            let _ = browser.update(cx, |browser, cx| {
+                browser.downloads.look(|file| !gone.contains(file));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Writes the history to the profile, if it changed.
+    pub fn save(&mut self) {
+        if std::mem::take(&mut self.history_unsaved) {
+            self.profile.save_history(&self.history);
+        }
+    }
+
+    /// The user asked to quit and to start again on the version that is
+    /// ready.
+    pub fn restart_to_update(&mut self) {
+        self.restart_to_update = true;
+    }
+
+    /// Whether the user asked the browser to quit, and it is closing its
+    /// windows.
+    pub fn is_quitting(&self) -> bool {
+        self.quitting
+    }
+
+    /// Whether the user agreed to quit while downloads have not ended.
+    pub fn downloads_agreed(&self) -> bool {
+        self.quitting && self.downloads_agreed
+    }
+
+    /// The user agreed to quit while downloads have not ended.
+    pub fn agree_to_stop_downloads(&mut self) {
+        self.downloads_agreed = true;
+    }
+
+    /// The user stays: the browser is not quitting, nor restarting, and
+    /// they are asked about their downloads again the next time.
+    pub fn stay(&mut self) {
+        self.quitting = false;
+        self.restart_to_update = false;
+        self.downloads_agreed = false;
+    }
+
+    /// A window opened.
+    pub fn window_opened(&mut self, handle: WindowHandle<Shell>, private: bool) {
+        self.windows.push(OpenWindow { handle, private });
+    }
+
+    /// A window is closing: once it is the last one, the browser ends.
+    pub fn window_closing(&mut self, handle: WindowHandle<Shell>, cx: &mut Context<Self>) {
+        self.windows.retain(|open| open.handle != handle);
+        self.private_pages.remove(&handle.window_id());
+        if self.windows.is_empty() {
+            self.ended = true;
+            self.ending(cx);
+        }
+    }
+
+    /// Whether the last window closed: nothing is left of the browser to run.
+    pub fn has_ended(&self) -> bool {
+        self.ended
+    }
+
+    /// Whether `handle` is the only window left.
+    pub fn is_last_window(&self, handle: WindowHandle<Shell>) -> bool {
+        self.windows.iter().all(|open| open.handle == handle)
+    }
+
+    /// The windows open, the first opened first.
+    fn windows(&self) -> Vec<WindowHandle<Shell>> {
+        self.windows.iter().map(|open| open.handle).collect()
+    }
+
+    /// The main window, while it is open: the one whose tabs are kept.
+    fn main_window(&self) -> Option<WindowHandle<Shell>> {
+        self.windows
+            .iter()
+            .find(|open| !open.private)
+            .map(|open| open.handle)
+    }
+
+    /// The browser ends: what it has is kept, and the browser that takes
+    /// its place is started, when the user asked to restart on a version
+    /// that is ready.
+    fn ending(&mut self, cx: &mut Context<Self>) {
+        self.save();
+        self.blocking.read(cx).save();
+        if std::mem::take(&mut self.restart_to_update) {
+            self.updating.read(cx).start_after_quit();
+        }
+    }
+}
+
+/// How a download a page asked for begins.
+pub enum Begun {
+    /// It is a new one, named so in the list.
+    New(Option<String>),
+    /// It was under way and broke: it goes on where it was going.
+    TakenUp,
+}
+
+/// Starts the browser, with its main window. `launch` is what it was started
+/// with: the addresses among it open in tabs of their own.
+pub fn start(
+    engine: Rc<Engine>,
+    opened: Opened,
+    launch: Vec<String>,
+    cx: &mut App,
+) -> Entity<Browser> {
+    let browser = cx.new(|cx| Browser::new(engine, opened, cx));
+    cx.set_global(Running(browser.clone()));
+    // The text fields of the browser's own ask for their menu: the shell
+    // of their window shows it.
+    fndn::on_text_field_menu(cx, |asked, window, cx| {
+        if let Some(Some(shell)) = window.root::<Shell>() {
+            shell.update(cx, |shell, cx| shell.field_menu_asked(asked, window, cx));
+        }
+    });
+    open_window(&browser, false, launch, cx);
+    browser
+}
+
+/// Opens a window: the main window, or a private one. `launch` is what it
+/// opens on, as the browser is started with it.
+pub fn open_window(browser: &Entity<Browser>, private: bool, launch: Vec<String>, cx: &mut App) {
+    let options = WindowOptions {
+        titlebar: Some(TitlebarOptions {
+            title: None,
+            // The shell draws its own title bar.
+            appears_transparent: true,
+            traffic_light_position: window_controls::lights_position(),
+        }),
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+            None,
+            size(px(1280.), px(820.)),
+            cx,
+        ))),
+        window_min_size: Some(size(px(480.), px(360.))),
+        // On macOS the system would move the window from any press in the
+        // band its title bar has, a tab's included: the shell draws that
+        // band, and says itself which of its parts move the window.
+        app_owns_titlebar_drag: true,
+        window_background: window_background(),
+        ..Default::default()
+    };
+    let browser = browser.clone();
+    cx.open_window(options, move |window, cx| {
+        let host = HostWindow::of(window).expect("the window has a handle of its system");
+        system::keep_out_of_menu_mode(window);
+        let shell = cx.new(|cx| Shell::new(browser, private, host, window, cx));
+        shell.update(cx, |shell, cx| shell.launched(&launch, window, cx));
+        // Links dragged onto the window from a page or another program.
+        if let Some(mut drags) = crate::link_drop::listen(window) {
+            use futures::StreamExt as _;
+            cx.spawn({
+                let shell = shell.downgrade();
+                let window = window.window_handle();
+                async move |cx| {
+                    while let Some(drag) = drags.next().await {
+                        let taken = window.update(cx, |_, window, cx| {
+                            shell.update(cx, |shell, cx| shell.link_drag(drag, window, cx))
+                        });
+                        if !matches!(taken, Ok(Ok(()))) {
+                            break;
+                        }
+                    }
+                }
+            })
+            .detach();
+        }
+        shell
+    })
+    .detach_and_log_err(cx);
+}
+
+/// What the window has behind what the shell draws. On Windows pages are
+/// windows of their own under the shell's, which must let them show. On
+/// macOS the toolkit sets a page's view under what it draws and opens the
+/// way to it by itself, and an opaque window is what lets it give the
+/// colour seen where a page has not caught up with its place.
+fn window_background() -> WindowBackgroundAppearance {
+    if cfg!(windows) {
+        WindowBackgroundAppearance::Transparent
+    } else {
+        WindowBackgroundAppearance::Opaque
+    }
+}
+
+/// The window the page of `tab` is in. `None` when no window has it any
+/// more: its tab closed, and it said its last words.
+fn window_of(
+    browser: &Entity<Browser>,
+    page: engine::PageId,
+    cx: &App,
+) -> Option<WindowHandle<Shell>> {
+    let tab = crate::pages::tab_of(page);
+    browser
+        .read(cx)
+        .windows()
+        .into_iter()
+        .find(|handle| handle.read(cx).is_ok_and(|shell| shell.has_page_of(tab)))
+}
+
+/// Passes what a page reports on to its window. A page no window has is
+/// told that no one is there to ask, when it asks: it is not left waiting.
+pub fn page_event(browser: &Entity<Browser>, page: engine::PageId, event: PageEvent, cx: &mut App) {
+    if let Some(handle) = window_of(browser, page, cx) {
+        let _ = handle.update(cx, |shell, window, cx| {
+            shell.page_event(page, event, window, cx)
+        });
+        return;
+    }
+    let engine = browser.read(cx).engine().clone();
+    match event {
+        PageEvent::PermissionRequested { request, .. } => {
+            engine.answer_permission(request, PermissionAnswer::NotNow)
+        }
+        PageEvent::SignInAsked { request, .. } => engine.answer_sign_in(request, None),
+        PageEvent::DialogAsked { request, .. } => {
+            engine.answer_dialog(request, DialogAnswer::Dismiss)
+        }
+        _ => {}
+    }
+}
+
+/// Passes what the engine tells of a file a page gives to keep on to the
+/// window of that page. What no window is left to hear is kept in the list
+/// all the same.
+pub fn download_event(
+    browser: &Entity<Browser>,
+    download: engine::DownloadId,
+    event: engine::DownloadEvent,
+    cx: &mut App,
+) {
+    let handle = match &event {
+        engine::DownloadEvent::Asked { page, .. } => window_of(browser, *page, cx),
+        _ => browser.read(cx).windows().into_iter().find(|handle| {
+            handle
+                .read(cx)
+                .is_ok_and(|shell| shell.is_downloading(download))
+        }),
+    };
+    if let Some(handle) = handle {
+        let _ = handle.update(cx, |shell, window, cx| {
+            shell.download_event(download, event, window, cx)
+        });
+        return;
+    }
+    browser.update(cx, |browser, cx| match event {
+        engine::DownloadEvent::Asked { name, .. } => {
+            browser.download_asked(download, &name, cx);
+        }
+        engine::DownloadEvent::Received {
+            bytes,
+            of,
+            per_second,
+        } => browser.download_received(download.0, bytes, of, per_second, cx),
+        engine::DownloadEvent::Ended(end) => {
+            browser.download_ended(download.0, download_state(end), cx);
+        }
+    });
+}
+
+/// What the list keeps of how a download ended.
+pub fn download_state(end: engine::DownloadEnd) -> DownloadState {
+    match end {
+        engine::DownloadEnd::Saved => DownloadState::Saved,
+        engine::DownloadEnd::Cancelled => DownloadState::Cancelled,
+        engine::DownloadEnd::Failed => DownloadState::Failed,
+    }
+}
+
+/// Takes in how far a file fetched for the browser itself is.
+pub fn saving(browser: &Entity<Browser>, fetch: FetchId, saved: u64, cx: &mut App) {
+    let updating = browser.read(cx).updating.clone();
+    updating.update(cx, |updating, cx| updating.saving(fetch, saved, cx));
+}
+
+/// Takes in a file fetched for the browser itself, whole or not.
+pub fn saved(
+    browser: &Entity<Browser>,
+    fetch: FetchId,
+    result: Result<u64, FetchError>,
+    cx: &mut App,
+) {
+    let updating = browser.read(cx).updating.clone();
+    updating.update(cx, |updating, cx| updating.saved(fetch, result, cx));
+}
+
+/// Takes in what the engine fetched: for the browser itself, a version or
+/// one of the blocker's filter lists, or what the search engine suggests for
+/// the text in the command bar of a window.
+pub fn fetched(
+    browser: &Entity<Browser>,
+    fetch: FetchId,
+    result: Result<Vec<u8>, FetchError>,
+    cx: &mut App,
+) {
+    if !SearchSuggestions::asked(fetch) {
+        let browser = browser.read(cx);
+        let (updating, blocking) = (browser.updating.clone(), browser.blocking.clone());
+        if Updating::asked(fetch) {
+            return updating.update(cx, |updating, cx| updating.fetched(fetch, result, cx));
+        }
+        return blocking.update(cx, |blocking, cx| blocking.fetched(fetch, result, cx));
+    }
+    // Each fetch has a number of its own: the window that asked it takes
+    // the answer, and the others make nothing of it.
+    for handle in browser.read(cx).windows() {
+        let result = result.clone();
+        let _ = handle.update(cx, |shell, _, cx| shell.search_suggested(fetch, result, cx));
+    }
+}
+
+/// The browser was started, or started again while it runs, with these
+/// arguments: they are the main window's, which comes forward. With no
+/// main window open, one opens again, as the browser would start.
+pub fn launched(browser: &Entity<Browser>, arguments: Vec<String>, cx: &mut App) {
+    match browser.read(cx).main_window() {
+        Some(handle) => {
+            let _ = handle.update(cx, |shell, window, cx| {
+                shell.launched(&arguments, window, cx)
+            });
+        }
+        None => open_window(browser, false, arguments, cx),
+    }
+}
+
+/// The user asked the browser to quit, from the menu bar of a Mac.
+pub fn quit_from_menu(cx: &mut App) {
+    match cx.try_global::<Running>().map(|running| running.0.clone()) {
+        Some(browser) => quit(&browser, cx),
+        None => cx.quit(),
+    }
+}
+
+/// The user asked the browser to quit: each window closes as when its own
+/// button is pressed, its pages that would lose something asked first. The
+/// window the user is in is the first, and the one that asks about the
+/// downloads that would stop: the others wait for the answer.
+pub fn quit(browser: &Entity<Browser>, cx: &mut App) {
+    browser.update(cx, |browser, _| browser.quitting = true);
+    let mut windows = browser.read(cx).windows();
+    if let Some(front) = cx.active_window() {
+        windows.sort_by_key(|handle| handle.window_id() != front.window_id());
+    }
+    for handle in windows {
+        let asked = handle.update(cx, |shell, window, cx| shell.quit_asked(window, cx));
+        // The user is asked about their downloads first.
+        if matches!(asked, Ok(Closing::AskingAboutDownloads)) {
+            break;
+        }
+    }
+}
+
+/// What became of a window asked to close.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Closing {
+    /// It closed.
+    Closed,
+    /// Its pages were asked, and it closes once they agreed.
+    WaitingOnPages,
+    /// The user is asked whether to stop the downloads it would.
+    AskingAboutDownloads,
+}
