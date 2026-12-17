@@ -26,9 +26,10 @@
 
 use crate::{
     context_menu,
+    link_drop::{self, LinksOver},
     navigation::shortcut,
     shell::{Intent, IntentHandler},
-    tab_drag::{Group, Slots, TabDrag},
+    tab_drag::{self, Group, Slots, TabDrag},
     tab_face::{SITE_ICON, TOOL, TabFace, tool},
 };
 use browser_core::{Command, Keymap, TabId};
@@ -70,6 +71,8 @@ const _: () = assert!(PINNED < TITLED_FROM);
 #[derive(IntoElement)]
 pub struct TabStrip {
     tabs: Vec<TabFace>,
+    /// Links dragged over the window, which land among the tabs.
+    links_over: Option<LinksOver>,
     /// The width the strip may take.
     room: Pixels,
     new_tab: Option<SharedString>,
@@ -86,10 +89,16 @@ impl TabStrip {
     ) -> Self {
         Self {
             tabs,
+            links_over: None,
             room,
             new_tab: shortcut(keymap, Command::NewTab),
             on_intent,
         }
+    }
+
+    pub fn links_over(mut self, links: Option<LinksOver>) -> Self {
+        self.links_over = links;
+        self
     }
 }
 
@@ -170,6 +179,7 @@ impl RenderOnce for TabStrip {
         let colors = cx.theme().colors();
         let Self {
             tabs,
+            links_over,
             room,
             new_tab,
             on_intent,
@@ -221,6 +231,19 @@ impl RenderOnce for TabStrip {
             groups: groups(pinned, order.len() - pinned, shared),
         };
         let drag = TabDrag::of("strip-drag", &order, &slots, window, cx);
+        link_drop::keep_list(&slots);
+        let link_line = links_over.as_ref().and_then(|links| {
+            let landing = slots.link_landing(links.pointer)?;
+            Some(tab_drag::link_line(
+                Axis::Horizontal,
+                landing.along,
+                GAP,
+                HEIGHT,
+                links.drag,
+                window,
+                cx,
+            ))
+        });
         drag.arrange(&mut tabs, |tab| (!tab.leaving).then_some(tab.item.id));
 
         let mut left = 0.;
@@ -302,7 +325,8 @@ impl RenderOnce for TabStrip {
                     strip_tab(tab, width, &drag, on_intent.clone(), window, cx)
                 };
                 div().flex_none().relative().left(px(offset)).child(tab)
-            }));
+            }))
+            .children(link_line);
         let list = drag.landing_on(list, on_intent.clone());
 
         let open = {

@@ -20,6 +20,11 @@ version see the [README](../README.md); for how it is built, see
   faster the nearer.
   `Ctrl+Shift+Page Up` and `Ctrl+Shift+Page Down` move the active tab one
   place from the keyboard.
+- A link dragged from a page or from another program, or a file, and let go
+  on the tabs opens in a new tab where it was let go, and comes into view. A
+  line shows where it would open while it is carried over them. On Windows
+  that line does not show while the link comes from one of Navi's own pages:
+  the window is not drawn again until it is let go.
 - Pinned tabs: a tab is pinned from its menu or with `Ctrl+D`, and unpinned
   the same way. The pinned tabs come first. In the sidebar a hairline rules
   them off from the others; in the strip they are narrow and show their

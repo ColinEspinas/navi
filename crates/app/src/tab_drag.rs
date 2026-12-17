@@ -21,6 +21,10 @@
 //! all it has to draw. Nothing is changed here: what the user let go is
 //! reported as an [`Intent`].
 //!
+//! Links dragged onto a list from a page or another program land between
+//! its tabs: the list draws a line where they would open ([`link_line`]),
+//! and they open there as tabs that are not pinned ([`Slots::link_landing`]).
+//!
 //! The drag itself is GPUI's. It tells a press from a pull, draws what is
 //! carried at the pointer, and ends when the button is let go, wherever that
 //! is. While it lasts it shows no tooltip, and nothing is under the pointer.
@@ -28,7 +32,10 @@
 
 use crate::shell::{Intent, IntentHandler};
 use browser_core::TabId;
-use fndn::motion::{self, Timing};
+use fndn::{
+    ActiveTheme as _,
+    motion::{self, Timing},
+};
 use gpui::{
     AnyElement, App, AppContext as _, Axis, Context, Div, ElementId, Entity, InteractiveElement,
     IntoElement, MouseButton, Pixels, Point, Render, ScrollHandle, Stateful,
@@ -68,6 +75,7 @@ pub struct Group {
 }
 
 /// Where the tabs of a list are.
+#[derive(Clone, Debug)]
 pub struct Slots {
     /// The way the tabs run.
     pub axis: Axis,
@@ -151,6 +159,21 @@ impl Slots {
         scrolls_on(next, speed, most)
     }
 
+    /// Where links dropped with the pointer at `pointer` would open. None
+    /// when the pointer is not over the list.
+    pub fn link_landing(&self, pointer: Point<Pixels>) -> Option<LinkLanding> {
+        let list = self.scroll.bounds();
+        if !list.contains(&pointer) {
+            return None;
+        }
+        let scrolled = self.scroll.offset();
+        let along = match self.axis {
+            Axis::Vertical => pointer.y - list.top() - scrolled.y,
+            Axis::Horizontal => pointer.x - list.left() - scrolled.x,
+        };
+        Some(link_landing_in(&self.groups, f32::from(along)))
+    }
+
     /// Whether the tab at `from`, carried with its corner at `corner`, is
     /// away from its own place.
     fn away(&self, corner: Point<Pixels>, from: usize) -> bool {
@@ -161,6 +184,94 @@ impl Slots {
             Axis::Horizontal => corner.x - list.left() - scrolled.x,
         };
         away_in(&self.groups, from, f32::from(along))
+    }
+}
+
+/// Where links dropped on a list open: as tabs that are not pinned, the
+/// first of them at `position` among the tabs, which leaves a gap before
+/// the tab now there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LinkLanding {
+    /// The position among the tabs the first link takes.
+    pub position: usize,
+    /// How far from the start of what is scrolled the tab now at that
+    /// position starts: the gap is just before.
+    pub along: f32,
+}
+
+/// Where links dropped `along` a list open: between the tabs of the last
+/// group, those that are not pinned, at the gap nearest. Over the pinned
+/// tabs, they open first among the others.
+fn link_landing_in(groups: &[Group], along: f32) -> LinkLanding {
+    let Some((group, before)) = groups.split_last() else {
+        return LinkLanding {
+            position: 0,
+            along: 0.,
+        };
+    };
+    let before: usize = before.iter().map(|group| group.count).sum();
+    let gaps = if group.pitch > 0. {
+        ((along - group.first) / group.pitch).round()
+    } else {
+        0.
+    };
+    // The cast keeps to the gaps there are: none is before the first.
+    let gap = (gaps.max(0.) as usize).min(group.count);
+    LinkLanding {
+        position: before + gap,
+        along: group.first + gap as f32 * group.pitch,
+    }
+}
+
+/// The line that shows where dropped links would open: across a list that
+/// runs along `axis` and is `breadth` across, in the middle of the gap,
+/// `gap` long, that ends `along` what is scrolled. `drag` tells one drag of
+/// links from the next: in one, the line glides from gap to gap; in the
+/// next, it starts where it is.
+pub fn link_line(
+    axis: Axis,
+    along: f32,
+    gap: f32,
+    breadth: f32,
+    drag: u64,
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
+    const THICKNESS: f32 = 2.;
+    // The line stops short of the list's sides, as a row's fill does.
+    const INSET: f32 = 4.;
+    let along = along - gap / 2. - THICKNESS / 2.;
+    let along = motion::follow(
+        ElementId::NamedInteger("link-line".into(), drag),
+        along,
+        Timing::GLIDE,
+        window,
+        cx,
+    );
+    let shown = motion::follow_from(
+        ElementId::NamedInteger("link-line-shown".into(), drag),
+        0.,
+        1.,
+        Timing::FAST,
+        window,
+        cx,
+    );
+    let line = div()
+        .absolute()
+        .rounded_full()
+        .opacity(shown)
+        .bg(cx.theme().colors().accent);
+    match axis {
+        Axis::Vertical => line
+            .top(px(along))
+            .left(px(INSET))
+            .w(px((breadth - 2. * INSET).max(0.)))
+            .h(px(THICKNESS)),
+        Axis::Horizontal => line
+            .left(px(along))
+            .top(px(INSET))
+            .h(px((breadth - 2. * INSET).max(0.)))
+            .w(px(THICKNESS)),
     }
 }
 
@@ -575,6 +686,67 @@ impl TabDrag {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn links_land_at_the_gap_nearest_among_the_tabs_that_are_not_pinned() {
+        // Two pinned tabs, then three others, rows 33 apart after a row of
+        // its own.
+        let groups = [
+            Group {
+                count: 2,
+                first: 33.,
+                pitch: 33.,
+            },
+            Group {
+                count: 3,
+                first: 110.,
+                pitch: 33.,
+            },
+        ];
+        let at = |along| link_landing_in(&groups, along);
+        // Over the first of the others' upper half: before it.
+        assert_eq!(
+            at(115.),
+            LinkLanding {
+                position: 2,
+                along: 110.
+            }
+        );
+        // Over its lower half: after it.
+        assert_eq!(
+            at(130.),
+            LinkLanding {
+                position: 3,
+                along: 143.
+            }
+        );
+        // Past the last: at the end.
+        assert_eq!(
+            at(400.),
+            LinkLanding {
+                position: 5,
+                along: 209.
+            }
+        );
+        // Over the pinned tabs: first among the others.
+        assert_eq!(
+            at(40.),
+            LinkLanding {
+                position: 2,
+                along: 110.
+            }
+        );
+        // No tab that is not pinned: after the pinned ones.
+        let pinned_only = [
+            groups[0],
+            Group {
+                count: 0,
+                first: 110.,
+                pitch: 33.,
+            },
+        ];
+        assert_eq!(link_landing_in(&pinned_only, 300.).position, 2);
+    }
 
     #[test]
     fn a_tab_lands_at_the_position_its_middle_is_over() {

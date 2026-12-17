@@ -32,6 +32,7 @@ use crate::{
     find_bar::{self, FindBar, FindBarEvent, Found},
     history_page::{HistoryPage, HistoryPageEvent},
     keys,
+    link_drop::{LinkDrag, LinksOver},
     navigation::NavButtons,
     new_tab_page::{self, NewTabPage},
     page_area::{AreaHandler, Content, Floating, Notice, PageArea},
@@ -375,6 +376,10 @@ pub struct Shell {
     /// browser started and each time its window came back to the front,
     /// which it does after the system asked the user.
     is_default_browser: Option<bool>,
+    /// Links dragged over the window, while they are.
+    links_over: Option<LinksOver>,
+    /// How many drags of links there were: tells one from the next.
+    link_drags: u64,
     /// What the user is asked before the browser closes on downloads that
     /// have not ended: `Asking` while the question is up, `Agreed` once
     /// they said to quit all the same.
@@ -661,6 +666,8 @@ impl Shell {
             restart_to_update: false,
             trusted_anyway: HashSet::new(),
             is_default_browser: crate::default_browser::is_default(),
+            links_over: None,
+            link_drags: 0,
             downloads_at_quit: DownloadsAtQuit::NotAsked,
             visits_revision: 0,
             bar: None,
@@ -1332,6 +1339,40 @@ impl Shell {
         }
         window.activate_window();
         self.settle(window, cx);
+    }
+
+    /// Follows links dragged over the window, and opens those let go on
+    /// the tabs where they were let go, the first of them in view.
+    pub fn link_drag(&mut self, drag: LinkDrag, window: &mut Window, cx: &mut Context<Self>) {
+        match drag {
+            LinkDrag::Over(pointer) => {
+                if self.links_over.is_none() {
+                    self.link_drags += 1;
+                }
+                self.links_over = Some(LinksOver {
+                    pointer,
+                    drag: self.link_drags,
+                });
+                cx.notify();
+            }
+            LinkDrag::Left => self.links_gone(cx),
+            LinkDrag::Dropped { links, position } => {
+                self.links_gone(cx);
+                let urls = links.iter().filter_map(|link| address::of_launch(link));
+                for (index, url) in urls.enumerate() {
+                    let tab = self.session.open(url, Placement::End, index == 0);
+                    self.session.move_to(tab, position + index);
+                    self.bar = None;
+                }
+                window.activate_window();
+                self.settle(window, cx);
+            }
+        }
+    }
+
+    fn links_gone(&mut self, cx: &mut Context<Self>) {
+        self.links_over = None;
+        cx.notify();
     }
 
     /// Takes in what a page reports.
@@ -2939,6 +2980,8 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors();
+        // The lists of tabs say where they are as they are drawn.
+        crate::link_drop::forget_lists();
 
         // The keys are kept from the page while a tab is carried, and go
         // back to it once the tab is let go. The drag is GPUI's, which has
@@ -3374,6 +3417,7 @@ impl Render for Shell {
         let top_bar = TopBar::new(frame.top, window_controls(window, cx)).leading(lights_on_bar);
         let sidebar = frame.sidebar.map(|side| {
             Sidebar::new(faces.clone(), &self.keymap, on_intent.clone())
+                .links_over(self.links_over.clone())
                 .folded(self.sidebar_folded)
                 .lights(side == Side::Left && lights > 0.)
                 // The window's buttons are at its top right corner: a bar
@@ -3395,17 +3439,20 @@ impl Render for Shell {
                     .address(navigation, field)
                     .downloads(downloads)
                     .update(update)
-                    .tabs(TabStrip::new(
-                        faces,
-                        TopBar::room_for_tabs(
-                            frame.top,
-                            window.viewport_size().width,
-                            tools,
-                            lights_on_bar,
-                        ),
-                        &self.keymap,
-                        on_intent.clone(),
-                    )),
+                    .tabs(
+                        TabStrip::new(
+                            faces,
+                            TopBar::room_for_tabs(
+                                frame.top,
+                                window.viewport_size().width,
+                                tools,
+                                lights_on_bar,
+                            ),
+                            &self.keymap,
+                            on_intent.clone(),
+                        )
+                        .links_over(self.links_over.clone()),
+                    ),
                 sidebar,
             ),
             (_, sidebar) => (

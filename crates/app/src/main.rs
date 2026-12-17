@@ -20,6 +20,7 @@ mod failed_page;
 mod find_bar;
 mod history_page;
 mod keys;
+mod link_drop;
 mod logging;
 mod navigation;
 mod new_tab_page;
@@ -262,6 +263,24 @@ fn start(
             .filter(|argument| !argument.starts_with("--"))
             .collect();
         shell.update(cx, |shell, cx| shell.launched(&arguments, window, cx));
+        // Links dragged onto the window from a page or another program.
+        if let Some(mut drags) = link_drop::listen(window) {
+            cx.spawn({
+                let shell = shell.downgrade();
+                let window = window.window_handle();
+                async move |cx| {
+                    while let Some(drag) = drags.next().await {
+                        let taken = window.update(cx, |_, window, cx| {
+                            shell.update(cx, |shell, cx| shell.link_drag(drag, window, cx))
+                        });
+                        if !matches!(taken, Ok(Ok(()))) {
+                            break;
+                        }
+                    }
+                }
+            })
+            .detach();
+        }
         cx.spawn({
             let shell = shell.downgrade();
             let window = window.window_handle();

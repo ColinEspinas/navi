@@ -23,9 +23,10 @@ use crate::{
     address_field::AddressField,
     context_menu,
     downloads_panel::DownloadsButton,
+    link_drop::{self, LinksOver},
     navigation::{self, NavButtons, shortcut},
     shell::{Intent, IntentHandler},
-    tab_drag::{Group, Slots, TabDrag},
+    tab_drag::{self, Group, Slots, TabDrag},
     tab_face::{TOOL, TabFace, tool},
     tab_strip::{moved, scroll_showing},
     update_button::UpdateButton,
@@ -84,6 +85,8 @@ pub struct Sidebar {
     /// The button of a version that is ready, after the downloads.
     update: Option<UpdateButton>,
     tabs: Vec<TabFace>,
+    /// Links dragged over the window, which land among the tabs.
+    links_over: Option<LinksOver>,
     toggle: Option<SharedString>,
     new_tab: Option<SharedString>,
     on_intent: IntentHandler,
@@ -136,6 +139,7 @@ impl Sidebar {
             downloads: None,
             update: None,
             tabs,
+            links_over: None,
             toggle: shortcut(keymap, Command::ToggleSidebar),
             new_tab: shortcut(keymap, Command::NewTab),
             on_intent,
@@ -192,6 +196,11 @@ impl Sidebar {
         self.update = update;
         self
     }
+
+    pub fn links_over(mut self, links: Option<LinksOver>) -> Self {
+        self.links_over = links;
+        self
+    }
 }
 
 impl RenderOnce for Sidebar {
@@ -205,6 +214,7 @@ impl RenderOnce for Sidebar {
             downloads,
             update,
             tabs,
+            links_over,
             toggle,
             new_tab,
             on_intent,
@@ -320,6 +330,20 @@ impl RenderOnce for Sidebar {
             groups: groups(pinned, order.len() - pinned),
         };
         let drag = TabDrag::of("sidebar-drag", &order, &slots, window, cx);
+        link_drop::keep_list(&slots);
+        let link_line = links_over.as_ref().and_then(|links| {
+            let landing = slots.link_landing(links.pointer)?;
+            let breadth = f32::from(scroll.bounds().size.width);
+            Some(tab_drag::link_line(
+                Axis::Vertical,
+                landing.along,
+                ROW_GAP,
+                breadth,
+                links.drag,
+                window,
+                cx,
+            ))
+        });
         drag.arrange(&mut tabs, |tab| (!tab.leaving).then_some(tab.item.id));
 
         // Where each tab's row is in the list: the rows have one height, so
@@ -395,7 +419,9 @@ impl RenderOnce for Sidebar {
                 .min_h_0()
                 .overflow_y_scroll()
                 .track_scroll(&scroll)
-                .child(list),
+                .relative()
+                .child(list)
+                .children(link_line),
             on_intent.clone(),
         );
 
