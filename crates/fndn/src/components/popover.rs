@@ -152,7 +152,7 @@ impl RenderOnce for Popover {
             })
             .rounded(px(tokens::RADIUS_CARD))
             .bg(colors.surface)
-            .elevated(px(tokens::RADIUS_CARD), elevation(shadows.raised))
+            .elevated_around(px(tokens::RADIUS_CARD), elevation(shadows.raised))
             .text_size(px(tokens::TEXT_SM))
             .text_color(colors.ink)
             .font_family(cx.theme().font_family())

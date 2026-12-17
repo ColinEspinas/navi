@@ -251,7 +251,7 @@ impl Render for CommandBar {
             .max_w_full()
             .rounded(px(RADIUS))
             .bg(colors.surface)
-            .elevated(px(RADIUS), elevation(shadows.overlay))
+            .elevated_around(px(RADIUS), elevation(shadows.overlay))
             .on_key_down(cx.listener(Self::key_down))
             // A click in the bar is not a click outside it.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

@@ -59,7 +59,7 @@ pub fn tooltip_chip(
         .text_size(px(tokens::TEXT_XS))
         .font_family(cx.theme().font_family())
         .font_weight(FontWeight::MEDIUM)
-        .elevated(
+        .elevated_around(
             px(tokens::RADIUS_CHIP),
             vec![BoxShadow {
                 color: colors.tooltip_border.into(),

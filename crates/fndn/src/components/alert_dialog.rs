@@ -158,7 +158,7 @@ impl RenderOnce for AlertDialog {
             .max_w_full()
             .rounded(px(tokens::RADIUS_WINDOW))
             .bg(colors.surface)
-            .elevated(
+            .elevated_around(
                 px(tokens::RADIUS_WINDOW),
                 elevation(cx.theme().shadows().overlay),
             )
