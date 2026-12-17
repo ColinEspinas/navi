@@ -17,7 +17,7 @@
 //! it runs on all the same: see [`ASKED_ON_PRESS`].
 
 use crate::shell::{Intent, IntentHandler};
-use browser_core::Command;
+use browser_core::{Command, SpaceId};
 use engine::Edit;
 use fndn::{MenuItem, MenuPanel};
 use gpui::{
@@ -70,6 +70,8 @@ pub enum Action {
     CloseTab,
     /// Closes every tab but this one and the pinned ones.
     CloseOtherTabs,
+    /// Moves the tab to this space, after the tabs of its kind there.
+    MoveToSpace(SpaceId),
 }
 
 /// One action of a menu, as it is shown.

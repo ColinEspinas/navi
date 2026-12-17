@@ -152,7 +152,7 @@ impl RenderOnce for Popover {
             })
             .rounded(px(tokens::RADIUS_CARD))
             .bg(colors.surface)
-            .elevated(px(tokens::RADIUS_CARD), elevation(shadows.raised))
+            .elevated_around(px(tokens::RADIUS_CARD), elevation(shadows.raised))
             .text_size(px(tokens::TEXT_SM))
             .text_color(colors.ink)
             .font_family(cx.theme().font_family())
@@ -182,7 +182,7 @@ impl RenderOnce for Popover {
                         Anchor::TopLeft
                     })
                     .snap_to_window_with_margin(px(8.))
-                    .offset(self.offset)
+                    .offset(self.offset - point(px(0.), motion::popup_shift(shown, cx)))
                     .child(surface),
             )
             .with_priority(1),

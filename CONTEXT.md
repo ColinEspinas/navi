@@ -19,11 +19,11 @@ Another window of the same browser, opened by the user, in which every tab is a 
 _Avoid_: incognito window, private mode, private browsing
 
 **Sidebar**:
-The column of the shell that lists the user's tabs and, unless the layout puts it at the top, shows where they are.
+The column of the shell that lists the tabs of the **Space** shown and, unless the layout puts it at the top, shows where they are. At its foot, the marks of the window's spaces.
 _Avoid_: tab bar, panel, drawer
 
 **Rail**:
-The sidebar folded to a narrow column of icons.
+The sidebar folded to a narrow column of icons. Of the marks of the spaces, it keeps the one of the space shown.
 _Avoid_: collapsed sidebar, mini sidebar
 
 **Layout**:
@@ -84,7 +84,7 @@ A page shown in a card over the page of the active tab, which stays in view arou
 _Avoid_: preview, popup, modal, overlay, little window
 
 **Pinned tab**:
-A tab the user chose to keep at hand. The pinned tabs come before the others in the list, stay open when the other tabs are closed together, and come back each time the browser starts, whether or not the rest of the session does.
+A tab the user chose to keep at hand. Each space has its own. The pinned tabs come before the others in the list, stay open when the other tabs are closed together, and come back each time the browser starts, whether or not the rest of the session does.
 _Avoid_: favourite, bookmark, sticky tab
 
 **Stopped page**:
@@ -104,8 +104,16 @@ The built-in page a tab starts on, before it has gone anywhere. It is also what 
 _Avoid_: start page, home page, blank page
 
 **Session**:
-The user's tabs, their order, which of them are pinned, and which one is active. It is restored when the browser starts again.
+The user's spaces and their tabs: in each space, the tabs' order, which of them are pinned, and which one is active; and which space is shown. It is restored when the browser starts again.
 _Avoid_: window state, workspace
+
+**Space**:
+A set of tabs of their own in a window, under a name and a mark: its pinned tabs, its other tabs, and the tab that is active in it. A window shows one space at a time, and its lists show that space's tabs alone; a tab the user opens goes into it. Going to another space leaves the pages of the one left as they are. Deleting a space closes its tabs, and a window keeps its last space. A **Private window** has no spaces: its tabs are one set.
+_Avoid_: workspace, profile, tab group, container
+
+**Space mark**:
+What a space is known by at a glance: an icon chosen among a few, tinted with the colour the user gave the space if they gave it one. The marks of a window's spaces stand at the foot of the sidebar, and go from one space to another.
+_Avoid_: space icon, emoji, avatar
 
 **Site**:
 The host of an address, without a leading `www.`: what the user recognises a page by.

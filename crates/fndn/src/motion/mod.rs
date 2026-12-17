@@ -27,7 +27,7 @@ pub use follower::{Follower, follow, follow_from, hover};
 pub use presence::{Present, presence};
 
 use crate::{ActiveTheme as _, tokens};
-use gpui::{Animation, App, Rgba};
+use gpui::{Animation, App, Pixels, Rgba, px};
 use std::time::Duration;
 
 /// A CSS `cubic-bezier()` timing curve.
@@ -147,6 +147,22 @@ impl Timing {
     pub fn animation(self) -> Animation {
         let curve = self.curve;
         Animation::new(self.duration).with_easing(move |progress| curve.ease(progress))
+    }
+}
+
+/// How far a popup that hangs under its trigger is drawn toward it while it
+/// opens or closes, `shown` the way it is from 0 to 1.
+///
+/// fndn grows a popup from its trigger, from `popup-scale`. GPUI cannot
+/// scale what it draws: the popup comes from its trigger by as much as its
+/// edge would travel when grown from 96% of a hundred pixels, and stays in
+/// place under reduced motion, as the scale does.
+pub fn popup_shift(shown: f32, cx: &App) -> Pixels {
+    const SHIFT: f32 = 4.;
+    if cx.theme().reduced_motion() {
+        px(0.)
+    } else {
+        px(SHIFT * (1. - shown.clamp(0., 1.)))
     }
 }
 

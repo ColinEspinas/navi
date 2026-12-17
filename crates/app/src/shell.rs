@@ -20,6 +20,9 @@
 //! the address shown is its own, and a command about the page is run on
 //! it. A command about the tab is still about the tab.
 //!
+//! The tabs of a main window are in spaces, of which one is shown: see
+//! [`Session`]. What the shell asks the user about them is in [`spaces`].
+//!
 //! The shell also knows whether the user last used the keyboard or the
 //! pointer. What a key does is drawn at once; what the pointer does may take
 //! the time of a transition (see [`fndn::motion`]).
@@ -56,6 +59,7 @@ use crate::{
     settings_page::{BlockingReport, Section, SettingsPage},
     sidebar::Sidebar,
     sign_in_prompt::{self, SignInPrompt, SignInPromptEvent},
+    space_bar::Spaces,
     stopped_page::StoppedPage,
     system, system_menu, tab_drag,
     tab_face::TabFace,
@@ -67,7 +71,7 @@ use crate::{
     window_controls::{self, window_controls},
 };
 use browser_core::{
-    BuiltIn, Command, Keymap, Placement, Session, Settings, Tab, TabId, address,
+    BuiltIn, Command, Keymap, Placement, Session, Settings, SpaceId, Tab, TabId, address,
     calendar::Clock,
     downloads::DownloadState,
     permissions::Decision,
@@ -97,6 +101,8 @@ use std::{
     rc::Rc,
     time::Duration,
 };
+
+mod spaces;
 
 /// How many places to go the command bar offers.
 const SUGGESTIONS: usize = 7;
@@ -291,6 +297,8 @@ pub enum Intent {
     ClearHistory,
     /// Ask the user whether to forget this, and forget it if they agree.
     AskToForget(Forgetting),
+    /// Show this space of the window.
+    ShowSpace(SpaceId),
 }
 
 pub type IntentHandler = Rc<dyn Fn(Intent, &mut Window, &mut App)>;
@@ -311,6 +319,9 @@ enum Keyboard {
     /// No page of a site to give them to: the shell keeps them, for its
     /// commands.
     Shell,
+    /// A question of the shell's own, which the user answers before
+    /// anything else: about the spaces.
+    Dialog,
 }
 
 /// A context menu, open where the user asked for it.
@@ -398,6 +409,8 @@ pub struct Shell {
     downloads_at_quit: DownloadsAtQuit,
     /// What the user is asked whether to forget, while the question is up.
     asking_to_forget: Option<Forgetting>,
+    /// What the user is asked about the spaces, while it is up.
+    spaces: spaces::SpaceQuestions,
     /// What the command bar lists, while it is open.
     bar: Option<Listing>,
     /// What the search engine suggests for the text in the command bar, for
@@ -469,6 +482,9 @@ pub struct Shell {
     /// The card of the peek in view is in its place, neither coming nor
     /// going: its page is shown in it.
     peek_settled: bool,
+    /// The peek last in view: once it is closed, its card is drawn from
+    /// it while it leaves.
+    peek_leaving: Option<Tab>,
     /// The tab that was active when the window was last drawn. A peek is
     /// there or not at once with the tab it is over.
     peek_under: Option<TabId>,
@@ -640,8 +656,10 @@ impl Shell {
                 .unwrap_or(true)
         });
 
+        let spaces = spaces::SpaceQuestions::new(window, cx);
         let mut shell = Self {
             session,
+            spaces,
             pages: Pages::new(engine.clone(), host),
             engine,
             browser,
@@ -689,6 +707,7 @@ impl Shell {
             last_app_link: 0,
             typing: None,
             peek_settled: false,
+            peek_leaving: None,
             peek_under: None,
             settings_section: Section::default(),
             window_title: String::new(),
@@ -928,6 +947,11 @@ impl Shell {
                 }
                 self.bar = None;
             }
+            Command::NextSpace
+            | Command::PreviousSpace
+            | Command::NewSpace
+            | Command::RenameSpace
+            | Command::DeleteSpace => self.run_on_spaces(command, cx),
             Command::ShowBlocking => {
                 let page = self.session.in_view().filter(|tab| tab.has_page());
                 self.blocking_panel = match (panel, page) {
@@ -1072,6 +1096,10 @@ impl Shell {
                 .browser
                 .update(cx, |browser, cx| browser.clear_history(cx)),
             Intent::AskToForget(forgetting) => self.asking_to_forget = Some(forgetting),
+            Intent::ShowSpace(space) => {
+                self.session.show_space(space);
+                self.bar = None;
+            }
         }
         self.settle(window, cx);
     }
@@ -1332,8 +1360,7 @@ impl Shell {
                 // window's tabs stay.
                 let open: HashSet<&str> = self
                     .session
-                    .tabs()
-                    .iter()
+                    .all_tabs()
                     .map(|tab| address::site_of(tab.url()))
                     .collect();
                 self.browser.update(cx, |browser, cx| {
@@ -1629,13 +1656,18 @@ impl Shell {
     /// The tab that is on a built-in page, if one is. A private tab is not
     /// counted among tabs that are kept: a new tab does not land in it. In a
     /// private window every tab is private, and counted.
+    ///
+    /// A new tab is looked for in the space shown: one in another space is
+    /// that space's. The settings and the history are the window's, in
+    /// whichever space they are.
     fn tab_on(&self, page: BuiltIn) -> Option<TabId> {
         let private = self.session.is_private();
-        self.session
-            .tabs()
-            .iter()
-            .find(|tab| tab.built_in() == Some(page) && tab.is_private() == private)
-            .map(|tab| tab.id())
+        let on_page = |tab: &&Tab| tab.built_in() == Some(page) && tab.is_private() == private;
+        match page {
+            BuiltIn::NewTab => self.session.tabs().iter().find(on_page),
+            _ => self.session.all_tabs().find(on_page),
+        }
+        .map(|tab| tab.id())
     }
 
     /// Makes the shell and the pages look as the settings ask, the system
@@ -1698,8 +1730,7 @@ impl Shell {
         // refused is not written down.
         let private = self
             .session
-            .tabs()
-            .iter()
+            .all_tabs()
             .chain(self.session.peeks())
             .filter(|tab| tab.is_private())
             .map(|tab| pages::page_of(tab.id()))
@@ -1835,6 +1866,7 @@ impl Shell {
                 || self.blocking_panel.is_some()
                 || self.downloads_open
                 || self.menu.is_some()
+                || self.spaces.is_open()
                 || on_dialog,
         );
         self.sync_backdrop(cx);
@@ -1933,11 +1965,11 @@ impl Shell {
             // and the user is not kept waiting on it.
             log::info!("the browser closes without waiting on its pages any longer");
         } else {
-            // The page of a peek has its say as the page of a tab has.
+            // The page of a peek has its say as the page of a tab has, and
+            // so has the page of a tab of a space not shown.
             let with_pages: Vec<TabId> = self
                 .session
-                .tabs()
-                .iter()
+                .all_tabs()
                 .chain(self.session.peeks())
                 .filter(|tab| tab.has_working_page())
                 .map(|tab| tab.id())
@@ -2530,6 +2562,7 @@ impl Shell {
             Action::UnpinTab => self.session.unpin(tab),
             Action::SleepTab => self.put_tab_to_sleep(tab, cx),
             Action::CloseTab => self.close_tab(tab),
+            Action::MoveToSpace(space) => self.session.move_to_space(tab, space),
             Action::CloseOtherTabs => {
                 // The pinned tabs are kept: each is closed on its own.
                 let others: Vec<TabId> = self
@@ -2546,6 +2579,10 @@ impl Shell {
     }
 
     fn keyboard_owner(&self) -> Keyboard {
+        // A question about the spaces is answered before anything else.
+        if self.spaces.is_open() {
+            return Keyboard::Dialog;
+        }
         // The menu of a text field leaves the keys where they are.
         if let (None, Some(tab)) = (self.bar, self.menu.as_ref().and_then(Menu::tab)) {
             return Keyboard::Menu(tab);
@@ -2610,6 +2647,10 @@ impl Shell {
             Keyboard::Shell => {
                 self.pages.take_keyboard();
                 window.focus(&self.focus_handle, cx);
+            }
+            Keyboard::Dialog => {
+                self.pages.take_keyboard();
+                self.spaces.take_keys(window, cx);
             }
         }
         self.keyboard = Some(owner);
@@ -3339,7 +3380,18 @@ impl Render for Shell {
         };
         // The page of a peek has the whole screen: its card is not drawn.
         let peek_whole = peek.is_some_and(|peek| self.full_screen == Some(peek.id()));
-        let peeked = peek.map(|peek| {
+        // A peek that is closed leaves as its card came, empty: its page is
+        // gone at once. One kept as a tab has its page in the tab's place
+        // at once, and nothing of it is left to leave.
+        if let Some(peek) = peek {
+            self.peek_leaving = Some(peek.clone());
+        } else if peek_shown <= 0. {
+            self.peek_leaving = None;
+        }
+        let leaving = self.peek_leaving.as_ref().filter(|leaving| {
+            peek.is_none() && !self.session.all_tabs().any(|tab| tab.id() == leaving.id())
+        });
+        let peeked = peek.or(leaving).map(|peek| {
             // The card is filled until its page is in it, with something
             // to show.
             let pending = !self.pages.has_started(peek.id()) || !self.peek_settled;
@@ -3414,6 +3466,7 @@ impl Render for Shell {
             ),
         };
         let mut faces = TabFace::all(&self.session, shared.icons());
+        let spaces = Spaces::of(&self.session);
         for face in &mut faces {
             face.under_menu = menu_open;
         }
@@ -3470,6 +3523,7 @@ impl Render for Shell {
         let sidebar = frame.sidebar.map(|side| {
             Sidebar::new(faces.clone(), keymap, on_intent.clone())
                 .links_over(self.links_over.clone())
+                .spaces(spaces.clone())
                 .folded(self.sidebar_folded)
                 .lights(side == Side::Left && lights > 0.)
                 // The window's buttons are at its top right corner: a bar
@@ -3503,7 +3557,8 @@ impl Render for Shell {
                             keymap,
                             on_intent.clone(),
                         )
-                        .links_over(self.links_over.clone()),
+                        .links_over(self.links_over.clone())
+                        .spaces(spaces),
                     ),
                 sidebar,
             ),
@@ -3608,6 +3663,7 @@ impl Render for Shell {
             .child(layout)
             .child(self.downloads_at_quit_dialog(cx))
             .children(Forgetting::ALL.map(|forgetting| self.forgetting_dialog(forgetting, cx)))
+            .child(self.space_dialogs(cx))
             // Drawn after everything else, so over it, and kept inside the
             // window: a menu asked for near an edge opens inward.
             .children(

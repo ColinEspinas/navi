@@ -3,6 +3,9 @@
 //!
 //! The actions are done to that tab, which may not be the one in view: none
 //! of them shows the keys of a command, which are for the tab in view.
+//!
+//! A tab goes to another space of its window from here: the menu names each
+//! of the others.
 
 use crate::context_menu::{Action, Item};
 use browser_core::{Session, Tab};
@@ -22,10 +25,11 @@ pub fn groups(session: &Session, tab: &Tab) -> Vec<Vec<Item>> {
     // tab has no other to close.
     let others = session.others_to_close(tab.id()).next().is_some();
     // Only a page of a site has something to give back by sleeping. The
-    // active tab sleeps once another is gone to: there must be one.
+    // active tab sleeps once another of its space is gone to: there must be
+    // one.
     let sleeps =
         tab.has_page() && (session.active_id() != Some(tab.id()) || session.tabs().len() > 1);
-    vec![
+    let mut groups = vec![
         vec![
             // A tab that sleeps has nothing loaded to load again.
             Item::new("Reload", Action::ReloadTab).enabled(tab.has_page()),
@@ -45,13 +49,31 @@ pub fn groups(session: &Session, tab: &Tab) -> Vec<Vec<Item>> {
             Item::new("Close", Action::CloseTab),
             Item::new("Close other tabs", Action::CloseOtherTabs).enabled(others),
         ],
-    ]
+    ];
+    // The other spaces, in their order, between what is done to the tab and
+    // closing it.
+    let here = session.space_of(tab.id());
+    let spaces: Vec<Item> = session
+        .spaces()
+        .iter()
+        .filter(|space| Some(space.id()) != here)
+        .map(|space| {
+            Item::new(
+                format!("Move to {}", space.name()),
+                Action::MoveToSpace(space.id()),
+            )
+        })
+        .collect();
+    if !spaces.is_empty() {
+        groups.insert(1, spaces);
+    }
+    groups
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use browser_core::{BuiltIn, Placement, TabId};
+    use browser_core::{BuiltIn, Placement, SpaceIcon, TabId};
 
     /// The menu of a tab of `session`, as it is shown: the name of each
     /// action, and whether it can be taken.
@@ -217,6 +239,34 @@ mod tests {
         assert_eq!(
             close_others(&session, tabs[0]),
             row("Close other tabs", false)
+        );
+    }
+
+    #[test]
+    fn a_tab_is_moved_to_any_other_space_of_its_window() {
+        let (mut session, tabs) = session_of(&["a"]);
+        // With one space there is nowhere else to go.
+        assert_eq!(shown(&session, tabs[0]).len(), 2);
+        let work = session
+            .add_space("Work", SpaceIcon::Code, None)
+            .expect("a session that is kept has spaces");
+        let play = session
+            .add_space("Play", SpaceIcon::Star, None)
+            .expect("a session that is kept has spaces");
+        assert_eq!(
+            shown(&session, tabs[0])[1],
+            [row("Move to Work", true), row("Move to Play", true)]
+        );
+        let tab = session.tab(tabs[0]).expect("a tab of the session");
+        assert_eq!(
+            groups(&session, tab)[1][1].action,
+            Action::MoveToSpace(play)
+        );
+        // From another space, the first is offered and not its own.
+        session.move_to_space(tabs[0], work);
+        assert_eq!(
+            shown(&session, tabs[0])[1],
+            [row("Move to Home", true), row("Move to Play", true)]
         );
     }
 }

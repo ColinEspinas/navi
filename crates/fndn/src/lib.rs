@@ -59,6 +59,7 @@ pub use components::{
     card::{Card, CardBody, CardFooter, CardHeader},
     checkbox::Checkbox,
     collapsible::Collapsible,
+    dialog::{Dialog, DialogSize},
     empty_state::{EmptyState, EmptyStateAlign, EmptyStateSize},
     field::Field,
     glide_list::GlideList,
@@ -78,6 +79,7 @@ pub use components::{
     table::{Column, Table},
     tabs::Tabs,
     text_field::{TextEdit, TextField, TextFieldEvent, TextFieldMenu, on_text_field_menu},
+    toggle_group::{Toggle, ToggleGroup},
     tooltip::{Tooltip, tooltip_chip},
 };
 pub use elevated::Elevated;
@@ -87,7 +89,7 @@ pub use theme::{ActiveTheme, Mode, Theme, elevation};
 /// Prepares an application to use the design system: its fonts, its theme and
 /// the keys of its text fields.
 pub fn init(cx: &mut gpui::App) {
-    let font_family = assets::register_fonts(cx);
-    cx.set_global(Theme::new(Mode::Dark, font_family));
+    let families = assets::register_fonts(cx);
+    cx.set_global(Theme::new(Mode::Dark, families.sans, families.mono));
     components::text_field::bind_keys(cx);
 }

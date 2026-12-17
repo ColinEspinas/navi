@@ -59,7 +59,7 @@ pub fn tooltip_chip(
         .text_size(px(tokens::TEXT_XS))
         .font_family(cx.theme().font_family())
         .font_weight(FontWeight::MEDIUM)
-        .elevated(
+        .elevated_around(
             px(tokens::RADIUS_CHIP),
             vec![BoxShadow {
                 color: colors.tooltip_border.into(),
@@ -69,8 +69,8 @@ pub fn tooltip_chip(
                 inset: false,
             }],
         )
-        // A long label is cut short rather than spilling out of the chip.
-        .child(div().min_w_0().truncate().child(label.into()))
+        // A long label wraps inside the chip, as fndn wraps it.
+        .child(div().min_w_0().child(label.into()))
         .when_some(shortcut, |chip, shortcut| {
             chip.child(
                 div()

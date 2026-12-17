@@ -39,6 +39,8 @@ mod settings_page;
 mod shell;
 mod sidebar;
 mod sign_in_prompt;
+mod space_bar;
+mod space_dialog;
 mod stopped_page;
 mod system;
 mod system_menu;

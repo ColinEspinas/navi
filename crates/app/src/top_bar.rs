@@ -44,8 +44,10 @@ const DENSE_FIELD: f32 = 28.;
 /// How far from the window's edge a strip of tabs starts, which puts the
 /// first tab's icon over the first button of the bar under it.
 const TABS_INSET: f32 = 6.;
-/// What separates the buttons from the address, and the address from tabs.
-const GAP: f32 = 6.;
+/// What separates the buttons from the address, and the address from tabs:
+/// a step of fndn's spacing, as the buttons of one group are a hairline
+/// apart.
+const GAP: f32 = tokens::SPACE_2;
 /// The least room left empty in a bar that could be full, to move the
 /// window by.
 const HANDLE: f32 = 48.;

@@ -8,9 +8,8 @@
 //!
 //! The engine draws the page under the shell, and the shell cannot see
 //! through what it draws itself: the scrim is drawn around the card and not
-//! under it, and so are the card's shadows. While the card comes, and once
-//! it has gone, there is no page in it yet or any more, and the scrim is
-//! drawn whole.
+//! under it, and so are the card's shadows. While the card comes and while
+//! it goes, there is no page in it, and the scrim is drawn whole.
 
 use crate::{
     navigation::{self, shortcut},
@@ -118,12 +117,15 @@ impl RenderOnce for PeekCard {
 
         // In its place, the card has its page in it: the scrim goes around.
         let settled = self.shown >= 1.;
-        // It rises into its place as it comes. Reduced motion keeps the
-        // fade and drops the travel.
-        let rise = if cx.theme().reduced_motion() {
+        // It grows into its place from fndn's popup scale as it comes,
+        // and back as it goes, about its middle as a dialog does. GPUI
+        // cannot scale what it draws: the card is set in from each side of
+        // its place by the share of it it would be short of. Reduced motion
+        // keeps the fade and drops the growth.
+        let inset = if cx.theme().reduced_motion() {
             0.
         } else {
-            tokens::MOTION_ENTER_SHIFT * (1. - self.shown)
+            (1. - tokens::MOTION_POPUP_SCALE) / 2. * (1. - self.shown.clamp(0., 1.))
         };
         let run = |command: Command| {
             let on_intent = self.on_intent.clone();
@@ -186,14 +188,17 @@ impl RenderOnce for PeekCard {
                     ),
             );
         let card = div()
-            .relative()
+            .absolute()
+            .top(relative(inset))
+            .bottom(relative(inset))
+            .left(relative(inset))
+            .right(relative(inset))
             .flex()
             .flex_col()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .when(rise > 0., |card| card.top(px(rise)))
             .opacity(self.shown)
+            // Coming or going, the card has no page in it: it is filled as
+            // a page that has drawn nothing yet is, from the first frame.
+            .when(!settled, |card| card.rounded(px(RADIUS)).bg(colors.page))
             // A press in the card is not one beside it.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             // The card is see-through where its page is: what is dimmed
@@ -215,7 +220,13 @@ impl RenderOnce for PeekCard {
             let band = || div().flex_none().when(filled, |band| band.bg(scrim));
             let above = || band().w_full().h(px(ABOVE));
             let beside = || band().w(relative(BESIDE)).min_w(px(BESIDE_LEAST)).h_full();
-            let place = div().flex().flex_col().flex_1().min_w_0().h_full();
+            let place = div()
+                .relative()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .h_full();
             div()
                 .absolute()
                 .inset_0()
@@ -228,7 +239,10 @@ impl RenderOnce for PeekCard {
                         .flex_1()
                         .min_h_0()
                         .child(beside())
-                        .child(card.unwrap_or(place))
+                        .child(match card {
+                            Some(card) => place.child(card),
+                            None => place,
+                        })
                         .child(beside()),
                 )
                 .child(above().rounded_b(px(corners)))

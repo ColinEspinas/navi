@@ -140,7 +140,8 @@ The commands:
 `reload-fresh`, `stop`, `zoom-in`, `zoom-out`, `reset-zoom`, `open-dev-tools`,
 `view-source`, `toggle-blocking`, `show-blocking`, `go-to-prompt`,
 `keep-peek`, `close-peek`, `show-history`, `show-downloads`, `open-settings`,
-`show-commands`.
+`show-commands`, `next-space`, `previous-space`, `new-space`, `rename-space`,
+`delete-space`.
 
 ### `styles`: how sites look
 

@@ -1106,6 +1106,44 @@ mod tests {
     }
 
     #[test]
+    fn the_spaces_have_no_keys_until_a_mod_gives_them_some() {
+        let chord = |text: &str| text.parse::<Chord>().expect("a chord");
+        let commands = [
+            Command::NextSpace,
+            Command::PreviousSpace,
+            Command::NewSpace,
+            Command::RenameSpace,
+            Command::DeleteSpace,
+        ];
+        for keyboard in [Keyboard::Pc, Keyboard::Mac] {
+            let standard = Keymap::standard_for(keyboard);
+            for command in commands {
+                assert_eq!(standard.chord_for(command), None, "{command:?}");
+            }
+        }
+        let mods = with(vec![source(
+            "spaces",
+            r#"{ "name": "Spaces", "keys": {
+                "f9": "previous-space", "f10": "next-space", "shift-f9": "new-space",
+                "shift-f10": "rename-space", "ctrl-shift-f10": "delete-space"
+            } }"#,
+        )]);
+        let keymap = mods.keymap(Keyboard::Pc);
+        for (text, command) in ["f9", "f10", "shift-f9", "shift-f10", "ctrl-shift-f10"]
+            .into_iter()
+            .zip([
+                Command::PreviousSpace,
+                Command::NextSpace,
+                Command::NewSpace,
+                Command::RenameSpace,
+                Command::DeleteSpace,
+            ])
+        {
+            assert_eq!(keymap.command_for(&chord(text)), Some(command), "{text}");
+        }
+    }
+
+    #[test]
     fn without_mods_of_the_user_the_keys_are_the_ones_the_browser_comes_with() {
         let standard = Keymap::standard_for(Keyboard::Pc);
         let keymap = Mods::shipped().keymap(Keyboard::Pc);
