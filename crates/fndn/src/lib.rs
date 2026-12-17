@@ -59,6 +59,7 @@ pub use components::{
     card::{Card, CardBody, CardFooter, CardHeader},
     checkbox::Checkbox,
     collapsible::Collapsible,
+    count::{Count, CountSize, CountVariant, tabular_figures},
     dialog::{Dialog, DialogSize},
     empty_state::{EmptyState, EmptyStateAlign, EmptyStateSize},
     field::Field,
