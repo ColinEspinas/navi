@@ -107,6 +107,13 @@ const PREFERENCES: &[(&str, Setting<'static>)] = &[
         "privacy_sandbox.first_party_sets_enabled",
         Setting::Flag(false),
     ),
+    // What is typed in forms is not kept to be offered again, nor are
+    // addresses and cards: the browser offers its own saved logins, and
+    // takes the keys of its list before the page. Chromium keeps the
+    // entries of forms under the profile preference
+    // (components/autofill/core/common/autofill_prefs.h).
+    ("autofill.profile_enabled", Setting::Flag(false)),
+    ("autofill.credit_card_enabled", Setting::Flag(false)),
 ];
 
 /// Which cookies Chromium refuses. 1 is `CookieControlsMode::kBlockThirdParty`
