@@ -12,12 +12,15 @@
 //!
 //! The words are the page's, and any page may say anything. They stand
 //! under the name of the site that says them, are cut where they run too
-//! long, and scroll in a body that never outgrows the page's corner.
+//! long, and scroll in a body that never outgrows the page's corner. A page
+//! that asks again is one the user may stop from asking: the prompt then
+//! offers it, and [`Patience`] remembers what was chosen.
 
+use browser_core::TabId;
 use engine::{Dialog, DialogAnswer, Leaving};
 use fndn::{
     ActiveTheme as _, Button, ButtonSize, ButtonVariant, CardBody, CardFooter, CardHeader,
-    Elevated as _, InputGroup, Shape, TextField, elevation, tokens,
+    Checkbox, Elevated as _, InputGroup, Shape, TextField, elevation, tokens,
 };
 use gpui::{
     AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable as _,
@@ -25,6 +28,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
+use std::collections::HashMap;
 
 const WIDTH: f32 = 320.;
 const RADIUS: f32 = tokens::RADIUS_CARD;
@@ -42,6 +46,9 @@ pub struct Asked {
     pub dialog: Dialog,
     /// The page's own words.
     pub message: String,
+    /// The page has asked before since it was loaded: the user may stop it
+    /// from asking.
+    pub again: bool,
 }
 
 impl Asked {
@@ -88,18 +95,23 @@ impl Asked {
     }
 
     /// What the keys can be on, in the order Tab goes through them.
-    fn parts(&self) -> &'static [Part] {
-        match self.dialog {
-            Dialog::Notice => &[Part::Accept],
-            Dialog::Question | Dialog::Leaving(_) => &[Part::Dismiss, Part::Accept],
-            Dialog::Entry { .. } => &[Part::Entry, Part::Dismiss, Part::Accept],
-        }
+    fn parts(&self) -> Vec<Part> {
+        let entry = matches!(self.dialog, Dialog::Entry { .. }).then_some(Part::Entry);
+        let silence = self.again.then_some(Part::Silence);
+        let dismiss = self.answers().0.map(|_| Part::Dismiss);
+        entry
+            .into_iter()
+            .chain(silence)
+            .chain(dismiss)
+            .chain([Part::Accept])
+            .collect()
     }
 }
 
 pub enum DialogPromptEvent {
-    /// The user answered.
-    Answered(DialogAnswer),
+    /// The user answered, and with it chose whether the page is to be
+    /// stopped from asking.
+    Answered { answer: DialogAnswer, silence: bool },
     /// The pointer was pressed in the prompt: the keys are for it again.
     Pressed,
     /// The keys left the prompt for something else of the shell's.
@@ -110,6 +122,8 @@ pub enum DialogPromptEvent {
 enum Part {
     /// The line the user types what the page asks for in.
     Entry,
+    /// The choice to stop the page from asking.
+    Silence,
     Dismiss,
     Accept,
 }
@@ -118,6 +132,8 @@ enum Part {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Act {
     GoTo(Part),
+    /// Ticks the choice to stop the page from asking, or unticks it.
+    Tick,
     Accept,
     Dismiss,
 }
@@ -135,7 +151,9 @@ fn act(parts: &[Part], part: Part, key: &str, shift: bool) -> Option<Act> {
         ("escape", _) => Act::Dismiss,
         ("tab", _) if shift => step(parts.len() - 1),
         ("tab", _) => step(1),
-        ("enter", Part::Entry) => Act::Accept,
+        // Enter answers from wherever it is not a press of its own.
+        ("enter", Part::Entry | Part::Silence) => Act::Accept,
+        ("space", Part::Silence) => Act::Tick,
         ("enter" | "space", Part::Accept) => Act::Accept,
         ("enter" | "space", Part::Dismiss) => Act::Dismiss,
         // The arrows go between the answers, as in the other prompts.
@@ -152,8 +170,10 @@ pub struct DialogPrompt {
     entry_focus: Option<FocusHandle>,
     /// What has the keys while they are on an answer.
     buttons: FocusHandle,
-    /// The answer the keys are on, while `buttons` has them.
+    /// What the keys are on, while `buttons` has them.
     on: Part,
+    /// The user chose to stop the page from asking.
+    silence: bool,
     /// The keys that bring the keyboard to the prompt.
     shortcut: Option<SharedString>,
 }
@@ -190,6 +210,7 @@ impl DialogPrompt {
             entry_focus,
             buttons,
             on: Part::Accept,
+            silence: false,
             shortcut,
         }
     }
@@ -257,13 +278,22 @@ impl DialogPrompt {
             .as_ref()
             .map(|entry| entry.read(cx).text().to_string())
             .unwrap_or_default();
-        cx.emit(DialogPromptEvent::Answered(DialogAnswer::Accept {
-            entered,
-        }));
+        cx.emit(DialogPromptEvent::Answered {
+            answer: DialogAnswer::Accept { entered },
+            silence: self.silence,
+        });
     }
 
     fn dismiss(&mut self, cx: &mut Context<Self>) {
-        cx.emit(DialogPromptEvent::Answered(DialogAnswer::Dismiss));
+        cx.emit(DialogPromptEvent::Answered {
+            answer: DialogAnswer::Dismiss,
+            silence: self.silence,
+        });
+    }
+
+    fn tick(&mut self, silence: bool, cx: &mut Context<Self>) {
+        self.silence = silence;
+        cx.notify();
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -275,12 +305,13 @@ impl DialogPrompt {
         let Some(part) = self.part(window) else {
             return;
         };
-        let Some(act) = act(self.asked.parts(), part, keys.key.as_str(), held.shift) else {
+        let Some(act) = act(&self.asked.parts(), part, keys.key.as_str(), held.shift) else {
             return;
         };
         cx.stop_propagation();
         match act {
             Act::GoTo(part) => self.go_to(part, window, cx),
+            Act::Tick => self.tick(!self.silence, cx),
             Act::Accept => self.accept(cx),
             Act::Dismiss => self.dismiss(cx),
         }
@@ -295,6 +326,7 @@ impl Render for DialogPrompt {
         let header = CardHeader::new(self.asked.title());
         let words = self.asked.words();
         let (dismiss, accept) = self.asked.answers();
+        let again = self.asked.again;
 
         div()
             .id("dialog-prompt")
@@ -322,37 +354,57 @@ impl Render for DialogPrompt {
                 Some(shortcut) => header.keys(shortcut),
                 None => header,
             })
-            .when(!words.is_empty() || self.entry.is_some(), |prompt| {
-                prompt.child(
-                    CardBody::new().child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(tokens::SPACE_3))
-                            .when(!words.is_empty(), |body| {
-                                body.child(
-                                    div()
-                                        .id("dialog-words")
-                                        .max_h(px(WORDS_HEIGHT))
-                                        .overflow_y_scroll()
-                                        .flex()
-                                        .flex_col()
-                                        // A line the page left empty keeps
-                                        // its height.
-                                        .children(words.lines().map(|line| {
-                                            div()
-                                                .min_h(px(tokens::TEXT_SM * 1.5))
-                                                .line_height(px(tokens::TEXT_SM * 1.5))
-                                                .child(line.to_string())
-                                        })),
-                                )
-                            })
-                            .when_some(self.entry.clone(), |body, entry| {
-                                body.child(InputGroup::new("dialog-entry", entry))
-                            }),
-                    ),
-                )
-            })
+            .when(
+                !words.is_empty() || self.entry.is_some() || again,
+                |prompt| {
+                    prompt.child(
+                        CardBody::new().child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(tokens::SPACE_3))
+                                .when(!words.is_empty(), |body| {
+                                    body.child(
+                                        div()
+                                            .id("dialog-words")
+                                            .max_h(px(WORDS_HEIGHT))
+                                            .overflow_y_scroll()
+                                            .flex()
+                                            .flex_col()
+                                            // A line the page left empty keeps
+                                            // its height.
+                                            .children(words.lines().map(|line| {
+                                                div()
+                                                    .min_h(px(tokens::TEXT_SM * 1.5))
+                                                    .line_height(px(tokens::TEXT_SM * 1.5))
+                                                    .child(line.to_string())
+                                            })),
+                                    )
+                                })
+                                .when_some(self.entry.clone(), |body, entry| {
+                                    body.child(InputGroup::new("dialog-entry", entry))
+                                })
+                                .when(again, |body| {
+                                    body.child(
+                                        Checkbox::new("dialog-silence", self.silence)
+                                            .label("Stop this page from asking")
+                                            .focused(part == Some(Part::Silence))
+                                            .on_change({
+                                                let prompt = cx.entity().downgrade();
+                                                move |silence, _, cx| {
+                                                    prompt
+                                                        .update(cx, |prompt, cx| {
+                                                            prompt.tick(silence, cx)
+                                                        })
+                                                        .ok();
+                                                }
+                                            }),
+                                    )
+                                }),
+                        ),
+                    )
+                },
+            )
             .child(
                 CardFooter::new()
                     .when_some(dismiss, |footer, label| {
@@ -385,6 +437,50 @@ impl Render for DialogPrompt {
     }
 }
 
+/// How a page that asks is heard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Heard {
+    /// It had not asked since it was loaded.
+    First,
+    /// It asks again: the user is offered to stop it.
+    Again,
+    /// The user stopped it from asking: it is answered without them.
+    Silenced,
+}
+
+/// What is remembered of the pages that ask, for the user not to be kept
+/// answering one that asks without end: which have asked since they were
+/// loaded, and which the user stopped. Each page is known by its tab.
+#[derive(Default)]
+pub struct Patience {
+    /// The pages that asked, and whether they were stopped since.
+    pages: HashMap<TabId, bool>,
+}
+
+impl Patience {
+    /// The page of `tab` asks something.
+    pub fn hear(&mut self, tab: TabId) -> Heard {
+        match self.pages.get(&tab) {
+            None => {
+                self.pages.insert(tab, false);
+                Heard::First
+            }
+            Some(false) => Heard::Again,
+            Some(true) => Heard::Silenced,
+        }
+    }
+
+    /// The user stopped the page of `tab` from asking.
+    pub fn silence(&mut self, tab: TabId) {
+        self.pages.insert(tab, true);
+    }
+
+    /// The tab loads a page, or is gone: what comes is heard afresh.
+    pub fn forget(&mut self, tab: TabId) {
+        self.pages.remove(&tab);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -394,7 +490,48 @@ mod tests {
             site: site.to_string(),
             dialog,
             message: message.to_string(),
+            again: false,
         }
+    }
+
+    #[test]
+    fn a_page_that_asks_again_can_be_stopped_until_it_loads_anew() {
+        let mut session = browser_core::Session::default();
+        let tab = session.open("https://example.org/", browser_core::Placement::End, true);
+        let other = session.open("https://example.com/", browser_core::Placement::End, true);
+        let mut patience = Patience::default();
+        assert_eq!(patience.hear(tab), Heard::First);
+        assert_eq!(patience.hear(tab), Heard::Again);
+        assert_eq!(patience.hear(tab), Heard::Again);
+        patience.silence(tab);
+        assert_eq!(patience.hear(tab), Heard::Silenced);
+        // Another page is heard for itself.
+        assert_eq!(patience.hear(other), Heard::First);
+        patience.forget(tab);
+        assert_eq!(patience.hear(tab), Heard::First);
+    }
+
+    #[test]
+    fn the_choice_to_stop_a_page_stands_before_the_answers() {
+        let mut again = asked("example.org", entry(), "Name?");
+        again.again = true;
+        let parts = again.parts();
+        assert_eq!(
+            parts,
+            [Part::Entry, Part::Silence, Part::Dismiss, Part::Accept]
+        );
+        assert_eq!(act(&parts, Part::Silence, "space", false), Some(Act::Tick));
+        assert_eq!(
+            act(&parts, Part::Silence, "enter", false),
+            Some(Act::Accept)
+        );
+        assert_eq!(
+            act(&parts, Part::Silence, "tab", false),
+            Some(Act::GoTo(Part::Dismiss))
+        );
+        let mut notice = asked("example.org", Dialog::Notice, "Hi");
+        notice.again = true;
+        assert_eq!(notice.parts(), [Part::Silence, Part::Accept]);
     }
 
     fn entry() -> Dialog {
@@ -454,49 +591,49 @@ mod tests {
         let notice = asked("example.org", Dialog::Notice, "Hi");
         assert_eq!(notice.answers(), (None, "OK"));
         let parts = notice.parts();
-        assert_eq!(act(parts, Part::Accept, "enter", false), Some(Act::Accept));
+        assert_eq!(act(&parts, Part::Accept, "enter", false), Some(Act::Accept));
         assert_eq!(
-            act(parts, Part::Accept, "escape", false),
+            act(&parts, Part::Accept, "escape", false),
             Some(Act::Dismiss)
         );
         // Nowhere else to go.
         assert_eq!(
-            act(parts, Part::Accept, "tab", false),
+            act(&parts, Part::Accept, "tab", false),
             Some(Act::GoTo(Part::Accept))
         );
-        assert_eq!(act(parts, Part::Accept, "left", false), None);
+        assert_eq!(act(&parts, Part::Accept, "left", false), None);
     }
 
     #[test]
     fn the_keys_go_through_what_a_question_has() {
         let parts = asked("example.org", entry(), "Name?").parts();
         assert_eq!(
-            act(parts, Part::Entry, "tab", false),
+            act(&parts, Part::Entry, "tab", false),
             Some(Act::GoTo(Part::Dismiss))
         );
         assert_eq!(
-            act(parts, Part::Dismiss, "tab", false),
+            act(&parts, Part::Dismiss, "tab", false),
             Some(Act::GoTo(Part::Accept))
         );
         assert_eq!(
-            act(parts, Part::Accept, "tab", false),
+            act(&parts, Part::Accept, "tab", false),
             Some(Act::GoTo(Part::Entry))
         );
         assert_eq!(
-            act(parts, Part::Entry, "tab", true),
+            act(&parts, Part::Entry, "tab", true),
             Some(Act::GoTo(Part::Accept))
         );
-        assert_eq!(act(parts, Part::Entry, "enter", false), Some(Act::Accept));
+        assert_eq!(act(&parts, Part::Entry, "enter", false), Some(Act::Accept));
         assert_eq!(
-            act(parts, Part::Dismiss, "space", false),
+            act(&parts, Part::Dismiss, "space", false),
             Some(Act::Dismiss)
         );
         assert_eq!(
-            act(parts, Part::Accept, "left", false),
+            act(&parts, Part::Accept, "left", false),
             Some(Act::GoTo(Part::Dismiss))
         );
         // What the line types with is left to it.
-        assert_eq!(act(parts, Part::Entry, "space", false), None);
-        assert_eq!(act(parts, Part::Entry, "left", false), None);
+        assert_eq!(act(&parts, Part::Entry, "space", false), None);
+        assert_eq!(act(&parts, Part::Entry, "left", false), None);
     }
 }

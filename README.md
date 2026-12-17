@@ -77,7 +77,9 @@ Windows only for now. What works today:
   another tab says waits until the user goes to it. A tab whose page has
   unsaved work asks before it closes too, and comes into view to ask; a
   page that closes itself takes its tab with it. Quitting the browser does
-  not ask.
+  not ask. A page that asks again can be stopped from asking, with a
+  checkbox in its prompt: what it asks after that is answered for it, as
+  not agreed to, until the tab loads a page anew.
 - Sites are told less than Chromium tells them when left as it comes. Every
   request says the user does not want their data sold or shared (Global
   Privacy Control). Third-party cookies are refused; a switch in the settings

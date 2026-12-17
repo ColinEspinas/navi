@@ -20,7 +20,7 @@ use crate::{
     blocking_panel::{self, BlockingPanel},
     command_bar::{CommandBar, CommandBarEvent, Listing},
     context_menu::{self, Action, ContextMenu},
-    dialog_prompt::{self, DialogPrompt, DialogPromptEvent},
+    dialog_prompt::{self, DialogPrompt, DialogPromptEvent, Heard},
     downloads_panel::DownloadsButton,
     failed_page::FailedPage,
     find_bar::{self, FindBar, FindBarEvent, Found},
@@ -342,6 +342,9 @@ pub struct Shell {
     /// What the prompt last in view was for. A prompt that comes into view
     /// takes the keys: the page waits on it.
     waiting_seen: Option<Waited>,
+    /// Which pages have asked since they were loaded, and which the user
+    /// stopped from asking.
+    patience: dialog_prompt::Patience,
     /// What the prompt the keys are in is for.
     typing: Option<Waited>,
     /// The section of the settings last on show: the settings are found as
@@ -498,6 +501,7 @@ impl Shell {
             waiting_settled: false,
             waiting_at_once: false,
             waiting_seen: None,
+            patience: dialog_prompt::Patience::default(),
             typing: None,
             settings_section: Section::default(),
             window_title: String::new(),
@@ -1012,14 +1016,20 @@ impl Shell {
                 loading,
                 can_go_back,
                 can_go_forward,
-            } => self.session.update(
-                tab,
-                PageUpdate::Load {
-                    loading,
-                    can_go_back,
-                    can_go_forward,
-                },
-            ),
+            } => {
+                if loading {
+                    // What the page that comes asks is heard afresh.
+                    self.patience.forget(tab);
+                }
+                self.session.update(
+                    tab,
+                    PageUpdate::Load {
+                        loading,
+                        can_go_back,
+                        can_go_forward,
+                    },
+                )
+            }
             PageEvent::Progress(progress) => {
                 self.session.update(tab, PageUpdate::Progress(progress))
             }
@@ -1105,10 +1115,20 @@ impl Shell {
                     "" => address::site_of(&url),
                     site => site,
                 };
+                // Whether to leave is always asked: only what the page
+                // itself says can be stopped.
+                let heard = match dialog {
+                    Dialog::Leaving(_) => Heard::First,
+                    _ => self.patience.hear(tab),
+                };
+                if heard == Heard::Silenced {
+                    return self.pages.answer_dialog(request, DialogAnswer::Dismiss);
+                }
                 let asked = dialog_prompt::Asked {
                     site: site.to_string(),
                     dialog: dialog.clone(),
                     message,
+                    again: heard == Heard::Again,
                 };
                 // A tab closed from where it was not in view comes into
                 // view to ask whether the user would rather stay.
@@ -1244,6 +1264,7 @@ impl Shell {
         let closed = self.pages.sync(&self.session);
         for page in closed {
             self.blocking.read(cx).forget_page(page);
+            self.patience.forget(pages::tab_of(page));
         }
         // The blocker's panel is for the page in view: it goes with it, and
         // when the command bar comes.
@@ -1456,7 +1477,10 @@ impl Shell {
         let prompt = cx.new(|cx| DialogPrompt::new(asked, shortcut, window, cx));
         cx.subscribe_in(&prompt, window, move |shell, _, event, window, cx| {
             let told = match event {
-                DialogPromptEvent::Answered(answer) => {
+                DialogPromptEvent::Answered { answer, silence } => {
+                    if *silence {
+                        shell.patience.silence(tab);
+                    }
                     let answer = answer.clone();
                     Told::Answered(Box::new(move |pages| pages.answer_dialog(request, answer)))
                 }
