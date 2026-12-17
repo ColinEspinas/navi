@@ -24,8 +24,8 @@ It runs on **Windows** and, newly, on **macOS**; Linux is planned.
   is a named command behind one keymap. Mods are the next large piece of work.
 - **One design system.** Every control comes from
   [fndn](https://github.com/ColinEspinas/fndn-ui), ported to GPUI in
-  `crates/fndn`, with its motion rules: what a key does is instant, what the
-  pointer does may glide.
+  `crates/fndn`, with its motion: short transitions that say where a thing went,
+  the same for a key as for the pointer.
 
 ## A look around
 

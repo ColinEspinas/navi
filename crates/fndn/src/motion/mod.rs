@@ -9,10 +9,12 @@
 //!   is sent from wherever it is, so one sent elsewhere on its way turns
 //!   without a jump or a restart.
 //! - Nothing plays on first paint: a value starts where it is first sent.
-//! - What the keyboard does is there at once: pass [`Timing::unless`] whether
-//!   the last input was a key. The one exception is a list's highlight
-//!   ([`GlideList`](crate::GlideList)), which travels under the arrow keys
-//!   too, because it shows where the highlight went.
+//! - What the keyboard does moves as what the pointer does: the motion is
+//!   short enough not to hold a key back, and it says where a thing went
+//!   whichever asked. fndn for the web has such a change there at once; the
+//!   browser these parts are for does not. [`Timing::unless`] is for the
+//!   change that has nothing to show: one made out of sight, or to a thing
+//!   that was not there before.
 //! - Under reduced motion ([`Theme::set_reduced_motion`]), travel is dropped
 //!   and fades stay.
 //!
@@ -124,8 +126,8 @@ impl Timing {
         }
     }
 
-    /// This timing, or none when `instant`: a change made from the keyboard
-    /// is there at once.
+    /// This timing, or none when `instant`: for a change with nothing to
+    /// show, which is there at once.
     pub fn unless(self, instant: bool) -> Self {
         if instant { Timing::NONE } else { self }
     }
@@ -223,7 +225,7 @@ mod tests {
     }
 
     #[test]
-    fn a_keyboard_change_takes_no_time() {
+    fn an_instant_change_takes_no_time() {
         assert_eq!(Timing::MOVE.unless(true), Timing::NONE);
         assert_eq!(Timing::MOVE.unless(false), Timing::MOVE);
     }

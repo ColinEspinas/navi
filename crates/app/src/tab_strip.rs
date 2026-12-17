@@ -72,8 +72,6 @@ pub struct TabStrip {
     tabs: Vec<TabFace>,
     /// The width the strip may take.
     room: Pixels,
-    /// The user last pressed a key: what changes is there at once.
-    instant: bool,
     new_tab: Option<SharedString>,
     on_intent: IntentHandler,
 }
@@ -83,14 +81,12 @@ impl TabStrip {
     pub fn new(
         tabs: Vec<TabFace>,
         room: Pixels,
-        instant: bool,
         keymap: &Keymap,
         on_intent: IntentHandler,
     ) -> Self {
         Self {
             tabs,
             room,
-            instant,
             new_tab: shortcut(keymap, Command::NewTab),
             on_intent,
         }
@@ -175,7 +171,6 @@ impl RenderOnce for TabStrip {
         let Self {
             tabs,
             room,
-            instant,
             new_tab,
             on_intent,
         } = self;
@@ -187,7 +182,7 @@ impl RenderOnce for TabStrip {
         let mut tabs = motion::presence(
             "strip-tabs",
             tabs.into_iter().map(|tab| (tab.id, tab)).collect(),
-            Timing::REVEAL.unless(instant),
+            Timing::REVEAL,
             window,
             cx,
         );
@@ -225,7 +220,7 @@ impl RenderOnce for TabStrip {
             scroll: scroll.clone(),
             groups: groups(pinned, order.len() - pinned, shared),
         };
-        let drag = TabDrag::of("strip-drag", &order, &slots, instant, window, cx);
+        let drag = TabDrag::of("strip-drag", &order, &slots, window, cx);
         drag.arrange(&mut tabs, |tab| (!tab.leaving).then_some(tab.item.id));
 
         let mut left = 0.;
@@ -246,7 +241,7 @@ impl RenderOnce for TabStrip {
         }
         let all_tabs = left;
         let glide = if chosen && settled {
-            Timing::GLIDE.unless(instant)
+            Timing::GLIDE
         } else {
             Timing::NONE
         };
@@ -304,7 +299,7 @@ impl RenderOnce for TabStrip {
                 let tab = if drag.carries(tab.item.id) {
                     landing_place(width, cx)
                 } else {
-                    strip_tab(tab, width, instant, &drag, on_intent.clone(), window, cx)
+                    strip_tab(tab, width, &drag, on_intent.clone(), window, cx)
                 };
                 div().flex_none().relative().left(px(offset)).child(tab)
             }));
@@ -388,7 +383,6 @@ fn landing_place(width: f32, cx: &App) -> AnyElement {
 fn strip_tab(
     tab: Present<TabFace>,
     width: f32,
-    instant: bool,
     drag: &TabDrag,
     on_intent: IntentHandler,
     window: &mut Window,
@@ -404,7 +398,7 @@ fn strip_tab(
     let active = motion::follow(
         tab.key("strip-tab-active"),
         if tab.active { 1. } else { 0. },
-        Timing::BASE.unless(instant),
+        Timing::BASE,
         window,
         cx,
     );

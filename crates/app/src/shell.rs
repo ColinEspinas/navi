@@ -351,9 +351,6 @@ pub struct Shell {
     focus_handle: FocusHandle,
     keyboard: Option<Keyboard>,
     sidebar_folded: bool,
-    /// The user last pressed a key, in the shell or in a page, and did not
-    /// use the pointer since.
-    by_keyboard: bool,
     /// A tab is carried among the others: the keys are kept from the page
     /// until it is let go.
     carrying: bool,
@@ -403,8 +400,6 @@ pub struct Shell {
     waiting_last: Option<(TabId, WaitedPrompt)>,
     /// That prompt is in its place: the page leaves the pointer to it.
     waiting_settled: bool,
-    /// That prompt goes at once: a key answered it.
-    waiting_at_once: bool,
     /// What the prompt last in view was for. A prompt that comes into view
     /// takes the keys: the page waits on it.
     waiting_seen: Option<Waited>,
@@ -600,7 +595,6 @@ impl Shell {
             focus_handle: cx.focus_handle(),
             keyboard: None,
             sidebar_folded: false,
-            by_keyboard: false,
             carrying: false,
             notice: None,
             blocking_panel: None,
@@ -622,7 +616,6 @@ impl Shell {
             waiting: Vec::new(),
             waiting_last: None,
             waiting_settled: false,
-            waiting_at_once: false,
             waiting_seen: None,
             patience: dialog_prompt::Patience::default(),
             app_links: AppLinks::default(),
@@ -870,8 +863,6 @@ impl Shell {
 
     /// Does what a view asked for.
     pub fn handle(&mut self, intent: Intent, window: &mut Window, cx: &mut Context<Self>) {
-        // Views report what was clicked.
-        self.by_keyboard = false;
         match intent {
             Intent::Run(command) => return self.run(command, window, cx),
             Intent::Activate(tab) => self.session.activate(tab),
@@ -1477,20 +1468,17 @@ impl Shell {
                     .retain(|waiting| waiting.request != Waited::Dialog(request));
             }
             PageEvent::KeyPressed(press) => {
-                self.by_keyboard = true;
                 if let Some(command) = self.keymap.command_for(&keys::chord_of_press(&press)) {
                     return self.run(command, window, cx);
                 }
             }
             PageEvent::OpenRequested { url, background } => {
                 // A link clicked in the page.
-                self.by_keyboard = false;
                 self.session
                     .open(url, Placement::OpenedBy(tab), !background);
             }
             // A link followed with Shift held: it is peeked at.
             PageEvent::WindowRequested { url } => {
-                self.by_keyboard = false;
                 self.peek(tab, &url);
             }
             PageEvent::StoppedWorking(stoppage) => {
@@ -1722,9 +1710,6 @@ impl Shell {
         if self.waiting_seen != in_view {
             self.waiting_seen = in_view;
             self.typing = in_view;
-            if in_view.is_some() {
-                self.waiting_at_once = false;
-            }
         }
         if self.typing != in_view {
             self.typing = None;
@@ -2064,8 +2049,6 @@ impl Shell {
             Told::Answered(give) => {
                 self.waiting.remove(at);
                 give(&self.pages);
-                // Answered from the keyboard, the prompt is gone at once.
-                self.waiting_at_once = window.last_input_was_keyboard();
             }
             Told::Pressed => {
                 self.typing = Some(request);
@@ -2096,8 +2079,6 @@ impl Shell {
             can_go_forward: shown.can_go_forward(),
             in_peek: self.session.peeked_from(tab).is_some(),
         };
-        // Asked for with the pointer, it comes as a popup does.
-        self.by_keyboard = with_keys;
         let groups = page_menu::groups(&pointed, here, &self.keymap);
         let highlighted = with_keys.then(|| context_menu::first(&groups)).flatten();
         self.menu = Some(Menu {
@@ -2159,7 +2140,6 @@ impl Shell {
         else {
             return;
         };
-        self.by_keyboard = false;
         self.menu = Some(Menu {
             about: About::Tab(tab),
             at,
@@ -2178,7 +2158,6 @@ impl Shell {
             can_paste: field.can(TextEdit::Paste, cx),
             can_select_all: field.can(TextEdit::SelectAll, cx),
         })];
-        self.by_keyboard = asked.with_keys;
         let highlighted = asked
             .with_keys
             .then(|| context_menu::first(&groups))
@@ -2677,7 +2656,6 @@ impl Shell {
         if self.bar.is_none() {
             return;
         }
-        self.by_keyboard = window.last_input_was_keyboard();
         match event {
             CommandBarEvent::Edited => return self.offer_suggestions(cx),
             // A press beside the bar while its field's menu is open is on
@@ -2724,7 +2702,6 @@ impl Shell {
     ) {
         if event.keystroke.key == "escape" && tab_drag::cancel(window, cx) {
             cx.stop_propagation();
-            self.by_keyboard = true;
             cx.notify();
             return;
         }
@@ -2737,14 +2714,12 @@ impl Shell {
         match context_menu::keyed(event, &items, menu.highlighted) {
             Some(intent) => {
                 cx.stop_propagation();
-                self.by_keyboard = true;
                 if let Some(intent) = intent {
                     self.handle(intent, window, cx);
                 }
             }
             // Any other key closes the menu, and does what it does.
             None => {
-                self.by_keyboard = true;
                 self.menu = None;
                 cx.notify();
             }
@@ -2756,7 +2731,6 @@ impl Shell {
             .and_then(|chord| self.keymap.command_for(&chord));
         if let Some(command) = command {
             cx.stop_propagation();
-            self.by_keyboard = true;
             self.run(command, window, cx);
         }
     }
@@ -2773,11 +2747,6 @@ impl Render for Shell {
         let carrying = tab_drag::in_progress(cx);
         if carrying != self.carrying {
             self.carrying = carrying;
-            // It is the pointer that takes a tab, whatever key was pressed
-            // before.
-            if carrying {
-                self.by_keyboard = false;
-            }
             // The engine is told once the frame is drawn, not from inside
             // it.
             cx.defer_in(window, |shell, window, cx| {
@@ -2797,6 +2766,18 @@ impl Render for Shell {
         if menu_open {
             self.menu_last = self.menu.clone();
         }
+        let bar_shown = motion::follow_from(
+            "command-bar-shown",
+            0.,
+            if self.bar.is_some() { 1. } else { 0. },
+            if self.bar.is_some() {
+                Timing::POPUP
+            } else {
+                Timing::FAST
+            },
+            window,
+            cx,
+        );
         let menu_shown = motion::follow_from(
             "context-menu-shown",
             0.,
@@ -2805,8 +2786,7 @@ impl Render for Shell {
                 Timing::POPUP
             } else {
                 Timing::FAST
-            }
-            .unless(self.by_keyboard),
+            },
             window,
             cx,
         );
@@ -2867,7 +2847,7 @@ impl Render for Shell {
             if is_waited {
                 Timing::POPUP
             } else {
-                Timing::FAST.unless(self.waiting_at_once)
+                Timing::FAST
             },
             window,
             cx,
@@ -2892,8 +2872,7 @@ impl Render for Shell {
             "peek-shown",
             0.,
             if peeking { 1. } else { 0. },
-            if peeking { Timing::SLOW } else { Timing::FAST }
-                .unless(self.by_keyboard || with_its_tab),
+            if peeking { Timing::SLOW } else { Timing::FAST }.unless(with_its_tab),
             window,
             cx,
         );
@@ -2965,7 +2944,6 @@ impl Render for Shell {
                 text: notice.text.clone(),
                 keys: notice.keys.clone(),
                 showing: notice.showing,
-                instant: self.by_keyboard,
             });
         // What stands where the page of a site is, a tab's or a peek's:
         // the page with what the shell has over it, or what the shell says
@@ -3165,7 +3143,7 @@ impl Render for Shell {
         let lights = window_controls::leading_room(window);
         let lights_on_bar = match frame.sidebar {
             Some(Side::Left) if lights > 0. => {
-                let sidebar = Sidebar::width_now(self.sidebar_folded, self.by_keyboard, window, cx);
+                let sidebar = Sidebar::width_now(self.sidebar_folded, window, cx);
                 (lights - sidebar).max(0.)
             }
             Some(Side::Left) => 0.,
@@ -3175,7 +3153,6 @@ impl Render for Shell {
         let sidebar = frame.sidebar.map(|side| {
             Sidebar::new(faces.clone(), &self.keymap, on_intent.clone())
                 .folded(self.sidebar_folded)
-                .instant(self.by_keyboard)
                 .lights(side == Side::Left && lights > 0.)
                 // The window's buttons are at its top right corner: a bar
                 // that holds them runs over a sidebar on the right.
@@ -3198,7 +3175,6 @@ impl Render for Shell {
                             has_downloads,
                             lights_on_bar,
                         ),
-                        self.by_keyboard,
                         &self.keymap,
                         on_intent.clone(),
                     )),
@@ -3331,10 +3307,19 @@ impl Render for Shell {
                         .with_priority(1)
                     }),
             )
-            // The command bar is there at once and gone at once, from the
-            // pointer too: it is used many times a day. The window dims
-            // behind it.
-            .when(self.bar.is_some(), |shell| {
+            // The command bar comes as a popup does, rising into its place
+            // while the window dims behind it, and leaves faster. It has the
+            // keys from the first frame: what is typed while it comes is
+            // typed in it. Leaving, it is drawn with what it last had and
+            // takes nothing from the pointer.
+            .when(bar_shown > 0., |shell| {
+                let bar_open = self.bar.is_some();
+                // Reduced motion keeps the fade and drops the travel.
+                let rise = if cx.theme().reduced_motion() {
+                    0.
+                } else {
+                    tokens::MOTION_ENTER_SHIFT * (1. - bar_shown)
+                };
                 // The bar opens over the page, where the new tab page has its
                 // field: on that page it takes the field's place.
                 let top = TopBar::height(frame.top);
@@ -3353,11 +3338,16 @@ impl Render for Shell {
                     .flex_1()
                     .min_w_0()
                     .items_center()
-                    .pt(from_top)
+                    .pt(from_top + px(rise))
                     .pl(beside(Side::Left))
                     .pr(beside(Side::Right))
-                    .child(self.command_bar.clone());
-                let scrim = div().absolute().inset_0().flex().bg(colors.scrim).occlude();
+                    .child(div().opacity(bar_shown).child(self.command_bar.clone()));
+                let scrim = div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .bg(motion::faded(colors.scrim, bar_shown))
+                    .when(bar_open, |scrim| scrim.occlude());
                 shell.child(scrim.child(over_page))
             })
     }

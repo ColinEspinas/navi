@@ -2,7 +2,7 @@
 //!
 //! The track is 40 by 24 with a 20px thumb, or 32 by 18 with a 14px thumb
 //! where rows are dense. The track's colour fades; the thumb glides from one
-//! end to the other, at once when the change came from the keyboard.
+//! end to the other, whatever made the change.
 
 use crate::{
     ActiveTheme as _,
@@ -83,22 +83,9 @@ impl RenderOnce for Switch {
         let part =
             |name: &'static str| ElementId::NamedChild(Arc::new(self.id.clone()), name.into());
         let target = if self.on { 1. } else { 0. };
-        let instant = window.last_input_was_keyboard();
         // Two values, each with its own timing: the colour fades, the thumb travels.
-        let tint = motion::follow(
-            part("tint"),
-            target,
-            Timing::BASE.unless(instant),
-            window,
-            cx,
-        );
-        let place = motion::follow(
-            part("place"),
-            target,
-            Timing::GLIDE.unless(instant),
-            window,
-            cx,
-        );
+        let tint = motion::follow(part("tint"), target, Timing::BASE, window, cx);
+        let place = motion::follow(part("place"), target, Timing::GLIDE, window, cx);
         let (hovered, on_hover) = motion::hover(part("hover"), window, cx);
         let hovered = if self.disabled { 0. } else { hovered };
 

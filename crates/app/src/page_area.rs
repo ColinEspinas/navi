@@ -119,8 +119,6 @@ pub struct Notice {
     pub keys: Option<SharedString>,
     /// It is on show, or on its way out.
     pub showing: bool,
-    /// It comes and goes at once: what it tells was done from the keyboard.
-    pub instant: bool,
 }
 
 #[derive(IntoElement)]
@@ -322,7 +320,7 @@ fn told(
         key,
         0.,
         if notice.showing { 1. } else { 0. },
-        timing.unless(notice.instant),
+        timing,
         window,
         cx,
     );

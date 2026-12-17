@@ -75,8 +75,6 @@ pub struct Sidebar {
     /// corner: it keeps their room free above what it holds.
     lights: bool,
     folded: bool,
-    /// The user last pressed a key: what changes is there at once.
-    instant: bool,
     /// The address and the buttons beside it, when the layout has them here
     /// and not at the top of the window.
     address: Option<(NavButtons, AddressField)>,
@@ -131,7 +129,6 @@ impl Sidebar {
             under_top_bar: false,
             lights: false,
             folded: false,
-            instant: false,
             address: None,
             downloads: None,
             tabs,
@@ -143,12 +140,6 @@ impl Sidebar {
 
     pub fn folded(mut self, folded: bool) -> Self {
         self.folded = folded;
-        self
-    }
-
-    /// What changes is there at once: the user last pressed a key.
-    pub fn instant(mut self, instant: bool) -> Self {
-        self.instant = instant;
         self
     }
 
@@ -168,11 +159,11 @@ impl Sidebar {
     /// The room the sidebar takes in the window at this moment, on its way
     /// between rail and open: for what is laid out against it and is not
     /// beside it in the layout.
-    pub fn width_now(folded: bool, instant: bool, window: &mut Window, cx: &mut App) -> f32 {
+    pub fn width_now(folded: bool, window: &mut Window, cx: &mut App) -> f32 {
         let openness = motion::follow(
             "sidebar-openness-seen-from-outside",
             if folded { 0. } else { 1. },
-            Timing::MOVE.unless(instant),
+            Timing::MOVE,
             window,
             cx,
         );
@@ -199,7 +190,6 @@ impl RenderOnce for Sidebar {
             under_top_bar,
             lights,
             folded,
-            instant,
             address,
             downloads,
             tabs,
@@ -216,20 +206,8 @@ impl RenderOnce for Sidebar {
 
         let open = if folded { 0. } else { 1. };
         let fold = Fold {
-            openness: motion::follow(
-                "sidebar-openness",
-                open,
-                Timing::MOVE.unless(instant),
-                window,
-                cx,
-            ),
-            copy: motion::follow(
-                "sidebar-copy",
-                open,
-                Timing::BASE.unless(instant),
-                window,
-                cx,
-            ),
+            openness: motion::follow("sidebar-openness", open, Timing::MOVE, window, cx),
+            copy: motion::follow("sidebar-copy", open, Timing::BASE, window, cx),
         };
         let (navigation, field) = address.unzip();
 
@@ -288,7 +266,7 @@ impl RenderOnce for Sidebar {
         let mut tabs = motion::presence(
             "tabs-present",
             tabs.into_iter().map(|tab| (tab.id, tab)).collect(),
-            Timing::REVEAL.unless(instant),
+            Timing::REVEAL,
             window,
             cx,
         );
@@ -323,7 +301,7 @@ impl RenderOnce for Sidebar {
             scroll: scroll.clone(),
             groups: groups(pinned, order.len() - pinned),
         };
-        let drag = TabDrag::of("sidebar-drag", &order, &slots, instant, window, cx);
+        let drag = TabDrag::of("sidebar-drag", &order, &slots, window, cx);
         drag.arrange(&mut tabs, |tab| (!tab.leaving).then_some(tab.item.id));
 
         // Where each tab's row is in the list: the rows have one height, so
@@ -357,7 +335,7 @@ impl RenderOnce for Sidebar {
             _ => scrolled,
         };
         let glide = if chosen && settled {
-            Timing::GLIDE.unless(instant)
+            Timing::GLIDE
         } else {
             Timing::NONE
         };
@@ -387,7 +365,7 @@ impl RenderOnce for Sidebar {
             let row = if drag.carries(tab.item.id) {
                 landing_place(cx)
             } else {
-                tab_row(tab, fold, instant, &drag, on_intent.clone(), window, cx)
+                tab_row(tab, fold, &drag, on_intent.clone(), window, cx)
             };
             let row = div().relative().top(px(offset)).child(row);
             list = list.row_present(slot, row, presence);
@@ -603,7 +581,6 @@ fn landing_place(cx: &App) -> AnyElement {
 fn tab_row(
     tab: Present<TabFace>,
     fold: Fold,
-    instant: bool,
     drag: &TabDrag,
     on_intent: IntentHandler,
     window: &mut Window,
@@ -619,7 +596,7 @@ fn tab_row(
     let active = motion::follow(
         tab.key("tab-active"),
         if tab.active { 1. } else { 0. },
-        Timing::FAST.unless(instant),
+        Timing::FAST,
         window,
         cx,
     );

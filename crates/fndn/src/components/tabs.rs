@@ -88,8 +88,7 @@ impl RenderOnce for Tabs {
                 .iter()
                 .fold(px(0.), |sum, width| sum + *width)
         };
-        let instant = window.last_input_was_keyboard();
-        let timing = Timing::GLIDE.unless(instant);
+        let timing = Timing::GLIDE;
         let (left, width) = match widths.get(selected) {
             Some(width) => (
                 motion::follow(part("left"), left_of(selected).into(), timing, window, cx),
@@ -126,7 +125,7 @@ impl RenderOnce for Tabs {
                 let chosen = motion::follow(
                     key("chosen"),
                     if index == selected { 1. } else { 0. },
-                    Timing::BASE.unless(instant),
+                    Timing::BASE,
                     window,
                     cx,
                 );

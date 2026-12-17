@@ -131,8 +131,7 @@ impl RenderOnce for AlertDialog {
                 Timing::SLOW
             } else {
                 Timing::FAST
-            }
-            .unless(window.last_input_was_keyboard()),
+            },
             window,
             cx,
         );

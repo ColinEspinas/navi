@@ -79,19 +79,18 @@ impl RenderOnce for Select {
             }
         };
 
-        let instant = window.last_input_was_keyboard();
         // The list comes with a fade and leaves with a shorter one.
         let shown = motion::follow(
             part("shown"),
             if is_open { 1. } else { 0. },
-            if is_open { Timing::POPUP } else { Timing::FAST }.unless(instant),
+            if is_open { Timing::POPUP } else { Timing::FAST },
             window,
             cx,
         );
         let turned = motion::follow(
             part("caret"),
             if is_open { 1. } else { 0. },
-            Timing::MOVE.unless(instant),
+            Timing::MOVE,
             window,
             cx,
         );

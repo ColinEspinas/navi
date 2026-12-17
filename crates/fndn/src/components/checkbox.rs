@@ -11,7 +11,7 @@
 //! over `fast` and the mark with it: the system draws the mark with a wipe,
 //! which needs a clip this toolkit has not, so the mark fades, as the
 //! system has it where motion is reduced. A change made from the keyboard
-//! is there at once.
+//! fades as one made with the pointer.
 
 use crate::{
     ActiveTheme as _, Icon, IconName,
@@ -90,11 +90,10 @@ impl RenderOnce for Checkbox {
         let colors = cx.theme().colors();
         let part =
             |name: &'static str| ElementId::NamedChild(Arc::new(self.id.clone()), name.into());
-        let instant = window.last_input_was_keyboard();
         let tint = motion::follow(
             part("tint"),
             if self.checked { 1. } else { 0. },
-            Timing::FAST.unless(instant),
+            Timing::FAST,
             window,
             cx,
         );

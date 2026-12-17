@@ -3,7 +3,8 @@
 //! A track on the control height scale, with one thumb that glides to the
 //! chosen segment: 28px segments in a 32px track. The segments are equal in
 //! width (fndn's `fill`), so the thumb needs no measuring and does not slide
-//! in on first paint. A choice made from the keyboard moves the thumb at once.
+//! in on first paint. It glides to a choice made from the keyboard as to one
+//! made with the pointer.
 
 use crate::{
     ActiveTheme as _, Elevated as _, Shape, elevation,
@@ -87,7 +88,7 @@ impl RenderOnce for SegmentedControl {
         let place = motion::follow(
             part("thumb"),
             self.selected as f32,
-            Timing::GLIDE.unless(window.last_input_was_keyboard()),
+            Timing::GLIDE,
             window,
             cx,
         );

@@ -3,7 +3,7 @@
 //!
 //! The surface is fndn's popup: it shows over whatever is around its anchor,
 //! is kept inside the window, comes with a fade and leaves with a shorter
-//! one, at once under the keyboard. It does not keep whether it is open: it
+//! one, under the keyboard as under the pointer. It does not keep whether it is open: it
 //! is drawn open or closed as it is told, and says when the pointer was
 //! pressed anywhere else.
 //!
@@ -117,7 +117,6 @@ impl RenderOnce for Popover {
         let shadows = cx.theme().shadows();
         let part =
             |name: &'static str| ElementId::NamedChild(Arc::new(self.id.clone()), name.into());
-        let instant = window.last_input_was_keyboard();
         // From nothing: a popover that is drawn for the first time open comes
         // as one that was just opened.
         let shown = motion::follow_from(
@@ -128,8 +127,7 @@ impl RenderOnce for Popover {
                 Timing::POPUP
             } else {
                 Timing::FAST
-            }
-            .unless(instant),
+            },
             window,
             cx,
         );

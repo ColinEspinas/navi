@@ -110,15 +110,17 @@ Motion follows fndn's motion book, and all of it goes through `fndn::motion`:
   toggled twice turns around instead of jumping.
 - Timings are the named ones of the design system (`Timing::FAST`, `MOVE`,
   `REVEAL`, `POPUP`, `SLOW`, `GLIDE`), taken from its tokens.
-- The command bar opens and closes at once, from the pointer too: it is used
-  many times a day.
-- What a key does is drawn at once; what the pointer does may take the time of
-  a transition. The shell keeps track of which was used last. The one
-  exception is a list's highlight, which glides under the arrow keys too.
+- What a key does moves as what the pointer does: a shortcut folds the
+  sidebar, brings a tab or opens a card with the same transition as a click.
+  fndn for the web draws a key's change at once; here the transitions are
+  short enough to play under a key, and `Timing::unless` is kept for the
+  change that has nothing to show.
+- The command bar comes as a popup does and leaves faster. It has the keys
+  from its first frame, so nothing typed while it comes is lost.
 - A tab that is dragged is under the pointer, and the others travel to make
-  room where it would land. A tab pinned or unpinned with the pointer
-  travels to its new place too. Moved, pinned or unpinned from the keyboard,
-  a tab is in its new place at once, and so is one that Escape puts back.
+  room where it would land. A tab pinned or unpinned travels to its
+  new place too, by the pointer or by a key, and so does one that Escape
+  puts back.
 - A list scrolls under a tab carried near an end of it at the pace the
   pointer sets, with reduced motion too: it is how the tab gets there.
 - Nothing plays when the window is first drawn: restored tabs are simply there.

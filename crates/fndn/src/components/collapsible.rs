@@ -8,7 +8,7 @@
 //!
 //! The region opens its room over the reveal time while it fades in, so
 //! that what is under it moves with it, and gives the room back the same
-//! way. From the keyboard both are instant. It keeps whether it is open
+//! way, from the keyboard too. It keeps whether it is open
 //! itself, under its id: what holds it only says how it starts.
 
 use crate::{
@@ -89,31 +89,12 @@ impl RenderOnce for Collapsible {
         let height = window.use_keyed_state(part("height"), cx, |_, _| 0_f32);
         let is_open = *open.read(cx);
         let target = if is_open { 1. } else { 0. };
-        let instant = window.last_input_was_keyboard();
         // Three values, each with its own timing: the room, the fade, the
         // caret's turn. None plays the first time: a region open from the
         // start is simply there.
-        let room = motion::follow(
-            part("room"),
-            target,
-            Timing::REVEAL.unless(instant),
-            window,
-            cx,
-        );
-        let fade = motion::follow(
-            part("fade"),
-            target,
-            Timing::BASE.unless(instant),
-            window,
-            cx,
-        );
-        let turn = motion::follow(
-            part("turn"),
-            target,
-            Timing::MOVE.unless(instant),
-            window,
-            cx,
-        );
+        let room = motion::follow(part("room"), target, Timing::REVEAL, window, cx);
+        let fade = motion::follow(part("fade"), target, Timing::BASE, window, cx);
+        let turn = motion::follow(part("turn"), target, Timing::MOVE, window, cx);
         let (hovered, on_hover) = motion::hover(part("hover"), window, cx);
         let measured = *height.read(cx);
 

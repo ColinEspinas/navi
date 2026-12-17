@@ -295,12 +295,10 @@ fn regrouped(before: &HashMap<TabId, usize>, after: &HashMap<TabId, usize>) -> b
 /// Whether the tabs travel to their places on a frame, and are not there at
 /// once. They do while a tab is carried, to make room where it would land.
 /// They do on the frame after it was `held`, to go where letting it go
-/// leaves them, and when the pointer had one of them `regrouped`, pinned or
-/// unpinned. What a key did is there at once: that is `instant`, which says
-/// nothing of a drag under way, a key pressed before it having been the
-/// last the shell heard of.
-fn travels(held: bool, dragging: bool, regrouped: bool, instant: bool) -> bool {
-    (held && dragging) || ((held || regrouped) && !instant)
+/// leaves them or to where Escape puts it back, and when one of them was
+/// `regrouped`, pinned or unpinned, by the pointer or by a key.
+fn travels(held: bool, regrouped: bool) -> bool {
+    held || regrouped
 }
 
 /// Whether a tab is carried, in a list of the window.
@@ -392,13 +390,11 @@ pub struct TabDrag {
 
 impl TabDrag {
     /// The drag of the list named `key`, which lists `tabs` in this order
-    /// and has them at `slots`. `instant` says that the user last pressed a
-    /// key: what it did to the tabs is there at once.
+    /// and has them at `slots`.
     pub fn of(
         key: impl Into<ElementId>,
         tabs: &[TabId],
         slots: &Slots,
-        instant: bool,
         window: &mut Window,
         cx: &mut App,
     ) -> Self {
@@ -412,12 +408,7 @@ impl TabDrag {
             .collect();
         let now = Instant::now();
         let (carried, travelling, scrolling) = kept.update(cx, |kept, _| {
-            let travelling = travels(
-                kept.held.is_some(),
-                dragging,
-                regrouped(&kept.groups, &groups),
-                instant,
-            );
+            let travelling = travels(kept.held.is_some(), regrouped(&kept.groups, &groups));
             kept.groups = groups;
             // GPUI ended the drag: the tab was let go away from the list, or
             // Escape put it back.
@@ -929,28 +920,14 @@ mod tests {
     }
 
     #[test]
-    fn the_tabs_travel_while_one_is_carried_whatever_was_pressed_last() {
-        assert!(travels(true, true, false, false));
-        // A key pressed before the drag says nothing of it.
-        assert!(travels(true, true, false, true));
-    }
-
-    #[test]
-    fn the_tabs_travel_to_where_a_tab_let_go_leaves_them() {
-        assert!(travels(true, false, false, false));
+    fn the_tabs_travel_while_one_is_carried_and_to_where_letting_it_go_leaves_them() {
+        assert!(travels(true, false));
         // Nothing was carried, nothing changed: they are where they are.
-        assert!(!travels(false, false, false, false));
-        assert!(!travels(false, true, false, false));
+        assert!(!travels(false, false));
     }
 
     #[test]
-    fn a_tab_put_back_by_a_key_is_back_at_once() {
-        assert!(!travels(true, false, false, true));
-    }
-
-    #[test]
-    fn the_tabs_travel_when_the_pointer_had_one_pinned_and_not_when_a_key_did() {
-        assert!(travels(false, false, true, false));
-        assert!(!travels(false, false, true, true));
+    fn the_tabs_travel_when_one_was_pinned() {
+        assert!(travels(false, true));
     }
 }
