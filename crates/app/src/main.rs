@@ -13,6 +13,7 @@ mod command_bar;
 mod context_menu;
 mod dialog_prompt;
 mod downloads_panel;
+mod failed_page;
 mod find_bar;
 mod history_page;
 mod keys;

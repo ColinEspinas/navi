@@ -90,7 +90,10 @@ impl AddressField {
                 (IconName::ClockCounterClockwise, page.title())
             }
             Some((None, url)) => (
-                if url.starts_with("https://") {
+                // No lock where nothing was reached: the address alone
+                // promises nothing of who would have answered.
+                if url.starts_with("https://") && tab.is_none_or(|tab| tab.load_failed().is_none())
+                {
                     IconName::Lock
                 } else {
                     IconName::Globe

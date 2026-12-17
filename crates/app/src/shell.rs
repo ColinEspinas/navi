@@ -22,6 +22,7 @@ use crate::{
     context_menu::{self, Action, ContextMenu},
     dialog_prompt::{self, DialogPrompt, DialogPromptEvent},
     downloads_panel::DownloadsButton,
+    failed_page::FailedPage,
     find_bar::{self, FindBar, FindBarEvent, Found},
     history_page::{HistoryPage, HistoryPageEvent},
     keys,
@@ -1155,6 +1156,9 @@ impl Shell {
                 };
                 self.session
                     .update(tab, PageUpdate::LoadFailed { url, failure });
+                // What the engine keeps in it meanwhile is not the site's:
+                // it is covered until the document it loads next.
+                self.pages.mark_blank(tab);
             }
         }
         self.settle(window, cx);
@@ -2119,13 +2123,21 @@ impl Render for Shell {
                 showing: notice.showing,
                 instant: self.by_keyboard,
             });
-        let content = match active.map(|tab| (tab, tab.built_in(), tab.stopped_working())) {
-            // A page that stopped working is hidden: the shell says what
-            // happened where it was.
-            Some((tab, None, Some(stoppage))) => Content::Message {
+        // A page that could not be loaded, or that stopped working, is
+        // hidden: the shell says what happened where it would be.
+        let message = active.and_then(|tab| {
+            let (keymap, on_intent) = (&self.keymap, on_intent.clone());
+            if let Some(failure) = tab.load_failed() {
+                let failed = FailedPage::new(failure, tab.url(), keymap, on_intent);
+                return Some(failed.into_any_element());
+            }
+            let stopped = StoppedPage::new(tab.stopped_working()?, keymap, on_intent);
+            Some(stopped.into_any_element())
+        });
+        let content = match active.map(|tab| (tab, tab.built_in(), message)) {
+            Some((tab, None, Some(message))) => Content::Message {
                 tab: tab.id(),
-                message: StoppedPage::new(stoppage, &self.keymap, on_intent.clone())
-                    .into_any_element(),
+                message,
                 notice,
             },
             Some((tab, None, None)) => Content::Page {
