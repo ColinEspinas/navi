@@ -73,7 +73,7 @@ use engine::{
     PermissionAnswer, PermissionRequestId, Pointed, SignInRequestId, Stoppage, Zoom,
 };
 use fndn::{
-    ActiveTheme as _, TextEdit, TextField, TextFieldMenu,
+    ActiveTheme as _, AlertDialog, TextEdit, TextField, TextFieldMenu,
     motion::{self, Timing},
     tokens,
 };
@@ -182,6 +182,15 @@ const GUTTER: f32 = 8.;
 /// The window's title while no page is in view: what the taskbar and the
 /// window switcher name it by.
 const WINDOW_TITLE: &str = "Navi";
+
+/// Where the question about the downloads that have not ended stands, as
+/// the browser is asked to close.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DownloadsAtQuit {
+    NotAsked,
+    Asking,
+    Agreed,
+}
 
 /// What a view asks of the shell.
 #[derive(Clone, Debug, PartialEq)]
@@ -353,6 +362,10 @@ pub struct Shell {
     /// The user asked to quit and start again on the version that is
     /// ready.
     restart_to_update: bool,
+    /// What the user is asked before the browser closes on downloads that
+    /// have not ended: `Asking` while the question is up, `Agreed` once
+    /// they said to quit all the same.
+    downloads_at_quit: DownloadsAtQuit,
     /// Counts the changes to what the history page shows: the history and
     /// the icons of its sites.
     visits_revision: u64,
@@ -631,6 +644,7 @@ impl Shell {
             blocking,
             updating,
             restart_to_update: false,
+            downloads_at_quit: DownloadsAtQuit::NotAsked,
             visits_revision: 0,
             bar: None,
             search_suggestions: SearchSuggestions::default(),
@@ -1860,6 +1874,15 @@ impl Shell {
     /// The user asks for the window to be closed: whether it may close now.
     /// It may not while a page is still to have its say: see [`Quitting`].
     fn asked_to_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // A download that has not ended stops with the browser, and does not
+        // pick up where it was: the user says whether that is what they want.
+        if self.downloads.receiving().next().is_some()
+            && self.downloads_at_quit != DownloadsAtQuit::Agreed
+        {
+            self.downloads_at_quit = DownloadsAtQuit::Asking;
+            cx.notify();
+            return false;
+        }
         if self.quitting.is_waiting() {
             // Asked again while a page has the user asked whether to stay:
             // the question stands, and is theirs to answer.
@@ -1944,12 +1967,73 @@ impl Shell {
         window.remove_window();
     }
 
+    /// The question asked before the browser closes on downloads that have
+    /// not ended.
+    fn downloads_at_quit_dialog(&self, cx: &mut Context<Self>) -> AlertDialog {
+        let receiving: Vec<String> = self
+            .downloads
+            .receiving()
+            .map(|download| download.name())
+            .collect();
+        let description = match receiving.as_slice() {
+            [one] => format!(
+                "“{one}” is still downloading. Quitting stops it, and it will not pick up where it left off."
+            ),
+            many => format!(
+                "{} files are still downloading. Quitting stops them, and they will not pick up where they left off.",
+                many.len()
+            ),
+        };
+        let shell = cx.weak_entity();
+        let answer = move |quit: bool| {
+            let shell = shell.clone();
+            move |window: &mut Window, cx: &mut App| {
+                shell
+                    .update(cx, |shell, cx| {
+                        shell.answered_downloads_at_quit(quit, window, cx)
+                    })
+                    .ok();
+            }
+        };
+        AlertDialog::new(
+            "downloads-at-quit",
+            self.downloads_at_quit == DownloadsAtQuit::Asking,
+        )
+        .title("Quit while downloading?")
+        .description(description)
+        .action("Quit")
+        .danger()
+        .on_cancel(answer(false))
+        .on_action(answer(true))
+    }
+
+    /// The user answered the question about the downloads that have not
+    /// ended: to quit all the same, or not.
+    fn answered_downloads_at_quit(
+        &mut self,
+        quit: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if quit {
+            self.downloads_at_quit = DownloadsAtQuit::Agreed;
+            self.quit_asked(window, cx);
+        } else {
+            self.downloads_at_quit = DownloadsAtQuit::NotAsked;
+            // Staying, the user is not restarting either.
+            self.restart_to_update = false;
+        }
+        cx.notify();
+    }
+
     /// The user would rather stay on the page of a tab that was about to
     /// close. If the browser was closing, it stays: see [`Quitting`].
     fn stayed(&mut self, tab: TabId) {
         self.quitting.stayed(tab);
-        // Staying, the user is not restarting either.
+        // Staying, the user is not restarting either, and is asked about
+        // their downloads again the next time.
         self.restart_to_update = false;
+        self.downloads_at_quit = DownloadsAtQuit::NotAsked;
         // The page in view may have closed for a browser that stays: its
         // tab wakes, as it would when gone to.
         if let Some(active) = self.session.active_id() {
@@ -3385,6 +3469,7 @@ impl Render for Shell {
                 shell.edit_page(Edit::Redo, window, cx);
             }))
             .child(layout)
+            .child(self.downloads_at_quit_dialog(cx))
             // Drawn after everything else, so over it, and kept inside the
             // window: a menu asked for near an edge opens inward.
             .children(

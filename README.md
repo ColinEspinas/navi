@@ -90,6 +90,7 @@ The short version. Every behaviour is described in
 - Sign-in prompts, `alert`, `confirm` and `prompt` are the browser's own,
   under the name of the site that speaks.
 - A page with unsaved work asks before its tab, or the browser, closes.
+- Quitting while a file downloads asks first.
 - A link for another program (`mailto:`, a meeting, an editor) is never
   opened without asking.
 

@@ -184,7 +184,9 @@ version see the [README](../README.md); for how it is built, see
   page that closes itself takes its tab with it. Closing the browser asks
   the same of every page: it goes once each has closed, and stays if the
   user stays on one, with the tabs of the pages that closed for it kept,
-  to load again when gone to. A page that asks again can be stopped from asking, with a
+  to load again when gone to. Before that, a download still in progress
+  has the user asked whether to quit all the same: it stops with the
+  browser and does not pick up where it was. A page that asks again can be stopped from asking, with a
   checkbox in its prompt: what it asks after that is answered for it, as
   not agreed to, until the tab loads a page anew.
 - A link for another program (`mailto:`, a call, a meeting, an editor) is
