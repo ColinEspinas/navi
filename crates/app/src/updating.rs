@@ -13,12 +13,30 @@ use gpui::{Context, EventEmitter, Task};
 use std::{rc::Rc, time::Duration};
 use updater::{Install, NotUpdatable, Platform, Release, Updates, Version};
 
-/// Where the newest release says what it is.
-const MANIFEST: &str =
-    "https://github.com/ColinEspinas/navi/releases/latest/download/navi-release.json";
-/// The signature of that manifest.
-const SIGNATURE: &str =
-    "https://github.com/ColinEspinas/navi/releases/latest/download/navi-release.json.sig";
+/// Where the newest release is: its manifest and the signature of it are
+/// files there.
+const RELEASES: &str = "https://github.com/ColinEspinas/navi/releases/latest/download";
+const MANIFEST: &str = "navi-release.json";
+const SIGNATURE: &str = "navi-release.json.sig";
+
+/// Names another place to find the newest release, for trying an update
+/// out. What is found there is followed only when Navi signed it, as from
+/// anywhere.
+pub const UPDATE_FROM: &str = "NAVI_UPDATE_FROM";
+
+/// Whether the releases are looked for where `UPDATE_FROM` says.
+pub fn from_elsewhere() -> bool {
+    std::env::var_os(UPDATE_FROM).is_some_and(|place| !place.is_empty())
+}
+
+/// The address of `file` of the newest release.
+fn release_file(file: &str) -> String {
+    let place = std::env::var(UPDATE_FROM)
+        .ok()
+        .filter(|place| !place.is_empty())
+        .unwrap_or_else(|| RELEASES.to_string());
+    format!("{}/{file}", place.trim_end_matches('/'))
+}
 
 /// The public half of the key releases are signed with. The private half is
 /// the release pipeline's: a manifest signed with any other is refused.
@@ -234,8 +252,8 @@ impl Updating {
         }
         let (manifest, signature) = (self.next_fetch(), self.next_fetch());
         log::info!("looking for a new version");
-        self.engine.fetch(manifest, MANIFEST);
-        self.engine.fetch(signature, SIGNATURE);
+        self.engine.fetch(manifest, &release_file(MANIFEST));
+        self.engine.fetch(signature, &release_file(SIGNATURE));
         self.asked = Some(Asked {
             manifest,
             signature,

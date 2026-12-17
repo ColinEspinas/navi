@@ -42,3 +42,18 @@ openssl pkey -in update-signing-key.pem -pubout -outform DER | tail -c 32 | od -
 ```
 
 The second line prints the 32 bytes of the public half for `RELEASE_KEY`.
+
+## Trying an update
+
+`NAVI_UPDATE_FROM` names another place to find the newest release, a
+folder served over HTTP with `navi-release.json`, its signature and the
+packages it names. What is found there is followed only when it is signed
+with Navi's key, as from GitHub. Set, it also has a profile named with
+`BROWSER_PROFILE` update, which it otherwise never does:
+
+```sh
+NAVI_UPDATE_FROM=http://127.0.0.1:8796 BROWSER_PROFILE=/tmp/trying navi
+```
+
+The browser looks half a minute after it starts, or at once from
+**Settings → General → Updates → Check now**.

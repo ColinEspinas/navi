@@ -86,8 +86,9 @@ fn main() -> ExitCode {
         }
     };
     let updates = Updates::new(profile.updates_directory());
-    // A profile for trying things does not change the program it runs.
-    let install = if profile.is_for_trying() {
+    // A profile for trying things does not change the program it runs,
+    // unless an update is what is being tried.
+    let install = if profile.is_for_trying() && !updating::from_elsewhere() {
         Err(NotUpdatable::Trying)
     } else {
         Install::here()
