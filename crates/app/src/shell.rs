@@ -55,8 +55,8 @@ use browser_core::{
 };
 use engine::{
     Dialog, DialogAnswer, DialogRequestId, DownloadEnd, DownloadEvent, DownloadId, Engine,
-    FetchError, FetchId, HostWindow, Leaving, PageEvent, PageId, Permission, PermissionAnswer,
-    PermissionRequestId, Pointed, SignInRequestId, Stoppage, Zoom,
+    FetchError, FetchId, HostWindow, Leaving, LoadFailure, PageEvent, PageId, Permission,
+    PermissionAnswer, PermissionRequestId, Pointed, SignInRequestId, Stoppage, Zoom,
 };
 use fndn::{
     ActiveTheme as _,
@@ -1142,6 +1142,19 @@ impl Shell {
                     .update(tab, PageUpdate::StoppedWorking(stoppage));
                 // It is covered again until the document it loads next.
                 self.pages.mark_stopped(tab);
+            }
+            PageEvent::LoadFailed { url, failure } => {
+                let failure = match failure {
+                    LoadFailure::NoConnection => session::LoadFailure::NoConnection,
+                    LoadFailure::UnknownName => session::LoadFailure::UnknownName,
+                    LoadFailure::Refused => session::LoadFailure::Refused,
+                    LoadFailure::TimedOut => session::LoadFailure::TimedOut,
+                    LoadFailure::Untrusted => session::LoadFailure::Untrusted,
+                    LoadFailure::NotAllowed => session::LoadFailure::NotAllowed,
+                    LoadFailure::Other => session::LoadFailure::Other,
+                };
+                self.session
+                    .update(tab, PageUpdate::LoadFailed { url, failure });
             }
         }
         self.settle(window, cx);

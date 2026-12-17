@@ -9,8 +9,8 @@
 use crate::{
     ColorScheme, Config, Credentials, Dialog, DialogAnswer, DialogRequestId, Document, DownloadEnd,
     DownloadEvent, DownloadId, Edit, Editable, Event, FetchError, FetchId, Hider, Hiding,
-    HostWindow, KeyPress, Leaving, MoreHiding, Overlay, PageEvent, PageId, PageLook, Permission,
-    PermissionAnswer, PermissionRequestId, Pointed, Rect, RequestFilter, ResourceKind,
+    HostWindow, KeyPress, Leaving, LoadFailure, MoreHiding, Overlay, PageEvent, PageId, PageLook,
+    Permission, PermissionAnswer, PermissionRequestId, Pointed, Rect, RequestFilter, ResourceKind,
     ResourceRequest, SignInRequestId, StartError, Stoppage, Zoom, background, hiding, keys,
     layout::{Arrangement, Placement},
     privacy, win32,
@@ -121,6 +121,9 @@ struct Page {
     has_document: bool,
     /// The page stopped working, and no document has taken its place since.
     stopped: bool,
+    /// What the page could not load, and no document has taken its place
+    /// since.
+    failed: Option<Failed>,
     /// Where the page last said its icon is. A page may name the same icon
     /// many times over; it is fetched once.
     icon_url: Option<String>,
@@ -136,6 +139,47 @@ struct Page {
     /// The application asked for the page to be closed if the user agrees,
     /// and they have not said that they would rather stay.
     closing: bool,
+}
+
+/// A load of a page that failed, for as long as Chromium's own document about
+/// the failure is what the page holds.
+struct Failed {
+    /// The address that could not be loaded.
+    url: String,
+    failure: LoadFailure,
+    /// The page loads again since, and nothing has come of it yet.
+    loading_again: bool,
+}
+
+impl Failed {
+    fn new(url: String, failure: LoadFailure) -> Self {
+        Self {
+            url,
+            failure,
+            loading_again: false,
+        }
+    }
+
+    /// The page says that it loads, or that it loads no more. Tells whether
+    /// the failure stands and is to be told again: the page was loading
+    /// again and is done with nothing, neither a document nor another
+    /// failure, so it is as it was.
+    fn stands_after(&mut self, loading: bool) -> bool {
+        let was_loading = std::mem::replace(&mut self.loading_again, loading);
+        was_loading && !loading
+    }
+}
+
+/// How the addresses of Chromium's own documents about failed loads start.
+const ERROR_DOCUMENT: &str = "chrome-error:";
+
+/// Whether an address Chromium names for a page is the page's to tell. The
+/// address of its own document about a failed load is not, nor is the
+/// address that failed, named again for that document. Named while the page
+/// loads again, an address is that of what it loads.
+fn is_told(url: &str, failed: Option<&Failed>) -> bool {
+    !url.starts_with(ERROR_DOCUMENT)
+        && failed.is_none_or(|failed| failed.loading_again || failed.url != url)
 }
 
 /// How a page's own document is asked for the classes and ids it has, until
@@ -726,6 +770,7 @@ fn open(page: PageId, host: HostWindow, url: &str) {
                 sent_to: url.to_string(),
                 has_document: false,
                 stopped: false,
+                failed: None,
                 icon_url: None,
                 background: None,
                 answers: None,
@@ -1446,9 +1491,15 @@ wrap_download_handler! {
             });
             // What the page shows is where its last document came from: a
             // page that has shown none has no such address, or a blank one.
-            let page_shows = browser
-                .and_then(|browser| browser.main_frame())
-                .map(|frame| CefString::from(&frame.url()).to_string())
+            // A page whose load failed is on the address that failed, which
+            // Chromium's document about it does not give.
+            let page = self.page;
+            let failed = state(|state| Some(state.pages.get(&page)?.failed.as_ref()?.url.clone()));
+            let page_shows = failed
+                .or_else(|| {
+                    let frame = browser.and_then(|browser| browser.main_frame())?;
+                    Some(CefString::from(&frame.url()).to_string())
+                })
                 .filter(|url| !url.is_empty() && url != "about:blank");
             send(Event::Download(
                 id,
@@ -1700,7 +1751,13 @@ wrap_display_handler! {
 
         fn on_title_change(&self, browser: Option<&mut Browser>, title: Option<&CefString>) {
             let title = title.map(CefString::to_string).unwrap_or_default();
-            send_page(self.page, PageEvent::Title(title));
+            let page = self.page;
+            // What Chromium calls its own document about a failed load is
+            // no title of the page's.
+            let failed = state(|state| state.pages.get(&page).is_some_and(|page| page.failed.is_some()));
+            if !failed {
+                send_page(page, PageEvent::Title(title));
+            }
             // A page tells nobody when its colours change. It is asked at the
             // moments it is most likely to have changed them: as it loads,
             // and when it changes what it calls itself.
@@ -1717,7 +1774,14 @@ wrap_display_handler! {
         ) {
             if frame.is_some_and(|frame| frame.is_main() != 0) {
                 let url = url.map(CefString::to_string).unwrap_or_default();
-                send_page(self.page, PageEvent::Url(url));
+                let page = self.page;
+                let told = state(|state| {
+                    let failed = state.pages.get(&page).and_then(|page| page.failed.as_ref());
+                    is_told(&url, failed)
+                });
+                if told {
+                    send_page(page, PageEvent::Url(url));
+                }
             }
         }
 
@@ -1816,8 +1880,23 @@ wrap_load_handler! {
             if let Some(browser) = browser {
                 ask_background(browser);
             }
-            send_page(self.page, PageEvent::Load {
-                loading: is_loading != 0,
+            let page = self.page;
+            let loading = is_loading != 0;
+            // A page whose load failed may load again and get nothing for
+            // it: it was stopped, or what came is a file to keep. The
+            // application heard that it loads, which ended the failure for
+            // it, and is told that the failure stands.
+            let stands = state(|state| {
+                let failed = state.pages.get_mut(&page)?.failed.as_mut()?;
+                failed
+                    .stands_after(loading)
+                    .then(|| (failed.url.clone(), failed.failure))
+            });
+            if let Some((url, failure)) = stands {
+                send_page(page, PageEvent::LoadFailed { url, failure });
+            }
+            send_page(page, PageEvent::Load {
+                loading,
                 can_go_back: can_go_back != 0,
                 can_go_forward: can_go_forward != 0,
             });
@@ -1838,28 +1917,138 @@ wrap_load_handler! {
             let main = frame.is_main() != 0;
             let page = self.page;
             if main {
-                // A page that had stopped working works again from here.
+                // A page that had stopped working works again from here,
+                // and one whose load had failed has a document of its own.
                 state(|state| {
                     if let Some(entry) = state.pages.get_mut(&page) {
                         entry.has_document = true;
                         entry.stopped = false;
+                        entry.failed = None;
                     }
                 });
-                let over = refuse_permissions(|pending| {
-                    pending.page == page && matches!(pending.reply, PermissionReply::Media { .. })
-                });
-                for request in over {
-                    send_page(page, PageEvent::PermissionWithdrawn(request));
-                }
-                // Whoever asked the user to sign in asked the document
-                // before, or what was on its way to take its place.
-                withdraw_sign_ins(page);
+                leave_document(page);
             }
             if let Some(browser) = browser {
                 hide_in(page, browser, frame, main);
             }
         }
+
+        /// A load failed or was given up, in the page or in a frame of it.
+        /// For the page, Chromium has by now put a document of its own in
+        /// the place of the one that did not come, and the page is on the
+        /// address that failed: see `PageEvent::LoadFailed` for what
+        /// becomes of the page here. No `on_load_start` comes for that
+        /// document.
+        fn on_load_error(
+            &self,
+            browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            error_code: Errorcode,
+            error_text: Option<&CefString>,
+            failed_url: Option<&CefString>,
+        ) {
+            // What a frame could not load is missing from a page that is
+            // there all the same.
+            if !frame.is_some_and(|frame| frame.is_main() != 0) {
+                return;
+            }
+            // Given up, not failed: the load was stopped, another took its
+            // place, or what came is a file to keep. The page is as it was.
+            if error_code == Errorcode::ABORTED {
+                return;
+            }
+            let page = self.page;
+            let url = failed_url.map(CefString::to_string).unwrap_or_default();
+            let failure = load_failure(error_code);
+            // A browser the application closed says nothing more, also when
+            // its page was opened again since, with another browser.
+            let ours = state(|state| {
+                let Some(entry) = state.pages.get_mut(&page) else {
+                    return false;
+                };
+                let ours = match (&entry.browser, &browser) {
+                    (Some(known), Some(failing)) => known.identifier() == failing.identifier(),
+                    _ => false,
+                };
+                if ours {
+                    entry.failed = Some(Failed::new(url.clone(), failure));
+                }
+                ours
+            });
+            if !ours {
+                return;
+            }
+            log::warn!(
+                "{page:?} could not be loaded: {} (code {})",
+                error_text.map(CefString::to_string).unwrap_or_default(),
+                error_code.get_raw()
+            );
+            log::debug!("{page:?} was to load {url}");
+            // The document before is gone, and what it was asked with it.
+            // Dropped here, out of the state.
+            drop(forget_naming(page));
+            leave_document(page);
+            send_page(page, PageEvent::LoadFailed { url, failure });
+        }
     }
+}
+
+/// The document a page showed gives way, to another or to none: what it
+/// asked the user and was not answered is over. CEF says so itself of what
+/// it asked permission for, except for the camera, the microphone and the
+/// screen.
+fn leave_document(page: PageId) {
+    let over = refuse_permissions(|pending| {
+        pending.page == page && matches!(pending.reply, PermissionReply::Media { .. })
+    });
+    for request in over {
+        send_page(page, PageEvent::PermissionWithdrawn(request));
+    }
+    // Whoever asked the user to sign in asked the document before, or what
+    // was on its way to take its place.
+    withdraw_sign_ins(page);
+}
+
+/// Why a load failed, from what Chromium calls the error. Chromium tells
+/// hundreds apart, most of which say nothing to a person: those a person
+/// can do something about have a reason of their own.
+fn load_failure(error: Errorcode) -> LoadFailure {
+    match error {
+        Errorcode::INTERNET_DISCONNECTED => LoadFailure::NoConnection,
+        Errorcode::NAME_NOT_RESOLVED | Errorcode::NAME_RESOLUTION_FAILED => {
+            LoadFailure::UnknownName
+        }
+        Errorcode::CONNECTION_REFUSED => LoadFailure::Refused,
+        Errorcode::TIMED_OUT | Errorcode::CONNECTION_TIMED_OUT => LoadFailure::TimedOut,
+        // The second is a certificate that is in order, and not the one
+        // Chromium was told to expect of that site.
+        error
+            if is_certificate_error(error)
+                || error == Errorcode::SSL_PINNED_KEY_NOT_IN_CERT_CHAIN =>
+        {
+            LoadFailure::Untrusted
+        }
+        Errorcode::UNSAFE_PORT
+        | Errorcode::INVALID_URL
+        | Errorcode::ADDRESS_INVALID
+        | Errorcode::UNKNOWN_URL_SCHEME
+        | Errorcode::DISALLOWED_URL_SCHEME
+        | Errorcode::UNSAFE_REDIRECT
+        // Nothing of the application's refuses the page itself: it is not
+        // asked about it (see `kind_of`). Should Chromium ever say this of
+        // a page, it is an address the browser did not go to.
+        | Errorcode::BLOCKED_BY_CLIENT
+        | Errorcode::BLOCKED_BY_ADMINISTRATOR => LoadFailure::NotAllowed,
+        _ => LoadFailure::Other,
+    }
+}
+
+/// Whether an error is about the certificate of who answered. Chromium
+/// numbers those in one run, down to `CERT_END`, which is none of them.
+fn is_certificate_error(error: Errorcode) -> bool {
+    let first = Errorcode::CERT_COMMON_NAME_INVALID.get_raw();
+    let past_last = Errorcode::CERT_END.get_raw();
+    (past_last + 1..=first).contains(&error.get_raw())
 }
 
 /// A page's request for permission, waiting for the application's answer.
@@ -3013,6 +3202,86 @@ mod tests {
             stoppage(Status::PROCESS_WAS_KILLED),
             Stoppage::ClosedFromOutside
         );
+    }
+
+    #[test]
+    fn a_load_fails_for_a_reason_a_person_can_tell() {
+        use Errorcode as Error;
+        use LoadFailure as Failure;
+        let reasons = [
+            (Error::INTERNET_DISCONNECTED, Failure::NoConnection),
+            (Error::NAME_NOT_RESOLVED, Failure::UnknownName),
+            (Error::NAME_RESOLUTION_FAILED, Failure::UnknownName),
+            (Error::CONNECTION_REFUSED, Failure::Refused),
+            (Error::CONNECTION_TIMED_OUT, Failure::TimedOut),
+            (Error::TIMED_OUT, Failure::TimedOut),
+            (Error::UNSAFE_PORT, Failure::NotAllowed),
+            (Error::UNKNOWN_URL_SCHEME, Failure::NotAllowed),
+            (Error::INVALID_URL, Failure::NotAllowed),
+            (Error::BLOCKED_BY_CLIENT, Failure::NotAllowed),
+            // What has no reason of its own is still a failure.
+            (Error::CONNECTION_RESET, Failure::Other),
+            (Error::EMPTY_RESPONSE, Failure::Other),
+            (Error::FILE_NOT_FOUND, Failure::Other),
+            (Error::SSL_PROTOCOL_ERROR, Failure::Other),
+            (Error::FAILED, Failure::Other),
+        ];
+        for (error, failure) in reasons {
+            assert_eq!(load_failure(error), failure, "{error:?}");
+        }
+    }
+
+    #[test]
+    fn every_error_of_a_certificate_is_one_of_trust() {
+        use Errorcode as Error;
+        for error in [
+            Error::CERT_COMMON_NAME_INVALID,
+            Error::CERT_DATE_INVALID,
+            Error::CERT_AUTHORITY_INVALID,
+            Error::CERT_REVOKED,
+            Error::CERT_INVALID,
+            Error::CERTIFICATE_TRANSPARENCY_REQUIRED,
+            Error::CERT_SELF_SIGNED_LOCAL_NETWORK,
+            Error::SSL_PINNED_KEY_NOT_IN_CERT_CHAIN,
+        ] {
+            assert_eq!(load_failure(error), LoadFailure::Untrusted, "{error:?}");
+        }
+        // The errors numbered around them are about something else.
+        for error in [
+            Error::CERT_END,
+            Error::MULTICAST_NOT_ALLOWED,
+            Error::INVALID_RESPONSE,
+        ] {
+            assert_ne!(load_failure(error), LoadFailure::Untrusted, "{error:?}");
+        }
+    }
+
+    #[test]
+    fn a_failure_is_told_again_when_loading_again_brings_nothing() {
+        let mut failed = Failed::new("https://a.example/".into(), LoadFailure::Refused);
+        // The load that failed ends: that was told already.
+        assert!(!failed.stands_after(false));
+        // Loaded again and stopped, or given a file to keep.
+        assert!(!failed.stands_after(true));
+        assert!(failed.stands_after(false));
+        // Told once.
+        assert!(!failed.stands_after(false));
+    }
+
+    #[test]
+    fn nothing_of_chromiums_own_document_about_a_failure_is_an_address_to_tell() {
+        let mut failed = Failed::new("https://a.example/".into(), LoadFailure::Refused);
+        assert!(!is_told("chrome-error://chromewebdata/", None));
+        assert!(!is_told("chrome-error://chromewebdata/", Some(&failed)));
+        // The address that failed, named again for that document.
+        assert!(!is_told("https://a.example/", Some(&failed)));
+        // A page with nothing failed tells where it is.
+        assert!(is_told("https://a.example/", None));
+        // Loading again, the page tells where it gets to, also when that is
+        // where it failed before.
+        failed.stands_after(true);
+        assert!(is_told("https://a.example/", Some(&failed)));
+        assert!(is_told("https://b.example/", Some(&failed)));
     }
 
     #[test]

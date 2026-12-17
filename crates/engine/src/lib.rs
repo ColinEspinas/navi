@@ -519,6 +519,30 @@ pub enum Stoppage {
     ClosedFromOutside,
 }
 
+/// Why a page could not load what it was to load, as far as a person tells
+/// the reasons apart. What Chromium calls the error is in the engine's log.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum LoadFailure {
+    /// The computer has no connection to go by.
+    NoConnection,
+    /// Nothing is known by the name in the address.
+    UnknownName,
+    /// What is at the address did not take the connection.
+    Refused,
+    /// No answer came in time.
+    TimedOut,
+    /// What answered did not prove that it is the site: its certificate is
+    /// not one to trust. The engine does not go on, and asks nobody whether
+    /// to.
+    Untrusted,
+    /// The engine does not go to the address: its port, its kind or the way
+    /// it is written is not allowed.
+    NotAllowed,
+    /// Anything else: the connection was cut, the answer could not be read,
+    /// the file is not there.
+    Other,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum PageEvent {
     Title(String),
@@ -674,6 +698,37 @@ pub enum PageEvent {
     /// load that brings no document, a download for one, leaves it working
     /// and blank.
     StoppedWorking(Stoppage),
+    /// The page was to load a document and it did not come: the load
+    /// failed. Told once for each load that fails, of the page itself and
+    /// not of a frame in it. A load that was only given up is no failure and
+    /// is not told: one that is stopped, that another load replaces, or that
+    /// turns out to be for a file to keep.
+    ///
+    /// What becomes of the page:
+    ///
+    /// * It is on `url`: that is the place it holds in what it can go back
+    ///   and forward through, and what [`Engine::reload`] loads again.
+    /// * It has nothing of a site to show, also when the document had begun
+    ///   to come. Chromium puts a document of its own about the failure in
+    ///   it, which is the application's to keep out of sight. Nothing of
+    ///   that document is told: no title, and no address.
+    /// * It is not loading, which [`PageEvent::Load`] says too, after this.
+    /// * What the document before asked the user and was not answered is
+    ///   over, as when another document takes its place: told as
+    ///   [`PageEvent::PermissionWithdrawn`] and
+    ///   [`PageEvent::SignInWithdrawn`], before this.
+    ///
+    /// The failure is over when the page says that it loads: reloaded, sent
+    /// to an address, or back or forward. A load that then brings no
+    /// document without failing, because it is stopped or is for a file to
+    /// keep, leaves the page as it was: the same failure is told again,
+    /// before the page says that it loads no more.
+    LoadFailed {
+        /// The address that could not be loaded: where the page was sent,
+        /// or where a link or a server sent it on from there.
+        url: String,
+        failure: LoadFailure,
+    },
 }
 
 /// Whether pages are told the user prefers light or dark: what a site reads
@@ -895,6 +950,9 @@ impl Engine {
     /// This is what brings back a page that stopped working (see
     /// [`PageEvent::StoppedWorking`]). One that stopped before it showed any
     /// document has none to load again: it is sent where it was last sent.
+    ///
+    /// It is also how a load that failed is tried again (see
+    /// [`PageEvent::LoadFailed`]): the address that failed is loaded.
     pub fn reload(&self, page: PageId, fresh: bool) {
         backend::ask(backend::Op::Reload { page, fresh });
     }
