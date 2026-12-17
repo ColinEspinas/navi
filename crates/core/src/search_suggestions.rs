@@ -36,6 +36,9 @@ impl Question {
     ///   know;
     /// - a word starts with `!`: it is a bang or may become one, so the text
     ///   may be meant for another site than this engine;
+    /// - a word is written as a path, an address with a name to sign in by,
+    ///   or a mail address is: it names a place or a person, whatever Enter
+    ///   would make of it;
     /// - the text is longer than an engine completes;
     /// - the engine is not known to suggest anything.
     pub fn of(typed: &str, search: &'static SearchEngine) -> Option<Self> {
@@ -44,6 +47,9 @@ impl Question {
             return None;
         }
         if typed.split_whitespace().any(|word| word.starts_with('!')) {
+            return None;
+        }
+        if typed.contains(['/', '\\', '@']) {
             return None;
         }
         let Destination::Search { query, engine } = address::resolve(typed, search)? else {
@@ -61,6 +67,17 @@ impl Question {
     /// The engine that is asked.
     pub fn engine(&self) -> &'static SearchEngine {
         self.engine
+    }
+
+    /// Whether `row`, suggested for an earlier text, still completes this
+    /// one: it is a search on the engine asked that begins with what is
+    /// typed now, and says more.
+    pub fn is_completed_by(&self, row: &Suggestion) -> bool {
+        let Suggestion::Go(Destination::Search { query, engine }) = row else {
+            return false;
+        };
+        let (typed, suggested) = (self.query.to_lowercase(), query.to_lowercase());
+        *engine == self.engine && suggested != typed && suggested.starts_with(&typed)
     }
 
     /// The searches that `answer` suggests, as rows of the command bar, in
@@ -180,6 +197,17 @@ mod tests {
     }
 
     #[test]
+    fn what_names_a_place_or_a_person_is_not_sent() {
+        // Enter would search for each of these: they are still not the
+        // engine's to know before that.
+        assert_eq!(question("C:\\Users\\ada\\notes.txt"), None);
+        assert_eq!(question("notes for ada@example.org"), None);
+        assert_eq!(question("ada:secret@intranet"), None);
+        assert_eq!(question("~/projects/browser readme"), None);
+        assert!(question("rust: the book").is_some());
+    }
+
+    #[test]
     fn a_text_with_a_bang_is_not_sent() {
         for typed in [
             // For another site.
@@ -251,6 +279,23 @@ mod tests {
             ),
             ["Rust (programming language)"]
         );
+    }
+
+    #[test]
+    fn a_search_suggested_earlier_may_still_complete_what_is_typed() {
+        let asked = question("rust lan").expect("text that may be sent");
+        let search = |query: &str, engine| {
+            Suggestion::Go(Destination::Search {
+                query: query.into(),
+                engine,
+            })
+        };
+        assert!(asked.is_completed_by(&search("Rust Language", DEFAULT_SEARCH)));
+        assert!(!asked.is_completed_by(&search("rust labs", DEFAULT_SEARCH)));
+        // What is typed has its own row.
+        assert!(!asked.is_completed_by(&search("rust lan", DEFAULT_SEARCH)));
+        // Another engine's searches are not this one's.
+        assert!(!asked.is_completed_by(&search("rust language", engine("g"))));
     }
 
     #[test]

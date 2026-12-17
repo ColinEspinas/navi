@@ -835,16 +835,11 @@ fn suggestions_hint(engine: &SearchEngine) -> String {
     let name = engine.name;
     if engine.suggests() {
         format!(
-            "Lists the searches {name} suggests for what you type. When on, what you type in \
-             the command bar is sent to {name} while you type it, before you press Enter. \
-             Addresses, searches with a bang and what you type in a private tab are never sent."
+            "Sends what you type in the command bar to {name} as you type it, to list the \
+             searches it suggests. Addresses, bangs and private tabs are never sent."
         )
     } else {
-        format!(
-            "{name} has no suggestions to give: nothing is sent to it. With an engine that \
-             has some, what you type in the command bar is sent to it while you type it, \
-             before you press Enter."
-        )
+        format!("{name} has no suggestions to give: nothing is sent to it.")
     }
 }
 

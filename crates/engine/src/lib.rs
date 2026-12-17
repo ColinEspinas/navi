@@ -1087,7 +1087,8 @@ impl Engine {
 
     /// Fetches what is at `url` and reports it as [`Event::Fetched`]. The
     /// request is the browser's own and not a page's: it carries none of the
-    /// user's cookies and does not pass the [`RequestFilter`]. It goes through
+    /// user's cookies, does not pass the [`RequestFilter`], and is neither
+    /// answered from the cache the pages use nor kept in it. It goes through
     /// the engine's network stack, so through the proxy the user's system is
     /// set to.
     pub fn fetch(&self, id: FetchId, url: &str) {

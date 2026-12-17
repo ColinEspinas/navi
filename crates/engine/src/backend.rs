@@ -923,11 +923,14 @@ fn fetch(id: FetchId, url: &str) {
     };
     request.set_url(Some(&CefString::from(url)));
     request.set_method(Some(&CefString::from("GET")));
+    // Neither read from the cache the pages use nor written to it: what the
+    // browser asks for itself leaves no trace there.
+    request.set_flags(sys::cef_urlrequest_flags_t::UR_FLAG_DISABLE_CACHE.0 as c_int);
     state(|state| state.fetches.insert(id, Fetch::default()));
     let mut client = FetchClient::new(id);
-    // Without a request context of its own, the request uses the engine's:
-    // its network settings and its cache. Stored credentials are not sent
-    // unless a flag asks for them, and none does.
+    // Without a request context of its own, the request uses the engine's
+    // network settings. Stored credentials are not sent unless a flag asks
+    // for them, and none does.
     let running = urlrequest_create(Some(&mut request), Some(&mut client), None);
     let started = running.is_some();
     // Dropped out of the state's borrow when the fetch is already over.

@@ -8,7 +8,9 @@
 //!
 //! - a question is asked once the user stopped typing for a moment, so that
 //!   not every key is sent;
-//! - an answer counts only for the text the bar still holds;
+//! - an answer counts only for the text the bar still holds, and what it
+//!   suggested stays only while it completes what is typed since, until
+//!   the engine answers for that: the list does not empty at every key;
 //! - nothing is kept of a text that left the bar.
 
 use browser_core::{search_suggestions::Question, suggest::Suggestion};
@@ -40,6 +42,9 @@ pub struct SearchSuggestions {
 struct Asking {
     question: Question,
     progress: Progress,
+    /// What was suggested for an earlier text and still completes this
+    /// one: shown until the engine answers for this one.
+    earlier: Vec<Suggestion>,
 }
 
 enum Progress {
@@ -80,9 +85,16 @@ impl SearchSuggestions {
         }
         self.pauses += 1;
         let pause = Pause(self.pauses);
+        let earlier = self
+            .rows()
+            .iter()
+            .filter(|row| question.is_completed_by(row))
+            .cloned()
+            .collect();
         self.asking = Some(Asking {
             question,
             progress: Progress::Pausing(pause),
+            earlier,
         });
         Some(pause)
     }
@@ -103,7 +115,8 @@ impl SearchSuggestions {
     /// Takes what the engine fetched for `fetch`. Returns the rows it adds
     /// to those the bar shows: none for the answer to a text the bar no
     /// longer holds, for one that suggests nothing and for a fetch that
-    /// failed.
+    /// failed. Either way, [`Self::rows`] are from then on the searches to
+    /// show.
     pub fn fetched(
         &mut self,
         fetch: FetchId,
@@ -134,15 +147,17 @@ impl SearchSuggestions {
         self.rows()
     }
 
-    /// The searches suggested for the text in the bar. None until the
-    /// engine answered.
+    /// The searches to show for the text in the bar: what the engine
+    /// suggested for it, and until it answered, what it suggested before
+    /// that still completes the text.
     pub fn rows(&self) -> &[Suggestion] {
         match &self.asking {
             Some(Asking {
                 progress: Progress::Answered(rows),
                 ..
             }) => rows,
-            _ => &[],
+            Some(asking) => &asking.earlier,
+            None => &[],
         }
     }
 
@@ -179,6 +194,38 @@ mod tests {
         let pause = suggestions.typed(question(typed)).expect("a new question");
         let (fetch, _) = suggestions.pause_over(pause).expect("a question to ask");
         fetch
+    }
+
+    #[test]
+    fn what_still_completes_the_text_stays_until_the_engine_answers_for_it() {
+        let mut suggestions = SearchSuggestions::default();
+        let fetch = ask(&mut suggestions, "rust la");
+        suggestions.fetched(
+            fetch,
+            answer(&["rust language", "rust labs", "rust lang book"]),
+        );
+
+        // One more letter: what no longer completes the text goes at once.
+        let pause = suggestions
+            .typed(question("rust lan"))
+            .expect("a new question");
+        let kept = [search("rust language"), search("rust lang book")];
+        assert_eq!(suggestions.rows(), kept);
+        let (fetch, _) = suggestions.pause_over(pause).expect("a question to ask");
+        assert_eq!(suggestions.rows(), kept);
+        // And a letter more, before the engine answered: of what was kept.
+        let pause = suggestions
+            .typed(question("rust lang"))
+            .expect("a new question");
+        assert_eq!(suggestions.rows(), kept);
+        // The answer to the text in between is not heard.
+        suggestions.fetched(fetch, answer(&["rust lane"]));
+        assert_eq!(suggestions.rows(), kept);
+
+        // The engine's answer takes their place, even one that is empty.
+        let (fetch, _) = suggestions.pause_over(pause).expect("a question to ask");
+        suggestions.fetched(fetch, answer(&[]));
+        assert_eq!(suggestions.rows(), []);
     }
 
     #[test]
@@ -263,6 +310,10 @@ mod tests {
         suggestions.fetched(fetch, answer(&["rust book"]));
         assert!(suggestions.typed(question("rusty")).is_some());
         assert_eq!(suggestions.rows(), []);
+        suggestions.forget();
+        let fetch = ask(&mut suggestions, "rust");
+        suggestions.fetched(fetch, answer(&["rust book"]));
+        assert!(suggestions.typed(question("rusty")).is_some());
         // Typed again, the text is asked about again.
         assert!(suggestions.typed(question("rust")).is_some());
         assert_eq!(suggestions.rows(), []);

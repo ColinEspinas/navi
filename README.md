@@ -20,8 +20,11 @@ Windows only for now. What works today:
   command bar then lists, after its own rows, the searches that the chosen
   search engine suggests for what is typed (DuckDuckGo, Google and Wikipedia
   have some). What is typed is sent to that engine while it is typed, a
-  moment after the last key and without the user's cookies. An address, a
-  search with a bang and what is typed in a private tab are never sent.
+  moment after the last key, without the user's cookies, and without a
+  trace in the cache. An address, a search with a bang, a text with a path
+  or a mail address in it and what is typed in a private tab are never
+  sent. The searches already listed that still complete the text stay
+  until the engine answers for it, so the list does not empty at each key.
 - A new tab page with the sites visited most.
 - A history page (`Ctrl+H`): the pages visited, the last first, searched by
   word and narrowed to a period. A page can be forgotten on its own, or all

@@ -56,6 +56,9 @@ pub struct CommandBar {
     field: Entity<TextField>,
     listing: Listing,
     rows: Vec<Suggestion>,
+    /// How many of the rows were offered for the text itself: what comes
+    /// after them was put there since, see [`CommandBar::offer_after`].
+    offered: usize,
     highlighted: usize,
     /// The chord of each command that has one, shown on its row.
     shortcuts: HashMap<Command, SharedString>,
@@ -84,6 +87,7 @@ impl CommandBar {
             field,
             listing: Listing::Places,
             rows: Vec::new(),
+            offered: 0,
             highlighted: 0,
             shortcuts,
         }
@@ -107,19 +111,24 @@ impl CommandBar {
     /// Replaces the rows offered. The first one is highlighted: it is what
     /// Enter does.
     pub fn offer(&mut self, rows: Vec<Suggestion>, cx: &mut Context<Self>) {
+        self.offered = rows.len();
         self.rows = rows;
         self.highlighted = 0;
         cx.notify();
     }
 
-    /// Adds rows after those offered, for the same text. The highlight
-    /// stays where it is: the user may have moved it since.
-    pub fn offer_more(
+    /// Puts `rows` after those offered, for the same text, in place of the
+    /// rows put there before. The highlight stays where it is, as the user
+    /// may have moved it since, or goes to the last row when its own is no
+    /// more.
+    pub fn offer_after(
         &mut self,
         rows: impl IntoIterator<Item = Suggestion>,
         cx: &mut Context<Self>,
     ) {
+        self.rows.truncate(self.offered);
         self.rows.extend(rows);
+        self.highlighted = self.highlighted.min(self.rows.len().saturating_sub(1));
         cx.notify();
     }
 

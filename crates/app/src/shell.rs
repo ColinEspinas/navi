@@ -926,10 +926,13 @@ impl Shell {
         if SearchSuggestions::asked(fetch) {
             // What the search engine suggests for the text in the command
             // bar comes after the rows that are there.
-            let rows = self.search_suggestions.fetched(fetch, result).to_vec();
-            if !rows.is_empty() {
+            // They take the place of what an earlier answer left there,
+            // even when the engine suggests nothing.
+            self.search_suggestions.fetched(fetch, result);
+            if self.bar == Some(Listing::Places) {
+                let rows = self.search_suggestions.rows().to_vec();
                 self.command_bar
-                    .update(cx, |bar, cx| bar.offer_more(rows, cx));
+                    .update(cx, |bar, cx| bar.offer_after(rows, cx));
             }
             return;
         }
@@ -2180,6 +2183,7 @@ impl Shell {
             return;
         };
         let text = self.command_bar.read(cx).text(cx);
+        let mut suggested = Vec::new();
         let rows = match listing {
             Listing::Places => {
                 let sources = Sources {
@@ -2188,10 +2192,11 @@ impl Shell {
                     search: self.settings.search_engine(),
                     now: now(),
                 };
-                let mut rows = suggest::suggestions(&text, &sources, SUGGESTIONS);
+                let rows = suggest::suggestions(&text, &sources, SUGGESTIONS);
                 self.ask_search_engine(&text, cx);
-                // What the engine already suggested for this very text.
-                rows.extend_from_slice(self.search_suggestions.rows());
+                // What the engine suggested for this text already, or for
+                // the text before it and that still completes this one.
+                suggested = self.search_suggestions.rows().to_vec();
                 rows
             }
             // All of them: the list scrolls.
@@ -2201,7 +2206,10 @@ impl Shell {
                 suggest::commands(&text, usize::MAX)
             }
         };
-        self.command_bar.update(cx, |bar, cx| bar.offer(rows, cx));
+        self.command_bar.update(cx, |bar, cx| {
+            bar.offer(rows, cx);
+            bar.offer_after(suggested, cx);
+        });
     }
 
     /// Has the search engine asked what it suggests for `text`, typed in
