@@ -109,12 +109,16 @@ pub struct Keymap {
     /// In the order they were bound, so that a command's first chord is the
     /// one shown next to it.
     bindings: Vec<(Chord, Command)>,
+    /// The chords pages also use: a page that has the keyboard receives
+    /// them, and they run their command only when it made nothing of them.
+    page_first: Vec<Chord>,
 }
 
 impl Keymap {
     /// The keys the browser comes with. They follow what browsers have taught
     /// people, and leave alone the chords that web applications rely on
-    /// (`ctrl-k`, `ctrl-b`, `ctrl-s`).
+    /// (`ctrl-k`, `ctrl-b`, `ctrl-s`). The chord that finds is the page's
+    /// first: an editor in a page has its own way to find.
     pub fn standard() -> Self {
         let mut keymap = Self::default();
         let bindings = [
@@ -130,6 +134,8 @@ impl Keymap {
             ("ctrl-l", Command::EditAddress),
             ("alt-d", Command::EditAddress),
             ("f6", Command::EditAddress),
+            ("ctrl-shift-c", Command::CopyAddress),
+            ("ctrl-f", Command::FindInPage),
             ("ctrl-shift-b", Command::ToggleSidebar),
             ("alt-left", Command::Back),
             ("alt-right", Command::Forward),
@@ -156,6 +162,7 @@ impl Keymap {
             let chord = Chord::new(position.to_string(), true, false, false);
             keymap.bind(chord, Command::SelectTab(position));
         }
+        keymap.page_first = vec![Chord::new("f", true, false, false)];
         keymap
     }
 
@@ -187,6 +194,19 @@ impl Keymap {
 
     pub fn chords(&self) -> impl Iterator<Item = &Chord> {
         self.bindings.iter().map(|(chord, _)| chord)
+    }
+
+    /// The chords a page never receives: the browser takes them first.
+    pub fn reserved(&self) -> impl Iterator<Item = &Chord> {
+        self.chords()
+            .filter(|chord| !self.page_first.contains(chord))
+    }
+
+    /// The chords a page that has the keyboard receives first: they run
+    /// their command only when the page made nothing of them.
+    pub fn page_first(&self) -> impl Iterator<Item = &Chord> {
+        self.chords()
+            .filter(|chord| self.page_first.contains(chord))
     }
 }
 
@@ -246,9 +266,28 @@ mod tests {
     #[test]
     fn chords_that_web_applications_use_are_left_to_the_page() {
         let keymap = Keymap::standard();
-        for text in ["ctrl-k", "ctrl-b", "ctrl-s", "ctrl-f", "ctrl-p"] {
+        for text in ["ctrl-k", "ctrl-b", "ctrl-s", "ctrl-p"] {
             assert_eq!(keymap.command_for(&chord(text)), None, "{text} is taken");
         }
+    }
+
+    #[test]
+    fn the_chord_that_finds_is_the_page_s_first() {
+        let keymap = Keymap::standard();
+        let find = chord("ctrl-f");
+        assert_eq!(keymap.command_for(&find), Some(Command::FindInPage));
+        assert!(keymap.page_first().any(|chord| *chord == find));
+        assert!(keymap.reserved().all(|chord| *chord != find));
+        // The others are the browser's before any page sees them.
+        assert!(
+            keymap
+                .reserved()
+                .any(|reserved| *reserved == chord("ctrl-t"))
+        );
+        assert_eq!(
+            keymap.reserved().count() + keymap.page_first().count(),
+            keymap.chords().count()
+        );
     }
 
     #[test]

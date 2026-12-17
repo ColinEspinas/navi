@@ -8,6 +8,7 @@ pub mod glide_list;
 pub mod input_group;
 pub mod kbd;
 pub mod option_row;
+pub mod popover;
 pub mod progress_line;
 pub mod segmented_control;
 pub mod select;

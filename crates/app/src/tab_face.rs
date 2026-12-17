@@ -1,0 +1,116 @@
+//! What a tab shows of itself wherever the tabs are listed: its title, the
+//! icon of its site, and whether its page is loading.
+//!
+//! The sidebar and the tab strip both draw from it, so a tab looks the same
+//! in every layout.
+
+use browser_core::{BuiltIn, Session, Tab, TabId, address};
+use fndn::{
+    ActiveTheme as _, Button, ButtonSize, ButtonVariant, Icon, IconName, Shape, Spinner,
+    motion::{self, Timing},
+};
+use gpui::{
+    App, ElementId, Image, IntoElement, ObjectFit, ParentElement as _, SharedString, Styled as _,
+    StyledImage as _, Window, div, img, prelude::FluentBuilder as _, px,
+};
+use std::{collections::HashMap, sync::Arc};
+
+/// The side of a site's icon.
+pub const SITE_ICON: f32 = 16.;
+
+#[derive(Clone)]
+pub struct TabFace {
+    pub id: TabId,
+    pub title: SharedString,
+    icon: Option<Arc<Image>>,
+    /// What stands for the tab when it has no icon of a site.
+    glyph: IconName,
+    pub active: bool,
+    loading: bool,
+    pub asleep: bool,
+}
+
+impl TabFace {
+    /// The faces of the session's tabs, in their order.
+    pub fn all(session: &Session, icons: &HashMap<String, Arc<Image>>) -> Vec<Self> {
+        session
+            .tabs()
+            .iter()
+            .map(|tab| Self::of(tab, session.active_id(), icons))
+            .collect()
+    }
+
+    fn of(tab: &Tab, active: Option<TabId>, icons: &HashMap<String, Arc<Image>>) -> Self {
+        Self {
+            id: tab.id(),
+            title: tab.title().to_string().into(),
+            icon: icons.get(address::site_of(tab.url())).cloned(),
+            glyph: match tab.built_in() {
+                Some(BuiltIn::NewTab) => IconName::AppWindow,
+                Some(BuiltIn::Settings) => IconName::Gear,
+                Some(BuiltIn::History) => IconName::ClockCounterClockwise,
+                None => IconName::Globe,
+            },
+            active: active == Some(tab.id()),
+            loading: tab.is_loading(),
+            asleep: !tab.is_awake(),
+        }
+    }
+
+    /// An id of this tab's own, for a part named `name`.
+    pub fn key(&self, name: &'static str) -> ElementId {
+        ElementId::NamedInteger(name.into(), self.id.as_u64())
+    }
+
+    /// The tab's icon, which gives its place to a spinner while the page
+    /// loads: the two share one cell and cross-fade. It fills what holds it.
+    /// A glyph that stands in for a site's icon is `glyph` wide.
+    pub fn icon(&self, glyph: f32, window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
+        let colors = cx.theme().colors();
+        let loading = motion::follow(
+            self.key("tab-loading"),
+            if self.loading { 1. } else { 0. },
+            Timing::FAST,
+            window,
+            cx,
+        );
+        let icon = match &self.icon {
+            Some(icon) => img(icon.clone())
+                .size(px(SITE_ICON))
+                .rounded(px(3.))
+                .object_fit(ObjectFit::Contain)
+                .into_any_element(),
+            None => Icon::new(self.glyph)
+                .size(px(glyph))
+                .color(colors.ink_3)
+                .into_any_element(),
+        };
+        let centered = || div().flex().items_center().justify_center();
+        div()
+            .relative()
+            .size_full()
+            .child(centered().size_full().opacity(1. - loading).child(icon))
+            .when(loading > 0., |cell| {
+                cell.child(
+                    centered()
+                        .absolute()
+                        .inset_0()
+                        .opacity(loading)
+                        .child(Spinner::new(self.key("tab-spinner")).size(px(SITE_ICON))),
+                )
+            })
+    }
+}
+
+/// A quiet icon button, as the bars around the page have them.
+pub fn tool(id: impl Into<ElementId>, icon: IconName) -> Button {
+    Button::new(id)
+        .icon(icon)
+        .variant(ButtonVariant::Ghost)
+        .size(ButtonSize::Sm)
+        .shape(Shape::Rounded)
+        .muted()
+}
+
+/// The side of a [`tool`].
+pub const TOOL: f32 = 28.;

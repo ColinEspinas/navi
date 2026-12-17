@@ -22,6 +22,10 @@ const CLOSE: &str = "\u{e8bb}";
 /// The red Windows gives the close button under the pointer.
 const CLOSE_HOVER: u32 = 0xc42b1c;
 
+/// The room the three buttons take along the top of the window.
+pub const WIDTH: f32 = 3. * CONTROL_WIDTH;
+const CONTROL_WIDTH: f32 = 46.;
+
 pub fn window_controls(window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
     let colors = cx.theme().colors();
     let maximize = if window.is_maximized() {
@@ -71,7 +75,7 @@ impl Control {
             .flex()
             .items_center()
             .justify_center()
-            .w(px(46.))
+            .w(px(CONTROL_WIDTH))
             .h_full()
             .window_control_area(area)
             .bg(faded(self.hover, hovered))

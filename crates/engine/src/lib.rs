@@ -150,6 +150,12 @@ impl std::error::Error for FetchError {}
 /// A request a page makes for one of the things it is made of.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResourceRequest {
+    /// The page that makes the request.
+    pub page: PageId,
+    /// Which fetching of the page the request belongs to. The number changes
+    /// each time the page in the tab is fetched: when the user goes
+    /// somewhere, and when they reload.
+    pub load: u32,
     pub url: String,
     /// The address of the page the request is made for: the one in the tab,
     /// also when the request comes from a frame inside it. Empty when the
@@ -207,6 +213,17 @@ pub enum PageEvent {
     /// blue, or `None` when it names none: what the page looks like where it
     /// has drawn nothing yet. Sent when it changes.
     Background(Option<[u8; 3]>),
+    /// The zoom of the page in view changed, whatever changed it: 1 is the
+    /// page's own size. Not sent when the zoom changes because the page went
+    /// to another site, which has a zoom of its own.
+    Zoomed(f32),
+    /// What a search of the page for a text has found so far: how many
+    /// times the text is there, and which of them is the one marked, counted
+    /// from 1. Both are 0 when it is nowhere. See [`Engine::find`].
+    Found {
+        current: u32,
+        total: u32,
+    },
     /// A reserved key was pressed while the page had the keyboard. The page
     /// did not receive it. See [`Engine::reserve_keys`].
     KeyPressed(KeyPress),
@@ -305,6 +322,13 @@ impl Engine {
         backend::ask(backend::Op::ReserveKeys(keys.into_iter().collect()));
     }
 
+    /// The keys the application takes when a page made nothing of them. A
+    /// page that has the keyboard receives them first; when it leaves one
+    /// unused, [`PageEvent::KeyPressed`] is sent.
+    pub fn take_unused_keys(&self, keys: impl IntoIterator<Item = KeyPress>) {
+        backend::ask(backend::Op::TakeUnusedKeys(keys.into_iter().collect()));
+    }
+
     /// Changes how pages look where they have not decided for themselves.
     /// The colour scheme changes for the pages already open too; the
     /// background, for the pages opened from now on.
@@ -388,6 +412,24 @@ impl Engine {
 
     pub fn zoom(&self, page: PageId, zoom: Zoom) {
         backend::ask(backend::Op::Zoom(page, zoom));
+    }
+
+    /// Looks for `text` in a page: marks every place it is, and brings the
+    /// first one into view as the place it is at. Asked for the same text
+    /// again, it goes on to the place after that one, or to the one before
+    /// when not `forward`. What is found is reported as
+    /// [`PageEvent::Found`]. Letter case is not told apart.
+    pub fn find(&self, page: PageId, text: &str, forward: bool) {
+        backend::ask(backend::Op::Find {
+            page,
+            text: text.to_string(),
+            forward,
+        });
+    }
+
+    /// Ends the search of a page: nothing stays marked in it.
+    pub fn stop_finding(&self, page: PageId) {
+        backend::ask(backend::Op::StopFinding(page));
     }
 
     /// Fetches what is at `url` and reports it as [`Event::Fetched`]. The

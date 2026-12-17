@@ -81,6 +81,24 @@ impl Clock {
     }
 
     /// How many of the user's days ago `time` was. Today is 0.
+    /// Today, as the number of days since the Unix epoch where the user is.
+    pub fn today(&self) -> i64 {
+        self.local(self.now).div_euclid(DAY)
+    }
+
+    /// The date of a day counted as [`Clock::today`] counts: "17 Dec", with
+    /// its year when that is not this one.
+    pub fn date(&self, day: i64) -> String {
+        let (year, month, day_of_month) = date_of(day);
+        let (this_year, ..) = date_of(self.today());
+        let month = MONTHS[month - 1];
+        if year == this_year {
+            format!("{day_of_month} {month}")
+        } else {
+            format!("{day_of_month} {month} {year}")
+        }
+    }
+
     fn days_ago(&self, time: Timestamp) -> i64 {
         self.local(self.now).div_euclid(DAY) - self.local(time).div_euclid(DAY)
     }
@@ -151,6 +169,25 @@ mod tests {
     fn older_shows_the_date_and_the_year_when_it_is_another() {
         assert_eq!(clock().when(NOW - 30 * 24 * HOUR), "16 Nov");
         assert_eq!(clock().when(NOW - 400 * 24 * HOUR), "11 Nov 2025");
+    }
+
+    #[test]
+    fn a_day_is_named_by_its_date_and_by_its_year_when_it_is_another() {
+        let today = clock().today();
+        assert_eq!(clock().date(today), "16 Dec");
+        assert_eq!(clock().date(today - 28), "18 Nov");
+        assert_eq!(clock().date(today - 400), "11 Nov 2025");
+    }
+
+    #[test]
+    fn today_is_the_user_s_day_and_not_utc_s() {
+        // 21:30 UTC is already the next day in Tokyo.
+        let tokyo = Clock {
+            now: NOW,
+            utc_offset: 9 * 3600,
+        };
+        assert_eq!(tokyo.today(), clock().today() + 1);
+        assert_eq!(tokyo.date(tokyo.today()), "17 Dec");
     }
 
     #[test]

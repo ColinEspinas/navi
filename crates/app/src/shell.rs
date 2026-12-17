@@ -14,33 +14,45 @@
 //! the time of a transition (see [`fndn::motion`]).
 
 use crate::{
+    address_field::{AddressField, BlockerHere, Shown},
     appearance,
     blocking::{Blocking, Guard},
+    blocking_panel::{self, BlockingPanel},
     command_bar::{CommandBar, CommandBarEvent, Listing},
+    find_bar::{self, FindBar, FindBarEvent, Found},
     history_page::{HistoryPage, HistoryPageEvent},
     keys,
+    navigation::NavButtons,
     new_tab_page::{self, NewTabPage},
-    page_area::{AreaHandler, Content, PageArea},
+    page_area::{AreaHandler, Content, Floating, Notice, PageArea},
     pages::{self, Pages},
     profile::Profile,
     settings_page::{BlockingReport, SettingsPage},
     sidebar::Sidebar,
     system,
+    tab_face::TabFace,
+    tab_strip::TabStrip,
+    top_bar::TopBar,
     window_controls::window_controls,
 };
 use browser_core::{
     BuiltIn, Command, History, Keymap, Placement, Session, Settings, TabId, address,
     calendar::Clock,
     session::PageUpdate,
-    settings::Layout,
+    settings::{Side, Top},
     suggest::{self, Sources, Suggestion},
 };
 use engine::{Engine, FetchError, FetchId, HostWindow, PageEvent, PageId, Zoom};
-use fndn::{ActiveTheme as _, tokens};
+use fndn::{
+    ActiveTheme as _,
+    motion::{self, Timing},
+    tokens,
+};
+use gpui::SharedString;
 use gpui::{
-    App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, Image, ImageFormat,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, Styled as _,
-    Window, WindowControlArea, div, prelude::FluentBuilder as _, px,
+    App, AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Focusable as _, Image,
+    ImageFormat, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -56,7 +68,18 @@ const SUGGESTIONS: usize = 7;
 /// How long changes wait before they are written to the profile, so that a
 /// burst of them is written once.
 const SAVE_DELAY: Duration = Duration::from_secs(2);
-const TITLE_BAR_HEIGHT: f32 = 32.;
+/// How long a notice stays told over a page.
+const NOTICE_TIME: Duration = Duration::from_millis(1500);
+
+/// What was just done about a tab's page, told over it for a moment: its
+/// new zoom, or that its address was copied.
+struct PageNotice {
+    tab: TabId,
+    text: SharedString,
+    /// Which notice this is: each one starts the wait over.
+    turn: u64,
+    showing: bool,
+}
 /// The space kept around the page.
 const GUTTER: f32 = 8.;
 const WINDOW_TITLE: &str = "Browser";
@@ -71,6 +94,13 @@ pub enum Intent {
     Go(String),
     /// Make these the settings.
     ChangeSettings(Settings),
+    /// Make these the settings, which differ in what the blocker does on
+    /// the site in view: its page is loaded again under them.
+    ChangeBlockingHere(Settings),
+    /// The pointer was pressed outside the blocker's panel.
+    DismissBlockingPanel,
+    /// Start counting what the blocker refuses over.
+    ForgetBlockingCounts,
     ClearHistory,
 }
 
@@ -80,6 +110,8 @@ pub type IntentHandler = Rc<dyn Fn(Intent, &mut Window, &mut App)>;
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Keyboard {
     Bar,
+    /// The find bar, open for this tab's page.
+    Find(TabId),
     Page(TabId),
     /// No page of a site to give them to: the shell keeps them, for its
     /// commands.
@@ -98,6 +130,16 @@ pub struct Shell {
     /// icon again.
     icons: HashMap<String, Arc<Image>>,
     command_bar: Entity<CommandBar>,
+    find_bar: Entity<FindBar>,
+    /// The tab whose page the find bar is open for.
+    find: Option<TabId>,
+    /// The tab the find bar was last over: it is still drawn there while it
+    /// leaves.
+    find_last: Option<TabId>,
+    /// The find bar is in its place, neither coming nor going.
+    find_settled: bool,
+    /// The find bar goes at once: the page it was over is no longer in view.
+    find_at_once: bool,
     history_page: Entity<HistoryPage>,
     blocking: Entity<Blocking>,
     /// Counts the changes to what the history page shows: the history and
@@ -111,6 +153,9 @@ pub struct Shell {
     /// The user last pressed a key, in the shell or in a page, and did not
     /// use the pointer since.
     by_keyboard: bool,
+    notice: Option<PageNotice>,
+    /// The tab whose page the blocker's panel is open for.
+    blocking_panel: Option<TabId>,
     window_title: String,
     save_scheduled: bool,
     history_unsaved: bool,
@@ -127,7 +172,8 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Self {
         let keymap = Keymap::standard();
-        engine.reserve_keys(keymap.chords().map(keys::press_of_chord));
+        engine.reserve_keys(keymap.reserved().map(keys::press_of_chord));
+        engine.take_unused_keys(keymap.page_first().map(keys::press_of_chord));
 
         let shortcuts = Command::LISTED
             .iter()
@@ -136,8 +182,35 @@ impl Shell {
         let command_bar = cx.new(|cx| CommandBar::new(shortcuts, window, cx));
         cx.subscribe_in(&command_bar, window, Self::bar_event)
             .detach();
-        let blocking =
-            cx.new(|cx| Blocking::new(guard, profile.blocker_directory(), engine.clone(), cx));
+        let shell = cx.weak_entity();
+        let find_bar = cx.new(|cx| {
+            FindBar::new(
+                Rc::new(move |bounds, window, cx| {
+                    let scale = window.scale_factor();
+                    // The bar cannot outlive the shell that shows it.
+                    let _ = shell.update(cx, |shell: &mut Shell, _| {
+                        // Not while it comes: the page shows through it.
+                        if shell.find.is_some() && shell.find_settled {
+                            let overlay = Some((bounds, px(find_bar::RADIUS)));
+                            shell.pages.set_overlay(overlay, scale);
+                        }
+                    });
+                }),
+                window,
+                cx,
+            )
+        });
+        cx.subscribe_in(&find_bar, window, Self::find_event)
+            .detach();
+        let blocking = cx.new(|cx| {
+            Blocking::new(
+                guard,
+                &settings,
+                profile.blocker_directory(),
+                engine.clone(),
+                cx,
+            )
+        });
         // What the settings say of blocking changes as lists arrive.
         cx.observe(&blocking, |_, _, cx| cx.notify()).detach();
         let history_page = cx.new(|cx| HistoryPage::new(clock(), window, cx));
@@ -166,7 +239,10 @@ impl Shell {
         let shell = cx.weak_entity();
         window.on_window_should_close(cx, move |_, cx| {
             // Nothing is lost if the shell is already gone.
-            let _ = shell.update(cx, |shell, _| shell.save());
+            let _ = shell.update(cx, |shell, cx| {
+                shell.save();
+                shell.blocking.read(cx).save();
+            });
             true
         });
 
@@ -183,6 +259,11 @@ impl Shell {
             profile,
             icons: HashMap::new(),
             command_bar,
+            find_bar,
+            find: None,
+            find_last: None,
+            find_settled: false,
+            find_at_once: false,
             history_page,
             blocking,
             visits_revision: 0,
@@ -191,6 +272,8 @@ impl Shell {
             keyboard: None,
             sidebar_folded: false,
             by_keyboard: false,
+            notice: None,
+            blocking_panel: None,
             window_title: String::new(),
             save_scheduled: false,
             history_unsaved: false,
@@ -208,6 +291,8 @@ impl Shell {
     pub fn run(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
         log::debug!("running {command:?}");
         let active = self.session.active_id();
+        // A command leaves the blocker's panel, unless it is the panel's own.
+        let panel = self.blocking_panel.take();
         match command {
             Command::NewTab => {
                 // A tab that went nowhere yet is used again, rather than
@@ -222,6 +307,37 @@ impl Shell {
                 return self.open_bar(Listing::Places, window, cx);
             }
             Command::EditAddress => return self.open_bar(Listing::Places, window, cx),
+            Command::FindInPage => {
+                let page = self.session.active().filter(|tab| tab.has_page());
+                if let Some(tab) = page.map(|tab| tab.id()) {
+                    // Asked for again, the bar has the keys again and what
+                    // it found stays as it is.
+                    let again = self.find == Some(tab);
+                    self.find = Some(tab);
+                    self.find_last = Some(tab);
+                    self.find_at_once = false;
+                    self.find_bar.update(cx, |bar, cx| bar.open(cx));
+                    // The bar takes the keys, wherever they were.
+                    self.keyboard = None;
+                    if !again {
+                        self.search(true, cx);
+                    }
+                }
+                self.bar = None;
+            }
+            Command::CopyAddress => {
+                // A built-in page has no address to give to anyone.
+                let page = self
+                    .session
+                    .active()
+                    .filter(|tab| tab.has_page())
+                    .map(|tab| (tab.id(), tab.url().to_string()));
+                if let Some((tab, url)) = page {
+                    cx.write_to_clipboard(ClipboardItem::new_string(url));
+                    self.tell(tab, "Link copied", cx);
+                }
+                self.bar = None;
+            }
             Command::ShowCommands => return self.open_bar(Listing::Commands, window, cx),
             Command::OpenSettings => self.show(BuiltIn::Settings),
             Command::ShowHistory => {
@@ -262,6 +378,14 @@ impl Shell {
                 }
                 self.bar = None;
             }
+            Command::ShowBlocking => {
+                let page = self.session.active().filter(|tab| tab.has_page());
+                self.blocking_panel = match (panel, page) {
+                    (None, Some(tab)) => Some(tab.id()),
+                    _ => None,
+                };
+                self.bar = None;
+            }
         }
         self.settle(window, cx);
     }
@@ -276,6 +400,17 @@ impl Shell {
             Intent::Close(tab) => self.session.close(tab),
             Intent::Go(url) => self.go(&url),
             Intent::ChangeSettings(settings) => self.change_settings(settings, window, cx),
+            Intent::ChangeBlockingHere(settings) => {
+                self.change_settings(settings, window, cx);
+                // What the page already loaded stays as it is: it is loaded
+                // again, under the new rule.
+                self.with_page(|pages, tab| pages.reload(tab, false));
+            }
+            Intent::DismissBlockingPanel => self.blocking_panel = None,
+            Intent::ForgetBlockingCounts => {
+                self.blocking
+                    .update(cx, |blocking, cx| blocking.forget_counts(cx));
+            }
             Intent::ClearHistory => {
                 self.history.clear();
                 self.history_changed();
@@ -357,6 +492,14 @@ impl Shell {
             }
             PageEvent::Icon(png) => self.remember_icon(address::site_of(&url), png, cx),
             PageEvent::Background(background) => self.pages.remember_background(tab, background),
+            PageEvent::Zoomed(zoom) => self.tell_zoom(tab, zoom, cx),
+            PageEvent::Found { current, total } => {
+                if self.find == Some(tab) {
+                    let found = Some(Found { current, total });
+                    self.find_bar.update(cx, |bar, cx| bar.tell(found, cx));
+                }
+                return;
+            }
             PageEvent::KeyPressed(press) => {
                 self.by_keyboard = true;
                 if let Some(command) = self.keymap.command_for(&keys::chord_of_press(&press)) {
@@ -447,8 +590,28 @@ impl Shell {
     /// engine's pages, who has the keyboard, the window's title, what is
     /// drawn and, a little later, what is saved.
     fn settle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.pages.sync(&self.session);
-        self.pages.set_inert(self.bar.is_some());
+        let closed = self.pages.sync(&self.session);
+        for page in closed {
+            self.blocking.read(cx).forget_page(page);
+        }
+        // The blocker's panel is for the page in view: it goes with it, and
+        // when the command bar comes.
+        let in_view = self
+            .session
+            .active()
+            .filter(|tab| tab.has_page())
+            .map(|tab| tab.id());
+        if self.bar.is_some() || self.blocking_panel != in_view {
+            self.blocking_panel = None;
+        }
+        // So is the find bar.
+        if self.find.is_some() && self.find != in_view {
+            self.close_find(true);
+        }
+        // The pointer is the shell's while something of its own lies over
+        // the page.
+        self.pages
+            .set_inert(self.bar.is_some() || self.blocking_panel.is_some());
         self.sync_backdrop(cx);
 
         if self.keyboard != Some(self.keyboard_owner()) {
@@ -471,6 +634,7 @@ impl Shell {
     fn keyboard_owner(&self) -> Keyboard {
         match (self.bar, self.session.active()) {
             (Some(_), _) => Keyboard::Bar,
+            (None, Some(tab)) if self.find == Some(tab.id()) => Keyboard::Find(tab.id()),
             (None, Some(tab)) if tab.has_page() => Keyboard::Page(tab.id()),
             (None, _) => Keyboard::Shell,
         }
@@ -482,6 +646,11 @@ impl Shell {
             Keyboard::Bar => {
                 self.pages.take_keyboard();
                 let bar = self.command_bar.focus_handle(cx);
+                window.focus(&bar, cx);
+            }
+            Keyboard::Find(_) => {
+                self.pages.take_keyboard();
+                let bar = self.find_bar.focus_handle(cx);
                 window.focus(&bar, cx);
             }
             Keyboard::Page(tab) => {
@@ -548,6 +717,35 @@ impl Shell {
         .detach();
     }
 
+    /// Tells the user the zoom their page was just given, for a moment.
+    fn tell_zoom(&mut self, tab: TabId, zoom: f32, cx: &mut Context<Self>) {
+        self.tell(tab, format!("{}%", (zoom * 100.).round() as u32), cx);
+    }
+
+    /// Tells `text` over the page of `tab` for a moment, in place of what
+    /// was being told there.
+    fn tell(&mut self, tab: TabId, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        let turn = self.notice.as_ref().map_or(0, |notice| notice.turn + 1);
+        self.notice = Some(PageNotice {
+            tab,
+            text: text.into(),
+            turn,
+            showing: true,
+        });
+        cx.notify();
+        cx.spawn(async move |shell, cx| {
+            cx.background_executor().timer(NOTICE_TIME).await;
+            let _ = shell.update(cx, |shell, cx| {
+                // A later notice waits its own time.
+                if let Some(notice) = shell.notice.as_mut().filter(|notice| notice.turn == turn) {
+                    notice.showing = false;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Opens the command bar: on the address of the active tab, to go
     /// somewhere else, or on the commands.
     fn open_bar(&mut self, listing: Listing, window: &mut Window, cx: &mut Context<Self>) {
@@ -583,6 +781,53 @@ impl Shell {
             Listing::Commands => suggest::commands(&text, usize::MAX),
         };
         self.command_bar.update(cx, |bar, cx| bar.offer(rows, cx));
+    }
+
+    /// Has the page the find bar is open for searched for the bar's text:
+    /// from its start, or with `next` on from the place last found.
+    fn search(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let Some(tab) = self.find else {
+            return;
+        };
+        let text = self.find_bar.read(cx).text(cx);
+        if text.is_empty() {
+            self.pages.stop_finding(tab);
+            self.find_bar.update(cx, |bar, cx| bar.tell(None, cx));
+        } else {
+            self.pages.find(tab, &text, forward);
+        }
+    }
+
+    /// Closes the find bar and leaves nothing marked in the page. `at_once`
+    /// when the page it was over is no longer the one in view.
+    fn close_find(&mut self, at_once: bool) {
+        if let Some(tab) = self.find.take() {
+            self.find_at_once = at_once;
+            self.find_settled = false;
+            self.pages.stop_finding(tab);
+            self.pages.set_overlay(None, 1.);
+            // The bar keeps what it found while it leaves.
+        }
+    }
+
+    fn find_event(
+        &mut self,
+        _: &Entity<FindBar>,
+        event: &FindBarEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.find.is_none() {
+            return;
+        }
+        match event {
+            FindBarEvent::Edited => return self.search(true, cx),
+            FindBarEvent::Step { forward } => return self.search(*forward, cx),
+            // The page may have taken the keys since: the bar has them again.
+            FindBarEvent::Pressed => self.keyboard = None,
+            FindBarEvent::Dismissed => self.close_find(false),
+        }
+        self.settle(window, cx);
     }
 
     fn bar_event(
@@ -642,6 +887,23 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors();
 
+        // The find bar comes as a popup does and leaves faster. It is asked
+        // for by name, so it comes the same way from the keyboard.
+        let finding = self.find.is_some();
+        let find_shown = motion::follow_from(
+            "find-bar-shown",
+            0.,
+            if finding { 1. } else { 0. },
+            if finding {
+                Timing::POPUP
+            } else {
+                Timing::FAST.unless(self.find_at_once)
+            },
+            window,
+            cx,
+        );
+        self.find_settled = finding && find_shown >= 1.;
+
         let shell = cx.weak_entity();
         let on_intent: IntentHandler = Rc::new({
             let shell = shell.clone();
@@ -661,6 +923,19 @@ impl Render for Shell {
                 tab: tab.id(),
                 pending: !self.pages.has_started(tab.id()),
                 progress: tab.is_loading().then(|| tab.progress()),
+                notice: self
+                    .notice
+                    .as_ref()
+                    .filter(|notice| notice.tab == tab.id())
+                    .map(|notice| Notice {
+                        text: notice.text.clone(),
+                        showing: notice.showing,
+                        instant: self.by_keyboard,
+                    }),
+                floating: (find_shown > 0. && self.find_last == Some(tab.id())).then(|| Floating {
+                    element: self.find_bar.clone().into_any_element(),
+                    shown: find_shown,
+                }),
             },
             Some((_, Some(BuiltIn::Settings))) => Content::BuiltIn(
                 SettingsPage::new(
@@ -692,65 +967,107 @@ impl Render for Shell {
             ),
         };
 
-        let title_bar = div()
-            .flex()
-            .flex_none()
-            .h(px(TITLE_BAR_HEIGHT))
-            .bg(colors.canvas)
-            .child(
-                div()
-                    .flex_1()
-                    .h_full()
-                    .window_control_area(WindowControlArea::Drag),
-            )
-            .child(window_controls(window, cx));
-
-        let sidebar = Sidebar::new(
-            &self.session,
-            &self.settings,
-            &self.icons,
+        let frame = self.settings.frame();
+        let faces = TabFace::all(&self.session, &self.icons);
+        let blocker = active.filter(|tab| tab.has_page()).map(|tab| {
+            let refused = self
+                .blocking
+                .read(cx)
+                .on_page(pages::page_of(tab.id()), tab.url());
+            BlockerHere {
+                at_work: blocking_panel::at_work(&self.settings, tab.url()),
+                refused: refused.counts().total(),
+                panel: BlockingPanel::new(
+                    self.blocking_panel == Some(tab.id()),
+                    tab.url(),
+                    &self.settings,
+                    refused,
+                    on_intent.clone(),
+                ),
+            }
+        });
+        // The address is in the sidebar or in the bar at the top, with the
+        // buttons that go with it.
+        let navigation = NavButtons::new(active, &self.keymap, on_intent.clone());
+        let field = AddressField::new(
+            active,
+            if frame.top == Top::Bare {
+                Shown::Site
+            } else {
+                Shown::Address
+            },
+            TopBar::field_height(frame.top),
+            blocker,
             &self.keymap,
-            self.sidebar_folded,
-            self.by_keyboard,
             on_intent.clone(),
         );
-        // The page keeps a gutter on the sides the sidebar is not on.
-        let sidebar_first = self.settings.layout == Layout::SidebarLeft;
-        let gutter = div().flex_none().w(px(GUTTER)).h_full().bg(colors.canvas);
-        let page = PageArea::new(content, on_area).into_any_element();
-        let page_row = div().flex().flex_1().min_h_0();
-        let page_row = if sidebar_first {
-            page_row.child(page).child(gutter)
-        } else {
-            page_row.child(gutter).child(page)
+        let top_bar = TopBar::new(frame.top, window_controls(window, cx));
+        let sidebar = frame.sidebar.map(|side| {
+            Sidebar::new(faces.clone(), &self.keymap, on_intent.clone())
+                .folded(self.sidebar_folded)
+                .instant(self.by_keyboard)
+                // The window's buttons are at its top right corner: a bar
+                // that holds them runs over a sidebar on the right.
+                .under_top_bar(side == Side::Right)
+        });
+        let (top_bar, sidebar) = match (frame.top, sidebar) {
+            (Top::Bare, Some(sidebar)) => (top_bar, Some(sidebar.address(navigation, field))),
+            (Top::TabsOverAddress | Top::OneRow, sidebar) => (
+                top_bar.address(navigation, field).tabs(TabStrip::new(
+                    faces,
+                    TopBar::room_for_tabs(frame.top, window.viewport_size().width),
+                    self.by_keyboard,
+                    &self.keymap,
+                    on_intent.clone(),
+                )),
+                sidebar,
+            ),
+            (_, sidebar) => (top_bar.address(navigation, field), sidebar),
         };
-        let page_column = |title_bar: Option<gpui::Div>| {
+        // Beside a sidebar on the left, the bar starts where the page does.
+        let top_bar = match frame.sidebar {
+            Some(Side::Left) => top_bar.inset(0.),
+            _ => top_bar.inset(GUTTER),
+        };
+
+        // The page keeps a gutter on the sides the sidebar is not on.
+        let gutter = || div().flex_none().w(px(GUTTER)).h_full().bg(colors.canvas);
+        let page = PageArea::new(content, on_area).into_any_element();
+        let page_row = div()
+            .flex()
+            .flex_1()
+            .min_h_0()
+            .when(frame.sidebar != Some(Side::Left), |row| row.child(gutter()))
+            .child(page)
+            .when(frame.sidebar != Some(Side::Right), |row| {
+                row.child(gutter())
+            });
+        let page_column = |top_bar: Option<TopBar>| {
             div()
                 .flex()
                 .flex_col()
                 .flex_1()
                 .min_w_0()
-                .children(title_bar)
+                .children(top_bar)
                 .child(page_row)
                 .child(div().flex_none().h(px(GUTTER)).bg(colors.canvas))
         };
-        // The window's buttons are at its top right corner. A sidebar on the
-        // left stands beside the title bar; one on the right stands under it.
-        let layout = if sidebar_first {
-            div()
+        // A sidebar on the left stands beside the bar at the top; one on the
+        // right stands under it.
+        let layout = match (frame.sidebar, sidebar) {
+            (Some(Side::Left), Some(sidebar)) => div()
                 .flex()
                 .size_full()
                 .child(sidebar)
-                .child(page_column(Some(title_bar)))
-        } else {
-            div().flex().flex_col().size_full().child(title_bar).child(
+                .child(page_column(Some(top_bar))),
+            (_, sidebar) => div().flex().flex_col().size_full().child(top_bar).child(
                 div()
                     .flex()
                     .flex_1()
                     .min_h_0()
                     .child(page_column(None))
-                    .child(sidebar),
-            )
+                    .children(sidebar),
+            ),
         };
 
         // No background of its own: where the page shows, nothing is drawn.
@@ -770,11 +1087,16 @@ impl Render for Shell {
             .when(self.bar.is_some(), |shell| {
                 // The bar opens over the page, where the new tab page has its
                 // field: on that page it takes the field's place.
-                let page_height = window.viewport_size().height - px(TITLE_BAR_HEIGHT + GUTTER);
-                let from_top = px(TITLE_BAR_HEIGHT) + page_height * new_tab_page::FIELD_FROM_TOP;
-                let beside_sidebar = px(tokens::SPACE_4);
-                let beside_gutter = px(tokens::SPACE_4 + GUTTER);
-                let over_sidebar = div().flex_none().w(px(Sidebar::width(self.sidebar_folded)));
+                let top = TopBar::height(frame.top);
+                let page_height = window.viewport_size().height - px(top + GUTTER);
+                let from_top = px(top) + page_height * new_tab_page::FIELD_FROM_TOP;
+                // The bar is in the middle of the page, whatever is beside it.
+                let beside = |side: Side| match frame.sidebar {
+                    Some(at) if at == side => {
+                        px(Sidebar::width(self.sidebar_folded) + tokens::SPACE_4)
+                    }
+                    _ => px(GUTTER + tokens::SPACE_4),
+                };
                 let over_page = div()
                     .flex()
                     .flex_col()
@@ -782,17 +1104,11 @@ impl Render for Shell {
                     .min_w_0()
                     .items_center()
                     .pt(from_top)
+                    .pl(beside(Side::Left))
+                    .pr(beside(Side::Right))
                     .child(self.command_bar.clone());
                 let scrim = div().absolute().inset_0().flex().bg(colors.scrim).occlude();
-                shell.child(if sidebar_first {
-                    scrim
-                        .child(over_sidebar)
-                        .child(over_page.pl(beside_sidebar).pr(beside_gutter))
-                } else {
-                    scrim
-                        .child(over_page.pl(beside_gutter).pr(beside_sidebar))
-                        .child(over_sidebar)
-                })
+                shell.child(scrim.child(over_page))
             })
     }
 }

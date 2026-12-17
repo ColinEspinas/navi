@@ -51,15 +51,16 @@ pub use components::{
     input_group::InputGroup,
     kbd::{Kbd, KbdVariant},
     option_row::OptionRow,
+    popover::Popover,
     progress_line::ProgressLine,
     segmented_control::SegmentedControl,
     select::Select,
     spinner::Spinner,
-    switch::Switch,
+    switch::{Switch, SwitchSize},
     table::{Column, Table},
     tabs::Tabs,
     text_field::{TextField, TextFieldEvent},
-    tooltip::Tooltip,
+    tooltip::{Tooltip, tooltip_chip},
 };
 pub use elevated::Elevated;
 pub use icon::{Icon, IconName};

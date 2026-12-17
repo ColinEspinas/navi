@@ -1,0 +1,273 @@
+//! The address field: where the user is, and the way to go elsewhere.
+//!
+//! It is a pill that says the site of the page in view, or its whole address
+//! where there is room. Pressing it opens the command bar on that address:
+//! nothing is typed in the pill itself. At its end, on a page of the web, is
+//! the blocker's button, from which the blocker's panel drops.
+//!
+//! It stands in the sidebar or in a bar at the top of the window, as the
+//! layout has it, and is the same thing in both.
+
+use crate::{
+    blocking_figures::grouped,
+    blocking_panel::BlockingPanel,
+    navigation::shortcut,
+    shell::{Intent, IntentHandler},
+};
+use browser_core::{BuiltIn, Command, Keymap, Tab, address};
+use fndn::{
+    ActiveTheme as _, Icon, IconName, Tooltip,
+    motion::{self, faded, mix},
+    tokens,
+};
+use gpui::{
+    App, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement as _,
+    RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, point,
+    prelude::FluentBuilder as _, px,
+};
+
+/// The insets and the glyph's cell are those of a row of the sidebar: there
+/// the field's glyph stands over the rows' glyphs.
+const INSET: f32 = 8.;
+const GLYPH_BOX: f32 = 20.;
+const GLYPH: f32 = 16.;
+/// How far under the field the blocker's panel opens: a popover stands
+/// this close to what opens it.
+const PANEL_GAP: f32 = 6.;
+/// How far the blocker's button is from the end of the pill.
+const BUTTON_INSET: f32 = 5.;
+
+/// The blocker on the page in view, as the address field tells it.
+pub struct BlockerHere {
+    /// It keeps something out of this page.
+    pub at_work: bool,
+    /// How many requests it refused to the page.
+    pub refused: u64,
+    /// What it does here, in full: drops from the address field.
+    pub panel: BlockingPanel,
+}
+
+/// How much of the address the field says.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Shown {
+    /// Whose page it is: there is little room.
+    Site,
+    /// The address, less what says nothing.
+    Address,
+}
+
+#[derive(IntoElement)]
+pub struct AddressField {
+    glyph: IconName,
+    text: SharedString,
+    blocker: Option<BlockerHere>,
+    shortcut: Option<SharedString>,
+    height: f32,
+    /// How opaque what is written in it is, and how far it has drifted
+    /// towards its start: the sidebar folds over it.
+    copy: f32,
+    drift: f32,
+    on_intent: IntentHandler,
+}
+
+impl AddressField {
+    /// The field for `tab`, the one in view, `height` tall.
+    pub fn new(
+        tab: Option<&Tab>,
+        shown: Shown,
+        height: f32,
+        blocker: Option<BlockerHere>,
+        keymap: &Keymap,
+        on_intent: IntentHandler,
+    ) -> Self {
+        let (glyph, text) = match tab.map(|tab| (tab.built_in(), tab.url())) {
+            // Nowhere yet: the field says what it is for.
+            None | Some((Some(BuiltIn::NewTab), _)) => {
+                (IconName::MagnifyingGlass, "Search or enter an address")
+            }
+            Some((Some(page @ BuiltIn::Settings), _)) => (IconName::Gear, page.title()),
+            Some((Some(page @ BuiltIn::History), _)) => {
+                (IconName::ClockCounterClockwise, page.title())
+            }
+            Some((None, url)) => (
+                if url.starts_with("https://") {
+                    IconName::Lock
+                } else {
+                    IconName::Globe
+                },
+                match shown {
+                    Shown::Site => address::site_of(url),
+                    Shown::Address => address::display(url),
+                },
+            ),
+        };
+        Self {
+            glyph,
+            text: text.to_string().into(),
+            blocker,
+            shortcut: shortcut(keymap, Command::EditAddress),
+            height,
+            copy: 1.,
+            drift: 0.,
+            on_intent,
+        }
+    }
+
+    /// Fades what is written in the field to `copy` and moves it `drift`
+    /// towards its start, as the sidebar that holds it folds.
+    pub fn folding(mut self, copy: f32, drift: f32) -> Self {
+        self.copy = copy;
+        self.drift = drift;
+        self
+    }
+}
+
+impl RenderOnce for AddressField {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = cx.theme().colors();
+        let Self {
+            glyph,
+            text,
+            blocker,
+            shortcut,
+            height,
+            copy,
+            drift,
+            on_intent,
+        } = self;
+        let (hovered, on_hover) = motion::hover("address-hover", window, cx);
+        let edit = {
+            let on_intent = on_intent.clone();
+            move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+                on_intent(Intent::Run(Command::EditAddress), window, cx)
+            }
+        };
+
+        // The open panel stands where a tooltip would.
+        let panel_open = blocker.as_ref().is_some_and(|here| here.panel.is_open());
+        let (button, panel) = match blocker {
+            Some(here) => {
+                let said = if here.at_work {
+                    "The blocker is at work on this page"
+                } else {
+                    "The blocker leaves this page alone"
+                };
+                let (pointed, on_point) = motion::hover("blocker-here-hover", window, cx);
+                // Pressing outside the open panel closes it, and the button
+                // is outside it: what the panel was when the button was
+                // pressed says whether releasing it opens the panel.
+                let pressed_open = window.use_keyed_state("blocker-here-press", cx, |_, _| false);
+                let note_press = {
+                    let pressed_open = pressed_open.clone();
+                    move |_: &MouseDownEvent, _: &mut Window, cx: &mut App| {
+                        pressed_open.update(cx, |was_open, _| *was_open = panel_open);
+                    }
+                };
+                // The button of an open panel stays filled, as one held down.
+                let lit = if panel_open { 1. } else { pointed };
+                let button = div()
+                    .id("blocker-here")
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(3.))
+                    .h(px(22.))
+                    .mr(px(BUTTON_INSET))
+                    .px(px(tokens::SPACE_1))
+                    .rounded(px(tokens::RADIUS_CHIP))
+                    .opacity(copy)
+                    .cursor_pointer()
+                    .text_size(px(tokens::TEXT_XS))
+                    .bg(faded(colors.line_strong, lit))
+                    .text_color(mix(colors.ink_2, colors.ink, lit))
+                    .on_hover(on_point)
+                    .when(!panel_open, |button| {
+                        button.tooltip(move |_, cx| Tooltip::build(said, None, cx))
+                    })
+                    .on_mouse_down(MouseButton::Left, note_press)
+                    .on_click(move |_, window, cx| {
+                        if !*pressed_open.read(cx) {
+                            on_intent(Intent::Run(Command::ShowBlocking), window, cx)
+                        }
+                    })
+                    .child(
+                        Icon::new(if here.at_work {
+                            IconName::EyeSlash
+                        } else {
+                            IconName::Eye
+                        })
+                        .size(px(14.)),
+                    )
+                    .when(here.refused > 0, |button| {
+                        button.child(match here.refused {
+                            0..1000 => grouped(here.refused),
+                            _ => "999+".to_string(),
+                        })
+                    });
+                (Some(button), Some(here.panel))
+            }
+            None => (None, None),
+        };
+        let button = button.filter(|_| copy > 0.);
+
+        // The part that opens the address for editing. The blocker's button
+        // stands beside it, in the same pill: the pointer on the button is
+        // not on the address.
+        let address = div()
+            .id("address")
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .h_full()
+            .pl(px(INSET))
+            .pr(px(if button.is_some() { 6. } else { INSET }))
+            .gap(px(6.))
+            .cursor_pointer()
+            .on_hover(on_hover)
+            .when(!panel_open, |address| {
+                address.tooltip(move |_, cx| Tooltip::build("Edit address", shortcut.clone(), cx))
+            })
+            .on_click(edit)
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(px(GLYPH_BOX))
+                    .child(Icon::new(glyph).size(px(GLYPH))),
+            )
+            .when(copy > 0., |address| {
+                address.child(
+                    div()
+                        .relative()
+                        .left(px(-drift))
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .opacity(copy)
+                        .child(text),
+                )
+            });
+        let pill = div()
+            .flex()
+            .items_center()
+            .h(px(height))
+            .rounded(px(tokens::RADIUS_CONTROL))
+            .overflow_hidden()
+            .bg(mix(colors.hover, colors.hover_2, hovered))
+            .text_color(colors.ink_2)
+            .child(address)
+            .children(button);
+
+        // The panel drops from under the field, whatever the field's width.
+        div()
+            .relative()
+            .w_full()
+            .child(pill)
+            .when_some(panel, |field, panel| {
+                field.child(panel.offset(point(px(0.), px(height + PANEL_GAP))))
+            })
+    }
+}

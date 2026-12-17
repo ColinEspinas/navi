@@ -5,12 +5,14 @@
 //! draws what goes over the page: its rounded corners, its loading line. A
 //! built-in page is drawn here, by the shell, in the same place and shape.
 
+use crate::find_bar;
 use browser_core::TabId;
 use fndn::{
     ActiveTheme as _, ProgressLine,
     motion::{self, Timing, faded},
-    tokens,
+    tokens, tooltip_chip,
 };
+use gpui::SharedString;
 use gpui::{
     AnyElement, App, Bounds, ElementId, Hsla, IntoElement, ParentElement as _, Pixels, RenderOnce,
     Styled as _, Window, canvas, div, prelude::FluentBuilder as _, px,
@@ -23,6 +25,18 @@ const RADIUS: f32 = tokens::RADIUS_CARD;
 /// the same on each of them: going from one to another moves nothing aside.
 pub const COLUMN_WIDTH: f32 = 860.;
 
+/// How far from the page's top what floats over its corner stands: as far
+/// as the page is from the shell around it.
+const CORNER_TOP: f32 = tokens::SPACE_2;
+/// And how far from the page's side: the same, past the room a page's own
+/// scroll bar takes there.
+const CORNER_SIDE: f32 = tokens::SPACE_2 + 16.;
+/// How far what floats there rises as it comes, and sinks back as it goes.
+const FLOATING_RISE: f32 = 6.;
+/// The room what floats over the page's corner takes down from its top,
+/// with what separates it from a notice under it.
+const FLOATING_ROOM: f32 = find_bar::HEIGHT + tokens::SPACE_2;
+
 pub type AreaHandler = Rc<dyn Fn(Bounds<Pixels>, &mut Window, &mut App)>;
 
 pub enum Content {
@@ -33,9 +47,32 @@ pub enum Content {
         pending: bool,
         /// How far the page has loaded, while it loads.
         progress: Option<f32>,
+        /// What the shell has just done about the page, to tell over it.
+        notice: Option<Notice>,
+        /// Something of the shell's that floats over the page's corner, such
+        /// as the find bar.
+        floating: Option<Floating>,
     },
     /// A built-in page, as the shell drew it.
     BuiltIn(AnyElement),
+}
+
+/// Something of the shell's over the page's corner.
+pub struct Floating {
+    pub element: AnyElement,
+    /// From 0, not there, to 1, there: it fades and rises into place.
+    pub shown: f32,
+}
+
+/// A word about what just happened to a page, such as its new zoom, told
+/// over its corner for a moment.
+#[derive(Clone)]
+pub struct Notice {
+    pub text: SharedString,
+    /// It is on show, or on its way out.
+    pub showing: bool,
+    /// It comes and goes at once: what it tells was done from the keyboard.
+    pub instant: bool,
 }
 
 #[derive(IntoElement)]
@@ -60,6 +97,8 @@ impl RenderOnce for PageArea {
                 tab,
                 pending,
                 progress,
+                notice,
+                floating,
             } => {
                 let on_area = self.on_area;
                 let key = |name: &'static str| ElementId::NamedInteger(name.into(), tab.as_u64());
@@ -91,6 +130,54 @@ impl RenderOnce for PageArea {
                         .right(px(RADIUS))
                         .child(ProgressLine::new(key("page-progress"), progress)),
                 )
+                // A notice is told under what floats in the same corner.
+                .when_some(notice, |area, notice| {
+                    let under = if floating.is_some() {
+                        FLOATING_ROOM
+                    } else {
+                        0.
+                    };
+                    // It comes as a tooltip does, and leaves faster.
+                    let timing = if notice.showing {
+                        Timing::TOOLTIP
+                    } else {
+                        Timing::FAST
+                    };
+                    let shown = motion::follow_from(
+                        key("page-notice"),
+                        0.,
+                        if notice.showing { 1. } else { 0. },
+                        timing.unless(notice.instant),
+                        window,
+                        cx,
+                    );
+                    area.when(shown > 0., |area| {
+                        area.child(
+                            div()
+                                .absolute()
+                                .top(px(CORNER_TOP + under))
+                                .right(px(CORNER_SIDE))
+                                .opacity(shown)
+                                .child(tooltip_chip(notice.text, None, cx)),
+                        )
+                    })
+                })
+                .children(floating.map(|floating| {
+                    // It comes down into its place from under the shell's
+                    // edge, and goes back the way it came. Reduced motion
+                    // keeps the fade and drops the travel.
+                    let rise = if cx.theme().reduced_motion() {
+                        0.
+                    } else {
+                        FLOATING_RISE * (1. - floating.shown)
+                    };
+                    div()
+                        .absolute()
+                        .top(px(CORNER_TOP - rise))
+                        .right(px(CORNER_SIDE))
+                        .opacity(floating.shown)
+                        .child(floating.element)
+                }))
             }
             // A surface joined to the shell around it, in the page's shape.
             Content::BuiltIn(page) => area.bg(colors.canvas).child(

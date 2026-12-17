@@ -15,13 +15,16 @@ mod choices;
 
 use crate::{
     blocking::{Blocking, Status},
+    blocking_figures::{Days, Hosts, Legend, Shares, grouped},
+    blocking_panel::kept_out,
     history_page, page_area,
     shell::{Intent, IntentHandler},
 };
-use blocker::DEFAULT_LISTS;
+use blocker::Ledger;
 use browser_core::{
     Command, Keymap, Settings,
     address::SEARCH_ENGINES,
+    blocking::{Category, Region, SiteRule},
     calendar::Clock,
     settings::{Appearance, Layout, Motion},
 };
@@ -38,6 +41,10 @@ use gpui::{
 use std::rc::Rc;
 
 const SELECT_WIDTH: f32 = 176.;
+/// How many days the count of refusals is drawn for.
+const DAYS_DRAWN: usize = 30;
+/// How many of those refused most are named.
+const HOSTS_NAMED: usize = 8;
 /// How many chords are shown for a command that has several.
 const CHORDS_SHOWN: usize = 2;
 
@@ -73,8 +80,11 @@ pub struct BlockingReport {
     status: Status,
     /// When the lists were fetched, in the user's words.
     fetched: Option<SharedString>,
-    /// How many requests were refused since the browser started.
-    refused: u64,
+    /// The names of the lists followed.
+    lists: Vec<&'static str>,
+    /// Everything refused since counting began.
+    ledger: Ledger,
+    clock: Clock,
 }
 
 impl BlockingReport {
@@ -85,20 +95,23 @@ impl BlockingReport {
             fetched: match status {
                 Status::Following {
                     fetched: Some(fetched),
-                } => Some(clock.when(fetched).into()),
+                    // Said inside a sentence.
+                } => Some(clock.when(fetched).replace("Yesterday", "yesterday").into()),
                 _ => None,
             },
-            refused: blocking.refused(),
+            lists: blocking.lists().map(|list| list.name).collect(),
+            ledger: blocking.ledger(),
+            clock: *clock,
         }
     }
 
     /// The state of blocking in a few words.
     fn summary(&self) -> SharedString {
-        let lists = DEFAULT_LISTS
-            .iter()
-            .map(|list| list.name)
-            .collect::<Vec<_>>()
-            .join(" and ");
+        let lists = match self.lists.as_slice() {
+            [] => "no list".to_string(),
+            [one] => (*one).to_string(),
+            [first @ .., last] => format!("{} and {last}", first.join(", ")),
+        };
         match (self.status, &self.fetched) {
             (Status::Off, _) => "Off.".into(),
             (Status::Preparing, _) => "Getting the filter lists…".into(),
@@ -218,6 +231,7 @@ impl SettingsPage {
         let (light, dark) = (&tokens::LIGHT, &tokens::DARK);
         let current = cx.theme().colors();
         let layout = self.settings.layout;
+        let frame = self.settings.frame();
         let theme = Appearance::ALL
             .iter()
             .fold(
@@ -228,9 +242,9 @@ impl SettingsPage {
                 |choices, appearance| {
                     let picture = match appearance {
                         // Half of each: it is one or the other with the system.
-                        Appearance::System => window_picture(light, dark, layout),
-                        Appearance::Light => window_picture(light, light, layout),
-                        Appearance::Dark => window_picture(dark, dark, layout),
+                        Appearance::System => window_picture(light, dark, frame),
+                        Appearance::Light => window_picture(light, light, frame),
+                        Appearance::Dark => window_picture(dark, dark, frame),
                     };
                     choices.option(picture, appearance.label())
                 },
@@ -243,7 +257,12 @@ impl SettingsPage {
             .fold(
                 Choices::new("layout", position(&Layout::ALL, layout)),
                 |choices, layout| {
-                    choices.option(window_picture(current, current, *layout), layout.label())
+                    let mut with = self.settings.clone();
+                    with.layout = *layout;
+                    choices.option(
+                        window_picture(current, current, with.frame()),
+                        layout.label(),
+                    )
                 },
             )
             .on_change(self.change(|settings, choice| settings.layout = Layout::ALL[choice]));
@@ -255,84 +274,271 @@ impl SettingsPage {
             )
             .shape(Shape::Rounded)
             .on_change(self.change(|settings, choice| settings.motion = Motion::ALL[choice]));
-        vec![card(
-            Card::new()
-                .title("Appearance")
-                .description("How the browser looks, and the sites in it."),
-            vec![
-                Row::new(
-                    "Theme",
-                    "Light, dark, or as your system is. Sites that have both follow.",
-                    theme,
-                )
-                .tall(),
-                Row::new(
-                    "Sidebar",
-                    "Which side of the window the sidebar stands on.",
-                    layouts,
-                )
-                .tall(),
-                Row::new(
-                    "Motion",
-                    "Reduced keeps fades and drops what travels across the screen.",
-                    motion,
-                ),
-            ],
-        )]
+        let mut window_rows = vec![
+            Row::new(
+                "Layout",
+                "Where the tabs are: listed in a sidebar, or along the top of the window.",
+                layouts,
+            )
+            .tall(),
+        ];
+        // Without a sidebar the address is at the top already.
+        if layout.has_sidebar() {
+            let toggle = self.change(|settings, on| settings.address_on_top = on == 1);
+            window_rows.push(Row::new(
+                "Address bar at the top",
+                "Gives the address a bar of its own over the page. The sidebar keeps the tabs.",
+                Switch::new("address-on-top", self.settings.address_on_top)
+                    .on_change(move |on, window, cx| toggle(usize::from(on), window, cx)),
+            ));
+        }
+        vec![
+            card(
+                Card::new()
+                    .title("Appearance")
+                    .description("How the browser looks, and the sites in it."),
+                vec![
+                    Row::new(
+                        "Theme",
+                        "Light, dark, or as your system is. Sites that have both follow.",
+                        theme,
+                    )
+                    .tall(),
+                    Row::new(
+                        "Motion",
+                        "Reduced keeps fades and drops what travels across the screen.",
+                        motion,
+                    ),
+                ],
+            ),
+            card(
+                Card::new()
+                    .title("Window")
+                    .description("What stands around the page."),
+                window_rows,
+            ),
+        ]
     }
 
-    /// The card of the blocker: whether it is on, what it did, and the
-    /// sites it leaves alone.
-    fn blocking(&self, cx: &App) -> AnyElement {
-        let colors = cx.theme().colors();
+    /// The cards of the blocker: what it keeps out, what it refused, and
+    /// the sites the user decided something for.
+    fn blocking(&self, cx: &App) -> Vec<AnyElement> {
         let toggle = self.change(|settings, on| settings.blocking = on == 1);
         let mut rows = vec![Row::new(
-            "Block ads and trackers",
-            format!(
-                "Requests for ads and trackers are refused before they leave your computer. \
-                 To leave a site alone, run “{}” from the command bar.",
-                Command::ToggleBlocking.label()
-            ),
+            "Block on every site",
+            "Requests the filter lists name are refused before they leave your computer. \
+             The eye in the address field has switches for the site you are on.",
             Switch::new("blocking", self.settings.blocking)
                 .on_change(move |on, window, cx| toggle(usize::from(on), window, cx)),
         )];
+        let mut cards = Vec::new();
         if self.settings.blocking {
-            rows.push(Row::new(
-                "Refused requests",
-                "Since the browser started.",
-                div()
-                    .text_size(px(tokens::TEXT_SM))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(colors.ink_2)
-                    .child(grouped(self.blocking.refused)),
-            ));
-            // An exempt site is named by its place among them: the settings
-            // hold them in the order they are shown.
-            let block_again = Rc::new(self.change(|settings, place| {
-                let site = settings.exempt_sites().nth(place).map(str::to_string);
-                if let Some(site) = site {
-                    settings.set_exempt(&site, false);
-                }
-            }));
-            for (place, site) in self.settings.exempt_sites().enumerate() {
-                let block_again = block_again.clone();
+            for category in Category::ALL {
+                let place = position(&Category::ALL, category);
+                let toggle = self.change(|settings, choice| {
+                    // The choice names the category and what to do with it.
+                    let category = Category::ALL[choice / 2];
+                    settings.set_blocked(category, choice % 2 == 1);
+                });
                 rows.push(Row::new(
-                    site.to_string(),
-                    "Nothing is blocked on this site.",
-                    Button::new(("block-again", place))
-                        .label("Block again")
-                        .size(ButtonSize::Sm)
-                        .shape(Shape::Rounded)
-                        .on_click(move |_, window, cx| block_again(place, window, cx)),
+                    category.label(),
+                    category.hint(),
+                    Switch::new(
+                        ("blocked", place),
+                        self.settings.blocked().contains(category),
+                    )
+                    .on_change(move |on, window, cx| {
+                        toggle(place * 2 + usize::from(on), window, cx)
+                    }),
                 ));
             }
+            let regions = Region::ALL
+                .iter()
+                .fold(
+                    Select::new(
+                        "blocking-region",
+                        self.settings
+                            .blocking_region
+                            .map_or(0, |region| position(&Region::ALL, region) + 1),
+                        px(SELECT_WIDTH),
+                    )
+                    .option("None"),
+                    |select, region| select.option(region.label()),
+                )
+                .on_change(self.change(|settings, choice| {
+                    settings.blocking_region =
+                        choice.checked_sub(1).map(|place| Region::ALL[place]);
+                }));
+            rows.push(Row::new(
+                "Another language",
+                "The lists of ads are made for sites in English. One more can be followed \
+                 for the sites of another language.",
+                regions,
+            ));
         }
-        card(
+        cards.push(card(
             Card::new()
-                .title("Ads and trackers")
+                .title("Blocker")
                 .description(self.blocking.summary()),
             rows,
+        ));
+        if self.settings.blocking {
+            cards.push(self.refused(cx));
+        }
+        let rules = self.settings.site_rules();
+        if !rules.is_empty() {
+            // A site is named by its place among them: the settings tell
+            // them in the order they are shown.
+            let block_again = Rc::new(self.change(|settings, place| {
+                let site = settings
+                    .site_rules()
+                    .get(place)
+                    .map(|(site, _)| site.to_string());
+                if let Some(site) = site {
+                    settings.forget_site(&site);
+                }
+            }));
+            let rows = rules
+                .into_iter()
+                .enumerate()
+                .map(|(place, (site, rule))| {
+                    let block_again = block_again.clone();
+                    let does = match rule {
+                        SiteRule::Exempt => "Nothing is blocked on this site.".to_string(),
+                        SiteRule::LetsThrough(these) => {
+                            let names: Vec<&str> =
+                                these.iter().map(|category| category.label()).collect();
+                            format!("Let through on this site: {}.", names.join(", "))
+                        }
+                    };
+                    Row::new(
+                        site.to_string(),
+                        does,
+                        Button::new(("block-again", place))
+                            .label("Block again")
+                            .size(ButtonSize::Sm)
+                            .shape(Shape::Rounded)
+                            .on_click(move |_, window, cx| block_again(place, window, cx)),
+                    )
+                })
+                .collect();
+            cards.push(card(
+                Card::new()
+                    .title("Sites")
+                    .description("Where the blocker does otherwise than everywhere."),
+                rows,
+            ));
+        }
+        cards
+    }
+
+    /// The card of what was refused: how much, of which kind, on which days
+    /// and to whom.
+    fn refused(&self, cx: &App) -> AnyElement {
+        let colors = cx.theme().colors();
+        let ledger = &self.blocking.ledger;
+        let clock = &self.blocking.clock;
+        let all = ledger.all();
+        let total = all.counts().total();
+        let heading = |text: &'static str| {
+            div()
+                .text_size(px(tokens::TEXT_SM))
+                .font_weight(FontWeight::MEDIUM)
+                .child(text)
+        };
+        let description = match ledger.since() {
+            Some(since) => format!(
+                "Counted here since {}: who was refused, never where you were.",
+                clock.date(since)
+            ),
+            None => format!(
+                "Nothing was refused yet. What is kept out is counted here: {}.",
+                kept_out(&self.settings)
+            ),
+        };
+        let card = Card::new().title("Refused").description(description);
+        if total == 0 {
+            return card.into_any_element();
+        }
+        let today = clock.today();
+        let days = ledger
+            .last_days(today, DAYS_DRAWN)
+            .into_iter()
+            .map(|(day, counts)| {
+                let date = if day == today {
+                    "Today".to_string()
+                } else {
+                    clock.date(day)
+                };
+                (SharedString::from(date), counts)
+            })
+            .collect();
+        let hosts = all
+            .top_hosts(HOSTS_NAMED)
+            .into_iter()
+            .map(|(host, count)| (SharedString::from(host.to_string()), count))
+            .collect();
+        let forget = {
+            let on_intent = self.on_intent.clone();
+            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                on_intent(Intent::ForgetBlockingCounts, window, cx)
+            }
+        };
+        let block = || div().flex().flex_col().gap(px(tokens::SPACE_3));
+        card.child(
+            CardBody::new().divided(true).child(
+                block()
+                    .child(
+                        div()
+                            .flex()
+                            .items_baseline()
+                            .gap(px(tokens::SPACE_2))
+                            .child(
+                                div()
+                                    .text_size(px(28.))
+                                    .line_height(px(32.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(grouped(total)),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(tokens::TEXT_SM))
+                                    .text_color(colors.ink_2)
+                                    .child(if total == 1 {
+                                        "request refused"
+                                    } else {
+                                        "requests refused"
+                                    }),
+                            ),
+                    )
+                    .child(Shares::new(all.counts()))
+                    .child(Legend::new(all.counts())),
+            ),
         )
+        .child(
+            CardBody::new().divided(true).child(
+                block()
+                    .child(heading("The last 30 days"))
+                    .child(Days::new(days)),
+            ),
+        )
+        .child(
+            CardBody::new().divided(true).child(
+                block()
+                    .child(heading("Refused most"))
+                    .child(Hosts::new(hosts)),
+            ),
+        )
+        .child(Row::new(
+            "Start counting over",
+            "Forget what was counted. Nothing else changes.",
+            Button::new("forget-blocking-counts")
+                .label("Start over")
+                .size(ButtonSize::Sm)
+                .shape(Shape::Rounded)
+                .on_click(forget),
+        ))
+        .into_any_element()
     }
 
     fn privacy(&self, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
@@ -370,8 +576,8 @@ impl SettingsPage {
                     on_intent(Intent::ClearHistory, window, cx);
                 }
             });
-        vec![
-            self.blocking(cx),
+        let mut cards = self.blocking(cx);
+        cards.extend([
             card(
                 Card::new()
                     .title("History")
@@ -411,7 +617,8 @@ impl SettingsPage {
                         }),
                 )],
             ),
-        ]
+        ]);
+        cards
     }
 
     fn shortcuts(&self, cx: &App) -> Vec<AnyElement> {
@@ -499,19 +706,6 @@ impl RenderOnce for SettingsPage {
                     .children(cards),
             )
     }
-}
-
-/// A count with its thousands set apart: 12,480.
-fn grouped(count: u64) -> String {
-    let digits = count.to_string();
-    let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
-    for (place, digit) in digits.chars().enumerate() {
-        if place > 0 && (digits.len() - place).is_multiple_of(3) {
-            grouped.push(',');
-        }
-        grouped.push(digit);
-    }
-    grouped
 }
 
 /// Where `choice` is among `choices`.
@@ -605,19 +799,5 @@ impl RenderOnce for Row {
                 )
                 .child(div().flex_none().child(self.control)),
         )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::grouped;
-
-    #[test]
-    fn thousands_are_set_apart() {
-        assert_eq!(grouped(0), "0");
-        assert_eq!(grouped(999), "999");
-        assert_eq!(grouped(1_000), "1,000");
-        assert_eq!(grouped(12_480), "12,480");
-        assert_eq!(grouped(1_234_567), "1,234,567");
     }
 }

@@ -20,12 +20,26 @@ Windows only for now. What works today:
 - A history page (`Ctrl+H`): the pages visited, the last first, searched by
   word and narrowed to a period.
 - Ads and trackers are blocked from the first start: requests that EasyList
-  and EasyPrivacy name are refused before they leave the computer. A site can
-  be exempted with the command "Block or allow ads on this site".
+  and EasyPrivacy name are refused before they leave the computer. Annoyances
+  (cookie notices, newsletter prompts, social buttons) can be blocked too, and
+  one more list followed for the sites of another language.
+- The address field says how many requests were refused on the page. Its
+  panel counts them by category and has switches for the site: block nothing
+  here, or let one category through.
+- The settings show what was refused over time: the total, the share of each
+  category, the last 30 days and the sites refused most. The count is kept on
+  the computer and names who was refused, never the pages visited.
+- Four layouts: the tabs in a sidebar on the left or on the right, a tab
+  strip over a bar with the address, or one compact row with both. With a
+  sidebar, the address can have a bar of its own at the top.
+- Find in page (`Ctrl+F`): a bar over the page's corner that marks the text
+  as it is typed, says how many times it is there and steps through the
+  places. A page that has its own use for `Ctrl+F` keeps it.
+- `Ctrl+Shift+C` copies the address of the page. That, and a page's new zoom,
+  is told for a moment over the page's corner.
 - Settings (`Ctrl+,`), sorted in tabs: startup and search engine; theme,
-  layout (the sidebar on the left or on the right) and motion; the blocker,
-  the history and clearing it; the keyboard shortcuts. They are kept in
-  `settings.json` in the profile.
+  motion and layout; the blocker, the history and clearing it; the keyboard
+  shortcuts. They are kept in `settings.json` in the profile.
 - The usual keys while a page has the keyboard: close, reopen, next and
   previous tab, tab by number, back, forward, reload, zoom, developer tools.
 - The session is restored on start; only the active tab is loaded, the others
@@ -71,8 +85,8 @@ Five crates, each a small interface over what it hides:
 | `crates/core` (`browser-core`) | The browser's own logic: the session, what typed text means, the keymap, the history, suggestions, the settings. | Nothing but itself. No UI toolkit, no engine: all of it is tested without a window. |
 | `crates/fndn` | The [fndn](https://github.com/ColinEspinas/fndn-ui) design system for GPUI. Tokens and icons are generated from fndn's spec files at build time. | GPUI. |
 | `crates/engine` | The web engine: pages, where they go in the window, what happens in them, and which of their requests may leave. | Chromium (through CEF) and Win32. Nothing outside this crate knows Chromium. |
-| `crates/blocker` | Whether a request is for an ad or a tracker, and the filter lists that say so, kept on disk. | Brave's `adblock` engine. No UI toolkit, no web engine, no network. |
-| `crates/app` (`browser`) | The shell: the window, the sidebar, the command bar, the built-in pages, and the loop that keeps the engine working. | The four crates above. |
+| `crates/blocker` | Whether a request is for an ad, a tracker or an annoyance, the filter lists that say so, kept on disk, and the count of what was refused. | Brave's `adblock` engine. No UI toolkit, no web engine, no network. |
+| `crates/app` (`browser`) | The shell: the window, the sidebar, the top bar and its tab strip, the command bar, the built-in pages, and the loop that keeps the engine working. | The four crates above. |
 
 A few rules hold the design together:
 
@@ -103,21 +117,27 @@ Three parts, none of which knows the two others' insides:
 - The engine asks a `RequestFilter` before each request a page makes for a
   resource, on Chromium's network thread, and refuses the request when the
   answer is no. It is never asked about the page the user chose to go to.
-- `blocker::Blocker` answers whether a request is named by the filter lists.
-  `blocker::Library` keeps the lists in the profile, says which are due (every
-  two days), and keeps the compiled blocker beside them so that a start does
-  not parse two megabytes of rules.
+- `blocker::Blocker` answers whether a request is named by the filter lists
+  of the categories that are wanted, and for which category. It holds one set
+  of rules per category, and an exception in one spares a request from the
+  others, as it would in a single set. `blocker::Library` keeps the lists in
+  the profile, says which are due (every two days), and keeps each category's
+  compiled rules beside them so that a start does not parse megabytes of
+  rules. `blocker::Ledger` counts the refusals: by category, by day (90 days
+  are kept) and by the site refused.
 - `app::blocking` joins them. Its `Guard` is the filter given to the engine:
-  the setting, the exempt sites and the current blocker behind locks. Its
+  the settings, the current blocker and the counts behind locks. It also
+  counts what was refused to each page since that page was last loaded. Its
   `Blocking` reads the library when the browser starts, has the engine fetch
   the lists that are due (through Chromium's network stack, without cookies),
-  and builds the next blocker off the main thread.
+  builds the next blocker off the main thread, and saves the ledger.
 
 Until the lists have arrived on the very first start, nothing is refused.
 What is not covered yet: requests made by a page's service worker and its
 WebSockets do not pass the filter, a request that is redirected is not asked
 about again, and nothing is hidden in the page itself, so the place of a
-refused ad can stay empty and consent banners stay.
+refused ad can stay empty, and of the annoyances only those a page loads
+from elsewhere are kept out.
 
 ### Motion
 

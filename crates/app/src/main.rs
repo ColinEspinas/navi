@@ -4,12 +4,17 @@
 // No terminal window alongside the browser's own, outside development.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod address_field;
 mod appearance;
 mod blocking;
+mod blocking_figures;
+mod blocking_panel;
 mod command_bar;
+mod find_bar;
 mod history_page;
 mod keys;
 mod logging;
+mod navigation;
 mod new_tab_page;
 mod page_area;
 mod pages;
@@ -18,6 +23,9 @@ mod settings_page;
 mod shell;
 mod sidebar;
 mod system;
+mod tab_face;
+mod tab_strip;
+mod top_bar;
 mod window_controls;
 
 use blocking::Guard;
@@ -73,7 +81,7 @@ fn start(profile: Profile, cx: &mut App) -> anyhow::Result<()> {
     appearance::apply(&settings, cx.window_appearance(), cx);
 
     // The engine asks the guard from its first request on.
-    let guard = Guard::new(&settings);
+    let guard = Guard::new(&settings, Guard::ledger_in(&profile.blocker_directory()));
     let (sender, events) = mpsc::unbounded();
     let engine = Rc::new(Engine::start(
         Config {

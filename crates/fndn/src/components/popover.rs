@@ -1,0 +1,183 @@
+//! fndn's popover: a small raised surface anchored to what opened it, with a
+//! title, a few words under it and a body.
+//!
+//! The surface is fndn's popup: it shows over whatever is around its anchor,
+//! is kept inside the window, comes with a fade and leaves with a shorter
+//! one, at once under the keyboard. It does not keep whether it is open: it
+//! is drawn open or closed as it is told, and says when the pointer was
+//! pressed anywhere else.
+//!
+//! Put it inside the element it is anchored to, which must be positioned
+//! (`relative`): the surface drops from that element's top left corner,
+//! moved by [`Popover::offset`], or from its top right corner when it is
+//! asked to stand at the [end](Popover::end).
+
+use crate::{
+    ActiveTheme as _, Elevated as _, elevation,
+    motion::{self, Timing},
+    tokens,
+};
+use gpui::{
+    Anchor, AnyElement, App, ElementId, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement, Pixels, Point, RenderOnce, SharedString, Styled as _, Window, anchored,
+    deferred, div, point, prelude::FluentBuilder as _, px,
+};
+use std::{rc::Rc, sync::Arc};
+
+/// A popover is never narrower than this.
+const MIN_WIDTH: f32 = 200.;
+/// Nor wider, unless it is given a width.
+const MAX_WIDTH: f32 = 320.;
+
+type DismissHandler = Rc<dyn Fn(&mut Window, &mut App) + 'static>;
+
+#[derive(IntoElement)]
+pub struct Popover {
+    id: ElementId,
+    open: bool,
+    offset: Point<Pixels>,
+    end: bool,
+    width: Option<Pixels>,
+    title: Option<SharedString>,
+    description: Option<SharedString>,
+    children: Vec<AnyElement>,
+    on_dismiss: Option<DismissHandler>,
+}
+
+impl Popover {
+    pub fn new(id: impl Into<ElementId>, open: bool) -> Self {
+        Self {
+            id: id.into(),
+            open,
+            offset: point(px(0.), px(0.)),
+            end: false,
+            width: None,
+            title: None,
+            description: None,
+            children: Vec::new(),
+            on_dismiss: None,
+        }
+    }
+
+    /// How far from the top left corner of its anchor the surface drops.
+    pub fn offset(mut self, offset: Point<Pixels>) -> Self {
+        self.offset = offset;
+        self
+    }
+
+    /// Stands at the end of its anchor: the surface drops from the anchor's
+    /// top right corner and its right side stays on the anchor's, for what
+    /// is opened from the end of a wide anchor.
+    pub fn end(mut self) -> Self {
+        self.end = true;
+        self
+    }
+
+    /// A width of its own, in place of the width of what it holds.
+    pub fn width(mut self, width: Pixels) -> Self {
+        self.width = Some(width);
+        self
+    }
+
+    pub fn title(mut self, title: impl Into<SharedString>) -> Self {
+        self.title = Some(title.into());
+        self
+    }
+
+    pub fn description(mut self, description: impl Into<SharedString>) -> Self {
+        self.description = Some(description.into());
+        self
+    }
+
+    /// Called when the pointer is pressed outside the open popover.
+    pub fn on_dismiss(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_dismiss = Some(Rc::new(handler));
+        self
+    }
+}
+
+impl ParentElement for Popover {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
+    }
+}
+
+impl RenderOnce for Popover {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = cx.theme().colors();
+        let shadows = cx.theme().shadows();
+        let part =
+            |name: &'static str| ElementId::NamedChild(Arc::new(self.id.clone()), name.into());
+        let instant = window.last_input_was_keyboard();
+        // From nothing: a popover that is drawn for the first time open comes
+        // as one that was just opened.
+        let shown = motion::follow_from(
+            part("shown"),
+            0.,
+            if self.open { 1. } else { 0. },
+            if self.open {
+                Timing::POPUP
+            } else {
+                Timing::FAST
+            }
+            .unless(instant),
+            window,
+            cx,
+        );
+        let holder = div().absolute().top_0().map(|holder| match self.end {
+            true => holder.right_0(),
+            false => holder.left_0(),
+        });
+        if shown <= 0. {
+            return holder;
+        }
+        let surface = div()
+            .id(part("surface"))
+            .occlude()
+            .flex()
+            .flex_col()
+            .gap(px(tokens::SPACE_1))
+            .map(|surface| match self.width {
+                Some(width) => surface.w(width),
+                None => surface.min_w(px(MIN_WIDTH)).max_w(px(MAX_WIDTH)),
+            })
+            .p(px(tokens::SPACE_3))
+            .rounded(px(tokens::RADIUS_CARD))
+            .bg(colors.surface)
+            .elevated(px(tokens::RADIUS_CARD), elevation(shadows.raised))
+            .text_size(px(tokens::TEXT_SM))
+            .text_color(colors.ink)
+            .font_family(cx.theme().font_family())
+            .opacity(shown)
+            .when_some(self.on_dismiss.filter(|_| self.open), |surface, dismiss| {
+                surface.on_mouse_down_out(move |_, window, cx| dismiss(window, cx))
+            })
+            .when_some(self.title, |surface, title| {
+                surface.child(div().min_w_0().font_weight(FontWeight::MEDIUM).child(title))
+            })
+            .when_some(self.description, |surface, description| {
+                surface.child(
+                    div()
+                        .text_size(px(tokens::TEXT_XS))
+                        .text_color(colors.ink_2)
+                        .child(description),
+                )
+            })
+            .children(self.children);
+        // Drawn after everything else, so over it, and kept inside the window.
+        holder.child(
+            deferred(
+                anchored()
+                    .anchor(if self.end {
+                        Anchor::TopRight
+                    } else {
+                        Anchor::TopLeft
+                    })
+                    .snap_to_window_with_margin(px(8.))
+                    .offset(self.offset)
+                    .child(surface),
+            )
+            .with_priority(1),
+        )
+    }
+}

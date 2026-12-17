@@ -35,6 +35,13 @@ pub enum Command {
     /// Has the blocker leave the site of the active tab alone, or stop
     /// leaving it alone.
     ToggleBlocking,
+    /// Puts the address of the active tab's page on the clipboard.
+    CopyAddress,
+    /// Opens the bar that looks for a text in the active tab's page.
+    FindInPage,
+    /// Shows what the blocker does on the page of the active tab, or hides
+    /// it again.
+    ShowBlocking,
 }
 
 impl Command {
@@ -47,6 +54,8 @@ impl Command {
         Command::NextTab,
         Command::PreviousTab,
         Command::EditAddress,
+        Command::CopyAddress,
+        Command::FindInPage,
         Command::ToggleSidebar,
         Command::Back,
         Command::Forward,
@@ -57,6 +66,7 @@ impl Command {
         Command::ResetZoom,
         Command::OpenDevTools,
         Command::ToggleBlocking,
+        Command::ShowBlocking,
         Command::ShowHistory,
         Command::OpenSettings,
         Command::ShowCommands,
@@ -73,6 +83,8 @@ impl Command {
             Command::SelectTab(_) => "Go to tab",
             Command::SelectLastTab => "Go to last tab",
             Command::EditAddress => "Edit address",
+            Command::CopyAddress => "Copy the address of this page",
+            Command::FindInPage => "Find in page",
             Command::ToggleSidebar => "Toggle sidebar",
             Command::Back => "Back",
             Command::Forward => "Forward",
@@ -86,6 +98,7 @@ impl Command {
             Command::OpenSettings => "Settings",
             Command::ShowHistory => "History",
             Command::ToggleBlocking => "Block or allow ads on this site",
+            Command::ShowBlocking => "Show what is blocked on this page",
         }
     }
 }

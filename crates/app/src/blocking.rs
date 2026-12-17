@@ -1,29 +1,31 @@
-//! Keeping ads and trackers out of pages.
+//! Keeping ads, trackers and annoyances out of pages.
 //!
 //! Two sides take part, and each has its half here:
 //!
 //! * The engine asks, on its own threads and before each request a page
-//!   makes, whether the request may leave. The [`Guard`] answers. It is all
-//!   the engine knows of blocking.
+//!   makes, whether the request may leave. The [`Guard`] answers, as the
+//!   user's settings have it for the page, and counts what it refuses. It is
+//!   all the engine knows of blocking.
 //! * [`Blocking`] keeps the guard supplied. It reads the filter lists kept in
 //!   the profile when the browser starts, fetches through the engine those
-//!   that are due, and makes a blocker of them away from the main thread.
+//!   that are due, and makes a blocker of them away from the main thread. It
+//!   also keeps the count of what was refused in the profile.
 //!
 //! Until a blocker is ready, which on the very first start means until the
 //! lists have arrived, nothing is refused.
 
 use crate::system;
-use blocker::{Blocker, FilterList, Library};
-use browser_core::{Settings, address};
-use engine::{Engine, FetchError, FetchId, RequestFilter, ResourceKind, ResourceRequest};
+use blocker::{Blocker, FilterList, Ledger, Library, Refusal, Selection, Tally};
+use browser_core::Settings;
+use engine::{Engine, FetchError, FetchId, PageId, RequestFilter, ResourceKind, ResourceRequest};
 use gpui::{Context, Task};
 use std::{
-    collections::{HashMap, HashSet},
-    path::PathBuf,
+    collections::HashMap,
+    path::{Path, PathBuf},
     rc::Rc,
     sync::{
-        Arc, RwLock,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc, Mutex, RwLock,
+        atomic::{AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -32,27 +34,63 @@ use std::{
 /// far less often: when the library says so.
 const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 
+/// How often the count of refusals is looked at, for what shows it.
+const COUNT_EVERY: Duration = Duration::from_secs(1);
+
+/// How long refusals may wait before their count is written to the profile.
+const SAVE_COUNT_EVERY: Duration = Duration::from_secs(60);
+
+const LEDGER: &str = "ledger.json";
+
 /// What the engine asks before a page makes a request.
 pub struct Guard {
-    on: AtomicBool,
+    settings: RwLock<Arc<Settings>>,
     blocker: RwLock<Option<Arc<Blocker>>>,
-    /// The sites left alone, as [`address::site_of`] names them.
-    exempt: RwLock<HashSet<String>>,
+    record: Mutex<Record>,
+    /// How many requests were refused since the browser started.
     refused: AtomicU64,
 }
 
+/// What was refused.
+#[derive(Default)]
+struct Record {
+    ledger: Ledger,
+    /// The ledger changed since it was last taken to be saved.
+    unsaved: bool,
+    /// What was refused to the page each tab is on.
+    pages: HashMap<PageId, OnPage>,
+}
+
+/// What was refused to one page, since it was last fetched.
+#[derive(Default)]
+struct OnPage {
+    /// The page, by its address without the fragment and by which fetching
+    /// of its tab it is. Going elsewhere changes the first; reloading, the
+    /// second.
+    url: String,
+    load: u32,
+    tally: Tally,
+}
+
 impl Guard {
-    /// A guard that does as `settings` say. It refuses nothing until it is
-    /// given a blocker.
-    pub fn new(settings: &Settings) -> Arc<Self> {
-        let guard = Self {
-            on: AtomicBool::new(false),
+    /// A guard that does as `settings` say, and counts on from `ledger`. It
+    /// refuses nothing until it is given a blocker.
+    pub fn new(settings: &Settings, ledger: Ledger) -> Arc<Self> {
+        Arc::new(Self {
+            settings: RwLock::new(Arc::new(settings.clone())),
             blocker: RwLock::new(None),
-            exempt: RwLock::new(HashSet::new()),
+            record: Mutex::new(Record {
+                ledger,
+                ..Record::default()
+            }),
             refused: AtomicU64::new(0),
-        };
-        guard.follow(settings);
-        Arc::new(guard)
+        })
+    }
+
+    /// The count of refusals kept in `directory`, which a guard counts on
+    /// from.
+    pub fn ledger_in(directory: &Path) -> Ledger {
+        Ledger::open(&directory.join(LEDGER))
     }
 
     /// The guard as the engine asks it.
@@ -66,41 +104,112 @@ impl Guard {
         self.refused.load(Ordering::Relaxed)
     }
 
-    fn allows(&self, request: &ResourceRequest) -> bool {
-        if !self.on.load(Ordering::Relaxed) {
-            return true;
+    /// What was refused to the page at `url` in the tab of `page`, since it
+    /// was last fetched.
+    pub fn on_page(&self, page: PageId, url: &str) -> Tally {
+        self.record
+            .lock()
+            .ok()
+            .and_then(|record| {
+                let on_page = record.pages.get(&page)?;
+                (on_page.url == without_fragment(url)).then(|| on_page.tally.clone())
+            })
+            .unwrap_or_default()
+    }
+
+    /// Everything refused since counting began.
+    pub fn ledger(&self) -> Ledger {
+        self.record
+            .lock()
+            .map_or_else(|_| Ledger::default(), |record| record.ledger.clone())
+    }
+
+    /// Forgets what was refused to a page whose tab is gone.
+    pub fn forget_page(&self, page: PageId) {
+        if let Ok(mut record) = self.record.lock() {
+            record.pages.remove(&page);
         }
+    }
+
+    /// Starts counting over.
+    pub fn forget_counts(&self) {
+        if let Ok(mut record) = self.record.lock() {
+            record.ledger = Ledger::default();
+            record.unsaved = true;
+        }
+    }
+
+    fn allows(&self, request: &ResourceRequest) -> bool {
         // A lock is poisoned only if a thread panicked while it changed what
         // is behind it. Then nothing is refused: better an ad than no page.
+        let Some(settings) = self.settings.read().ok().map(|settings| settings.clone()) else {
+            return true;
+        };
+        if !settings.blocking {
+            return true;
+        }
+        self.see(request);
+        let wanted = settings.blocked_on(&request.page_url);
+        if wanted.is_empty() {
+            return true;
+        }
         let Some(blocker) = self.blocker.read().ok().and_then(|blocker| blocker.clone()) else {
             return true;
         };
-        let exempt = self.exempt.read().map_or(true, |exempt| {
-            exempt.contains(address::site_of(&request.page_url))
-        });
-        if exempt {
-            return true;
+        let refusal = blocker.blocks(
+            &blocker::Request {
+                url: &request.url,
+                page_url: &request.page_url,
+                kind: kind_of(request.kind),
+            },
+            wanted,
+        );
+        match refusal {
+            Some(refusal) => {
+                self.count(request, &refusal);
+                false
+            }
+            None => true,
         }
-        let blocked = blocker.blocks(&blocker::Request {
-            url: &request.url,
-            page_url: &request.page_url,
-            kind: kind_of(request.kind),
-        });
-        if blocked {
-            self.refused.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Starts the count of a page over when the request is the first seen of
+    /// a page, or of a new fetching of it.
+    fn see(&self, request: &ResourceRequest) {
+        let Ok(mut record) = self.record.lock() else {
+            return;
+        };
+        let url = without_fragment(&request.page_url);
+        let on_page = record.pages.entry(request.page).or_default();
+        if on_page.load != request.load || on_page.url != url {
+            *on_page = OnPage {
+                url: url.to_string(),
+                load: request.load,
+                tally: Tally::default(),
+            };
         }
-        !blocked
+    }
+
+    fn count(&self, request: &ResourceRequest, refusal: &Refusal) {
+        self.refused.fetch_add(1, Ordering::Relaxed);
+        let Ok(mut record) = self.record.lock() else {
+            return;
+        };
+        record.ledger.record(refusal, system::today());
+        record.unsaved = true;
+        if let Some(on_page) = record.pages.get_mut(&request.page) {
+            on_page.tally.record(refusal);
+        }
     }
 
     fn follow(&self, settings: &Settings) {
-        self.on.store(settings.blocking, Ordering::Relaxed);
-        if let Ok(mut exempt) = self.exempt.write() {
-            *exempt = settings.exempt_sites().map(str::to_string).collect();
+        if let Ok(mut current) = self.settings.write() {
+            *current = Arc::new(settings.clone());
         }
     }
 
     fn is_on(&self) -> bool {
-        self.on.load(Ordering::Relaxed)
+        self.settings.read().is_ok_and(|settings| settings.blocking)
     }
 
     fn give(&self, blocker: Arc<Blocker>) {
@@ -112,6 +221,18 @@ impl Guard {
     fn has_blocker(&self) -> bool {
         self.blocker.read().is_ok_and(|blocker| blocker.is_some())
     }
+
+    /// The ledger, when it changed since it was last taken.
+    fn take_unsaved(&self) -> Option<Ledger> {
+        let mut record = self.record.lock().ok()?;
+        std::mem::take(&mut record.unsaved).then(|| record.ledger.clone())
+    }
+}
+
+/// An address without what follows `#`, which names a place in the page and
+/// not another page.
+fn without_fragment(url: &str) -> &str {
+    url.split_once('#').map_or(url, |(page, _)| page)
 }
 
 fn kind_of(kind: ResourceKind) -> blocker::Kind {
@@ -126,6 +247,14 @@ fn kind_of(kind: ResourceKind) -> blocker::Kind {
         ResourceKind::Fetch => blocker::Kind::Fetch,
         ResourceKind::Ping => blocker::Kind::Ping,
         ResourceKind::Other => blocker::Kind::Other,
+    }
+}
+
+/// The lists the user's choices have the blocker follow.
+fn selection_of(settings: &Settings) -> Selection {
+    Selection {
+        categories: settings.blocked(),
+        region: settings.blocking_region,
     }
 }
 
@@ -146,28 +275,35 @@ pub enum Status {
 pub struct Blocking {
     guard: Arc<Guard>,
     library: Library,
+    directory: PathBuf,
     engine: Rc<Engine>,
+    /// The lists followed, as the settings last had it.
+    selection: Selection,
     /// The lists on their way, by the fetch that brings each.
     fetching: HashMap<FetchId, &'static FilterList>,
     last_fetch: u64,
-    /// A list arrived since the last blocker was made.
+    /// The lists to make a blocker of changed since the last one was made.
     lists_changed: bool,
     /// A blocker is being made.
     making: Option<Task<()>>,
 }
 
 impl Blocking {
-    /// Starts supplying `guard` from the lists kept in `directory`.
+    /// Starts supplying `guard` from the lists kept in `directory`, as
+    /// `settings` choose them.
     pub fn new(
         guard: Arc<Guard>,
+        settings: &Settings,
         directory: PathBuf,
         engine: Rc<Engine>,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut blocking = Self {
             guard,
-            library: Library::open(directory),
+            library: Library::open(&directory),
+            directory,
             engine,
+            selection: selection_of(settings),
             fetching: HashMap::new(),
             last_fetch: 0,
             lists_changed: false,
@@ -185,6 +321,32 @@ impl Blocking {
             }
         })
         .detach();
+        cx.spawn(async move |blocking, cx| {
+            let mut told = 0;
+            let mut since_saved = Duration::ZERO;
+            loop {
+                cx.background_executor().timer(COUNT_EVERY).await;
+                since_saved += COUNT_EVERY;
+                let save = since_saved >= SAVE_COUNT_EVERY;
+                if save {
+                    since_saved = Duration::ZERO;
+                }
+                let watched = blocking.update(cx, |blocking, cx| {
+                    // What shows the count is drawn again when it moved.
+                    let refused = blocking.guard.refused();
+                    if std::mem::replace(&mut told, refused) != refused {
+                        cx.notify();
+                    }
+                    if save {
+                        blocking.save();
+                    }
+                });
+                if watched.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         blocking
     }
 
@@ -193,7 +355,7 @@ impl Blocking {
             Status::Off
         } else if self.guard.has_blocker() {
             Status::Following {
-                fetched: self.library.fetched(),
+                fetched: self.library.fetched(self.selection),
             }
         } else if self.making.is_some() || !self.fetching.is_empty() {
             Status::Preparing
@@ -202,16 +364,58 @@ impl Blocking {
         }
     }
 
-    /// How many requests were refused since the browser started.
-    pub fn refused(&self) -> u64 {
-        self.guard.refused()
+    /// The lists followed.
+    pub fn lists(&self) -> impl Iterator<Item = &'static FilterList> + use<> {
+        self.selection.lists()
+    }
+
+    /// What was refused to the page at `url` in the tab of `page`, since it
+    /// was last fetched.
+    pub fn on_page(&self, page: PageId, url: &str) -> Tally {
+        self.guard.on_page(page, url)
+    }
+
+    /// Everything refused since counting began.
+    pub fn ledger(&self) -> Ledger {
+        self.guard.ledger()
+    }
+
+    /// Forgets what was refused to a page whose tab is gone.
+    pub fn forget_page(&self, page: PageId) {
+        self.guard.forget_page(page);
+    }
+
+    /// Starts counting over, in the profile too.
+    pub fn forget_counts(&mut self, cx: &mut Context<Self>) {
+        self.guard.forget_counts();
+        self.save();
+        cx.notify();
+    }
+
+    /// Writes the count of refusals to the profile, when it changed.
+    pub fn save(&self) {
+        let Some(ledger) = self.guard.take_unsaved() else {
+            return;
+        };
+        if let Err(error) = ledger.save(&self.directory.join(LEDGER)) {
+            log::error!("the count of refused requests could not be saved: {error:#}");
+        }
     }
 
     /// Does as `settings` say from now on.
     pub fn follow(&mut self, settings: &Settings, cx: &mut Context<Self>) {
         self.guard.follow(settings);
-        // Turned on after a start without it: the lists were not fetched.
+        let selection = selection_of(settings);
+        let chosen_anew = std::mem::replace(&mut self.selection, selection) != selection;
+        // Lists chosen just now, or turned on after a start without them,
+        // were not fetched.
         self.fetch_due_lists(cx);
+        if chosen_anew {
+            // Of the lists that are here already. Those on their way make
+            // another when they arrive.
+            self.lists_changed = true;
+            self.make_blocker(cx);
+        }
         cx.notify();
     }
 
@@ -249,7 +453,7 @@ impl Blocking {
         if !self.guard.is_on() {
             return;
         }
-        for list in self.library.due(system::now()) {
+        for list in self.library.due(self.selection, system::now()) {
             if self
                 .fetching
                 .values()
@@ -266,18 +470,19 @@ impl Blocking {
         cx.notify();
     }
 
-    /// Makes a blocker of the lists in the library and gives it to the
-    /// guard. One is made at a time: lists that arrive meanwhile are for the
-    /// next.
+    /// Makes a blocker of the lists followed that are in the library, and
+    /// gives it to the guard. One is made at a time: what changes meanwhile
+    /// is for the next.
     fn make_blocker(&mut self, cx: &mut Context<Self>) {
         if self.making.is_some() {
             return;
         }
         self.lists_changed = false;
         let library = self.library.clone();
+        let selection = self.selection;
         let made = cx
             .background_executor()
-            .spawn(async move { library.blocker().map(Arc::new) });
+            .spawn(async move { library.blocker(selection).map(Arc::new) });
         self.making = Some(cx.spawn(async move |blocking, cx| {
             let blocker = made.await;
             // Fails only when the browser is closing.
@@ -298,21 +503,36 @@ impl Blocking {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use blocker::Category;
 
-    const RULES: &str = "[Adblock Plus 2.0]\n||ads.example^\n";
+    const ADS: &str = "[Adblock Plus 2.0]\n||ads.example^\n";
+    const TRACKERS: &str = "[Adblock Plus 2.0]\n||stats.example^\n";
 
     fn guard(settings: &Settings) -> Arc<Guard> {
-        let guard = Guard::new(settings);
-        guard.give(Arc::new(Blocker::following([RULES.to_string()])));
+        let guard = Guard::new(settings, Ledger::default());
+        guard.give(Arc::new(Blocker::following([
+            (Category::Ads, ADS.to_string()),
+            (Category::Trackers, TRACKERS.to_string()),
+        ])));
         guard
     }
 
-    fn ad_on(page_url: &str) -> ResourceRequest {
+    fn request(url: &str, page_url: &str) -> ResourceRequest {
         ResourceRequest {
-            url: "https://ads.example/show.js".to_string(),
+            page: PageId(1),
+            load: 1,
+            url: url.to_string(),
             page_url: page_url.to_string(),
             kind: ResourceKind::Script,
         }
+    }
+
+    fn ad_on(page_url: &str) -> ResourceRequest {
+        request("https://ads.example/show.js", page_url)
+    }
+
+    fn statistics_on(page_url: &str) -> ResourceRequest {
+        request("https://eu.stats.example/collect", page_url)
     }
 
     #[test]
@@ -321,16 +541,25 @@ mod tests {
         let filter = guard.filter();
         assert!(!filter(&ad_on("https://news.example/")));
         assert!(!filter(&ad_on("https://news.example/")));
-        assert!(filter(&ResourceRequest {
-            url: "https://news.example/app.js".to_string(),
-            ..ad_on("https://news.example/")
-        }));
-        assert_eq!(guard.refused(), 2);
+        assert!(!filter(&statistics_on("https://news.example/")));
+        assert!(filter(&request(
+            "https://news.example/app.js",
+            "https://news.example/"
+        )));
+        assert_eq!(guard.refused(), 3);
+
+        let counts = guard.ledger().all().counts();
+        assert_eq!(counts.of(Category::Ads), 2);
+        assert_eq!(counts.of(Category::Trackers), 1);
+        assert_eq!(
+            guard.ledger().all().top_hosts(2),
+            [("ads.example", 2), ("stats.example", 1)]
+        );
     }
 
     #[test]
     fn nothing_is_refused_before_there_is_a_blocker() {
-        let guard = Guard::new(&Settings::default());
+        let guard = Guard::new(&Settings::default(), Ledger::default());
         assert!(guard.allows(&ad_on("https://news.example/")));
         assert_eq!(guard.refused(), 0);
     }
@@ -355,5 +584,62 @@ mod tests {
         settings.set_exempt("https://news.example/", false);
         guard.follow(&settings);
         assert!(!guard.allows(&ad_on("https://news.example/article")));
+    }
+
+    #[test]
+    fn a_category_is_let_through_where_the_user_said_and_everywhere_when_off() {
+        let mut settings = Settings::default();
+        settings.set_let_through("https://news.example/", Category::Trackers, true);
+        let guard = guard(&settings);
+        assert!(guard.allows(&statistics_on("https://news.example/")));
+        assert!(!guard.allows(&ad_on("https://news.example/")));
+        assert!(!guard.allows(&statistics_on("https://other.example/")));
+
+        settings.set_blocked(Category::Ads, false);
+        guard.follow(&settings);
+        assert!(guard.allows(&ad_on("https://other.example/")));
+    }
+
+    #[test]
+    fn a_page_is_told_what_was_refused_to_it_since_it_was_fetched() {
+        let guard = guard(&Settings::default());
+        let page = "https://news.example/article";
+        assert!(!guard.allows(&ad_on(page)));
+        assert!(!guard.allows(&statistics_on("https://news.example/article#comments")));
+        assert_eq!(guard.on_page(PageId(1), page).counts().total(), 2);
+        // Another tab, and another page in this one, were refused nothing.
+        assert_eq!(guard.on_page(PageId(2), page).counts().total(), 0);
+        assert_eq!(
+            guard
+                .on_page(PageId(1), "https://news.example/")
+                .counts()
+                .total(),
+            0
+        );
+
+        // Reloaded: counted from nothing, also before anything is refused.
+        let reloaded = ResourceRequest {
+            load: 2,
+            ..request("https://news.example/app.js", page)
+        };
+        assert!(guard.allows(&reloaded));
+        assert_eq!(guard.on_page(PageId(1), page).counts().total(), 0);
+
+        guard.forget_page(PageId(1));
+        assert_eq!(guard.on_page(PageId(1), page).counts().total(), 0);
+        // What the pages were refused stays counted for all.
+        assert_eq!(guard.ledger().all().counts().total(), 2);
+    }
+
+    #[test]
+    fn the_count_is_taken_to_be_saved_once_for_each_change() {
+        let guard = guard(&Settings::default());
+        assert!(guard.take_unsaved().is_none());
+        assert!(!guard.allows(&ad_on("https://news.example/")));
+        assert!(guard.take_unsaved().is_some());
+        assert!(guard.take_unsaved().is_none());
+
+        guard.forget_counts();
+        assert_eq!(guard.take_unsaved(), Some(Ledger::default()));
     }
 }

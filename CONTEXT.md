@@ -11,16 +11,28 @@ The browser's own interface: everything in the window that is not a page.
 _Avoid_: chrome, UI, frontend
 
 **Sidebar**:
-The column of the shell that shows where the user is and lists their tabs.
-_Avoid_: tab strip, tab bar, panel
+The column of the shell that lists the user's tabs and, unless the layout puts it at the top, shows where they are.
+_Avoid_: tab bar, panel, drawer
 
 **Rail**:
 The sidebar folded to a narrow column of icons.
 _Avoid_: collapsed sidebar, mini sidebar
 
 **Layout**:
-How the window is arranged: which side of the page the sidebar stands on.
-_Avoid_: arrangement, position, side
+How the window is arranged: whether the tabs are listed in a sidebar, on which side of the page, or run along the top of the window, and where the address field is.
+_Avoid_: arrangement, position, mode
+
+**Tab strip**:
+The tabs as a row along the top of the window, in the layouts that have no sidebar.
+_Avoid_: tab bar, tabs row
+
+**Top bar**:
+What runs along the top of the window: the window's own buttons, and with them what the layout puts there of the address field and the tab strip.
+_Avoid_: title bar, toolbar, header
+
+**Address field**:
+The pill that shows where the user is. Pressing it opens the command bar on that address: nothing is typed in the field itself. It is in the sidebar or in the top bar, as the layout has it.
+_Avoid_: address bar, URL bar, omnibox
 
 **Command bar**:
 The single field, shown over the page, through which the user goes anywhere: an address, a search, an open tab, a page visited before. A command named in it can be run from it too.
@@ -86,7 +98,11 @@ Which chord runs which command.
 _Avoid_: keybindings, shortcuts
 
 **Reserved chord**:
-A chord of the keymap. A page never receives it: the shell takes it first.
+A chord of the keymap that a page never receives: the shell takes it first. Most chords of the keymap are reserved.
+
+**Page-first chord**:
+A chord of the keymap that pages use too, such as the one that finds: a page that has the keyboard receives it, and the shell takes it only when the page made nothing of it.
+_Avoid_: fallback shortcut, soft shortcut
 
 **Destination**:
 Where typed text leads: an address to open, or a search for the text.
@@ -110,19 +126,39 @@ _Avoid_: history view, history list, recents
 A stretch of days counted back from today, by which the history page narrows what it lists: today, yesterday, earlier this week.
 _Avoid_: range, time filter
 
+**Find bar**:
+The bar that floats over a corner of the page while the user looks for a text in it: it holds the text and says how many times it was found.
+_Avoid_: search bar, find box, find toolbar
+
+**Notice**:
+A few words told for a moment over a corner of the page about what was just done to it: its new zoom, or that its address was copied.
+_Avoid_: toast, badge, snackbar
+
 ### Keeping things out
 
 **Blocker**:
-What keeps ads and trackers out of pages: it refuses the requests a page makes that the filter lists name.
+What keeps ads, trackers and annoyances out of pages: it refuses the requests a page makes that the filter lists name.
 _Avoid_: ad blocker, shield, content blocker
 
+**Category**:
+A kind of thing the blocker keeps out: ads, trackers, or annoyances (cookie notices, newsletter prompts, social buttons). The user chooses which categories are blocked, everywhere and on each site.
+_Avoid_: type, level, mode
+
 **Filter list**:
-A published list of rules that name ads and trackers, such as EasyList. The blocker follows the lists the browser fetches and keeps in the profile.
+A published list of rules that name what belongs to one category, such as EasyList for ads. The blocker follows the lists of the blocked categories, which the browser fetches and keeps in the profile.
 _Avoid_: blocklist, rules, subscription
+
+**Refusal**:
+One request the blocker did not let a page make: the category it was refused for, and the site it was going to.
+_Avoid_: block, hit, blocked request
 
 **Exempt site**:
 A site the user told the blocker to leave alone: nothing is refused on its pages.
 _Avoid_: allowlisted site, whitelisted site, trusted site
+
+**Let through**:
+What a category is on a site where the user told the blocker not to refuse it, while it stays blocked elsewhere.
+_Avoid_: allowed, unblocked, exception
 
 ### What it runs on and keeps
 

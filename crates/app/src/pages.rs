@@ -8,7 +8,7 @@ use browser_core::{
     Session, TabId,
     pages::{self, LivePages, PageOp},
 };
-use engine::{Engine, HostWindow, PageId, PageLook, Rect, Zoom};
+use engine::{Engine, HostWindow, Overlay, PageId, PageLook, Rect, Zoom};
 use gpui::{Bounds, Pixels};
 use std::{
     collections::{HashMap, HashSet},
@@ -24,6 +24,8 @@ pub struct Pages {
     /// The colour each page paints behind its content, for those that name one.
     backgrounds: HashMap<TabId, [u8; 3]>,
     area: Option<Rect>,
+    /// Where the shell has something over the page that wants the pointer.
+    overlay: Option<Overlay>,
     inert: bool,
 }
 
@@ -32,7 +34,7 @@ pub fn tab_of(page: PageId) -> TabId {
     TabId::from_u64(page.0)
 }
 
-fn page_of(tab: TabId) -> PageId {
+pub fn page_of(tab: TabId) -> PageId {
     PageId(tab.as_u64())
 }
 
@@ -45,17 +47,21 @@ impl Pages {
             started: HashSet::new(),
             backgrounds: HashMap::new(),
             area: None,
+            overlay: None,
             inert: false,
         }
     }
 
-    /// Makes the engine's pages those of the session's tabs.
-    pub fn sync(&mut self, session: &Session) {
+    /// Makes the engine's pages those of the session's tabs. Tells which
+    /// pages were closed for it.
+    pub fn sync(&mut self, session: &Session) -> Vec<PageId> {
+        let mut closed = Vec::new();
         for op in pages::plan(session, &self.live) {
             match &op {
                 PageOp::Open { tab, url } => self.engine.open_page(page_of(*tab), self.host, url),
                 PageOp::Close { tab } => {
                     self.engine.close_page(page_of(*tab));
+                    closed.push(page_of(*tab));
                     self.started.remove(tab);
                     self.backgrounds.remove(tab);
                 }
@@ -64,6 +70,7 @@ impl Pages {
             }
             self.live.apply(&op);
         }
+        closed
     }
 
     /// Where the visible page goes: `bounds` in the window, at the window's scale.
@@ -156,6 +163,40 @@ impl Pages {
 
     pub fn zoom(&self, tab: TabId, zoom: Zoom) {
         self.engine.zoom(page_of(tab), zoom);
+    }
+
+    /// Looks for `text` in the page of a tab; for the same text again, goes
+    /// on to the next place it is, or back to the one before when not
+    /// `forward`. The engine reports what it finds.
+    pub fn find(&self, tab: TabId, text: &str, forward: bool) {
+        self.engine.find(page_of(tab), text, forward);
+    }
+
+    /// Ends the search of a tab's page.
+    pub fn stop_finding(&self, tab: TabId) {
+        if self.has_page(tab) {
+            self.engine.stop_finding(page_of(tab));
+        }
+    }
+
+    /// Where the shell has something of its own over the page that wants the
+    /// pointer, such as the find bar, with the radius of its corners.
+    /// `None` when there is nothing.
+    pub fn set_overlay(&mut self, overlay: Option<(Bounds<Pixels>, Pixels)>, scale: f32) {
+        let device = |length: Pixels| (f32::from(length) * scale).round() as i32;
+        let overlay = overlay.map(|(bounds, radius)| Overlay {
+            rect: Rect {
+                x: device(bounds.origin.x),
+                y: device(bounds.origin.y),
+                width: device(bounds.size.width),
+                height: device(bounds.size.height),
+            },
+            radius: device(radius),
+        });
+        if self.overlay != overlay {
+            self.overlay = overlay;
+            self.engine.set_overlays(overlay.into_iter().collect());
+        }
     }
 
     pub fn open_dev_tools(&self, tab: TabId) {

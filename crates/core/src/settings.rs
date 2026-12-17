@@ -3,9 +3,12 @@
 //! Settings are kept in the profile. A setting missing from the saved file
 //! takes its default, so a file written by an older version still loads.
 
-use crate::address::{self, SearchEngine};
+use crate::{
+    address::{self, SearchEngine},
+    blocking::{Categories, Category, Region, SiteRule},
+};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
@@ -14,14 +17,23 @@ pub struct Settings {
     pub motion: Motion,
     /// The bang of the engine a plain search goes to.
     search: String,
-    /// Where the sidebar stands in the window.
+    /// Where the tabs are in the window.
     pub layout: Layout,
+    /// Whether the address has a bar of its own at the top of the window,
+    /// in a layout that could keep it in the sidebar.
+    pub address_on_top: bool,
     /// Whether the browser starts with the tabs of the last time.
     pub restore_tabs: bool,
-    /// Whether the blocker keeps ads and trackers out of pages.
+    /// Whether the blocker keeps anything out of pages.
     pub blocking: bool,
+    /// What the blocker keeps out, where it is at work.
+    blocked: BTreeSet<Category>,
+    /// A language whose sites the blocker follows more lists for.
+    pub blocking_region: Option<Region>,
     /// The sites the blocker leaves alone, as [`address::site_of`] names them.
     exempt_sites: BTreeSet<String>,
+    /// What the blocker lets through on some sites, by site.
+    let_through: BTreeMap<String, BTreeSet<Category>>,
 }
 
 impl Default for Settings {
@@ -31,14 +43,44 @@ impl Default for Settings {
             motion: Motion::default(),
             search: address::DEFAULT_SEARCH.bang.to_string(),
             layout: Layout::default(),
+            address_on_top: false,
             restore_tabs: true,
             blocking: true,
+            blocked: BTreeSet::from([Category::Ads, Category::Trackers]),
+            blocking_region: None,
             exempt_sites: BTreeSet::new(),
+            let_through: BTreeMap::new(),
         }
     }
 }
 
 impl Settings {
+    /// What the window shows around the page.
+    pub fn frame(&self) -> Frame {
+        match self.layout {
+            Layout::SidebarLeft | Layout::SidebarRight => Frame {
+                sidebar: Some(if self.layout == Layout::SidebarLeft {
+                    Side::Left
+                } else {
+                    Side::Right
+                }),
+                top: if self.address_on_top {
+                    Top::Address
+                } else {
+                    Top::Bare
+                },
+            },
+            Layout::TabStrip => Frame {
+                sidebar: None,
+                top: Top::TabsOverAddress,
+            },
+            Layout::Compact => Frame {
+                sidebar: None,
+                top: Top::OneRow,
+            },
+        }
+    }
+
     /// The engine a plain search goes to. The default one when the saved
     /// choice names an engine this version does not know.
     pub fn search_engine(&self) -> &'static SearchEngine {
@@ -49,9 +91,89 @@ impl Settings {
         self.search = engine.bang.to_string();
     }
 
-    /// The sites the blocker leaves alone, in the order of the alphabet.
-    pub fn exempt_sites(&self) -> impl Iterator<Item = &str> {
-        self.exempt_sites.iter().map(String::as_str)
+    /// What the blocker keeps out where it is at work, whether or not it is
+    /// turned on.
+    pub fn blocked(&self) -> Categories {
+        self.blocked.iter().copied().collect()
+    }
+
+    /// Has the blocker keep `category` out, or no longer.
+    pub fn set_blocked(&mut self, category: Category, blocked: bool) {
+        if blocked {
+            self.blocked.insert(category);
+        } else {
+            self.blocked.remove(&category);
+        }
+    }
+
+    /// What the blocker keeps out of the page at `url`, all the user's
+    /// choices counted: nothing when it is off, or the site exempt.
+    pub fn blocked_on(&self, url: &str) -> Categories {
+        if !self.blocking {
+            return Categories::NONE;
+        }
+        let site = address::site_of(url);
+        if self.exempt_sites.contains(site) {
+            return Categories::NONE;
+        }
+        let let_through = self.let_through.get(site);
+        self.blocked
+            .iter()
+            .copied()
+            .filter(|category| !let_through.is_some_and(|these| these.contains(category)))
+            .collect()
+    }
+
+    /// Whether the user let `category` through on the site of `url`.
+    pub fn lets_through(&self, url: &str, category: Category) -> bool {
+        self.let_through
+            .get(address::site_of(url))
+            .is_some_and(|these| these.contains(&category))
+    }
+
+    /// Lets `category` through on the site of `url`, or no longer.
+    pub fn set_let_through(&mut self, url: &str, category: Category, through: bool) {
+        let site = address::site_of(url);
+        if through {
+            self.let_through
+                .entry(site.to_string())
+                .or_default()
+                .insert(category);
+        } else if let Some(these) = self.let_through.get_mut(site) {
+            these.remove(&category);
+            if these.is_empty() {
+                self.let_through.remove(site);
+            }
+        }
+    }
+
+    /// The sites the user decided something for, in the order of the
+    /// alphabet, each with what was decided.
+    pub fn site_rules(&self) -> Vec<(&str, SiteRule)> {
+        let exempt = self
+            .exempt_sites
+            .iter()
+            .map(|site| (site.as_str(), SiteRule::Exempt));
+        let let_through = self
+            .let_through
+            .iter()
+            .filter(|(site, _)| !self.exempt_sites.contains(*site))
+            .map(|(site, these)| {
+                (
+                    site.as_str(),
+                    SiteRule::LetsThrough(these.iter().copied().collect()),
+                )
+            });
+        let mut rules: Vec<_> = exempt.chain(let_through).collect();
+        rules.sort_by_key(|(site, _)| *site);
+        rules
+    }
+
+    /// Forgets what the user decided for `site`: the blocker is at work
+    /// there as it is everywhere.
+    pub fn forget_site(&mut self, site: &str) {
+        self.exempt_sites.remove(site);
+        self.let_through.remove(site);
     }
 
     /// Whether the blocker leaves the site of `url` alone.
@@ -93,25 +215,69 @@ impl Appearance {
     }
 }
 
-/// How the window is laid out: where the sidebar stands beside the page.
+/// How the window is laid out: where the tabs are.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Layout {
+    /// The tabs are a list in a sidebar on the left of the page.
     #[default]
     SidebarLeft,
     SidebarRight,
+    /// The tabs are a strip over a bar with the address, as browsers long
+    /// had them.
+    TabStrip,
+    /// One row at the top holds the address and the tabs.
+    Compact,
 }
 
 impl Layout {
-    pub const ALL: [Layout; 2] = [Layout::SidebarLeft, Layout::SidebarRight];
+    pub const ALL: [Layout; 4] = [
+        Layout::SidebarLeft,
+        Layout::SidebarRight,
+        Layout::TabStrip,
+        Layout::Compact,
+    ];
 
-    /// The side of the window the sidebar stands on.
     pub fn label(self) -> &'static str {
         match self {
-            Layout::SidebarLeft => "Left",
-            Layout::SidebarRight => "Right",
+            Layout::SidebarLeft => "Sidebar left",
+            Layout::SidebarRight => "Sidebar right",
+            Layout::TabStrip => "Tab strip",
+            Layout::Compact => "Compact",
         }
     }
+
+    /// Whether the tabs are in a sidebar, which could hold the address too.
+    pub fn has_sidebar(self) -> bool {
+        matches!(self, Layout::SidebarLeft | Layout::SidebarRight)
+    }
+}
+
+/// What the window shows around the page, as the layout has it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Frame {
+    /// The side the sidebar stands on, when there is one.
+    pub sidebar: Option<Side>,
+    pub top: Top,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
+}
+
+/// What runs along the top of the window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Top {
+    /// Nothing of the browser's: the address and the tabs are in the sidebar.
+    Bare,
+    /// A bar with the address. The tabs are in the sidebar.
+    Address,
+    /// A strip of tabs over a bar with the address.
+    TabsOverAddress,
+    /// One row with the address, then the tabs.
+    OneRow,
 }
 
 /// How much the shell moves.
@@ -156,6 +322,58 @@ mod tests {
     }
 
     #[test]
+    fn the_layout_says_what_stands_around_the_page() {
+        let frame = |layout, address_on_top| {
+            Settings {
+                layout,
+                address_on_top,
+                ..Settings::default()
+            }
+            .frame()
+        };
+        assert_eq!(
+            frame(Layout::SidebarLeft, false),
+            Frame {
+                sidebar: Some(Side::Left),
+                top: Top::Bare
+            }
+        );
+        assert_eq!(
+            frame(Layout::SidebarRight, true),
+            Frame {
+                sidebar: Some(Side::Right),
+                top: Top::Address
+            }
+        );
+        // Without a sidebar the address is at the top, whatever was chosen
+        // for the layouts that have one.
+        for address_on_top in [false, true] {
+            assert_eq!(
+                frame(Layout::TabStrip, address_on_top),
+                Frame {
+                    sidebar: None,
+                    top: Top::TabsOverAddress
+                }
+            );
+            assert_eq!(
+                frame(Layout::Compact, address_on_top),
+                Frame {
+                    sidebar: None,
+                    top: Top::OneRow
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn a_layout_saved_by_an_older_version_still_loads() {
+        let settings: Settings =
+            serde_json::from_str(r#"{ "layout": "sidebar-right" }"#).expect("settings that load");
+        assert_eq!(settings.layout, Layout::SidebarRight);
+        assert!(!settings.address_on_top);
+    }
+
+    #[test]
     fn settings_come_back_as_they_were_saved() {
         let mut settings = Settings {
             motion: Motion::Reduced,
@@ -181,10 +399,79 @@ mod tests {
         settings.set_exempt("https://www.example.com/shop?item=1", true);
         assert!(settings.exempts("https://example.com/"));
         assert!(!settings.exempts("https://other.example/"));
-        assert_eq!(settings.exempt_sites().collect::<Vec<_>>(), ["example.com"]);
+        assert_eq!(settings.site_rules(), [("example.com", SiteRule::Exempt)]);
 
         settings.set_exempt("https://example.com/about", false);
         assert!(!settings.exempts("https://example.com/"));
+    }
+
+    #[test]
+    fn ads_and_trackers_are_kept_out_unless_the_user_says_otherwise() {
+        let mut settings = Settings::default();
+        let everywhere = settings.blocked_on("https://news.example/");
+        assert_eq!(
+            everywhere.iter().collect::<Vec<_>>(),
+            [Category::Ads, Category::Trackers]
+        );
+
+        settings.set_blocked(Category::Annoyances, true);
+        settings.set_blocked(Category::Ads, false);
+        assert_eq!(
+            settings
+                .blocked_on("https://news.example/")
+                .iter()
+                .collect::<Vec<_>>(),
+            [Category::Trackers, Category::Annoyances]
+        );
+
+        settings.blocking = false;
+        assert!(settings.blocked_on("https://news.example/").is_empty());
+        assert!(settings.blocked().contains(Category::Trackers));
+    }
+
+    #[test]
+    fn a_category_is_let_through_on_one_site_only() {
+        let mut settings = Settings::default();
+        settings.set_let_through("https://www.shop.example/basket", Category::Trackers, true);
+        assert!(settings.lets_through("https://shop.example/", Category::Trackers));
+        assert_eq!(
+            settings
+                .blocked_on("https://shop.example/pay")
+                .iter()
+                .collect::<Vec<_>>(),
+            [Category::Ads]
+        );
+        assert!(
+            settings
+                .blocked_on("https://news.example/")
+                .contains(Category::Trackers)
+        );
+        assert_eq!(
+            settings.site_rules(),
+            [(
+                "shop.example",
+                SiteRule::LetsThrough([Category::Trackers].into_iter().collect())
+            )]
+        );
+
+        settings.set_let_through("https://shop.example/", Category::Trackers, false);
+        assert!(settings.site_rules().is_empty());
+    }
+
+    #[test]
+    fn what_was_decided_for_a_site_is_forgotten_together() {
+        let mut settings = Settings::default();
+        settings.set_exempt("https://shop.example/", true);
+        settings.set_let_through("https://shop.example/", Category::Ads, true);
+        assert_eq!(settings.site_rules(), [("shop.example", SiteRule::Exempt)]);
+
+        settings.forget_site("shop.example");
+        assert!(settings.site_rules().is_empty());
+        assert!(
+            settings
+                .blocked_on("https://shop.example/")
+                .contains(Category::Ads)
+        );
     }
 
     #[test]

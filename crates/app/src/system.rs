@@ -8,6 +8,15 @@ pub fn now() -> u64 {
         .map_or(0, |since| since.as_secs())
 }
 
+/// Today, as the number of days since the Unix epoch where the user is.
+pub fn today() -> i64 {
+    browser_core::calendar::Clock {
+        now: now(),
+        utc_offset: utc_offset(),
+    }
+    .today()
+}
+
 /// Whether the user asked their system to show fewer animations.
 #[cfg(windows)]
 pub fn prefers_reduced_motion() -> bool {

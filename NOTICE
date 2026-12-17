@@ -36,5 +36,9 @@ adblock-rust
 Filter lists
 ------------
 The browser fetches EasyList and EasyPrivacy (https://easylist.to) when it
-runs. They are not part of this repository. They are dual licensed, GPL-3.0
-or later and CC BY-SA 3.0 or later, by their authors.
+runs and, when the user asks for them, Fanboy's Annoyance List and one of the
+supplements to EasyList for the sites of another language (EasyList China,
+Dutch, Germany, Italy, Polish, Portuguese and Spanish, Liste FR, RU AdList),
+from easylist.to and easylist-downloads.adblockplus.org. They are not part of
+this repository. Each is under the license its authors give it, which its
+header names: for most, GPL-3.0 or later and CC BY-SA 3.0 or later.

@@ -14,6 +14,7 @@ adblock = { version = "0.13.7", default-features = false, features = [
     "full-regex-handling",
 ] }
 anyhow.workspace = true
+browser-core.workspace = true
 log.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -19,7 +19,10 @@ use std::{
     cell::RefCell,
     collections::{HashMap, HashSet, VecDeque},
     os::raw::c_int,
-    sync::OnceLock,
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicU32, Ordering},
+    },
     time::Duration,
 };
 
@@ -27,6 +30,7 @@ use std::{
 #[derive(Debug)]
 pub enum Op {
     ReserveKeys(Vec<KeyPress>),
+    TakeUnusedKeys(Vec<KeyPress>),
     SetLook(PageLook),
     Open {
         page: PageId,
@@ -48,6 +52,12 @@ pub enum Op {
         fresh: bool,
     },
     Zoom(PageId, Zoom),
+    Find {
+        page: PageId,
+        text: String,
+        forward: bool,
+    },
+    StopFinding(PageId),
     OpenDevTools(PageId),
     Fetch {
         id: FetchId,
@@ -83,6 +93,8 @@ struct Page {
     background: Option<Option<[u8; 3]>>,
     /// Keeps the page's answers about its background coming.
     background_answers: Option<Registration>,
+    /// The site the page was on and its zoom level, when last looked at.
+    zoom: Option<(String, f64)>,
 }
 
 #[derive(Default)]
@@ -98,6 +110,8 @@ struct State {
     look: PageLook,
     arrangement: Arrangement,
     reserved_keys: HashSet<KeyPress>,
+    /// The keys the application takes when a page left them unused.
+    unused_keys: HashSet<KeyPress>,
     /// The page the application gave the keyboard to.
     keyboard: Option<PageId>,
     /// The browsers CEF has created and not yet destroyed.
@@ -273,12 +287,55 @@ pub fn pump() {
     }
     destroy_doomed_windows();
     do_message_loop_work();
+    report_zoom();
     let again = state(|state| {
         state.pumping = false;
         std::mem::take(&mut state.pump_again)
     });
     if again {
         wake_now();
+    }
+}
+
+/// Tells the application when the zoom of the page in view changed.
+///
+/// CEF does not say when it does, and the application is not alone in
+/// changing it: the mouse wheel does too, in the page. So it is looked at
+/// after each round of work.
+fn report_zoom() {
+    let Some(page) = state(|state| state.arrangement.shown) else {
+        return;
+    };
+    let Some(now) = browser_of(page).and_then(|browser| zoom_of(&browser)) else {
+        return;
+    };
+    let level = state(|state| {
+        let page = state.pages.get_mut(&page)?;
+        if page.zoom.as_ref() == Some(&now) {
+            return None;
+        }
+        let level = now.1;
+        let before = page.zoom.replace(now)?;
+        // Each site has its own zoom: going to another site is not zooming.
+        (Some(&before.0) == page.zoom.as_ref().map(|now| &now.0)).then_some(level)
+    });
+    if let Some(level) = level {
+        // A level is a power of 1.2.
+        send_page(page, PageEvent::Zoomed(1.2f64.powf(level) as f32));
+    }
+}
+
+/// The site a page is on and its zoom level.
+fn zoom_of(browser: &Browser) -> Option<(String, f64)> {
+    let url = CefString::from(&browser.main_frame()?.url()).to_string();
+    Some((site_of(&url).to_string(), browser.host()?.zoom_level()))
+}
+
+/// The part of an address that names its site: `https://example.org`.
+fn site_of(url: &str) -> &str {
+    match url.match_indices('/').nth(2) {
+        Some((end, _)) => &url[..end],
+        None => url,
     }
 }
 
@@ -298,6 +355,7 @@ fn carry_out(op: Op) {
     log::debug!("carrying out {op:?}");
     match op {
         Op::ReserveKeys(keys) => state(|state| state.reserved_keys = keys.into_iter().collect()),
+        Op::TakeUnusedKeys(keys) => state(|state| state.unused_keys = keys.into_iter().collect()),
         Op::Open { page, host, url } => open(page, host, &url),
         Op::Close(page) => {
             let browser = state(|state| {
@@ -311,7 +369,14 @@ fn carry_out(op: Op) {
             }
         }
         Op::Show(page) => {
-            state(|state| state.arrangement.shown = Some(page));
+            state(|state| {
+                state.arrangement.shown = Some(page);
+                // Its zoom may have changed while it was out of sight, with
+                // another page of its site: that is not news.
+                if let Some(page) = state.pages.get_mut(&page) {
+                    page.zoom = None;
+                }
+            });
             lay_out();
             // It may have changed its colours while it was out of sight.
             if let Some(browser) = browser_of(page) {
@@ -380,15 +445,38 @@ fn carry_out(op: Op) {
                 }
             }
         }
+        Op::Find {
+            page,
+            text,
+            forward,
+        } => {
+            if let Some(host) = browser_of(page).and_then(|browser| browser.host()) {
+                // Chromium tells a new search from a step of the last one by
+                // the text. What CEF calls a follow-up is what makes it mark
+                // a place and bring it into view: without it, the places are
+                // only counted.
+                host.find(
+                    Some(&CefString::from(text.as_str())),
+                    c_int::from(forward),
+                    0,
+                    1,
+                );
+            }
+        }
+        Op::StopFinding(page) => {
+            if let Some(host) = browser_of(page).and_then(|browser| browser.host()) {
+                // Nothing stays selected where the last place found was.
+                host.stop_finding(1);
+            }
+        }
         Op::Zoom(page, zoom) => {
             if let Some(host) = browser_of(page).and_then(|browser| browser.host()) {
-                // A level is a power of 1.2: half a level is about 10%.
-                let level = match zoom {
-                    Zoom::In => host.zoom_level() + 0.5,
-                    Zoom::Out => host.zoom_level() - 0.5,
-                    Zoom::Reset => 0.,
-                };
-                host.set_zoom_level(level.clamp(-7.5, 9.));
+                // Chromium's own steps: 90%, 100%, 110%, 125%, and so on.
+                host.zoom(match zoom {
+                    Zoom::In => ZoomCommand::IN,
+                    Zoom::Out => ZoomCommand::OUT,
+                    Zoom::Reset => ZoomCommand::RESET,
+                });
             }
         }
         Op::Fetch { id, url } => fetch(id, &url),
@@ -413,6 +501,7 @@ fn open(page: PageId, host: HostWindow, url: &str) {
                 icon_url: None,
                 background: None,
                 background_answers: None,
+                zoom: None,
             },
         )
     });
@@ -430,7 +519,7 @@ fn open(page: PageId, host: HostWindow, url: &str) {
         style: window.style & !win32::VISIBLE_STYLE,
         ..window
     };
-    let mut client = PageClient::new(page);
+    let mut client = PageClient::new(page, Arc::new(AtomicU32::new(0)));
     let settings = BrowserSettings {
         background_color: opaque(state(|state| state.look.background)),
         ..Default::default()
@@ -742,6 +831,8 @@ wrap_browser_process_handler! {
 wrap_client! {
     struct PageClient {
         page: PageId,
+        // Counts the times the page in the tab was fetched.
+        loads: Arc<AtomicU32>,
     }
 
     impl Client {
@@ -758,13 +849,50 @@ wrap_client! {
         }
 
         fn request_handler(&self) -> Option<RequestHandler> {
-            Some(PageRequests::new(self.page))
+            Some(PageRequests::new(self.page, self.loads.clone()))
         }
 
         fn keyboard_handler(&self) -> Option<KeyboardHandler> {
             Some(PageKeyboard::new(self.page))
         }
+
+        fn find_handler(&self) -> Option<FindHandler> {
+            Some(PageFind::new(self.page))
+        }
     }
+}
+
+wrap_find_handler! {
+    struct PageFind {
+        page: PageId,
+    }
+
+    impl FindHandler {
+        /// Chromium tells what it has found as it goes through the page.
+        fn on_find_result(
+            &self,
+            _browser: Option<&mut Browser>,
+            identifier: c_int,
+            count: c_int,
+            _selection_rect: Option<&cef::Rect>,
+            active_match_ordinal: c_int,
+            final_update: c_int,
+        ) {
+            log::debug!(
+                "{:?} found {count}, at {active_match_ordinal} (search {identifier}, final: {final_update})",
+                self.page
+            );
+            let (current, total) = found(count, active_match_ordinal);
+            send_page(self.page, PageEvent::Found { current, total });
+        }
+    }
+}
+
+/// What a find result says, as counts: Chromium says -1 for what it does
+/// not know yet.
+fn found(count: c_int, active: c_int) -> (u32, u32) {
+    let total = u32::try_from(count).unwrap_or(0);
+    (u32::try_from(active).unwrap_or(0).min(total), total)
 }
 
 wrap_life_span_handler! {
@@ -1009,6 +1137,7 @@ wrap_load_handler! {
 wrap_request_handler! {
     struct PageRequests {
         page: PageId,
+        loads: Arc<AtomicU32>,
     }
 
     impl RequestHandler {
@@ -1020,13 +1149,18 @@ wrap_request_handler! {
             _frame: Option<&mut Frame>,
             request: Option<&mut Request>,
             _is_navigation: c_int,
-            _is_download: c_int,
+            is_download: c_int,
             request_initiator: Option<&CefString>,
             _disable_default_handling: Option<&mut c_int>,
         ) -> Option<ResourceRequestHandler> {
             let filter = FILTER.get()?;
             let request = request?;
-            let kind = kind_of(request.resource_type())?;
+            let resource = request.resource_type();
+            // A download leaves the page where it is.
+            if matches!(resource, ResourceType::MAIN_FRAME) && is_download == 0 {
+                self.loads.fetch_add(1, Ordering::Relaxed);
+            }
+            let kind = kind_of(resource)?;
             let text = |text: CefStringUserfree| CefString::from(&text).to_string();
             // The page in the tab, or failing that who the engine says the
             // request is for.
@@ -1038,6 +1172,8 @@ wrap_request_handler! {
                 .or_else(|| request_initiator.map(CefString::to_string))
                 .unwrap_or_default();
             let asked = ResourceRequest {
+                page: self.page,
+                load: self.loads.load(Ordering::Relaxed),
                 url: text(request.url()),
                 page_url,
                 kind,
@@ -1098,12 +1234,50 @@ wrap_keyboard_handler! {
             send_page(self.page, PageEvent::KeyPressed(press));
             1
         }
+
+        /// Called with a key the page made nothing of. Those the application
+        /// asked for when unused are its own from here.
+        fn on_key_event(
+            &self,
+            _browser: Option<&mut Browser>,
+            event: Option<&KeyEvent>,
+            _os_event: Option<&mut sys::MSG>,
+        ) -> c_int {
+            let Some(event) = event.filter(|event| event.type_ == KeyEventType::RAWKEYDOWN) else {
+                return 0;
+            };
+            let Some(press) = keys::key_press(event.windows_key_code, event.modifiers) else {
+                return 0;
+            };
+            if !state(|state| state.unused_keys.contains(&press)) {
+                return 0;
+            }
+            send_page(self.page, PageEvent::KeyPressed(press));
+            1
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_found_is_counted_from_what_chromium_says() {
+        assert_eq!(found(12, 3), (3, 12));
+        // Not known yet, or nowhere in the page.
+        assert_eq!(found(-1, -1), (0, 0));
+        assert_eq!(found(0, 0), (0, 0));
+        // The place marked is one of those found.
+        assert_eq!(found(2, 5), (2, 2));
+    }
+
+    #[test]
+    fn a_site_is_named_by_the_start_of_its_addresses() {
+        assert_eq!(site_of("https://example.org/a/b?c"), "https://example.org");
+        assert_eq!(site_of("https://example.org"), "https://example.org");
+        assert_eq!(site_of("about:blank"), "about:blank");
+    }
 
     #[test]
     fn the_application_is_asked_about_resources_and_not_about_the_page() {

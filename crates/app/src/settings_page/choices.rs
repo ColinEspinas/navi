@@ -8,7 +8,7 @@
 //! every measure in them is a multiple of four: on a display scaled by 125%
 //! their parts still fall on whole device pixels.
 
-use browser_core::settings::Layout;
+use browser_core::settings::{Frame, Side, Top};
 use fndn::{
     ActiveTheme as _, Elevated as _, Icon, IconName,
     motion::{self, Timing, faded, mix},
@@ -162,21 +162,25 @@ impl RenderOnce for Choices {
     }
 }
 
-/// The browser's window, very small: the sidebar with a few tabs and the
-/// page beside it, laid out as `layout` says. Its left half is in the
-/// colours of `left` and its right half in those of `right`: one palette
-/// twice shows a theme, two show a window that follows the system.
+/// The browser's window, very small: the page and what `frame` puts around
+/// it of the tabs and the address. Its left half is in the colours of `left`
+/// and its right half in those of `right`: one palette twice shows a theme,
+/// two show a window that follows the system.
 ///
 /// It is made of two halves that each round their outer corners, and no
 /// part of it reaches a corner: it needs no clipping.
-pub fn window_picture(left: &'static Palette, right: &'static Palette, layout: Layout) -> Div {
+pub fn window_picture(left: &'static Palette, right: &'static Palette, frame: Frame) -> Div {
     const HALF: f32 = PICTURE_WIDTH / 2.;
     const SIDEBAR: f32 = 32.;
     const GUTTER: f32 = 4.;
     const PAGE_RADIUS: f32 = 4.;
+    /// A tab, and the address in the row it shares with the tabs.
+    const TAB: f32 = 12.;
+    const ROW_ADDRESS: f32 = 20.;
 
+    // Everything written in the window is a short line.
+    let mark = |color: Rgba| div().flex_none().h(px(4.)).rounded(px(2.)).bg(color);
     let sidebar = |palette: &'static Palette| {
-        let tab = |color: Rgba| div().w(px(16.)).h(px(4.)).rounded(px(2.)).bg(color);
         div()
             .flex()
             .flex_col()
@@ -185,11 +189,67 @@ pub fn window_picture(left: &'static Palette, right: &'static Palette, layout: L
             .pt(px(12.))
             .px(px(8.))
             .gap(px(4.))
-            .child(tab(palette.ink_2))
-            .child(tab(palette.line_strong))
-            .child(tab(palette.line_strong))
+            .child(mark(palette.ink_2).w(px(16.)))
+            .child(mark(palette.line_strong).w(px(16.)))
+            .child(mark(palette.line_strong).w(px(16.)))
     };
-    let page = |palette: &'static Palette| div().flex_1().my(px(GUTTER)).bg(palette.surface);
+    // What a half shows of the bar at the top: the tabs as marks, the one in
+    // view darker, and the address as a longer, lighter one that runs on
+    // into the other half.
+    let bar = |palette: &'static Palette, first: bool| {
+        let row = || div().flex().flex_none().h(px(8.)).pt(px(4.)).gap(px(4.));
+        let tab = |color: Rgba| mark(color).w(px(TAB));
+        let address = || {
+            let address = mark(palette.line).flex_1();
+            if first {
+                address.rounded_r(px(0.))
+            } else {
+                address.rounded_l(px(0.))
+            }
+        };
+        let rows = match (frame.top, first) {
+            (Top::Bare, _) => vec![],
+            (Top::Address, true) => vec![row().child(address())],
+            (Top::Address, false) => vec![row().pr(px(8.)).child(address())],
+            (Top::TabsOverAddress, true) => vec![
+                row()
+                    .child(tab(palette.ink_2))
+                    .child(tab(palette.line_strong))
+                    .child(tab(palette.line_strong)),
+                row().child(address()),
+            ],
+            (Top::TabsOverAddress, false) => vec![row(), row().child(address())],
+            (Top::OneRow, true) => vec![
+                row()
+                    .child(mark(palette.line).w(px(ROW_ADDRESS)))
+                    .child(tab(palette.ink_2))
+                    .child(tab(palette.line_strong)),
+            ],
+            (Top::OneRow, false) => vec![row().child(tab(palette.line_strong))],
+        };
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .pb(px(GUTTER))
+            .children(rows)
+    };
+    let column = |palette: &'static Palette, first: bool| {
+        let page = div().flex_1().bg(palette.surface);
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .child(bar(palette, first))
+            .child(if first {
+                page.rounded_l(px(PAGE_RADIUS))
+            } else {
+                page.rounded_r(px(PAGE_RADIUS))
+            })
+            .child(div().flex_none().h(px(GUTTER)))
+    };
     let gutter = || div().flex_none().w(px(GUTTER));
     let half = |palette: &'static Palette| {
         div()
@@ -199,31 +259,29 @@ pub fn window_picture(left: &'static Palette, right: &'static Palette, layout: L
             .h_full()
             .bg(palette.canvas)
     };
-    let left_half = half(left).rounded_l(px(PICTURE_RADIUS));
-    let right_half = half(right).rounded_r(px(PICTURE_RADIUS));
-
-    let (left_half, right_half) = match layout {
-        Layout::SidebarLeft => (
-            left_half
-                .child(sidebar(left))
-                .child(page(left).rounded_l(px(PAGE_RADIUS))),
-            right_half
-                .child(page(right).rounded_r(px(PAGE_RADIUS)))
-                .child(gutter()),
-        ),
-        Layout::SidebarRight => (
-            left_half
-                .child(gutter())
-                .child(page(left).rounded_l(px(PAGE_RADIUS))),
-            right_half
-                .child(page(right).rounded_r(px(PAGE_RADIUS)))
-                .child(sidebar(right)),
-        ),
+    // The page keeps a gutter on the sides the sidebar is not on.
+    let beside = |palette: &'static Palette, side: Side| {
+        if frame.sidebar == Some(side) {
+            sidebar(palette)
+        } else {
+            gutter()
+        }
     };
+
     div()
         .flex()
         .w(px(PICTURE_WIDTH))
         .h(px(PICTURE_HEIGHT))
-        .child(left_half)
-        .child(right_half)
+        .child(
+            half(left)
+                .rounded_l(px(PICTURE_RADIUS))
+                .child(beside(left, Side::Left))
+                .child(column(left, true)),
+        )
+        .child(
+            half(right)
+                .rounded_r(px(PICTURE_RADIUS))
+                .child(column(right, false))
+                .child(beside(right, Side::Right)),
+        )
 }
