@@ -19,14 +19,15 @@ use crate::{
     blocking::{Blocking, Guard},
     blocking_panel::{self, BlockingPanel},
     command_bar::{CommandBar, CommandBarEvent, Listing},
+    context_menu::{self, Action, ContextMenu},
     downloads_panel::DownloadsButton,
     find_bar::{self, FindBar, FindBarEvent, Found},
     history_page::{HistoryPage, HistoryPageEvent},
     keys,
     navigation::NavButtons,
     new_tab_page::{self, NewTabPage},
-    page_area::{AreaHandler, Content, Floating, MenuAt, Notice, PageArea},
-    page_menu::{self, Action, Here, PageMenu},
+    page_area::{AreaHandler, Content, Floating, Notice, PageArea},
+    page_menu::{self, Here},
     pages::{self, Over, Pages},
     permission_prompt::{self, Asked, Choice, PermissionPrompt},
     profile::Profile,
@@ -34,6 +35,7 @@ use crate::{
     sidebar::Sidebar,
     system,
     tab_face::TabFace,
+    tab_menu,
     tab_strip::TabStrip,
     top_bar::TopBar,
     window_controls::window_controls,
@@ -60,8 +62,8 @@ use fndn::{
 use gpui::SharedString;
 use gpui::{
     App, AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Focusable as _, Image,
-    ImageFormat, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render,
-    Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    ImageFormat, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels,
+    Point, Render, Styled as _, Window, anchored, deferred, div, prelude::FluentBuilder as _, px,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -139,9 +141,11 @@ pub enum Intent {
     AnswerPermission(PermissionRequestId, PermissionAnswer),
     /// Put the keys on this answer of the permission prompt.
     ChooseAnswer(Choice),
-    /// The highlight of the page's menu goes to this action, or leaves.
+    /// Open the menu of this tab, at this place of the window.
+    OpenTabMenu(TabId, Point<Pixels>),
+    /// The highlight of the open menu goes to this action, or leaves.
     PointInMenu(Option<usize>),
-    /// Take this action of the page's menu.
+    /// Take this action of the open menu.
     ChooseInMenu(usize),
     DismissMenu,
     /// Forget what was decided about the permissions of this site.
@@ -169,19 +173,27 @@ enum Keyboard {
     Shell,
 }
 
-/// The menu of a page, open where the user asked for it.
+/// A context menu, open where the user asked for it.
 #[derive(Clone)]
 struct Menu {
+    /// The tab it is about: the one whose page was pointed at, or the one
+    /// pointed at among the tabs.
     tab: TabId,
-    /// Where in the page.
-    at: (i32, i32),
-    groups: Vec<Vec<page_menu::Item>>,
+    /// It is about a place in the tab's page, and goes when that page is
+    /// no longer the one in view.
+    of_page: bool,
+    /// Where in the window.
+    at: Point<Pixels>,
+    groups: Vec<Vec<context_menu::Item>>,
     /// The action the highlight is on, counted through the groups.
     highlighted: Option<usize>,
 }
 
+/// How near the window's edges a menu may come.
+const MENU_MARGIN: f32 = 8.;
+
 impl Menu {
-    fn item(&self, action: usize) -> Option<&page_menu::Item> {
+    fn item(&self, action: usize) -> Option<&context_menu::Item> {
         self.groups.iter().flatten().nth(action)
     }
 }
@@ -244,7 +256,7 @@ pub struct Shell {
     asked_last: Option<(TabId, Asked)>,
     /// The prompt is in its place: the page leaves the pointer to it.
     asking_settled: bool,
-    /// The menu of the page in view, while it is open.
+    /// The context menu, while one is open.
     menu: Option<Menu>,
     /// The menu last shown, kept while it leaves.
     menu_last: Option<Menu>,
@@ -587,6 +599,7 @@ impl Shell {
                     .update(cx, |blocking, cx| blocking.forget_counts(cx));
             }
             Intent::AnswerPermission(request, answer) => self.answer_permission(request, answer),
+            Intent::OpenTabMenu(tab, at) => self.open_tab_menu(tab, at),
             Intent::PointInMenu(action) => {
                 if let Some(menu) = &mut self.menu {
                     // Only what can be taken is pointed at.
@@ -597,10 +610,10 @@ impl Shell {
             Intent::ChooseInMenu(action) => {
                 let chosen = self.menu.take().and_then(|menu| {
                     let item = menu.item(action).filter(|item| item.enabled)?;
-                    Some((menu.tab, menu.at, item.action.clone()))
+                    Some((menu.tab, item.action.clone()))
                 });
-                if let Some((tab, at, action)) = chosen {
-                    return self.take(tab, at, action, window, cx);
+                if let Some((tab, action)) = chosen {
+                    return self.take(tab, action, window, cx);
                 }
             }
             Intent::DismissMenu => self.menu = None,
@@ -996,9 +1009,12 @@ impl Shell {
         let session = &self.session;
         self.asking
             .retain(|asking| session.tab(asking.tab).is_some_and(|tab| tab.has_page()));
-        // A menu is of the page in view, and closes for the command bar.
+        // A menu goes with what it is about, and closes for the command
+        // bar.
         if let Some(menu) = &self.menu
-            && (self.bar.is_some() || self.session.active_id() != Some(menu.tab))
+            && (self.bar.is_some()
+                || self.session.tab(menu.tab).is_none()
+                || (menu.of_page && self.session.active_id() != Some(menu.tab)))
         {
             self.menu = None;
         }
@@ -1059,21 +1075,35 @@ impl Shell {
         self.by_keyboard = false;
         self.menu = Some(Menu {
             tab,
-            at: pointed.at,
+            of_page: true,
+            at: self.pages.in_window(pointed.at),
             groups: page_menu::groups(&pointed, here, &self.keymap),
             highlighted: None,
         });
     }
 
-    /// Takes an action of the menu of a tab's page.
-    fn take(
-        &mut self,
-        tab: TabId,
-        at: (i32, i32),
-        action: Action,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// Opens the menu of a tab, where the user pointed at it.
+    fn open_tab_menu(&mut self, tab: TabId, at: Point<Pixels>) {
+        let alone = self.session.tabs().len() == 1;
+        let Some(groups) = self
+            .session
+            .tab(tab)
+            .map(|tab| tab_menu::groups(tab, alone))
+        else {
+            return;
+        };
+        self.by_keyboard = false;
+        self.menu = Some(Menu {
+            tab,
+            of_page: false,
+            at,
+            groups,
+            highlighted: None,
+        });
+    }
+
+    /// Takes an action of a menu about `tab`.
+    fn take(&mut self, tab: TabId, action: Action, window: &mut Window, cx: &mut Context<Self>) {
         match action {
             Action::Open(url) => {
                 self.session.open(url, Placement::OpenedBy(tab), false);
@@ -1089,7 +1119,30 @@ impl Shell {
             }
             Action::Edit(edit) => self.pages.edit(tab, edit),
             Action::Run(command) => return self.run(command, window, cx),
-            Action::Inspect => self.pages.inspect(tab, at),
+            Action::Inspect(at) => self.pages.inspect(tab, at),
+            Action::ReloadTab => {
+                if self.pages.has_page(tab) {
+                    self.pages.reload(tab, false);
+                }
+            }
+            Action::DuplicateTab => {
+                if let Some(url) = self.session.tab(tab).map(|tab| tab.url().to_string()) {
+                    self.session.open(url, Placement::OpenedBy(tab), true);
+                }
+            }
+            Action::CloseTab => self.session.close(tab),
+            Action::CloseOtherTabs => {
+                let others: Vec<TabId> = self
+                    .session
+                    .tabs()
+                    .iter()
+                    .map(|other| other.id())
+                    .filter(|other| *other != tab)
+                    .collect();
+                for other in others {
+                    self.session.close(other);
+                }
+            }
         }
         self.settle(window, cx);
     }
@@ -1472,14 +1525,14 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors();
 
-        // The page's menu comes as a popup does and leaves faster, and at
+        // A context menu comes as a popup does and leaves faster, and at
         // once when a key closed it.
         let menu_open = self.menu.is_some();
         if menu_open {
             self.menu_last = self.menu.clone();
         }
         let menu_shown = motion::follow_from(
-            "page-menu-shown",
+            "context-menu-shown",
             0.,
             if menu_open { 1. } else { 0. },
             if menu_open {
@@ -1554,6 +1607,7 @@ impl Render for Shell {
                 let _ = shell.update(cx, |shell, cx| shell.handle(intent, window, cx));
             }
         });
+        let on_menu_intent = on_intent.clone();
         let on_area: AreaHandler = Rc::new(move |bounds, window, cx| {
             let scale = window.scale_factor();
             let _ = shell.update(cx, |shell, _| shell.pages.set_area(bounds, scale));
@@ -1579,22 +1633,6 @@ impl Render for Shell {
                     element: self.find_bar.clone().into_any_element(),
                     shown: find_shown,
                 }),
-                menu: self
-                    .menu_last
-                    .as_ref()
-                    .filter(|menu| menu.tab == tab.id() && menu_shown > 0.)
-                    .map(|menu| MenuAt {
-                        element: PageMenu::new(
-                            menu.groups.clone(),
-                            self.menu.as_ref().and_then(|menu| menu.highlighted),
-                            menu_open,
-                            self.menu_focus.clone(),
-                            on_intent.clone(),
-                        )
-                        .into_any_element(),
-                        at: gpui::point(px(menu.at.0 as f32), px(menu.at.1 as f32)),
-                        shown: menu_shown,
-                    }),
                 asking: self
                     .asked_last
                     .as_ref()
@@ -1652,7 +1690,10 @@ impl Render for Shell {
         };
 
         let frame = self.settings.frame();
-        let faces = TabFace::all(&self.session, &self.icons);
+        let mut faces = TabFace::all(&self.session, &self.icons);
+        for face in &mut faces {
+            face.hinted = !menu_open;
+        }
         let blocker = active.filter(|tab| tab.has_page()).map(|tab| {
             let refused = self
                 .blocking
@@ -1797,6 +1838,37 @@ impl Render for Shell {
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::key_down))
             .child(layout)
+            // Drawn after everything else, so over it, and kept inside the
+            // window: a menu asked for near an edge opens inward.
+            .children(
+                self.menu_last
+                    .as_ref()
+                    .filter(|_| menu_shown > 0.)
+                    .map(|menu| {
+                        let panel = ContextMenu::new(
+                            menu.groups.clone(),
+                            self.menu.as_ref().and_then(|menu| menu.highlighted),
+                            menu_open,
+                            self.menu_focus.clone(),
+                            on_menu_intent,
+                        );
+                        // While it is open nothing else is under the pointer:
+                        // no row lights up behind it and no tooltip comes.
+                        deferred(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .when(menu_open, |behind| behind.occlude())
+                                .child(
+                                    anchored()
+                                        .position(menu.at)
+                                        .snap_to_window_with_margin(px(MENU_MARGIN))
+                                        .child(div().opacity(menu_shown).child(panel)),
+                                ),
+                        )
+                        .with_priority(1)
+                    }),
+            )
             // The command bar is there at once and gone at once, from the
             // pointer too: it is used many times a day. The window dims
             // behind it.

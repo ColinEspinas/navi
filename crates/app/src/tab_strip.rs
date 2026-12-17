@@ -305,6 +305,7 @@ fn strip_tab(
         .size(px(SITE_ICON))
         .child(tab.icon(SITE_ICON, window, cx));
     let title = tab.title.clone();
+    let hinted = tab.hinted;
 
     div()
         .id(tab.key("strip-tab"))
@@ -342,11 +343,21 @@ fn strip_tab(
                     on_intent(Intent::Activate(id), window, cx)
                 }
             };
-            tab.tooltip(move |_, cx| Tooltip::build(title.clone(), None, cx))
-                .on_click(activate)
-                .on_mouse_down(MouseButton::Middle, move |_, window, cx| {
-                    on_intent(Intent::Close(id), window, cx)
-                })
+            tab.when(hinted, |tab| {
+                tab.tooltip(move |_, cx| Tooltip::build(title.clone(), None, cx))
+            })
+            .on_click(activate)
+            .on_mouse_down(MouseButton::Middle, {
+                let on_intent = on_intent.clone();
+                move |_, window, cx| on_intent(Intent::Close(id), window, cx)
+            })
+            // The other button asks for the tab's menu, where the pointer is.
+            .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                // The menu takes the keys: the press gives them to nothing
+                // that lies under the tab.
+                window.prevent_default();
+                on_intent(Intent::OpenTabMenu(id, event.position), window, cx)
+            })
         })
         .into_any_element()
 }

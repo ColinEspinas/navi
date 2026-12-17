@@ -12,7 +12,7 @@ use engine::{
     Edit, Engine, HostWindow, Overlay, PageId, PageLook, PermissionAnswer, PermissionRequestId,
     Rect, Zoom,
 };
-use gpui::{Bounds, Pixels};
+use gpui::{Bounds, Pixels, Point};
 use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
@@ -32,6 +32,8 @@ pub struct Pages {
     /// The colour each page paints behind its content, for those that name one.
     backgrounds: HashMap<TabId, [u8; 3]>,
     area: Option<Rect>,
+    /// Where the visible page starts in the window.
+    origin: Point<Pixels>,
     /// Where the shell has something over the page that wants the pointer,
     /// for each thing it may have there.
     overlays: [Option<Overlay>; Over::COUNT],
@@ -69,6 +71,7 @@ impl Pages {
             outliving: HashSet::new(),
             backgrounds: HashMap::new(),
             area: None,
+            origin: Point::default(),
             overlays: [None; Over::COUNT],
             inert: false,
         }
@@ -123,6 +126,7 @@ impl Pages {
 
     /// Where the visible page goes: `bounds` in the window, at the window's scale.
     pub fn set_area(&mut self, bounds: Bounds<Pixels>, scale: f32) {
+        self.origin = bounds.origin;
         let device = |length: Pixels| (f32::from(length) * scale).round() as i32;
         let area = Rect {
             x: device(bounds.origin.x),
@@ -134,6 +138,12 @@ impl Pages {
             self.area = Some(area);
             self.engine.set_page_area(area);
         }
+    }
+
+    /// Where a place of the visible page is in the window: `at` is counted
+    /// from the page's top left corner, as the engine tells places.
+    pub fn in_window(&self, at: (i32, i32)) -> Point<Pixels> {
+        self.origin + gpui::point(gpui::px(at.0 as f32), gpui::px(at.1 as f32))
     }
 
     /// While inert, pages leave the mouse to the shell: for when the shell

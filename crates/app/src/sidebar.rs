@@ -357,6 +357,7 @@ fn tab_row(
             })
     };
     let title = tab.title.clone();
+    let hinted = tab.hinted;
 
     row(tab.key("tab"), leading, tab.title.clone(), fold)
         .font_weight(FontWeight::MEDIUM)
@@ -379,11 +380,21 @@ fn tab_row(
                     on_intent(Intent::Activate(id), window, cx)
                 }
             };
-            row.tooltip(move |_, cx| Tooltip::build(title.clone(), None, cx))
-                .on_click(activate)
-                .on_mouse_down(MouseButton::Middle, move |_, window, cx| {
-                    on_intent(Intent::Close(id), window, cx)
-                })
+            row.when(hinted, |row| {
+                row.tooltip(move |_, cx| Tooltip::build(title.clone(), None, cx))
+            })
+            .on_click(activate)
+            .on_mouse_down(MouseButton::Middle, {
+                let on_intent = on_intent.clone();
+                move |_, window, cx| on_intent(Intent::Close(id), window, cx)
+            })
+            // The other button asks for the tab's menu, where the pointer is.
+            .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                // The menu takes the keys: the press gives them to nothing
+                // that lies under the tab.
+                window.prevent_default();
+                on_intent(Intent::OpenTabMenu(id, event.position), window, cx)
+            })
         })
         .into_any_element()
 }

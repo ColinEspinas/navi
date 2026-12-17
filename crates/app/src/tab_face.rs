@@ -28,6 +28,10 @@ pub struct TabFace {
     pub active: bool,
     loading: bool,
     pub asleep: bool,
+    /// The tab tells its title to a pointer that rests on it. Not while a
+    /// menu is open over the tabs: a tooltip asked for before the menu
+    /// opened would come over it.
+    pub hinted: bool,
 }
 
 impl TabFace {
@@ -54,6 +58,7 @@ impl TabFace {
             active: active == Some(tab.id()),
             loading: tab.is_loading(),
             asleep: !tab.is_awake(),
+            hinted: true,
         }
     }
 

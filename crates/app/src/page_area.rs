@@ -14,9 +14,8 @@ use fndn::{
 };
 use gpui::SharedString;
 use gpui::{
-    AnyElement, App, Bounds, ElementId, Hsla, IntoElement, ParentElement as _, Pixels, Point,
-    RenderOnce, Styled as _, Window, anchored, canvas, deferred, div, prelude::FluentBuilder as _,
-    px,
+    AnyElement, App, Bounds, ElementId, Hsla, IntoElement, ParentElement as _, Pixels, RenderOnce,
+    Styled as _, Window, canvas, div, prelude::FluentBuilder as _, px,
 };
 use std::rc::Rc;
 
@@ -59,24 +58,10 @@ pub enum Content {
         /// What the page asks the user, over its other top corner: where
         /// pages start, and where the address says who they are.
         asking: Option<Floating>,
-        /// The page's menu, where the user asked for it.
-        menu: Option<MenuAt>,
     },
     /// A built-in page, as the shell drew it.
     BuiltIn(AnyElement),
 }
-
-/// The page's menu and where it opens.
-pub struct MenuAt {
-    pub element: AnyElement,
-    /// Where the pointer was, from the page's top left corner.
-    pub at: Point<Pixels>,
-    /// From 0, not there, to 1, there: it fades in and out.
-    pub shown: f32,
-}
-
-/// How near the window's edges a menu may come.
-const MENU_MARGIN: f32 = 8.;
 
 /// Something of the shell's over the page's corner.
 pub struct Floating {
@@ -147,7 +132,6 @@ impl RenderOnce for PageArea {
                 notice,
                 floating,
                 asking,
-                menu,
             } => {
                 let on_area = self.on_area;
                 let key = |name: &'static str| ElementId::NamedInteger(name.into(), tab.as_u64());
@@ -231,18 +215,6 @@ impl RenderOnce for PageArea {
                         .left(px(CORNER_START))
                         .opacity(asking.shown)
                         .child(asking.element)
-                }))
-                // Drawn after everything else, so over it, and kept inside
-                // the window: a menu asked for near an edge opens inward.
-                .children(menu.map(|menu| {
-                    div().absolute().left(menu.at.x).top(menu.at.y).child(
-                        deferred(
-                            anchored()
-                                .snap_to_window_with_margin(px(MENU_MARGIN))
-                                .child(div().opacity(menu.shown).child(menu.element)),
-                        )
-                        .with_priority(1),
-                    )
                 }))
             }
             // A surface joined to the shell around it, in the page's shape.

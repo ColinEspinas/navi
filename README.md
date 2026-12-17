@@ -72,6 +72,10 @@ Windows only for now. What works today:
   for it. In a field: cut, copy, paste, select all. Elsewhere: back, forward,
   reload, print. Always: inspect what was pointed at in the developer tools. The
   arrows move in it, Enter takes an action and Escape closes it.
+- A tab's menu: the other button on a tab, in the sidebar or in the strip,
+  opens the same kind of menu for that tab, which need not be the one in
+  view: reload it, duplicate it, copy its address, close it, or close every
+  other tab.
 - `Ctrl+Shift+C` copies the address of the page. That, and a page's new zoom,
   is told for a moment over the page's corner.
 - Settings (`Ctrl+,`), sorted in tabs: startup and search engine; theme,
