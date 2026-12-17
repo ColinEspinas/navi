@@ -241,16 +241,19 @@ impl std::error::Error for FetchError {}
 /// A request a page makes for one of the things it is made of.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResourceRequest {
-    /// The page that makes the request.
-    pub page: PageId,
+    /// The page that makes the request. `None` when no page does: a site's
+    /// worker makes it from the background, where it serves every page of
+    /// the site and outlives them.
+    pub page: Option<PageId>,
     /// Which fetching of the page the request belongs to. The number changes
     /// each time the page in the tab is fetched: when the user goes
     /// somewhere, and when they reload.
     pub load: u32,
     pub url: String,
     /// The address of the page the request is made for: the one in the tab,
-    /// also when the request comes from a frame inside it. Empty when the
-    /// engine does not know.
+    /// also when the request comes from a frame inside it. For a worker's
+    /// request, the address of its site. Empty when the engine does not
+    /// know.
     pub page_url: String,
     pub kind: ResourceKind,
 }

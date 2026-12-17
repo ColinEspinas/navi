@@ -219,9 +219,11 @@ Three parts, none of which knows the two others' insides:
 
 Until the lists have arrived on the very first start, nothing is refused nor
 hidden. A request that is redirected is asked about again where it is sent:
-one redirected to what the lists refuse does not leave. What is not covered
-yet: requests made by a page's service worker and its WebSockets do not pass
-the filter. Of what the lists say to hide, the rules made for all
+one redirected to what the lists refuse does not leave. A site's service
+worker is refused what the site's pages are; what it was refused is counted
+in the totals and for no page, since no page asked. What is not covered
+yet: a WebSocket does not pass the filter, as CEF does not tell of the
+request that opens one. Of what the lists say to hide, the rules made for all
 sites that are looked up by class and id are not followed in the documents of
 frames, which are not asked for theirs; nothing is hidden inside a shadow
 tree; and a page that is open keeps what it had when the settings change,

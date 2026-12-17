@@ -224,8 +224,12 @@ impl Guard {
         let Ok(mut record) = self.record.lock() else {
             return;
         };
+        // A worker's request is counted for no page: it has none.
+        let Some(page) = request.page else {
+            return;
+        };
         let url = without_fragment(&request.page_url);
-        let on_page = record.pages.entry(request.page).or_default();
+        let on_page = record.pages.entry(page).or_default();
         if on_page.load != request.load || on_page.url != url {
             *on_page = OnPage {
                 url: url.to_string(),
@@ -242,7 +246,7 @@ impl Guard {
         };
         record.ledger.record(refusal, system::today());
         record.unsaved = true;
-        if let Some(on_page) = record.pages.get_mut(&request.page) {
+        if let Some(on_page) = request.page.and_then(|page| record.pages.get_mut(&page)) {
             on_page.tally.record(refusal);
         }
     }
@@ -564,7 +568,7 @@ mod tests {
 
     fn request(url: &str, page_url: &str) -> ResourceRequest {
         ResourceRequest {
-            page: PageId(1),
+            page: Some(PageId(1)),
             load: 1,
             url: url.to_string(),
             page_url: page_url.to_string(),
@@ -621,6 +625,30 @@ frames.example##.frame-advert
 
     fn names(names: &[&str]) -> Vec<String> {
         names.iter().map(ToString::to_string).collect()
+    }
+
+    #[test]
+    fn a_worker_is_refused_what_its_site_s_pages_are() {
+        let guard = guard(&Settings::default());
+        let filter = guard.filter();
+        let page = "https://news.example/";
+        assert!(filter(&request("https://news.example/app.js", page)));
+        let from_worker = |url: &str| ResourceRequest {
+            page: None,
+            load: 0,
+            ..request(url, page)
+        };
+        assert!(!filter(&from_worker("https://ads.example/show.js")));
+        assert!(filter(&from_worker("https://news.example/data.json")));
+        // Counted among all that was refused, and for no page.
+        assert_eq!(guard.refused(), 1);
+        assert_eq!(guard.on_page(PageId(1), page).counts().total(), 0);
+
+        // Where the user lets everything through, its worker is too.
+        let mut settings = Settings::default();
+        settings.set_exempt(page, true);
+        guard.follow(&settings);
+        assert!(filter(&from_worker("https://ads.example/show.js")));
     }
 
     #[test]

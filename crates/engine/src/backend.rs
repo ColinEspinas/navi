@@ -712,13 +712,17 @@ fn open(page: PageId, host: HostWindow, url: &str) {
         background_color: opaque(DOCUMENT_BACKGROUND),
         ..Default::default()
     };
+    let mut context = pages_context();
+    if context.is_none() {
+        log::warn!("{page:?} is opened without its workers' requests asked about");
+    }
     browser_host_create_browser(
         Some(&window),
         Some(&mut client),
         Some(&CefString::from(url)),
         Some(&settings),
         None,
-        None,
+        context.as_mut(),
     );
 }
 
@@ -2448,6 +2452,71 @@ wrap_permission_handler! {
     }
 }
 
+// Asks the application about the requests that no page makes: those of a
+// site's worker, which serves its pages from the background. Without this
+// a site would only have to ask through its worker for what the application
+// refuses its pages.
+//
+// The requests of pages come here as well, once their own `PageRequests`
+// let them through: those were asked about, and are left alone.
+wrap_request_context_handler! {
+    struct WorkerRequests;
+
+    impl RequestContextHandler {
+        /// Called on CEF's network thread: nothing here touches the
+        /// engine's state.
+        fn resource_request_handler(
+            &self,
+            browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            _is_navigation: c_int,
+            _is_download: c_int,
+            request_initiator: Option<&CefString>,
+            _disable_default_handling: Option<&mut c_int>,
+        ) -> Option<ResourceRequestHandler> {
+            if browser.is_some() {
+                return None;
+            }
+            let request = request?;
+            let filter = FILTER.get()?;
+            let kind = kind_of(request.resource_type())?;
+            let text = |text: CefStringUserfree| CefString::from(&text).to_string();
+            let asked = ResourceRequest {
+                page: None,
+                load: 0,
+                url: text(request.url()),
+                // Who asks says its port, which the site the request is
+                // made for does not.
+                page_url: request_initiator
+                    .map(CefString::to_string)
+                    .filter(|url| !url.is_empty())
+                    .unwrap_or_else(|| text(request.first_party_for_cookies())),
+                kind,
+            };
+            if filter(&asked) {
+                return None;
+            }
+            log::debug!(
+                "a worker of {} was refused {:?} {}",
+                asked.page_url,
+                asked.kind,
+                asked.url
+            );
+            Some(Refusal::new())
+        }
+    }
+}
+
+/// Where pages keep what they store, with the requests of their sites'
+/// workers asked about. It shares everything with CEF's own context, which
+/// is the one the engine sets up; only who is asked differs.
+fn pages_context() -> Option<RequestContext> {
+    let mut shared = request_context_get_global_context()?;
+    let mut workers = WorkerRequests::new();
+    request_context_cef_create_context_shared(Some(&mut shared), Some(&mut workers))
+}
+
 wrap_request_handler! {
     struct PageRequests {
         page: PageId,
@@ -2492,7 +2561,7 @@ wrap_request_handler! {
                 .or_else(|| request_initiator.map(CefString::to_string))
                 .unwrap_or_default();
             let asked = ResourceRequest {
-                page: self.page,
+                page: Some(self.page),
                 load: self.loads.load(Ordering::Relaxed),
                 url: text(request.url()),
                 page_url,
