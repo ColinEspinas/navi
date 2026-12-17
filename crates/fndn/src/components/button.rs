@@ -2,6 +2,12 @@
 //!
 //! Heights follow the one scale every control shares: xs 24, sm 28, md 32,
 //! lg 36. A button with an icon and no label is square.
+//!
+//! fndn has a pressed button scale down a little. GPUI cannot scale what it
+//! draws, so a press here darkens instead, as fndn's rows do: a ghost or
+//! outline button takes the pressed fill, and a filled one goes a step past
+//! the colour of its hover, the way its hover went. Either way the press is
+//! never the colour of the hover, which would hide it.
 
 use crate::{
     ActiveTheme as _, Elevated as _, Icon, IconName, ProgressRing, Tooltip, elevation,
@@ -111,6 +117,19 @@ pub enum Shape {
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
+/// The colour as far past `to` as `to` is from `from`: where a press takes a
+/// fill that its hover took from `from` to `to`, darker in a light theme and
+/// lighter in a dark one when the hover is.
+fn beyond(from: Rgba, to: Rgba) -> Rgba {
+    let past = |from: f32, to: f32| (2. * to - from).clamp(0., 1.);
+    Rgba {
+        r: past(from.r, to.r),
+        g: past(from.g, to.g),
+        b: past(from.b, to.b),
+        a: to.a,
+    }
+}
+
 #[derive(IntoElement)]
 pub struct Button {
     id: ElementId,
@@ -122,6 +141,7 @@ pub struct Button {
     muted: bool,
     disabled: bool,
     focused: bool,
+    open: bool,
     progress: Option<f32>,
     tooltip: Option<(SharedString, Option<SharedString>)>,
     on_click: Option<ClickHandler>,
@@ -139,6 +159,7 @@ impl Button {
             muted: false,
             disabled: false,
             focused: false,
+            open: false,
             progress: None,
             tooltip: None,
             on_click: None,
@@ -185,6 +206,14 @@ impl Button {
     /// the keyboard only, never for a press of the pointer.
     pub fn focused(mut self, focused: bool) -> Self {
         self.focused = focused;
+        self
+    }
+
+    /// What the button opens is open: a ghost or outline button keeps the
+    /// fill it has when pressed or hovered, and a muted one its ink, whether
+    /// the pointer is on it or not.
+    pub fn open(mut self, open: bool) -> Self {
+        self.open = open;
         self
     }
 
@@ -238,6 +267,7 @@ impl RenderOnce for Button {
             (ButtonVariant::Primary, ..) => colors.on_ink,
             (ButtonVariant::Accent | ButtonVariant::Danger, ..) => colors.on_accent,
             (ButtonVariant::DangerOutline, ..) => mix(colors.red, colors.on_accent, hovered),
+            (_, true, _) if self.open => colors.ink,
             (_, true, true) => colors.ink_3,
             (_, true, false) => colors.ink_2,
             _ => colors.ink,
@@ -275,14 +305,26 @@ impl RenderOnce for Button {
                 }
             })
             .map(|button| match self.variant {
+                // Open, it keeps the hover fill; hovered then, it shows the
+                // hover all the same.
                 ButtonVariant::Outline => button
-                    .bg(mix(colors.surface, colors.inset, hovered))
+                    .bg(mix(
+                        if self.open {
+                            colors.hover
+                        } else {
+                            colors.surface
+                        },
+                        colors.inset,
+                        hovered,
+                    ))
                     .elevated(px(radius), elevation(shadows.btn)),
                 ButtonVariant::Primary => button.bg(colors.ink).opacity(1. - 0.1 * hovered),
                 ButtonVariant::Secondary => {
                     button.bg(mix(colors.hover_2, colors.line_strong, hovered))
                 }
                 ButtonVariant::Accent => button.bg(mix(colors.accent, colors.accent_ink, hovered)),
+                // Open, it keeps the pressed fill, hovered or not.
+                ButtonVariant::Ghost if self.open => button.bg(colors.hover_2),
                 ButtonVariant::Ghost => button.bg(mix(CLEAR, colors.hover, hovered)),
                 ButtonVariant::Danger => button.bg(colors.red).opacity(1. - 0.08 * hovered),
                 ButtonVariant::DangerOutline => button
@@ -312,8 +354,15 @@ impl RenderOnce for Button {
                 button
                     .cursor_pointer()
                     .on_hover(on_hover)
-                    .when(self.variant == ButtonVariant::Ghost, |button| {
-                        button.active(|style| style.bg(colors.hover_2))
+                    .active(move |style| match self.variant {
+                        ButtonVariant::Outline | ButtonVariant::Ghost => style.bg(colors.hover_2),
+                        ButtonVariant::Primary => style.opacity(0.8),
+                        ButtonVariant::Secondary => {
+                            style.bg(beyond(colors.hover_2, colors.line_strong))
+                        }
+                        ButtonVariant::Accent => style.bg(beyond(colors.accent, colors.accent_ink)),
+                        ButtonVariant::Danger => style.opacity(0.84),
+                        ButtonVariant::DangerOutline => style.opacity(0.92),
                     })
             })
             .when_some(self.icon, |button, icon| {
@@ -349,5 +398,33 @@ impl RenderOnce for Button {
                 self.on_click.filter(|_| !self.disabled),
                 |button, handler| button.on_click(handler),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn grey(lightness: f32) -> Rgba {
+        Rgba {
+            r: lightness,
+            g: lightness,
+            b: lightness,
+            a: 1.,
+        }
+    }
+
+    #[test]
+    fn a_press_goes_past_the_hover_the_way_the_hover_went() {
+        // A hover that darkens: the press is darker still.
+        assert_eq!(beyond(grey(0.75), grey(0.5)), grey(0.25));
+        // A hover that lightens, as in a dark theme: the press is lighter.
+        assert_eq!(beyond(grey(0.5), grey(0.75)), grey(1.));
+    }
+
+    #[test]
+    fn a_press_stays_a_colour() {
+        assert_eq!(beyond(grey(0.5), grey(0.9)), grey(1.));
+        assert_eq!(beyond(grey(0.3), grey(0.1)), grey(0.));
     }
 }
