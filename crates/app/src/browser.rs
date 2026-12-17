@@ -22,6 +22,7 @@ use crate::{
     appearance,
     blocking::{Blocking, Guard},
     keys,
+    passwords::Passwords,
     profile::Profile,
     profile_mods::ProfileMods,
     search_suggestions::SearchSuggestions,
@@ -103,6 +104,8 @@ pub struct Browser {
     blocking: Entity<Blocking>,
     /// Keeps the browser up to date.
     updating: Entity<Updating>,
+    /// The saved logins, and the password managers the user reads.
+    passwords: Entity<Passwords>,
     /// The user asked to quit and start again on the version that is
     /// ready.
     restart_to_update: bool,
@@ -182,6 +185,16 @@ impl Browser {
         });
         // What the settings say of updates changes as a version comes.
         cx.observe(&updating, |_, _, cx| cx.notify()).detach();
+        let passwords = cx.new(|cx| {
+            Passwords::open(
+                profile.directory(),
+                profile.is_for_trying(),
+                settings.password_managers,
+                cx,
+            )
+        });
+        // What the settings and the pages offer changes with the logins.
+        cx.observe(&passwords, |_, _, cx| cx.notify()).detach();
         let mut browser = Self {
             history: profile.load_history(),
             history_unsaved: false,
@@ -197,6 +210,7 @@ impl Browser {
             icons: HashMap::new(),
             blocking,
             updating,
+            passwords,
             restart_to_update: false,
             trusted_anyway: HashSet::new(),
             is_default_browser: crate::default_browser::is_default(),
@@ -257,6 +271,10 @@ impl Browser {
         &self.updating
     }
 
+    pub fn passwords(&self) -> &Entity<Passwords> {
+        &self.passwords
+    }
+
     pub fn downloads(&self) -> &Downloads {
         &self.downloads
     }
@@ -295,6 +313,11 @@ impl Browser {
         if self.settings.block_third_party_cookies != settings.block_third_party_cookies {
             self.engine
                 .block_third_party_cookies(settings.block_third_party_cookies);
+        }
+        if self.settings.password_managers != settings.password_managers {
+            let managers = settings.password_managers;
+            self.passwords
+                .update(cx, |passwords, cx| passwords.follow(managers, cx));
         }
         if self.settings.languages != settings.languages {
             // What sites are told holds until the next start: the engine

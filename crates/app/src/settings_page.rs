@@ -15,12 +15,14 @@
 
 mod choices;
 mod group;
+mod passwords;
 
 use crate::{
     blocking::{Blocking, Status},
     blocking_figures::{Days, Hosts, Legend, Shares, Total},
     blocking_panel::kept_out,
     history_page, page_area,
+    passwords::Passwords,
     setting_row::SettingRow,
     shell::{Forgetting, Intent, IntentHandler},
     updating::Status as UpdateStatus,
@@ -41,11 +43,12 @@ use fndn::{
     SegmentedControl, Select, Shape, Switch, Tabs, tokens,
 };
 use gpui::{
-    AnyElement, App, ClickEvent, FontWeight, InteractiveElement as _, IntoElement,
+    AnyElement, App, ClickEvent, Entity, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _,
     Window, div, prelude::FluentBuilder as _, px,
 };
 use group::Group;
+use passwords::PasswordsSettings;
 use std::rc::Rc;
 
 const SELECT_WIDTH: f32 = 176.;
@@ -63,15 +66,17 @@ pub enum Section {
     General,
     Appearance,
     Privacy,
+    Passwords,
     Mods,
     Shortcuts,
 }
 
 impl Section {
-    const ALL: [Section; 5] = [
+    const ALL: [Section; 6] = [
         Section::General,
         Section::Appearance,
         Section::Privacy,
+        Section::Passwords,
         Section::Mods,
         Section::Shortcuts,
     ];
@@ -81,6 +86,7 @@ impl Section {
             Section::General => "General",
             Section::Appearance => "Appearance",
             Section::Privacy => "Privacy",
+            Section::Passwords => "Passwords",
             Section::Mods => "Mods",
             Section::Shortcuts => "Shortcuts",
         }
@@ -162,6 +168,8 @@ pub struct SettingsPage {
     /// alphabet.
     decided: Vec<Decided>,
     shortcuts: Vec<Shortcut>,
+    /// The saved logins and the password managers read.
+    passwords: Option<Entity<Passwords>>,
     on_intent: IntentHandler,
 }
 
@@ -221,6 +229,7 @@ impl SettingsPage {
                 })
                 .filter(|shortcut| !shortcut.chords.is_empty())
                 .collect(),
+            passwords: None,
             on_intent,
         }
     }
@@ -239,6 +248,12 @@ impl SettingsPage {
 
     pub fn updates(mut self, status: UpdateStatus) -> Self {
         self.updates = status;
+        self
+    }
+
+    /// Gives the saved logins, for the section of passwords.
+    pub fn passwords(mut self, passwords: Entity<Passwords>) -> Self {
+        self.passwords = Some(passwords);
         self
     }
 
@@ -1100,6 +1115,21 @@ impl SettingsPage {
         ]
     }
 
+    /// The passwords: a view of its own, which keeps what the user is
+    /// doing there (a search, a login being changed) from one drawing to
+    /// the next.
+    fn passwords_section(&self, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+        let Some(passwords) = self.passwords.clone() else {
+            return Vec::new();
+        };
+        let view = window.use_keyed_state("passwords-settings", cx, |window, cx| {
+            PasswordsSettings::new(passwords, window, cx)
+        });
+        let (settings, on_intent) = (&self.settings, self.on_intent.clone());
+        view.update(cx, |view, _| view.follow(settings, on_intent));
+        vec![view.into_any_element()]
+    }
+
     fn shortcuts(&self, cx: &App) -> Vec<AnyElement> {
         let line = cx.theme().colors().line_soft;
         let last = self.shortcuts.len().saturating_sub(1);
@@ -1140,6 +1170,7 @@ impl RenderOnce for SettingsPage {
             Section::General => self.general(),
             Section::Appearance => self.appearance(cx),
             Section::Privacy => self.privacy(window, cx),
+            Section::Passwords => self.passwords_section(window, cx),
             Section::Mods => self.mods(),
             Section::Shortcuts => self.shortcuts(cx),
         };

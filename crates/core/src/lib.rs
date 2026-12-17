@@ -16,6 +16,7 @@ pub mod keymap;
 pub mod languages;
 pub mod mods;
 pub mod pages;
+pub mod passwords;
 pub mod permissions;
 pub mod search_suggestions;
 pub mod session;

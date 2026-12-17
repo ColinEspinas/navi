@@ -222,8 +222,9 @@ version see the [README](../README.md); for how it is built, see
   under it warns when it would be sent without encryption. The keys are in
   the prompt when it comes: Tab goes from the name to the password and on
   to the buttons, Enter signs in, Escape gives nothing, and `Alt+Shift+A`
-  hands the keys to the page and back. Nothing given is kept between runs:
-  there is no password store, and the site asks again after a restart.
+  hands the keys to the page and back. Nothing given there is kept between
+  runs, and the site asks again after a restart: the saved passwords below
+  are for the sign-in forms of pages.
 - What a page says and asks through the browser (`alert`, `confirm`,
   `prompt`, and the question before a page with unsaved work is left or
   reloaded) is put to the user in a prompt of the browser's own, over that
@@ -251,6 +252,55 @@ version see the [README](../README.md); for how it is built, see
   A page that goes to such a link by itself is heard once, until it is
   loaded anew. Some schemes are never handed to the system, as those that
   reach into Windows itself. The program is named on Windows only so far.
+
+## Passwords
+
+- Saving: when the user signs in to a page with a password (a form with a
+  password is sent, or the form goes once they pressed to send it), a
+  prompt over the page's corner offers to save it, or to update the one
+  saved under the same name. "Never for this site" is remembered, and
+  listed in the settings. A private tab or window never offers to save, and
+  may fill. Turning off "Offer to save passwords" stops the prompt.
+- A login is saved for the origin the browser saw the form at (scheme, host
+  and port), never for what the page says it is. Those saved for other
+  hosts of the same site (`accounts.example.com` for `example.com`, as the
+  public suffix list says) are offered apart, and never filled but by the
+  user's choice. A login saved over HTTPS is never offered on plain HTTP.
+- Filling: when the user goes into the name or password field of a login
+  form with a press or a key, the list of logins for its origin opens under
+  the field; choosing one fills both fields as typing would, so the page's
+  scripts hear it. Nothing is filled without the user choosing. A frame of
+  another origin inside the page is filled only with the logins of its own
+  origin. The command "Fill password" (`fill-password`) fills the field the
+  user was last in with the one login there is, or opens the list.
+- The passwords are kept in `passwords.vault` in the profile, encrypted
+  (XChaCha20-Poly1305) under a random key the system keeps for the user's
+  account: the Credential Manager on Windows, the keychain on macOS. A copy
+  of the profile alone does not open them. A file that cannot be decrypted
+  is set aside next to it and never overwritten; the settings say so. When
+  the system cannot be asked for the key, nothing is saved that run.
+- The settings have a Passwords section: search, the list by site and name,
+  showing, copying and changing a password, deleting one (which asks
+  first), and the sites never saved for. Showing, copying, changing and
+  exporting first ask Windows Hello that it is the user. Where Windows
+  Hello is not set up, and on macOS for now, the browser asks in a dialog
+  of its own instead, which stops a slip but not someone at a computer left
+  unlocked: the dialog says so.
+- Import from the CSV files of Chrome, Edge, Brave, Helium, Firefox, Safari,
+  Bitwarden, 1Password and Proton Pass; a login already saved is kept as it
+  is. Export to the CSV Chrome reads, after a warning that the file is not
+  encrypted.
+- Password managers: the logins of Bitwarden and 1Password can be offered
+  with Navi's own, through their command-line tools (`bw`, `op`), turned on
+  in the settings, which say whether the tool is installed. The user signs
+  in and unlocks the manager themselves: for Bitwarden they paste the
+  session `bw unlock` prints, kept in memory until the browser quits.
+  Navi never sees or keeps a master password, and runs the tools with
+  arguments of its own only. Bitwarden logins that ask for the master
+  password again are left out. Navi saves to its own store only.
+- Browser extensions, password managers' among them, are not supported:
+  Navi has mods instead, and no mod can reach the passwords.
+- Passkeys are left to the sites and the system: Navi adds nothing to them.
 
 ## Downloads
 
@@ -374,8 +424,8 @@ version see the [README](../README.md); for how it is built, see
 ## Not built yet
 
 Not built yet: mods that script a site, or change the sidebar, the layout or the
-colours; changing the keymap from the settings, which a mod does for now; a
-password store; Linux.
+colours; changing the keymap from the settings, which a mod does for now;
+asking macOS that it is the user before a password is shown; Linux.
 On macOS the menus are the system's own, as its users expect of every
 application; on Windows and Linux they are the browser's, as they are in
 the browsers of those systems.

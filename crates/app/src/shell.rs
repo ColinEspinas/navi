@@ -52,6 +52,7 @@ use crate::{
     page_area::{AreaHandler, Content, Floating, Notice, PageArea},
     page_menu::{self, Here},
     pages::{self, Over, Pages},
+    password_prompt::{self, PasswordPrompt},
     peek_card::{self, PeekCard, Peeked},
     permission_prompt::{self, Asked, Choice, PermissionPrompt},
     quitting::{Closed, Quitting},
@@ -102,6 +103,7 @@ use std::{
     time::Duration,
 };
 
+mod logins;
 mod spaces;
 
 /// How many places to go the command bar offers.
@@ -299,6 +301,8 @@ pub enum Intent {
     AskToForget(Forgetting),
     /// Show this space of the window.
     ShowSpace(SpaceId),
+    /// The user answered the offer to save a password with this number.
+    AnswerPasswordOffer(u64, password_prompt::Answer),
 }
 
 pub type IntentHandler = Rc<dyn Fn(Intent, &mut Window, &mut App)>;
@@ -495,6 +499,8 @@ pub struct Shell {
     save_scheduled: bool,
     /// What the window keeps to put its tabs to sleep.
     sleeping: Sleeping,
+    /// What the window offers of saved logins over its pages.
+    logins: logins::Logins,
 }
 
 impl Shell {
@@ -713,6 +719,7 @@ impl Shell {
             window_title: String::new(),
             save_scheduled: false,
             sleeping: Sleeping::default(),
+            logins: logins::Logins::default(),
         };
         if shell.session.active().is_none() || shell.session.is_private() {
             // Nothing to come back to, or nothing but the pinned tabs of a
@@ -829,6 +836,14 @@ impl Shell {
             }
             Command::ShowCommands => return self.open_bar(Listing::Commands, window, cx),
             Command::OpenSettings => self.show(BuiltIn::Settings),
+            Command::ShowPasswords => {
+                self.settings_section = Section::Passwords;
+                self.show(BuiltIn::Settings);
+            }
+            Command::FillPassword => {
+                self.bar = None;
+                self.fill_password(window, cx);
+            }
             Command::ShowHistory => {
                 if self.tab_on(BuiltIn::History).is_none() {
                     self.history_page.update(cx, HistoryPage::reset);
@@ -1100,6 +1115,9 @@ impl Shell {
                 self.session.show_space(space);
                 self.bar = None;
             }
+            Intent::AnswerPasswordOffer(number, answer) => {
+                self.answer_password_offer(number, answer, cx)
+            }
         }
         self.settle(window, cx);
     }
@@ -1321,7 +1339,14 @@ impl Shell {
         {
             self.pages.mark_started(tab);
         }
+        if self.login_event(tab, private, &event, window, cx) {
+            return;
+        }
         match event {
+            // Heard above, by `login_event`.
+            PageEvent::LoginFieldEntered { .. }
+            | PageEvent::LoginFieldLeft
+            | PageEvent::SignedIn { .. } => {}
             PageEvent::Title(title) => {
                 // Where a private tab goes is not written down.
                 if !private {
@@ -1741,6 +1766,7 @@ impl Shell {
         });
         let closed = self.pages.sync(&self.session);
         self.pages.attach_views(window, cx);
+        self.forget_logins_of_closed_tabs();
         let mut last_closed = false;
         for page in closed {
             self.browser.read(cx).forget_page(page, cx);
@@ -3223,6 +3249,12 @@ impl Render for Shell {
             self.pages.place_above(None, 1.);
         }
 
+        // The offer to save a password comes and goes the same way, where
+        // the permission prompt would be.
+        let password_offered = self.password_prompt_in_view(window, cx);
+        let on_password_prompt = self.password_prompt_bounds(cx);
+        let login_list = self.login_list(window, cx);
+
         let shell = cx.weak_entity();
         let on_prompt: permission_prompt::BoundsHandler = Rc::new({
             let shell = shell.clone();
@@ -3367,6 +3399,20 @@ impl Render for Shell {
                         .shortcut(crate::navigation::shortcut(keymap, Command::GoToPrompt))
                         .into_any_element(),
                         shown: asking_shown,
+                    })
+                    .or_else(|| {
+                        let (_, offered, shown) = password_offered
+                            .as_ref()
+                            .filter(|(over, _, _)| *over == tab.id())?;
+                        Some(Floating {
+                            element: PasswordPrompt::new(
+                                offered.clone(),
+                                on_intent.clone(),
+                                on_password_prompt.clone(),
+                            )
+                            .into_any_element(),
+                            shown: *shown,
+                        })
                     }),
                 waited: self
                     .waiting_last
@@ -3441,6 +3487,7 @@ impl Render for Shell {
                 .updates(shared.updating().read(cx).status().clone())
                 .default_browser(shared.is_default_browser())
                 .downloads_remembered(shared.downloads().ended())
+                .passwords(shared.passwords().clone())
                 .into_any_element(),
             ),
             Some((_, Some(BuiltIn::History))) => {
@@ -3664,6 +3711,8 @@ impl Render for Shell {
             .child(self.downloads_at_quit_dialog(cx))
             .children(Forgetting::ALL.map(|forgetting| self.forgetting_dialog(forgetting, cx)))
             .child(self.space_dialogs(cx))
+            // Under the field the user is in, over the page.
+            .children(login_list)
             // Drawn after everything else, so over it, and kept inside the
             // window: a menu asked for near an edge opens inward.
             .children(

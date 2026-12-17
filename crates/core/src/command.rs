@@ -98,6 +98,12 @@ pub enum Command {
     /// Deletes the space shown and closes its tabs, asking first when it
     /// has some. The last space stays.
     DeleteSpace,
+    /// Fills the login form the user was last in, in the page in view,
+    /// with a login saved for its origin: the list of them opens under the
+    /// field, to choose from.
+    FillPassword,
+    /// Shows the saved logins, in the settings.
+    ShowPasswords,
 }
 
 impl Command {
@@ -146,6 +152,8 @@ impl Command {
         Command::ClosePeek,
         Command::ShowHistory,
         Command::ShowDownloads,
+        Command::FillPassword,
+        Command::ShowPasswords,
         Command::OpenSettings,
         Command::ShowCommands,
     ];
@@ -199,6 +207,8 @@ impl Command {
             Command::NewSpace => "New space",
             Command::RenameSpace => "Rename space",
             Command::DeleteSpace => "Delete space",
+            Command::FillPassword => "Fill password",
+            Command::ShowPasswords => "Passwords",
         }
     }
 }

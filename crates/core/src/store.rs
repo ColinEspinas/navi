@@ -19,15 +19,28 @@ pub fn load<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
 /// Saves `value` at `path`. The file is replaced in one step: a crash while
 /// saving leaves the previous file, never half of the new one.
 pub fn save<T: Serialize>(path: &Path, value: &T) -> Result<()> {
+    let text = serde_json::to_string_pretty(value)?;
+    write_whole(path, text.as_bytes())
+}
+
+/// Writes `bytes` at `path`, replacing the file in one step, as
+/// [`save`] does.
+pub fn write_whole(path: &Path, bytes: &[u8]) -> Result<()> {
     let directory = path
         .parent()
         .with_context(|| format!("{} has no directory", path.display()))?;
     fs::create_dir_all(directory).with_context(|| format!("creating {}", directory.display()))?;
-    let text = serde_json::to_string_pretty(value)?;
     let unfinished = path.with_extension("tmp");
-    fs::write(&unfinished, text).with_context(|| format!("writing {}", unfinished.display()))?;
+    fs::write(&unfinished, bytes).with_context(|| format!("writing {}", unfinished.display()))?;
     fs::rename(&unfinished, path).with_context(|| format!("replacing {}", path.display()))?;
     Ok(())
+}
+
+/// The time it is, in seconds since 1970.
+pub fn seconds_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
 }
 
 #[cfg(test)]

@@ -140,7 +140,7 @@ The commands:
 `reload`, `reload-fresh`, `stop`, `zoom-in`, `zoom-out`, `reset-zoom`,
 `open-dev-tools`, `view-source`, `toggle-blocking`, `show-blocking`,
 `go-to-prompt`, `keep-peek`, `close-peek`, `show-history`, `show-downloads`,
-`open-settings`, `show-commands`, `next-space`, `previous-space`, `new-space`,
+`fill-password`, `show-passwords`, `open-settings`, `show-commands`, `next-space`, `previous-space`, `new-space`,
 `rename-space`, `delete-space`.
 
 ### `styles`: how sites look
@@ -264,6 +264,11 @@ manifests can do is bounded all the same: a search engine receives the
 searches you send it and no others, suggestions are asked at the searched
 site only and only when you turned them on, and a tracking entry can only
 take parameters out of links. The settings say under each mod what it adds.
+
+Mods have no access to the saved passwords: nothing a mod is given reaches
+them, and a key a mod gives to `fill-password` only opens the same list the
+user chooses from. A site script still sees what is typed or filled in the
+pages it runs in, as those pages do.
 
 Styles and scripts are another matter. A script runs in the pages of the
 sites it names with everything those pages have: what you are signed in as,
