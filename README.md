@@ -60,9 +60,8 @@ Windows only for now. What works today:
   `fbclid`, `gclid` and the like) is taken out of the address before the
   page is asked for. WebRTC names no address of the local network, nothing is
   connected to or fetched ahead of the user, and the reports a site asks the
-  browser to send it in the background are not sent. This was set from
-  Chromium's sources and not yet watched on screen: see [Privacy](#privacy)
-  for what it rests on and what it leaves out.
+  browser to send it in the background are not sent. See [Privacy](#privacy)
+  for what it rests on, what was watched working and what it leaves out.
 - Full screen: a page that asks for the whole screen, as a video does, gets
   it: the window fills the screen and shows the page alone. Escape gives it
   back, and so does going to another tab.
@@ -234,10 +233,15 @@ function that cleans an address.
   `AddressCleaner`, each time the page in a tab is about to be fetched,
   redirects included, and nothing leaves for the first address.
 
-Every name was read in the sources of Chromium 158 and of CEF, but the
-browser was not watched doing it for each: with `BROWSER_LOG=debug` the
-engine logs the features it asked for and, for each preference, whether
-Chromium knows it, took it, and what it holds afterwards.
+Every name was read in the sources of Chromium 158 and of CEF. Watched
+working on local pages: the header and the script value of Global Privacy
+Control, on a page and on what it fetches; a frame of another site kept from
+its cookies, and given them back by the switch; WebRTC naming no address;
+the parameters taken out of a link to another site, with the way back intact;
+and Chromium taking each preference. Not watched: the reports, prediction,
+and the partitioned cache, which show only in what does not happen. With
+`BROWSER_LOG=debug` the engine logs the features it asked for and, for each
+preference, whether Chromium knows it, took it, and what it holds afterwards.
 
 What is not covered, and what it costs:
 
