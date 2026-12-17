@@ -101,6 +101,11 @@ Windows only for now. What works today:
   opens the same kind of menu for that tab, which need not be the one in
   view: reload it, duplicate it, copy its address, close it, or close every
   other tab.
+- The tabs are in the order the user gives them: a tab is dragged to another
+  place among the others, in the sidebar or in the strip, and the others make
+  room where it would land. Let go away from the tabs, it stays where it was.
+  `Ctrl+Shift+Page Up` and `Ctrl+Shift+Page Down` move the active tab one
+  place from the keyboard.
 - A page that stops working, because it crashed, ran out of memory or was
   ended from outside the browser, says so where it was, with a button that
   reloads it (`Ctrl+R` does the same). Its tab stays, and so do the others:
@@ -316,6 +321,9 @@ Motion follows fndn's motion book, and all of it goes through `fndn::motion`:
 - What a key does is drawn at once; what the pointer does may take the time of
   a transition. The shell keeps track of which was used last. The one
   exception is a list's highlight, which glides under the arrow keys too.
+- A tab that is dragged is under the pointer, and the others travel to make
+  room where it would land. Moved from the keyboard, a tab is in its new
+  place at once.
 - Nothing plays when the window is first drawn: restored tabs are simply there.
 - With "Animation effects" turned off in Windows, or motion set to reduced in
   the settings, travel is dropped and fades stay.
