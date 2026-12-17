@@ -32,6 +32,7 @@ pub struct Tab {
     can_go_back: bool,
     can_go_forward: bool,
     stopped: Option<Stoppage>,
+    failed: Option<LoadFailure>,
 }
 
 /// How a tab's page stopped working.
@@ -43,6 +44,26 @@ pub enum Stoppage {
     OutOfMemory,
     /// It was closed from outside the browser.
     ClosedFromOutside,
+}
+
+/// Why a tab's page could not be loaded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum LoadFailure {
+    /// The computer has no connection to go by.
+    NoConnection,
+    /// Nothing is known by the name in the address.
+    UnknownName,
+    /// What is at the address did not take the connection.
+    Refused,
+    /// No answer came in time.
+    TimedOut,
+    /// What answered did not prove that it is the site: its certificate is
+    /// not one to trust.
+    Untrusted,
+    /// The address is one the browser does not go to.
+    NotAllowed,
+    /// Anything else.
+    Other,
 }
 
 impl Tab {
@@ -81,10 +102,19 @@ impl Tab {
         self.stopped
     }
 
+    /// Why the tab's page could not be loaded, when it could not and has
+    /// not loaded since. Such a page shows nothing of the site and is not
+    /// loading; the tab stays on the address that failed, for the user to
+    /// try again or to correct.
+    pub fn load_failed(&self) -> Option<LoadFailure> {
+        self.failed
+    }
+
     /// Whether the tab has a page that works: the engine holds one for it,
-    /// which has not stopped working. Only such a page is shown.
+    /// which has not stopped working, and what it was to load came. Only
+    /// such a page is shown.
     pub fn has_working_page(&self) -> bool {
-        self.has_page() && self.stopped.is_none()
+        self.has_page() && self.stopped.is_none() && self.failed.is_none()
     }
 
     /// An awake tab has been used since the browser started: its page is
@@ -135,6 +165,12 @@ pub enum PageUpdate {
     Progress(f32),
     /// The page stopped working. It works again when it says that it loads.
     StoppedWorking(Stoppage),
+    /// The page was to load `url` and could not. That is over when it says
+    /// that it loads.
+    LoadFailed {
+        url: String,
+        failure: LoadFailure,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -352,6 +388,8 @@ impl Session {
             tab.url = url.into();
             tab.title.clear();
             tab.progress = 0.;
+            // What could not be loaded is behind it.
+            tab.failed = None;
             // A built-in page is there at once, and starts a tab over: the
             // engine's page, with what it could go back to, is let go.
             if tab.built_in().is_some() {
@@ -382,9 +420,11 @@ impl Session {
                 can_go_back,
                 can_go_forward,
             } => {
-                // Nothing loads in a page that does not work.
+                // Nothing loads in a page that does not work, and a page
+                // that loads is trying again.
                 if loading {
                     tab.stopped = None;
+                    tab.failed = None;
                 }
                 tab.loading = loading;
                 tab.can_go_back = can_go_back;
@@ -401,6 +441,20 @@ impl Session {
                 tab.progress = 0.;
             }
             PageUpdate::StoppedWorking(_) => {}
+            // Only a page fails to load: a built-in page is there at once.
+            PageUpdate::LoadFailed { url, failure } if tab.has_page() => {
+                // The tab is where its page was going, also when a link or
+                // a server sent it there. What it was called named another
+                // address: no page came to give this one a title.
+                if tab.url != url && !url.is_empty() {
+                    tab.url = url;
+                    tab.title.clear();
+                }
+                tab.failed = Some(failure);
+                tab.loading = false;
+                tab.progress = 0.;
+            }
+            PageUpdate::LoadFailed { .. } => {}
         }
     }
 
@@ -434,6 +488,7 @@ impl Session {
                 can_go_back: false,
                 can_go_forward: false,
                 stopped: None,
+                failed: None,
             },
         );
         id
@@ -784,6 +839,97 @@ mod tests {
         session.navigate(ids[0], "https://a.example");
         let tab = session.active().expect("a tab is active");
         assert!(tab.is_loading() && tab.has_working_page());
+    }
+
+    fn fails(url: &str, failure: LoadFailure) -> PageUpdate {
+        PageUpdate::LoadFailed {
+            url: url.into(),
+            failure,
+        }
+    }
+
+    #[test]
+    fn a_page_that_could_not_be_loaded_says_why_and_is_not_loading() {
+        let (mut session, ids) = session_of(&["https://a.example"]);
+        session.update(ids[0], PageUpdate::Progress(0.4));
+        session.update(ids[0], fails("https://a.example", LoadFailure::TimedOut));
+        let tab = session.active().expect("a tab is active");
+        assert_eq!(tab.load_failed(), Some(LoadFailure::TimedOut));
+        assert!(!tab.is_loading());
+        assert_eq!(tab.progress(), 0.);
+        // The engine still holds its page, which has nothing to show.
+        assert!(tab.has_page() && !tab.has_working_page());
+        assert_eq!(tab.url(), "https://a.example");
+
+        // That it was loading is taken back after it failed.
+        session.update(ids[0], loads(false));
+        let tab = session.active().expect("a tab is active");
+        assert_eq!(tab.load_failed(), Some(LoadFailure::TimedOut));
+        assert!(!tab.is_loading());
+    }
+
+    #[test]
+    fn a_tab_stays_on_the_address_that_could_not_be_loaded() {
+        let (mut session, ids) = session_of(&["https://a.example"]);
+        session.update(ids[0], PageUpdate::Title("A".into()));
+        session.update(ids[0], loads(false));
+
+        // Loaded again, the page it had does not come: the tab is still
+        // called what that page called it.
+        session.update(ids[0], loads(true));
+        session.update(
+            ids[0],
+            fails("https://a.example", LoadFailure::NoConnection),
+        );
+        let tab = session.active().expect("a tab is active");
+        assert_eq!((tab.url(), tab.title()), ("https://a.example", "A"));
+
+        // A link in the page led somewhere that did not answer: the tab is
+        // there, and no page came to say what it is called.
+        session.update(ids[0], loads(true));
+        session.update(ids[0], fails("https://b.example/x", LoadFailure::Refused));
+        let tab = session.active().expect("a tab is active");
+        assert_eq!(tab.load_failed(), Some(LoadFailure::Refused));
+        assert_eq!(
+            (tab.url(), tab.title()),
+            ("https://b.example/x", "b.example/x")
+        );
+    }
+
+    #[test]
+    fn a_page_that_could_not_be_loaded_is_tried_again_when_it_loads() {
+        let (mut session, ids) = session_of(&["https://a.example"]);
+        session.update(ids[0], fails("https://a.example", LoadFailure::UnknownName));
+        session.update(ids[0], loads(true));
+        let tab = session.active().expect("a tab is active");
+        assert_eq!(tab.load_failed(), None);
+        assert!(tab.is_loading() && tab.has_working_page());
+
+        // It may fail again, for another reason.
+        session.update(ids[0], fails("https://a.example", LoadFailure::TimedOut));
+        let tab = session.active().expect("a tab is active");
+        assert_eq!(tab.load_failed(), Some(LoadFailure::TimedOut));
+    }
+
+    #[test]
+    fn a_tab_sent_elsewhere_leaves_what_could_not_be_loaded() {
+        let (mut session, ids) = session_of(&["https://a.example"]);
+        session.update(ids[0], fails("https://a.example", LoadFailure::Untrusted));
+        session.navigate(ids[0], "https://b.example");
+        let tab = session.active().expect("a tab is active");
+        assert_eq!(tab.load_failed(), None);
+        assert_eq!(tab.url(), "https://b.example");
+        assert!(tab.has_working_page());
+
+        session.update(ids[0], fails("https://b.example", LoadFailure::Other));
+        session.navigate(ids[0], "about:settings");
+        assert_eq!(session.active().and_then(Tab::load_failed), None);
+
+        // A built-in page is no page of the engine's: it cannot fail.
+        session.update(ids[0], fails("https://b.example", LoadFailure::Other));
+        let tab = session.active().expect("a tab is active");
+        assert_eq!(tab.load_failed(), None);
+        assert_eq!(tab.url(), "about:settings");
     }
 
     #[test]

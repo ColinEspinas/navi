@@ -51,8 +51,8 @@ impl LivePages {
 
 /// The changes that bring `live` in line with `session`: a page for every
 /// tab that is to have one and for no other, the active tab's page visible.
-/// A page that stopped working is kept and not shown: it has nothing to
-/// show, and the shell says so in its place.
+/// A page that stopped working, or that could not be loaded, is kept and not
+/// shown: it has nothing to show, and the shell says so in its place.
 ///
 /// Pages are closed before others are opened, so that memory is given back first.
 pub fn plan(session: &Session, live: &LivePages) -> Vec<PageOp> {
@@ -201,6 +201,38 @@ mod tests {
         // Gone to, it is not shown, and the page that was is hidden.
         session.activate(first);
         assert_eq!(sync(&session, &mut live), [PageOp::HideAll]);
+    }
+
+    #[test]
+    fn a_page_that_could_not_be_loaded_is_kept_out_of_sight_until_it_loads() {
+        use crate::session::{LoadFailure, PageUpdate};
+
+        let mut session = Session::new();
+        let tab = session.open("https://a.example", Placement::End, true);
+        let mut live = LivePages::default();
+        sync(&session, &mut live);
+
+        session.update(
+            tab,
+            PageUpdate::LoadFailed {
+                url: "https://a.example".into(),
+                failure: LoadFailure::Refused,
+            },
+        );
+        assert_eq!(sync(&session, &mut live), [PageOp::HideAll]);
+        // It is the page that tries again.
+        assert!(live.open.contains(&tab));
+        assert_eq!(sync(&session, &mut live), []);
+
+        session.update(
+            tab,
+            PageUpdate::Load {
+                loading: true,
+                can_go_back: false,
+                can_go_forward: false,
+            },
+        );
+        assert_eq!(sync(&session, &mut live), [PageOp::Show { tab }]);
     }
 
     #[test]
