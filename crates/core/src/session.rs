@@ -383,8 +383,12 @@ impl Session {
     }
 
     /// Records that a tab was sent to a new address, before its page says so.
+    ///
+    /// Whether the tab loads is left to its page to say, when it has one:
+    /// the engine may make nothing of an address.
     pub fn navigate(&mut self, id: TabId, url: impl Into<String>) {
         if let Some(tab) = self.tab_mut(id) {
+            let had_page = tab.has_page();
             tab.url = url.into();
             tab.title.clear();
             tab.progress = 0.;
@@ -397,9 +401,12 @@ impl Session {
                 tab.can_go_forward = false;
                 tab.stopped = None;
             }
-            // A page that stopped working may make nothing of where it is
-            // sent: it loads when it says so.
-            tab.loading = tab.built_in().is_none() && tab.stopped.is_none();
+            // A page made for the address loads it at once, and a built-in
+            // page is there at once. A page the tab had already goes on as
+            // it was, loading or not, until it says otherwise.
+            if !(had_page && tab.has_page()) {
+                tab.loading = tab.has_page();
+            }
         }
     }
 
@@ -749,8 +756,24 @@ mod tests {
         session.navigate(ids[0], "https://b.example");
         let tab = session.active().expect("a tab is active");
         assert_eq!(tab.title(), "b.example");
-        assert!(tab.is_loading());
         assert_eq!(tab.progress(), 0.);
+    }
+
+    #[test]
+    fn a_tab_sent_elsewhere_loads_when_its_page_says_so() {
+        let (mut session, ids) = session_of(&["https://a.example"]);
+        session.update(ids[0], loads(false));
+        let is_loading = |session: &Session| session.active().is_some_and(Tab::is_loading);
+
+        // The engine may make nothing of the address: nothing loads then.
+        session.navigate(ids[0], "https://b.example");
+        assert!(!is_loading(&session));
+        session.update(ids[0], loads(true));
+        assert!(is_loading(&session));
+
+        // Sent on while it loads, the page goes on loading.
+        session.navigate(ids[0], "https://c.example");
+        assert!(is_loading(&session));
     }
 
     #[test]
