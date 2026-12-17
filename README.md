@@ -109,7 +109,10 @@ Windows only for now. What works today:
   for what it rests on, what was watched working and what it leaves out.
 - Full screen: a page that asks for the whole screen, as a video does, gets
   it: the window fills the screen and shows the page alone. Escape gives it
-  back, and so does going to another tab.
+  back, and so does going to another tab. `F11` gives the screen to what is
+  in view without the page asking, for as long as the user likes: the tabs
+  change under it, the command bar and the find bar open over it, and
+  `F11` gives the screen back, from a page that took it too.
 - The page's menu: the other button of the pointer on a page opens the
   browser's own menu where the pointer is, with what can be done there. On a
   link: open it in a new tab, download it, copy its address. On an image:

@@ -30,6 +30,9 @@ pub enum Command {
     /// Opens the command bar on the active tab's address.
     EditAddress,
     ToggleSidebar,
+    /// Gives the page the whole screen, with nothing of the browser around
+    /// it, or gives the screen back.
+    ToggleFullScreen,
     Back,
     Forward,
     Reload,
@@ -93,6 +96,7 @@ impl Command {
         Command::FindNext,
         Command::FindPrevious,
         Command::ToggleSidebar,
+        Command::ToggleFullScreen,
         Command::Back,
         Command::Forward,
         Command::Reload,
@@ -134,6 +138,7 @@ impl Command {
             Command::FindNext => "Find next",
             Command::FindPrevious => "Find previous",
             Command::ToggleSidebar => "Toggle sidebar",
+            Command::ToggleFullScreen => "Toggle full screen",
             Command::Back => "Back",
             Command::Forward => "Forward",
             Command::Reload => "Reload",

@@ -148,6 +148,7 @@ impl Keymap {
             ("ctrl-g", Command::FindNext),
             ("ctrl-shift-g", Command::FindPrevious),
             ("ctrl-shift-b", Command::ToggleSidebar),
+            ("f11", Command::ToggleFullScreen),
             ("alt-left", Command::Back),
             ("alt-right", Command::Forward),
             ("ctrl-r", Command::Reload),
@@ -372,6 +373,18 @@ mod tests {
         for text in ["ctrl-k", "ctrl-b", "ctrl-s"] {
             assert_eq!(keymap.command_for(&chord(text)), None, "{text} is taken");
         }
+    }
+
+    #[test]
+    fn the_key_that_gives_the_whole_screen_is_not_a_page_s() {
+        let keymap = Keymap::standard();
+        let full_screen = chord("f11");
+        assert_eq!(
+            keymap.command_for(&full_screen),
+            Some(Command::ToggleFullScreen)
+        );
+        // A page takes the screen by asking for it, not with this key.
+        assert!(keymap.page_first().all(|chord| *chord != full_screen));
     }
 
     #[test]

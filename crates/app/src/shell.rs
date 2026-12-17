@@ -341,8 +341,11 @@ pub struct Shell {
     downloads_open: bool,
     /// The tab whose page has the whole screen, for a video for instance.
     full_screen: Option<TabId>,
-    /// The window was made to fill the screen for that page, and goes back
-    /// to what it was when the page gives the screen back.
+    /// The user gave the whole screen to what is in view, whichever tab
+    /// that is: see [`Command::ToggleFullScreen`].
+    screen_given: bool,
+    /// The window was made to fill the screen for either, and goes back to
+    /// what it was when the screen is given back.
     window_filled: bool,
     /// What the user decided sites may do.
     permissions: Permissions,
@@ -552,6 +555,7 @@ impl Shell {
             downloading: HashMap::new(),
             downloads_open: false,
             full_screen: None,
+            screen_given: false,
             window_filled: false,
             asking: Vec::new(),
             asked_last: None,
@@ -726,6 +730,7 @@ impl Shell {
             Command::SelectTab(position) => self.session.activate_position(usize::from(position)),
             Command::SelectLastTab => self.session.activate_last(),
             Command::ToggleSidebar => self.sidebar_folded = !self.sidebar_folded,
+            Command::ToggleFullScreen => self.toggle_full_screen(window, cx),
             Command::Back => self.with_page(Pages::go_back),
             Command::Forward => self.with_page(Pages::go_forward),
             Command::Stop => self.with_page(|pages, tab| pages.stop(tab)),
@@ -1207,10 +1212,7 @@ impl Shell {
                     }
                 } else if self.session.active_id() == Some(tab) && self.bar.is_none() {
                     self.full_screen = Some(tab);
-                    if !window.is_fullscreen() {
-                        window.toggle_fullscreen();
-                        self.window_filled = true;
-                    }
+                    self.fill_screen(window);
                     self.tell_with_keys(
                         tab,
                         "Leave full screen",
@@ -2259,11 +2261,42 @@ impl Shell {
         }
     }
 
-    /// No page has the whole screen any more: the window is as it was.
+    /// No page has the whole screen any more: the window is as it was,
+    /// unless the user gave it the screen themselves.
     fn end_full_screen(&mut self, window: &mut Window) {
         self.full_screen = None;
-        if std::mem::take(&mut self.window_filled) && window.is_fullscreen() {
+        self.fill_screen(window);
+    }
+
+    /// Has the window fill the screen while the user or a page has it do
+    /// so, and be as it was once neither does. A window that filled the
+    /// screen before either asked is left to.
+    fn fill_screen(&mut self, window: &mut Window) {
+        let wanted = self.screen_given || self.full_screen.is_some();
+        if wanted && !self.window_filled {
+            if !window.is_fullscreen() {
+                window.toggle_fullscreen();
+                self.window_filled = true;
+            }
+        } else if !wanted && std::mem::take(&mut self.window_filled) && window.is_fullscreen() {
             window.toggle_fullscreen();
+        }
+    }
+
+    /// The user gives the whole screen to what is in view, or takes it
+    /// back: from a page that took it, and from what they gave it to.
+    fn toggle_full_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let had = self.screen_given || self.full_screen.is_some();
+        if let Some(tab) = self.full_screen.take() {
+            self.pages.leave_full_screen(tab);
+        }
+        self.screen_given = !had;
+        self.fill_screen(window);
+        // Nothing on the screen says how to get the browser back: the user
+        // is told, as when a page takes it.
+        if let (true, Some(tab)) = (self.screen_given, self.session.active_id()) {
+            let keys = crate::navigation::shortcut(&self.keymap, Command::ToggleFullScreen);
+            self.tell_with_keys(tab, "Leave full screen", keys, cx);
         }
     }
 
@@ -2830,7 +2863,8 @@ impl Render for Shell {
         let gutter = || div().flex_none().w(px(GUTTER)).h_full().bg(colors.canvas);
         // A page that took the whole screen has all of the window: the
         // shell shows nothing around it.
-        let whole = self.full_screen.is_some() && self.full_screen == self.session.active_id();
+        let whole = self.screen_given
+            || (self.full_screen.is_some() && self.full_screen == self.session.active_id());
         let page = PageArea::new(content, on_area)
             .whole(whole)
             .into_any_element();
