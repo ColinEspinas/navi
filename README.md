@@ -111,6 +111,13 @@ Windows only for now. What works today:
   reloads it (`Ctrl+R` does the same). Its tab stays, and so do the others:
   each page runs apart from the browser. Going to another address brings the
   tab back too. What was typed in the page is lost.
+- A page that could not be loaded says why where it would be, in the
+  browser's own words: no connection, a site that was not found, that refused
+  the connection or took too long to answer, a certificate that is not
+  trusted, an address that is not allowed. A button tries again (`Ctrl+R`
+  does the same). The address stays in the address field, to be corrected
+  there, and nothing of it goes to the history. There is no going on to a
+  site whose certificate is not trusted.
 - `Ctrl+Shift+C` copies the address of the page. That, and a page's new zoom,
   is told for a moment over the page's corner.
 - Settings (`Ctrl+,`), sorted in tabs: startup and search engine; theme,

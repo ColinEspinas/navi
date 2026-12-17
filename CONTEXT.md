@@ -71,6 +71,10 @@ _Avoid_: current tab, selected tab, focused tab
 A page that no longer works though its tab is open: something went wrong in it, it ran out of memory, or it was ended from outside the browser. It shows nothing until it loads again; the page area says what happened in its place.
 _Avoid_: crashed tab, sad tab, dead page
 
+**Failed page**:
+A page that could not be loaded though its tab is open on its address: there was no connection, its site was not found, refused the connection, took too long to answer or could not be trusted, or the address is not one the browser goes to. It shows nothing until it loads; the page area says why in its place. A load that was given up, stopped or turned into a download, is not one.
+_Avoid_: error page, unreachable page, net error
+
 **Built-in page**:
 A page the shell draws itself instead of the engine: the new tab page, the settings, the history page. A tab can be on one as on any address.
 _Avoid_: internal page, about page, special page
