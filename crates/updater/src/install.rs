@@ -42,7 +42,8 @@ pub const QUIT_WAIT: Duration = Duration::from_secs(30);
 const READY: &str = "ready.json";
 const FAILED: &str = "failed.json";
 const LOCK: &str = "running.lock";
-/// Where the installed version is set aside while another takes its place.
+/// Where the installed version is set aside while another takes its place:
+/// a folder named so, with a number after it, new for each update.
 const PREVIOUS: &str = ".navi-previous";
 
 /// How the browser is laid out where it is installed.
@@ -70,7 +71,7 @@ impl Layout {
     fn program(self) -> &'static Path {
         Path::new(match self {
             Layout::Folder => "navi.exe",
-            Layout::Bundle => "Contents/MacOS/navi",
+            Layout::Bundle => "Contents/MacOS/Navi",
         })
     }
 
@@ -171,7 +172,7 @@ impl Install {
                 })
             }
             Layout::Bundle => {
-                // Navi.app/Contents/MacOS/navi
+                // Navi.app/Contents/MacOS/Navi
                 let place = program
                     .ancestors()
                     .nth(3)
@@ -205,8 +206,27 @@ impl Install {
         }
     }
 
+    /// A folder to set the installed version aside in, that no update
+    /// used: what an earlier one set aside may still be held by a program
+    /// that is ending.
     fn previous(&self) -> PathBuf {
-        self.around().join(PREVIOUS)
+        let around = self.around();
+        (0_u32..)
+            .map(|number| around.join(format!("{PREVIOUS}-{number}")))
+            .find(|folder| !folder.exists())
+            .unwrap_or_else(|| around.join(PREVIOUS))
+    }
+
+    /// The folders earlier updates set the installed version aside in.
+    fn set_aside(&self) -> Vec<PathBuf> {
+        let Ok(entries) = fs::read_dir(self.around()) else {
+            return Vec::new();
+        };
+        entries
+            .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with(PREVIOUS))
+            .map(|entry| entry.path())
+            .collect()
     }
 
     fn is_writable(&self) -> bool {
@@ -239,10 +259,9 @@ impl Install {
     /// aside may still be ending: what cannot be removed now is removed by
     /// a later start.
     pub fn tidy(&self) {
-        let previous = self.previous();
-        if previous.exists() {
+        for previous in self.set_aside() {
             match fs::remove_dir_all(&previous) {
-                Ok(()) => log::info!("removed the version set aside by the last update"),
+                Ok(()) => log::info!("removed the version set aside by an update"),
                 Err(error) => log::debug!("the version set aside stays for now: {error}"),
             }
         }
@@ -680,9 +699,9 @@ mod tests {
         // Nothing is ready any more, and what was set aside goes.
         assert_eq!(updates.ready(OLD), None);
         assert_eq!(updates.install(&install, OLD), None);
-        assert!(install.previous().is_dir());
+        assert_eq!(install.set_aside().len(), 1);
         install.tidy();
-        assert!(!install.previous().exists());
+        assert!(install.set_aside().is_empty());
     }
 
     #[test]
@@ -770,20 +789,23 @@ mod tests {
         let folder = tempfile::tempdir().expect("folder");
         let applications = folder.path().join("Applications");
         let bundle = applications.join("My Navi.app");
-        write(&bundle.join("Contents/MacOS/navi"), "old program");
+        write(&bundle.join("Contents/MacOS/Navi"), "old program");
         write(&bundle.join("Contents/old-only"), "old");
         let install =
-            Install::of(Layout::Bundle, &bundle.join("Contents/MacOS/navi")).expect("an install");
+            Install::of(Layout::Bundle, &bundle.join("Contents/MacOS/Navi")).expect("an install");
         assert_eq!(install.place, bundle);
 
         let version = folder.path().join("version");
-        write(&version.join("Navi.app/Contents/MacOS/navi"), "new program");
+        write(&version.join("Navi.app/Contents/MacOS/Navi"), "new program");
         let exchanges = install.exchanges(&version).expect("its parts");
         exchange(&exchanges, &install.previous()).expect("exchanged");
-        assert_eq!(read(&bundle.join("Contents/MacOS/navi")), "new program");
+        assert_eq!(read(&bundle.join("Contents/MacOS/Navi")), "new program");
         // The whole bundle went: nothing of the old one is left in it.
         assert!(!bundle.join("Contents/old-only").exists());
-        assert_eq!(install.previous(), applications.join(PREVIOUS));
+        assert_eq!(
+            install.set_aside(),
+            vec![applications.join(format!("{PREVIOUS}-0"))]
+        );
     }
 
     #[test]
@@ -800,8 +822,8 @@ mod tests {
             Err(NotUpdatable::BuiltHere)
         );
         for not_moved in [
-            "/Volumes/Navi/Navi.app/Contents/MacOS/navi",
-            "/private/var/folders/x/T/AppTranslocation/1234/d/Navi.app/Contents/MacOS/navi",
+            "/Volumes/Navi/Navi.app/Contents/MacOS/Navi",
+            "/private/var/folders/x/T/AppTranslocation/1234/d/Navi.app/Contents/MacOS/Navi",
         ] {
             assert_eq!(
                 Install::of(Layout::Bundle, Path::new(not_moved)),
@@ -812,7 +834,7 @@ mod tests {
         assert!(
             Install::of(
                 Layout::Bundle,
-                Path::new("/Applications/Navi.app/Contents/MacOS/navi")
+                Path::new("/Applications/Navi.app/Contents/MacOS/Navi")
             )
             .is_ok()
         );
