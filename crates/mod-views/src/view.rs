@@ -8,6 +8,7 @@ use crate::{
 use rquickjs::{
     CatchResultExt as _, CaughtError, Context, Ctx, Exception, Function, Module, Object,
     Persistent, Runtime, Value,
+    allocator::{Allocator, RustAllocator},
     context::intrinsic::{Date, Eval, Json, MapSet, Promise, RegExp, RegExpCompiler},
     prelude::Opt,
 };
@@ -31,6 +32,112 @@ const STACK: usize = 512 * 1024;
 
 /// The module the script imports from.
 const NAVI: &str = include_str!("navi.js");
+
+/// What stopped the call under way, beyond what the script threw.
+#[derive(Clone, Default)]
+struct Stops {
+    /// It ran past its deadline.
+    overran: Rc<Cell<bool>>,
+    /// The runtime was refused memory: see [`Allowance`].
+    refused: Rc<Cell<bool>>,
+}
+
+impl Stops {
+    fn clear(&self) {
+        self.overran.set(false);
+        self.refused.set(false);
+    }
+}
+
+/// The runtime's memory, counted and held to [`MEMORY`]. QuickJS has a
+/// limit of its own, but a script refused memory there is left throwing
+/// whatever could still be made, `null` when nothing could: what refuses
+/// it here says so, and the problem is named for what it is.
+struct Allowance {
+    used: usize,
+    refused: Rc<Cell<bool>>,
+}
+
+impl Allowance {
+    /// Whether `more` bytes, `freed` given back for them, fit.
+    fn fits(&mut self, more: usize, freed: usize) -> bool {
+        let fits = self
+            .used
+            .saturating_sub(freed)
+            .checked_add(more)
+            .is_some_and(|total| total <= MEMORY);
+        if !fits {
+            self.refused.set(true);
+        }
+        fits
+    }
+
+    fn taken(&mut self, ptr: *mut u8) -> *mut u8 {
+        if !ptr.is_null() {
+            // SAFETY: `ptr` is a live allocation of the allocator wrapped.
+            self.used += unsafe { RustAllocator::usable_size(ptr) };
+        }
+        ptr
+    }
+}
+
+// SAFETY: every allocation is made, sized, moved and freed by
+// `RustAllocator`; this only counts them, and refuses some by returning
+// null, as an allocator may.
+unsafe impl Allocator for Allowance {
+    fn alloc(&mut self, size: usize) -> *mut u8 {
+        if !self.fits(size, 0) {
+            return std::ptr::null_mut();
+        }
+        let ptr = RustAllocator.alloc(size);
+        self.taken(ptr)
+    }
+
+    fn calloc(&mut self, count: usize, size: usize) -> *mut u8 {
+        if !count
+            .checked_mul(size)
+            .is_some_and(|size| self.fits(size, 0))
+        {
+            self.refused.set(true);
+            return std::ptr::null_mut();
+        }
+        let ptr = RustAllocator.calloc(count, size);
+        self.taken(ptr)
+    }
+
+    unsafe fn dealloc(&mut self, ptr: *mut u8) {
+        if !ptr.is_null() {
+            // SAFETY: the caller gives back an allocation of this allocator.
+            let size = unsafe { RustAllocator::usable_size(ptr) };
+            self.used = self.used.saturating_sub(size);
+        }
+        // SAFETY: as above.
+        unsafe { RustAllocator.dealloc(ptr) }
+    }
+
+    unsafe fn realloc(&mut self, ptr: *mut u8, new_size: usize) -> *mut u8 {
+        if ptr.is_null() {
+            return self.alloc(new_size);
+        }
+        // SAFETY: the caller gives an allocation of this allocator.
+        let old = unsafe { RustAllocator::usable_size(ptr) };
+        // Refused, the allocation stays as it was, as realloc leaves it.
+        if !self.fits(new_size, old) {
+            return std::ptr::null_mut();
+        }
+        // SAFETY: as above.
+        let moved = unsafe { RustAllocator.realloc(ptr, new_size) };
+        if !moved.is_null() {
+            self.used = self.used.saturating_sub(old);
+        }
+        self.taken(moved)
+    }
+
+    unsafe fn usable_size(ptr: *mut u8) -> usize {
+        // SAFETY: the caller gives an allocation of this allocator.
+        unsafe { RustAllocator::usable_size(ptr) }
+    }
+}
 
 /// What went wrong with a view's script: the view stopped there.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -105,8 +212,8 @@ pub struct View {
     /// When the call under way has to have ended. The runtime's interrupt
     /// handler reads it.
     deadline: Rc<Cell<Option<Instant>>>,
-    /// The call under way ran past its deadline and was stopped.
-    overran: Rc<Cell<bool>>,
+    /// What stopped the call under way, beyond what the script threw.
+    stops: Stops,
     /// The script's file, as problems name it.
     name: String,
     /// The last render read the tabs or the spaces.
@@ -124,13 +231,18 @@ impl View {
         props: &str,
         host: Box<dyn Host>,
     ) -> Result<View, Problem> {
-        let runtime = Runtime::new().map_err(|error| Problem::new(error.to_string()))?;
-        runtime.set_memory_limit(MEMORY);
+        let stops = Stops::default();
+        // The allowance holds the runtime to its memory: QuickJS is given
+        // no limit of its own, which it would check first.
+        let runtime = Runtime::new_with_alloc(Allowance {
+            used: 0,
+            refused: stops.refused.clone(),
+        })
+        .map_err(|error| Problem::new(error.to_string()))?;
         runtime.set_max_stack_size(STACK);
         let deadline: Rc<Cell<Option<Instant>>> = Rc::default();
-        let overran: Rc<Cell<bool>> = Rc::default();
         runtime.set_interrupt_handler(Some(Box::new({
-            let (deadline, overran) = (deadline.clone(), overran.clone());
+            let (deadline, overran) = (deadline.clone(), stops.overran.clone());
             move || {
                 let over = deadline.get().is_some_and(|end| Instant::now() > end);
                 if over {
@@ -174,7 +286,7 @@ impl View {
             started
                 .catch(&ctx)
                 .map(|calls| Persistent::save(&ctx, calls))
-                .map_err(|error| imports_only_navi(problem(&ctx, name, error, overran.get())))
+                .map_err(|error| imports_only_navi(problem(&ctx, name, error, &stops)))
         });
         deadline.set(None);
         let calls = calls?;
@@ -184,7 +296,7 @@ impl View {
             runtime,
             shared,
             deadline,
-            overran,
+            stops,
             name: name.to_string(),
             reads_window: false,
             stopped: None,
@@ -286,11 +398,11 @@ impl View {
         if let Some(problem) = &self.stopped {
             return Err(problem.clone());
         }
-        self.overran.set(false);
+        self.stops.clear();
         self.deadline.set(Some(Instant::now() + BUDGET));
         let calls = self.calls.clone();
         let name = self.name.clone();
-        let overran = self.overran.clone();
+        let stops = self.stops.clone();
         let result = self.context.with(|ctx| {
             let result = (|| {
                 let calls = calls.restore(&ctx)?;
@@ -301,7 +413,7 @@ impl View {
             })();
             result
                 .catch(&ctx)
-                .map_err(|error| problem(&ctx, &name, error, overran.get()))
+                .map_err(|error| problem(&ctx, &name, error, &stops))
         });
         self.deadline.set(None);
         result.map_err(|problem| self.stop(problem))
@@ -478,8 +590,16 @@ fn imports_only_navi(problem: Problem) -> Problem {
 
 /// What a script that threw, or was stopped, did wrong, with the line of
 /// the script `name` it was at.
-fn problem<'js>(ctx: &Ctx<'js>, name: &str, error: CaughtError<'js>, overran: bool) -> Problem {
-    if overran {
+fn problem<'js>(ctx: &Ctx<'js>, name: &str, error: CaughtError<'js>, stops: &Stops) -> Problem {
+    // Refused memory, a script throws what could still be made, if
+    // anything: the refusal is what it did wrong.
+    if stops.refused.get() {
+        return Problem::new(format!(
+            "it took more than {} MiB of memory, and was stopped",
+            MEMORY / 1024 / 1024
+        ));
+    }
+    if stops.overran.get() {
         return Problem::new(format!(
             "it ran for longer than {} ms, and was stopped",
             BUDGET.as_millis()
@@ -490,10 +610,6 @@ fn problem<'js>(ctx: &Ctx<'js>, name: &str, error: CaughtError<'js>, overran: bo
             let kind: Option<String> = exception.get("name").ok();
             let message = exception.message().unwrap_or_default();
             let message = match kind {
-                _ if message == "out of memory" => format!(
-                    "it took more than {} MiB of memory, and was stopped",
-                    MEMORY / 1024 / 1024
-                ),
                 Some(kind) if !kind.is_empty() && kind != "Error" => format!("{kind}: {message}"),
                 _ => message,
             };

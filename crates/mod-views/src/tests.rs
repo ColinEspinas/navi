@@ -254,9 +254,27 @@ fn a_script_that_takes_too_much_memory_is_stopped() {
         import { View } from "navi";
         export default class extends View {
           render(cx) {
-            const all = [];
-            for (let i = 0; i < 1e7; i++) all.push("part " + i);
+            // At once, so that it is the memory that stops it, never the
+            // time it takes.
+            const all = "part ".repeat(8 * 1024 * 1024);
             return null;
+          }
+        }"#,
+    );
+    assert!(problem.message().contains("more than 16 MiB"), "{problem}");
+}
+
+#[test]
+fn a_script_that_takes_memory_bit_by_bit_is_stopped_for_it() {
+    // Refused at last, QuickJS may have nothing left to make an error of,
+    // and the script throws null: the problem is still the memory.
+    let problem = problem_of(
+        r#"
+        import { View } from "navi";
+        export default class extends View {
+          render(cx) {
+            const all = [];
+            for (;;) all.push("bit".repeat(16 * 1024));
           }
         }"#,
     );
