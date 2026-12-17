@@ -145,13 +145,14 @@ impl Pages {
         }
     }
 
-    /// Notes that the page of a tab exists in the engine: it reported something.
+    /// Notes that the page of a tab has something of its own to show.
     pub fn mark_started(&mut self, tab: TabId) {
         self.started.insert(tab);
     }
 
-    /// Whether a tab's page exists yet. The engine makes a page a moment
-    /// after it is asked to.
+    /// Whether a tab's page has something to show yet. The engine makes a
+    /// page a moment after it is asked to, and the page is blank until its
+    /// first document arrives.
     pub fn has_started(&self, tab: TabId) -> bool {
         self.started.contains(&tab)
     }

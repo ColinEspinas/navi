@@ -367,8 +367,11 @@ pub enum ColorScheme {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PageLook {
     pub scheme: ColorScheme,
-    /// The colour of a page before its document is drawn, as red, green and
-    /// blue: what the user sees while a page starts loading.
+    /// The colour the engine fills with where it has no document to draw,
+    /// as red, green and blue. A document is not drawn on it: one that
+    /// names no background has the web's own, white, or the dark one of a
+    /// document that says it is dark. A page is blank in that white until
+    /// its first document arrives, which is the application's to cover.
     pub background: [u8; 3],
 }
 

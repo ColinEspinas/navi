@@ -86,6 +86,8 @@ impl Floating {
 #[derive(Clone)]
 pub struct Notice {
     pub text: SharedString,
+    /// The keys that do what the notice tells of, shown as a key hint.
+    pub keys: Option<SharedString>,
     /// It is on show, or on its way out.
     pub showing: bool,
     /// It comes and goes at once: what it tells was done from the keyboard.
@@ -191,7 +193,7 @@ impl RenderOnce for PageArea {
                                 .top(px(CORNER_TOP + under))
                                 .right(px(CORNER_SIDE))
                                 .opacity(shown)
-                                .child(tooltip_chip(notice.text, None, cx)),
+                                .child(tooltip_chip(notice.text, notice.keys, cx)),
                         )
                     })
                 })

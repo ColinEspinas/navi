@@ -224,6 +224,9 @@ pub fn start(config: &Config, events: UnboundedSender<Event>) -> Result<(), Star
     Ok(())
 }
 
+/// What a document is drawn on when it names no background of its own.
+const DOCUMENT_BACKGROUND: [u8; 3] = [255, 255, 255];
+
 /// A colour as CEF writes it, fully opaque.
 fn opaque([red, green, blue]: [u8; 3]) -> u32 {
     let [red, green, blue] = [red, green, blue].map(u32::from);
@@ -589,8 +592,12 @@ fn open(page: PageId, host: HostWindow, url: &str) {
         ..window
     };
     let mut client = PageClient::new(page, Arc::new(AtomicU32::new(0)));
+    // A document that names no background is drawn on the web's own: white,
+    // or what Chromium picks for one that says it is dark. Any other colour
+    // here would be painted behind such a document, under text that expects
+    // white.
     let settings = BrowserSettings {
-        background_color: opaque(state(|state| state.look.background)),
+        background_color: opaque(DOCUMENT_BACKGROUND),
         ..Default::default()
     };
     browser_host_create_browser(

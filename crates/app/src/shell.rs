@@ -92,10 +92,15 @@ const NOTICE_TIME: Duration = Duration::from_millis(1500);
 struct PageNotice {
     tab: TabId,
     text: SharedString,
+    /// The keys that do what the notice tells of.
+    keys: Option<SharedString>,
     /// Which notice this is: each one starts the wait over.
     turn: u64,
     showing: bool,
 }
+/// The key that gives the screen back, as key hints name it. The engine
+/// keeps it for that while a page has the screen.
+const LEAVE_FULL_SCREEN: &str = "Esc";
 /// The space kept around the page.
 const GUTTER: f32 = 8.;
 const WINDOW_TITLE: &str = "Browser";
@@ -667,7 +672,14 @@ impl Shell {
             }
             return;
         };
-        self.pages.mark_started(tab);
+        // The page is covered until it has a document to show, or is done
+        // trying: before that the engine draws white, whatever the theme.
+        if matches!(
+            event,
+            PageEvent::Url(_) | PageEvent::Load { loading: false, .. }
+        ) {
+            self.pages.mark_started(tab);
+        }
         match event {
             PageEvent::Title(title) => {
                 self.history.record_title(&url, &title);
@@ -720,7 +732,12 @@ impl Shell {
                         window.toggle_fullscreen();
                         self.window_filled = true;
                     }
-                    self.tell(tab, "Press Esc to leave full screen", cx);
+                    self.tell_with_keys(
+                        tab,
+                        "Leave full screen",
+                        Some(LEAVE_FULL_SCREEN.into()),
+                        cx,
+                    );
                 } else {
                     // Only the page in view may have the screen.
                     self.pages.leave_full_screen(tab);
@@ -972,10 +989,23 @@ impl Shell {
     /// Tells `text` over the page of `tab` for a moment, in place of what
     /// was being told there.
     fn tell(&mut self, tab: TabId, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.tell_with_keys(tab, text, None, cx);
+    }
+
+    /// Tells a notice that names the keys for what it tells of: they are
+    /// shown as every key hint is, not written into the sentence.
+    fn tell_with_keys(
+        &mut self,
+        tab: TabId,
+        text: impl Into<SharedString>,
+        keys: Option<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
         let turn = self.notice.as_ref().map_or(0, |notice| notice.turn + 1);
         self.notice = Some(PageNotice {
             tab,
             text: text.into(),
+            keys,
             turn,
             showing: true,
         });
@@ -1302,6 +1332,7 @@ impl Render for Shell {
                     .filter(|notice| notice.tab == tab.id())
                     .map(|notice| Notice {
                         text: notice.text.clone(),
+                        keys: notice.keys.clone(),
                         showing: notice.showing,
                         instant: self.by_keyboard,
                     }),
