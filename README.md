@@ -131,7 +131,9 @@ Windows only for now. What works today:
   in memory only, apart from the other tabs', shared by the private tabs
   open at one time and gone when the last of them closes. What a private
   tab opens is private too. Sites are told and refused the same as
-  everywhere. A private tab wears a mark in place of its site's icon, and
+  everywhere, and what the blocker refuses a private tab is counted for
+  its page only, not in the figures that are kept. A private tab wears a
+  mark in place of its site's icon, and
   the address field says "Private". What is downloaded stays, and stays
   listed. It does not hide the user from the sites they visit, nor from
   their network.

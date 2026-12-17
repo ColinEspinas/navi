@@ -1342,6 +1342,16 @@ impl Shell {
     /// engine's pages, who has the keyboard, the window's title, what is
     /// drawn and, a little later, what is saved.
     fn settle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Said before the pages are made: what a private tab's page is
+        // refused is not written down.
+        self.blocking.read(cx).keep_private(
+            self.session
+                .tabs()
+                .iter()
+                .filter(|tab| tab.is_private())
+                .map(|tab| pages::page_of(tab.id()))
+                .collect(),
+        );
         let closed = self.pages.sync(&self.session);
         for page in closed {
             self.blocking.read(cx).forget_page(page);

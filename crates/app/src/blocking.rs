@@ -24,7 +24,7 @@ use engine::{
 };
 use gpui::{Context, Task};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     rc::Rc,
     sync::{
@@ -64,6 +64,10 @@ struct Record {
     unsaved: bool,
     /// What was refused to the page each tab is on.
     pages: HashMap<PageId, OnPage>,
+    /// The pages of private tabs: what they are refused is counted for
+    /// them while they last, and not in the ledger, which is kept and names
+    /// who was refused.
+    private: HashSet<PageId>,
 }
 
 /// What was refused to one page, since it was last fetched.
@@ -139,6 +143,14 @@ impl Guard {
     pub fn forget_page(&self, page: PageId) {
         if let Ok(mut record) = self.record.lock() {
             record.pages.remove(&page);
+        }
+    }
+
+    /// Says which pages are those of private tabs: all of them, each time.
+    /// To be said before such a page asks for anything.
+    pub fn keep_private(&self, pages: HashSet<PageId>) {
+        if let Ok(mut record) = self.record.lock() {
+            record.private = pages;
         }
     }
 
@@ -244,8 +256,13 @@ impl Guard {
         let Ok(mut record) = self.record.lock() else {
             return;
         };
-        record.ledger.record(refusal, system::today());
-        record.unsaved = true;
+        let private = request
+            .page
+            .is_some_and(|page| record.private.contains(&page));
+        if !private {
+            record.ledger.record(refusal, system::today());
+            record.unsaved = true;
+        }
         if let Some(on_page) = request.page.and_then(|page| record.pages.get_mut(&page)) {
             on_page.tally.record(refusal);
         }
@@ -427,6 +444,12 @@ impl Blocking {
     /// Everything refused since counting began.
     pub fn ledger(&self) -> Ledger {
         self.guard.ledger()
+    }
+
+    /// Says which pages are those of private tabs: see
+    /// [`Guard::keep_private`].
+    pub fn keep_private(&self, pages: HashSet<PageId>) {
+        self.guard.keep_private(pages);
     }
 
     /// Forgets what was refused to a page whose tab is gone.
@@ -872,6 +895,25 @@ frames.example##.frame-advert
         assert_eq!(guard.on_page(PageId(1), page).counts().total(), 0);
         // What the pages were refused stays counted for all.
         assert_eq!(guard.ledger().all().counts().total(), 2);
+    }
+
+    #[test]
+    fn what_a_private_page_is_refused_is_counted_for_it_and_not_kept() {
+        let guard = guard(&Settings::default());
+        let page = "https://news.example/article";
+        guard.keep_private(HashSet::from([PageId(1)]));
+        assert!(guard.allows(&request(page, page)));
+        assert!(!guard.allows(&ad_on(page)));
+        // The page's own count is there for its panel.
+        assert_eq!(guard.on_page(PageId(1), page).counts().total(), 1);
+        // The ledger, which is saved and names who was refused, has none
+        // of it.
+        assert_eq!(guard.ledger().all().counts().total(), 0);
+        assert!(guard.take_unsaved().is_none());
+        // Once the tab is no longer private's, its page counts as any.
+        guard.keep_private(HashSet::new());
+        assert!(!guard.allows(&ad_on(page)));
+        assert_eq!(guard.ledger().all().counts().total(), 1);
     }
 
     #[test]
