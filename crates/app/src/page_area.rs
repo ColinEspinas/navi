@@ -208,19 +208,22 @@ impl RenderOnce for PageArea {
                             .bg(faded(colors.page, cover)),
                     )
                 })
+                // The line runs from one edge of the page to the other. It is
+                // drawn before the page's corners, which round its ends with
+                // them.
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .child(ProgressLine::new(key("page-progress"), progress)),
+                )
                 .when(!self.whole && card.is_none(), |area| {
                     area.children(
                         Corner::ALL.map(|corner| corner.cover(RADIUS, colors.canvas.into())),
                     )
                 })
-                .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left(px(RADIUS))
-                        .right(px(RADIUS))
-                        .child(ProgressLine::new(key("page-progress"), progress)),
-                )
                 // A notice is told under what floats in the same corner.
                 .children(notice.and_then(|notice| {
                     let under = if floating.is_some() {
