@@ -51,7 +51,7 @@ The command bar opened to run a command: it lists the commands instead of places
 _Avoid_: launcher, action menu
 
 **Page area**:
-The part of the window where the active tab's page shows.
+The part of the window where the active tab's page shows, with those of the other tabs of its **Split** beside it.
 _Avoid_: content area, viewport, webview
 
 ### Tabs and pages
@@ -72,7 +72,7 @@ A tab not awake: not yet been to since the browser started, or put back to sleep
 _Avoid_: discarded tab, suspended tab, unloaded tab
 
 **Active tab**:
-The one tab whose page is shown. There is none when no tab is open, nor when the browser started with its pinned tabs alone and the user has not gone to one yet.
+The one tab the user is on: its page is shown, and in a **Split** it is the **Focused side**, the one the keys, the address field and the commands are about. There is none when no tab is open, nor when the browser started with its pinned tabs alone and the user has not gone to one yet.
 _Avoid_: current tab, selected tab, focused tab
 
 **Private tab**:
@@ -82,6 +82,14 @@ _Avoid_: incognito tab, guest
 **Peek**:
 A page shown in a card over the page of the active tab, which stays in view around it, dimmed. A link is opened in one to be looked at without leaving the tab. A peek is closed, or kept: kept, it becomes a tab next to the one it was over. A tab has one peek at a time. A peek is not a tab: it is not in the list, and the **Session** does not keep it. Over a **Private tab** it is private too.
 _Avoid_: preview, popup, modal, overlay, little window
+
+**Split**:
+Tabs of one space shown side by side in the page area, each in its share of it, with a divider between them that resizes them. Going to any of them shows them all; going to another tab leaves the split as it is. Its tabs stay next to each other in the list, and are all pinned or none. Closing one, putting it to sleep or moving it to another space ends the split. The **Session** keeps it, unless one of its tabs is private. Two tabs for now.
+_Avoid_: split screen, tiling, tab group
+
+**Focused side**:
+The tab of a **Split** the user is on: the **Active tab**, ringed in the page area. Pressing in another side makes that one the focused side. A **Peek** opens over it.
+_Avoid_: active pane, current side
 
 **Pinned tab**:
 A tab the user chose to keep at hand. Each space has its own. The pinned tabs come before the others in the list, stay open when the other tabs are closed together, and come back each time the browser starts, whether or not the rest of the session does.

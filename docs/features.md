@@ -119,6 +119,24 @@ version see the [README](../README.md); for how it is built, see
   kept with the session, nor reopened once closed; a page that says that
   what was done in it may be lost has the user asked before it closes, as
   in a tab.
+- Split view: two tabs side by side in the page area. "Open in split
+  view" in a tab's menu shows that tab on the right of the one in view;
+  "Split with new tab" in the menu of the tab in view, or the "Split view"
+  command, shows a new tab there, with the command bar open in it. The
+  two open from the tab that was alone, and close back to one, in one move;
+  each page is put in its place once its frame is there. A divider between
+  them resizes them, down to a width a page can still be read in, and a
+  double click on it shares the area evenly again. One side is the one the
+  user is on, ringed: the keys, the address field, zoom, find, the commands
+  and a peek are its own, and a press in the other side moves there.
+  Going to either tab shows both; going to another tab leaves the split as
+  it is. The two stand together in the sidebar and the tab strip, framed as
+  one, and move together. "Unsplit view" in the menu of either, or the
+  "Unsplit view" command, shows them one at a time again; closing one, putting
+  it to sleep or moving it to another space does too. A split is of pinned
+  tabs or of others, not both. It is kept with the session, with the share
+  each side has, unless one side is private; a private window splits its
+  tabs too.
 
 ## The command bar, the new tab page and the history
 
