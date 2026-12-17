@@ -7,6 +7,11 @@
 //! in the footer. It decides nothing: each answer is told to
 //! the shell as an [`Intent`].
 //!
+//! The keys stay the page's while it shows. A command brings them to it:
+//! the answer they are on wears the focus ring, Tab and the arrows go from
+//! one to the next, Enter or Space gives it, and Escape puts the question
+//! off.
+//!
 //! The engine's words for what a page asks are turned here into the user's,
 //! and into the permissions the profile keeps decisions about.
 
@@ -17,8 +22,9 @@ use fndn::{
     Elevated as _, Icon, IconName, Shape, elevation, tokens,
 };
 use gpui::{
-    App, Bounds, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, RenderOnce,
-    SharedString, Styled as _, Window, canvas, div, prelude::FluentBuilder as _, px,
+    App, Bounds, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent,
+    ParentElement as _, Pixels, RenderOnce, SharedString, Styled as _, Window, canvas, div,
+    prelude::FluentBuilder as _, px,
 };
 use std::rc::Rc;
 
@@ -42,20 +48,84 @@ pub struct Asked {
     pub kept: bool,
 }
 
+/// The answers of the prompt, in the order they stand in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Choice {
+    NotNow,
+    Refuse,
+    Allow,
+}
+
+impl Choice {
+    /// The answer the keys are on when they come to the prompt: the one
+    /// that decides nothing.
+    pub const FIRST: Choice = Choice::NotNow;
+
+    pub fn answer(self) -> PermissionAnswer {
+        match self {
+            Choice::NotNow => PermissionAnswer::NotNow,
+            Choice::Refuse => PermissionAnswer::Refuse,
+            Choice::Allow => PermissionAnswer::Allow,
+        }
+    }
+
+    /// The answer after this one, and the first after the last.
+    pub fn next(self) -> Self {
+        match self {
+            Choice::NotNow => Choice::Refuse,
+            Choice::Refuse => Choice::Allow,
+            Choice::Allow => Choice::NotNow,
+        }
+    }
+
+    /// The answer before this one, and the last before the first.
+    pub fn previous(self) -> Self {
+        match self {
+            Choice::NotNow => Choice::Allow,
+            Choice::Refuse => Choice::NotNow,
+            Choice::Allow => Choice::Refuse,
+        }
+    }
+}
+
 #[derive(IntoElement)]
 pub struct PermissionPrompt {
     asked: Asked,
+    focus: FocusHandle,
+    choice: Option<Choice>,
+    shortcut: Option<SharedString>,
     on_intent: IntentHandler,
     on_bounds: BoundsHandler,
 }
 
 impl PermissionPrompt {
-    pub fn new(asked: Asked, on_intent: IntentHandler, on_bounds: BoundsHandler) -> Self {
+    /// `focus` is what has the keys while they are in the prompt.
+    pub fn new(
+        asked: Asked,
+        focus: FocusHandle,
+        on_intent: IntentHandler,
+        on_bounds: BoundsHandler,
+    ) -> Self {
         Self {
             asked,
+            focus,
+            choice: None,
+            shortcut: None,
             on_intent,
             on_bounds,
         }
+    }
+
+    /// The answer the keys are on, while they are in the prompt.
+    pub fn choice(mut self, choice: Option<Choice>) -> Self {
+        self.choice = choice;
+        self
+    }
+
+    /// The keys that bring the keyboard to the prompt.
+    pub fn shortcut(mut self, shortcut: Option<SharedString>) -> Self {
+        self.shortcut = shortcut;
+        self
     }
 
     fn answer(
@@ -124,6 +194,30 @@ impl RenderOnce for PermissionPrompt {
         let refuse = self.answer(PermissionAnswer::Refuse);
         let allow = self.answer(PermissionAnswer::Allow);
         let on_bounds = self.on_bounds;
+        let on_key = {
+            let (request, choice, on_intent) =
+                (self.asked.request, self.choice, self.on_intent.clone());
+            move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
+                let Some(choice) = choice else { return };
+                let keys = &event.keystroke;
+                let held = &keys.modifiers;
+                if held.control || held.alt || held.platform {
+                    return;
+                }
+                let intent = match keys.key.as_str() {
+                    "tab" if held.shift => Intent::ChooseAnswer(choice.previous()),
+                    "tab" | "right" | "down" => Intent::ChooseAnswer(choice.next()),
+                    "left" | "up" => Intent::ChooseAnswer(choice.previous()),
+                    "enter" | "space" => Intent::AnswerPermission(request, choice.answer()),
+                    // Putting the question off is always at hand.
+                    "escape" => Intent::AnswerPermission(request, PermissionAnswer::NotNow),
+                    _ => return,
+                };
+                cx.stop_propagation();
+                on_intent(intent, window, cx);
+            }
+        };
+        let header = CardHeader::new(format!("{} asks to", self.asked.site));
 
         let rows = self.asked.permissions.iter().map(|permission| {
             div()
@@ -140,6 +234,8 @@ impl RenderOnce for PermissionPrompt {
 
         div()
             .id("permission-prompt")
+            .track_focus(&self.focus)
+            .on_key_down(on_key)
             .relative()
             .flex()
             .flex_col()
@@ -162,7 +258,10 @@ impl RenderOnce for PermissionPrompt {
             )
             // The header and the rows under it read as one sentence: who
             // asks comes first, as it is what the answer depends on.
-            .child(CardHeader::new(format!("{} asks to", self.asked.site)))
+            .child(match self.shortcut {
+                Some(shortcut) => header.keys(shortcut),
+                None => header,
+            })
             .child(
                 CardBody::new().child(
                     div()
@@ -188,6 +287,7 @@ impl RenderOnce for PermissionPrompt {
                             .variant(ButtonVariant::Ghost)
                             .size(ButtonSize::Sm)
                             .shape(Shape::Rounded)
+                            .focused(self.choice == Some(Choice::NotNow))
                             .on_click(not_now),
                     )
                     // The answers that are kept stand together at the end.
@@ -198,6 +298,7 @@ impl RenderOnce for PermissionPrompt {
                             .variant(ButtonVariant::Outline)
                             .size(ButtonSize::Sm)
                             .shape(Shape::Rounded)
+                            .focused(self.choice == Some(Choice::Refuse))
                             .on_click(refuse),
                     )
                     .child(
@@ -207,6 +308,7 @@ impl RenderOnce for PermissionPrompt {
                             .variant(ButtonVariant::Outline)
                             .size(ButtonSize::Sm)
                             .shape(Shape::Rounded)
+                            .focused(self.choice == Some(Choice::Allow))
                             .on_click(allow),
                     ),
             )
@@ -221,6 +323,16 @@ mod tests {
     fn what_is_asked_is_said_as_what_the_page_would_do() {
         assert_eq!(said(Permission::Camera), "Use your camera");
         assert_eq!(said(Permission::Location), "Know where you are");
+    }
+
+    #[test]
+    fn the_keys_go_around_the_answers_and_start_on_the_one_that_decides_nothing() {
+        assert_eq!(Choice::FIRST.answer(), PermissionAnswer::NotNow);
+        let order = [Choice::NotNow, Choice::Refuse, Choice::Allow];
+        for (at, choice) in order.iter().enumerate() {
+            assert_eq!(choice.next(), order[(at + 1) % 3]);
+            assert_eq!(choice.next().previous(), *choice);
+        }
     }
 
     #[test]

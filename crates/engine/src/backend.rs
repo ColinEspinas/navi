@@ -1135,6 +1135,30 @@ wrap_client! {
         fn download_handler(&self) -> Option<DownloadHandler> {
             Some(PageDownloads::new(self.page))
         }
+
+        fn focus_handler(&self) -> Option<FocusHandler> {
+            Some(PageFocus::new(self.page))
+        }
+    }
+}
+
+wrap_focus_handler! {
+    struct PageFocus {
+        page: PageId,
+    }
+
+    impl FocusHandler {
+        /// The page has the keyboard. That is news when the application
+        /// did not give it: the user pressed in the page.
+        fn on_got_focus(&self, _browser: Option<&mut Browser>) {
+            let page = self.page;
+            let by_itself =
+                state(|state| state.pages.contains_key(&page) && state.keyboard != Some(page));
+            if by_itself {
+                log::debug!("{page:?} took the keyboard");
+                send_page(page, PageEvent::TookKeyboard);
+            }
+        }
     }
 }
 

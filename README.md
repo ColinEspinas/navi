@@ -48,9 +48,11 @@ Windows only for now. What works today:
   prompt over the page's corner that does not stop them from going on with
   the page. Allowed or refused, the answer is kept for the site, in
   `permissions.json` in the profile; "Not now" refuses this once. Nothing is
-  granted that the user did not allow. The settings list the sites with what
-  was decided for each, and forget it for one site or for all of them: the
-  site then asks again.
+  granted that the user did not allow. `Alt+Shift+A` brings the keys to the
+  prompt, where Tab and the arrows go from one answer to the next, Enter
+  gives it and Escape puts the question off. The settings list the sites
+  with what was decided for each, and forget it for one site or for all of
+  them: the site then asks again.
 - Full screen: a page that asks for the whole screen, as a video does, gets
   it: the window fills the screen and shows the page alone. Escape gives it
   back, and so does going to another tab.
@@ -69,8 +71,7 @@ Windows only for now. What works today:
 
 Not built yet: mods, changing the keymap, Linux and macOS. The list of
 downloads is kept while the browser runs, not between runs, and a download
-under way ends when the browser is closed. The permission prompt is answered
-with the pointer only.
+under way ends when the browser is closed.
 
 ## Building
 

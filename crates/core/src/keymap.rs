@@ -155,6 +155,7 @@ impl Keymap {
             ("ctrl-shift-p", Command::ShowCommands),
             ("ctrl-h", Command::ShowHistory),
             ("ctrl-j", Command::ShowDownloads),
+            ("alt-shift-a", Command::GoToPrompt),
             ("ctrl-,", Command::OpenSettings),
         ];
         for (chord, command) in bindings {

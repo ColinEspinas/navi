@@ -49,6 +49,9 @@ pub enum Command {
     /// Shows what the blocker does on the page of the active tab, or hides
     /// it again.
     ShowBlocking,
+    /// Brings the keys to the permission prompt of the active tab's page,
+    /// or gives them back to the page.
+    GoToPrompt,
 }
 
 impl Command {
@@ -77,6 +80,7 @@ impl Command {
         Command::OpenDevTools,
         Command::ToggleBlocking,
         Command::ShowBlocking,
+        Command::GoToPrompt,
         Command::ShowHistory,
         Command::ShowDownloads,
         Command::OpenSettings,
@@ -114,6 +118,7 @@ impl Command {
             Command::ShowDownloads => "Downloads",
             Command::ToggleBlocking => "Block or allow ads on this site",
             Command::ShowBlocking => "Show what is blocked on this page",
+            Command::GoToPrompt => "Answer what this page asks",
         }
     }
 }

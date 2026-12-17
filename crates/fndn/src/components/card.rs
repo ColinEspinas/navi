@@ -5,7 +5,7 @@
 //! [`CardFooter`]), for a surface that is a card in all but its shadow: a
 //! popover laid out as one.
 
-use crate::{ActiveTheme as _, Elevated as _, elevation, tokens};
+use crate::{ActiveTheme as _, Elevated as _, Kbd, KbdVariant, elevation, tokens};
 use gpui::{
     AnyElement, App, FontWeight, IntoElement, ParentElement, RenderOnce, SharedString, Styled as _,
     Window, div, prelude::FluentBuilder as _, px,
@@ -78,6 +78,7 @@ impl RenderOnce for Card {
 pub struct CardHeader {
     title: SharedString,
     description: Option<SharedString>,
+    keys: Option<SharedString>,
     danger: bool,
 }
 
@@ -86,12 +87,20 @@ impl CardHeader {
         Self {
             title: title.into(),
             description: None,
+            keys: None,
             danger: false,
         }
     }
 
     pub fn description(mut self, description: impl Into<SharedString>) -> Self {
         self.description = Some(description.into());
+        self
+    }
+
+    /// The keys that bring the keyboard to the card, shown as a key hint at
+    /// the end of the header.
+    pub fn keys(mut self, keys: impl Into<SharedString>) -> Self {
+        self.keys = Some(keys.into());
         self
     }
 
@@ -130,6 +139,14 @@ impl RenderOnce for CardHeader {
                         .text_size(px(tokens::TEXT_XS))
                         .text_color(colors.ink_2)
                         .child(description),
+                )
+            })
+            .when_some(self.keys, |header, keys| {
+                header.child(
+                    div()
+                        .flex_none()
+                        .text_color(colors.ink_3)
+                        .child(Kbd::new(keys).variant(KbdVariant::Plain)),
                 )
             })
     }

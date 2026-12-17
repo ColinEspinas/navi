@@ -15,6 +15,11 @@ use gpui::{
 };
 use std::sync::Arc;
 
+/// The focus ring: a line of the accent this wide, this far out of what
+/// has the keys.
+const FOCUS_LINE: f32 = 2.;
+const FOCUS_OUT: f32 = 2.;
+
 const CLEAR: Rgba = Rgba {
     r: 0.,
     g: 0.,
@@ -116,6 +121,7 @@ pub struct Button {
     shape: Shape,
     muted: bool,
     disabled: bool,
+    focused: bool,
     progress: Option<f32>,
     tooltip: Option<(SharedString, Option<SharedString>)>,
     on_click: Option<ClickHandler>,
@@ -132,6 +138,7 @@ impl Button {
             shape: Shape::default(),
             muted: false,
             disabled: false,
+            focused: false,
             progress: None,
             tooltip: None,
             on_click: None,
@@ -171,6 +178,13 @@ impl Button {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// The keys go to this button: it wears the system's focus ring. For
+    /// the keyboard only, never for a press of the pointer.
+    pub fn focused(mut self, focused: bool) -> Self {
+        self.focused = focused;
         self
     }
 
@@ -238,6 +252,7 @@ impl RenderOnce for Button {
 
         div()
             .id(self.id)
+            .relative()
             .flex()
             .flex_none()
             .items_center()
@@ -310,6 +325,22 @@ impl RenderOnce for Button {
             })
             .when_some(self.label, |button, label| {
                 button.child(div().min_w_0().truncate().child(label))
+            })
+            // The ring follows the button's corners, and is neither faded
+            // nor part of the button's shape.
+            .when(self.focused && !self.disabled, |button| {
+                let out = px(-(FOCUS_OUT + FOCUS_LINE));
+                button.child(
+                    div()
+                        .absolute()
+                        .top(out)
+                        .bottom(out)
+                        .left(out)
+                        .right(out)
+                        .rounded(px(radius + FOCUS_OUT + FOCUS_LINE))
+                        .border(px(FOCUS_LINE))
+                        .border_color(colors.accent),
+                )
             })
             .when_some(self.tooltip, |button, (label, shortcut)| {
                 button.tooltip(move |_, cx| Tooltip::build(label.clone(), shortcut.clone(), cx))

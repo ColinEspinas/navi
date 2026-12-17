@@ -383,6 +383,9 @@ pub enum PageEvent {
         current: u32,
         total: u32,
     },
+    /// The page has the keyboard and the application did not give it: the
+    /// user pressed in the page while something else had the keys.
+    TookKeyboard,
     /// The page takes the whole screen, as a video does when asked to, or
     /// gives it back. The page does not resize anything itself: it fills the
     /// area the application gives it, which is the application's to make as

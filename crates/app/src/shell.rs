@@ -27,7 +27,7 @@ use crate::{
     new_tab_page::{self, NewTabPage},
     page_area::{AreaHandler, Content, Floating, Notice, PageArea},
     pages::{self, Over, Pages},
-    permission_prompt::{self, Asked, PermissionPrompt},
+    permission_prompt::{self, Asked, Choice, PermissionPrompt},
     profile::Profile,
     settings_page::{BlockingReport, Section, SettingsPage},
     sidebar::Sidebar,
@@ -136,6 +136,8 @@ pub enum Intent {
     ForgetVisited(String),
     /// The user answered a page that asked for permission.
     AnswerPermission(PermissionRequestId, PermissionAnswer),
+    /// Put the keys on this answer of the permission prompt.
+    ChooseAnswer(Choice),
     /// Forget what was decided about the permissions of this site.
     ForgetPermissions(String),
     /// Forget what was decided about the permissions of every site.
@@ -149,6 +151,8 @@ pub type IntentHandler = Rc<dyn Fn(Intent, &mut Window, &mut App)>;
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Keyboard {
     Bar,
+    /// The permission prompt over this tab's page.
+    Prompt(TabId),
     /// The find bar, open for this tab's page.
     Find(TabId),
     Page(TabId),
@@ -215,6 +219,10 @@ pub struct Shell {
     asked_last: Option<(TabId, Asked)>,
     /// The prompt is in its place: the page leaves the pointer to it.
     asking_settled: bool,
+    /// What has the keys while they are in the prompt.
+    prompt_focus: FocusHandle,
+    /// The question the keys were brought to, and the answer they are on.
+    answering: Option<(PermissionRequestId, Choice)>,
     /// The section of the settings last on show: the settings are found as
     /// they were left.
     settings_section: Section,
@@ -288,6 +296,15 @@ impl Shell {
             },
         )
         .detach();
+        // The keys leave the permission prompt when something else of the
+        // shell's takes them, a press beside it for instance.
+        let prompt_focus = cx.focus_handle();
+        cx.on_blur(&prompt_focus, window, |shell, window, cx| {
+            if shell.answering.take().is_some() {
+                shell.settle(window, cx);
+            }
+        })
+        .detach();
         // Windows gives the keyboard to the window itself when it comes back
         // to the front: hand it on to who had it.
         cx.observe_window_activation(window, |shell, window, cx| {
@@ -349,6 +366,8 @@ impl Shell {
             asking: Vec::new(),
             asked_last: None,
             asking_settled: false,
+            prompt_focus,
+            answering: None,
             settings_section: Section::default(),
             window_title: String::new(),
             save_scheduled: false,
@@ -371,7 +390,18 @@ impl Shell {
         let panel = self.blocking_panel.take();
         // So it does the panel of the downloads.
         let downloads_were_open = std::mem::take(&mut self.downloads_open);
+        // And the permission prompt, if the keys were in it: they go where
+        // the command leaves them.
+        let answering = self.answering.take();
         match command {
+            Command::GoToPrompt => {
+                // The same keys give the keyboard back to the page.
+                if answering.is_none() {
+                    self.answering = self
+                        .prompt_in_view()
+                        .map(|asking| (asking.asked.request, Choice::FIRST));
+                }
+            }
             Command::NewTab => {
                 // A tab that went nowhere yet is used again, rather than
                 // leaving one more of them behind.
@@ -520,6 +550,11 @@ impl Shell {
                     .update(cx, |blocking, cx| blocking.forget_counts(cx));
             }
             Intent::AnswerPermission(request, answer) => self.answer_permission(request, answer),
+            Intent::ChooseAnswer(choice) => {
+                if let Some((_, chosen)) = &mut self.answering {
+                    *chosen = choice;
+                }
+            }
             Intent::ForgetPermissions(site) => {
                 self.permissions.forget_site(&site);
                 self.permissions_forgotten(&[site]);
@@ -734,6 +769,9 @@ impl Shell {
                 origin,
                 permissions,
             } => self.permission_requested(tab, &url, request, origin, permissions),
+            // The user pressed in the page: the keys are no longer in the
+            // prompt.
+            PageEvent::TookKeyboard => self.answering = None,
             PageEvent::FullScreen(taken) => {
                 if !taken {
                     if self.full_screen == Some(tab) {
@@ -885,6 +923,16 @@ impl Shell {
         let session = &self.session;
         self.asking
             .retain(|asking| session.tab(asking.tab).is_some_and(|tab| tab.has_page()));
+        // The keys leave the prompt with its question, and for the command
+        // bar.
+        if let Some((request, _)) = self.answering {
+            let still_asked = self
+                .prompt_in_view()
+                .is_some_and(|asking| asking.asked.request == request);
+            if self.bar.is_some() || !still_asked {
+                self.answering = None;
+            }
+        }
         // The pointer is the shell's while something of its own lies over
         // the page.
         self.pages
@@ -908,7 +956,17 @@ impl Shell {
         cx.notify();
     }
 
+    /// What the page in view asks and the user has not answered: the
+    /// oldest of it, which is what the prompt shows.
+    fn prompt_in_view(&self) -> Option<&Asking> {
+        let tab = self.session.active().filter(|tab| tab.has_page())?;
+        self.asking.iter().find(|asking| asking.tab == tab.id())
+    }
+
     fn keyboard_owner(&self) -> Keyboard {
+        if let (None, Some(_), Some(asking)) = (self.bar, self.answering, self.prompt_in_view()) {
+            return Keyboard::Prompt(asking.tab);
+        }
         match (self.bar, self.session.active()) {
             (Some(_), _) => Keyboard::Bar,
             (None, Some(tab)) if self.find == Some(tab.id()) => Keyboard::Find(tab.id()),
@@ -924,6 +982,10 @@ impl Shell {
                 self.pages.take_keyboard();
                 let bar = self.command_bar.focus_handle(cx);
                 window.focus(&bar, cx);
+            }
+            Keyboard::Prompt(_) => {
+                self.pages.take_keyboard();
+                window.focus(&self.prompt_focus, cx);
             }
             Keyboard::Find(_) => {
                 self.pages.take_keyboard();
@@ -1292,10 +1354,7 @@ impl Render for Shell {
         // The prompt of the page in view: it comes as a popup does and
         // leaves faster, showing what it asked while it goes.
         let asked = self
-            .session
-            .active()
-            .filter(|tab| tab.has_page())
-            .and_then(|tab| self.asking.iter().find(|asking| asking.tab == tab.id()))
+            .prompt_in_view()
             .map(|asking| (asking.tab, asking.asked.clone()));
         let asking = asked.is_some();
         if asking {
@@ -1369,9 +1428,19 @@ impl Render for Shell {
                     .map(|(_, asked)| Floating {
                         element: PermissionPrompt::new(
                             asked.clone(),
+                            self.prompt_focus.clone(),
                             on_intent.clone(),
                             on_prompt.clone(),
                         )
+                        .choice(
+                            self.answering
+                                .filter(|(request, _)| *request == asked.request)
+                                .map(|(_, choice)| choice),
+                        )
+                        .shortcut(crate::navigation::shortcut(
+                            &self.keymap,
+                            Command::GoToPrompt,
+                        ))
                         .into_any_element(),
                         shown: asking_shown,
                     }),
