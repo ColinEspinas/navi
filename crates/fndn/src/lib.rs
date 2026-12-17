@@ -67,7 +67,7 @@ pub use components::{
     switch::{Switch, SwitchSize},
     table::{Column, Table},
     tabs::Tabs,
-    text_field::{TextField, TextFieldEvent},
+    text_field::{TextEdit, TextField, TextFieldEvent, TextFieldMenu, on_text_field_menu},
     tooltip::{Tooltip, tooltip_chip},
 };
 pub use elevated::Elevated;

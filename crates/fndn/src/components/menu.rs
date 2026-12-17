@@ -68,6 +68,11 @@ pub struct MenuPanel {
 }
 
 impl MenuPanel {
+    /// Whether a menu is asked for as the pointer's other button goes down,
+    /// rather than as it comes up. Each system has its way, which its users'
+    /// hands know: Windows asks on the way up, the others on the way down.
+    pub const ASKED_ON_PRESS: bool = !cfg!(target_os = "windows");
+
     /// The least and the most room a menu takes across.
     pub const MIN_WIDTH: f32 = 160.;
     pub const MAX_WIDTH: f32 = 320.;

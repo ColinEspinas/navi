@@ -14,19 +14,26 @@
 //! hint of what the text is made of either: there are no words in it to
 //! move by or to select. The field has no accessibility text of its own,
 //! masked or not.
+//!
+//! A field asks for a menu as a native one has it, with the pointer's other
+//! button or from the keyboard, and shows none itself: an application has
+//! one way to show its menus, and says so with [`on_text_field_menu`]. The
+//! field tells what its menu can do now, and does what was chosen: see
+//! [`TextField::can`] and [`TextField::edit`].
 
-use crate::ActiveTheme as _;
+use crate::{ActiveTheme as _, MenuPanel};
 use gpui::{
     App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, Element, ElementId,
-    ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable,
+    ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, Global,
     GlobalElementId, InspectorElementId, InteractiveElement as _, IntoElement, KeyBinding,
     LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad,
     ParentElement as _, Pixels, Point, Render, ShapedLine, SharedString, Style, Styled as _, Task,
-    TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, actions, div, fill, point, px,
-    relative, size,
+    TextAlign, TextRun, UTF16Selection, UnderlineStyle, WeakEntity, Window, actions, div, fill,
+    point, prelude::FluentBuilder as _, px, relative, size,
 };
 use std::{
     ops::Range,
+    rc::Rc,
     time::{Duration, Instant},
 };
 use unicode_segmentation::UnicodeSegmentation as _;
@@ -54,8 +61,66 @@ actions!(
         Paste,
         Cut,
         Copy,
+        AskMenu,
     ]
 );
+
+/// What a field's menu does to its text, or with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextEdit {
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
+}
+
+/// A field asks for its menu.
+pub struct TextFieldMenu {
+    pub field: Entity<TextField>,
+    /// Where in the window: under the pointer, or under the caret when the
+    /// menu is asked for from the keyboard.
+    pub at: Point<Pixels>,
+    pub with_keys: bool,
+}
+
+type MenuAsked = Rc<dyn Fn(TextFieldMenu, &mut Window, &mut App)>;
+
+/// What shows the menus of the application's text fields.
+struct Menus(MenuAsked);
+
+impl Global for Menus {}
+
+/// Has every text field ask `on_ask` for its menu. Until this is called the
+/// fields have none.
+pub fn on_text_field_menu(
+    cx: &mut App,
+    on_ask: impl Fn(TextFieldMenu, &mut Window, &mut App) + 'static,
+) {
+    cx.set_global(Menus(Rc::new(on_ask)));
+}
+
+/// Asks for the menu of `field`. Not from inside an update of the field:
+/// what shows the menu reads it.
+fn ask_menu(
+    field: &WeakEntity<TextField>,
+    at: Point<Pixels>,
+    with_keys: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let on_ask = cx.try_global::<Menus>().map(|menus| menus.0.clone());
+    if let (Some(field), Some(on_ask)) = (field.upgrade(), on_ask) {
+        on_ask(
+            TextFieldMenu {
+                field,
+                at,
+                with_keys,
+            },
+            window,
+            cx,
+        );
+    }
+}
 
 const KEY_CONTEXT: &str = "TextField";
 const CARET_WIDTH: Pixels = px(1.5);
@@ -133,6 +198,13 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new(on("ctrl-c", "cmd-c"), Copy, context),
         KeyBinding::new(on("ctrl-x", "cmd-x"), Cut, context),
     ];
+    if !mac {
+        // The keys that ask for a menu, where keyboards and habits have them.
+        bindings.extend([
+            KeyBinding::new("shift-f10", AskMenu, context),
+            KeyBinding::new("menu", AskMenu, context),
+        ]);
+    }
     if mac {
         bindings.extend([
             KeyBinding::new("cmd-left", Home, context),
@@ -305,6 +377,48 @@ impl TextField {
         self.selection_reversed = false;
         self.hold_caret();
         cx.notify();
+    }
+
+    /// Whether `edit` would do something now: what a menu offers, and what
+    /// it shows as not to be had.
+    pub fn can(&self, edit: TextEdit, cx: &App) -> bool {
+        match edit {
+            TextEdit::Cut | TextEdit::Copy => {
+                copied(&self.content, &self.selected_range, self.masked).is_some()
+            }
+            TextEdit::Paste => cx
+                .read_from_clipboard()
+                .is_some_and(|item| item.text().is_some()),
+            TextEdit::SelectAll => !self.content.is_empty(),
+        }
+    }
+
+    /// Does what was chosen in the field's menu.
+    pub fn edit(&mut self, edit: TextEdit, window: &mut Window, cx: &mut Context<Self>) {
+        match edit {
+            TextEdit::Cut => self.cut(&Cut, window, cx),
+            TextEdit::Copy => self.copy(&Copy, window, cx),
+            TextEdit::Paste => self.paste(&Paste, window, cx),
+            TextEdit::SelectAll => self.select_all(cx),
+        }
+    }
+
+    /// The menu is asked for from the keyboard: it opens under the caret.
+    fn ask_menu_action(&mut self, _: &AskMenu, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(bounds) = self.last_bounds else {
+            return;
+        };
+        // A hidden text gives no hint of where in it the caret is.
+        let caret = self
+            .last_layout
+            .as_ref()
+            .filter(|_| !self.masked)
+            .map_or(px(0.), |line| line.x_for_index(self.cursor_offset()));
+        let across = (caret - self.scroll).clamp(px(0.), bounds.size.width);
+        let at = point(bounds.left() + across, bounds.bottom());
+        let field = cx.weak_entity();
+        // Once the field is no longer being changed: see [`ask_menu`].
+        window.defer(cx, move |window, cx| ask_menu(&field, at, true, window, cx));
     }
 
     fn hold_caret(&mut self) {
@@ -837,6 +951,22 @@ impl Render for TextField {
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::copy))
+            .on_action(cx.listener(Self::ask_menu_action))
+            // The other button asks for the field's menu, at the moment the
+            // system's own fields do. Going down, it gives the field the
+            // keys, as any press in it does.
+            .map(|field| {
+                let asking = cx.weak_entity();
+                if MenuPanel::ASKED_ON_PRESS {
+                    field.on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                        ask_menu(&asking, event.position, false, window, cx)
+                    })
+                } else {
+                    field.on_mouse_up(MouseButton::Right, move |event, window, cx| {
+                        ask_menu(&asking, event.position, false, window, cx)
+                    })
+                }
+            })
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
