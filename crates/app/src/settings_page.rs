@@ -588,6 +588,28 @@ impl SettingsPage {
         )
     }
 
+    /// The card of the cookies: whether a site has its own while it is only
+    /// a part of another site's page.
+    fn cookies(&self) -> AnyElement {
+        let toggle = self.change(|settings, on| settings.block_third_party_cookies = on == 1);
+        card(
+            Card::new()
+                .title("Cookies")
+                .description("What a site keeps on this computer to know you again."),
+            vec![SettingRow::new(
+                "Block third-party cookies",
+                "A site that is only a part of the page you are on, as a frame, an ad or a \
+                 button, is kept from its cookies, so it cannot follow you from site to site. \
+                 Turn this off when something inside a page cannot keep you signed in.",
+                Switch::new(
+                    "block-third-party-cookies",
+                    self.settings.block_third_party_cookies,
+                )
+                .on_change(move |on, window, cx| toggle(usize::from(on), window, cx)),
+            )],
+        )
+    }
+
     fn privacy(&self, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
         let remembered = self.pages_remembered;
         let confirming = window.use_keyed_state("confirming-clear-history", cx, |_, _| false);
@@ -625,6 +647,7 @@ impl SettingsPage {
             });
         let mut cards = self.blocking();
         cards.extend([
+            self.cookies(),
             self.permissions(),
             card(
                 Card::new()

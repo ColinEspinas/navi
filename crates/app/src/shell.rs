@@ -635,6 +635,10 @@ impl Shell {
         if self.settings == settings {
             return;
         }
+        if self.settings.block_third_party_cookies != settings.block_third_party_cookies {
+            self.engine
+                .block_third_party_cookies(settings.block_third_party_cookies);
+        }
         self.settings = settings;
         self.profile.save_settings(&self.settings);
         self.apply_appearance(window, cx);
