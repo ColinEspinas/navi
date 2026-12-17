@@ -366,6 +366,17 @@ impl Shell {
             Command::ToggleSidebar => self.sidebar_folded = !self.sidebar_folded,
             Command::Back => self.with_page(Pages::go_back),
             Command::Forward => self.with_page(Pages::go_forward),
+            Command::Stop => self.with_page(|pages, tab| pages.stop(tab)),
+            Command::FindNext | Command::FindPrevious => {
+                let in_view = self.session.active_id();
+                if self.find.is_some() && self.find == in_view {
+                    self.search(command == Command::FindNext, cx);
+                } else {
+                    // Nothing is being looked for yet: the bar comes, with
+                    // what was last looked for.
+                    return self.run(Command::FindInPage, window, cx);
+                }
+            }
             Command::Reload => self.with_page(|pages, tab| pages.reload(tab, false)),
             Command::ReloadFresh => self.with_page(|pages, tab| pages.reload(tab, true)),
             Command::ZoomIn => self.with_page(|pages, tab| pages.zoom(tab, Zoom::In)),

@@ -117,7 +117,7 @@ pub struct Keymap {
 impl Keymap {
     /// The keys the browser comes with. They follow what browsers have taught
     /// people, and leave alone the chords that web applications rely on
-    /// (`ctrl-k`, `ctrl-b`, `ctrl-s`). The chord that finds is the page's
+    /// (`ctrl-k`, `ctrl-b`, `ctrl-s`). The chords that find are the page's
     /// first: an editor in a page has its own way to find.
     pub fn standard() -> Self {
         let mut keymap = Self::default();
@@ -136,6 +136,10 @@ impl Keymap {
             ("f6", Command::EditAddress),
             ("ctrl-shift-c", Command::CopyAddress),
             ("ctrl-f", Command::FindInPage),
+            ("f3", Command::FindNext),
+            ("shift-f3", Command::FindPrevious),
+            ("ctrl-g", Command::FindNext),
+            ("ctrl-shift-g", Command::FindPrevious),
             ("ctrl-shift-b", Command::ToggleSidebar),
             ("alt-left", Command::Back),
             ("alt-right", Command::Forward),
@@ -162,7 +166,11 @@ impl Keymap {
             let chord = Chord::new(position.to_string(), true, false, false);
             keymap.bind(chord, Command::SelectTab(position));
         }
-        keymap.page_first = vec![Chord::new("f", true, false, false)];
+        keymap.page_first = vec![
+            Chord::new("f", true, false, false),
+            Chord::new("g", true, false, false),
+            Chord::new("g", true, true, false),
+        ];
         keymap
     }
 
@@ -272,12 +280,18 @@ mod tests {
     }
 
     #[test]
-    fn the_chord_that_finds_is_the_page_s_first() {
+    fn the_chords_that_find_are_the_page_s_first() {
         let keymap = Keymap::standard();
         let find = chord("ctrl-f");
         assert_eq!(keymap.command_for(&find), Some(Command::FindInPage));
-        assert!(keymap.page_first().any(|chord| *chord == find));
-        assert!(keymap.reserved().all(|chord| *chord != find));
+        for text in ["ctrl-f", "ctrl-g", "ctrl-shift-g"] {
+            let find = chord(text);
+            assert!(keymap.page_first().any(|chord| *chord == find), "{text}");
+            assert!(keymap.reserved().all(|chord| *chord != find), "{text}");
+        }
+        // The function key is no page's: it steps at once.
+        assert_eq!(keymap.command_for(&chord("f3")), Some(Command::FindNext));
+        assert!(keymap.reserved().any(|reserved| *reserved == chord("f3")));
         // The others are the browser's before any page sees them.
         assert!(
             keymap

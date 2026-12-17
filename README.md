@@ -34,7 +34,8 @@ Windows only for now. What works today:
   sidebar, the address can have a bar of its own at the top.
 - Find in page (`Ctrl+F`): a bar over the page's corner that marks the text
   as it is typed, says how many times it is there and steps through the
-  places. A page that has its own use for `Ctrl+F` keeps it.
+  places (`Enter`, `F3` or `Ctrl+G`; with `Shift`, backwards). A page that
+  has its own use for `Ctrl+F` or `Ctrl+G` keeps it.
 - `Ctrl+Shift+C` copies the address of the page. That, and a page's new zoom,
   is told for a moment over the page's corner.
 - Settings (`Ctrl+,`), sorted in tabs: startup and search engine; theme,
@@ -42,6 +43,7 @@ Windows only for now. What works today:
   shortcuts. They are kept in `settings.json` in the profile.
 - The usual keys while a page has the keyboard: close, reopen, next and
   previous tab, tab by number, back, forward, reload, zoom, developer tools.
+  While a page loads, the button that reloads stops it instead.
 - The session is restored on start; only the active tab is loaded, the others
   stay asleep until used.
 - Light and dark, following the system or the settings. Sites are told the

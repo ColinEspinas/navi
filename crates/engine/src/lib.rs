@@ -405,6 +405,11 @@ impl Engine {
         backend::ask(backend::Op::GoForward(page));
     }
 
+    /// Stops a page that is loading: it stays as far as it got.
+    pub fn stop(&self, page: PageId) {
+        backend::ask(backend::Op::Stop(page));
+    }
+
     /// Reloads a page; `fresh` fetches everything again instead of using the cache.
     pub fn reload(&self, page: PageId, fresh: bool) {
         backend::ask(backend::Op::Reload { page, fresh });

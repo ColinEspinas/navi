@@ -23,6 +23,8 @@ pub enum Command {
     Reload,
     /// Reloads without the cache.
     ReloadFresh,
+    /// Stops the page that is loading where it is.
+    Stop,
     ZoomIn,
     ZoomOut,
     ResetZoom,
@@ -39,6 +41,9 @@ pub enum Command {
     CopyAddress,
     /// Opens the bar that looks for a text in the active tab's page.
     FindInPage,
+    /// Goes to the next place the text looked for is, or opens the find bar.
+    FindNext,
+    FindPrevious,
     /// Shows what the blocker does on the page of the active tab, or hides
     /// it again.
     ShowBlocking,
@@ -56,11 +61,14 @@ impl Command {
         Command::EditAddress,
         Command::CopyAddress,
         Command::FindInPage,
+        Command::FindNext,
+        Command::FindPrevious,
         Command::ToggleSidebar,
         Command::Back,
         Command::Forward,
         Command::Reload,
         Command::ReloadFresh,
+        Command::Stop,
         Command::ZoomIn,
         Command::ZoomOut,
         Command::ResetZoom,
@@ -85,11 +93,14 @@ impl Command {
             Command::EditAddress => "Edit address",
             Command::CopyAddress => "Copy the address of this page",
             Command::FindInPage => "Find in page",
+            Command::FindNext => "Find next",
+            Command::FindPrevious => "Find previous",
             Command::ToggleSidebar => "Toggle sidebar",
             Command::Back => "Back",
             Command::Forward => "Forward",
             Command::Reload => "Reload",
             Command::ReloadFresh => "Reload without cache",
+            Command::Stop => "Stop loading",
             Command::ZoomIn => "Zoom in",
             Command::ZoomOut => "Zoom out",
             Command::ResetZoom => "Reset zoom",

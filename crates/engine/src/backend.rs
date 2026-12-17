@@ -47,6 +47,7 @@ pub enum Op {
     Navigate(PageId, String),
     GoBack(PageId),
     GoForward(PageId),
+    Stop(PageId),
     Reload {
         page: PageId,
         fresh: bool,
@@ -434,6 +435,11 @@ fn carry_out(op: Op) {
         Op::GoForward(page) => {
             if let Some(browser) = browser_of(page) {
                 browser.go_forward();
+            }
+        }
+        Op::Stop(page) => {
+            if let Some(browser) = browser_of(page) {
+                browser.stop_load();
             }
         }
         Op::Reload { page, fresh } => {

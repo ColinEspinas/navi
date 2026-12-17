@@ -29,6 +29,8 @@ const GAP: f32 = 2.;
 #[derive(IntoElement)]
 pub struct NavButtons {
     has_page: bool,
+    /// The page is loading: the button that reloads stops it instead.
+    loading: bool,
     can_go_back: bool,
     can_go_forward: bool,
     back: Option<SharedString>,
@@ -43,6 +45,7 @@ impl NavButtons {
     pub fn new(tab: Option<&Tab>, keymap: &Keymap, on_intent: IntentHandler) -> Self {
         Self {
             has_page: tab.is_some_and(Tab::has_page),
+            loading: tab.is_some_and(|tab| tab.has_page() && tab.is_loading()),
             can_go_back: tab.is_some_and(Tab::can_go_back),
             can_go_forward: tab.is_some_and(Tab::can_go_forward),
             back: shortcut(keymap, Command::Back),
@@ -86,11 +89,17 @@ impl RenderOnce for NavButtons {
                     .tooltip("Forward", self.forward)
                     .on_click(run(Command::Forward)),
             )
-            .child(
+            // One button, in one place: it reloads the page, or stops it
+            // while it loads.
+            .child(if self.loading {
+                tool("reload", IconName::X)
+                    .tooltip("Stop loading", None::<SharedString>)
+                    .on_click(run(Command::Stop))
+            } else {
                 tool("reload", IconName::ArrowClockwise)
                     .disabled(!self.has_page)
                     .tooltip("Reload", self.reload)
-                    .on_click(run(Command::Reload)),
-            )
+                    .on_click(run(Command::Reload))
+            })
     }
 }

@@ -157,6 +157,10 @@ impl Pages {
         self.engine.go_forward(page_of(tab));
     }
 
+    pub fn stop(&self, tab: TabId) {
+        self.engine.stop(page_of(tab));
+    }
+
     pub fn reload(&self, tab: TabId, fresh: bool) {
         self.engine.reload(page_of(tab), fresh);
     }
