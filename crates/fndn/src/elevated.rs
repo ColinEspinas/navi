@@ -7,10 +7,17 @@
 //! scaled by 125% a ring of one pixel comes out two device pixels wide, and
 //! its corners are not concentric with the surface's.
 //!
-//! [`Elevated::elevated`] draws the rings itself, as outlines that sit on
-//! the device pixels around the element: as wide as specified to the nearest
-//! whole device pixel, never less than one, with corners that follow the
-//! element's. The shadows that are not rings are left to GPUI.
+//! [`Elevated::elevated`] draws the rings itself, as outlines on the
+//! device pixels at the element's own edge: as wide as specified to the
+//! nearest whole device pixel, never less than one, with corners that follow
+//! the element's. The shadows that are not rings are left to GPUI.
+//!
+//! A ring lies over its element and not beside it: over the element's own
+//! fill, a ring that lets what is under it show comes out solid. Beside it,
+//! the ring would let through what lies around the element, which on
+//! Windows is a page drawn by another window under this one: the system
+//! blends the two, and on a display in HDR it brightens what the ring lets
+//! through into a glaring line.
 //!
 //! GPUI draws a shadow under the whole of its element, which the element
 //! then covers. One that shows what lies under it, as a frame around
@@ -35,9 +42,7 @@ const INSIDE: f32 = 0.01;
 
 pub trait Elevated: Styled + ParentElement + Sized {
     /// Draws `shadows` around the element, whose corners are rounded by
-    /// `radius`. The rings among them are drawn outside the element's box:
-    /// an ancestor that clips its content at that box cuts them off, as it
-    /// would a shadow.
+    /// `radius`. The rings among them are drawn on the element's own edge.
     fn elevated(self, radius: Pixels, shadows: Vec<BoxShadow>) -> Self {
         let (rings, others): (Vec<_>, Vec<_>) = shadows.into_iter().partition(is_ring);
         // The first shadow of a stack is the one on top: it is drawn last.
@@ -72,7 +77,8 @@ fn is_ring(shadow: &BoxShadow) -> bool {
         && shadow.spread_radius > px(0.)
 }
 
-/// The ring, as an outline around the box of the element it is a child of.
+/// The ring, as an outline along the inside of the box of the element it is
+/// a child of.
 fn outline(radius: Pixels, ring: BoxShadow) -> impl IntoElement {
     canvas(
         |_, _, _| (),
@@ -80,16 +86,13 @@ fn outline(radius: Pixels, ring: BoxShadow) -> impl IntoElement {
             let scale = window.scale_factor();
             let width = px(device_width(ring.spread_radius.into(), scale) / scale);
             let nudge = px(TIE_BREAK / scale);
-            let around = Bounds::from_corners(
-                point(bounds.left() - width - nudge, bounds.top() - width - nudge),
-                point(
-                    bounds.right() + width - nudge,
-                    bounds.bottom() + width - nudge,
-                ),
+            let edge = Bounds::from_corners(
+                point(bounds.left() - nudge, bounds.top() - nudge),
+                point(bounds.right() - nudge, bounds.bottom() - nudge),
             );
             window.paint_quad(quad(
-                around,
-                radius + width,
+                edge,
+                radius,
                 transparent_black(),
                 width,
                 ring.color,
