@@ -57,29 +57,29 @@ impl SearchEngine {
         let name = name.trim();
         if name.is_empty() || name.chars().count() > ENGINE_NAME_LENGTH {
             return Err(format!(
-                "its name has to be of 1 to {ENGINE_NAME_LENGTH} characters"
+                "its name must be 1 to {ENGINE_NAME_LENGTH} characters"
             ));
         }
         let bang = bang.trim().to_lowercase();
         let written = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | '.');
         if bang.is_empty() || bang.chars().count() > BANG_LENGTH || !bang.chars().all(written) {
             return Err(format!(
-                "its bang has to be of 1 to {BANG_LENGTH} letters, digits, `-`, `_` or `.`"
+                "its bang must be 1 to {BANG_LENGTH} letters, digits, `-`, `_` or `.`"
             ));
         }
         let asked_at = |what: &str, url: &str, schemes: &[&str]| {
             if !schemes.iter().any(|scheme| url.starts_with(scheme)) {
                 return Err(format!(
-                    "its {what} has to start with {}",
+                    "its {what} must start with {}",
                     schemes.join(" or ")
                 ));
             }
             if url.contains(char::is_whitespace) {
-                return Err(format!("its {what} has a blank in it"));
+                return Err(format!("its {what} contains a space"));
             }
             if url.matches("%s").count() != 1 {
                 return Err(format!(
-                    "its {what} has to have %s once, where the query goes"
+                    "its {what} must contain %s once, where the query goes"
                 ));
             }
             Ok(())
@@ -88,9 +88,7 @@ impl SearchEngine {
         if let Some(suggestions) = suggestions {
             asked_at("suggestions", suggestions, &["https://"])?;
             if site_of(suggestions) != site_of(url) {
-                return Err(
-                    "its suggestions are asked at another site than the one searched".into(),
-                );
+                return Err("its suggestions must come from the same site as its url".into());
             }
         }
         Ok(Self {

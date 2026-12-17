@@ -113,7 +113,7 @@ impl Download {
             DownloadState::Saved => format!("{} · Done", size_said(self.received)),
             DownloadState::Cancelled => "Cancelled".to_string(),
             DownloadState::Failed => "Failed".to_string(),
-            DownloadState::Unfinished => "Did not finish".to_string(),
+            DownloadState::Unfinished => "Interrupted".to_string(),
             DownloadState::Receiving => {
                 let Some(size) = self.size.filter(|&size| size >= self.received) else {
                     return size_said(self.received);
@@ -802,7 +802,7 @@ mod tests {
         let mut downloads = restarted(&downloads);
         let unfinished = downloads.iter().next().expect("the download kept");
         assert_eq!(unfinished.state(), DownloadState::Unfinished);
-        assert_eq!(unfinished.status(), "Did not finish");
+        assert_eq!(unfinished.status(), "Interrupted");
         // Nothing arrives any more: no bar is drawn, nothing counts as
         // under way, and there is no file to show.
         assert_eq!(unfinished.progress(), None);
@@ -814,7 +814,7 @@ mod tests {
         let place = downloads.place(&directory(), "disk.iso", |_| false);
         assert_eq!(place, directory().join("disk.iso"));
         // It stays so at the start after, and can be cleared as what ended.
-        assert_eq!(statuses(&restarted(&downloads)), ["Did not finish"]);
+        assert_eq!(statuses(&restarted(&downloads)), ["Interrupted"]);
         downloads.clear();
         assert!(downloads.is_empty());
     }
@@ -826,7 +826,7 @@ mod tests {
         // The engine counts its downloads from the start again.
         downloads.receive(1, MB, Some(4 * MB), MB);
         assert!(downloads.end(1, DownloadState::Saved).is_none());
-        assert_eq!(statuses(&downloads), ["Did not finish"]);
+        assert_eq!(statuses(&downloads), ["Interrupted"]);
     }
 
     #[test]
@@ -933,7 +933,7 @@ mod tests {
         assert_eq!(read, downloads.snapshot());
         assert_eq!(
             statuses(&Downloads::restore(read)),
-            ["Did not finish", "Cancelled", "4.0 MB · Done"]
+            ["Interrupted", "Cancelled", "4.0 MB · Done"]
         );
     }
 

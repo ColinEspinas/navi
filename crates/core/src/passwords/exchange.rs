@@ -92,16 +92,16 @@ impl Imported {
             1 => "1 login".to_string(),
             count => format!("{count} logins"),
         };
-        let mut said = format!("{} added from {}.", logins(self.added), self.flavour);
+        let mut said = format!("Imported {} from {}.", logins(self.added), self.flavour);
         if self.added == 0 {
-            said = format!("Nothing was added from {}.", self.flavour);
+            said = format!("No new logins from {}.", self.flavour);
         }
         if self.already_saved > 0 {
-            said.push_str(&format!(" {} saved already.", logins(self.already_saved)));
+            said.push_str(&format!(" {} already saved.", logins(self.already_saved)));
         }
         if self.differing > 0 {
             said.push_str(&format!(
-                " {} saved already with another password: the saved one is kept.",
+                " {} already saved with a different password, left unchanged.",
                 logins(self.differing)
             ));
         }
@@ -111,7 +111,7 @@ impl Imported {
                 count => format!("{count} rows"),
             };
             said.push_str(&format!(
-                " {rows} without a web address or a password left out."
+                " Skipped {rows} without a web address or password."
             ));
         }
         said
@@ -156,7 +156,7 @@ pub fn read(text: &str) -> Result<Rows> {
         ]),
         find(&["password", "login_password"]),
     ) else {
-        bail!("this file has no columns of addresses and passwords: it is not a list of logins");
+        bail!("this file has no address and password columns, so it is not a list of logins");
     };
     let columns = Columns {
         url,
@@ -248,7 +248,7 @@ pub fn write(logins: &[&SavedLogin]) -> Result<Zeroizing<String>> {
     }
     let bytes = writer
         .into_inner()
-        .map_err(|error| anyhow::anyhow!("the export could not be written: {error}"))?;
+        .map_err(|error| anyhow::anyhow!("couldn't write the export: {error}"))?;
     // The bytes become the text without a copy left behind.
     Ok(Zeroizing::new(String::from_utf8(bytes)?))
 }
@@ -426,7 +426,7 @@ mod tests {
         let ada = found.exact.iter().find(|login| login.username == "ada");
         assert_eq!(ada.map(|login| login.password.expose()), Some("kept"));
         assert!(found.exact.iter().all(|login| login.id != LoginId(99)));
-        assert!(imported.says().starts_with("1 login added from Chrome."));
+        assert!(imported.says().starts_with("Imported 1 login from Chrome."));
         Ok(())
     }
 }

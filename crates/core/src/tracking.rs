@@ -40,7 +40,7 @@ pub fn problem_with(pattern: &str) -> Option<String> {
     }
     if is_start && name.len() < PREFIX_LENGTH {
         return Some(format!(
-            "at least {PREFIX_LENGTH} characters come before the `*`"
+            "at least {PREFIX_LENGTH} characters must come before the `*`"
         ));
     }
     None
