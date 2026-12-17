@@ -20,8 +20,10 @@ It runs on **Windows** and, newly, on **macOS**; Linux is planned.
 - **Light.** One native window drawn on the GPU by [GPUI](https://www.gpui.rs),
   with pages by Chromium through [CEF](https://github.com/chromiumembedded/cef).
   Only the tab in view is loaded at start; the others sleep until used.
-- **Made to be changed.** Four layouts today, and a design where every action
-  is a named command behind one keymap. Mods are the next large piece of work.
+- **Made to be changed.** Four layouts, every action a named command behind
+  one keymap the user changes in the settings, and mods: a folder with a
+  manifest that adds searches, keys, themes, styles and scripts for sites,
+  and views to the sidebar, written in JavaScript.
 - **One design system.** Every control comes from
   [fndn](https://github.com/ColinEspinas/fndn-ui), ported to GPUI in
   `crates/fndn`, with its motion: short transitions that say where a thing went,
@@ -185,7 +187,6 @@ Not built yet:
 
 - Mods that change the layout, or add views elsewhere than the sidebar. What
   mods do today is in [docs/mods.md](docs/mods.md).
-- Changing the keymap from the settings: a mod does it for now.
 - Taking up a download the browser was closed on.
 - Protection against a site recognising the machine by its fonts, canvas,
   screen or graphics card.

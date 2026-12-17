@@ -5,7 +5,12 @@
 //! shortcut behaves the same wherever the keyboard is.
 
 use crate::Command;
-use std::{collections::HashMap, fmt, str::FromStr};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, HashMap},
+    fmt,
+    str::FromStr,
+};
 
 /// A key pressed with modifiers, as in `ctrl-shift-t`.
 ///
@@ -67,6 +72,77 @@ impl Chord {
             .map_err(|_| ParseChordError(text.to_string()))
     }
 
+    /// The chord as a file writes it, `ctrl-shift-t`: as [`FromStr`] reads
+    /// it back.
+    pub fn written(&self) -> String {
+        let mut written = String::new();
+        for (held, name) in [
+            (self.ctrl, "ctrl-"),
+            (self.alt, "alt-"),
+            (self.shift, "shift-"),
+            (self.cmd, "cmd-"),
+        ] {
+            if held {
+                written.push_str(name);
+            }
+        }
+        written.push_str(&self.key);
+        written
+    }
+
+    /// Whether the user may give the chord a command at `keyboard`. A key
+    /// pressed alone or with Shift types, in a page or in a field, so a
+    /// chord holds the key commands are given with, or Alt, unless it is a
+    /// function key. Some chords are the system's.
+    pub fn givable(&self, keyboard: Keyboard) -> Result<(), NotGivable> {
+        let function_key = self
+            .key
+            .strip_prefix('f')
+            .and_then(|number| number.parse::<u8>().ok())
+            .is_some_and(|number| (1..=24).contains(&number));
+        if !(self.ctrl || self.alt || self.cmd || function_key) {
+            return Err(NotGivable::Types);
+        }
+        // Control and Alt together are AltGr on many keyboards, which
+        // types the characters a key has beyond its two.
+        if keyboard == Keyboard::Pc && self.ctrl && self.alt {
+            return Err(NotGivable::TypesOnSomeKeyboards);
+        }
+        let written = self.written();
+        let systems = match keyboard {
+            Keyboard::Pc => ["alt-f4", "ctrl-alt-delete", "alt-tab"].as_slice(),
+            Keyboard::Mac => [
+                "cmd-q",
+                "cmd-tab",
+                "cmd-h",
+                "alt-cmd-h",
+                "cmd-m",
+                "cmd-space",
+            ]
+            .as_slice(),
+        };
+        if systems.contains(&written.as_str()) {
+            return Err(NotGivable::Systems);
+        }
+        // The chords every program edits text with: given a command, they
+        // would no longer copy, paste or undo in a field or a page.
+        let primary = match keyboard {
+            Keyboard::Pc => "ctrl-",
+            Keyboard::Mac => "cmd-",
+        };
+        let edits = ["c", "x", "v", "a", "z", "y"]
+            .iter()
+            .map(|key| format!("{primary}{key}"))
+            .chain([match keyboard {
+                Keyboard::Pc => "ctrl-shift-z".to_string(),
+                Keyboard::Mac => "shift-cmd-z".to_string(),
+            }]);
+        if edits.into_iter().any(|edit| edit == written) {
+            return Err(NotGivable::Edits);
+        }
+        Ok(())
+    }
+
     /// The chord as shown to someone at `keyboard`, its keys joined by `+`:
     /// `Ctrl+Shift+T`, or `⇧+⌘+T` on a Mac, where the keys that are held
     /// are shown by their signs and in the order its menus have them.
@@ -124,6 +200,40 @@ impl Keyboard {
             Keyboard::Mac
         } else {
             Keyboard::Pc
+        }
+    }
+}
+
+/// Why a chord cannot be given a command: see [`Chord::givable`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotGivable {
+    /// Pressed, it types.
+    Types,
+    /// It types on many keyboards.
+    TypesOnSomeKeyboards,
+    /// The system answers it before the browser could.
+    Systems,
+    /// It edits text: copies, cuts, pastes, selects all, undoes or redoes.
+    Edits,
+}
+
+impl NotGivable {
+    /// What the user is told, at `keyboard`.
+    pub fn message(self, keyboard: Keyboard) -> &'static str {
+        match (self, keyboard) {
+            (NotGivable::Types, Keyboard::Pc) => {
+                "Hold Ctrl or Alt with the key, or use a function key: alone, it types."
+            }
+            (NotGivable::Types, Keyboard::Mac) => {
+                "Hold ⌘, ⌃ or ⌥ with the key, or use a function key: alone, it types."
+            }
+            (NotGivable::TypesOnSomeKeyboards, _) => {
+                "Ctrl and Alt together type characters on many keyboards: hold one of them."
+            }
+            (NotGivable::Systems, _) => "The system takes these keys before Navi sees them.",
+            (NotGivable::Edits, _) => {
+                "These keys copy, paste or undo in every field and page: use others."
+            }
         }
     }
 }
@@ -420,12 +530,244 @@ impl Keymap {
     }
 }
 
+/// The user's own changes to which key runs which command, made in the
+/// settings. They come after the mods', so the user has the last word: a
+/// chord runs the command given, or nothing.
+///
+/// Each change is kept by its chord, written as a file writes it. One the
+/// browser no longer reads, a command it no longer has or a chord it cannot
+/// make out, is let go when the settings are read.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    from = "BTreeMap<String, Option<String>>",
+    into = "BTreeMap<String, Option<String>>"
+)]
+pub struct KeyChanges(BTreeMap<String, Option<Command>>);
+
+impl From<BTreeMap<String, Option<String>>> for KeyChanges {
+    fn from(written: BTreeMap<String, Option<String>>) -> Self {
+        let read = written.into_iter().filter_map(|(chord, command)| {
+            let chord: Chord = chord.parse().ok()?;
+            let command = match command {
+                Some(name) => Some(Command::named(&name)?),
+                None => None,
+            };
+            Some((chord.written(), command))
+        });
+        Self(read.collect())
+    }
+}
+
+impl From<KeyChanges> for BTreeMap<String, Option<String>> {
+    fn from(changes: KeyChanges) -> Self {
+        changes
+            .0
+            .into_iter()
+            .map(|(chord, command)| (chord, command.map(Command::name)))
+            .collect()
+    }
+}
+
+impl KeyChanges {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// `base`, the keys the browser comes with as the mods changed them,
+    /// changed as the user asked.
+    pub fn applied_to(&self, mut base: Keymap) -> Keymap {
+        for (chord, command) in self.read() {
+            base.rebind(chord, command);
+        }
+        base
+    }
+
+    /// Makes `chord` the one key of `command`, over `base`: the keys it
+    /// had run nothing any more. Says which other command had the chord,
+    /// which has it no more.
+    pub fn give(&mut self, base: &Keymap, command: Command, chord: &Chord) -> Option<Command> {
+        let now = self.applied_to(base.clone());
+        let had = now.command_for(chord).filter(|had| *had != command);
+        for old in now.chords_for(command).filter(|old| *old != chord) {
+            self.0.insert(old.written(), None);
+        }
+        self.0.insert(chord.written(), Some(command));
+        self.tidy(base);
+        had
+    }
+
+    /// Takes every key of `command` away, over `base`.
+    pub fn take_away(&mut self, base: &Keymap, command: Command) {
+        let now = self.applied_to(base.clone());
+        for old in now.chords_for(command) {
+            self.0.insert(old.written(), None);
+        }
+        self.tidy(base);
+    }
+
+    /// Gives `command` back the keys `base` has for it, from whichever
+    /// command was given one of them, and only those.
+    pub fn reset(&mut self, base: &Keymap, command: Command) {
+        self.0
+            .retain(|chord, given| !Self::touches(base, chord, *given, command));
+    }
+
+    /// Whether the user changed the keys of `command` from `base`'s.
+    pub fn changes(&self, base: &Keymap, command: Command) -> bool {
+        self.0
+            .iter()
+            .any(|(chord, given)| Self::touches(base, chord, *given, command))
+    }
+
+    /// Whether the change of `chord` to `given` is one of `command`'s: it
+    /// gives the command a key, or changes one it has in `base`.
+    fn touches(base: &Keymap, chord: &str, given: Option<Command>, command: Command) -> bool {
+        given == Some(command)
+            || Self::read_chord(chord).and_then(|chord| base.command_for(&chord)) == Some(command)
+    }
+
+    /// Lets go of the changes that change nothing from `base`: a key taken
+    /// from no command, and a key given to the command it is already the
+    /// first of.
+    fn tidy(&mut self, base: &Keymap) {
+        self.0.retain(|chord, given| {
+            let Some(read) = Self::read_chord(chord) else {
+                return false;
+            };
+            match given {
+                None => base.command_for(&read).is_some(),
+                Some(given) => base.chord_for(*given) != Some(&read),
+            }
+        });
+    }
+
+    fn read(&self) -> impl Iterator<Item = (Chord, Option<Command>)> + '_ {
+        self.0
+            .iter()
+            .filter_map(|(chord, command)| Some((Self::read_chord(chord)?, *command)))
+    }
+
+    fn read_chord(written: &str) -> Option<Chord> {
+        written.parse().ok()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn chord(text: &str) -> Chord {
         text.parse().expect("a well formed chord")
+    }
+
+    #[test]
+    fn a_chord_is_written_as_it_is_read() {
+        for written in [
+            "ctrl-shift-t",
+            "alt-left",
+            "f5",
+            "ctrl--",
+            "ctrl-alt-shift-cmd-k",
+        ] {
+            assert_eq!(chord(written).written(), written);
+        }
+        // Whatever order it was read in.
+        assert_eq!(chord("shift-ctrl-t").written(), "ctrl-shift-t");
+    }
+
+    #[test]
+    fn a_chord_that_types_is_given_no_command() {
+        let pc = Keyboard::Pc;
+        assert_eq!(chord("k").givable(pc), Err(NotGivable::Types));
+        assert_eq!(chord("shift-k").givable(pc), Err(NotGivable::Types));
+        assert_eq!(
+            chord("ctrl-alt-k").givable(pc),
+            Err(NotGivable::TypesOnSomeKeyboards)
+        );
+        assert_eq!(chord("alt-f4").givable(pc), Err(NotGivable::Systems));
+        assert_eq!(chord("ctrl-k").givable(pc), Ok(()));
+        assert_eq!(chord("alt-shift-k").givable(pc), Ok(()));
+        assert_eq!(chord("f7").givable(pc), Ok(()));
+        assert_eq!(chord("shift-f7").givable(pc), Ok(()));
+        // A Mac's Option and Control together type nothing.
+        assert_eq!(chord("ctrl-alt-k").givable(Keyboard::Mac), Ok(()));
+        assert_eq!(
+            chord("cmd-q").givable(Keyboard::Mac),
+            Err(NotGivable::Systems)
+        );
+        assert_eq!(chord("ctrl-c").givable(pc), Err(NotGivable::Edits));
+        assert_eq!(chord("ctrl-shift-z").givable(pc), Err(NotGivable::Edits));
+        assert_eq!(
+            chord("shift-cmd-z").givable(Keyboard::Mac),
+            Err(NotGivable::Edits)
+        );
+        // A Mac's Control is not its editing key.
+        assert_eq!(chord("ctrl-c").givable(Keyboard::Mac), Ok(()));
+    }
+
+    #[test]
+    fn a_key_given_is_the_commands_one_and_taken_from_another() {
+        let base = Keymap::standard_for(Keyboard::Pc);
+        let mut changes = KeyChanges::default();
+        // Ctrl+T opens a new tab; Ctrl+Shift+Y runs nothing.
+        let had = changes.give(&base, Command::ShowHistory, &chord("ctrl-t"));
+        assert_eq!(had, Some(Command::NewTab));
+        let keymap = changes.applied_to(base.clone());
+        assert_eq!(
+            keymap.command_for(&chord("ctrl-t")),
+            Some(Command::ShowHistory)
+        );
+        assert_eq!(keymap.chords_for(Command::ShowHistory).count(), 1);
+        assert_eq!(keymap.chord_for(Command::NewTab), None);
+        assert!(changes.changes(&base, Command::ShowHistory));
+        assert!(changes.changes(&base, Command::NewTab));
+
+        // Back as they came.
+        changes.reset(&base, Command::ShowHistory);
+        changes.reset(&base, Command::NewTab);
+        assert!(changes.is_empty(), "{changes:?}");
+    }
+
+    #[test]
+    fn keys_taken_away_run_nothing_until_they_are_reset() {
+        let base = Keymap::standard_for(Keyboard::Pc);
+        let reload: Vec<Chord> = base.chords_for(Command::Reload).cloned().collect();
+        assert!(reload.len() > 1, "F5 and Ctrl+R");
+        let mut changes = KeyChanges::default();
+        changes.take_away(&base, Command::Reload);
+        let keymap = changes.applied_to(base.clone());
+        assert!(
+            reload
+                .iter()
+                .all(|chord| keymap.command_for(chord).is_none())
+        );
+        changes.reset(&base, Command::Reload);
+        assert!(changes.is_empty());
+    }
+
+    #[test]
+    fn giving_a_command_its_own_first_key_changes_nothing() {
+        let base = Keymap::standard_for(Keyboard::Pc);
+        let first = base.chord_for(Command::NewTab).cloned().expect("a key");
+        let mut changes = KeyChanges::default();
+        assert_eq!(changes.give(&base, Command::NewTab, &first), None);
+        assert!(!changes.changes(&base, Command::NewTab));
+    }
+
+    #[test]
+    fn changes_are_saved_by_chord_and_command_names() {
+        let base = Keymap::standard_for(Keyboard::Pc);
+        let mut changes = KeyChanges::default();
+        changes.give(&base, Command::ShowHistory, &chord("shift-ctrl-y"));
+        let written = serde_json::to_string(&changes).expect("written");
+        // Its own key runs nothing any more.
+        assert_eq!(written, r#"{"ctrl-h":null,"ctrl-shift-y":"show-history"}"#);
+        // What cannot be made out is let go of; the rest is kept.
+        let read: KeyChanges = serde_json::from_str(
+            r#"{"ctrl-h":null,"ctrl-shift-y":"show-history","ctrl-q":"no-such","??-x":null}"#,
+        )
+        .expect("read");
+        assert_eq!(read, changes);
     }
 
     #[test]

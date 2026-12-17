@@ -397,7 +397,18 @@ version see the [README](../README.md); for how it is built, see
 - Settings (`Ctrl+,`), sorted in tabs: startup and search engine; theme,
   motion and layout; the blocker, the cookies, the permissions, the history
   and clearing it, the list of downloads and forgetting it; the keyboard
-  shortcuts. They are kept in `settings.json` in the profile. What forgets
+  shortcuts. They are kept in `settings.json` in the profile.
+- Keyboard shortcuts are changed in Settings → Shortcuts: a command's keys
+  are clicked, and the next chord pressed becomes its one key, taken from
+  the command that had it, which the row says. A chord that would type (a
+  key alone or with Shift, Ctrl with Alt, which is AltGr on many
+  keyboards), one that edits text (copy, cut, paste, select all, undo,
+  redo) or one the system takes is refused with why; function keys
+  may be pressed alone. Escape, or a click elsewhere, leaves the keys as
+  they were; a button leaves the command with none. A command whose keys
+  were changed has a button that gives back the ones it came with, and
+  "Reset all" gives back every one. The changes are kept in the settings
+  in the form a mod writes them, and come after the mods'. What forgets
   all of something (the history, the decisions about permissions, the list
   of downloads, the blocker's count) asks first, and says what is lost:
   none of it can be had back.

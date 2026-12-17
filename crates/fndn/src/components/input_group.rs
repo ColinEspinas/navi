@@ -107,7 +107,7 @@ impl RenderOnce for InputGroup {
 
 /// The ring of a focused or open control: a line of the accent and a wider
 /// tint of it.
-pub(crate) fn focus_ring(accent: gpui::Rgba, tint: gpui::Rgba) -> Vec<BoxShadow> {
+pub fn focus_ring(accent: gpui::Rgba, tint: gpui::Rgba) -> Vec<BoxShadow> {
     let ring = |color: gpui::Rgba, spread: f32| BoxShadow {
         color: color.into(),
         offset: point(px(0.), px(0.)),

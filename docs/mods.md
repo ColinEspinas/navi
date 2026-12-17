@@ -130,6 +130,10 @@ The key a mod gives a command is the one shown next to it, in the command
 bar and in tooltips. The keys the browser came with still run their command
 unless the mod gives them `null`.
 
+What the user changes in **Settings → Shortcuts** comes after every mod's
+keys: the user has the last word. It is kept in `settings.json` under
+`keys`, written as here.
+
 The commands:
 
 `new-tab`, `new-private-tab`, `new-private-window`, `close-tab`,

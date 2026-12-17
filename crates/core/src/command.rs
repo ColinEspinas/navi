@@ -169,6 +169,18 @@ impl Command {
     /// The command a file or a script names: as the commands are written
     /// wherever one is named, in small letters with `-` between the words,
     /// as `new-tab`.
+    /// What files call the command, as `show-history`: what [`named`]
+    /// reads back.
+    ///
+    /// [`named`]: Command::named
+    pub fn name(self) -> String {
+        match serde_json::to_value(self) {
+            Ok(serde_json::Value::String(name)) => name,
+            // A unit variant is written as its name.
+            _ => unreachable!("a command is written as its name"),
+        }
+    }
+
     pub fn named(name: &str) -> Option<Command> {
         serde_json::from_value(serde_json::Value::String(name.to_string())).ok()
     }

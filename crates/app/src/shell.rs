@@ -3624,6 +3624,7 @@ impl Render for Shell {
                     keymap,
                     on_intent.clone(),
                 )
+                .base_keymap(shared.base_keymap())
                 .pages_remembered(shared.history().len())
                 .stopped_views(shared.mods().stopped_views().clone())
                 .updates(shared.updating().read(cx).status().clone())

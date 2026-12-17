@@ -7,6 +7,7 @@ use crate::dns::SecureDns;
 use crate::mods::Switched;
 use crate::sleep::SleepAfter;
 use crate::{
+    KeyChanges,
     address::{self, SearchEngine},
     blocking::{Categories, Category, Region, SiteRule},
 };
@@ -78,6 +79,8 @@ pub struct Settings {
     /// The password managers whose logins are offered with the browser's
     /// own, through their command-line tools: none unless the user says.
     pub password_managers: PasswordManagers,
+    /// The user's own changes to which key runs which command.
+    pub keys: KeyChanges,
 }
 
 impl Default for Settings {
@@ -107,6 +110,7 @@ impl Default for Settings {
             app_links_always_opened: BTreeSet::new(),
             offer_saving_passwords: true,
             password_managers: PasswordManagers::default(),
+            keys: KeyChanges::default(),
         }
     }
 }

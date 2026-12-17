@@ -16,6 +16,7 @@
 mod choices;
 mod group;
 mod passwords;
+mod shortcuts;
 
 use crate::{
     blocking::{Blocking, Status},
@@ -40,13 +41,13 @@ use browser_core::{
 };
 use choices::{Choices, window_picture};
 use fndn::{
-    ActiveTheme as _, AlertDialog, Button, ButtonSize, ButtonVariant, CardBody, InputGroup, Kbd,
-    Mode, PageHeader, SegmentedControl, Select, Shape, Switch, Tabs, TextField, tokens,
+    ActiveTheme as _, AlertDialog, Button, ButtonSize, ButtonVariant, CardBody, InputGroup, Mode,
+    PageHeader, SegmentedControl, Select, Shape, Switch, Tabs, TextField, tokens,
 };
 use gpui::{
     AnyElement, App, ClickEvent, Entity, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, div, prelude::FluentBuilder as _, px,
+    Window, div, px,
 };
 use group::Group;
 use passwords::PasswordsSettings;
@@ -57,9 +58,6 @@ const SELECT_WIDTH: f32 = 176.;
 const DAYS_DRAWN: usize = 30;
 /// How many of those refused most are named.
 const HOSTS_NAMED: usize = 8;
-/// How many chords are shown for a command that has several.
-const CHORDS_SHOWN: usize = 2;
-
 /// What the settings are sorted by.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Section {
@@ -170,7 +168,9 @@ pub struct SettingsPage {
     /// The sites the user decided permissions for, in the order of the
     /// alphabet.
     decided: Vec<Decided>,
-    shortcuts: Vec<Shortcut>,
+    /// The keys in force, and the ones before the user's changes.
+    keymap: Keymap,
+    base_keymap: Keymap,
     /// The saved logins and the password managers read.
     passwords: Option<Entity<Passwords>>,
     on_intent: IntentHandler,
@@ -181,11 +181,6 @@ struct Decided {
     site: SharedString,
     /// Each permission with its decision, in one line.
     decisions: SharedString,
-}
-
-struct Shortcut {
-    command: SharedString,
-    chords: Vec<SharedString>,
 }
 
 impl SettingsPage {
@@ -221,21 +216,18 @@ impl SettingsPage {
                     decisions: permissions.summary(site).into(),
                 })
                 .collect(),
-            shortcuts: Command::LISTED
-                .iter()
-                .map(|command| Shortcut {
-                    command: command.label().into(),
-                    chords: keymap
-                        .chords_for(*command)
-                        .take(CHORDS_SHOWN)
-                        .map(|chord| chord.to_string().into())
-                        .collect(),
-                })
-                .filter(|shortcut| !shortcut.chords.is_empty())
-                .collect(),
+            keymap: keymap.clone(),
+            base_keymap: keymap.clone(),
             passwords: None,
             on_intent,
         }
+    }
+
+    /// Says what the keys were before the user changed them: the ones the
+    /// browser comes with, as the mods changed them.
+    pub fn base_keymap(mut self, base: &Keymap) -> Self {
+        self.base_keymap = base.clone();
+        self
     }
 
     /// Says why the sidebar views of mods stopped, by the mods' ids.
@@ -1286,37 +1278,6 @@ impl SettingsPage {
         view.update(cx, |view, _| view.follow(settings, on_intent));
         vec![view.into_any_element()]
     }
-
-    fn shortcuts(&self, cx: &App) -> Vec<AnyElement> {
-        let line = cx.theme().colors().line_soft;
-        let last = self.shortcuts.len().saturating_sub(1);
-        vec![
-            Group::new()
-                .title("Keyboard shortcuts")
-                .description("A mod can give a key to a command, or take one away.")
-                .children(self.shortcuts.iter().enumerate().map(|(index, shortcut)| {
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(tokens::SPACE_4))
-                        .min_h(px(36.))
-                        .px(px(tokens::SPACE_3))
-                        .text_size(px(tokens::TEXT_SM))
-                        .border_color(line)
-                        .when(index < last, |row| row.border_b_1())
-                        .child(div().flex_1().min_w_0().child(shortcut.command.clone()))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_none()
-                                .items_center()
-                                .gap(px(tokens::SPACE_2))
-                                .children(shortcut.chords.iter().cloned().map(Kbd::new)),
-                        )
-                }))
-                .into_any_element(),
-        ]
-    }
 }
 
 impl RenderOnce for SettingsPage {
@@ -1329,7 +1290,14 @@ impl RenderOnce for SettingsPage {
             Section::Privacy => self.privacy(window, cx),
             Section::Passwords => self.passwords_section(window, cx),
             Section::Mods => self.mods(),
-            Section::Shortcuts => self.shortcuts(cx),
+            Section::Shortcuts => shortcuts::section(
+                &self.settings,
+                &self.base_keymap,
+                &self.keymap,
+                self.on_intent.clone(),
+                window,
+                cx,
+            ),
         };
         let tabs = Section::ALL
             .iter()

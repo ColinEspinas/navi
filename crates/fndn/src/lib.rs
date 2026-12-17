@@ -64,7 +64,7 @@ pub use components::{
     empty_state::{EmptyState, EmptyStateAlign, EmptyStateSize},
     field::Field,
     glide_list::GlideList,
-    input_group::InputGroup,
+    input_group::{InputGroup, focus_ring},
     kbd::{Kbd, KbdVariant},
     menu::{MenuItem, MenuPanel},
     option_row::OptionRow,

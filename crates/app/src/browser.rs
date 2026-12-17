@@ -108,6 +108,8 @@ pub struct Browser {
     /// the icons of its sites.
     visits_revision: u64,
     keymap: Keymap,
+    /// The keymap before the user's own changes: see [`Browser::base_keymap`].
+    base_keymap: Keymap,
     /// The mods of the profile, the browser's own among them.
     mods: ProfileMods,
     /// What the mods' views keep, which the views of every window share.
@@ -180,7 +182,8 @@ impl Browser {
             updates,
             install,
         } = opened;
-        let keymap = mods.mods().keymap(browser_core::Keyboard::here());
+        let base_keymap = mods.mods().keymap(browser_core::Keyboard::here());
+        let keymap = settings.keys.applied_to(base_keymap.clone());
         engine.reserve_keys(keymap.reserved().map(keys::press_of_chord));
         engine.take_unused_keys(keymap.page_first().map(keys::press_of_chord));
         let search = mods.mods().search(settings.search());
@@ -223,6 +226,7 @@ impl Browser {
             permissions: profile.load_permissions(),
             downloads: profile.load_downloads(),
             keymap,
+            base_keymap,
             mod_stores: Rc::new(RefCell::new(ModStores::new(profile.mod_data_directory()))),
             mods,
             search,
@@ -263,6 +267,23 @@ impl Browser {
 
     pub fn keymap(&self) -> &Keymap {
         &self.keymap
+    }
+
+    /// The keys before the user's own changes to them: the ones the
+    /// browser comes with, as the mods changed them.
+    pub fn base_keymap(&self) -> &Keymap {
+        &self.base_keymap
+    }
+
+    /// Takes up the keymap again, from the mods and the user's changes,
+    /// and has the pages and the windows follow it.
+    fn follow_keys(&mut self, cx: &mut Context<Self>) {
+        self.base_keymap = self.mods.mods().keymap(browser_core::Keyboard::here());
+        self.keymap = self.settings.keys.applied_to(self.base_keymap.clone());
+        self.reserve_keys();
+        self.engine
+            .take_unused_keys(self.keymap.page_first().map(keys::press_of_chord));
+        cx.emit(BrowserEvent::KeymapChanged);
     }
 
     pub fn history(&self) -> &History {
@@ -382,11 +403,14 @@ impl Browser {
                 .update(cx, |updating, cx| updating.set_on(on, cx));
         }
         let mods_changed = self.settings.mods_switched() != settings.mods_switched();
+        let keys_changed = self.settings.keys != settings.keys;
         self.settings = settings;
         self.profile.save_settings(&self.settings);
         self.search = self.mods.mods().search(self.settings.search());
         if mods_changed {
             self.reload_mods(cx);
+        } else if keys_changed {
+            self.follow_keys(cx);
         }
         self.apply_appearance(cx);
         let settings = &self.settings;
@@ -416,11 +440,7 @@ impl Browser {
         }
         log::info!("the mods changed: following them");
         self.search = self.mods.mods().search(self.settings.search());
-        self.keymap = self.mods.mods().keymap(browser_core::Keyboard::here());
-        self.reserve_keys();
-        self.engine
-            .take_unused_keys(self.keymap.page_first().map(keys::press_of_chord));
-        cx.emit(BrowserEvent::KeymapChanged);
+        self.follow_keys(cx);
         cx.emit(BrowserEvent::ModsChanged);
         // A theme in force may have changed, or come, or gone.
         self.apply_appearance(cx);
