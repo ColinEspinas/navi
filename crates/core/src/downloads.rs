@@ -1,20 +1,34 @@
 //! The files the user keeps from pages: those being received, and those
-//! that were, since the browser started.
+//! that were, in this run of the browser and in the ones before.
 //!
 //! [`Downloads`] is the list the user is shown, newest first. It is told what
 //! happens to each download and says what to show of it: how far it has
 //! come, and one line that tells its size, the time left or how it ended.
 //! It also chooses where a new file goes, so that no download takes the
 //! place of a file that is already there.
+//!
+//! The list is kept in the profile. [`Downloads::snapshot`] is what is
+//! written of it, and [`Downloads::restore`] makes of that the list of the
+//! next run, where a download the browser closed on is one that did not
+//! finish. Only so many downloads are remembered, and the user can have any
+//! that ended forgotten.
 
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+/// How many downloads are remembered. Past that, the oldest that have ended
+/// are forgotten.
+const DOWNLOADS_KEPT: usize = 100;
+
 /// Names a download in [`Downloads`]. Whoever tells of the downloads
-/// chooses the ids and never reuses one.
+/// chooses the ids, counts them from the start and never reuses one while
+/// the browser runs. The downloads that come back from an earlier run are
+/// named by the list itself, from the other end of the numbers.
 pub type DownloadId = u32;
 
 /// Where a download is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum DownloadState {
     Receiving,
     /// The whole file is in its place.
@@ -23,6 +37,8 @@ pub enum DownloadState {
     Cancelled,
     /// It broke before the end. No file is left.
     Failed,
+    /// The browser closed, or stopped, while it was being received.
+    Unfinished,
 }
 
 /// A file a page gave to keep.
@@ -35,6 +51,8 @@ pub struct Download {
     size: Option<u64>,
     per_second: u64,
     state: DownloadState,
+    /// Its file was not where it was saved, when last looked for.
+    gone: bool,
 }
 
 impl Download {
@@ -67,13 +85,21 @@ impl Download {
             .then(|| (self.received as f64 / size as f64).min(1.) as f32)
     }
 
+    /// Whether its file is there to be opened or shown: it was saved, and
+    /// was in its place when [`Downloads::look`] last looked for it.
+    pub fn has_file(&self) -> bool {
+        self.state == DownloadState::Saved && !self.gone
+    }
+
     /// One line on where the download is: `1.2 MB of 4.0 MB · 12 s left`
     /// while it is received, then its size or how it ended.
     pub fn status(&self) -> String {
         match self.state {
+            DownloadState::Saved if self.gone => "Moved or deleted".to_string(),
             DownloadState::Saved => format!("{} · Done", size_said(self.received)),
             DownloadState::Cancelled => "Cancelled".to_string(),
             DownloadState::Failed => "Failed".to_string(),
+            DownloadState::Unfinished => "Did not finish".to_string(),
             DownloadState::Receiving => {
                 let Some(size) = self.size.filter(|&size| size >= self.received) else {
                     return size_said(self.received);
@@ -120,7 +146,28 @@ fn time_said(seconds: u64) -> String {
     }
 }
 
-/// The downloads since the browser started, newest first.
+/// What is kept of the downloads between runs: [`Downloads::snapshot`]
+/// gives it, and [`Downloads::restore`] takes it back.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct DownloadsSnapshot {
+    /// Newest first.
+    downloads: Vec<Kept>,
+}
+
+/// What is kept of one download.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+struct Kept {
+    path: PathBuf,
+    /// The size of the file, in bytes, once it is saved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    size: Option<u64>,
+    state: DownloadState,
+}
+
+/// The downloads the user made, newest first: those of this run, and those
+/// kept from the runs before.
 #[derive(Clone, Debug, Default)]
 pub struct Downloads {
     list: Vec<Download>,
@@ -129,6 +176,51 @@ pub struct Downloads {
 impl Downloads {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Brings back the list an earlier run left. A download that was being
+    /// received then did not finish: the browser closed on it, and nothing
+    /// more arrives.
+    pub fn restore(snapshot: DownloadsSnapshot) -> Self {
+        let list = snapshot
+            .downloads
+            .into_iter()
+            // Named from the far end of the ids, where no teller comes.
+            .zip((0..=DownloadId::MAX).rev())
+            .map(|(kept, id)| Download {
+                id,
+                path: kept.path,
+                received: kept.size.unwrap_or(0),
+                size: None,
+                per_second: 0,
+                state: match kept.state {
+                    DownloadState::Receiving => DownloadState::Unfinished,
+                    ended => ended,
+                },
+                gone: false,
+            })
+            .collect();
+        let mut downloads = Self { list };
+        downloads.forget_oldest();
+        downloads
+    }
+
+    /// What to write of the list, to find it again at the next start.
+    pub fn snapshot(&self) -> DownloadsSnapshot {
+        DownloadsSnapshot {
+            downloads: self
+                .list
+                .iter()
+                // A path that cannot be written as text is left out: it
+                // would keep the whole list from being written.
+                .filter(|download| download.path.to_str().is_some())
+                .map(|download| Kept {
+                    path: download.path.clone(),
+                    size: (download.state == DownloadState::Saved).then_some(download.received),
+                    state: download.state,
+                })
+                .collect(),
+        }
     }
 
     /// Where a file a page calls `suggested` goes in `directory`: under
@@ -176,8 +268,10 @@ impl Downloads {
                 size: None,
                 per_second: 0,
                 state: DownloadState::Receiving,
+                gone: false,
             },
         );
+        self.forget_oldest();
     }
 
     /// So many `bytes` of a download have arrived, `of` its whole size when
@@ -203,6 +297,22 @@ impl Downloads {
         Some(download)
     }
 
+    /// Looks for the files of the saved downloads: `exists` says whether
+    /// there is a file at a path. One that is not found is told as moved or
+    /// deleted, until it is found again.
+    pub fn look(&mut self, exists: impl Fn(&Path) -> bool) {
+        for download in &mut self.list {
+            download.gone = download.state == DownloadState::Saved && !exists(&download.path);
+        }
+    }
+
+    /// Forgets one download that has ended. Its file stays. One that is
+    /// being received is not forgotten: it is to be stopped first.
+    pub fn forget(&mut self, id: DownloadId) {
+        self.list
+            .retain(|download| download.id != id || download.state == DownloadState::Receiving);
+    }
+
     /// Forgets the downloads that have ended. Their files stay.
     pub fn clear(&mut self) {
         self.list
@@ -215,9 +325,15 @@ impl Downloads {
 
     /// Whether any download has ended: whether there is something to clear.
     pub fn any_ended(&self) -> bool {
+        self.ended() > 0
+    }
+
+    /// How many downloads have ended, and are remembered.
+    pub fn ended(&self) -> usize {
         self.list
             .iter()
-            .any(|download| download.state != DownloadState::Receiving)
+            .filter(|download| download.state != DownloadState::Receiving)
+            .count()
     }
 
     /// The downloads, newest first.
@@ -255,6 +371,21 @@ impl Downloads {
         self.list
             .iter_mut()
             .find(|download| download.id == id && download.state == DownloadState::Receiving)
+    }
+
+    /// Keeps the list within what is remembered: the oldest downloads that
+    /// have ended leave it. One that is being received never does.
+    fn forget_oldest(&mut self) {
+        let over = self.list.len().saturating_sub(DOWNLOADS_KEPT);
+        let mut ended_kept = self.ended().saturating_sub(over);
+        self.list.retain(|download| {
+            if download.state == DownloadState::Receiving {
+                return true;
+            }
+            let kept = ended_kept > 0;
+            ended_kept = ended_kept.saturating_sub(1);
+            kept
+        });
     }
 }
 
@@ -488,5 +619,281 @@ mod tests {
         assert_eq!(downloads.progress(), Some(1. / 6.));
         downloads.end(2, DownloadState::Failed);
         assert_eq!(downloads.progress(), None);
+    }
+
+    /// The list as the next start of the browser finds it.
+    fn restarted(downloads: &Downloads) -> Downloads {
+        Downloads::restore(downloads.snapshot())
+    }
+
+    fn names(downloads: &Downloads) -> Vec<String> {
+        downloads.iter().map(Download::name).collect()
+    }
+
+    fn statuses(downloads: &Downloads) -> Vec<String> {
+        downloads.iter().map(Download::status).collect()
+    }
+
+    /// The id the list gave the download of that name.
+    fn id_of(downloads: &Downloads, name: &str) -> DownloadId {
+        downloads
+            .iter()
+            .find(|download| download.name() == name)
+            .map(Download::id)
+            .expect("a download of that name")
+    }
+
+    #[test]
+    fn forgetting_a_download_keeps_the_others() {
+        let mut downloads = receiving(1, "first.txt");
+        downloads.begin(2, directory().join("second.txt"));
+        downloads.end(1, DownloadState::Saved);
+        downloads.end(2, DownloadState::Failed);
+        downloads.forget(2);
+        assert_eq!(names(&downloads), ["first.txt"]);
+        // One that was never listed changes nothing.
+        downloads.forget(7);
+        assert_eq!(names(&downloads), ["first.txt"]);
+        downloads.forget(1);
+        assert!(downloads.is_empty());
+    }
+
+    #[test]
+    fn a_download_being_received_is_not_forgotten() {
+        let mut downloads = receiving(1, "video.mp4");
+        downloads.forget(1);
+        assert_eq!(names(&downloads), ["video.mp4"]);
+        // It is still told what arrives.
+        downloads.receive(1, MB, Some(4 * MB), MB);
+        assert_eq!(status(&downloads), "1.0 MB of 4.0 MB · 3 s left");
+    }
+
+    #[test]
+    fn the_downloads_that_ended_are_counted() {
+        let mut downloads = receiving(1, "first.txt");
+        downloads.begin(2, directory().join("second.txt"));
+        assert_eq!(downloads.ended(), 0);
+        downloads.end(1, DownloadState::Saved);
+        assert_eq!(downloads.ended(), 1);
+        downloads.end(2, DownloadState::Cancelled);
+        assert_eq!(downloads.ended(), 2);
+    }
+
+    #[test]
+    fn a_saved_file_that_is_gone_is_said_so() {
+        let mut downloads = receiving(1, "video.mp4");
+        downloads.receive(1, 4 * MB, Some(4 * MB), MB);
+        downloads.end(1, DownloadState::Saved);
+        let has_file = |downloads: &Downloads| downloads.iter().next().map(Download::has_file);
+        assert_eq!(has_file(&downloads), Some(true));
+
+        downloads.look(|_| false);
+        assert_eq!(status(&downloads), "Moved or deleted");
+        assert_eq!(has_file(&downloads), Some(false));
+        // Put back, it is found again.
+        downloads.look(|path| path == directory().join("video.mp4"));
+        assert_eq!(status(&downloads), "4.0 MB · Done");
+        assert_eq!(has_file(&downloads), Some(true));
+    }
+
+    #[test]
+    fn only_a_saved_download_has_a_file() {
+        let mut downloads = receiving(1, "video.mp4");
+        let has_file = |downloads: &Downloads| downloads.iter().next().map(Download::has_file);
+        // Not while it is received, though something may be on the disk.
+        downloads.look(|_| true);
+        assert_eq!(has_file(&downloads), Some(false));
+        downloads.end(1, DownloadState::Failed);
+        downloads.look(|_| true);
+        assert_eq!(has_file(&downloads), Some(false));
+        // Nor is one that did not arrive told as moved.
+        downloads.look(|_| false);
+        assert_eq!(status(&downloads), "Failed");
+    }
+
+    #[test]
+    fn the_list_comes_back_at_the_next_start() {
+        let mut downloads = receiving(1, "first.pdf");
+        downloads.begin(2, directory().join("second.zip"));
+        downloads.begin(3, directory().join("third.txt"));
+        downloads.receive(1, 3 * MB, Some(4 * MB), MB);
+        downloads.end(1, DownloadState::Saved);
+        downloads.end(2, DownloadState::Cancelled);
+        downloads.end(3, DownloadState::Failed);
+
+        let downloads = restarted(&downloads);
+        assert_eq!(names(&downloads), ["third.txt", "second.zip", "first.pdf"]);
+        assert_eq!(
+            statuses(&downloads),
+            ["Failed", "Cancelled", "4.0 MB · Done"]
+        );
+        let paths: Vec<&Path> = downloads.iter().map(Download::path).collect();
+        assert_eq!(paths[2], directory().join("first.pdf"));
+        assert_eq!(downloads.ended(), 3);
+        // And at the one after.
+        assert_eq!(
+            statuses(&restarted(&downloads)),
+            ["Failed", "Cancelled", "4.0 MB · Done"]
+        );
+    }
+
+    #[test]
+    fn a_download_the_browser_closed_on_comes_back_as_not_finished() {
+        let mut downloads = receiving(1, "disk.iso");
+        downloads.receive(1, MB, Some(900 * MB), MB);
+
+        let mut downloads = restarted(&downloads);
+        let unfinished = downloads.iter().next().expect("the download kept");
+        assert_eq!(unfinished.state(), DownloadState::Unfinished);
+        assert_eq!(unfinished.status(), "Did not finish");
+        // Nothing arrives any more: no bar is drawn, nothing counts as
+        // under way, and there is no file to show.
+        assert_eq!(unfinished.progress(), None);
+        assert!(!unfinished.has_file());
+        assert_eq!(downloads.progress(), None);
+        assert_eq!(downloads.receiving().count(), 0);
+        assert!(downloads.any_ended());
+        // Its name is free again.
+        let place = downloads.place(&directory(), "disk.iso", |_| false);
+        assert_eq!(place, directory().join("disk.iso"));
+        // It stays so at the start after, and can be cleared as what ended.
+        assert_eq!(statuses(&restarted(&downloads)), ["Did not finish"]);
+        downloads.clear();
+        assert!(downloads.is_empty());
+    }
+
+    #[test]
+    fn a_download_that_came_back_is_told_nothing_more() {
+        let downloads = receiving(1, "disk.iso");
+        let mut downloads = restarted(&downloads);
+        // The engine counts its downloads from the start again.
+        downloads.receive(1, MB, Some(4 * MB), MB);
+        assert!(downloads.end(1, DownloadState::Saved).is_none());
+        assert_eq!(statuses(&downloads), ["Did not finish"]);
+    }
+
+    #[test]
+    fn a_new_download_does_not_take_the_place_of_one_that_came_back() {
+        let mut downloads = receiving(1, "old.txt");
+        downloads.receive(1, 2 * KB, Some(2 * KB), KB);
+        downloads.end(1, DownloadState::Saved);
+        let mut downloads = restarted(&downloads);
+
+        // Under the id the old one had in its run.
+        downloads.begin(1, directory().join("new.txt"));
+        assert_eq!(names(&downloads), ["new.txt", "old.txt"]);
+        downloads.end(1, DownloadState::Cancelled);
+        assert_eq!(statuses(&downloads), ["Cancelled", "2 KB · Done"]);
+
+        // Each is forgotten by its own id.
+        downloads.forget(id_of(&downloads, "old.txt"));
+        assert_eq!(names(&downloads), ["new.txt"]);
+    }
+
+    #[test]
+    fn what_was_forgotten_does_not_come_back() {
+        let mut downloads = receiving(1, "first.txt");
+        downloads.begin(2, directory().join("second.txt"));
+        downloads.end(1, DownloadState::Saved);
+        downloads.end(2, DownloadState::Saved);
+        downloads.forget(1);
+        assert_eq!(names(&restarted(&downloads)), ["second.txt"]);
+        downloads.clear();
+        assert!(restarted(&downloads).is_empty());
+    }
+
+    #[test]
+    fn a_file_that_went_missing_is_looked_for_again_after_a_start() {
+        let mut downloads = receiving(1, "video.mp4");
+        downloads.receive(1, 4 * MB, Some(4 * MB), MB);
+        downloads.end(1, DownloadState::Saved);
+        downloads.look(|_| false);
+        // That it was gone is not kept: it may be back.
+        let mut downloads = restarted(&downloads);
+        assert_eq!(status(&downloads), "4.0 MB · Done");
+        downloads.look(|_| false);
+        assert_eq!(status(&downloads), "Moved or deleted");
+    }
+
+    #[test]
+    fn only_so_many_downloads_are_remembered() {
+        let mut downloads = Downloads::new();
+        // The oldest of all is still being received.
+        downloads.begin(0, directory().join("slow.iso"));
+        let kept = DownloadId::try_from(DOWNLOADS_KEPT).expect("a number of downloads");
+        for id in 1..=kept + 5 {
+            downloads.begin(id, directory().join(format!("{id}.txt")));
+            downloads.end(id, DownloadState::Saved);
+        }
+        assert_eq!(downloads.iter().count(), DOWNLOADS_KEPT);
+        let names = names(&downloads);
+        // The newest are there, the oldest that ended are not.
+        assert_eq!(names.first(), Some(&format!("{}.txt", kept + 5)));
+        assert!(!names.contains(&"1.txt".to_string()));
+        assert!(!names.contains(&"6.txt".to_string()));
+        assert!(names.contains(&"7.txt".to_string()));
+        // What is being received stays, however old.
+        assert_eq!(names.last().map(String::as_str), Some("slow.iso"));
+        assert_eq!(downloads.receiving().count(), 1);
+    }
+
+    #[test]
+    fn a_list_kept_too_long_comes_back_shortened() {
+        let kept = |name: &str| Kept {
+            path: directory().join(name),
+            size: Some(KB),
+            state: DownloadState::Saved,
+        };
+        let snapshot = DownloadsSnapshot {
+            downloads: (0..DOWNLOADS_KEPT + 20)
+                .map(|place| kept(&format!("{place}.txt")))
+                .collect(),
+        };
+        let downloads = Downloads::restore(snapshot);
+        assert_eq!(downloads.iter().count(), DOWNLOADS_KEPT);
+        // The newest are first in what is kept, and stay.
+        assert_eq!(names(&downloads).first().map(String::as_str), Some("0.txt"));
+    }
+
+    #[test]
+    fn downloads_are_saved_with_their_path_their_size_and_how_they_ended() {
+        let mut downloads = Downloads::new();
+        downloads.begin(1, PathBuf::from("report.pdf"));
+        downloads.begin(2, PathBuf::from("notes.txt"));
+        downloads.begin(3, PathBuf::from("disk.iso"));
+        downloads.receive(1, 3 * MB, Some(4 * MB), MB);
+        downloads.end(1, DownloadState::Saved);
+        downloads.end(2, DownloadState::Cancelled);
+        downloads.receive(3, MB, Some(900 * MB), MB);
+
+        let saved = serde_json::to_string(&downloads.snapshot()).expect("downloads that save");
+        assert_eq!(
+            saved,
+            r#"{"downloads":[{"path":"disk.iso","state":"receiving"},{"path":"notes.txt","state":"cancelled"},{"path":"report.pdf","size":4194304,"state":"saved"}]}"#
+        );
+        let read: DownloadsSnapshot = serde_json::from_str(&saved).expect("downloads that load");
+        assert_eq!(read, downloads.snapshot());
+        assert_eq!(
+            statuses(&Downloads::restore(read)),
+            ["Did not finish", "Cancelled", "4.0 MB · Done"]
+        );
+    }
+
+    #[test]
+    fn a_file_that_says_nothing_gives_an_empty_list() {
+        let read: DownloadsSnapshot = serde_json::from_str("{}").expect("downloads that load");
+        assert!(Downloads::restore(read).is_empty());
+    }
+
+    #[test]
+    fn a_file_that_is_not_what_is_saved_is_refused() {
+        // Whoever reads the profile sets such a file aside.
+        for damaged in [
+            r#"{"downloads":[{"path":"a.txt","state":"saved"}"#,
+            r#"{"downloads":[{"path":"a.txt","state":"unheard-of"}]}"#,
+            r#"{"downloads":[{"state":"saved"}]}"#,
+        ] {
+            assert!(serde_json::from_str::<DownloadsSnapshot>(damaged).is_err());
+        }
     }
 }

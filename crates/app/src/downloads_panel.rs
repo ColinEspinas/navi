@@ -189,7 +189,9 @@ impl RenderOnce for DownloadsButton {
                             .tooltip("Show in folder", None::<SharedString>)
                             .on_click(send(Intent::RevealDownload, row.id)),
                     ),
-                    DownloadState::Cancelled | DownloadState::Failed => None,
+                    DownloadState::Cancelled
+                    | DownloadState::Failed
+                    | DownloadState::Unfinished => None,
                 };
                 div()
                     .flex()
