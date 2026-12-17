@@ -171,6 +171,34 @@ impl Permissions {
             .flatten()
             .map(|(permission, decision)| (*permission, *decision))
     }
+
+    /// What the user decided for `site`, in one line:
+    /// `Camera allowed · Location refused`. Empty when they decided nothing.
+    pub fn summary(&self, site: &str) -> String {
+        self.decisions(site)
+            .map(|(permission, decision)| {
+                format!("{} {}", permission.label(), decision.label().to_lowercase())
+            })
+            .collect::<Vec<_>>()
+            .join(" · ")
+    }
+}
+
+/// The origins `site` can stand for, as the engine writes who asks:
+/// `https://example.org/`.
+///
+/// A site is a host whatever the scheme of its pages, and with or without
+/// `www.`, while the engine remembers what it was answered origin by origin.
+/// So what is forgotten for a site is to be forgotten by the engine for each
+/// of these. There is none for a site without a name.
+pub fn origins_of(site: &str) -> Vec<String> {
+    if site.is_empty() {
+        return Vec::new();
+    }
+    ["https://", "http://", "https://www.", "http://www."]
+        .iter()
+        .map(|start| format!("{start}{site}/"))
+        .collect()
 }
 
 #[cfg(test)]
@@ -347,6 +375,53 @@ mod tests {
             ]
         );
         assert_eq!(permissions.decisions("unknown.example").count(), 0);
+    }
+
+    #[test]
+    fn what_was_decided_for_a_site_is_told_in_one_line() {
+        let mut permissions = Permissions::default();
+        permissions.decide("https://meet.example/", ScreenCapture, Refused);
+        permissions.decide("https://meet.example/", Camera, Allowed);
+        permissions.decide("https://map.example/", Location, Refused);
+
+        assert_eq!(
+            permissions.summary("meet.example"),
+            "Camera allowed · Screen capture refused"
+        );
+        assert_eq!(permissions.summary("map.example"), "Location refused");
+        assert_eq!(permissions.summary("unknown.example"), "");
+    }
+
+    #[test]
+    fn a_site_stands_for_its_origins_of_either_scheme_with_or_without_www() {
+        assert_eq!(
+            origins_of("example.com"),
+            [
+                "https://example.com/",
+                "http://example.com/",
+                "https://www.example.com/",
+                "http://www.example.com/",
+            ]
+        );
+        // The port is part of the site, and of its origins.
+        assert_eq!(origins_of("localhost:3000")[1], "http://localhost:3000/");
+    }
+
+    #[test]
+    fn the_origins_of_a_site_are_all_of_that_site() {
+        for site in ["example.com", "meet.example", "localhost:3000"] {
+            for origin in origins_of(site) {
+                assert_eq!(address::site_of(&origin), site);
+            }
+        }
+        // The origin a decision was kept under is among those of its site.
+        let asked_as = "https://www.example.com/";
+        assert!(origins_of(address::site_of(asked_as)).contains(&asked_as.to_string()));
+    }
+
+    #[test]
+    fn a_site_without_a_name_stands_for_no_origin() {
+        assert!(origins_of("").is_empty());
     }
 
     #[test]
