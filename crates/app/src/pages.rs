@@ -227,6 +227,19 @@ impl Pages {
         self.engine.stop(page_of(tab));
     }
 
+    /// Has the engine close the page of a tab unless the user would
+    /// rather stay on it: see [`Engine::close_page_if_agreed`]. `false`
+    /// when the engine was not asked, because the tab has no page to ask,
+    /// or one that is kept for what it downloads: such a tab is closed as
+    /// it is.
+    pub fn close_if_agreed(&self, tab: TabId) -> bool {
+        let asks = self.live.open.contains(&tab) && !self.downloading.contains_key(&tab);
+        if asks {
+            self.engine.close_page_if_agreed(page_of(tab));
+        }
+        asks
+    }
+
     pub fn reload(&self, tab: TabId, fresh: bool) {
         self.engine.reload(page_of(tab), fresh);
     }

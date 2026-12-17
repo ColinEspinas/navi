@@ -74,8 +74,10 @@ Windows only for now. What works today:
   the keys are in the prompt when it comes: Enter agrees, Escape does not,
   and a line to type in has what the page suggests selected. A page is not
   let to choose the words of the question before it is left. What a page in
-  another tab says waits until the user goes to it. Closing a tab does not
-  ask: the question is put when a page is sent elsewhere or reloaded.
+  another tab says waits until the user goes to it. A tab whose page has
+  unsaved work asks before it closes too, and comes into view to ask; a
+  page that closes itself takes its tab with it. Quitting the browser does
+  not ask.
 - Sites are told less than Chromium tells them when left as it comes. Every
   request says the user does not want their data sold or shared (Global
   Privacy Control). Third-party cookies are refused; a switch in the settings

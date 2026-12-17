@@ -54,9 +54,9 @@ use browser_core::{
     suggest::{self, Sources, Suggestion},
 };
 use engine::{
-    DialogAnswer, DialogRequestId, DownloadEnd, DownloadEvent, DownloadId, Engine, FetchError,
-    FetchId, HostWindow, PageEvent, PageId, Permission, PermissionAnswer, PermissionRequestId,
-    Pointed, SignInRequestId, Stoppage, Zoom,
+    Dialog, DialogAnswer, DialogRequestId, DownloadEnd, DownloadEvent, DownloadId, Engine,
+    FetchError, FetchId, HostWindow, Leaving, PageEvent, PageId, Permission, PermissionAnswer,
+    PermissionRequestId, Pointed, SignInRequestId, Stoppage, Zoom,
 };
 use fndn::{
     ActiveTheme as _,
@@ -596,7 +596,7 @@ impl Shell {
                 self.show(BuiltIn::History);
             }
             Command::CloseTab => match active {
-                Some(tab) => self.session.close(tab),
+                Some(tab) => self.close_tab(tab),
                 None => self.bar = None,
             },
             Command::ReopenClosedTab => {
@@ -665,7 +665,7 @@ impl Shell {
         match intent {
             Intent::Run(command) => return self.run(command, window, cx),
             Intent::Activate(tab) => self.session.activate(tab),
-            Intent::Close(tab) => self.session.close(tab),
+            Intent::Close(tab) => self.close_tab(tab),
             Intent::Go(url) => self.go(&url),
             Intent::ChangeSettings(settings) => self.change_settings(settings, window, cx),
             Intent::ChangeBlockingHere(settings) => {
@@ -1089,11 +1089,19 @@ impl Shell {
                 };
                 let asked = dialog_prompt::Asked {
                     site: site.to_string(),
-                    dialog,
+                    dialog: dialog.clone(),
                     message,
                 };
+                // A tab closed from where it was not in view comes into
+                // view to ask whether the user would rather stay.
+                if dialog == Dialog::Leaving(Leaving::Closing) {
+                    self.session.activate(tab);
+                }
                 self.dialog_asked(tab, request, asked, window, cx);
             }
+            // The page closed: the user agreed to it, or a script closed
+            // the page a script opened.
+            PageEvent::Closed => self.session.close(tab),
             PageEvent::DialogWithdrawn(request) => {
                 self.waiting
                     .retain(|waiting| waiting.request != Waited::Dialog(request));
@@ -1334,6 +1342,19 @@ impl Shell {
         self.asking.iter().find(|asking| asking.tab == tab.id())
     }
 
+    /// Closes a tab the user asked to close. A page that says that what
+    /// was done in it may be lost has them asked first, and its tab stays
+    /// until they agree: see [`Pages::close_if_agreed`].
+    fn close_tab(&mut self, tab: TabId) {
+        let has_page = self
+            .session
+            .tab(tab)
+            .is_some_and(|tab| tab.has_working_page());
+        if !(has_page && self.pages.close_if_agreed(tab)) {
+            self.session.close(tab);
+        }
+    }
+
     /// What the page in view waits on the user for: the oldest of it,
     /// whose prompt is the one that shows.
     fn waiting_in_view(&self) -> Option<&Waiting> {
@@ -1525,7 +1546,7 @@ impl Shell {
                     self.session.open(url, Placement::OpenedBy(tab), true);
                 }
             }
-            Action::CloseTab => self.session.close(tab),
+            Action::CloseTab => self.close_tab(tab),
             Action::CloseOtherTabs => {
                 let others: Vec<TabId> = self
                     .session
@@ -1535,7 +1556,7 @@ impl Shell {
                     .filter(|other| *other != tab)
                     .collect();
                 for other in others {
-                    self.session.close(other);
+                    self.close_tab(other);
                 }
             }
         }

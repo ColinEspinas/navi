@@ -14,7 +14,7 @@
 //! under the name of the site that says them, are cut where they run too
 //! long, and scroll in a body that never outgrows the page's corner.
 
-use engine::{Dialog, DialogAnswer};
+use engine::{Dialog, DialogAnswer, Leaving};
 use fndn::{
     ActiveTheme as _, Button, ButtonSize, ButtonVariant, CardBody, CardFooter, CardHeader,
     Elevated as _, InputGroup, Shape, TextField, elevation, tokens,
@@ -55,8 +55,9 @@ impl Asked {
         match self.dialog {
             Dialog::Notice => format!("{who} says"),
             Dialog::Question | Dialog::Entry { .. } => format!("{who} asks"),
-            Dialog::Leaving { reloading: false } => "Leave this page?".to_string(),
-            Dialog::Leaving { reloading: true } => "Reload this page?".to_string(),
+            Dialog::Leaving(Leaving::Elsewhere) => "Leave this page?".to_string(),
+            Dialog::Leaving(Leaving::Reloading) => "Reload this page?".to_string(),
+            Dialog::Leaving(Leaving::Closing) => "Close this tab?".to_string(),
         }
     }
 
@@ -64,8 +65,8 @@ impl Asked {
     /// too long. A page is not let to say why it should not be left, so
     /// the browser says what leaving may cost.
     fn words(&self) -> String {
-        if let Dialog::Leaving { .. } = self.dialog {
-            return "What you changed in it may not be saved.".to_string();
+        if let Dialog::Leaving(_) = self.dialog {
+            return "What you changed in its page may not be saved.".to_string();
         }
         let words = self.message.trim_end();
         match words.char_indices().nth(WORDS_SHOWN) {
@@ -80,8 +81,9 @@ impl Asked {
         match self.dialog {
             Dialog::Notice => (None, "OK"),
             Dialog::Question | Dialog::Entry { .. } => (Some("Cancel"), "OK"),
-            Dialog::Leaving { reloading: false } => (Some("Stay"), "Leave"),
-            Dialog::Leaving { reloading: true } => (Some("Stay"), "Reload"),
+            Dialog::Leaving(Leaving::Elsewhere) => (Some("Stay"), "Leave"),
+            Dialog::Leaving(Leaving::Reloading) => (Some("Stay"), "Reload"),
+            Dialog::Leaving(Leaving::Closing) => (Some("Stay"), "Close"),
         }
     }
 
@@ -89,7 +91,7 @@ impl Asked {
     fn parts(&self) -> &'static [Part] {
         match self.dialog {
             Dialog::Notice => &[Part::Accept],
-            Dialog::Question | Dialog::Leaving { .. } => &[Part::Dismiss, Part::Accept],
+            Dialog::Question | Dialog::Leaving(_) => &[Part::Dismiss, Part::Accept],
             Dialog::Entry { .. } => &[Part::Entry, Part::Dismiss, Part::Accept],
         }
     }
@@ -420,13 +422,19 @@ mod tests {
 
     #[test]
     fn leaving_is_asked_in_the_browser_s_words() {
-        let leaving = asked("example.org", Dialog::Leaving { reloading: false }, "");
+        let leaving = asked("example.org", Dialog::Leaving(Leaving::Elsewhere), "");
         assert_eq!(leaving.title(), "Leave this page?");
-        assert_eq!(leaving.words(), "What you changed in it may not be saved.");
+        assert_eq!(
+            leaving.words(),
+            "What you changed in its page may not be saved."
+        );
         assert_eq!(leaving.answers(), (Some("Stay"), "Leave"));
-        let reloading = asked("example.org", Dialog::Leaving { reloading: true }, "");
+        let reloading = asked("example.org", Dialog::Leaving(Leaving::Reloading), "");
         assert_eq!(reloading.title(), "Reload this page?");
         assert_eq!(reloading.answers(), (Some("Stay"), "Reload"));
+        let closing = asked("example.org", Dialog::Leaving(Leaving::Closing), "");
+        assert_eq!(closing.title(), "Close this tab?");
+        assert_eq!(closing.answers(), (Some("Stay"), "Close"));
     }
 
     #[test]

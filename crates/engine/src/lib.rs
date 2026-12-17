@@ -393,11 +393,21 @@ pub enum Dialog {
     Question,
     /// The page asks for a line of text (`prompt`), and may suggest one.
     Entry { suggested: String },
-    /// The page asks not to be left, as the user sends it elsewhere or
-    /// loads it again: it says that what was done in it may be lost. Pages
-    /// are not let to choose the words of this one, which are the
-    /// application's to write.
-    Leaving { reloading: bool },
+    /// The page asks not to be left: it says that what was done in it may
+    /// be lost. Pages are not let to choose the words of this one, which
+    /// are the application's to write.
+    Leaving(Leaving),
+}
+
+/// How a page that asks not to be left would be.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Leaving {
+    /// It is sent elsewhere.
+    Elsewhere,
+    /// It is loaded again.
+    Reloading,
+    /// It is closed, with [`Engine::close_page_if_agreed`].
+    Closing,
 }
 
 /// What the user answers to a page's [`Dialog`].
@@ -624,6 +634,12 @@ pub enum PageEvent {
         /// several lines. Empty for [`Dialog::Leaving`].
         message: String,
     },
+    /// The page closed without [`Engine::close_page`]: the application
+    /// asked with [`Engine::close_page_if_agreed`] and nothing held it
+    /// back, or the page closed itself, as a script may close the page a
+    /// script opened. It is gone as one the application closed is: nothing
+    /// more is told of it, and what it waited on is over.
+    Closed,
     /// A dialog is over before it was answered, because the page went
     /// elsewhere or stopped working: an answer would do nothing now. Not
     /// sent for a dialog the application answered, nor for those of a page
@@ -796,6 +812,16 @@ impl Engine {
     /// Destroys a page.
     pub fn close_page(&self, page: PageId) {
         backend::ask(backend::Op::Close(page));
+    }
+
+    /// Closes a page unless the user would rather stay on it. A page that
+    /// says that what was done in it may be lost has the user asked first,
+    /// told as [`PageEvent::DialogAsked`] with [`Leaving::Closing`]: if
+    /// they stay, nothing has happened. If they do not, and for a page with
+    /// nothing to say, the page closes, told as [`PageEvent::Closed`]. A
+    /// page that does not answer is closed all the same, after a moment.
+    pub fn close_page_if_agreed(&self, page: PageId) {
+        backend::ask(backend::Op::CloseIfAgreed(page));
     }
 
     /// Makes `page` the visible one. The others are hidden and stop drawing.

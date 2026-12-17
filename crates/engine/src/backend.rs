@@ -9,7 +9,7 @@
 use crate::{
     ColorScheme, Config, Credentials, Dialog, DialogAnswer, DialogRequestId, Document, DownloadEnd,
     DownloadEvent, DownloadId, Edit, Editable, Event, FetchError, FetchId, Hider, Hiding,
-    HostWindow, KeyPress, MoreHiding, Overlay, PageEvent, PageId, PageLook, Permission,
+    HostWindow, KeyPress, Leaving, MoreHiding, Overlay, PageEvent, PageId, PageLook, Permission,
     PermissionAnswer, PermissionRequestId, Pointed, Rect, RequestFilter, ResourceKind,
     ResourceRequest, SignInRequestId, StartError, Stoppage, Zoom, background, hiding, keys,
     layout::{Arrangement, Placement},
@@ -61,6 +61,7 @@ pub enum Op {
     ForgetPermissions(Vec<String>),
     AnswerSignIn(SignInRequestId, Option<Credentials>),
     AnswerDialog(DialogRequestId, DialogAnswer),
+    CloseIfAgreed(PageId),
     Find {
         page: PageId,
         text: String,
@@ -132,6 +133,9 @@ struct Page {
     /// How the page's document is asked for the classes and ids it has,
     /// when the application wants them.
     naming: Option<Naming>,
+    /// The application asked for the page to be closed if the user agrees,
+    /// and they have not said that they would rather stay.
+    closing: bool,
 }
 
 /// How a page's own document is asked for the classes and ids it has, until
@@ -611,8 +615,35 @@ fn carry_out(op: Op) {
         }
         Op::AnswerDialog(request, answer) => {
             // Gone when the dialog was over before the answer came.
-            if let Some(pending) = state(|state| state.dialogs.remove(&request)) {
+            let pending = state(|state| {
+                let pending = state.dialogs.remove(&request)?;
+                // Whatever the user answers to a page that was closing:
+                // either it closes, or they stay and it is not closing.
+                if let Some(page) = state.pages.get_mut(&pending.page) {
+                    page.closing = false;
+                }
+                Some(pending)
+            });
+            if let Some(pending) = pending {
                 pending.give(answer);
+            }
+        }
+        Op::CloseIfAgreed(page) => {
+            let browser = state(|state| {
+                let entry = state.pages.get_mut(&page)?;
+                entry.closing = true;
+                Some(entry.browser.clone())
+            });
+            match browser.map(|browser| browser.and_then(|browser| browser.host())) {
+                // The page has its say first, and closes from `do_close`.
+                Some(Some(host)) => host.close_browser(0),
+                // Its browser is not made yet: there is nothing in it to
+                // lose. It is closed as soon as it is made.
+                Some(None) => {
+                    state(|state| state.pages.remove(&page));
+                    send_page(page, PageEvent::Closed);
+                }
+                None => {}
             }
         }
         Op::BlockThirdPartyCookies(block) => privacy::block_third_party_cookies(block),
@@ -700,6 +731,7 @@ fn open(page: PageId, host: HostWindow, url: &str) {
                 answers: None,
                 zoom: None,
                 naming: None,
+                closing: false,
             },
         )
     });
@@ -1604,9 +1636,12 @@ wrap_life_span_handler! {
         /// upon itself and destroys the browser's own window, from the pump
         /// rather than from inside this call.
         fn do_close(&self, browser: Option<&mut Browser>) -> c_int {
-            let window = browser
-                .and_then(|browser| browser.host())
-                .map(|host| host.window_handle().0 as isize);
+            let host = browser.and_then(|browser| browser.host());
+            // The tools of a page that goes have nothing left to show.
+            if let Some(host) = &host {
+                host.close_dev_tools();
+            }
+            let window = host.map(|host| host.window_handle().0 as isize);
             if let Some(window) = window.filter(|window| *window != 0) {
                 state(|state| state.doomed_windows.push(window));
                 wake_now();
@@ -1636,6 +1671,8 @@ wrap_life_span_handler! {
                 refuse_permissions(|pending| pending.page == page);
                 cancel_sign_ins(|pending| pending.page == page);
                 end_dialogs(|pending| pending.page == page);
+                // Not one the application closed: it is told.
+                send_page(page, PageEvent::Closed);
             }
         }
     }
@@ -2319,9 +2356,14 @@ wrap_jsdialog_handler! {
                 .and_then(|browser| browser.main_frame())
                 .map(|frame| CefString::from(&frame.url()).to_string())
                 .unwrap_or_default();
-            let dialog = Dialog::Leaving {
-                reloading: is_reload != 0,
-            };
+            let page = self.page;
+            let closing =
+                state(|state| state.pages.get(&page).is_some_and(|page| page.closing));
+            let dialog = Dialog::Leaving(match (closing, is_reload != 0) {
+                (true, _) => Leaving::Closing,
+                (false, true) => Leaving::Reloading,
+                (false, false) => Leaving::Elsewhere,
+            });
             ask_dialog(self.page, origin, dialog, String::new(), callback.clone());
             1
         }
