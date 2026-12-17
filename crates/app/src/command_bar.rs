@@ -23,6 +23,15 @@ use gpui::{
 use std::collections::HashMap;
 
 const WIDTH: f32 = 640.;
+/// The row of the field, as fndn's search has it: 40px high, its 14px
+/// magnifier 12px from the start, and the text from 34px. The new tab page
+/// draws its field, which the bar opens over, to the same measures.
+pub const FIELD_HEIGHT: f32 = 40.;
+pub const FIELD_INSET: f32 = 12.;
+pub const FIELD_ICON: f32 = 14.;
+pub const FIELD_GAP: f32 = 8.;
+/// The corners of the bar, those of fndn's command palette: the window's.
+pub const RADIUS: f32 = tokens::RADIUS_WINDOW;
 /// How many rows show at once. With more, the list scrolls.
 const ROWS_IN_VIEW: f32 = 9.;
 
@@ -240,9 +249,9 @@ impl Render for CommandBar {
             .flex_col()
             .w(px(WIDTH))
             .max_w_full()
-            .rounded(px(tokens::RADIUS_WINDOW))
+            .rounded(px(RADIUS))
             .bg(colors.surface)
-            .elevated(px(tokens::RADIUS_WINDOW), elevation(shadows.overlay))
+            .elevated(px(RADIUS), elevation(shadows.overlay))
             .on_key_down(cx.listener(Self::key_down))
             // A click in the bar is not a click outside it.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -252,16 +261,16 @@ impl Render for CommandBar {
                     .flex()
                     .flex_none()
                     .items_center()
-                    .h(px(44.))
-                    .px(px(14.))
-                    .gap(px(10.))
-                    .text_size(px(tokens::TEXT_MD))
+                    .h(px(FIELD_HEIGHT))
+                    .px(px(FIELD_INSET))
+                    .gap(px(FIELD_GAP))
+                    .text_size(px(tokens::TEXT_SM))
                     .child(
                         Icon::new(match self.listing {
                             Listing::Places => IconName::MagnifyingGlass,
                             Listing::Commands => IconName::Command,
                         })
-                        .size(px(16.))
+                        .size(px(FIELD_ICON))
                         .color(colors.ink_3),
                     )
                     .child(div().flex_1().min_w_0().child(self.field.clone())),

@@ -4,10 +4,14 @@
 //! sites they go to most. It shows what it is given and reports what the user
 //! asks for as an [`Intent`].
 
-use crate::shell::{Intent, IntentHandler};
+use crate::{
+    command_bar,
+    shell::{Intent, IntentHandler},
+};
 use browser_core::{Command, History, Keymap, address, history::Timestamp};
 use fndn::{
-    ActiveTheme as _, EmptyState, EmptyStateSize, Icon, IconName, Kbd, Tooltip,
+    ActiveTheme as _, Elevated as _, EmptyState, EmptyStateSize, Icon, IconName, Kbd, Tooltip,
+    elevation,
     motion::{self, mix},
     tokens,
 };
@@ -20,7 +24,6 @@ use std::{collections::HashMap, sync::Arc};
 
 /// As wide as the command bar, which opens over the field.
 const WIDTH: f32 = 640.;
-const FIELD_HEIGHT: f32 = 44.;
 /// How far down the page the field is, as a share of the page's height: a
 /// little above the middle, where the eye lands. The command bar opens at the
 /// same place, so that here it takes the place of the field.
@@ -104,23 +107,31 @@ impl RenderOnce for NewTabPage {
         let colors = cx.theme().colors();
         let on_intent = self.on_intent;
 
-        // The field is the command bar at rest: pressing it opens the bar.
+        // The field is the command bar at rest: pressing it opens the bar,
+        // whose field row it has the measures and the corners of. It looks
+        // as fndn's outline field that opens something: the field fill on a
+        // hairline, the hover fill under the pointer, darker pressed.
         let (field_hovered, on_field_hover) = motion::hover("new-tab-field-hover", window, cx);
         let field = div()
             .id("new-tab-field")
             .flex()
             .flex_none()
             .items_center()
-            .h(px(FIELD_HEIGHT))
-            .px(px(14.))
-            .gap(px(10.))
-            .rounded(px(tokens::RADIUS_CARD))
-            .bg(mix(colors.field, colors.hover_2, field_hovered))
-            .text_size(px(tokens::TEXT_MD))
+            .h(px(command_bar::FIELD_HEIGHT))
+            .px(px(command_bar::FIELD_INSET))
+            .gap(px(command_bar::FIELD_GAP))
+            .rounded(px(command_bar::RADIUS))
+            .bg(mix(colors.field, colors.hover, field_hovered))
+            .elevated(
+                px(command_bar::RADIUS),
+                elevation(cx.theme().shadows().hairline),
+            )
+            .active(|field| field.bg(colors.hover_2))
+            .text_size(px(tokens::TEXT_SM))
             .text_color(colors.ink_3)
             .cursor_pointer()
             .on_hover(on_field_hover)
-            .child(Icon::new(IconName::MagnifyingGlass).size(px(16.)))
+            .child(Icon::new(IconName::MagnifyingGlass).size(px(command_bar::FIELD_ICON)))
             .child(
                 div()
                     .flex_1()
