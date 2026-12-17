@@ -287,14 +287,14 @@ impl Shell {
     }
 
     /// Puts `tab` to sleep, as the user asked. Another tab is gone to
-    /// first when it is the active one: the one after it, or the one before
-    /// when it is the last. The only tab, and a tab on a built-in page, which
-    /// has nothing to give back, stay as they are.
+    /// first when it is the active one: the one after it in its space, or
+    /// the one before when it is the last. The only tab of its space, and a
+    /// tab on a built-in page, which has nothing to give back, stay as they
+    /// are.
     pub(super) fn put_tab_to_sleep(&mut self, tab: TabId, cx: &mut Context<Self>) {
         let Some(working) = self
             .session
-            .tabs()
-            .iter()
+            .all_tabs()
             .find(|candidate| candidate.id() == tab && candidate.has_page())
             .map(Tab::has_working_page)
         else {

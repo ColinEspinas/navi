@@ -59,14 +59,15 @@ impl SleepAfter {
 }
 
 /// The tabs of a window that go to sleep when they go unseen: the awake
-/// tabs on a site, but the active one, which is seen all along. A built-in
-/// page holds nothing that sleep would give back. A peek is not a tab: it
-/// has no sleep of its own, and stays over its tab when that one sleeps.
+/// tabs on a site, in every space, but the active one of the space shown,
+/// which is seen all along. The active tab of a space left is not seen
+/// until the space is shown again. A built-in page holds nothing that sleep
+/// would give back. A peek is not a tab: it has no sleep of its own, and
+/// stays over its tab when that one sleeps.
 pub fn may_sleep(session: &Session) -> impl Iterator<Item = TabId> + '_ {
     let active = session.active_id();
     session
-        .tabs()
-        .iter()
+        .all_tabs()
         .filter(move |tab| tab.has_page() && Some(tab.id()) != active)
         .map(Tab::id)
 }
@@ -231,6 +232,24 @@ mod tests {
         session.activate(site);
         let may: Vec<TabId> = may_sleep(&session).collect();
         assert_eq!(may, [active]);
+    }
+
+    #[test]
+    fn the_tabs_of_a_space_left_may_sleep_its_active_one_too() {
+        use crate::{Placement, SpaceIcon};
+        let mut session = Session::new();
+        let here = session.open("https://example.org/", Placement::End, true);
+        let space = session
+            .add_space("Work", SpaceIcon::House, None)
+            .expect("a space");
+        let there = session.open("https://example.com/", Placement::End, true);
+        session.move_to_space(there, space);
+        // The tab moved is the active one of its space, which is not shown.
+        assert_eq!(may_sleep(&session).collect::<Vec<_>>(), [there]);
+
+        // Shown, its space has it seen, and the one left does not.
+        session.show_space(space);
+        assert_eq!(may_sleep(&session).collect::<Vec<_>>(), [here]);
     }
 
     #[test]
