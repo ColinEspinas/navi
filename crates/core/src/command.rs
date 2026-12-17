@@ -41,6 +41,9 @@ pub enum Command {
     ToggleBlocking,
     /// Puts the address of the active tab's page on the clipboard.
     CopyAddress,
+    /// Prints the active tab's page, or keeps it as a file, as the system's
+    /// own dialog offers.
+    Print,
     /// Opens the bar that looks for a text in the active tab's page.
     FindInPage,
     /// Goes to the next place the text looked for is, or opens the find bar.
@@ -65,6 +68,7 @@ impl Command {
         Command::PreviousTab,
         Command::EditAddress,
         Command::CopyAddress,
+        Command::Print,
         Command::FindInPage,
         Command::FindNext,
         Command::FindPrevious,
@@ -99,6 +103,7 @@ impl Command {
             Command::SelectLastTab => "Go to last tab",
             Command::EditAddress => "Edit address",
             Command::CopyAddress => "Copy the address of this page",
+            Command::Print => "Print",
             Command::FindInPage => "Find in page",
             Command::FindNext => "Find next",
             Command::FindPrevious => "Find previous",

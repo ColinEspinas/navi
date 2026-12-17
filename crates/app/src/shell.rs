@@ -520,6 +520,7 @@ impl Shell {
             Command::ZoomIn => self.with_page(|pages, tab| pages.zoom(tab, Zoom::In)),
             Command::ZoomOut => self.with_page(|pages, tab| pages.zoom(tab, Zoom::Out)),
             Command::ResetZoom => self.with_page(|pages, tab| pages.zoom(tab, Zoom::Reset)),
+            Command::Print => self.with_page(Pages::print),
             Command::OpenDevTools => self.with_page(Pages::open_dev_tools),
             Command::ToggleBlocking => {
                 let page = self.session.active().filter(|tab| tab.has_page());

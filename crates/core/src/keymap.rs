@@ -117,8 +117,9 @@ pub struct Keymap {
 impl Keymap {
     /// The keys the browser comes with. They follow what browsers have taught
     /// people, and leave alone the chords that web applications rely on
-    /// (`ctrl-k`, `ctrl-b`, `ctrl-s`). The chords that find are the page's
-    /// first: an editor in a page has its own way to find.
+    /// (`ctrl-k`, `ctrl-b`, `ctrl-s`). The chords that find and the one that
+    /// prints are the page's first: an editor in a page has its own way to
+    /// find, and to print.
     pub fn standard() -> Self {
         let mut keymap = Self::default();
         let bindings = [
@@ -135,6 +136,7 @@ impl Keymap {
             ("alt-d", Command::EditAddress),
             ("f6", Command::EditAddress),
             ("ctrl-shift-c", Command::CopyAddress),
+            ("ctrl-p", Command::Print),
             ("ctrl-f", Command::FindInPage),
             ("f3", Command::FindNext),
             ("shift-f3", Command::FindPrevious),
@@ -169,6 +171,7 @@ impl Keymap {
             keymap.bind(chord, Command::SelectTab(position));
         }
         keymap.page_first = vec![
+            Chord::new("p", true, false, false),
             Chord::new("f", true, false, false),
             Chord::new("g", true, false, false),
             Chord::new("g", true, true, false),
@@ -276,9 +279,18 @@ mod tests {
     #[test]
     fn chords_that_web_applications_use_are_left_to_the_page() {
         let keymap = Keymap::standard();
-        for text in ["ctrl-k", "ctrl-b", "ctrl-s", "ctrl-p"] {
+        for text in ["ctrl-k", "ctrl-b", "ctrl-s"] {
             assert_eq!(keymap.command_for(&chord(text)), None, "{text} is taken");
         }
+    }
+
+    #[test]
+    fn the_chord_that_prints_is_the_page_s_first() {
+        let keymap = Keymap::standard();
+        let print = chord("ctrl-p");
+        assert_eq!(keymap.command_for(&print), Some(Command::Print));
+        assert!(keymap.page_first().any(|chord| *chord == print));
+        assert!(keymap.reserved().all(|chord| *chord != print));
     }
 
     #[test]

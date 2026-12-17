@@ -745,6 +745,11 @@ impl Engine {
         backend::ask(backend::Op::CancelDownload(id));
     }
 
+    /// Has the system's own dialog offer to print a page.
+    pub fn print(&self, page: PageId) {
+        backend::ask(backend::Op::Print(page));
+    }
+
     /// Opens the developer tools of a page, in a window of their own.
     pub fn open_dev_tools(&self, page: PageId) {
         backend::ask(backend::Op::OpenDevTools(page, None));

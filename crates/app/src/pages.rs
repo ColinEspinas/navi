@@ -268,6 +268,10 @@ impl Pages {
         self.engine.leave_full_screen(page_of(tab));
     }
 
+    pub fn print(&self, tab: TabId) {
+        self.engine.print(page_of(tab));
+    }
+
     pub fn open_dev_tools(&self, tab: TabId) {
         self.engine.open_dev_tools(page_of(tab));
     }

@@ -151,6 +151,7 @@ pub fn groups(pointed: &Pointed, here: Here, keymap: &Keymap) -> Vec<Vec<Item>> 
             run(Command::Back).enabled(here.can_go_back),
             run(Command::Forward).enabled(here.can_go_forward),
             run(Command::Reload),
+            run(Command::Print),
         ]);
     }
     groups.push(vec![Item::new("Inspect", Action::Inspect)]);
@@ -323,10 +324,10 @@ mod tests {
         let groups = groups(&pointed(), here, &Keymap::standard());
         assert_eq!(
             labels(&groups),
-            [vec!["Back", "Forward", "Reload"], vec!["Inspect"]]
+            [vec!["Back", "Forward", "Reload", "Print"], vec!["Inspect"]]
         );
         let enabled: Vec<bool> = groups[0].iter().map(|item| item.enabled).collect();
-        assert_eq!(enabled, [true, false, true]);
+        assert_eq!(enabled, [true, false, true, true]);
         assert_eq!(groups[0][2].keys.as_deref(), Some("Ctrl+R"));
     }
 

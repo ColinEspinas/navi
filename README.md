@@ -61,7 +61,7 @@ Windows only for now. What works today:
   link: open it in a new tab, download it, copy its address. On an image:
   open it, save it, copy its address. On selected text: copy it, or search
   for it. In a field: cut, copy, paste, select all. Elsewhere: back, forward,
-  reload. Always: inspect what was pointed at in the developer tools. The
+  reload, print. Always: inspect what was pointed at in the developer tools. The
   arrows move in it, Enter takes an action and Escape closes it.
 - `Ctrl+Shift+C` copies the address of the page. That, and a page's new zoom,
   is told for a moment over the page's corner.
@@ -69,7 +69,9 @@ Windows only for now. What works today:
   motion and layout; the blocker, the permissions, the history and clearing
   it; the keyboard shortcuts. They are kept in `settings.json` in the profile.
 - The usual keys while a page has the keyboard: close, reopen, next and
-  previous tab, tab by number, back, forward, reload, zoom, developer tools.
+  previous tab, tab by number, back, forward, reload, zoom, print, developer
+  tools. A page that has its own use for `Ctrl+P` or the keys that find
+  keeps it.
   While a page loads, the button that reloads stops it instead.
 - Started with the address of a page or the path of a file, as another
   program does to have a link opened, the browser opens it in a new tab.

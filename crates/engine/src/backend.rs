@@ -66,6 +66,7 @@ pub enum Op {
     StopFinding(PageId),
     OpenDevTools(PageId, Option<(i32, i32)>),
     Edit(PageId, Edit),
+    Print(PageId),
     Download(PageId, String),
     Fetch {
         id: FetchId,
@@ -616,6 +617,11 @@ fn carry_out(op: Op) {
                     Edit::Paste => frame.paste(),
                     Edit::SelectAll => frame.select_all(),
                 }
+            }
+        }
+        Op::Print(page) => {
+            if let Some(host) = browser_of(page).and_then(|browser| browser.host()) {
+                host.print();
             }
         }
         Op::Download(page, url) => {
