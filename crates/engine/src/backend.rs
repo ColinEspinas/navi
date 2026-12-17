@@ -2266,8 +2266,14 @@ wrap_request_handler! {
             request_initiator: Option<&CefString>,
             _disable_default_handling: Option<&mut c_int>,
         ) -> Option<ResourceRequestHandler> {
-            let filter = FILTER.get()?;
             let request = request?;
+            // Where the user goes is never refused, but it may be given a
+            // cleaner address to go to. That makes a request of its own,
+            // which is the one counted and asked about below.
+            if let Some(cleaner) = privacy::cleaner_for(request) {
+                return Some(cleaner);
+            }
+            let filter = FILTER.get()?;
             let resource = request.resource_type();
             // A download leaves the page where it is.
             if matches!(resource, ResourceType::MAIN_FRAME) && is_download == 0 {

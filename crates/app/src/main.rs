@@ -33,6 +33,7 @@ mod top_bar;
 mod window_controls;
 
 use blocking::Guard;
+use browser_core::tracking;
 use engine::{Config, Engine, Event, HostWindow, StartError};
 use futures::{
     FutureExt as _, StreamExt as _,
@@ -48,6 +49,7 @@ use shell::Shell;
 use std::{
     process::ExitCode,
     rc::Rc,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -94,6 +96,7 @@ fn start(profile: Profile, cx: &mut App) -> anyhow::Result<()> {
             look: appearance::page_look(&settings, cx),
             request_filter: Some(guard.filter()),
             hider: Some(guard.hider()),
+            address_cleaner: Some(Arc::new(tracking::clean)),
             block_third_party_cookies: settings.block_third_party_cookies,
         },
         sender,

@@ -24,8 +24,9 @@
 //!   messages while it works, and those reach the application's own window.
 //!
 //! * What a page asks the network for can be refused: see [`RequestFilter`].
-//!   It is the one thing the engine asks the application from its own
-//!   threads.
+//!   Where a tab goes can be given a cleaner address: see
+//!   [`AddressCleaner`]. These are the two things the engine asks the
+//!   application from its own threads.
 //! * Parts of the documents pages show can be kept from showing: see
 //!   [`Hider`]. The engine asks it on the application's thread, while it
 //!   works in [`Engine::pump`].
@@ -345,6 +346,25 @@ impl fmt::Debug for Hiding {
 /// document may tell; what they lead to must be fit for any page to have
 /// asked for.
 pub type MoreHiding = Box<dyn FnMut(&[String], &[String]) -> String + Send>;
+/// Gives the address a tab is to go to in place of the one it was sent to,
+/// or `None` to leave it: for taking out of an address what it does not
+/// need in order to lead where it leads.
+///
+/// It is given the address, then the address of the page the link was on,
+/// as far as that page lets it be known: empty for an address the user
+/// typed, and when the page keeps it to itself.
+///
+/// The engine asks each time the page in a tab is about to be fetched
+/// without anything being sent with it: where a link or the user sends it,
+/// and each time a server sends it on. It asks on its own threads and waits
+/// for the answer, which must come quickly. Nothing leaves for the first
+/// address when another is given, and the page and its history only know
+/// the second.
+///
+/// The address given is asked about in its turn. So it must be one for
+/// which the answer is `None`: a cleaner that always finds something to
+/// change keeps the page from ever loading.
+pub type AddressCleaner = Arc<dyn Fn(&str, &str) -> Option<String> + Send + Sync>;
 
 /// Names one time a page asked for permission. The engine chooses the ids
 /// and never reuses one.
@@ -525,6 +545,9 @@ pub struct Config {
     /// What says what documents are not to display. Without one, nothing is
     /// hidden in them.
     pub hider: Option<Hider>,
+    /// What may give a cleaner address for a tab to go to. Without one,
+    /// every address is left as it is.
+    pub address_cleaner: Option<AddressCleaner>,
     /// Whether the engine starts with third-party cookies refused. See
     /// [`Engine::block_third_party_cookies`].
     pub block_third_party_cookies: bool,

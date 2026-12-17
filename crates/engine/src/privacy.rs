@@ -2,23 +2,28 @@
 //! background work, learn less about the user than Chromium lets them when
 //! left as it comes.
 //!
-//! Chromium takes these in two places, and so does this module:
+//! Chromium takes these in three places, and so does this module:
 //!
 //! * features, on the command line, before Chromium starts
 //!   ([`add_to_command_line`]);
 //! * preferences of the profile, once CEF's context is there
-//!   ([`set_preferences`], [`block_third_party_cookies`]).
+//!   ([`set_preferences`], [`block_third_party_cookies`]);
+//! * the address of a page, as the request for it is about to leave
+//!   ([`cleaner_for`]).
 //!
 //! Every name here was read in the sources of the Chromium this engine is
 //! built on, 158. A name Chromium no longer knows does nothing, silently for
 //! a feature: they are to be read again when the engine moves to another
 //! version. What a preference became is logged, at the debug level.
 
-use crate::Config;
+use crate::{AddressCleaner, Config};
 use cef::*;
 use std::{
     os::raw::c_int,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 /// Features turned on.
@@ -88,12 +93,20 @@ const PREFERENCES: &[(&str, Setting)] = &[
 /// and 0 `kOff` (components/content_settings/core/browser/cookie_settings.h).
 const COOKIE_CONTROLS: &str = "profile.cookie_controls_mode";
 
+/// What may give a cleaner address for a page. Global because CEF asks on
+/// its network thread.
+static CLEANER: OnceLock<AddressCleaner> = OnceLock::new();
+
 /// Whether the cookies of other sites are refused when the engine starts.
 static BLOCK_THIRD_PARTY_COOKIES: AtomicBool = AtomicBool::new(true);
 
 /// Takes from `config` what this module needs later, on other threads.
 /// Called once, before CEF starts.
 pub fn configure(config: &Config) {
+    if let Some(cleaner) = &config.address_cleaner {
+        // Set once: the engine starts once in the life of a process.
+        let _ = CLEANER.set(cleaner.clone());
+    }
     BLOCK_THIRD_PARTY_COOKIES.store(config.block_third_party_cookies, Ordering::Relaxed);
 }
 
@@ -194,6 +207,60 @@ fn written(value: &Value) -> String {
         format!("{:?}", CefString::from(&value.string()).to_string())
     } else {
         format!("a value of another type ({kind:?})")
+    }
+}
+
+/// What sends a request to a cleaner address than its own, when the
+/// application has one to give for it: `None` leaves the request as it is.
+///
+/// Only the fetching of the page in the tab is looked at, and only when it
+/// asks without sending anything. Called on CEF's network thread.
+pub fn cleaner_for(request: &Request) -> Option<ResourceRequestHandler> {
+    let cleaner = CLEANER.get()?;
+    if request.resource_type() != ResourceType::MAIN_FRAME {
+        return None;
+    }
+    let text = |text: CefStringUserfree| CefString::from(&text).to_string();
+    if !text(request.method()).eq_ignore_ascii_case("GET") {
+        return None;
+    }
+    let url = text(request.url());
+    let cleaned = cleaner(&url, &text(request.referrer_url())).filter(|cleaned| *cleaned != url)?;
+    log::debug!("going to {cleaned} in place of {url}");
+    Some(CleanAddress::new(cleaned))
+}
+
+// Sends the request it is made for to another address.
+//
+// CEF answers a request whose address was changed here with a redirect of
+// its own making, before anything left for the network: the page, its
+// history and the server only ever see the new address. The request that
+// follows the redirect is asked about again like any other, which is why
+// `cleaner_for` must give nothing for an address that is already clean.
+//
+// CEF reads the cookies for a request that has a handler by itself, without
+// asking whether the site may have them, and puts them on the request. That
+// does no harm here, where the request never leaves and the redirect drops
+// them. It is the reason no handler is given to a request that is let
+// through as it is.
+wrap_resource_request_handler! {
+    struct CleanAddress {
+        address: String,
+    }
+
+    impl ResourceRequestHandler {
+        fn on_before_resource_load(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            _callback: Option<&mut Callback>,
+        ) -> ReturnValue {
+            if let Some(request) = request {
+                request.set_url(Some(&CefString::from(self.address.as_str())));
+            }
+            ReturnValue::CONTINUE
+        }
     }
 }
 
