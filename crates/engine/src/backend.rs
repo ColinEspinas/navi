@@ -23,6 +23,8 @@ use futures::channel::mpsc::UnboundedSender;
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet, VecDeque},
+    fs::File,
+    io::{BufWriter, Write},
     os::raw::c_int,
     path::PathBuf,
     sync::{
@@ -83,6 +85,9 @@ pub enum Op {
     Fetch {
         id: FetchId,
         url: String,
+        /// The file the content goes to and the most of it taken, when it
+        /// is not held in memory.
+        into: Option<(PathBuf, u64)>,
     },
     SaveDownload(DownloadId, PathBuf),
     CancelDownload(DownloadId),
@@ -109,6 +114,86 @@ struct Fetch {
     body: Vec<u8>,
     /// More arrived than is fetched this way; the request was cancelled.
     too_large: bool,
+    /// Where the content goes when it is not held in `body`.
+    sink: Option<Sink>,
+}
+
+/// The file what is fetched is written to as it arrives.
+struct Sink {
+    path: PathBuf,
+    /// `None` once writing failed.
+    file: Option<BufWriter<File>>,
+    /// The most bytes taken.
+    limit: u64,
+    written: u64,
+    /// When the application was last told how far it is.
+    told: Instant,
+}
+
+/// How often the application is told how far a file is, at most.
+const SAVING_TOLD_EVERY: Duration = Duration::from_millis(200);
+
+impl Sink {
+    fn open(path: PathBuf, limit: u64) -> Self {
+        let file = File::create(&path).map(BufWriter::new);
+        if let Err(error) = &file {
+            log::warn!("{} could not be made: {error}", path.display());
+        }
+        Self {
+            path,
+            file: file.ok(),
+            limit,
+            written: 0,
+            told: Instant::now(),
+        }
+    }
+
+    /// Writes what arrived. `false` when no more is to come: the file
+    /// could not be written, or the content went past the limit.
+    fn take(&mut self, bytes: &[u8]) -> bool {
+        self.written += bytes.len() as u64;
+        if self.written > self.limit {
+            return false;
+        }
+        let Some(file) = &mut self.file else {
+            return false;
+        };
+        if let Err(error) = file.write_all(bytes) {
+            log::warn!("{} could not be written: {error}", self.path.display());
+            self.file = None;
+            return false;
+        }
+        true
+    }
+
+    /// The bytes written, when it is time to tell of them again.
+    fn progress(&mut self) -> Option<u64> {
+        (self.told.elapsed() >= SAVING_TOLD_EVERY).then(|| {
+            self.told = Instant::now();
+            self.written
+        })
+    }
+
+    /// Ends the file: whole when the transfer `finished` with a `status`
+    /// that gives the content, and removed otherwise.
+    fn end(mut self, finished: bool, status: c_int) -> Result<u64, FetchError> {
+        let flushed = self.file.take().map(|mut file| file.flush());
+        let result = if self.written > self.limit {
+            Err(FetchError::TooLarge)
+        } else if !matches!(flushed, Some(Ok(()))) {
+            Err(FetchError::Unwritten)
+        } else if !finished {
+            Err(FetchError::Network)
+        } else if !(200..300).contains(&status) {
+            Err(FetchError::Status(u16::try_from(status).unwrap_or(0)))
+        } else {
+            Ok(self.written)
+        };
+        if result.is_err() {
+            let _ = std::fs::remove_file(&self.path);
+        }
+        result
+    }
 }
 
 /// The most that is fetched for the application in one request.
@@ -792,7 +877,7 @@ fn carry_out(op: Op) {
         }
         Op::BlockThirdPartyCookies(block) => privacy::block_third_party_cookies(block),
         Op::CheckSpellingIn(spelled) => languages::check_spelling_in(&spelled),
-        Op::Fetch { id, url } => fetch(id, &url),
+        Op::Fetch { id, url, into } => fetch(id, &url, into),
         Op::SaveDownload(id, path) => {
             let place = state(|state| state.downloads.get_mut(&id)?.place.take());
             if let Some(place) = place {
@@ -962,9 +1047,17 @@ fn ask_background(browser: &Browser) {
     }
 }
 
-/// Starts fetching `url` for the application.
-fn fetch(id: FetchId, url: &str) {
-    let failed = || send(Event::Fetched(id, Err(FetchError::Network)));
+/// Starts fetching `url` for the application, into a file when one is
+/// named with the most bytes it may take.
+fn fetch(id: FetchId, url: &str, into: Option<(PathBuf, u64)>) {
+    let saved = into.is_some();
+    let failed = move || {
+        send(if saved {
+            Event::Saved(id, Err(FetchError::Network))
+        } else {
+            Event::Fetched(id, Err(FetchError::Network))
+        })
+    };
     let Some(mut request) = request_create() else {
         return failed();
     };
@@ -973,7 +1066,11 @@ fn fetch(id: FetchId, url: &str) {
     // Neither read from the cache the pages use nor written to it: what the
     // browser asks for itself leaves no trace there.
     request.set_flags(sys::cef_urlrequest_flags_t::UR_FLAG_DISABLE_CACHE.0 as c_int);
-    state(|state| state.fetches.insert(id, Fetch::default()));
+    let fetch = Fetch {
+        sink: into.map(|(path, limit)| Sink::open(path, limit)),
+        ..Fetch::default()
+    };
+    state(|state| state.fetches.insert(id, fetch));
     let mut client = FetchClient::new(id);
     // Without a request context of its own, the request uses the engine's
     // network settings. Stored credentials are not sent unless a flag asks
@@ -989,6 +1086,16 @@ fn fetch(id: FetchId, url: &str) {
         _ => state.fetches.remove(&id).map(|fetch| (fetch, running)),
     });
     if !started {
+        // `_over` holds the fetch that never ran: its file goes with it.
+        if let Some((
+            Fetch {
+                sink: Some(sink), ..
+            },
+            _,
+        )) = _over
+        {
+            let _ = sink.end(false, 0);
+        }
         failed();
     }
 }
@@ -1012,10 +1119,16 @@ wrap_urlrequest_client! {
             // valid until this call returns.
             let bytes = unsafe { std::slice::from_raw_parts(data, data_length) };
             let id = self.id;
+            let mut progress = None;
             let too_large = state(|state| {
                 let Some(fetch) = state.fetches.get_mut(&id) else {
                     return false;
                 };
+                if let Some(sink) = &mut fetch.sink {
+                    let goes_on = sink.take(bytes);
+                    progress = sink.progress().filter(|_| goes_on);
+                    return !goes_on;
+                }
                 if fetch.body.len() + bytes.len() > FETCH_LIMIT {
                     fetch.too_large = true;
                     fetch.body = Vec::new();
@@ -1024,6 +1137,9 @@ wrap_urlrequest_client! {
                 }
                 fetch.too_large
             });
+            if let Some(bytes) = progress {
+                send(Event::Saving(id, bytes));
+            }
             if too_large && let Some(request) = request {
                 request.cancel();
             }
@@ -1040,6 +1156,11 @@ wrap_urlrequest_client! {
             let status = request
                 .and_then(|request| request.response())
                 .map_or(0, |response| response.status());
+            if let Some(sink) = fetch.sink {
+                let result = sink.end(finished, status);
+                log::debug!("{id:?} is over: {result:?}");
+                return send(Event::Saved(id, result));
+            }
             let result = if fetch.too_large {
                 Err(FetchError::TooLarge)
             } else if !finished {

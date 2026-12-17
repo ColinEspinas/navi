@@ -81,7 +81,13 @@ use win32 as platform;
 
 use futures::channel::mpsc::UnboundedSender;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use std::{fmt, marker::PhantomData, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    fmt,
+    marker::PhantomData,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
 /// Names a page. The application chooses the ids and never reuses one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -168,6 +174,12 @@ pub enum Event {
     Page(PageId, PageEvent),
     /// What [`Engine::fetch`] was asked for arrived, or did not.
     Fetched(FetchId, Result<Vec<u8>, FetchError>),
+    /// This many bytes of what [`Engine::fetch_into`] was asked for are in
+    /// its file. Told a few times a second at most, while they arrive.
+    Saving(FetchId, u64),
+    /// What [`Engine::fetch_into`] was asked for is in its file, whole, with
+    /// this many bytes; or it is not, and no file is left.
+    Saved(FetchId, Result<u64, FetchError>),
     /// Something happened to a file a page gives to keep.
     Download(DownloadId, DownloadEvent),
     /// The browser was started again on the same profile while it runs.
@@ -188,6 +200,8 @@ impl fmt::Debug for Event {
                 .field(id)
                 .field(&result.as_ref().map(Vec::len))
                 .finish(),
+            Event::Saving(id, bytes) => f.debug_tuple("Saving").field(id).field(bytes).finish(),
+            Event::Saved(id, result) => f.debug_tuple("Saved").field(id).field(result).finish(),
             Event::Download(id, event) => f.debug_tuple("Download").field(id).field(event).finish(),
             Event::Launched { arguments } => f
                 .debug_struct("Launched")
@@ -250,8 +264,11 @@ pub enum FetchError {
     Network,
     /// The server answered with this status instead of the content.
     Status(u16),
-    /// The content is larger than the engine fetches this way.
+    /// The content is larger than the engine fetches this way, or than it
+    /// was said it would be.
     TooLarge,
+    /// The content came and its file could not be written.
+    Unwritten,
 }
 
 impl fmt::Display for FetchError {
@@ -260,6 +277,7 @@ impl fmt::Display for FetchError {
             FetchError::Network => f.write_str("the server was not reached"),
             FetchError::Status(status) => write!(f, "the server answered {status}"),
             FetchError::TooLarge => f.write_str("the content is too large"),
+            FetchError::Unwritten => f.write_str("the file could not be written"),
         }
     }
 }
@@ -1246,6 +1264,21 @@ impl Engine {
         backend::ask(backend::Op::Fetch {
             id,
             url: url.to_string(),
+            into: None,
+        });
+    }
+
+    /// As [`Engine::fetch`], for what is too large to hold in memory: the
+    /// content is written to `file` as it arrives, in place of whatever was
+    /// there. [`Event::Saving`] tells how far it is and [`Event::Saved`] how
+    /// it ended. `limit` is the most bytes taken: content that goes past it
+    /// is given up, as is content the server did not send whole, and then
+    /// no file is left.
+    pub fn fetch_into(&self, id: FetchId, url: &str, file: &Path, limit: u64) {
+        backend::ask(backend::Op::Fetch {
+            id,
+            url: url.to_string(),
+            into: Some((file.to_path_buf(), limit)),
         });
     }
 
