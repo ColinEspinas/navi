@@ -23,6 +23,7 @@ pub mod settings;
 pub mod site_additions;
 pub mod store;
 pub mod suggest;
+pub mod themes;
 pub mod tracking;
 
 pub use built_in::BuiltIn;

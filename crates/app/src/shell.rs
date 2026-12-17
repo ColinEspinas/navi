@@ -1172,6 +1172,11 @@ impl Shell {
         let shortcuts = shortcuts_of(&self.keymap);
         self.command_bar
             .update(cx, |bar, _| bar.set_shortcuts(shortcuts));
+        // A theme in force may have changed, or come, or gone.
+        appearance::apply_colors(&self.settings, &self.mods.mods().themes(), cx);
+        self.pages
+            .set_look(appearance::page_look(&self.settings, cx));
+        self.sync_backdrop(cx);
         cx.notify();
     }
 
@@ -1775,7 +1780,12 @@ impl Shell {
 
     /// Makes the shell and the pages look as the settings ask.
     fn apply_appearance(&self, window: &Window, cx: &mut App) {
-        appearance::apply(&self.settings, window.appearance(), cx);
+        appearance::apply(
+            &self.settings,
+            &self.mods.mods().themes(),
+            window.appearance(),
+            cx,
+        );
         self.pages
             .set_look(appearance::page_look(&self.settings, cx));
         self.sync_backdrop(cx);

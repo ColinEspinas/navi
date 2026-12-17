@@ -28,6 +28,10 @@ pub mod tokens {
         pub blur: f32,
         pub spread: f32,
         pub color: Rgba,
+        /// The color token the layer takes its color from, as `line`, if
+        /// it takes one: a palette with another color for it gives the
+        /// layer that color too.
+        pub token: Option<&'static str>,
     }
 
     include!(concat!(env!("OUT_DIR"), "/tokens.rs"));

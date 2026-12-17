@@ -35,7 +35,7 @@ use browser_core::{
 };
 use choices::{Choices, window_picture};
 use fndn::{
-    ActiveTheme as _, AlertDialog, Button, ButtonSize, ButtonVariant, Card, CardBody, Kbd,
+    ActiveTheme as _, AlertDialog, Button, ButtonSize, ButtonVariant, Card, CardBody, Kbd, Mode,
     SegmentedControl, Select, Shape, Switch, Tabs, tokens,
 };
 use gpui::{
@@ -145,6 +145,8 @@ pub struct SettingsPage {
     search: Search,
     /// Every mod, the shipped ones first.
     mods: Vec<Mod>,
+    /// The names of the themes the mods give.
+    themes: Vec<SharedString>,
     pages_remembered: usize,
     /// How many downloads that have ended are in the list.
     downloads_remembered: usize,
@@ -187,6 +189,11 @@ impl SettingsPage {
             settings: settings.clone(),
             search: mods.search(settings.search()),
             mods: mods.list().to_vec(),
+            themes: mods
+                .themes()
+                .iter()
+                .map(|theme| theme.name.clone().into())
+                .collect(),
             pages_remembered: 0,
             downloads_remembered: 0,
             updates: UpdateStatus::NotChecked,
@@ -424,7 +431,11 @@ impl SettingsPage {
     }
 
     fn appearance(&self, cx: &App) -> Vec<AnyElement> {
-        let (light, dark) = (&tokens::LIGHT, &tokens::DARK);
+        // In the colors of the theme in force, whichever mode is on.
+        let (light, dark) = (
+            cx.theme().palette(Mode::Light),
+            cx.theme().palette(Mode::Dark),
+        );
         let current = cx.theme().colors();
         let layout = self.settings.layout;
         let frame = self.settings.frame();
@@ -470,6 +481,27 @@ impl SettingsPage {
             )
             .shape(Shape::Rounded)
             .on_change(self.change(|settings, choice| settings.motion = Motion::ALL[choice]));
+        let mut appearance_rows = vec![
+            SettingRow::new(
+                "Theme",
+                "Light, dark, or as your system is. Sites that have both follow.",
+                theme,
+            )
+            .tall(),
+        ];
+        // Only mods give themes: without one, there is nothing to choose.
+        if !self.themes.is_empty() {
+            appearance_rows.push(SettingRow::new(
+                "Colors",
+                "The browser's own, or those of a theme one of your mods gives.",
+                self.colors(),
+            ));
+        }
+        appearance_rows.push(SettingRow::new(
+            "Motion",
+            "Reduced keeps fades and drops what travels across the screen.",
+            motion,
+        ));
         let mut window_rows = vec![
             SettingRow::new(
                 "Layout",
@@ -493,19 +525,7 @@ impl SettingsPage {
                 Card::new()
                     .title("Appearance")
                     .description("How the browser looks, and the sites in it."),
-                vec![
-                    SettingRow::new(
-                        "Theme",
-                        "Light, dark, or as your system is. Sites that have both follow.",
-                        theme,
-                    )
-                    .tall(),
-                    SettingRow::new(
-                        "Motion",
-                        "Reduced keeps fades and drops what travels across the screen.",
-                        motion,
-                    ),
-                ],
+                appearance_rows,
             ),
             card(
                 Card::new()
@@ -514,6 +534,35 @@ impl SettingsPage {
                 window_rows,
             ),
         ]
+    }
+
+    /// The choice of the colors: the browser's own first, then each theme
+    /// the mods give. A theme chosen that no mod gives any more is shown as
+    /// the browser's own, which it has.
+    fn colors(&self) -> Select {
+        const OWN: &str = "Navi";
+        let chosen = self
+            .settings
+            .theme
+            .as_deref()
+            .and_then(|name| self.themes.iter().position(|theme| theme == name))
+            .map_or(0, |index| index + 1);
+        let themes = self.themes.clone();
+        let (settings, on_intent) = (self.settings.clone(), self.on_intent.clone());
+        self.themes
+            .iter()
+            .fold(
+                Select::new("colors", chosen, px(SELECT_WIDTH)).option(OWN),
+                |select, theme| select.option(theme.clone()),
+            )
+            .on_change(move |choice, window, cx| {
+                let mut changed = settings.clone();
+                changed.theme = choice
+                    .checked_sub(1)
+                    .and_then(|index| themes.get(index))
+                    .map(ToString::to_string);
+                on_intent(Intent::ChangeSettings(changed), window, cx);
+            })
     }
 
     /// The cards of the blocker: what it keeps out, what it refused, and
@@ -1145,6 +1194,7 @@ fn mod_hint(one: &Mod) -> String {
             "tracking parameters",
         ),
         counted(adds.keys(), "key", "keys"),
+        counted(adds.themes().len(), "theme", "themes"),
         counted(
             adds.scripted_sites().count(),
             "script for a site",

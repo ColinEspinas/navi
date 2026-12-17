@@ -14,6 +14,10 @@ use std::collections::{BTreeMap, BTreeSet};
 #[serde(default, rename_all = "kebab-case")]
 pub struct Settings {
     pub appearance: Appearance,
+    /// The name of the theme of a mod the browser takes its colours from:
+    /// none for its own. A theme no mod gives any more leaves the browser
+    /// with its own colours, and is taken again if a mod gives it again.
+    pub theme: Option<String>,
     pub motion: Motion,
     /// The bang of the engine a plain search goes to.
     search: String,
@@ -61,6 +65,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             appearance: Appearance::default(),
+            theme: None,
             motion: Motion::default(),
             search: "ddg".to_string(),
             mods_off: BTreeSet::new(),

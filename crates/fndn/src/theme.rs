@@ -1,7 +1,8 @@
 //! Which mode the application is in, and the colors and shadows that go with it.
 
 use crate::tokens::{self, Palette, ShadowLayer, Shadows};
-use gpui::{App, BoxShadow, Global, SharedString, WindowAppearance, point, px};
+use gpui::{App, BoxShadow, Global, Rgba, SharedString, WindowAppearance, point, px};
+use std::sync::{Mutex, PoisonError};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -24,6 +25,30 @@ pub struct Theme {
     mode: Mode,
     font_family: SharedString,
     reduced_motion: bool,
+    light: Colors,
+    dark: Colors,
+}
+
+/// The colors of one mode, and the shadows that take theirs from them.
+#[derive(Clone, Copy, Debug)]
+struct Colors {
+    palette: &'static Palette,
+    shadows: &'static Shadows,
+}
+
+impl Colors {
+    fn of(mode: Mode) -> Self {
+        match mode {
+            Mode::Light => Self {
+                palette: &tokens::LIGHT,
+                shadows: &tokens::LIGHT_SHADOWS,
+            },
+            Mode::Dark => Self {
+                palette: &tokens::DARK,
+                shadows: &tokens::DARK_SHADOWS,
+            },
+        }
+    }
 }
 
 impl Global for Theme {}
@@ -34,6 +59,41 @@ impl Theme {
             mode,
             font_family,
             reduced_motion: false,
+            light: Colors::of(Mode::Light),
+            dark: Colors::of(Mode::Dark),
+        }
+    }
+
+    /// Gives the application the colors of a theme in place of fndn's
+    /// own, each by its name in the spec, as `ink-2`, for the light mode
+    /// and the dark one, and redraws its windows. A color the theme does
+    /// not give stays fndn's, as do all of a mode it gives none of: no
+    /// colors at all is fndn's own look. A name the spec does not have is
+    /// passed over.
+    pub fn set_colors(light: &[(String, Rgba)], dark: &[(String, Rgba)], cx: &mut App) {
+        let (light, dark) = (themed(Mode::Light, light), themed(Mode::Dark, dark));
+        let theme = cx.theme();
+        if std::ptr::eq(theme.light.palette, light.palette)
+            && std::ptr::eq(theme.dark.palette, dark.palette)
+        {
+            return;
+        }
+        let theme = cx.global_mut::<Theme>();
+        theme.light = light;
+        theme.dark = dark;
+        cx.refresh_windows();
+    }
+
+    /// The colors of `mode`, whichever mode the application is in: to
+    /// show what the other would look like.
+    pub fn palette(&self, mode: Mode) -> &'static Palette {
+        self.of(mode).palette
+    }
+
+    fn of(&self, mode: Mode) -> Colors {
+        match mode {
+            Mode::Light => self.light,
+            Mode::Dark => self.dark,
         }
     }
 
@@ -69,18 +129,84 @@ impl Theme {
     }
 
     pub fn colors(&self) -> &'static Palette {
-        match self.mode {
-            Mode::Light => &tokens::LIGHT,
-            Mode::Dark => &tokens::DARK,
-        }
+        self.of(self.mode).palette
     }
 
     pub fn shadows(&self) -> &'static Shadows {
-        match self.mode {
-            Mode::Light => &tokens::LIGHT_SHADOWS,
-            Mode::Dark => &tokens::DARK_SHADOWS,
+        self.of(self.mode).shadows
+    }
+}
+
+/// The colors of `mode` with `changes` made to fndn's.
+///
+/// Every view reads its colors as fndn's own, for as long as it likes: a
+/// palette made for a theme is kept for the life of the application, as
+/// fndn's are. Each is made once: a theme taken again, or given to more
+/// than one window, finds the one made the first time. Only a theme changed
+/// while the browser runs, color by color, makes more of them, and each is
+/// a few hundred bytes.
+fn themed(mode: Mode, changes: &[(String, Rgba)]) -> Colors {
+    /// A palette made for a theme, and what it was made of.
+    struct Made {
+        mode: Mode,
+        changes: Vec<(String, [u32; 4])>,
+        colors: Colors,
+    }
+    static MADE: Mutex<Vec<Made>> = Mutex::new(Vec::new());
+
+    let fndn = Colors::of(mode);
+    if changes.is_empty() {
+        return fndn;
+    }
+    // Colors are numbers that need not equal themselves: they are compared
+    // by their bits.
+    let key: Vec<(String, [u32; 4])> = changes
+        .iter()
+        .map(|(name, color)| {
+            let bits = [color.r, color.g, color.b, color.a].map(f32::to_bits);
+            (name.clone(), bits)
+        })
+        .collect();
+    let mut made = MADE.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(had) = made
+        .iter()
+        .find(|had| had.mode == mode && had.changes == key)
+    {
+        return had.colors;
+    }
+    let mut palette = fndn.palette.clone();
+    for (name, color) in changes {
+        if let Some(slot) = palette.color_mut(name) {
+            *slot = *color;
         }
     }
+    let palette: &'static Palette = Box::leak(Box::new(palette));
+    let shadows = fndn.shadows.map(|layers| {
+        if layers.iter().all(|layer| layer.token.is_none()) {
+            return layers;
+        }
+        let layers: Vec<ShadowLayer> = layers
+            .iter()
+            .map(|layer| ShadowLayer {
+                color: layer
+                    .token
+                    .and_then(|token| palette.color(token))
+                    .unwrap_or(layer.color),
+                ..*layer
+            })
+            .collect();
+        Box::leak(layers.into_boxed_slice())
+    });
+    let colors = Colors {
+        palette,
+        shadows: Box::leak(Box::new(shadows)),
+    };
+    made.push(Made {
+        mode,
+        changes: key,
+        colors,
+    });
+    colors
 }
 
 pub trait ActiveTheme {
@@ -105,4 +231,45 @@ pub fn elevation(layers: &[ShadowLayer]) -> Vec<BoxShadow> {
             inset: false,
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn color(r: f32, g: f32, b: f32) -> Rgba {
+        Rgba { r, g, b, a: 1. }
+    }
+
+    #[test]
+    fn a_theme_changes_the_colors_it_names_and_the_rings_drawn_in_them() {
+        let line = color(0.9, 0.1, 0.1);
+        let canvas = color(0.1, 0.2, 0.3);
+        let changes = [
+            ("line".to_string(), line),
+            ("canvas".to_string(), canvas),
+            ("no-such-color".to_string(), canvas),
+        ];
+        let themed = themed(Mode::Light, &changes);
+        assert_eq!(themed.palette.line, line);
+        assert_eq!(themed.palette.canvas, canvas);
+        assert_eq!(themed.palette.ink, tokens::LIGHT.ink);
+        // The ring of a card is drawn in the line color, its shadows not.
+        let card = themed.shadows.card;
+        assert_eq!(card[0].token, Some("line"));
+        assert_eq!(card[0].color, line);
+        assert_eq!(card[1].color, tokens::LIGHT_SHADOWS.card[1].color);
+    }
+
+    #[test]
+    fn a_theme_is_made_once_and_none_is_fndn_s_own() {
+        let changes = [("accent".to_string(), color(0.5, 0.4, 0.3))];
+        let first = themed(Mode::Dark, &changes);
+        let again = themed(Mode::Dark, &changes);
+        assert!(std::ptr::eq(first.palette, again.palette));
+        assert!(std::ptr::eq(first.shadows, again.shadows));
+        let light = themed(Mode::Light, &changes);
+        assert!(!std::ptr::eq(first.palette, light.palette));
+        assert!(std::ptr::eq(themed(Mode::Dark, &[]).palette, &tokens::DARK));
+    }
 }

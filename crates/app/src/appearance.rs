@@ -4,14 +4,25 @@
 //! has a dark version shows it when the browser is dark.
 
 use crate::system;
-use browser_core::settings::{Appearance, Motion, Settings};
+use browser_core::{
+    settings::{Appearance, Motion, Settings},
+    themes::{self, Theme as ModTheme},
+};
 use engine::{ColorScheme, PageLook};
 use fndn::{ActiveTheme as _, Mode, Theme};
-use gpui::{App, WindowAppearance};
+use gpui::{App, Rgba, WindowAppearance};
+use std::sync::Arc;
 
 /// Brings the theme in line with `settings`, given how the system looks:
-/// light or dark, and how much moves.
-pub fn apply(settings: &Settings, system_appearance: WindowAppearance, cx: &mut App) {
+/// light or dark, how much moves, and the colours of the theme they
+/// choose among `themes`, those the mods give.
+pub fn apply(
+    settings: &Settings,
+    themes: &[Arc<ModTheme>],
+    system_appearance: WindowAppearance,
+    cx: &mut App,
+) {
+    apply_colors(settings, themes, cx);
     let mode = match settings.appearance {
         Appearance::System => Mode::from(system_appearance),
         Appearance::Light => Mode::Light,
@@ -25,6 +36,35 @@ pub fn apply(settings: &Settings, system_appearance: WindowAppearance, cx: &mut 
     };
     Theme::set_reduced_motion(reduced, cx);
     cx.refresh_windows();
+}
+
+/// Gives the browser the colours of the theme `settings` choose among
+/// `themes`, or its own if they choose none, or one no mod gives.
+pub fn apply_colors(settings: &Settings, themes: &[Arc<ModTheme>], cx: &mut App) {
+    let chosen = settings
+        .theme
+        .as_deref()
+        .and_then(|name| themes.iter().find(|theme| theme.name == name));
+    let colors = |colors: Option<&themes::Colors>| -> Vec<(String, Rgba)> {
+        colors
+            .into_iter()
+            .flatten()
+            .map(|(name, color)| {
+                let rgba = Rgba {
+                    r: color.red,
+                    g: color.green,
+                    b: color.blue,
+                    a: color.alpha,
+                };
+                (name.clone(), rgba)
+            })
+            .collect()
+    };
+    Theme::set_colors(
+        &colors(chosen.map(|theme| &theme.light)),
+        &colors(chosen.map(|theme| &theme.dark)),
+        cx,
+    );
 }
 
 /// How the pages look where they have not decided for themselves, once

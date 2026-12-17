@@ -192,14 +192,14 @@ fn start(
     cx: &mut App,
 ) -> anyhow::Result<()> {
     let settings = profile.load_settings();
-    appearance::apply(&settings, cx.window_appearance(), cx);
+    // The mods say which tracking parameters links lose, from the first
+    // page on, and the colours of the browser, from its first frame.
+    let mods = ProfileMods::open(profile.mods_directory(), settings.mods_off());
+    appearance::apply(&settings, &mods.mods().themes(), cx.window_appearance(), cx);
 
     // The engine asks the guard from its first request on, and for each
     // document it shows.
     let guard = Guard::new(&settings, Guard::ledger_in(&profile.blocker_directory()));
-    // The mods say which tracking parameters links lose, from the first
-    // page on.
-    let mods = ProfileMods::open(profile.mods_directory(), settings.mods_off());
     let (sender, events) = mpsc::unbounded();
     let engine = match Engine::start(
         Config {

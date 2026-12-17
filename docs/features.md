@@ -278,8 +278,10 @@ version see the [README](../README.md); for how it is built, see
   address of its own, its suggestions; names of tracking parameters to take
   out of links; keys, given to commands or taken from them; styles: a
   stylesheet of its folder for each site it names, which that site's pages
-  and frames take with their own; and scripts: a script of its folder for
-  each site it names, run in that site's pages once they are read.
+  and frames take with their own; scripts: a script of its folder for
+  each site it names, run in that site's pages once they are read; and
+  themes: colours for the browser's own interface, by the names of fndn's
+  colours, chosen in Settings → Appearance.
 - The search engines and the tracking parameters the browser comes with are
   shipped mods: part of the program, written as the user's are. **Copy to
   change** puts a copy among the user's, which stands in the shipped one's

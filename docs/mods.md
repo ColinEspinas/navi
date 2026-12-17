@@ -2,7 +2,7 @@
 
 A mod changes the browser: it adds sites to search, names tracking parameters
 to take out of links, gives keys to commands, restyles sites and runs scripts
-in them. The browser's own features of
+in them, gives the browser other colours. The browser's own features of
 that kind are mods too, shipped inside the program and written exactly as
 yours are.
 
@@ -188,6 +188,40 @@ the script as `navi-mod://<your mod's folder>/<file>`, with its own lines:
 its errors, and what it logs, are found there. As for styles, a script you
 change runs in the pages loaded after you come back to the browser, and one
 longer than 1 MiB is not read.
+
+### `themes`: the browser's colours
+
+```json
+"themes": {
+  "Nord": {
+    "dark": {
+      "canvas": "#2e3440",
+      "page": "#3b4252",
+      "ink": "#eceff4",
+      "line": "#4c566a",
+      "accent": "#88c0d0",
+      "on-accent": "#2e3440"
+    }
+  }
+}
+```
+
+A theme colours the browser's own interface: the window, the sidebar, the
+menus, the settings. Sites keep theirs, but a page that has drawn nothing
+yet shows the theme's `page` colour. A theme is chosen in **Settings →
+Appearance → Colors**, which is there once a mod gives one.
+
+The colours are named as the design system Navi is drawn with names them,
+in [`crates/fndn/spec/tokens.json`](../crates/fndn/spec/tokens.json), where
+each has a description of where it is used: `canvas`, `page`, `surface`,
+`ink`, `ink-2`, `line`, `accent` and the others. Write each as
+`oklch(L C H)`, `oklch(L C H / A)`, or in hexadecimal: `#rgb`, `#rrggbb`,
+`#rrggbbaa`. A colour you leave out is Navi's own.
+
+A theme gives `light`, `dark`, or both. A mode it leaves out looks as it
+does without the theme, so a theme for dark mode alone is nothing to see
+while the browser is light. Two mods that give a theme of the same name: the
+later one's is used.
 
 ## The shipped mods
 

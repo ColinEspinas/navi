@@ -22,6 +22,7 @@ use crate::{
     address::{Search, SearchEngine},
     keymap::{Chord, Keyboard, Keymap},
     site_additions::{self, SiteAdditions, SiteScript},
+    themes::{self, Theme},
     tracking::{self, Tracking},
 };
 use serde::Deserialize;
@@ -196,6 +197,7 @@ pub struct Contributions {
     styles: Vec<(String, Arc<str>)>,
     /// A site, and the script run in its pages, named by its file.
     scripts: Vec<(String, SiteScript)>,
+    themes: Vec<Arc<Theme>>,
 }
 
 impl Contributions {
@@ -207,6 +209,11 @@ impl Contributions {
     /// The sites it runs a script in.
     pub fn scripted_sites(&self) -> impl Iterator<Item = &str> {
         self.scripts.iter().map(|(site, _)| site.as_str())
+    }
+
+    /// The themes it gives the browser.
+    pub fn themes(&self) -> &[Arc<Theme>] {
+        &self.themes
     }
 
     /// The sites it has the command bar search.
@@ -231,6 +238,7 @@ impl Contributions {
             && self.keys.is_empty()
             && self.styles.is_empty()
             && self.scripts.is_empty()
+            && self.themes.is_empty()
     }
 }
 
@@ -355,6 +363,19 @@ impl Mods {
         SiteAdditions::of(self.in_force().flat_map(|adds| adds.styles.iter().cloned()))
     }
 
+    /// The themes the browser can take, by their names. A name two mods
+    /// give is the later mod's theme, as a bang is.
+    pub fn themes(&self) -> Vec<Arc<Theme>> {
+        let mut themes: Vec<Arc<Theme>> = Vec::new();
+        for theme in self.in_force().flat_map(|adds| &adds.themes) {
+            match themes.iter_mut().find(|had| had.name == theme.name) {
+                Some(had) => *had = theme.clone(),
+                None => themes.push(theme.clone()),
+            }
+        }
+        themes
+    }
+
     /// The scripts the mods run in the pages of sites, each named by its
     /// mod's folder and its file.
     pub fn site_scripts(&self) -> SiteAdditions<SiteScript> {
@@ -429,6 +450,20 @@ struct Manifest {
     /// A site, and the script of the mod's folder run in its pages.
     #[serde(default)]
     scripts: BTreeMap<String, String>,
+    /// A theme's name, and its colours.
+    #[serde(default)]
+    themes: BTreeMap<String, ThemeEntry>,
+}
+
+/// A theme as a manifest writes it: the colours of each mode it gives, by
+/// their names.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ThemeEntry {
+    #[serde(default)]
+    light: BTreeMap<String, String>,
+    #[serde(default)]
+    dark: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -510,6 +545,32 @@ fn read(
         .map(|(site, name, text)| (site, SiteScript { name, text }))
         .collect();
 
+    let mut themes = Vec::new();
+    for (theme_name, entry) in manifest.themes {
+        let theme_name = theme_name.trim().to_string();
+        if theme_name.is_empty() || theme_name.chars().count() > NAME_LENGTH {
+            return Err(format!(
+                "a theme's name has from 1 to {NAME_LENGTH} characters"
+            ));
+        }
+        if entry.light.is_empty() && entry.dark.is_empty() {
+            return Err(format!(
+                "the theme {theme_name:?} gives no colour: give \"light\", \"dark\" or both"
+            ));
+        }
+        let mode = |mode: &str, written| {
+            themes::read_colors(written)
+                .map_err(|problem| format!("the theme {theme_name:?}, {mode}: {problem}"))
+        };
+        let light = mode("light", &entry.light)?;
+        let dark = mode("dark", &entry.dark)?;
+        themes.push(Arc::new(Theme {
+            name: theme_name,
+            light,
+            dark,
+        }));
+    }
+
     Ok((
         About {
             name: name.to_string(),
@@ -523,6 +584,7 @@ fn read(
             keys,
             styles,
             scripts,
+            themes,
         },
     ))
 }
@@ -696,6 +758,57 @@ mod tests {
         let missing = read_with(r#"{ "github.com": "a.js" }"#, &[]).expect_err("no file");
         assert!(missing.contains("scripts for"), "{missing}");
         assert!(names_file("a.js") && names_file("a.css") && !names_file(".js"));
+    }
+
+    #[test]
+    fn a_mod_gives_themes_by_name_and_a_later_mod_s_wins() {
+        let nord = r##"{
+            "name": "Nord",
+            "themes": {
+                "Nord": { "dark": { "canvas": "#2e3440", "accent": "#88c0d0" } },
+                "Paper": { "light": { "canvas": "#fdfaf3" }, "dark": { "canvas": "#222" } }
+            }
+        }"##;
+        let other =
+            r##"{ "name": "Other", "themes": { "Nord": { "light": { "ink": "#000" } } } }"##;
+        let mods = with(vec![Source::of("nord", nord), Source::of("other", other)]);
+        let themes = mods.themes();
+        let names: Vec<&str> = themes.iter().map(|theme| theme.name.as_str()).collect();
+        assert_eq!(names, ["Nord", "Paper"]);
+        assert!(themes[0].dark.is_empty() && themes[0].light.contains_key("ink"));
+        assert_eq!(themes[1].light.len(), 1);
+        let listed = mods
+            .list()
+            .iter()
+            .find(|one| one.id() == "nord")
+            .expect("listed");
+        assert_eq!(listed.adds().themes().len(), 2);
+
+        for (themes, problem) in [
+            (r##"{ "Empty": {} }"##, "gives no colour"),
+            (
+                r##"{ "Odd": { "dark": { "sky": "#000" } } }"##,
+                "there is no colour",
+            ),
+            (
+                r##"{ "Odd": { "dark": { "ink": "blue" } } }"##,
+                "not a colour",
+            ),
+            (
+                r##"{ "Odd": { "dim": { "ink": "#000" } } }"##,
+                "unknown field",
+            ),
+            (
+                r##"{ " ": { "dark": { "ink": "#000" } } }"##,
+                "a theme's name",
+            ),
+        ] {
+            let manifest = format!(r#"{{ "name": "Themes", "themes": {themes} }}"#);
+            let error = read(&manifest, &BTreeMap::new())
+                .map(|_| ())
+                .expect_err(themes);
+            assert!(error.contains(problem), "{themes}: {error}");
+        }
     }
 
     fn with(sources: Vec<Source>) -> Mods {
