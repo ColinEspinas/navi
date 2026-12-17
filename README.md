@@ -80,6 +80,13 @@ Windows only for now. What works today:
   not ask. A page that asks again can be stopped from asking, with a
   checkbox in its prompt: what it asks after that is answered for it, as
   not agreed to, until the tab loads a page anew.
+- A link for another program (`mailto:`, a call, a meeting, an editor) is
+  never opened behind the user's back. The browser asks first, in the same
+  prompt, naming the program the system has for it and showing the link;
+  with no program for it, it says so. A page that goes to such a link by
+  itself is asked about once, until it is loaded anew. Some schemes are
+  never handed to the system, as those that reach into Windows itself. The
+  program is named on Windows only so far.
 - Sites are told less than Chromium tells them when left as it comes. Every
   request says the user does not want their data sold or shared (Global
   Privacy Control). Third-party cookies are refused; a switch in the settings

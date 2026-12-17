@@ -103,6 +103,57 @@ pub fn keep_out_of_menu_mode(window: &impl raw_window_handle::HasWindowHandle) {
 #[cfg(not(windows))]
 pub fn keep_out_of_menu_mode<Window>(_window: &Window) {}
 
+/// The program the system opens the links of a scheme with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Program {
+    /// Known by the name the system shows for it.
+    Named(String),
+    /// There is one the system does not name, or the system was not asked:
+    /// it finds the program itself when the link is handed to it.
+    Unnamed,
+    /// No program of this computer opens such links.
+    Missing,
+}
+
+/// The program that opens the app links of `scheme`, as `mailto`.
+#[cfg(windows)]
+pub fn program_for(scheme: &str) -> Program {
+    use windows_sys::Win32::UI::Shell::{
+        ASSOCF_IS_PROTOCOL, ASSOCSTR, ASSOCSTR_COMMAND, ASSOCSTR_FRIENDLYAPPNAME, AssocQueryStringW,
+    };
+
+    let scheme: Vec<u16> = scheme.encode_utf16().chain([0]).collect();
+    let asked = |what: ASSOCSTR| {
+        let mut answer = [0u16; 512];
+        let mut length = answer.len() as u32;
+        // SAFETY: the scheme ends with a zero, and the system is told how
+        // much room the answer has.
+        let found = unsafe {
+            AssocQueryStringW(
+                ASSOCF_IS_PROTOCOL,
+                what,
+                scheme.as_ptr(),
+                std::ptr::null(),
+                answer.as_mut_ptr(),
+                &mut length,
+            )
+        };
+        // The length counts the zero that ends the answer.
+        let written = (length as usize).min(answer.len()).saturating_sub(1);
+        (found == 0).then(|| String::from_utf16_lossy(&answer[..written]))
+    };
+    match asked(ASSOCSTR_FRIENDLYAPPNAME).map(|name| name.trim().to_string()) {
+        Some(name) if !name.is_empty() => Program::Named(name),
+        _ if asked(ASSOCSTR_COMMAND).is_some() => Program::Unnamed,
+        _ => Program::Missing,
+    }
+}
+
+#[cfg(not(windows))]
+pub fn program_for(_scheme: &str) -> Program {
+    Program::Unnamed
+}
+
 /// Sets the colour the window shows behind its pages, as red, green and blue:
 /// what is seen where a page has not drawn yet, such as the edge it has just
 /// grown by.
@@ -144,4 +195,15 @@ pub fn utc_offset() -> i32 {
 #[cfg(not(windows))]
 pub fn utc_offset() -> i32 {
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn a_scheme_nothing_was_made_for_has_no_program() {
+        assert_eq!(program_for("navi-no-such-scheme-9f3a"), Program::Missing);
+    }
 }

@@ -15,6 +15,9 @@
 //! long, and scroll in a body that never outgrows the page's corner. A page
 //! that asks again is one the user may stop from asking: the prompt then
 //! offers it, and [`Patience`] remembers what was chosen.
+//!
+//! One question is the browser's own, put in the same prompt: whether an
+//! app link the page followed is to be opened in another program.
 
 use browser_core::TabId;
 use engine::{Dialog, DialogAnswer, Leaving};
@@ -36,6 +39,29 @@ const RADIUS: f32 = tokens::RADIUS_CARD;
 const WORDS_HEIGHT: f32 = 192.;
 /// How much of what a page says is shown, in characters.
 const WORDS_SHOWN: usize = 1200;
+/// How much of an app link is shown, in characters.
+const LINK_SHOWN: usize = 240;
+/// How much of a program's name is shown, in characters.
+const PROGRAM_SHOWN: usize = 28;
+
+/// `words` with no more than `shown` characters: what is left out is told
+/// by an ellipsis.
+fn cut(words: &str, shown: usize) -> String {
+    match words.char_indices().nth(shown) {
+        Some((cut, _)) => format!("{}…", words[..cut].trim_end()),
+        None => words.to_string(),
+    }
+}
+
+/// What is put to the user.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Question {
+    /// What the page says or asks through the browser, in its own words.
+    Page(Dialog),
+    /// The page followed an app link: whether it is to be opened in another
+    /// program, named where the system names it. The message is the link.
+    AppLink { program: Option<String> },
+}
 
 /// What a page puts to the user, as the prompt shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -43,8 +69,8 @@ pub struct Asked {
     /// Who speaks, as the user knows them. Empty for a page with no site: a
     /// file.
     pub site: String,
-    pub dialog: Dialog,
-    /// The page's own words.
+    pub question: Question,
+    /// The page's own words, or the app link it followed.
     pub message: String,
     /// The page has asked before since it was loaded: the user may stop it
     /// from asking.
@@ -59,7 +85,16 @@ impl Asked {
             "" => "This page",
             site => site,
         };
-        match self.dialog {
+        let dialog = match &self.question {
+            Question::Page(dialog) => dialog,
+            Question::AppLink { program } => {
+                return match program {
+                    Some(program) => format!("Open {}?", cut(program, PROGRAM_SHOWN)),
+                    None => "Open another program?".to_string(),
+                };
+            }
+        };
+        match dialog {
             Dialog::Notice => format!("{who} says"),
             Dialog::Question | Dialog::Entry { .. } => format!("{who} asks"),
             Dialog::Leaving(Leaving::Elsewhere) => "Leave this page?".to_string(),
@@ -70,26 +105,41 @@ impl Asked {
 
     /// What stands under the header: the page's words, cut where they run
     /// too long. A page is not let to say why it should not be left, so
-    /// the browser says what leaving may cost.
+    /// the browser says what leaving may cost. An app link is shown under
+    /// who followed it, as what the other program will be given.
     fn words(&self) -> String {
-        match self.dialog {
-            Dialog::Leaving(Leaving::Closing) => {
-                return "What you changed in its page may not be saved.".to_string();
+        match &self.question {
+            Question::Page(Dialog::Leaving(Leaving::Closing)) => {
+                "What you changed in its page may not be saved.".to_string()
             }
-            Dialog::Leaving(_) => return "What you changed in it may not be saved.".to_string(),
-            _ => {}
-        }
-        let words = self.message.trim_end();
-        match words.char_indices().nth(WORDS_SHOWN) {
-            Some((cut, _)) => format!("{}…", words[..cut].trim_end()),
-            None => words.to_string(),
+            Question::Page(Dialog::Leaving(_)) => {
+                "What you changed in it may not be saved.".to_string()
+            }
+            Question::AppLink { program } => {
+                let who = match self.site.as_str() {
+                    "" => "This page",
+                    site => site,
+                };
+                let program = match program {
+                    Some(program) => cut(program, PROGRAM_SHOWN),
+                    None => "another program".to_string(),
+                };
+                format!(
+                    "{who} wants to open a link in {program}:\n{}",
+                    cut(&self.message, LINK_SHOWN)
+                )
+            }
+            Question::Page(_) => cut(self.message.trim_end(), WORDS_SHOWN),
         }
     }
 
     /// What the answers are called: the one that does not agree, where
     /// there is one, and the one that does.
     fn answers(&self) -> (Option<&'static str>, &'static str) {
-        match self.dialog {
+        let Question::Page(dialog) = &self.question else {
+            return (Some("Cancel"), "Open");
+        };
+        match dialog {
             Dialog::Notice => (None, "OK"),
             Dialog::Question | Dialog::Entry { .. } => (Some("Cancel"), "OK"),
             Dialog::Leaving(Leaving::Elsewhere) => (Some("Stay"), "Leave"),
@@ -100,7 +150,8 @@ impl Asked {
 
     /// What the keys can be on, in the order Tab goes through them.
     fn parts(&self) -> Vec<Part> {
-        let entry = matches!(self.dialog, Dialog::Entry { .. }).then_some(Part::Entry);
+        let entry =
+            matches!(self.question, Question::Page(Dialog::Entry { .. })).then_some(Part::Entry);
         let silence = self.again.then_some(Part::Silence);
         let dismiss = self.answers().0.map(|_| Part::Dismiss);
         entry
@@ -192,8 +243,8 @@ impl DialogPrompt {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let entry = match &asked.dialog {
-            Dialog::Entry { suggested } => {
+        let entry = match &asked.question {
+            Question::Page(Dialog::Entry { suggested }) => {
                 let suggested = suggested.clone();
                 Some(cx.new(|cx| {
                     let mut field = TextField::new(window, cx);
@@ -492,10 +543,47 @@ mod tests {
     fn asked(site: &str, dialog: Dialog, message: &str) -> Asked {
         Asked {
             site: site.to_string(),
-            dialog,
+            question: Question::Page(dialog),
             message: message.to_string(),
             again: false,
         }
+    }
+
+    #[test]
+    fn an_app_link_is_asked_about_in_the_browsers_words_and_shown() {
+        let mut link = asked("example.org", Dialog::Notice, "mailto:someone@example.org");
+        link.question = Question::AppLink { program: None };
+        assert_eq!(link.title(), "Open another program?");
+        assert_eq!(link.answers(), (Some("Cancel"), "Open"));
+        assert_eq!(
+            link.words(),
+            "example.org wants to open a link in another program:\nmailto:someone@example.org"
+        );
+        assert_eq!(link.parts(), [Part::Dismiss, Part::Accept]);
+        // A link that runs long is cut: the prompt keeps its size.
+        link.site = String::new();
+        link.message = format!("thing:{}", "a".repeat(LINK_SHOWN));
+        let words = link.words();
+        assert!(words.starts_with("This page wants to open a link in another program:\nthing:aaa"));
+        assert!(words.ends_with('…'));
+    }
+
+    #[test]
+    fn an_app_link_names_the_program_the_system_names() {
+        let mut link = asked("example.org", Dialog::Notice, "mailto:someone@example.org");
+        link.question = Question::AppLink {
+            program: Some("Mail".to_string()),
+        };
+        assert_eq!(link.title(), "Open Mail?");
+        assert_eq!(
+            link.words(),
+            "example.org wants to open a link in Mail:\nmailto:someone@example.org"
+        );
+        // A name that runs long does not push the answers around.
+        link.question = Question::AppLink {
+            program: Some("A program with a name that goes on and on".to_string()),
+        };
+        assert_eq!(link.title(), "Open A program with a name that g…?");
     }
 
     #[test]

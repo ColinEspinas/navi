@@ -58,6 +58,7 @@
 #[cfg(not(windows))]
 compile_error!("the engine only supports Windows so far");
 
+mod app_link;
 mod backend;
 mod background;
 mod hiding;
@@ -553,6 +554,11 @@ pub enum PageEvent {
         can_go_back: bool,
         can_go_forward: bool,
     },
+    /// The page has a document of its own anew: it went somewhere, or was
+    /// loaded again. What the document before said and asked is over. Not
+    /// told when the page only set out for somewhere, nor for what Chromium
+    /// shows in place of a document that did not come.
+    NewDocument,
     /// How much of the page has loaded, from 0 to 1.
     Progress(f32),
     /// The site's icon, as a PNG file. Sent when the page names another
@@ -594,6 +600,17 @@ pub enum PageEvent {
     OpenRequested {
         url: String,
         background: bool,
+    },
+    /// The page followed an app link: an address the engine does not load,
+    /// because it is for another program of the system, as `mailto:` is for
+    /// the mail program. Nothing is opened, and the page stays where it
+    /// is: what becomes of the link is the application's to decide.
+    ///
+    /// `by_user` says the user followed it, with a press or a key. A page
+    /// may also go to one by itself.
+    AppLinkFollowed {
+        url: String,
+        by_user: bool,
     },
     /// The page asks for permission to do something, and waits for
     /// [`Engine::answer_permission`]: nothing is granted meanwhile. A page

@@ -201,8 +201,12 @@ What a **Page** says to the user or asks them through the browser, waiting for t
 _Avoid_: alert, popup, modal, message box
 
 **Dialog prompt**:
-What puts a **Dialog** to the user, over a corner of the **Page** that waits on it, under the name of the site that speaks. It has the keys when it comes, and goes with the page.
+What puts a **Dialog** to the user, over a corner of the **Page** that waits on it, under the name of the site that speaks. It has the keys when it comes, and goes with the page. It also puts the browser's own question about an **App link**.
 _Avoid_: alert box, JavaScript dialog, popup
+
+**App link**:
+An address that is not a **Page**'s but another program's of the system, as the mail program's for `mailto:`. A page may follow one; it is handed to the system only once the user agreed in a **Dialog prompt**, and some never are.
+_Avoid_: external protocol, deep link, custom scheme, protocol handler
 
 ### What it runs on and keeps
 

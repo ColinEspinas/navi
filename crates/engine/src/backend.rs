@@ -11,7 +11,9 @@ use crate::{
     DownloadEvent, DownloadId, Edit, Editable, Event, FetchError, FetchId, Hider, Hiding,
     HostWindow, KeyPress, Leaving, LoadFailure, MoreHiding, Overlay, PageEvent, PageId, PageLook,
     Permission, PermissionAnswer, PermissionRequestId, Pointed, Rect, RequestFilter, ResourceKind,
-    ResourceRequest, SignInRequestId, StartError, Stoppage, Zoom, background, hiding, keys,
+    ResourceRequest, SignInRequestId, StartError, Stoppage, Zoom,
+    app_link::is_app_link,
+    background, hiding, keys,
     layout::{Arrangement, Placement},
     privacy, win32,
 };
@@ -956,6 +958,18 @@ fn kind_of(resource: ResourceType) -> Option<ResourceKind> {
     })
 }
 
+/// What a page tells of an address it wants opened outside itself: in a new
+/// tab, unless it is an app link, which no tab loads.
+fn opened(url: String, disposition: WindowOpenDisposition, by_user: bool) -> PageEvent {
+    if is_app_link(&url) {
+        return PageEvent::AppLinkFollowed { url, by_user };
+    }
+    PageEvent::OpenRequested {
+        url,
+        background: disposition == WindowOpenDisposition::NEW_BACKGROUND_TAB,
+    }
+}
+
 // Refuses the request it is made for.
 wrap_resource_request_handler! {
     struct Refusal;
@@ -1628,7 +1642,7 @@ wrap_life_span_handler! {
             target_url: Option<&CefString>,
             _target_frame_name: Option<&CefString>,
             target_disposition: WindowOpenDisposition,
-            _user_gesture: c_int,
+            user_gesture: c_int,
             _popup_features: Option<&PopupFeatures>,
             _window_info: Option<&mut WindowInfo>,
             _client: Option<&mut Option<Client>>,
@@ -1637,10 +1651,7 @@ wrap_life_span_handler! {
             _no_javascript_access: Option<&mut c_int>,
         ) -> c_int {
             if let Some(url) = target_url.map(CefString::to_string).filter(|url| !url.is_empty()) {
-                send_page(self.page, PageEvent::OpenRequested {
-                    url,
-                    background: target_disposition == WindowOpenDisposition::NEW_BACKGROUND_TAB,
-                });
+                send_page(self.page, opened(url, target_disposition, user_gesture != 0));
             }
             1
         }
@@ -1927,6 +1938,7 @@ wrap_load_handler! {
                     }
                 });
                 leave_document(page);
+                send_page(page, PageEvent::NewDocument);
             }
             if let Some(browser) = browser {
                 hide_in(page, browser, frame, main);
@@ -2986,10 +2998,29 @@ wrap_request_handler! {
             &self,
             _browser: Option<&mut Browser>,
             frame: Option<&mut Frame>,
-            _request: Option<&mut Request>,
-            _user_gesture: c_int,
+            request: Option<&mut Request>,
+            user_gesture: c_int,
             is_redirect: c_int,
         ) -> c_int {
+            // An app link is not the engine's to load: the page stays where
+            // it is, and the application hears of the link. So it is when a
+            // server sends the page on to one.
+            let url = request
+                .map(|request| CefString::from(&request.url()).to_string())
+                .unwrap_or_default();
+            if is_app_link(&url) {
+                log::debug!(
+                    "{:?} followed an app link (by the user: {}, sent on: {})",
+                    self.page,
+                    user_gesture != 0,
+                    is_redirect != 0
+                );
+                send_page(self.page, PageEvent::AppLinkFollowed {
+                    url,
+                    by_user: user_gesture != 0,
+                });
+                return 1;
+            }
             if is_redirect == 0 && frame.is_some_and(|frame| frame.is_main() != 0) {
                 withdraw_sign_ins(self.page);
             }
@@ -3036,13 +3067,10 @@ wrap_request_handler! {
             _frame: Option<&mut Frame>,
             target_url: Option<&CefString>,
             target_disposition: WindowOpenDisposition,
-            _user_gesture: c_int,
+            user_gesture: c_int,
         ) -> c_int {
             if let Some(url) = target_url.map(CefString::to_string).filter(|url| !url.is_empty()) {
-                send_page(self.page, PageEvent::OpenRequested {
-                    url,
-                    background: target_disposition == WindowOpenDisposition::NEW_BACKGROUND_TAB,
-                });
+                send_page(self.page, opened(url, target_disposition, user_gesture != 0));
             }
             1
         }

@@ -5,6 +5,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod address_field;
+mod app_links;
 mod appearance;
 mod blocking;
 mod blocking_figures;

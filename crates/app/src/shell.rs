@@ -15,12 +15,13 @@
 
 use crate::{
     address_field::{AddressField, BlockerHere, Shown},
+    app_links::AppLinks,
     appearance,
     blocking::{Blocking, Guard},
     blocking_panel::{self, BlockingPanel},
     command_bar::{CommandBar, CommandBarEvent, Listing},
     context_menu::{self, Action, ContextMenu},
-    dialog_prompt::{self, DialogPrompt, DialogPromptEvent, Heard},
+    dialog_prompt::{self, DialogPrompt, DialogPromptEvent, Heard, Question},
     downloads_panel::DownloadsButton,
     failed_page::FailedPage,
     find_bar::{self, FindBar, FindBarEvent, Found},
@@ -101,6 +102,9 @@ struct Asking {
 enum Waited {
     SignIn(SignInRequestId),
     Dialog(DialogRequestId),
+    /// An app link a page followed: no page waits on it, the user does.
+    /// Numbered by the shell.
+    AppLink(u64),
 }
 
 /// The prompt that asks the user for what a page waits on.
@@ -345,6 +349,10 @@ pub struct Shell {
     /// Which pages have asked since they were loaded, and which the user
     /// stopped from asking.
     patience: dialog_prompt::Patience,
+    /// Which app links are put to the user.
+    app_links: AppLinks,
+    /// The number of the last app link put to the user.
+    last_app_link: u64,
     /// What the prompt the keys are in is for.
     typing: Option<Waited>,
     /// The section of the settings last on show: the settings are found as
@@ -502,6 +510,8 @@ impl Shell {
             waiting_at_once: false,
             waiting_seen: None,
             patience: dialog_prompt::Patience::default(),
+            app_links: AppLinks::default(),
+            last_app_link: 0,
             typing: None,
             settings_section: Section::default(),
             window_title: String::new(),
@@ -1016,20 +1026,14 @@ impl Shell {
                 loading,
                 can_go_back,
                 can_go_forward,
-            } => {
-                if loading {
-                    // What the page that comes asks is heard afresh.
-                    self.patience.forget(tab);
-                }
-                self.session.update(
-                    tab,
-                    PageUpdate::Load {
-                        loading,
-                        can_go_back,
-                        can_go_forward,
-                    },
-                )
-            }
+            } => self.session.update(
+                tab,
+                PageUpdate::Load {
+                    loading,
+                    can_go_back,
+                    can_go_forward,
+                },
+            ),
             PageEvent::Progress(progress) => {
                 self.session.update(tab, PageUpdate::Progress(progress))
             }
@@ -1126,7 +1130,7 @@ impl Shell {
                 }
                 let asked = dialog_prompt::Asked {
                     site: site.to_string(),
-                    dialog: dialog.clone(),
+                    question: Question::Page(dialog.clone()),
                     message,
                     again: heard == Heard::Again,
                 };
@@ -1136,6 +1140,47 @@ impl Shell {
                     self.session.activate(tab);
                 }
                 self.dialog_asked(tab, request, asked, window, cx);
+            }
+            PageEvent::NewDocument => {
+                // What the page that comes asks is heard afresh.
+                self.patience.forget(tab);
+                self.app_links.forget(tab);
+                // The link the page that goes followed goes with it.
+                self.waiting.retain(|waiting| {
+                    waiting.tab != tab || !matches!(waiting.request, Waited::AppLink(_))
+                });
+            }
+            PageEvent::AppLinkFollowed { url: link, by_user } => {
+                // Nothing is handed to the system that the user did not
+                // agree to, and some links never are.
+                let Some(scheme) = address::app_link_scheme(&link) else {
+                    log::info!("an app link was not put to the user: it is never handed over");
+                    return;
+                };
+                if !self.app_links.may_ask(tab, by_user) {
+                    log::info!(
+                        "a {scheme} link was not put to the user: the page went alone again"
+                    );
+                    return;
+                }
+                // One link at a time: the last one followed is the one
+                // meant.
+                self.waiting.retain(|waiting| {
+                    waiting.tab != tab || !matches!(waiting.request, Waited::AppLink(_))
+                });
+                let site = address::site_of(&url).to_string();
+                match system::program_for(scheme) {
+                    // Asking would promise what cannot be done.
+                    system::Program::Missing => {
+                        self.tell(tab, format!("No program opens {scheme} links"), cx);
+                    }
+                    system::Program::Named(name) => {
+                        self.app_link_followed(tab, site, Some(name), link, window, cx);
+                    }
+                    system::Program::Unnamed => {
+                        self.app_link_followed(tab, site, None, link, window, cx);
+                    }
+                }
             }
             // The page closed: the user agreed to it, or a script closed
             // the page a script opened.
@@ -1265,6 +1310,7 @@ impl Shell {
         for page in closed {
             self.blocking.read(cx).forget_page(page);
             self.patience.forget(pages::tab_of(page));
+            self.app_links.forget(pages::tab_of(page));
         }
         // The blocker's panel is for the page in view: it goes with it, and
         // when the command bar comes.
@@ -1315,6 +1361,8 @@ impl Shell {
             match waiting.request {
                 Waited::SignIn(request) => self.pages.answer_sign_in(request, None),
                 Waited::Dialog(request) => self.pages.answer_dialog(request, DialogAnswer::Dismiss),
+                // No page waits on what becomes of an app link.
+                Waited::AppLink(_) => {}
             }
         }
         // The prompt of what a page waits on takes the keys when it comes
@@ -1493,6 +1541,51 @@ impl Shell {
         self.waiting.push(Waiting {
             tab,
             request: Waited::Dialog(request),
+            prompt: WaitedPrompt::Dialog(prompt),
+        });
+    }
+
+    /// The page of a tab followed an app link: the user is asked whether
+    /// another program is to open it, in the prompt a page's own questions
+    /// come in. Agreed to, the link is handed to the system, which knows the
+    /// program for it.
+    fn app_link_followed(
+        &mut self,
+        tab: TabId,
+        site: String,
+        program: Option<String>,
+        link: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.last_app_link += 1;
+        let request = Waited::AppLink(self.last_app_link);
+        let asked = dialog_prompt::Asked {
+            site,
+            question: Question::AppLink { program },
+            message: link.clone(),
+            again: false,
+        };
+        let shortcut = crate::navigation::shortcut(&self.keymap, Command::GoToPrompt);
+        let prompt = cx.new(|cx| DialogPrompt::new(asked, shortcut, window, cx));
+        cx.subscribe_in(&prompt, window, move |shell, _, event, window, cx| {
+            let told = match event {
+                DialogPromptEvent::Answered { answer, .. } => {
+                    if matches!(answer, DialogAnswer::Accept { .. }) {
+                        log::info!("an app link is handed to the system");
+                        cx.open_url(&link);
+                    }
+                    Told::Answered(Box::new(|_| {}))
+                }
+                DialogPromptEvent::Pressed => Told::Pressed,
+                DialogPromptEvent::Left => Told::Left,
+            };
+            shell.waited_told(request, told, window, cx)
+        })
+        .detach();
+        self.waiting.push(Waiting {
+            tab,
+            request,
             prompt: WaitedPrompt::Dialog(prompt),
         });
     }
