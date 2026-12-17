@@ -19,6 +19,7 @@ mod navigation;
 mod new_tab_page;
 mod page_area;
 mod pages;
+mod permission_prompt;
 mod profile;
 mod setting_row;
 mod settings_page;

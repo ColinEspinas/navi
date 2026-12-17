@@ -42,6 +42,12 @@ Windows only for now. What works today:
   how far the files have come, and its list (`Ctrl+J`) says the size and the
   time left of each, stops one, or shows one in its folder. A tab opened for
   a file alone closes by itself.
+- Permissions: a page that wants the camera, the microphone, the screen, the
+  user's location, notifications or the clipboard has the user asked, in a
+  prompt over the page's corner that does not stop them from going on with
+  the page. Allowed or refused, the answer is kept for the site, in
+  `permissions.json` in the profile; "Not now" refuses this once. Nothing is
+  granted that the user did not allow.
 - `Ctrl+Shift+C` copies the address of the page. That, and a page's new zoom,
   is told for a moment over the page's corner.
 - Settings (`Ctrl+,`), sorted in tabs: startup and search engine; theme,
@@ -55,14 +61,12 @@ Windows only for now. What works today:
 - Light and dark, following the system or the settings. Sites are told the
   same, so those with a dark version show it.
 
-Not built yet: mods, hiding the empty places ads leave in a page, permission
-prompts, full-screen video, changing the keymap, Linux and macOS. The list of
-downloads is kept while the browser runs, not between runs, and a download
-under way ends when the browser is closed.
-
-Until the permission prompts are there, a page that asks for the camera, the
-microphone, the screen, the user's location, notifications or the clipboard
-is refused: nothing is granted that the user did not allow.
+Not built yet: mods, hiding the empty places ads leave in a page, full-screen
+video, changing the keymap, Linux and macOS. The list of downloads is kept
+while the browser runs, not between runs, and a download under way ends when
+the browser is closed. What was decided about a site's permissions cannot be
+seen or forgotten in the settings yet, and the prompt is answered with the
+pointer only.
 
 ## Building
 

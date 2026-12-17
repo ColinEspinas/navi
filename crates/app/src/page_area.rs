@@ -31,6 +31,9 @@ const CORNER_TOP: f32 = tokens::SPACE_2;
 /// And how far from the page's side: the same, past the room a page's own
 /// scroll bar takes there.
 const CORNER_SIDE: f32 = tokens::SPACE_2 + 16.;
+/// How far from the side the page starts at what floats there stands:
+/// no scroll bar is in the way.
+const CORNER_START: f32 = tokens::SPACE_2;
 /// How far what floats there rises as it comes, and sinks back as it goes.
 const FLOATING_RISE: f32 = 6.;
 /// The room what floats over the page's corner takes down from its top,
@@ -52,6 +55,9 @@ pub enum Content {
         /// Something of the shell's that floats over the page's corner, such
         /// as the find bar.
         floating: Option<Floating>,
+        /// What the page asks the user, over its other top corner: where
+        /// pages start, and where the address says who they are.
+        asking: Option<Floating>,
     },
     /// A built-in page, as the shell drew it.
     BuiltIn(AnyElement),
@@ -62,6 +68,17 @@ pub struct Floating {
     pub element: AnyElement,
     /// From 0, not there, to 1, there: it fades and rises into place.
     pub shown: f32,
+}
+
+impl Floating {
+    /// How far above its place it is drawn while it comes or goes.
+    fn rise(&self, cx: &App) -> f32 {
+        if cx.theme().reduced_motion() {
+            0.
+        } else {
+            FLOATING_RISE * (1. - self.shown)
+        }
+    }
 }
 
 /// A word about what just happened to a page, such as its new zoom, told
@@ -99,6 +116,7 @@ impl RenderOnce for PageArea {
                 progress,
                 notice,
                 floating,
+                asking,
             } => {
                 let on_area = self.on_area;
                 let key = |name: &'static str| ElementId::NamedInteger(name.into(), tab.as_u64());
@@ -162,21 +180,24 @@ impl RenderOnce for PageArea {
                         )
                     })
                 })
+                // What floats comes down into its place from under the
+                // shell's edge, and goes back the way it came. Reduced
+                // motion keeps the fade and drops the travel.
                 .children(floating.map(|floating| {
-                    // It comes down into its place from under the shell's
-                    // edge, and goes back the way it came. Reduced motion
-                    // keeps the fade and drops the travel.
-                    let rise = if cx.theme().reduced_motion() {
-                        0.
-                    } else {
-                        FLOATING_RISE * (1. - floating.shown)
-                    };
                     div()
                         .absolute()
-                        .top(px(CORNER_TOP - rise))
+                        .top(px(CORNER_TOP - floating.rise(cx)))
                         .right(px(CORNER_SIDE))
                         .opacity(floating.shown)
                         .child(floating.element)
+                }))
+                .children(asking.map(|asking| {
+                    div()
+                        .absolute()
+                        .top(px(CORNER_TOP - asking.rise(cx)))
+                        .left(px(CORNER_START))
+                        .opacity(asking.shown)
+                        .child(asking.element)
                 }))
             }
             // A surface joined to the shell around it, in the page's shape.

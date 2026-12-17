@@ -26,7 +26,8 @@ use crate::{
     navigation::NavButtons,
     new_tab_page::{self, NewTabPage},
     page_area::{AreaHandler, Content, Floating, Notice, PageArea},
-    pages::{self, Pages},
+    pages::{self, Over, Pages},
+    permission_prompt::{self, Asked, PermissionPrompt},
     profile::Profile,
     settings_page::{BlockingReport, Section, SettingsPage},
     sidebar::Sidebar,
@@ -37,16 +38,18 @@ use crate::{
     window_controls::window_controls,
 };
 use browser_core::{
-    BuiltIn, Command, Downloads, History, Keymap, Placement, Session, Settings, TabId, address,
+    BuiltIn, Command, Downloads, History, Keymap, Permissions, Placement, Session, Settings, TabId,
+    address,
     calendar::Clock,
     downloads::DownloadState,
+    permissions::Decision,
     session::PageUpdate,
     settings::{Side, Top},
     suggest::{self, Sources, Suggestion},
 };
 use engine::{
     DownloadEnd, DownloadEvent, DownloadId, Engine, FetchError, FetchId, HostWindow, PageEvent,
-    PageId, PermissionAnswer, Zoom,
+    PageId, Permission, PermissionAnswer, PermissionRequestId, Zoom,
 };
 use fndn::{
     ActiveTheme as _,
@@ -73,6 +76,14 @@ const SUGGESTIONS: usize = 7;
 /// How long changes wait before they are written to the profile, so that a
 /// burst of them is written once.
 const SAVE_DELAY: Duration = Duration::from_secs(2);
+/// One time a page asked for permission, until the user answers.
+struct Asking {
+    tab: TabId,
+    /// Who asked, as the engine named them: decisions are kept under it.
+    origin: String,
+    asked: Asked,
+}
+
 /// How long a notice stays told over a page.
 const NOTICE_TIME: Duration = Duration::from_millis(1500);
 
@@ -118,6 +129,8 @@ pub enum Intent {
     ClearDownloads,
     /// Forget this visited page.
     ForgetVisited(String),
+    /// The user answered a page that asked for permission.
+    AnswerPermission(PermissionRequestId, PermissionAnswer),
     ClearHistory,
 }
 
@@ -180,6 +193,14 @@ pub struct Shell {
     downloading: HashMap<DownloadId, TabId>,
     /// The panel of the downloads is open.
     downloads_open: bool,
+    /// What the user decided sites may do.
+    permissions: Permissions,
+    /// What pages ask and the user has not answered, the oldest first.
+    asking: Vec<Asking>,
+    /// The prompt last shown and the tab it was over, kept while it leaves.
+    asked_last: Option<(TabId, Asked)>,
+    /// The prompt is in its place: the page leaves the pointer to it.
+    asking_settled: bool,
     /// The section of the settings last on show: the settings are found as
     /// they were left.
     settings_section: Section,
@@ -219,7 +240,7 @@ impl Shell {
                         // Not while it comes: the page shows through it.
                         if shell.find.is_some() && shell.find_settled {
                             let overlay = Some((bounds, px(find_bar::RADIUS)));
-                            shell.pages.set_overlay(overlay, scale);
+                            shell.pages.set_overlay(Over::FindBar, overlay, scale);
                         }
                     });
                 }),
@@ -283,6 +304,7 @@ impl Shell {
                 Session::new()
             },
             history: profile.load_history(),
+            permissions: profile.load_permissions(),
             keymap,
             settings,
             pages: Pages::new(engine.clone(), host),
@@ -308,6 +330,9 @@ impl Shell {
             downloads: Downloads::new(),
             downloading: HashMap::new(),
             downloads_open: false,
+            asking: Vec::new(),
+            asked_last: None,
+            asking_settled: false,
             settings_section: Section::default(),
             window_title: String::new(),
             save_scheduled: false,
@@ -478,6 +503,7 @@ impl Shell {
                 self.blocking
                     .update(cx, |blocking, cx| blocking.forget_counts(cx));
             }
+            Intent::AnswerPermission(request, answer) => self.answer_permission(request, answer),
             Intent::ForgetVisited(url) => {
                 self.history.forget(&url);
                 self.history_changed();
@@ -627,6 +653,11 @@ impl Shell {
             .filter(|tab| tab.built_in().is_none())
             .map(|tab| tab.url().to_string())
         else {
+            // Such a page has no one to ask: it is told so, not left waiting.
+            if let PageEvent::PermissionRequested { request, .. } = event {
+                self.pages
+                    .answer_permission(request, PermissionAnswer::NotNow);
+            }
             return;
         };
         self.pages.mark_started(tab);
@@ -666,15 +697,14 @@ impl Shell {
                 }
                 return;
             }
-            // The prompt that asks the user is to come. Until it is there
-            // nothing is granted: the page is refused this time, and nothing
-            // is kept of it.
-            PageEvent::PermissionRequested { request, .. } => {
-                self.pages
-                    .answer_permission(request, PermissionAnswer::NotNow);
-                return;
+            PageEvent::PermissionRequested {
+                request,
+                origin,
+                permissions,
+            } => self.permission_requested(tab, &url, request, origin, permissions),
+            PageEvent::PermissionWithdrawn(request) => {
+                self.asking.retain(|asking| asking.asked.request != request);
             }
-            PageEvent::PermissionWithdrawn(_) => return,
             PageEvent::KeyPressed(press) => {
                 self.by_keyboard = true;
                 if let Some(command) = self.keymap.command_for(&keys::chord_of_press(&press)) {
@@ -786,6 +816,11 @@ impl Shell {
         if self.find.is_some() && self.find != in_view {
             self.close_find(true);
         }
+        // A page that is gone took what it asked with it: the engine has
+        // refused it, and says nothing of it.
+        let session = &self.session;
+        self.asking
+            .retain(|asking| session.tab(asking.tab).is_some_and(|tab| tab.has_page()));
         // The pointer is the shell's while something of its own lies over
         // the page.
         self.pages
@@ -976,6 +1011,84 @@ impl Shell {
         }
     }
 
+    /// A page asks for permission: it is answered as the user decided for
+    /// its site, and when they decided nothing, they are asked.
+    fn permission_requested(
+        &mut self,
+        tab: TabId,
+        url: &str,
+        request: PermissionRequestId,
+        origin: String,
+        permissions: Vec<Permission>,
+    ) {
+        // A decision is kept when all that is asked has a name to keep it
+        // under, and the engine knows who asks.
+        let named: Option<Vec<_>> = permissions
+            .iter()
+            .map(|permission| permission_prompt::kept(*permission))
+            .collect();
+        let named = named.filter(|_| !address::site_of(&origin).is_empty());
+        let decided = named.as_ref().and_then(|named| {
+            self.permissions
+                .decision_for(&origin, named.iter().copied())
+        });
+        match decided {
+            Some(Decision::Allowed) => self
+                .pages
+                .answer_permission(request, PermissionAnswer::Allow),
+            Some(Decision::Refused) => self
+                .pages
+                .answer_permission(request, PermissionAnswer::Refuse),
+            None => {
+                // A frame of the page may be who asks: the user is told its
+                // site, and the page's own when the engine knows no better.
+                let site = match address::site_of(&origin) {
+                    "" => address::site_of(url),
+                    site => site,
+                };
+                self.asking.push(Asking {
+                    tab,
+                    asked: Asked {
+                        request,
+                        site: site.to_string().into(),
+                        permissions,
+                        kept: named.is_some(),
+                    },
+                    origin,
+                });
+            }
+        }
+    }
+
+    /// The user answered a prompt: the page is told, and what they decided
+    /// is kept for the site, unless they put it off.
+    fn answer_permission(&mut self, request: PermissionRequestId, answer: PermissionAnswer) {
+        // A prompt on its way out answers nothing.
+        let Some(at) = self
+            .asking
+            .iter()
+            .position(|asking| asking.asked.request == request)
+        else {
+            return;
+        };
+        let asking = self.asking.remove(at);
+        let decision = match answer {
+            PermissionAnswer::Allow => Some(Decision::Allowed),
+            PermissionAnswer::Refuse => Some(Decision::Refused),
+            PermissionAnswer::NotNow => None,
+        };
+        if let Some(decision) = decision.filter(|_| asking.asked.kept) {
+            for permission in &asking.asked.permissions {
+                if let Some(permission) = permission_prompt::kept(*permission) {
+                    self.permissions
+                        .decide(&asking.origin, permission, decision);
+                }
+            }
+            self.profile.save_permissions(&self.permissions);
+        }
+        self.pages.answer_permission(request, answer);
+    }
+
     /// Closes the find bar and leaves nothing marked in the page. `at_once`
     /// when the page it was over is no longer the one in view.
     fn close_find(&mut self, at_once: bool) {
@@ -983,7 +1096,7 @@ impl Shell {
             self.find_at_once = at_once;
             self.find_settled = false;
             self.pages.stop_finding(tab);
-            self.pages.set_overlay(None, 1.);
+            self.pages.set_overlay(Over::FindBar, None, 1.);
             // The bar keeps what it found while it leaves.
         }
     }
@@ -1082,7 +1195,47 @@ impl Render for Shell {
         );
         self.find_settled = finding && find_shown >= 1.;
 
+        // The prompt of the page in view: it comes as a popup does and
+        // leaves faster, showing what it asked while it goes.
+        let asked = self
+            .session
+            .active()
+            .filter(|tab| tab.has_page())
+            .and_then(|tab| self.asking.iter().find(|asking| asking.tab == tab.id()))
+            .map(|asking| (asking.tab, asking.asked.clone()));
+        let asking = asked.is_some();
+        if asking {
+            self.asked_last = asked;
+        }
+        let asking_shown = motion::follow_from(
+            "permission-prompt-shown",
+            0.,
+            if asking { 1. } else { 0. },
+            if asking { Timing::POPUP } else { Timing::FAST },
+            window,
+            cx,
+        );
+        // Not while it comes or goes: the page shows through it.
+        self.asking_settled = asking && asking_shown >= 1.;
+        if !self.asking_settled {
+            self.pages.set_overlay(Over::PermissionPrompt, None, 1.);
+        }
+
         let shell = cx.weak_entity();
+        let on_prompt: permission_prompt::BoundsHandler = Rc::new({
+            let shell = shell.clone();
+            move |bounds, window, cx| {
+                let scale = window.scale_factor();
+                let _ = shell.update(cx, |shell: &mut Shell, _| {
+                    if shell.asking_settled {
+                        let overlay = Some((bounds, px(permission_prompt::RADIUS)));
+                        shell
+                            .pages
+                            .set_overlay(Over::PermissionPrompt, overlay, scale);
+                    }
+                });
+            }
+        });
         let on_intent: IntentHandler = Rc::new({
             let shell = shell.clone();
             move |intent, window, cx| {
@@ -1114,6 +1267,19 @@ impl Render for Shell {
                     element: self.find_bar.clone().into_any_element(),
                     shown: find_shown,
                 }),
+                asking: self
+                    .asked_last
+                    .as_ref()
+                    .filter(|(over, _)| *over == tab.id() && asking_shown > 0.)
+                    .map(|(_, asked)| Floating {
+                        element: PermissionPrompt::new(
+                            asked.clone(),
+                            on_intent.clone(),
+                            on_prompt.clone(),
+                        )
+                        .into_any_element(),
+                        shown: asking_shown,
+                    }),
             },
             Some((_, Some(BuiltIn::Settings))) => Content::BuiltIn(
                 SettingsPage::new(

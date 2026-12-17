@@ -2,7 +2,7 @@
 //! in one directory of their machine.
 
 use anyhow::{Context as _, Result};
-use browser_core::{History, Session, Settings, session::SessionSnapshot, store};
+use browser_core::{History, Permissions, Session, Settings, session::SessionSnapshot, store};
 use std::path::{Path, PathBuf};
 
 /// The product has no name yet: this is the directory it keeps its data in.
@@ -79,6 +79,15 @@ impl Profile {
 
     pub fn save_history(&self, history: &History) {
         self.save("history.json", history);
+    }
+
+    /// What the user decided about what sites may do, or nothing.
+    pub fn load_permissions(&self) -> Permissions {
+        self.load("permissions.json").unwrap_or_default()
+    }
+
+    pub fn save_permissions(&self, permissions: &Permissions) {
+        self.save("permissions.json", permissions);
     }
 
     pub fn load_settings(&self) -> Settings {

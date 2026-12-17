@@ -32,9 +32,21 @@ pub struct Pages {
     /// The colour each page paints behind its content, for those that name one.
     backgrounds: HashMap<TabId, [u8; 3]>,
     area: Option<Rect>,
-    /// Where the shell has something over the page that wants the pointer.
-    overlay: Option<Overlay>,
+    /// Where the shell has something over the page that wants the pointer,
+    /// for each thing it may have there.
+    overlays: [Option<Overlay>; Over::COUNT],
     inert: bool,
+}
+
+/// What the shell may have over a page that wants the pointer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Over {
+    FindBar,
+    PermissionPrompt,
+}
+
+impl Over {
+    const COUNT: usize = 2;
 }
 
 /// The tab a page of the engine belongs to.
@@ -57,7 +69,7 @@ impl Pages {
             outliving: HashSet::new(),
             backgrounds: HashMap::new(),
             area: None,
-            overlay: None,
+            overlays: [None; Over::COUNT],
             inert: false,
         }
     }
@@ -224,10 +236,14 @@ impl Pages {
         self.engine.answer_permission(request, answer);
     }
 
-    /// Where the shell has something of its own over the page that wants the
-    /// pointer, such as the find bar, with the radius of its corners.
-    /// `None` when there is nothing.
-    pub fn set_overlay(&mut self, overlay: Option<(Bounds<Pixels>, Pixels)>, scale: f32) {
+    /// Where the shell has `over` the page, which wants the pointer there,
+    /// with the radius of its corners. `None` when it is not there.
+    pub fn set_overlay(
+        &mut self,
+        over: Over,
+        overlay: Option<(Bounds<Pixels>, Pixels)>,
+        scale: f32,
+    ) {
         let device = |length: Pixels| (f32::from(length) * scale).round() as i32;
         let overlay = overlay.map(|(bounds, radius)| Overlay {
             rect: Rect {
@@ -238,9 +254,11 @@ impl Pages {
             },
             radius: device(radius),
         });
-        if self.overlay != overlay {
-            self.overlay = overlay;
-            self.engine.set_overlays(overlay.into_iter().collect());
+        let place = &mut self.overlays[over as usize];
+        if *place != overlay {
+            *place = overlay;
+            self.engine
+                .set_overlays(self.overlays.iter().flatten().copied().collect());
         }
     }
 
