@@ -134,14 +134,14 @@ The commands:
 
 `new-tab`, `new-private-tab`, `new-private-window`, `close-tab`,
 `reopen-closed-tab`, `next-tab`, `previous-tab`, `move-tab-earlier`,
-`move-tab-later`, `duplicate-tab`, `toggle-pinned`, `edit-address`,
-`copy-address`, `print`, `find-in-page`, `find-next`, `find-previous`,
-`toggle-sidebar`, `toggle-full-screen`, `back`, `forward`, `reload`,
-`reload-fresh`, `stop`, `zoom-in`, `zoom-out`, `reset-zoom`, `open-dev-tools`,
-`view-source`, `toggle-blocking`, `show-blocking`, `go-to-prompt`,
-`keep-peek`, `close-peek`, `show-history`, `show-downloads`, `open-settings`,
-`show-commands`, `next-space`, `previous-space`, `new-space`, `rename-space`,
-`delete-space`.
+`move-tab-later`, `duplicate-tab`, `toggle-pinned`, `put-tab-to-sleep`,
+`edit-address`, `copy-address`, `print`, `find-in-page`, `find-next`,
+`find-previous`, `toggle-sidebar`, `toggle-full-screen`, `back`, `forward`,
+`reload`, `reload-fresh`, `stop`, `zoom-in`, `zoom-out`, `reset-zoom`,
+`open-dev-tools`, `view-source`, `toggle-blocking`, `show-blocking`,
+`go-to-prompt`, `keep-peek`, `close-peek`, `show-history`, `show-downloads`,
+`open-settings`, `show-commands`, `next-space`, `previous-space`, `new-space`,
+`rename-space`, `delete-space`.
 
 ### `styles`: how sites look
 

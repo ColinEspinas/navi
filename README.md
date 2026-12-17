@@ -219,6 +219,9 @@ Two environment variables help while developing:
 - `BROWSER_PROFILE=<directory>` uses another profile, leaving your own tabs
   and history alone.
 - `BROWSER_LOG=info|debug|trace` says more on the terminal.
+- `BROWSER_SLEEP_AFTER=<seconds>` has tabs go to sleep after that many
+  seconds unseen in place of what the settings say, unless they say never,
+  to see it happen. Debug builds only.
 
 Chromium logs to `engine/engine.log` in the profile, and the run before is
 kept as `engine/engine.last.log`: after a crash, that is where the reason is.
