@@ -24,7 +24,7 @@ time. The profile is in:
 
 | System  | Folder                                      |
 | ------- | ------------------------------------------- |
-| Windows | `%LOCALAPPDATA%\Browser\profile\mods`        |
+| Windows | `%LOCALAPPDATA%\Navi\profile\mods`           |
 | macOS   | `~/Library/Application Support/Navi/profile/mods` |
 
 A folder without a `mod.json` is not a mod and is left alone.

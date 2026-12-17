@@ -9,9 +9,15 @@ use browser_core::{
 use std::path::{Path, PathBuf};
 
 /// The directory the browser keeps its data in, among those of the user's
-/// other applications. On Windows it is still the one from before the
-/// product had a name: the profiles that exist are there.
-const DATA_DIRECTORY: &str = if cfg!(windows) { "Browser" } else { "Navi" };
+/// other applications.
+const DATA_DIRECTORY: &str = "Navi";
+
+/// The directory the browser kept its data in on Windows before the
+/// product had a name. A profile found there is moved to [`DATA_DIRECTORY`].
+const FORMER_DATA_DIRECTORY: &str = "Browser";
+
+/// The folder of the profile in the data directory.
+const PROFILE: &str = "profile";
 
 /// Names another directory to use as the profile, for trying things out
 /// without touching one's own tabs and history.
@@ -34,10 +40,15 @@ impl Profile {
                 let directory = PathBuf::from(directory);
                 std::path::absolute(&directory).unwrap_or(directory)
             }
-            None => dirs::data_local_dir()
-                .context("the system names no directory for application data")?
-                .join(DATA_DIRECTORY)
-                .join("profile"),
+            None => {
+                let data = dirs::data_local_dir()
+                    .context("the system names no directory for application data")?;
+                if cfg!(windows) {
+                    moved_from_former(&data)
+                } else {
+                    data.join(DATA_DIRECTORY).join(PROFILE)
+                }
+            }
         };
         std::fs::create_dir_all(&directory)
             .with_context(|| format!("creating the profile in {}", directory.display()))?;
@@ -166,10 +177,110 @@ impl Profile {
     }
 }
 
+/// The profile in `data`, the system's directory for application data,
+/// once the one kept under the former name, if any, has been moved to the
+/// present one. Only the profile is moved, and only when it is the
+/// browser's: what else that generic name holds is left alone. A profile
+/// that cannot be moved now, because a browser from before still runs on
+/// it, is used where it is and moved at a later start.
+fn moved_from_former(data: &Path) -> PathBuf {
+    let present = data.join(DATA_DIRECTORY).join(PROFILE);
+    let former_data = data.join(FORMER_DATA_DIRECTORY);
+    let former = former_data.join(PROFILE);
+    if present.exists() || !is_profile(&former) {
+        return present;
+    }
+    let moved = std::fs::create_dir_all(data.join(DATA_DIRECTORY))
+        .and_then(|()| std::fs::rename(&former, &present));
+    match moved {
+        Ok(()) => {
+            log::info!("the profile was moved to {}", present.display());
+            // The former directory goes if the profile was all it held.
+            let _ = std::fs::remove_dir(&former_data);
+            present
+        }
+        Err(error) => {
+            log::warn!(
+                "the profile could not be moved from {} yet: {error}",
+                former.display()
+            );
+            former
+        }
+    }
+}
+
+/// Whether `directory` is a profile of the browser: it holds the files
+/// only the browser writes there.
+fn is_profile(directory: &Path) -> bool {
+    ["session.json", "settings.json"]
+        .iter()
+        .any(|file| directory.join(file).is_file())
+}
+
 fn set_aside(path: &Path) {
     let mut aside = path.as_os_str().to_owned();
     aside.push(".damaged");
     if let Err(error) = std::fs::rename(path, &aside) {
         log::error!("{} could not be set aside: {error}", path.display());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn write(path: &Path) {
+        fs::create_dir_all(path.parent().expect("a file is in a folder")).expect("folder");
+        fs::write(path, "{}").expect("file");
+    }
+
+    #[test]
+    fn a_profile_under_the_former_name_is_moved_and_the_former_folder_goes() {
+        let data = tempfile::tempdir().expect("folder");
+        write(&data.path().join("Browser/profile/session.json"));
+        write(&data.path().join("Browser/profile/engine/Cookies"));
+        let profile = moved_from_former(data.path());
+        assert_eq!(profile, data.path().join("Navi/profile"));
+        assert!(profile.join("session.json").is_file());
+        assert!(profile.join("engine/Cookies").is_file());
+        assert!(!data.path().join("Browser").exists());
+    }
+
+    #[test]
+    fn what_is_not_the_browser_profile_is_left_where_it_is() {
+        let data = tempfile::tempdir().expect("folder");
+        // Another program's folder of the same generic name.
+        write(&data.path().join("Browser/profile/something-else.db"));
+        write(&data.path().join("Browser/other/file"));
+        assert_eq!(
+            moved_from_former(data.path()),
+            data.path().join("Navi/profile")
+        );
+        assert!(
+            data.path()
+                .join("Browser/profile/something-else.db")
+                .is_file()
+        );
+
+        // What else the former folder holds stays, the profile moves.
+        let data = tempfile::tempdir().expect("folder");
+        write(&data.path().join("Browser/profile/settings.json"));
+        write(&data.path().join("Browser/other/file"));
+        moved_from_former(data.path());
+        assert!(data.path().join("Navi/profile/settings.json").is_file());
+        assert!(data.path().join("Browser/other/file").is_file());
+    }
+
+    #[test]
+    fn a_profile_under_the_present_name_wins() {
+        let data = tempfile::tempdir().expect("folder");
+        write(&data.path().join("Navi/profile/session.json"));
+        write(&data.path().join("Browser/profile/session.json"));
+        assert_eq!(
+            moved_from_former(data.path()),
+            data.path().join("Navi/profile")
+        );
+        assert!(data.path().join("Browser/profile/session.json").is_file());
     }
 }
