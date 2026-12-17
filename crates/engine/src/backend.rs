@@ -187,6 +187,41 @@ fn is_told(url: &str, failed: Option<&Failed>) -> bool {
         && failed.is_none_or(|failed| failed.loading_again || failed.url != url)
 }
 
+/// What the address of a page's source starts with: the address of the page
+/// comes after it.
+const SOURCE: &str = "view-source:";
+
+/// The address to tell for a page whose document came from `url`.
+///
+/// Chromium names where a document came from, which for the source of a
+/// page is the page's own address: told as it is, the source would pass for
+/// a visit to the page. How Chromium would show the address says that it is
+/// the source, and that is what is told then. `entry` is what Chromium
+/// keeps of what the page shows: the address it is at, and that address as
+/// shown. It is heeded only when it is at `url`: the page may be on its way
+/// elsewhere already.
+fn told_as(url: String, entry: Option<(String, String)>) -> String {
+    match entry {
+        Some((at, shown))
+            if at == url
+                && shown
+                    .get(..SOURCE.len())
+                    .is_some_and(|start| start.eq_ignore_ascii_case(SOURCE)) =>
+        {
+            shown
+        }
+        _ => url,
+    }
+}
+
+/// What Chromium keeps of what a page shows: the address it is at, and that
+/// address as it would show it.
+fn shown_entry(browser: &Browser) -> Option<(String, String)> {
+    let entry = browser.host()?.visible_navigation_entry()?;
+    let text = |text: CefStringUserfree| CefString::from(&text).to_string();
+    (entry.is_valid() != 0).then(|| (text(entry.url()), text(entry.display_url())))
+}
+
 /// How a page's own document is asked for the classes and ids it has, until
 /// another document takes its place.
 struct Naming {
@@ -1809,7 +1844,7 @@ wrap_display_handler! {
 
         fn on_address_change(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             frame: Option<&mut Frame>,
             url: Option<&CefString>,
         ) {
@@ -1821,7 +1856,8 @@ wrap_display_handler! {
                     is_told(&url, failed)
                 });
                 if told {
-                    send_page(page, PageEvent::Url(url));
+                    let entry = browser.and_then(|browser| shown_entry(browser));
+                    send_page(page, PageEvent::Url(told_as(url, entry)));
                 }
             }
         }
@@ -3349,6 +3385,32 @@ mod tests {
         ] {
             assert_ne!(load_failure(error), LoadFailure::Untrusted, "{error:?}");
         }
+    }
+
+    #[test]
+    fn the_source_of_a_page_is_told_at_the_address_that_says_so() {
+        let entry = |at: &str, shown: &str| Some((at.to_string(), shown.to_string()));
+        let page = "https://a.example/";
+        assert_eq!(
+            told_as(page.into(), entry(page, "view-source:https://a.example/")),
+            "view-source:https://a.example/"
+        );
+        // A page is told where its document came from, however Chromium
+        // would shorten that for show.
+        assert_eq!(told_as(page.into(), entry(page, "a.example")), page);
+        assert_eq!(told_as(page.into(), None), page);
+        // What Chromium keeps is about another address: the page is on its
+        // way there, and is not there yet.
+        assert_eq!(
+            told_as(
+                page.into(),
+                entry("https://b.example/", "view-source:https://b.example/")
+            ),
+            page
+        );
+        // An address that says so already is told as it is.
+        let source = "view-source:https://a.example/";
+        assert_eq!(told_as(source.into(), entry(page, source)), source);
     }
 
     #[test]
