@@ -60,9 +60,11 @@ impl RenderOnce for PasswordInput {
             (IconName::EyeSlash, "Hide password")
         };
         let field = self.field.clone();
+        // The button is another one once it is pressed: a tooltip that was
+        // on its way would come with the words of the one before.
         let button = Button::new(ElementId::NamedChild(
             Arc::new(self.id.clone()),
-            "visibility".into(),
+            if hidden { "show" } else { "hide" }.into(),
         ))
         .icon(icon)
         .variant(ButtonVariant::Ghost)
