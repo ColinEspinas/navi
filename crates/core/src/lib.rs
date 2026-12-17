@@ -15,6 +15,7 @@ pub mod history;
 pub mod keymap;
 pub mod pages;
 pub mod permissions;
+pub mod search_suggestions;
 pub mod session;
 pub mod settings;
 pub mod store;

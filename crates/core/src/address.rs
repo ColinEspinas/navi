@@ -29,11 +29,23 @@ pub struct SearchEngine {
     pub bang: &'static str,
     /// The search URL, with `%s` where the query goes.
     template: &'static str,
+    /// Where the site is asked what it suggests for a query, with `%s` where
+    /// the query goes. Only for a site that answers there as OpenSearch has
+    /// suggestions written, and at an address of its own: what is typed
+    /// goes to no other site than the one searched.
+    suggestions: Option<&'static str>,
 }
 
 impl SearchEngine {
     pub fn url_for(&self, query: &str) -> String {
         self.template.replace("%s", &encode_query(query))
+    }
+
+    /// The address the site is asked at for what it suggests for `query`.
+    /// `None` for a site that is not known to suggest anything.
+    pub fn suggestions_url_for(&self, query: &str) -> Option<String> {
+        self.suggestions
+            .map(|template| template.replace("%s", &encode_query(query)))
     }
 }
 
@@ -47,41 +59,56 @@ pub const SEARCH_ENGINES: &[SearchEngine] = &[
         name: "DuckDuckGo",
         bang: "ddg",
         template: "https://duckduckgo.com/?q=%s",
+        suggestions: Some("https://duckduckgo.com/ac/?q=%s&type=list"),
     },
     SearchEngine {
         name: "Google",
         bang: "g",
         template: "https://www.google.com/search?q=%s",
+        // Asked as Firefox asks: the answer is the list alone, in UTF-8.
+        suggestions: Some(
+            "https://www.google.com/complete/search?client=firefox&ie=utf-8&oe=utf-8&q=%s",
+        ),
     },
     SearchEngine {
         name: "Wikipedia",
         bang: "w",
         template: "https://en.wikipedia.org/wiki/Special:Search?search=%s",
+        // The titles of its pages: a search for one goes to the page.
+        suggestions: Some(
+            "https://en.wikipedia.org/w/api.php?action=opensearch&format=json&namespace=0&limit=10&search=%s",
+        ),
     },
     SearchEngine {
         name: "GitHub",
         bang: "gh",
         template: "https://github.com/search?q=%s",
+        suggestions: None,
     },
     SearchEngine {
         name: "YouTube",
         bang: "yt",
         template: "https://www.youtube.com/results?search_query=%s",
+        // YouTube suggests from an address of Google's, not from its own.
+        suggestions: None,
     },
     SearchEngine {
         name: "MDN",
         bang: "mdn",
         template: "https://developer.mozilla.org/search?q=%s",
+        suggestions: None,
     },
     SearchEngine {
         name: "crates.io",
         bang: "crates",
         template: "https://crates.io/search?q=%s",
+        suggestions: None,
     },
     SearchEngine {
         name: "npm",
         bang: "npm",
         template: "https://www.npmjs.com/search?q=%s",
+        suggestions: None,
     },
 ];
 
@@ -665,6 +692,45 @@ mod tests {
         );
         let unicode = resolve("café").expect("text was typed");
         assert_eq!(unicode.url(), "https://duckduckgo.com/?q=caf%C3%A9");
+    }
+
+    #[test]
+    fn a_site_that_suggests_is_asked_at_an_address_of_its_own() {
+        let asked = |bang: &str, query: &str| {
+            search_engine(bang)
+                .expect("a known engine")
+                .suggestions_url_for(query)
+        };
+        assert_eq!(
+            asked("ddg", "c++ & rust/go").as_deref(),
+            Some("https://duckduckgo.com/ac/?q=c%2B%2B+%26+rust%2Fgo&type=list")
+        );
+        assert_eq!(
+            asked("g", "café").as_deref(),
+            Some(
+                "https://www.google.com/complete/search?client=firefox&ie=utf-8&oe=utf-8&q=caf%C3%A9"
+            )
+        );
+        assert_eq!(
+            asked("w", "rust book").as_deref(),
+            Some(
+                "https://en.wikipedia.org/w/api.php?action=opensearch&format=json&namespace=0&limit=10&search=rust+book"
+            )
+        );
+        for bang in ["gh", "yt", "mdn", "crates", "npm"] {
+            assert_eq!(asked(bang, "rust"), None, "{bang}");
+        }
+        // What is typed goes to the site searched and to no other.
+        for engine in SEARCH_ENGINES {
+            if let Some(asked) = engine.suggestions_url_for("rust") {
+                assert_eq!(
+                    site_of(&asked),
+                    site_of(&engine.url_for("rust")),
+                    "{}",
+                    engine.name
+                );
+            }
+        }
     }
 
     #[test]
