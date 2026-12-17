@@ -7,8 +7,9 @@
 //! pressed and pulled is carried under the pointer, drawn by its list as it
 //! looks there. Its place among the others stays, empty, and goes where the
 //! tab would land, while the others travel to make that room. Let go, the
-//! tab is there. Let go to the side of the list, it is where it was. A press
-//! that pulled the tab nowhere is still a click on it.
+//! tab is there. Let go to the side of the list, it is where it was, and so
+//! it is when Escape ends the drag ([`cancel`]). A press that pulled the tab
+//! nowhere is still a click on it.
 //!
 //! A list asks for its [`TabDrag`] each time it is drawn and learns from it
 //! all it has to draw. Nothing is changed here: what the user let go is
@@ -17,6 +18,7 @@
 //! The drag itself is GPUI's. It tells a press from a pull, draws what is
 //! carried at the pointer, and ends when the button is let go, wherever that
 //! is. While it lasts it shows no tooltip, and nothing is under the pointer.
+//! Tabs are all that is carried in the window.
 
 use crate::shell::{Intent, IntentHandler};
 use browser_core::TabId;
@@ -158,6 +160,19 @@ fn travels(held: bool, dragging: bool, regrouped: bool, instant: bool) -> bool {
     (held && dragging) || ((held || regrouped) && !instant)
 }
 
+/// Whether a tab is carried, in a list of the window.
+pub fn in_progress(cx: &App) -> bool {
+    cx.has_active_drag()
+}
+
+/// Ends the drag in progress with nothing asked for: the tab that was
+/// carried is where it was, and the others go back to their places. Says
+/// whether there was a drag to end. The button that is still held does
+/// nothing more: neither a click when it is let go, nor another drag.
+pub fn cancel(window: &mut Window, cx: &mut App) -> bool {
+    cx.stop_active_drag(window)
+}
+
 /// The tab a drag carries: what GPUI's drag holds.
 struct DraggedTab(TabId);
 
@@ -239,7 +254,7 @@ impl TabDrag {
         cx: &mut App,
     ) -> Self {
         let kept = window.use_keyed_state(key, cx, |_, _| Kept::default());
-        let dragging = cx.has_active_drag();
+        let dragging = in_progress(cx);
         let pointer = window.mouse_position();
         let groups: HashMap<TabId, usize> = tabs
             .iter()
@@ -254,7 +269,8 @@ impl TabDrag {
                 instant,
             );
             kept.groups = groups;
-            // GPUI ended the drag: the tab was let go away from the list.
+            // GPUI ended the drag: the tab was let go away from the list, or
+            // Escape put it back.
             if !dragging {
                 kept.held = None;
             }
@@ -382,7 +398,18 @@ impl TabDrag {
             let let_go = let_go.clone();
             move |_, window, cx| let_go(window, cx)
         })
-        .on_mouse_up_out(MouseButton::Left, move |_, window, cx| let_go(window, cx))
+        .on_mouse_up_out(MouseButton::Left, {
+            let kept = self.kept.clone();
+            move |_, window, cx| {
+                if in_progress(cx) {
+                    let_go(window, cx);
+                } else {
+                    // The drag was ended before the button was let go, by
+                    // Escape: letting go asks for nothing more.
+                    kept.update(cx, |kept, _| kept.held = None);
+                }
+            }
+        })
     }
 }
 

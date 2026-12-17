@@ -38,7 +38,7 @@ use crate::{
     sidebar::Sidebar,
     sign_in_prompt::{self, SignInPrompt, SignInPromptEvent},
     stopped_page::StoppedPage,
-    system,
+    system, tab_drag,
     tab_face::TabFace,
     tab_menu,
     tab_strip::TabStrip,
@@ -301,6 +301,9 @@ pub struct Shell {
     /// The user last pressed a key, in the shell or in a page, and did not
     /// use the pointer since.
     by_keyboard: bool,
+    /// A tab is carried among the others: the keys are kept from the page
+    /// until it is let go.
+    carrying: bool,
     notice: Option<PageNotice>,
     /// The tab whose page the blocker's panel is open for.
     blocking_panel: Option<TabId>,
@@ -485,6 +488,7 @@ impl Shell {
             keyboard: None,
             sidebar_folded: false,
             by_keyboard: false,
+            carrying: false,
             notice: None,
             blocking_panel: None,
             downloads,
@@ -1735,7 +1739,11 @@ impl Shell {
             (None, Some(tab)) if self.find == Some(tab.id()) => Keyboard::Find(tab.id()),
             // A page that stopped working takes no keys: the shell hears
             // those that bring it back.
-            (None, Some(tab)) if tab.has_working_page() => Keyboard::Page(tab.id()),
+            // Nor does a page while a tab is carried: Escape puts the tab
+            // back, and a page would keep that key to itself.
+            (None, Some(tab)) if tab.has_working_page() && !self.carrying => {
+                Keyboard::Page(tab.id())
+            }
             (None, _) => Keyboard::Shell,
         }
     }
@@ -2103,6 +2111,22 @@ impl Shell {
         }
     }
 
+    /// Hears a key before what has the keys does. Escape, while a tab is
+    /// carried, puts the tab back where it was and does nothing else: what
+    /// is open stays open.
+    fn key_down_first(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.keystroke.key == "escape" && tab_drag::cancel(window, cx) {
+            cx.stop_propagation();
+            self.by_keyboard = true;
+            cx.notify();
+        }
+    }
+
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let command = keys::chord_of_keystroke(&event.keystroke)
             .and_then(|chord| self.keymap.command_for(&chord));
@@ -2117,6 +2141,27 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors();
+
+        // The keys are kept from the page while a tab is carried, and go
+        // back to it once the tab is let go. The drag is GPUI's, which has
+        // the window drawn when one starts and when it ends: that is all it
+        // tells of it.
+        let carrying = tab_drag::in_progress(cx);
+        if carrying != self.carrying {
+            self.carrying = carrying;
+            // It is the pointer that takes a tab, whatever key was pressed
+            // before.
+            if carrying {
+                self.by_keyboard = false;
+            }
+            // The engine is told once the frame is drawn, not from inside
+            // it.
+            cx.defer_in(window, |shell, window, cx| {
+                if shell.keyboard != Some(shell.keyboard_owner()) {
+                    shell.give_keyboard(window, cx);
+                }
+            });
+        }
 
         // A context menu comes as a popup does and leaves faster, and at
         // once when a key closed it.
@@ -2487,6 +2532,7 @@ impl Render for Shell {
             .text_size(px(tokens::TEXT_SM))
             .text_color(colors.ink)
             .track_focus(&self.focus_handle)
+            .capture_key_down(cx.listener(Self::key_down_first))
             .on_key_down(cx.listener(Self::key_down))
             .child(layout)
             // Drawn after everything else, so over it, and kept inside the
