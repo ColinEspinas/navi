@@ -3359,12 +3359,7 @@ impl Render for Shell {
             self.peek_leaving = None;
         }
         let leaving = self.peek_leaving.as_ref().filter(|leaving| {
-            peek.is_none()
-                && !self
-                    .session
-                    .tabs()
-                    .iter()
-                    .any(|tab| tab.id() == leaving.id())
+            peek.is_none() && !self.session.all_tabs().any(|tab| tab.id() == leaving.id())
         });
         let peeked = peek.or(leaving).map(|peek| {
             // The card is filled until its page is in it, with something
