@@ -46,15 +46,15 @@ version see the [README](../README.md); for how it is built, see
   the address field says "Private". What is downloaded stays, and stays
   listed. It does not hide the user from the sites they visit, nor from
   their network.
-- Private windows: "New private window", in the command bar, opens another
+- Private windows: "New private window" (`Alt+Shift+N`) opens another
   window of the browser whose every tab is private, as a private tab is, and
   marked so. Nothing of it is kept: the session it has is not saved, and it
   is not reopened at the next start. It closes with its last tab, and there
   may be as many as the user likes. What sites store for private tabs is
   shared by those of every window, and gone when the last of them closes.
   The window the browser starts with stays the one whose tabs are kept, and
-  the browser quits when its last window closes. A private window has no key
-  of its own: a mod can give `new-private-window` one.
+  the browser quits when its last window closes. `Ctrl+Shift+N` stays the
+  private tab's, so the window takes `Alt+Shift+N` (`⌥⇧⌘N` on a Mac).
 - Spaces: the tabs of a window are in spaces, each with its own pinned tabs,
   its other tabs and its active tab, under a name and a mark: an icon and,
   if the user gives it one, a colour that tints it. A window shows one space
@@ -74,10 +74,11 @@ version see the [README](../README.md); for how it is built, see
   and a colour; "Delete space" closes the space's tabs, asking first when it
   has some, and they can be reopened as any closed tab. A window keeps its
   last space. A tab goes to another space from its menu, or by being
-  dragged onto that space's mark in the sidebar. None of these has a
-  key: `Ctrl+Alt` is `AltGr` on many keyboards, `Alt+Shift` changes the
-  keyboard's language on Windows, and the others free are a page's or an
-  editor's. A mod can give them some. A private window has no spaces: its
+  dragged onto that space's mark in the sidebar. `Alt+Shift+Right` and
+  `Alt+Shift+Left` (`⌃⌥→` and `⌃⌥←` on a Mac) go to the next and previous
+  space, as Arc's `Ctrl+Alt` arrows do; a page that has its own use for them,
+  as a code editor, keeps them. New, rename and delete have no key; a mod
+  can give them some. A private window has no spaces: its
   tabs are one set. A session saved before there were spaces comes back as
   one space.
 - A tab's menu: the other button on a tab, in the sidebar or in the strip,
@@ -85,7 +86,7 @@ version see the [README](../README.md); for how it is built, see
   view: reload it, duplicate it, pin or unpin it, copy its address, move
   it to another space, put it to sleep, close it, or close every other tab
   that is not pinned. The tab in view is
-  duplicated by a command too, run by its name: it has no chord.
+  duplicated with `Ctrl+Shift+K` too, as in Edge.
 - The session is restored on start, with its spaces and the space that was
   shown; only the active tab of that space is loaded, the others stay asleep
   until used.
@@ -128,7 +129,7 @@ version see the [README](../README.md); for how it is built, see
 - Split view: two tabs side by side in the page area. "Open in split
   view" in a tab's menu shows that tab on the right of the one in view;
   "Split with new tab" in the menu of the tab in view, or the "Split view"
-  command, shows a new tab there, with the command bar open in it. The
+  command (`Alt+Shift+V`), shows a new tab there, with the command bar open in it. The
   two open from the tab that was alone, and close back to one, in one move;
   each page is put in its place once its frame is there. A divider between
   them resizes them, down to a width a page can still be read in, and a
@@ -138,7 +139,7 @@ version see the [README](../README.md); for how it is built, see
   Going to either tab shows both; going to another tab leaves the split as
   it is. The two stand together in the sidebar and the tab strip, framed as
   one, and move together. "Unsplit view" in the menu of either, or the
-  "Unsplit view" command, shows them one at a time again; closing one, putting
+  "Unsplit view" command (`Alt+Shift+U`), shows them one at a time again; closing one, putting
   it to sleep or moving it to another space does too. A split is of pinned
   tabs or of others, not both. It is kept with the session, with the share
   each side has, unless one side is private; a private window splits its
@@ -239,8 +240,11 @@ version see the [README](../README.md); for how it is built, see
 - The usual keys while a page has the keyboard: close, reopen, next and
   previous tab, tab by number, back, forward, reload, zoom, print, developer
   tools. A page that has its own use for `Ctrl+P`, `Ctrl+D`, `Ctrl+U`,
-  `Ctrl+O`, Escape or the keys that find keeps it.
-  While a page loads, the button that reloads stops it instead.
+  `Ctrl+O`, `Ctrl+Shift+K`, Escape or the keys that find keeps it.
+  While a page loads, the button that reloads stops it instead; on a Mac
+  `⌘.` stops it too. A PC has no key for it: Escape closes the peek.
+- A PC gives with `Alt+Shift` what a Mac gives with `⌃⌥` (split view, the
+  spaces): `Ctrl+Alt` is `AltGr` on many keyboards.
 
 ## What a page asks the user
 
@@ -313,8 +317,10 @@ version see the [README](../README.md); for how it is built, see
   none highlighted, Enter is the page's. Nothing is filled without the user
   choosing. A frame of
   another origin inside the page is filled only with the logins of its own
-  origin. The command "Fill password" (`fill-password`) fills the field the
-  user was last in with the one login there is, or opens the list.
+  origin. The command "Fill password" (`fill-password`, `Ctrl+Shift+L` as
+  in Bitwarden) fills the field the user was last in with the one login
+  there is, or opens the list. A page that has its own use for the key
+  keeps it.
 - The passwords are kept in `passwords.vault` in the profile, encrypted
   (XChaCha20-Poly1305) under a random key the system keeps for the user's
   account: the Credential Manager on Windows, the keychain on macOS. A copy

@@ -131,7 +131,8 @@ The short version. Every behaviour is described in
 The ones used most, as a Windows keyboard has them. The settings list all of
 them. On a Mac they are given with `⌘` where another browser there would:
 `⌘T`, `⌘L`, `⌘W`, `⌘⇧T`, `⌘F`, `⌘[` and `⌘]` for back and forward, `⌘,`
-for the settings, and `⌃Tab` from tab to tab.
+for the settings, and `⌃Tab` from tab to tab. Keys a PC gives with
+`Alt+Shift` a Mac gives with `⌃⌥`, and `⌘.` stops a page loading.
 
 | Keys | What they do |
 | --- | --- |
@@ -144,9 +145,12 @@ for the settings, and `⌃Tab` from tab to tab.
 | `Ctrl+1` to `Ctrl+8`, `Ctrl+9` | Tab by position, last tab |
 | `Ctrl+Shift+Page Up`, `Ctrl+Shift+Page Down` | Move the tab earlier or later |
 | `Ctrl+D` | Pin or unpin the tab |
+| `Ctrl+Shift+K` | Duplicate the tab |
+| `Alt+Shift+V`, `Alt+Shift+U` | Split view, unsplit view |
+| `Alt+Shift+Right`, `Alt+Shift+Left` | Next and previous space |
 | `Shift` and a click on a link | Peek at the link |
 | `Ctrl+O`, `Esc` | Make a tab of the peek, close the peek |
-| `Ctrl+Shift+N` | New private tab |
+| `Ctrl+Shift+N`, `Alt+Shift+N` | New private tab, new private window |
 | `Ctrl+Shift+B` | Fold or unfold the sidebar |
 | `F11` | Full screen |
 | `Alt+Left`, `Alt+Right` | Back and forward |
@@ -156,10 +160,12 @@ for the settings, and `⌃Tab` from tab to tab.
 | `Ctrl+Shift+C` | Copy the page's address |
 | `Ctrl+H`, `Ctrl+J`, `Ctrl+,` | History, downloads, settings |
 | `Ctrl+U`, `F12` | View source, developer tools |
+| `Ctrl+Shift+L` | Fill a saved password |
 | `Alt+Shift+A` | Give the keys to the prompt a page shows, and back |
 
 A page that has its own use for `Ctrl+F`, `Ctrl+G`, `Ctrl+P`, `Ctrl+D`,
-`Ctrl+U`, `Ctrl+O` or `Esc` keeps it. `Ctrl+K`, `Ctrl+B` and `Ctrl+S` are left to web
+`Ctrl+U`, `Ctrl+O`, `Esc`, `Ctrl+Shift+K`, `Ctrl+Shift+L` or
+`Alt+Shift+Left`/`Right` keeps it. `Ctrl+K`, `Ctrl+B` and `Ctrl+S` are left to web
 applications.
 
 ## Status

@@ -125,18 +125,17 @@ impl Chord {
             return Err(NotGivable::Systems);
         }
         // The chords every program edits text with: given a command, they
-        // would no longer copy, paste or undo in a field or a page.
-        let primary = match keyboard {
-            Keyboard::Pc => "ctrl-",
-            Keyboard::Mac => "cmd-",
+        // would no longer copy, paste or undo in a field or a page. A Mac
+        // redoes with Shift+Command+Z alone: its browsers show the history
+        // with Command+Y.
+        let (primary, redo) = match keyboard {
+            Keyboard::Pc => ("ctrl-", ["ctrl-shift-z", "ctrl-y"].as_slice()),
+            Keyboard::Mac => ("cmd-", ["shift-cmd-z"].as_slice()),
         };
-        let edits = ["c", "x", "v", "a", "z", "y"]
+        let edits = ["c", "x", "v", "a", "z"]
             .iter()
             .map(|key| format!("{primary}{key}"))
-            .chain([match keyboard {
-                Keyboard::Pc => "ctrl-shift-z".to_string(),
-                Keyboard::Mac => "shift-cmd-z".to_string(),
-            }]);
+            .chain(redo.iter().map(|redo| redo.to_string()));
         if edits.into_iter().any(|edit| edit == written) {
             return Err(NotGivable::Edits);
         }
@@ -312,10 +311,16 @@ impl Keymap {
     /// print, and its own use for `ctrl-d` and `ctrl-u`. So are the two of
     /// a peek: Escape closes what a page has open before it closes the peek
     /// the page is in, and a page that opens a file with `ctrl-o` keeps it.
+    /// So are the chords that duplicate a tab, go from space to space and
+    /// fill a password: chat applications, code editors and word processors
+    /// in pages use them too.
     ///
     /// On a Mac they are the ones its browsers have taught instead: given
     /// with Command, and without the function keys, which are the system's
-    /// there.
+    /// there. `ctrl-alt` is AltGr on a PC and gives no command there, so
+    /// what a Mac gives with Control and Option a PC gives with Alt and
+    /// Shift. Stop has no key on a PC: Escape, its key in other browsers,
+    /// closes the peek.
     pub fn standard() -> Self {
         Self::standard_for(Keyboard::here())
     }
@@ -330,52 +335,7 @@ impl Keymap {
 
     fn standard_mac() -> Self {
         let mut keymap = Self::default();
-        let bindings = [
-            ("cmd-t", Command::NewTab),
-            ("cmd-shift-n", Command::NewPrivateTab),
-            ("cmd-w", Command::CloseTab),
-            ("cmd-shift-t", Command::ReopenClosedTab),
-            ("ctrl-tab", Command::NextTab),
-            ("cmd-alt-right", Command::NextTab),
-            ("ctrl-pagedown", Command::NextTab),
-            ("ctrl-shift-tab", Command::PreviousTab),
-            ("cmd-alt-left", Command::PreviousTab),
-            ("ctrl-pageup", Command::PreviousTab),
-            ("ctrl-shift-pageup", Command::MoveTabEarlier),
-            ("ctrl-shift-pagedown", Command::MoveTabLater),
-            ("cmd-d", Command::TogglePinned),
-            ("cmd-9", Command::SelectLastTab),
-            ("cmd-l", Command::EditAddress),
-            ("cmd-shift-c", Command::CopyAddress),
-            ("cmd-p", Command::Print),
-            ("cmd-f", Command::FindInPage),
-            ("cmd-g", Command::FindNext),
-            ("cmd-shift-g", Command::FindPrevious),
-            ("cmd-shift-b", Command::ToggleSidebar),
-            ("ctrl-cmd-f", Command::ToggleFullScreen),
-            ("cmd-[", Command::Back),
-            ("cmd-]", Command::Forward),
-            ("cmd-r", Command::Reload),
-            ("cmd-shift-r", Command::ReloadFresh),
-            ("cmd-=", Command::ZoomIn),
-            ("cmd--", Command::ZoomOut),
-            ("cmd-0", Command::ResetZoom),
-            ("cmd-alt-i", Command::OpenDevTools),
-            ("cmd-alt-u", Command::ViewSource),
-            ("cmd-shift-p", Command::ShowCommands),
-            ("cmd-y", Command::ShowHistory),
-            ("cmd-shift-j", Command::ShowDownloads),
-            ("ctrl-shift-a", Command::GoToPrompt),
-            ("cmd-,", Command::OpenSettings),
-            ("escape", Command::ClosePeek),
-            ("cmd-o", Command::KeepPeek),
-        ];
-        for (chord, command) in bindings {
-            keymap.bind(
-                chord.parse().expect("the standard chords are well formed"),
-                command,
-            );
-        }
+        keymap.bind_all(MAC_KEYS);
         for position in 1..=8u8 {
             let chord = Chord::primary(position.to_string(), Keyboard::Mac);
             keymap.bind(chord, Command::SelectTab(position));
@@ -390,6 +350,10 @@ impl Keymap {
             "cmd-shift-g",
             "escape",
             "cmd-o",
+            "cmd-shift-k",
+            "ctrl-alt-right",
+            "ctrl-alt-left",
+            "cmd-shift-l",
         ]
         .map(|chord| chord.parse().expect("the standard chords are well formed"))
         .to_vec();
@@ -398,58 +362,7 @@ impl Keymap {
 
     fn standard_pc() -> Self {
         let mut keymap = Self::default();
-        let bindings = [
-            ("ctrl-t", Command::NewTab),
-            ("ctrl-shift-n", Command::NewPrivateTab),
-            ("ctrl-w", Command::CloseTab),
-            ("ctrl-f4", Command::CloseTab),
-            ("ctrl-shift-t", Command::ReopenClosedTab),
-            ("ctrl-tab", Command::NextTab),
-            ("ctrl-pagedown", Command::NextTab),
-            ("ctrl-shift-tab", Command::PreviousTab),
-            ("ctrl-pageup", Command::PreviousTab),
-            ("ctrl-shift-pageup", Command::MoveTabEarlier),
-            ("ctrl-shift-pagedown", Command::MoveTabLater),
-            ("ctrl-d", Command::TogglePinned),
-            ("ctrl-9", Command::SelectLastTab),
-            ("ctrl-l", Command::EditAddress),
-            ("alt-d", Command::EditAddress),
-            ("f6", Command::EditAddress),
-            ("ctrl-shift-c", Command::CopyAddress),
-            ("ctrl-p", Command::Print),
-            ("ctrl-f", Command::FindInPage),
-            ("f3", Command::FindNext),
-            ("shift-f3", Command::FindPrevious),
-            ("ctrl-g", Command::FindNext),
-            ("ctrl-shift-g", Command::FindPrevious),
-            ("ctrl-shift-b", Command::ToggleSidebar),
-            ("f11", Command::ToggleFullScreen),
-            ("alt-left", Command::Back),
-            ("alt-right", Command::Forward),
-            ("ctrl-r", Command::Reload),
-            ("f5", Command::Reload),
-            ("ctrl-shift-r", Command::ReloadFresh),
-            ("ctrl-f5", Command::ReloadFresh),
-            ("ctrl-=", Command::ZoomIn),
-            ("ctrl--", Command::ZoomOut),
-            ("ctrl-0", Command::ResetZoom),
-            ("f12", Command::OpenDevTools),
-            ("ctrl-shift-i", Command::OpenDevTools),
-            ("ctrl-u", Command::ViewSource),
-            ("ctrl-shift-p", Command::ShowCommands),
-            ("ctrl-h", Command::ShowHistory),
-            ("ctrl-j", Command::ShowDownloads),
-            ("alt-shift-a", Command::GoToPrompt),
-            ("escape", Command::ClosePeek),
-            ("ctrl-o", Command::KeepPeek),
-            ("ctrl-,", Command::OpenSettings),
-        ];
-        for (chord, command) in bindings {
-            keymap.bind(
-                chord.parse().expect("the standard chords are well formed"),
-                command,
-            );
-        }
+        keymap.bind_all(PC_KEYS);
         for position in 1..=8u8 {
             let chord = Chord::new(position.to_string(), true, false, false);
             keymap.bind(chord, Command::SelectTab(position));
@@ -463,8 +376,21 @@ impl Keymap {
             Chord::new("g", true, true, false),
             Chord::new("escape", false, false, false),
             Chord::new("o", true, false, false),
+            Chord::new("k", true, true, false),
+            Chord::new("right", false, true, true),
+            Chord::new("left", false, true, true),
+            Chord::new("l", true, true, false),
         ];
         keymap
+    }
+
+    fn bind_all(&mut self, bindings: &[(&str, Command)]) {
+        for (chord, command) in bindings {
+            self.bind(
+                chord.parse().expect("the standard chords are well formed"),
+                *command,
+            );
+        }
     }
 
     /// Makes `chord` run `command`, instead of what it ran before.
@@ -529,6 +455,112 @@ impl Keymap {
             .filter(|chord| self.page_first.contains(chord))
     }
 }
+
+/// The keys a Mac comes with, but those that go to a tab by its place.
+const MAC_KEYS: &[(&str, Command)] = &[
+    ("cmd-t", Command::NewTab),
+    ("cmd-shift-n", Command::NewPrivateTab),
+    ("alt-shift-cmd-n", Command::NewPrivateWindow),
+    ("cmd-w", Command::CloseTab),
+    ("cmd-shift-t", Command::ReopenClosedTab),
+    ("ctrl-tab", Command::NextTab),
+    ("cmd-alt-right", Command::NextTab),
+    ("ctrl-pagedown", Command::NextTab),
+    ("ctrl-shift-tab", Command::PreviousTab),
+    ("cmd-alt-left", Command::PreviousTab),
+    ("ctrl-pageup", Command::PreviousTab),
+    ("ctrl-shift-pageup", Command::MoveTabEarlier),
+    ("ctrl-shift-pagedown", Command::MoveTabLater),
+    ("cmd-shift-k", Command::DuplicateTab),
+    ("cmd-d", Command::TogglePinned),
+    ("ctrl-alt-v", Command::SplitView),
+    ("ctrl-alt-u", Command::UnsplitView),
+    ("ctrl-alt-right", Command::NextSpace),
+    ("ctrl-alt-left", Command::PreviousSpace),
+    ("cmd-9", Command::SelectLastTab),
+    ("cmd-l", Command::EditAddress),
+    ("cmd-shift-c", Command::CopyAddress),
+    ("cmd-p", Command::Print),
+    ("cmd-f", Command::FindInPage),
+    ("cmd-g", Command::FindNext),
+    ("cmd-shift-g", Command::FindPrevious),
+    ("cmd-shift-b", Command::ToggleSidebar),
+    ("ctrl-cmd-f", Command::ToggleFullScreen),
+    ("cmd-[", Command::Back),
+    ("cmd-]", Command::Forward),
+    ("cmd-r", Command::Reload),
+    ("cmd-shift-r", Command::ReloadFresh),
+    ("cmd-.", Command::Stop),
+    ("cmd-=", Command::ZoomIn),
+    ("cmd--", Command::ZoomOut),
+    ("cmd-0", Command::ResetZoom),
+    ("cmd-alt-i", Command::OpenDevTools),
+    ("cmd-alt-u", Command::ViewSource),
+    ("cmd-shift-p", Command::ShowCommands),
+    ("cmd-y", Command::ShowHistory),
+    ("cmd-shift-j", Command::ShowDownloads),
+    ("ctrl-shift-a", Command::GoToPrompt),
+    ("cmd-,", Command::OpenSettings),
+    ("cmd-shift-l", Command::FillPassword),
+    ("escape", Command::ClosePeek),
+    ("cmd-o", Command::KeepPeek),
+];
+
+/// The keys any other keyboard comes with, but those that go to a tab by
+/// its place.
+const PC_KEYS: &[(&str, Command)] = &[
+    ("ctrl-t", Command::NewTab),
+    ("ctrl-shift-n", Command::NewPrivateTab),
+    ("alt-shift-n", Command::NewPrivateWindow),
+    ("ctrl-w", Command::CloseTab),
+    ("ctrl-f4", Command::CloseTab),
+    ("ctrl-shift-t", Command::ReopenClosedTab),
+    ("ctrl-tab", Command::NextTab),
+    ("ctrl-pagedown", Command::NextTab),
+    ("ctrl-shift-tab", Command::PreviousTab),
+    ("ctrl-pageup", Command::PreviousTab),
+    ("ctrl-shift-pageup", Command::MoveTabEarlier),
+    ("ctrl-shift-pagedown", Command::MoveTabLater),
+    ("ctrl-shift-k", Command::DuplicateTab),
+    ("ctrl-d", Command::TogglePinned),
+    ("alt-shift-v", Command::SplitView),
+    ("alt-shift-u", Command::UnsplitView),
+    ("alt-shift-right", Command::NextSpace),
+    ("alt-shift-left", Command::PreviousSpace),
+    ("ctrl-9", Command::SelectLastTab),
+    ("ctrl-l", Command::EditAddress),
+    ("alt-d", Command::EditAddress),
+    ("f6", Command::EditAddress),
+    ("ctrl-shift-c", Command::CopyAddress),
+    ("ctrl-p", Command::Print),
+    ("ctrl-f", Command::FindInPage),
+    ("f3", Command::FindNext),
+    ("shift-f3", Command::FindPrevious),
+    ("ctrl-g", Command::FindNext),
+    ("ctrl-shift-g", Command::FindPrevious),
+    ("ctrl-shift-b", Command::ToggleSidebar),
+    ("f11", Command::ToggleFullScreen),
+    ("alt-left", Command::Back),
+    ("alt-right", Command::Forward),
+    ("ctrl-r", Command::Reload),
+    ("f5", Command::Reload),
+    ("ctrl-shift-r", Command::ReloadFresh),
+    ("ctrl-f5", Command::ReloadFresh),
+    ("ctrl-=", Command::ZoomIn),
+    ("ctrl--", Command::ZoomOut),
+    ("ctrl-0", Command::ResetZoom),
+    ("f12", Command::OpenDevTools),
+    ("ctrl-shift-i", Command::OpenDevTools),
+    ("ctrl-u", Command::ViewSource),
+    ("ctrl-shift-p", Command::ShowCommands),
+    ("ctrl-h", Command::ShowHistory),
+    ("ctrl-j", Command::ShowDownloads),
+    ("alt-shift-a", Command::GoToPrompt),
+    ("escape", Command::ClosePeek),
+    ("ctrl-o", Command::KeepPeek),
+    ("ctrl-,", Command::OpenSettings),
+    ("ctrl-shift-l", Command::FillPassword),
+];
 
 /// The user's own changes to which key runs which command, made in the
 /// settings. They come after the mods', so the user has the last word: a
@@ -703,6 +735,9 @@ mod tests {
         );
         // A Mac's Control is not its editing key.
         assert_eq!(chord("ctrl-c").givable(Keyboard::Mac), Ok(()));
+        // Ctrl+Y redoes on a PC; Command+Y shows the history on a Mac.
+        assert_eq!(chord("ctrl-y").givable(pc), Err(NotGivable::Edits));
+        assert_eq!(chord("cmd-y").givable(Keyboard::Mac), Ok(()));
     }
 
     #[test]
@@ -859,10 +894,14 @@ mod tests {
         assert_eq!(mac.command_for(&chord("ctrl-t")), None);
         // Going from tab to tab is with Control there too.
         assert_eq!(mac.command_for(&chord("ctrl-tab")), Some(Command::NextTab));
-        // Every command with keys at one keyboard has some at the other.
+        // Every command with keys at one keyboard has some at the other,
+        // but stop: Escape, its key at a PC, closes the peek there.
         for (keymap, other) in [(&pc, &mac), (&mac, &pc)] {
             for bound in keymap.chords() {
                 let command = keymap.command_for(bound).expect("a bound chord");
+                if command == Command::Stop {
+                    continue;
+                }
                 assert!(
                     other.chord_for(command).is_some(),
                     "{command:?} has no keys"
@@ -990,26 +1029,95 @@ mod tests {
     }
 
     #[test]
-    fn duplicating_a_tab_has_no_chord_until_it_is_given_one() {
-        // Browsers have taught no chord for it: it is run by its name, in
-        // the command bar.
-        let mut keymap = Keymap::standard_for(Keyboard::Pc);
-        assert_eq!(keymap.chord_for(Command::DuplicateTab), None);
-        assert!(
-            keymap
-                .chords()
-                .all(|chord| keymap.command_for(chord) != Some(Command::DuplicateTab))
+    fn duplicating_a_tab_is_edge_s_chord_and_the_page_s_first() {
+        for (keyboard, text, shown) in [
+            (Keyboard::Pc, "ctrl-shift-k", "Ctrl+Shift+K"),
+            (Keyboard::Mac, "cmd-shift-k", "⇧+⌘+K"),
+        ] {
+            let keymap = Keymap::standard_for(keyboard);
+            let duplicate = chord(text);
+            assert_eq!(keymap.command_for(&duplicate), Some(Command::DuplicateTab));
+            // A chat in a page that lists its conversations with it keeps it.
+            assert!(keymap.page_first().any(|first| *first == duplicate));
+            let first = keymap.chord_for(Command::DuplicateTab);
+            assert_eq!(
+                first.map(|chord| chord.shown(keyboard)).as_deref(),
+                Some(shown)
+            );
+        }
+    }
+
+    /// The commands the browser comes with no key for, at either keyboard:
+    /// rare ones, ones that delete, and ones no browser has taught a key
+    /// for. Stop has one on a Mac alone.
+    const KEYLESS: &[Command] = &[
+        Command::PutTabToSleep,
+        Command::ToggleBlocking,
+        Command::ShowBlocking,
+        Command::NewSpace,
+        Command::RenameSpace,
+        Command::DeleteSpace,
+        Command::ShowPasswords,
+    ];
+
+    #[test]
+    fn every_command_but_a_few_has_a_key_at_both_keyboards() {
+        for keyboard in [Keyboard::Pc, Keyboard::Mac] {
+            let keymap = Keymap::standard_for(keyboard);
+            for &command in Command::LISTED {
+                let keyless = KEYLESS.contains(&command)
+                    || (command == Command::Stop && keyboard == Keyboard::Pc);
+                assert_eq!(
+                    keymap.chord_for(command).is_none(),
+                    keyless,
+                    "{command:?} at {keyboard:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_standard_chords_are_givable_and_bound_once() {
+        for (keyboard, keys) in [(Keyboard::Pc, PC_KEYS), (Keyboard::Mac, MAC_KEYS)] {
+            let keymap = Keymap::standard_for(keyboard);
+            // Binding a chord again would replace what it ran: the list
+            // names each chord once, and none of a tab's place.
+            let mut seen = std::collections::HashSet::new();
+            for (text, _) in keys {
+                assert!(seen.insert(chord(text)), "{text} is bound twice");
+            }
+            assert_eq!(keymap.chords().count(), keys.len() + 8);
+            for chord in keymap.chords() {
+                // Escape closes a peek, as it closes anything a page opens.
+                if chord.written() != "escape" {
+                    assert_eq!(chord.givable(keyboard), Ok(()), "{chord:?}");
+                }
+            }
+            // Each chord a page receives first runs a command.
+            for first in &keymap.page_first {
+                assert!(keymap.command_for(first).is_some(), "{first:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_spaces_and_the_split_are_given_with_alt_and_shift_at_a_pc() {
+        let (pc, mac) = (
+            Keymap::standard_for(Keyboard::Pc),
+            Keymap::standard_for(Keyboard::Mac),
         );
-        // It takes one as any command does.
-        keymap.bind(chord("ctrl-shift-k"), Command::DuplicateTab);
-        assert_eq!(
-            keymap.command_for(&chord("ctrl-shift-k")),
-            Some(Command::DuplicateTab)
-        );
-        let shown = keymap
-            .chord_for(Command::DuplicateTab)
-            .map(|chord| chord.shown(Keyboard::Pc));
-        assert_eq!(shown.as_deref(), Some("Ctrl+Shift+K"));
+        for (command, at_pc, at_mac) in [
+            (Command::NextSpace, "alt-shift-right", "ctrl-alt-right"),
+            (Command::PreviousSpace, "alt-shift-left", "ctrl-alt-left"),
+            (Command::SplitView, "alt-shift-v", "ctrl-alt-v"),
+            (Command::UnsplitView, "alt-shift-u", "ctrl-alt-u"),
+            (Command::NewPrivateWindow, "alt-shift-n", "alt-shift-cmd-n"),
+        ] {
+            assert_eq!(pc.command_for(&chord(at_pc)), Some(command), "{at_pc}");
+            assert_eq!(mac.command_for(&chord(at_mac)), Some(command), "{at_mac}");
+        }
+        // Stop is Safari's and Arc's key at a Mac.
+        assert_eq!(mac.command_for(&chord("cmd-.")), Some(Command::Stop));
     }
 
     #[test]

@@ -1415,12 +1415,8 @@ mod tests {
     }
 
     #[test]
-    fn a_private_window_has_no_key_until_a_mod_gives_it_one() {
+    fn a_mod_gives_a_private_window_another_key() {
         let chord = |text: &str| text.parse::<Chord>().expect("a chord");
-        for keyboard in [Keyboard::Pc, Keyboard::Mac] {
-            let standard = Keymap::standard_for(keyboard);
-            assert_eq!(standard.chord_for(Command::NewPrivateWindow), None);
-        }
         let mods = with(vec![source(
             "window",
             r#"{ "name": "Window", "keys": { "primary-alt-shift-p": "new-private-window" } }"#,
@@ -1438,21 +1434,8 @@ mod tests {
     }
 
     #[test]
-    fn the_spaces_have_no_keys_until_a_mod_gives_them_some() {
+    fn a_mod_gives_the_spaces_keys() {
         let chord = |text: &str| text.parse::<Chord>().expect("a chord");
-        let commands = [
-            Command::NextSpace,
-            Command::PreviousSpace,
-            Command::NewSpace,
-            Command::RenameSpace,
-            Command::DeleteSpace,
-        ];
-        for keyboard in [Keyboard::Pc, Keyboard::Mac] {
-            let standard = Keymap::standard_for(keyboard);
-            for command in commands {
-                assert_eq!(standard.chord_for(command), None, "{command:?}");
-            }
-        }
         let mods = with(vec![source(
             "spaces",
             r#"{ "name": "Spaces", "keys": {
