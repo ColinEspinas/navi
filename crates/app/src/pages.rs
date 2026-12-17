@@ -262,6 +262,11 @@ impl Pages {
         }
     }
 
+    /// Has the page of `tab` give the screen back, if it took it.
+    pub fn leave_full_screen(&self, tab: TabId) {
+        self.engine.leave_full_screen(page_of(tab));
+    }
+
     pub fn open_dev_tools(&self, tab: TabId) {
         self.engine.open_dev_tools(page_of(tab));
     }

@@ -50,6 +50,7 @@ pub enum Op {
     GoBack(PageId),
     GoForward(PageId),
     Stop(PageId),
+    LeaveFullScreen(PageId),
     Reload {
         page: PageId,
         fresh: bool,
@@ -463,6 +464,11 @@ fn carry_out(op: Op) {
         Op::Stop(page) => {
             if let Some(browser) = browser_of(page) {
                 browser.stop_load();
+            }
+        }
+        Op::LeaveFullScreen(page) => {
+            if let Some(host) = browser_of(page).and_then(|browser| browser.host()) {
+                leave_full_screen(&host);
             }
         }
         Op::Reload { page, fresh } => {
@@ -1193,12 +1199,26 @@ wrap_life_span_handler! {
     }
 }
 
+/// Has the page of `host` give the screen back, when it has it. The area
+/// it is shown in changes with that.
+fn leave_full_screen(host: &BrowserHost) {
+    if host.is_fullscreen() != 0 {
+        host.exit_fullscreen(1);
+    }
+}
+
 wrap_display_handler! {
     struct PageDisplay {
         page: PageId,
     }
 
     impl DisplayHandler {
+        /// Chromium sizes the content to the page's window and no more: the
+        /// application is who makes that window fill the screen.
+        fn on_fullscreen_mode_change(&self, _browser: Option<&mut Browser>, fullscreen: c_int) {
+            send_page(self.page, PageEvent::FullScreen(fullscreen != 0));
+        }
+
         fn on_title_change(&self, browser: Option<&mut Browser>, title: Option<&CefString>) {
             let title = title.map(CefString::to_string).unwrap_or_default();
             send_page(self.page, PageEvent::Title(title));
@@ -1771,7 +1791,7 @@ wrap_keyboard_handler! {
         /// reserved keys are taken here, before the page can use them.
         fn on_pre_key_event(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             event: Option<&KeyEvent>,
             _os_event: Option<&mut sys::MSG>,
             _is_keyboard_shortcut: Option<&mut c_int>,
@@ -1782,6 +1802,15 @@ wrap_keyboard_handler! {
             let Some(press) = keys::key_press(event.windows_key_code, event.modifiers) else {
                 return 0;
             };
+            // Escape is the way out of a page that took the whole screen,
+            // whatever the page makes of its keys: nobody else is told of it.
+            if press == keys::escape() {
+                let host = browser.and_then(|browser| browser.host());
+                if let Some(host) = host.filter(|host| host.is_fullscreen() != 0) {
+                    leave_full_screen(&host);
+                    return 1;
+                }
+            }
             if !state(|state| state.reserved_keys.contains(&press)) {
                 return 0;
             }

@@ -193,6 +193,11 @@ pub struct Shell {
     downloading: HashMap<DownloadId, TabId>,
     /// The panel of the downloads is open.
     downloads_open: bool,
+    /// The tab whose page has the whole screen, for a video for instance.
+    full_screen: Option<TabId>,
+    /// The window was made to fill the screen for that page, and goes back
+    /// to what it was when the page gives the screen back.
+    window_filled: bool,
     /// What the user decided sites may do.
     permissions: Permissions,
     /// What pages ask and the user has not answered, the oldest first.
@@ -330,6 +335,8 @@ impl Shell {
             downloads: Downloads::new(),
             downloading: HashMap::new(),
             downloads_open: false,
+            full_screen: None,
+            window_filled: false,
             asking: Vec::new(),
             asked_last: None,
             asking_settled: false,
@@ -702,6 +709,23 @@ impl Shell {
                 origin,
                 permissions,
             } => self.permission_requested(tab, &url, request, origin, permissions),
+            PageEvent::FullScreen(taken) => {
+                if !taken {
+                    if self.full_screen == Some(tab) {
+                        self.end_full_screen(window);
+                    }
+                } else if self.session.active_id() == Some(tab) && self.bar.is_none() {
+                    self.full_screen = Some(tab);
+                    if !window.is_fullscreen() {
+                        window.toggle_fullscreen();
+                        self.window_filled = true;
+                    }
+                    self.tell(tab, "Press Esc to leave full screen", cx);
+                } else {
+                    // Only the page in view may have the screen.
+                    self.pages.leave_full_screen(tab);
+                }
+            }
             PageEvent::PermissionWithdrawn(request) => {
                 self.asking.retain(|asking| asking.asked.request != request);
             }
@@ -815,6 +839,16 @@ impl Shell {
         // So is the find bar.
         if self.find.is_some() && self.find != in_view {
             self.close_find(true);
+        }
+        // A page has the screen while it is the one in view, with nothing of
+        // the shell's over it. One that is gone says nothing more: the
+        // window does not wait for it.
+        if let Some(tab) = self
+            .full_screen
+            .filter(|tab| Some(*tab) != in_view || self.bar.is_some())
+        {
+            self.pages.leave_full_screen(tab);
+            self.end_full_screen(window);
         }
         // A page that is gone took what it asked with it: the engine has
         // refused it, and says nothing of it.
@@ -1008,6 +1042,14 @@ impl Shell {
             self.find_bar.update(cx, |bar, cx| bar.tell(None, cx));
         } else {
             self.pages.find(tab, &text, forward);
+        }
+    }
+
+    /// No page has the whole screen any more: the window is as it was.
+    fn end_full_screen(&mut self, window: &mut Window) {
+        self.full_screen = None;
+        if std::mem::take(&mut self.window_filled) && window.is_fullscreen() {
+            window.toggle_fullscreen();
         }
     }
 
@@ -1400,42 +1442,51 @@ impl Render for Shell {
 
         // The page keeps a gutter on the sides the sidebar is not on.
         let gutter = || div().flex_none().w(px(GUTTER)).h_full().bg(colors.canvas);
-        let page = PageArea::new(content, on_area).into_any_element();
-        let page_row = div()
-            .flex()
-            .flex_1()
-            .min_h_0()
-            .when(frame.sidebar != Some(Side::Left), |row| row.child(gutter()))
-            .child(page)
-            .when(frame.sidebar != Some(Side::Right), |row| {
-                row.child(gutter())
-            });
-        let page_column = |top_bar: Option<TopBar>| {
-            div()
+        // A page that took the whole screen has all of the window: the
+        // shell shows nothing around it.
+        let whole = self.full_screen.is_some() && self.full_screen == self.session.active_id();
+        let page = PageArea::new(content, on_area)
+            .whole(whole)
+            .into_any_element();
+        let layout = if whole {
+            div().flex().size_full().child(page)
+        } else {
+            let page_row = div()
                 .flex()
-                .flex_col()
                 .flex_1()
-                .min_w_0()
-                .children(top_bar)
-                .child(page_row)
-                .child(div().flex_none().h(px(GUTTER)).bg(colors.canvas))
-        };
-        // A sidebar on the left stands beside the bar at the top; one on the
-        // right stands under it.
-        let layout = match (frame.sidebar, sidebar) {
-            (Some(Side::Left), Some(sidebar)) => div()
-                .flex()
-                .size_full()
-                .child(sidebar)
-                .child(page_column(Some(top_bar))),
-            (_, sidebar) => div().flex().flex_col().size_full().child(top_bar).child(
+                .min_h_0()
+                .when(frame.sidebar != Some(Side::Left), |row| row.child(gutter()))
+                .child(page)
+                .when(frame.sidebar != Some(Side::Right), |row| {
+                    row.child(gutter())
+                });
+            let page_column = |top_bar: Option<TopBar>| {
                 div()
                     .flex()
+                    .flex_col()
                     .flex_1()
-                    .min_h_0()
-                    .child(page_column(None))
-                    .children(sidebar),
-            ),
+                    .min_w_0()
+                    .children(top_bar)
+                    .child(page_row)
+                    .child(div().flex_none().h(px(GUTTER)).bg(colors.canvas))
+            };
+            // A sidebar on the left stands beside the bar at the top; one on the
+            // right stands under it.
+            match (frame.sidebar, sidebar) {
+                (Some(Side::Left), Some(sidebar)) => div()
+                    .flex()
+                    .size_full()
+                    .child(sidebar)
+                    .child(page_column(Some(top_bar))),
+                (_, sidebar) => div().flex().flex_col().size_full().child(top_bar).child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_h_0()
+                        .child(page_column(None))
+                        .children(sidebar),
+                ),
+            }
         };
 
         // No background of its own: where the page shows, nothing is drawn.

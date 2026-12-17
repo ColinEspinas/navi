@@ -317,6 +317,12 @@ pub enum PageEvent {
         current: u32,
         total: u32,
     },
+    /// The page takes the whole screen, as a video does when asked to, or
+    /// gives it back. The page does not resize anything itself: it fills the
+    /// area the application gives it, which is the application's to make as
+    /// large as the screen. While a page has the screen, Escape gives it
+    /// back and is not a key the page or the application receives.
+    FullScreen(bool),
     /// A reserved key was pressed while the page had the keyboard. The page
     /// did not receive it. See [`Engine::reserve_keys`].
     KeyPressed(KeyPress),
@@ -519,6 +525,13 @@ impl Engine {
     /// Stops a page that is loading: it stays as far as it got.
     pub fn stop(&self, page: PageId) {
         backend::ask(backend::Op::Stop(page));
+    }
+
+    /// Has a page that took the whole screen give it back: it says so with
+    /// [`PageEvent::FullScreen`]. Nothing happens for a page that has not
+    /// taken it.
+    pub fn leave_full_screen(&self, page: PageId) {
+        backend::ask(backend::Op::LeaveFullScreen(page));
     }
 
     /// Reloads a page; `fresh` fetches everything again instead of using the cache.

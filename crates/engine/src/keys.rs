@@ -18,6 +18,16 @@ pub fn key_press(virtual_key: i32, modifiers: u32) -> Option<KeyPress> {
     })
 }
 
+/// Escape pressed alone.
+pub fn escape() -> KeyPress {
+    KeyPress {
+        key: "escape".to_string(),
+        ctrl: false,
+        shift: false,
+        alt: false,
+    }
+}
+
 fn key_name(virtual_key: i32) -> Option<String> {
     let name = match virtual_key {
         0x30..=0x39 | 0x41..=0x5A => {
@@ -60,6 +70,12 @@ mod tests {
 
     fn name(virtual_key: i32) -> Option<String> {
         key_press(virtual_key, 0).map(|press| press.key)
+    }
+
+    #[test]
+    fn escape_alone_is_told_from_escape_with_a_modifier() {
+        assert_eq!(key_press(0x1B, 0), Some(escape()));
+        assert_ne!(key_press(0x1B, SHIFT_DOWN), Some(escape()));
     }
 
     #[test]

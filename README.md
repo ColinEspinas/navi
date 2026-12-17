@@ -48,6 +48,9 @@ Windows only for now. What works today:
   the page. Allowed or refused, the answer is kept for the site, in
   `permissions.json` in the profile; "Not now" refuses this once. Nothing is
   granted that the user did not allow.
+- Full screen: a page that asks for the whole screen, as a video does, gets
+  it: the window fills the screen and shows the page alone. Escape gives it
+  back, and so does going to another tab.
 - `Ctrl+Shift+C` copies the address of the page. That, and a page's new zoom,
   is told for a moment over the page's corner.
 - Settings (`Ctrl+,`), sorted in tabs: startup and search engine; theme,
@@ -61,8 +64,8 @@ Windows only for now. What works today:
 - Light and dark, following the system or the settings. Sites are told the
   same, so those with a dark version show it.
 
-Not built yet: mods, hiding the empty places ads leave in a page, full-screen
-video, changing the keymap, Linux and macOS. The list of downloads is kept
+Not built yet: mods, hiding the empty places ads leave in a page, changing the
+keymap, Linux and macOS. The list of downloads is kept
 while the browser runs, not between runs, and a download under way ends when
 the browser is closed. What was decided about a site's permissions cannot be
 seen or forgotten in the settings yet, and the prompt is answered with the

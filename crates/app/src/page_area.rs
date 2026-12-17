@@ -95,13 +95,26 @@ pub struct Notice {
 #[derive(IntoElement)]
 pub struct PageArea {
     content: Content,
+    /// The area is the whole window: it has no corners to round.
+    whole: bool,
     on_area: AreaHandler,
 }
 
 impl PageArea {
     /// `on_area` is told where the engine's page goes each time one is shown.
     pub fn new(content: Content, on_area: AreaHandler) -> Self {
-        Self { content, on_area }
+        Self {
+            content,
+            whole: false,
+            on_area,
+        }
+    }
+
+    /// The area fills the window, for a page that took the whole screen:
+    /// its corners are the screen's.
+    pub fn whole(mut self, whole: bool) -> Self {
+        self.whole = whole;
+        self
     }
 }
 
@@ -139,7 +152,9 @@ impl RenderOnce for PageArea {
                 .when(cover > 0., |area| {
                     area.child(div().absolute().inset_0().bg(faded(colors.page, cover)))
                 })
-                .children(Corner::ALL.map(|corner| corner.cover(colors.canvas.into())))
+                .when(!self.whole, |area| {
+                    area.children(Corner::ALL.map(|corner| corner.cover(colors.canvas.into())))
+                })
                 .child(
                     div()
                         .absolute()
