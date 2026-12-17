@@ -137,6 +137,7 @@ fn start(profile: Profile, cx: &mut App) -> anyhow::Result<()> {
     };
     cx.open_window(options, move |window, cx| {
         let host = HostWindow::of(window).expect("a window on Windows has a Win32 handle");
+        system::keep_out_of_menu_mode(window);
         let shell =
             cx.new(|cx| Shell::new(engine.clone(), host, profile, settings, guard, window, cx));
         // What the browser was started with: a link another program gives

@@ -44,6 +44,65 @@ pub fn prefers_reduced_motion() -> bool {
     false
 }
 
+/// Keeps the browser's window out of the system's menu mode.
+///
+/// A press of Alt alone, or of F10, puts a window in that mode: the keys
+/// that follow go to a menu, of which this window shows none, until Escape
+/// or a press of the pointer ends it. To the user the keyboard has stopped
+/// working. It takes no stray key to get there: the toolkit presses Alt
+/// itself to bring the window forward, as when another program gives the
+/// browser a link to open. Alt with Space still opens the window's own
+/// menu, and the pointer does too.
+#[cfg(windows)]
+pub fn keep_out_of_menu_mode(window: &impl raw_window_handle::HasWindowHandle) {
+    use raw_window_handle::RawWindowHandle;
+    use windows_sys::Win32::{
+        Foundation::{HWND, LPARAM, LRESULT, WPARAM},
+        UI::{
+            Shell::{DefSubclassProc, SetWindowSubclass},
+            WindowsAndMessaging::{SC_KEYMENU, WM_SYSCOMMAND},
+        },
+    };
+
+    /// Tells this way of hearing the window's messages from any other.
+    const ID: usize = 1;
+
+    unsafe extern "system" fn hear(
+        window: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+        _id: usize,
+        _data: usize,
+    ) -> LRESULT {
+        // The low four bits of the command are the system's own. The key
+        // pressed with Alt comes along: none, for Alt alone and for F10.
+        if message == WM_SYSCOMMAND && (wparam & 0xFFF0) == SC_KEYMENU as usize && lparam == 0 {
+            return 0;
+        }
+        // SAFETY: the message is passed on as it came, for the window it
+        // came for.
+        unsafe { DefSubclassProc(window, message, wparam, lparam) }
+    }
+
+    let Ok(handle) = window.window_handle() else {
+        return;
+    };
+    let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+        return;
+    };
+    // SAFETY: the window is alive and belongs to this thread, which is the
+    // one that hears its messages; `hear` lives as long as the program and
+    // is given no data to outlive.
+    let heard = unsafe { SetWindowSubclass(handle.hwnd.get() as HWND, Some(hear), ID, 0) };
+    if heard == 0 {
+        log::warn!("the window's messages are not heard: a press of Alt alone will hold the keys");
+    }
+}
+
+#[cfg(not(windows))]
+pub fn keep_out_of_menu_mode<Window>(_window: &Window) {}
+
 /// Sets the colour the window shows behind its pages, as red, green and blue:
 /// what is seen where a page has not drawn yet, such as the edge it has just
 /// grown by.
