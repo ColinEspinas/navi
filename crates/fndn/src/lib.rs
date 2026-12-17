@@ -47,6 +47,7 @@ pub use components::{
     alert_dialog::AlertDialog,
     button::{Button, ButtonSize, ButtonVariant, Shape},
     card::{Card, CardBody, CardFooter, CardHeader},
+    checkbox::Checkbox,
     collapsible::Collapsible,
     empty_state::{EmptyState, EmptyStateAlign, EmptyStateSize},
     field::Field,

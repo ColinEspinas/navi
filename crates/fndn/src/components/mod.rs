@@ -4,6 +4,7 @@
 pub mod alert_dialog;
 pub mod button;
 pub mod card;
+pub mod checkbox;
 pub mod collapsible;
 pub mod empty_state;
 pub mod field;
