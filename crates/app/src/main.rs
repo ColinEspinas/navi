@@ -19,6 +19,7 @@ mod new_tab_page;
 mod page_area;
 mod pages;
 mod profile;
+mod setting_row;
 mod settings_page;
 mod shell;
 mod sidebar;

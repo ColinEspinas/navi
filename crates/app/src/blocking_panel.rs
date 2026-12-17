@@ -6,19 +6,24 @@
 //! applies it and loads the page again, under the new rule.
 
 use crate::{
-    blocking_figures::grouped,
+    blocking_figures::{Hosts, Legend, Shares, Total},
+    setting_row::SettingRow,
     shell::{Intent, IntentHandler},
 };
 use blocker::{Category, Tally};
 use browser_core::{Command, Settings, address};
-use fndn::{ActiveTheme as _, Button, ButtonSize, Popover, Shape, Switch, SwitchSize, tokens};
+use fndn::{
+    ActiveTheme as _, Button, ButtonSize, CardBody, CardFooter, CardHeader, Collapsible, Popover,
+    Shape, Switch, SwitchSize, tokens,
+};
 use gpui::{
-    App, IntoElement, ParentElement as _, Pixels, Point, RenderOnce, Styled as _, Window, div, px,
+    App, IntoElement, ParentElement as _, Pixels, Point, RenderOnce, SharedString, Styled as _,
+    Window, div, px,
 };
 
-const WIDTH: f32 = 280.;
-/// The height of a row: that of a control of the working size.
-const ROW: f32 = 28.;
+const WIDTH: f32 = 320.;
+/// How many of the hosts refused on the page are named.
+const HOSTS_NAMED: usize = 5;
 
 #[derive(IntoElement)]
 pub struct BlockingPanel {
@@ -78,15 +83,14 @@ impl BlockingPanel {
         }
     }
 
-    /// Where the blocker stands on this page, in a sentence.
-    fn summary(&self) -> String {
-        let exempt = self.settings.exempts(&self.url);
-        match self.refused.counts().total() {
-            _ if !self.settings.blocking => "The blocker is turned off.".to_string(),
-            _ if exempt => "The blocker leaves this site alone.".to_string(),
-            0 => "Nothing was refused on this page.".to_string(),
-            1 => "1 request was refused on this page.".to_string(),
-            refused => format!("{} requests were refused on this page.", grouped(refused)),
+    /// Why there are no figures for this page, in a sentence.
+    fn nothing_to_show(&self) -> &'static str {
+        if !self.settings.blocking {
+            "The blocker is turned off."
+        } else if self.settings.exempts(&self.url) {
+            "The blocker leaves this site alone."
+        } else {
+            "Nothing was refused on this page."
         }
     }
 }
@@ -99,62 +103,67 @@ impl RenderOnce for BlockingPanel {
         let exempt = self.settings.exempts(&self.url);
         let at_work = on && !exempt;
 
-        // A row of the panel: what it is about, and its switch at the end.
-        let row = |label: &'static str, live: bool| {
+        // What was refused on this page, as the settings show what was
+        // refused in all: the figure, the share of each category, and who.
+        let every_host = self.refused.top_hosts(usize::MAX);
+        let refused_hosts = every_host.len();
+        let hosts: Vec<(SharedString, u64)> = every_host
+            .into_iter()
+            .take(HOSTS_NAMED)
+            .map(|(host, count)| (SharedString::from(host.to_string()), count))
+            .collect();
+        let figures = if counts.total() == 0 {
+            div()
+                .text_size(px(tokens::TEXT_SM))
+                .text_color(colors.ink_2)
+                .child(self.nothing_to_show())
+        } else {
             div()
                 .flex()
-                .items_center()
-                .gap(px(tokens::SPACE_2))
-                .h(px(ROW))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        // What cannot be switched is told more quietly.
-                        .text_color(if live { colors.ink } else { colors.ink_3 })
-                        .child(label),
-                )
+                .flex_col()
+                .gap(px(tokens::SPACE_3))
+                .child(Total::new(counts.total()))
+                .child(Shares::new(counts))
+                .child(Legend::new(counts))
         };
-        let mut rows = vec![
-            row("Block on this site", on).child(
-                Switch::new("block-here", at_work)
-                    .size(SwitchSize::Sm)
-                    .disabled(!on)
-                    .on_change(self.change(|settings, url, on| settings.set_exempt(url, !on))),
-            ),
-            // The kinds of things blocked are another matter than the site.
-            div()
-                .my(px(tokens::SPACE_1))
-                .h(px(1.))
-                .flex_none()
-                .bg(colors.line_soft),
-        ];
+        // Who was refused most: a detail, folded until it is asked for.
+        let most = (!hosts.is_empty()).then(|| {
+            // All of them are counted, the first few named.
+            let named = match refused_hosts {
+                1 => "1 host".to_string(),
+                hosts => format!("{hosts} hosts"),
+            };
+            div().border_b_1().border_color(colors.line_soft).child(
+                Collapsible::new("blocking-panel-hosts", "Refused most")
+                    .meta(named)
+                    .inset(tokens::SPACE_3)
+                    .child(Hosts::new(hosts)),
+            )
+        });
+
+        // The switches, as the rows of a card of settings.
+        let mut rows = vec![SettingRow::named(
+            "Block on this site",
+            Switch::new("block-here", at_work)
+                .size(SwitchSize::Sm)
+                .disabled(!on)
+                .on_change(self.change(|settings, url, on| settings.set_exempt(url, !on))),
+        )];
         // A category that is let through everywhere has nothing to switch here.
         for category in self.settings.blocked().iter() {
             let blocked = at_work && !self.settings.lets_through(&self.url, category);
-            let refused = counts.of(category);
-            rows.push(
-                row(category.label(), at_work)
-                    // How much of it was refused on this page.
-                    .children((refused > 0).then(|| {
-                        div()
-                            .flex_none()
-                            .text_size(px(tokens::TEXT_XS))
-                            .text_color(colors.ink_2)
-                            .child(grouped(refused))
-                    }))
-                    .child(
-                        Switch::new(("block-category-here", category as usize), blocked)
-                            .size(SwitchSize::Sm)
-                            .disabled(!at_work)
-                            .on_change(self.change(move |settings, url, on| {
-                                settings.set_let_through(url, category, !on)
-                            })),
-                    ),
-            );
+            rows.push(SettingRow::named(
+                category.label(),
+                Switch::new(("block-category-here", category as usize), blocked)
+                    .size(SwitchSize::Sm)
+                    .disabled(!at_work)
+                    .on_change(self.change(move |settings, url, on| {
+                        settings.set_let_through(url, category, !on)
+                    })),
+            ));
         }
 
+        let last = rows.len() - 1;
         let open_settings = {
             let on_intent = self.on_intent.clone();
             move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
@@ -169,31 +178,32 @@ impl RenderOnce for BlockingPanel {
         };
 
         // Under the button that opens it, which stands at the end of the
-        // address field. It is put together as fndn's own popovers are: a
-        // title, a line under it, a column of rows and, last, a quiet
-        // button of the working size at the start of the column.
+        // address field. It is a card as those of the settings are: a
+        // header, what was refused, a row for each switch, and its one
+        // action in the footer.
         Popover::new("blocking-panel", self.open)
             .end()
+            .flush()
             .offset(self.offset)
             .width(px(WIDTH))
-            .title(address::site_of(&self.url).to_string())
-            .description(self.summary())
             .on_dismiss(dismiss)
+            .child(CardHeader::new("Blocker").description(address::site_of(&self.url).to_string()))
+            .child(CardBody::new().divided(true).child(figures))
+            .children(most)
+            // The footer draws the line over it: the last row needs none.
+            .children(
+                rows.into_iter()
+                    .enumerate()
+                    .map(|(place, row)| row.dense().divided(place < last)),
+            )
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_start()
-                    .gap(px(tokens::SPACE_3))
-                    .pt(px(tokens::SPACE_1))
-                    .child(div().flex().flex_col().w_full().children(rows))
-                    .child(
-                        Button::new("blocker-settings")
-                            .label("Blocker settings")
-                            .size(ButtonSize::Sm)
-                            .shape(Shape::Rounded)
-                            .on_click(open_settings),
-                    ),
+                CardFooter::new().child(
+                    Button::new("blocker-settings")
+                        .label("Blocker settings")
+                        .size(ButtonSize::Sm)
+                        .shape(Shape::Rounded)
+                        .on_click(open_settings),
+                ),
             )
     }
 }

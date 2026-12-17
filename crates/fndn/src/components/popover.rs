@@ -37,6 +37,7 @@ pub struct Popover {
     open: bool,
     offset: Point<Pixels>,
     end: bool,
+    flush: bool,
     width: Option<Pixels>,
     title: Option<SharedString>,
     description: Option<SharedString>,
@@ -51,6 +52,7 @@ impl Popover {
             open,
             offset: point(px(0.), px(0.)),
             end: false,
+            flush: false,
             width: None,
             title: None,
             description: None,
@@ -70,6 +72,13 @@ impl Popover {
     /// is opened from the end of a wide anchor.
     pub fn end(mut self) -> Self {
         self.end = true;
+        self
+    }
+
+    /// Leaves the surface to what it holds, edge to edge: for a popover laid
+    /// out as a card is, with a header, parts and a footer of its own.
+    pub fn flush(mut self) -> Self {
+        self.flush = true;
         self
     }
 
@@ -136,12 +145,13 @@ impl RenderOnce for Popover {
             .occlude()
             .flex()
             .flex_col()
-            .gap(px(tokens::SPACE_1))
             .map(|surface| match self.width {
                 Some(width) => surface.w(width),
                 None => surface.min_w(px(MIN_WIDTH)).max_w(px(MAX_WIDTH)),
             })
-            .p(px(tokens::SPACE_3))
+            .when(!self.flush, |surface| {
+                surface.gap(px(tokens::SPACE_1)).p(px(tokens::SPACE_3))
+            })
             .rounded(px(tokens::RADIUS_CARD))
             .bg(colors.surface)
             .elevated(px(tokens::RADIUS_CARD), elevation(shadows.raised))

@@ -1,5 +1,9 @@
 //! fndn's card: a surface on a hairline ring that groups what belongs
 //! together, under an optional header.
+//!
+//! Its parts stand on their own too ([`CardHeader`], [`CardBody`],
+//! [`CardFooter`]), for a surface that is a card in all but its shadow: a
+//! popover laid out as one.
 
 use crate::{ActiveTheme as _, Elevated as _, elevation, tokens};
 use gpui::{
@@ -60,35 +64,109 @@ impl RenderOnce for Card {
             )
             .when_some(self.title, |card, title| {
                 card.child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(px(tokens::SPACE_2))
-                        .py(px(10.))
-                        .px(px(tokens::SPACE_3))
-                        .border_b_1()
-                        .border_color(colors.line)
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_size(px(tokens::TEXT_SM))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(if self.danger { colors.red } else { colors.ink })
-                                .child(title),
-                        )
-                        .when_some(self.description, |header, description| {
-                            header.child(
-                                div()
-                                    .min_w_0()
-                                    .text_size(px(tokens::TEXT_XS))
-                                    .text_color(colors.ink_2)
-                                    .child(description),
-                            )
-                        }),
+                    CardHeader::new(title)
+                        .when_some(self.description, CardHeader::description)
+                        .when(self.danger, CardHeader::danger),
                 )
             })
+            .children(self.children)
+    }
+}
+
+/// The head of a card: its title, and a few words beside it.
+#[derive(IntoElement)]
+pub struct CardHeader {
+    title: SharedString,
+    description: Option<SharedString>,
+    danger: bool,
+}
+
+impl CardHeader {
+    pub fn new(title: impl Into<SharedString>) -> Self {
+        Self {
+            title: title.into(),
+            description: None,
+            danger: false,
+        }
+    }
+
+    pub fn description(mut self, description: impl Into<SharedString>) -> Self {
+        self.description = Some(description.into());
+        self
+    }
+
+    /// The title says in red that what is under it cannot be undone.
+    pub fn danger(mut self) -> Self {
+        self.danger = true;
+        self
+    }
+}
+
+impl RenderOnce for CardHeader {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = cx.theme().colors();
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(tokens::SPACE_2))
+            .py(px(10.))
+            .px(px(tokens::SPACE_3))
+            .border_b_1()
+            .border_color(colors.line)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(tokens::TEXT_SM))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(if self.danger { colors.red } else { colors.ink })
+                    .child(self.title),
+            )
+            .when_some(self.description, |header, description| {
+                header.child(
+                    div()
+                        .min_w_0()
+                        .text_size(px(tokens::TEXT_XS))
+                        .text_color(colors.ink_2)
+                        .child(description),
+                )
+            })
+    }
+}
+
+/// The foot of a card, on the inset fill: where its actions go.
+#[derive(IntoElement, Default)]
+pub struct CardFooter {
+    children: Vec<AnyElement>,
+}
+
+impl CardFooter {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+impl ParentElement for CardFooter {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
+    }
+}
+
+impl RenderOnce for CardFooter {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = cx.theme().colors();
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(tokens::SPACE_2))
+            .p(px(10.))
+            .border_t_1()
+            .border_color(colors.line)
+            // It is the last part: it rounds the corners it fills.
+            .rounded_b(px(tokens::RADIUS_CARD))
+            .bg(colors.inset)
             .children(self.children)
     }
 }

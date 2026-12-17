@@ -10,9 +10,9 @@
 use blocker::{Category, Counts};
 use fndn::{ActiveTheme as _, Tooltip, tokens};
 use gpui::{
-    App, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Rgba, SharedString,
-    StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _, px,
-    relative,
+    App, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Rgba,
+    SharedString, StatefulInteractiveElement as _, Styled, Window, div,
+    prelude::FluentBuilder as _, px, relative,
 };
 
 /// How thick the bar of the shares and the bars of the hosts are.
@@ -98,6 +98,44 @@ pub fn in_words(counts: Counts) -> String {
         "nothing".to_string()
     } else {
         parts.join(", ")
+    }
+}
+
+/// How many requests were refused, as the figure a card leads with.
+#[derive(IntoElement)]
+pub struct Total {
+    count: u64,
+}
+
+impl Total {
+    pub fn new(count: u64) -> Self {
+        Self { count }
+    }
+}
+
+impl RenderOnce for Total {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        div()
+            .flex()
+            .items_baseline()
+            .gap(px(tokens::SPACE_2))
+            .child(
+                div()
+                    .text_size(px(28.))
+                    .line_height(px(32.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(grouped(self.count)),
+            )
+            .child(
+                div()
+                    .text_size(px(tokens::TEXT_SM))
+                    .text_color(cx.theme().colors().ink_2)
+                    .child(if self.count == 1 {
+                        "request refused"
+                    } else {
+                        "requests refused"
+                    }),
+            )
     }
 }
 

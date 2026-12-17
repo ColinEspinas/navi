@@ -27,7 +27,7 @@ use crate::{
     page_area::{AreaHandler, Content, Floating, Notice, PageArea},
     pages::{self, Pages},
     profile::Profile,
-    settings_page::{BlockingReport, SettingsPage},
+    settings_page::{BlockingReport, Section, SettingsPage},
     sidebar::Sidebar,
     system,
     tab_face::TabFace,
@@ -101,6 +101,8 @@ pub enum Intent {
     DismissBlockingPanel,
     /// Start counting what the blocker refuses over.
     ForgetBlockingCounts,
+    /// Show another section of the settings.
+    ShowSettingsSection(Section),
     ClearHistory,
 }
 
@@ -156,6 +158,9 @@ pub struct Shell {
     notice: Option<PageNotice>,
     /// The tab whose page the blocker's panel is open for.
     blocking_panel: Option<TabId>,
+    /// The section of the settings last on show: the settings are found as
+    /// they were left.
+    settings_section: Section,
     window_title: String,
     save_scheduled: bool,
     history_unsaved: bool,
@@ -274,6 +279,7 @@ impl Shell {
             by_keyboard: false,
             notice: None,
             blocking_panel: None,
+            settings_section: Section::default(),
             window_title: String::new(),
             save_scheduled: false,
             history_unsaved: false,
@@ -407,6 +413,7 @@ impl Shell {
                 self.with_page(|pages, tab| pages.reload(tab, false));
             }
             Intent::DismissBlockingPanel => self.blocking_panel = None,
+            Intent::ShowSettingsSection(section) => self.settings_section = section,
             Intent::ForgetBlockingCounts => {
                 self.blocking
                     .update(cx, |blocking, cx| blocking.forget_counts(cx));
@@ -939,6 +946,7 @@ impl Render for Shell {
             },
             Some((_, Some(BuiltIn::Settings))) => Content::BuiltIn(
                 SettingsPage::new(
+                    self.settings_section,
                     &self.settings,
                     self.history.len(),
                     BlockingReport::of(self.blocking.read(cx), &clock()),

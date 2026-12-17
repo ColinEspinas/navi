@@ -46,7 +46,8 @@ pub use assets::Assets;
 pub use components::{
     alert_dialog::AlertDialog,
     button::{Button, ButtonSize, ButtonVariant, Shape},
-    card::{Card, CardBody},
+    card::{Card, CardBody, CardFooter, CardHeader},
+    collapsible::Collapsible,
     glide_list::GlideList,
     input_group::InputGroup,
     kbd::{Kbd, KbdVariant},

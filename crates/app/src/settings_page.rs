@@ -15,9 +15,10 @@ mod choices;
 
 use crate::{
     blocking::{Blocking, Status},
-    blocking_figures::{Days, Hosts, Legend, Shares, grouped},
+    blocking_figures::{Days, Hosts, Legend, Shares, Total},
     blocking_panel::kept_out,
     history_page, page_area,
+    setting_row::SettingRow,
     shell::{Intent, IntentHandler},
 };
 use blocker::Ledger;
@@ -49,8 +50,9 @@ const HOSTS_NAMED: usize = 8;
 const CHORDS_SHOWN: usize = 2;
 
 /// What the settings are sorted by.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Section {
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Section {
+    #[default]
     General,
     Appearance,
     Privacy,
@@ -128,6 +130,9 @@ impl BlockingReport {
 
 #[derive(IntoElement)]
 pub struct SettingsPage {
+    /// The section on show. The shell keeps it: the page is drawn anew each
+    /// time, and is found as it was left.
+    section: Section,
     settings: Settings,
     pages_remembered: usize,
     blocking: BlockingReport,
@@ -142,6 +147,7 @@ struct Shortcut {
 
 impl SettingsPage {
     pub fn new(
+        section: Section,
         settings: &Settings,
         pages_remembered: usize,
         blocking: BlockingReport,
@@ -149,6 +155,7 @@ impl SettingsPage {
         on_intent: IntentHandler,
     ) -> Self {
         Self {
+            section,
             settings: settings.clone(),
             pages_remembered,
             blocking,
@@ -204,7 +211,7 @@ impl SettingsPage {
         vec![
             card(
                 Card::new().title("Startup"),
-                vec![Row::new(
+                vec![SettingRow::new(
                     "Reopen tabs",
                     "Start with the tabs that were open last time.",
                     Switch::new("restore-tabs", self.settings.restore_tabs)
@@ -215,7 +222,7 @@ impl SettingsPage {
                 Card::new()
                     .title("Search")
                     .description("From the command bar."),
-                vec![Row::new(
+                vec![SettingRow::new(
                     "Search engine",
                     format!(
                         "Where a search goes. A bang sends one search elsewhere: !{} for {}.",
@@ -275,7 +282,7 @@ impl SettingsPage {
             .shape(Shape::Rounded)
             .on_change(self.change(|settings, choice| settings.motion = Motion::ALL[choice]));
         let mut window_rows = vec![
-            Row::new(
+            SettingRow::new(
                 "Layout",
                 "Where the tabs are: listed in a sidebar, or along the top of the window.",
                 layouts,
@@ -285,7 +292,7 @@ impl SettingsPage {
         // Without a sidebar the address is at the top already.
         if layout.has_sidebar() {
             let toggle = self.change(|settings, on| settings.address_on_top = on == 1);
-            window_rows.push(Row::new(
+            window_rows.push(SettingRow::new(
                 "Address bar at the top",
                 "Gives the address a bar of its own over the page. The sidebar keeps the tabs.",
                 Switch::new("address-on-top", self.settings.address_on_top)
@@ -298,13 +305,13 @@ impl SettingsPage {
                     .title("Appearance")
                     .description("How the browser looks, and the sites in it."),
                 vec![
-                    Row::new(
+                    SettingRow::new(
                         "Theme",
                         "Light, dark, or as your system is. Sites that have both follow.",
                         theme,
                     )
                     .tall(),
-                    Row::new(
+                    SettingRow::new(
                         "Motion",
                         "Reduced keeps fades and drops what travels across the screen.",
                         motion,
@@ -322,9 +329,9 @@ impl SettingsPage {
 
     /// The cards of the blocker: what it keeps out, what it refused, and
     /// the sites the user decided something for.
-    fn blocking(&self, cx: &App) -> Vec<AnyElement> {
+    fn blocking(&self) -> Vec<AnyElement> {
         let toggle = self.change(|settings, on| settings.blocking = on == 1);
-        let mut rows = vec![Row::new(
+        let mut rows = vec![SettingRow::new(
             "Block on every site",
             "Requests the filter lists name are refused before they leave your computer. \
              The eye in the address field has switches for the site you are on.",
@@ -340,7 +347,7 @@ impl SettingsPage {
                     let category = Category::ALL[choice / 2];
                     settings.set_blocked(category, choice % 2 == 1);
                 });
-                rows.push(Row::new(
+                rows.push(SettingRow::new(
                     category.label(),
                     category.hint(),
                     Switch::new(
@@ -369,7 +376,7 @@ impl SettingsPage {
                     settings.blocking_region =
                         choice.checked_sub(1).map(|place| Region::ALL[place]);
                 }));
-            rows.push(Row::new(
+            rows.push(SettingRow::new(
                 "Another language",
                 "The lists of ads are made for sites in English. One more can be followed \
                  for the sites of another language.",
@@ -383,7 +390,7 @@ impl SettingsPage {
             rows,
         ));
         if self.settings.blocking {
-            cards.push(self.refused(cx));
+            cards.push(self.refused());
         }
         let rules = self.settings.site_rules();
         if !rules.is_empty() {
@@ -411,7 +418,7 @@ impl SettingsPage {
                             format!("Let through on this site: {}.", names.join(", "))
                         }
                     };
-                    Row::new(
+                    SettingRow::new(
                         site.to_string(),
                         does,
                         Button::new(("block-again", place))
@@ -434,8 +441,7 @@ impl SettingsPage {
 
     /// The card of what was refused: how much, of which kind, on which days
     /// and to whom.
-    fn refused(&self, cx: &App) -> AnyElement {
-        let colors = cx.theme().colors();
+    fn refused(&self) -> AnyElement {
         let ledger = &self.blocking.ledger;
         let clock = &self.blocking.clock;
         let all = ledger.all();
@@ -488,29 +494,7 @@ impl SettingsPage {
         card.child(
             CardBody::new().divided(true).child(
                 block()
-                    .child(
-                        div()
-                            .flex()
-                            .items_baseline()
-                            .gap(px(tokens::SPACE_2))
-                            .child(
-                                div()
-                                    .text_size(px(28.))
-                                    .line_height(px(32.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(grouped(total)),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(tokens::TEXT_SM))
-                                    .text_color(colors.ink_2)
-                                    .child(if total == 1 {
-                                        "request refused"
-                                    } else {
-                                        "requests refused"
-                                    }),
-                            ),
-                    )
+                    .child(Total::new(total))
                     .child(Shares::new(all.counts()))
                     .child(Legend::new(all.counts())),
             ),
@@ -529,7 +513,7 @@ impl SettingsPage {
                     .child(Hosts::new(hosts)),
             ),
         )
-        .child(Row::new(
+        .child(SettingRow::new(
             "Start counting over",
             "Forget what was counted. Nothing else changes.",
             Button::new("forget-blocking-counts")
@@ -576,13 +560,13 @@ impl SettingsPage {
                     on_intent(Intent::ClearHistory, window, cx);
                 }
             });
-        let mut cards = self.blocking(cx);
+        let mut cards = self.blocking();
         cards.extend([
             card(
                 Card::new()
                     .title("History")
                     .description("Kept on this computer only."),
-                vec![Row::new(
+                vec![SettingRow::new(
                     "Visited pages",
                     match remembered {
                         0 => "No page is remembered yet.".to_string(),
@@ -602,7 +586,7 @@ impl SettingsPage {
             // The filled red is kept for the dialog, where it is decided.
             card(
                 Card::new().title("Danger zone").danger().child(dialog),
-                vec![Row::new(
+                vec![SettingRow::new(
                     "Clear history",
                     "Forget every page you visited. Open tabs, cookies and site data stay.",
                     Button::new("clear-history")
@@ -655,8 +639,8 @@ impl SettingsPage {
 
 impl RenderOnce for SettingsPage {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let shown = window.use_keyed_state("settings-section", cx, |_, _| Section::General);
-        let section = *shown.read(cx);
+        let section = self.section;
+        let on_intent = self.on_intent.clone();
         let cards = match section {
             Section::General => self.general(),
             Section::Appearance => self.appearance(cx),
@@ -669,11 +653,12 @@ impl RenderOnce for SettingsPage {
                 Tabs::new("settings-tabs", position(&Section::ALL, section)),
                 |tabs, section| tabs.tab(section.label()),
             )
-            .on_change(move |choice, _, cx| {
-                shown.update(cx, |shown, cx| {
-                    *shown = Section::ALL[choice];
-                    cx.notify();
-                })
+            .on_change(move |choice, window, cx| {
+                on_intent(
+                    Intent::ShowSettingsSection(Section::ALL[choice]),
+                    window,
+                    cx,
+                )
             });
 
         div()
@@ -717,7 +702,7 @@ fn position<T: PartialEq>(choices: &[T], choice: T) -> usize {
 }
 
 /// `card` with a row for each setting, a line between them.
-fn card(card: Card, rows: Vec<Row>) -> AnyElement {
+fn card(card: Card, rows: Vec<SettingRow>) -> AnyElement {
     let last = rows.len().saturating_sub(1);
     card.children(
         rows.into_iter()
@@ -725,79 +710,4 @@ fn card(card: Card, rows: Vec<Row>) -> AnyElement {
             .map(|(place, row)| row.divided(place < last)),
     )
     .into_any_element()
-}
-
-/// A setting: its name and what it does, and its control at the end.
-#[derive(IntoElement)]
-struct Row {
-    title: SharedString,
-    hint: SharedString,
-    control: AnyElement,
-    /// A line parts the row from the next.
-    divided: bool,
-    /// The control is taller than the name and what it does: they start at
-    /// its top, and are not centred beside it.
-    tall: bool,
-}
-
-impl Row {
-    fn new(
-        title: impl Into<SharedString>,
-        hint: impl Into<SharedString>,
-        control: impl IntoElement,
-    ) -> Self {
-        Self {
-            title: title.into(),
-            hint: hint.into(),
-            control: control.into_any_element(),
-            divided: false,
-            tall: false,
-        }
-    }
-
-    fn tall(mut self) -> Self {
-        self.tall = true;
-        self
-    }
-
-    fn divided(mut self, divided: bool) -> Self {
-        self.divided = divided;
-        self
-    }
-}
-
-impl RenderOnce for Row {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        CardBody::new().divided(self.divided).child(
-            div()
-                .flex()
-                .flex_wrap()
-                .map(|row| {
-                    if self.tall {
-                        row.items_start()
-                    } else {
-                        row.items_center()
-                    }
-                })
-                .justify_between()
-                .gap_x(px(tokens::SPACE_6))
-                .gap_y(px(tokens::SPACE_2))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w(px(200.))
-                        .gap(px(2.))
-                        .child(self.title)
-                        .child(
-                            div()
-                                .text_size(px(tokens::TEXT_SM))
-                                .text_color(cx.theme().colors().ink_2)
-                                .child(self.hint),
-                        ),
-                )
-                .child(div().flex_none().child(self.control)),
-        )
-    }
 }
