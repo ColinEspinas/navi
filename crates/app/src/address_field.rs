@@ -126,7 +126,11 @@ impl AddressField {
             trusted_anyway: false,
             private: tab.is_some_and(|tab| tab.is_private()),
             text: text.to_string().into(),
-            blocker,
+            // The sidebar's field is narrower than the panel.
+            blocker: blocker.map(|here| BlockerHere {
+                panel: here.panel.at_start(shown == Shown::Site),
+                ..here
+            }),
             shortcut: shortcut(keymap, Command::EditAddress),
             height,
             copy: 1.,

@@ -438,8 +438,8 @@ impl Languages {
 
     pub fn label(self) -> &'static str {
         match self {
-            Languages::System => "System",
-            Languages::English => "English",
+            Languages::System => "Same as system",
+            Languages::English => "English only",
         }
     }
 

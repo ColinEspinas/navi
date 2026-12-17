@@ -314,13 +314,13 @@ impl SettingsPage {
         let languages = Languages::ALL
             .iter()
             .fold(
-                SegmentedControl::new(
+                Select::new(
                     "languages",
                     position(&Languages::ALL, self.settings.languages),
+                    px(SELECT_WIDTH),
                 ),
-                |control, choice| control.option(choice.label()),
+                |select, choice| select.option(choice.label()),
             )
-            .shape(Shape::Rounded)
             .on_change(self.change(|settings, choice| settings.languages = Languages::ALL[choice]));
         let sleep = SleepAfter::ALL
             .iter()
@@ -1423,8 +1423,8 @@ fn mod_hint(one: &Mod) -> String {
 /// system lists, as `system` writes them.
 fn languages_hint(system: &[String]) -> String {
     format!(
-        "Sites answer in the languages of your system ({}) where they can, and spelling is \
-         checked in them. English tells every site the same. Sites are told from the next start.",
+        "Sites get your system's languages ({}), and spelling follows them. With English only, \
+         sites learn less about you. Applies after a restart.",
         system.join(", ")
     )
 }

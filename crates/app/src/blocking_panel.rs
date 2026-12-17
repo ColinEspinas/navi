@@ -18,13 +18,12 @@ use fndn::{
 };
 use gpui::{
     App, IntoElement, ParentElement as _, Pixels, Point, RenderOnce, SharedString, Styled as _,
-    Window, div, px,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 
-/// As wide as the address field is in the sidebar, which it opens under:
-/// it stands edge to edge with the field there, and does not reach over
-/// the page. Its rows are a name and a switch, and need no more.
-const WIDTH: f32 = 208.;
+/// A little wider than the sidebar's field, which it opens under: the
+/// figure and its words fit on one line. It reaches over the page there.
+const WIDTH: f32 = 264.;
 /// How many of the hosts refused on the page are named.
 const HOSTS_NAMED: usize = 5;
 
@@ -32,6 +31,9 @@ const HOSTS_NAMED: usize = 5;
 pub struct BlockingPanel {
     open: bool,
     offset: Point<Pixels>,
+    /// It drops from the start of what opens it, and widens towards its
+    /// end: for a field narrower than the panel.
+    from_start: bool,
     /// The address of the page in view.
     url: String,
     settings: Settings,
@@ -51,6 +53,7 @@ impl BlockingPanel {
         Self {
             open,
             offset: Point::default(),
+            from_start: false,
             url: url.to_string(),
             settings: settings.clone(),
             refused,
@@ -61,6 +64,12 @@ impl BlockingPanel {
     /// How far from the top left corner of what holds it the panel drops.
     pub fn offset(mut self, offset: Point<Pixels>) -> Self {
         self.offset = offset;
+        self
+    }
+
+    /// Drops from the start of what opens it rather than from its end.
+    pub fn at_start(mut self, at_start: bool) -> Self {
+        self.from_start = at_start;
         self
     }
 
@@ -180,12 +189,13 @@ impl RenderOnce for BlockingPanel {
             }
         };
 
-        // Under the button that opens it, which stands at the end of the
-        // address field. It is a card as those of the settings are: a
-        // header, what was refused, a row for each switch, and its one
-        // action in the footer.
+        // Under the address field, whose end has the button that opens it:
+        // its end on the field's, or, under a field narrower than itself,
+        // its start on the field's. It is a card as those of the settings
+        // are: a header, what was refused, a row for each switch, and its
+        // one action in the footer.
         Popover::new("blocking-panel", self.open)
-            .end()
+            .when(!self.from_start, Popover::end)
             .flush()
             .offset(self.offset)
             .width(px(WIDTH))
