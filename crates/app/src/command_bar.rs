@@ -187,7 +187,7 @@ impl CommandBar {
         };
         let (icon, text, description) = match &self.rows[index] {
             Suggestion::Run(command) => (
-                IconName::Command,
+                command_icon(*command),
                 command.label().to_string(),
                 String::new(),
             ),
@@ -266,12 +266,11 @@ impl Render for CommandBar {
                     .gap(px(FIELD_GAP))
                     .text_size(px(tokens::TEXT_SM))
                     .child(
-                        Icon::new(match self.listing {
-                            Listing::Places => IconName::MagnifyingGlass,
-                            Listing::Commands => IconName::Command,
-                        })
-                        .size(px(FIELD_ICON))
-                        .color(colors.ink_3),
+                        // A search, for places and commands alike, as in fndn's
+                        // palette: what is listed says which.
+                        Icon::new(IconName::MagnifyingGlass)
+                            .size(px(FIELD_ICON))
+                            .color(colors.ink_3),
                     )
                     .child(div().flex_1().min_w_0().child(self.field.clone())),
             )
@@ -284,5 +283,50 @@ impl Render for CommandBar {
                         .child(rows),
                 )
             })
+    }
+}
+
+/// The icon a command is listed with: what it does, at a glance, as each
+/// row of fndn's palette has one of its own.
+fn command_icon(command: Command) -> IconName {
+    match command {
+        Command::NewTab => IconName::Plus,
+        Command::NewPrivateTab => IconName::Detective,
+        Command::CloseTab => IconName::X,
+        Command::ReopenClosedTab => IconName::ArrowCounterClockwise,
+        Command::NextTab => IconName::CaretRight,
+        Command::PreviousTab => IconName::CaretLeft,
+        Command::MoveTabEarlier => IconName::ArrowUp,
+        Command::MoveTabLater => IconName::ArrowDown,
+        Command::DuplicateTab => IconName::Copy,
+        Command::TogglePinned => IconName::PushPin,
+        Command::SelectTab(_) | Command::SelectLastTab => IconName::Browsers,
+        Command::EditAddress => IconName::PencilSimple,
+        Command::CopyAddress => IconName::LinkSimple,
+        Command::Print => IconName::FileText,
+        Command::FindInPage => IconName::MagnifyingGlass,
+        Command::FindNext => IconName::CaretDown,
+        Command::FindPrevious => IconName::CaretUp,
+        Command::ToggleSidebar => IconName::SidebarSimple,
+        Command::ToggleFullScreen => IconName::CornersOut,
+        Command::Back => IconName::ArrowLeft,
+        Command::Forward => IconName::ArrowRight,
+        Command::Reload => IconName::ArrowClockwise,
+        Command::ReloadFresh => IconName::ArrowsClockwise,
+        Command::Stop => IconName::StopCircle,
+        Command::ZoomIn => IconName::PlusCircle,
+        Command::ZoomOut => IconName::MinusCircle,
+        Command::ResetZoom => IconName::FrameCorners,
+        Command::OpenDevTools => IconName::Terminal,
+        Command::ViewSource => IconName::Code,
+        Command::ToggleBlocking => IconName::Eye,
+        Command::ShowBlocking => IconName::EyeSlash,
+        Command::GoToPrompt => IconName::ChatCircle,
+        Command::KeepPeek => IconName::ArrowSquareOut,
+        Command::ClosePeek => IconName::XSquare,
+        Command::ShowHistory => IconName::ClockCounterClockwise,
+        Command::ShowDownloads => IconName::DownloadSimple,
+        Command::OpenSettings => IconName::Gear,
+        Command::ShowCommands => IconName::List,
     }
 }
