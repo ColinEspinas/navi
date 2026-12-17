@@ -59,6 +59,7 @@ pub use components::{
     card::{Card, CardBody, CardFooter, CardHeader},
     checkbox::Checkbox,
     collapsible::Collapsible,
+    dialog::{Dialog, DialogSize},
     empty_state::{EmptyState, EmptyStateAlign, EmptyStateSize},
     field::Field,
     glide_list::GlideList,
@@ -78,6 +79,7 @@ pub use components::{
     table::{Column, Table},
     tabs::Tabs,
     text_field::{TextEdit, TextField, TextFieldEvent, TextFieldMenu, on_text_field_menu},
+    toggle_group::{Toggle, ToggleGroup},
     tooltip::{Tooltip, tooltip_chip},
 };
 pub use elevated::Elevated;
