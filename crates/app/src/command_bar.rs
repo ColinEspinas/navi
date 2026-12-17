@@ -301,6 +301,7 @@ fn command_icon(command: Command) -> IconName {
         Command::MoveTabLater => IconName::ArrowDown,
         Command::DuplicateTab => IconName::Copy,
         Command::TogglePinned => IconName::PushPin,
+        Command::PutTabToSleep => IconName::Moon,
         Command::SelectTab(_) | Command::SelectLastTab => IconName::Browsers,
         Command::EditAddress => IconName::PencilSimple,
         Command::CopyAddress => IconName::LinkSimple,
