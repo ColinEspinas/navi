@@ -27,7 +27,7 @@ use browser_core::{
     address::{SEARCH_ENGINES, SearchEngine},
     blocking::{Category, Region, SiteRule},
     calendar::Clock,
-    settings::{Appearance, Layout, Motion},
+    settings::{Appearance, Languages, Layout, Motion},
 };
 use choices::{Choices, window_picture};
 use fndn::{
@@ -236,6 +236,17 @@ impl SettingsPage {
             .on_change(
                 self.change(|settings, choice| settings.set_search_engine(&SEARCH_ENGINES[choice])),
             );
+        let languages = Languages::ALL
+            .iter()
+            .fold(
+                SegmentedControl::new(
+                    "languages",
+                    position(&Languages::ALL, self.settings.languages),
+                ),
+                |control, choice| control.option(choice.label()),
+            )
+            .shape(Shape::Rounded)
+            .on_change(self.change(|settings, choice| settings.languages = Languages::ALL[choice]));
         vec![
             card(
                 Card::new().title("Startup"),
@@ -266,6 +277,20 @@ impl SettingsPage {
                             .on_change(move |on, window, cx| suggest(usize::from(on), window, cx)),
                     ),
                 ],
+            ),
+            card(
+                Card::new()
+                    .title("Languages")
+                    .description("What sites are told you read."),
+                vec![SettingRow::new(
+                    "Languages",
+                    languages_hint(
+                        &Languages::System
+                            .of(&crate::system::language_tags())
+                            .spelled,
+                    ),
+                    languages,
+                )],
             ),
         ]
     }
@@ -841,6 +866,16 @@ fn suggestions_hint(engine: &SearchEngine) -> String {
     } else {
         format!("{name} has no suggestions to give: nothing is sent to it.")
     }
+}
+
+/// What the choice of languages is between, naming the languages the
+/// system lists, as `system` writes them.
+fn languages_hint(system: &[String]) -> String {
+    format!(
+        "Sites answer in the languages of your system ({}) where they can, and spelling is \
+         checked in them. English tells every site the same. Sites are told from the next start.",
+        system.join(", ")
+    )
 }
 
 /// Where `choice` is among `choices`.

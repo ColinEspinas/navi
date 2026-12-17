@@ -116,7 +116,8 @@ version see the [README](../README.md); for how it is built, see
   underlined in the fields of a page, and the page's menu asked on it
   offers the words it may have been meant as, written in its place when
   chosen, and to add the word to the dictionary. The words are checked on
-  the computer: none is sent anywhere.
+  the computer: none is sent anywhere. Spelling is checked in the languages
+  of the system, or in English alone: see the languages below.
 - `Ctrl+Shift+C` copies the address of the page. That, and a page's new zoom,
   is told for a moment over the page's corner.
 - `Ctrl+U` opens the source of the page, or of a file, in a tab next to it.
@@ -225,6 +226,11 @@ version see the [README](../README.md); for how it is built, see
   shortcuts. They are kept in `settings.json` in the profile.
 - Light and dark, following the system or the settings. Sites are told the
   same, so those with a dark version show it.
+- Languages: sites are told the languages the user listed in their system,
+  in their order, and answer in them where they can; spelling is checked in
+  the same. A choice in the settings has every site told English instead,
+  which says nothing of the user, and spelling checked in English. What
+  sites are told changes at the next start, spelling at once.
 
 ## Starting the browser
 

@@ -63,6 +63,7 @@ mod backend;
 mod background;
 mod hiding;
 mod keys;
+mod languages;
 mod layout;
 mod menu_keys;
 mod privacy;
@@ -820,6 +821,22 @@ pub struct Config {
     /// Whether the engine starts with third-party cookies refused. See
     /// [`Engine::block_third_party_cookies`].
     pub block_third_party_cookies: bool,
+    /// The languages the user reads and writes. What sites are told holds
+    /// until the engine is started again; what spelling is checked in can
+    /// be changed with [`Engine::check_spelling_in`].
+    pub languages: Languages,
+}
+
+/// The languages the user reads and writes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Languages {
+    /// What sites are told the user reads, the preferred first, as HTTP
+    /// writes languages: `fr-FR`, `fr`, `en`. With none, sites are told
+    /// what Chromium tells by itself: English.
+    pub told: Vec<String>,
+    /// The languages spelling is checked in, written the same way. With
+    /// none, no word is marked as misspelled.
+    pub spelled: Vec<String>,
 }
 
 /// Why the engine did not start.
@@ -1096,6 +1113,13 @@ impl Engine {
     /// part of, and a page may still ask the user to let it have its own.
     pub fn block_third_party_cookies(&self, block: bool) {
         backend::ask(backend::Op::BlockThirdPartyCookies(block));
+    }
+
+    /// Has spelling checked in these languages, written as
+    /// [`Languages::spelled`] are, from the next word typed, in the pages
+    /// already open too.
+    pub fn check_spelling_in(&self, languages: Vec<String>) {
+        backend::ask(backend::Op::CheckSpellingIn(languages));
     }
 
     /// Fetches what is at `url` and reports it as [`Event::Fetched`]. The

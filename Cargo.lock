@@ -618,6 +618,7 @@ dependencies = [
  "log",
  "raw-window-handle",
  "serde",
+ "sys-locale",
  "windows-sys 0.61.2",
 ]
 

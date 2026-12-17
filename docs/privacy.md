@@ -56,3 +56,6 @@ What is not covered, and what it costs:
   this machine and bare IP addresses; a link or a typed `http://` is followed
   as it is, without a warning. Chromium's Safe Browsing is left as CEF has
   it.
+- Sites are told the languages listed in the system, which tells them a
+  little of who reads: the settings can have every site told English
+  instead. Either way a page's scripts are told the same as its server.

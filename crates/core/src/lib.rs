@@ -13,6 +13,7 @@ pub mod command;
 pub mod downloads;
 pub mod history;
 pub mod keymap;
+pub mod languages;
 pub mod pages;
 pub mod permissions;
 pub mod search_suggestions;

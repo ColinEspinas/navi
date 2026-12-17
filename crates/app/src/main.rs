@@ -108,6 +108,7 @@ fn start(profile: Profile, cx: &mut App) -> anyhow::Result<()> {
             hider: Some(guard.hider()),
             address_cleaner: Some(Arc::new(tracking::clean)),
             block_third_party_cookies: settings.block_third_party_cookies,
+            languages: system::languages(settings.languages),
         },
         sender,
     ) {

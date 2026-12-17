@@ -43,6 +43,9 @@ pub struct Settings {
     /// another site's page: a frame, an image, a script. Some sites need
     /// them there, to keep the user signed in to what they embed.
     pub block_third_party_cookies: bool,
+    /// Which languages sites are told the user reads, and spelling is
+    /// checked in.
+    pub languages: Languages,
 }
 
 impl Default for Settings {
@@ -61,6 +64,7 @@ impl Default for Settings {
             exempt_sites: BTreeSet::new(),
             let_through: BTreeMap::new(),
             block_third_party_cookies: true,
+            languages: Languages::default(),
         }
     }
 }
@@ -291,6 +295,39 @@ pub enum Top {
     OneRow,
 }
 
+/// Which languages sites are told the user reads, and spelling is checked
+/// in: see [`crate::languages`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Languages {
+    /// The ones the user listed in their system.
+    #[default]
+    System,
+    /// English, whatever the system says: sites learn nothing of the user
+    /// from it, and answer in English.
+    English,
+}
+
+impl Languages {
+    pub const ALL: [Languages; 2] = [Languages::System, Languages::English];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Languages::System => "System",
+            Languages::English => "English",
+        }
+    }
+
+    /// The languages this choice makes of those the system lists, the
+    /// preferred first.
+    pub fn of<Tag: AsRef<str>>(self, system: &[Tag]) -> crate::languages::Languages {
+        match self {
+            Languages::System => crate::languages::Languages::of_system(system),
+            Languages::English => crate::languages::Languages::english(),
+        }
+    }
+}
+
 /// How much the shell moves.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -318,6 +355,20 @@ impl Motion {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_languages_are_the_system_s_unless_the_user_says_english() {
+        assert_eq!(Settings::default().languages, Languages::System);
+        let settings: Settings =
+            serde_json::from_str(r#"{ "languages": "english" }"#).expect("settings that load");
+        assert_eq!(settings.languages, Languages::English);
+        let system = ["fr-FR", "en-US"];
+        assert_eq!(
+            Languages::System.of(&system).told,
+            ["fr-FR", "fr", "en-US", "en"]
+        );
+        assert_eq!(Languages::English.of(&system).told, ["en-US", "en"]);
+    }
 
     #[test]
     fn a_file_from_an_older_version_takes_defaults_for_what_it_lacks() {

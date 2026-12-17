@@ -17,6 +17,22 @@ pub fn today() -> i64 {
     .today()
 }
 
+/// The languages the user listed in their system, the preferred first, as
+/// the system writes them.
+pub fn language_tags() -> Vec<String> {
+    sys_locale::get_locales().collect()
+}
+
+/// The languages the engine is given for what the user chose: those of
+/// their system, or English alone.
+pub fn languages(choice: browser_core::settings::Languages) -> engine::Languages {
+    let languages = choice.of(&language_tags());
+    engine::Languages {
+        told: languages.told,
+        spelled: languages.spelled,
+    }
+}
+
 /// Whether the user asked their system to show fewer animations.
 #[cfg(windows)]
 pub fn prefers_reduced_motion() -> bool {

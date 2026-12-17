@@ -15,6 +15,7 @@ engine.workspace = true
 fndn.workspace = true
 futures.workspace = true
 gpui.workspace = true
+sys-locale = "0.3"
 gpui_platform.workspace = true
 log.workspace = true
 serde.workspace = true

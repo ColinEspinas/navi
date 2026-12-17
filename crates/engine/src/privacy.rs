@@ -61,14 +61,16 @@ const DISABLED_FEATURES: &[&str] = &[
 
 /// A value for a preference.
 #[derive(Clone, Copy, Debug)]
-enum Setting {
+pub(crate) enum Setting<'a> {
     Flag(bool),
     Number(i32),
-    Text(&'static str),
+    Text(&'a str),
+    /// Texts in an order.
+    List(&'a [String]),
 }
 
 /// The preferences set each time the engine starts, whatever the user chose.
-const PREFERENCES: &[(&str, Setting)] = &[
+const PREFERENCES: &[(&str, Setting<'static>)] = &[
     // WebRTC connects by the route the page's own requests take, and names
     // no address of the local network to the page or to its peers
     // (third_party/blink/public/common/peerconnection/webrtc_ip_handling_policy.h).
@@ -165,7 +167,7 @@ pub fn block_third_party_cookies(block: bool) {
 ///
 /// Pages are made without a request context of their own, so the profile
 /// is the one of the global context.
-fn set_preference(name: &str, setting: Setting) {
+pub(crate) fn set_preference(name: &str, setting: Setting) {
     let Some(context) = request_context_get_global_context() else {
         log::debug!("preference {name} was not set: CEF has no context yet");
         return;
@@ -178,6 +180,16 @@ fn set_preference(name: &str, setting: Setting) {
         Setting::Flag(flag) => value.set_bool(c_int::from(flag)),
         Setting::Number(number) => value.set_int(number),
         Setting::Text(text) => value.set_string(Some(&CefString::from(text))),
+        Setting::List(texts) => {
+            let Some(mut list) = list_value_create() else {
+                log::debug!("preference {name} was not set: CEF gave no list to put in it");
+                return;
+            };
+            for (place, text) in texts.iter().enumerate() {
+                list.set_string(place, Some(&CefString::from(text.as_str())));
+            }
+            value.set_list(Some(&mut list))
+        }
     };
     let key = CefString::from(name);
     let known = context.has_preference(Some(&key)) != 0;
@@ -205,6 +217,13 @@ fn written(value: &Value) -> String {
         value.int().to_string()
     } else if kind == ValueType::STRING {
         format!("{:?}", CefString::from(&value.string()).to_string())
+    } else if kind == ValueType::LIST {
+        let texts: Vec<String> = value.list().map_or_else(Vec::new, |list| {
+            (0..list.size())
+                .map(|place| CefString::from(&list.string(place)).to_string())
+                .collect()
+        });
+        format!("{texts:?}")
     } else {
         format!("a value of another type ({kind:?})")
     }

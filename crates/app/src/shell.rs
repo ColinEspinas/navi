@@ -913,6 +913,12 @@ impl Shell {
             self.engine
                 .block_third_party_cookies(settings.block_third_party_cookies);
         }
+        if self.settings.languages != settings.languages {
+            // What sites are told holds until the next start: the engine
+            // takes it once.
+            self.engine
+                .check_spelling_in(crate::system::languages(settings.languages).spelled);
+        }
         self.settings = settings;
         self.profile.save_settings(&self.settings);
         self.apply_appearance(window, cx);

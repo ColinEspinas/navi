@@ -13,7 +13,7 @@ use crate::{
     Permission, PermissionAnswer, PermissionRequestId, Pointed, Rect, RequestFilter, ResourceKind,
     ResourceRequest, SignInRequestId, StartError, Stoppage, Storage, Zoom,
     app_link::is_app_link,
-    background, hiding, keys,
+    background, hiding, keys, languages,
     layout::{Arrangement, Placement},
     menu_keys::MenuKeys,
     privacy, win32,
@@ -85,6 +85,7 @@ pub enum Op {
     SaveDownload(DownloadId, PathBuf),
     CancelDownload(DownloadId),
     BlockThirdPartyCookies(bool),
+    CheckSpellingIn(Vec<String>),
 }
 
 /// A download between the moment a page asks for it and its end.
@@ -339,6 +340,7 @@ pub fn start(config: &Config, events: UnboundedSender<Event>) -> Result<(), Star
         let _ = HIDER.set(hider.clone());
     }
     privacy::configure(config);
+    languages::configure(&config.languages.spelled);
     let args = Args::new();
     let mut app = EngineApp::new();
     let path = |path: &std::path::Path| CefString::from(path.to_string_lossy().as_ref());
@@ -355,6 +357,7 @@ pub fn start(config: &Config, events: UnboundedSender<Event>) -> Result<(), Star
         // Tabs are restored between runs, so the sessions of their sites are too.
         persist_session_cookies: 1,
         log_file: path(&config.profile_dir.join("engine.log")),
+        accept_language_list: CefString::from(languages::told(&config.languages.told).as_str()),
         background_color: background,
         ..Default::default()
     };
@@ -746,6 +749,7 @@ fn carry_out(op: Op) {
             }
         }
         Op::BlockThirdPartyCookies(block) => privacy::block_third_party_cookies(block),
+        Op::CheckSpellingIn(spelled) => languages::check_spelling_in(&spelled),
         Op::Fetch { id, url } => fetch(id, &url),
         Op::SaveDownload(id, path) => {
             let place = state(|state| state.downloads.get_mut(&id)?.place.take());
@@ -1371,6 +1375,7 @@ wrap_browser_process_handler! {
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
             privacy::set_preferences();
+            languages::set_at_start();
             state(|state| state.ready = true);
             wake_now();
         }
