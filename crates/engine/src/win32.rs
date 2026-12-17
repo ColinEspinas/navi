@@ -3,19 +3,23 @@
 //! Every function takes windows that belong to the calling thread: the
 //! engine's pages and the host window all live on the main thread.
 
-use crate::{HostWindow, PageId, layout::Placement};
+use crate::{
+    Corners, HostWindow, PageId, Rect,
+    layout::{Level, Placement},
+};
 use cef::{BrowserHost, ImplBrowserHost, RuntimeStyle, WindowInfo, sys};
 use std::ffi::c_void;
 use windows_sys::Win32::{
     Foundation::HWND,
     Graphics::Gdi::{
-        CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, RGN_DIFF, SetWindowRgn,
+        CombineRgn, CreateEllipticRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, HRGN,
+        RGN_DIFF, RGN_OR, SetWindowRgn,
     },
     UI::{
         Input::KeyboardAndMouse::{EnableWindow, SetFocus},
         WindowsAndMessaging::{
-            DestroyWindow, IsWindow, SW_HIDE, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW,
-            SetWindowPos, ShowWindow, WS_VISIBLE,
+            DestroyWindow, HWND_BOTTOM, HWND_TOP, IsWindow, SW_HIDE, SWP_NOACTIVATE,
+            SWP_SHOWWINDOW, SetWindowPos, ShowWindow, WS_VISIBLE,
         },
     },
 };
@@ -77,19 +81,30 @@ pub fn place(window: *mut c_void, placement: &Placement) {
         },
         Placement::Shown {
             area,
+            corners,
             cutouts,
             inert,
+            level,
         } => {
+            // The pages are the host window's only children. Of the two in
+            // view, one goes over all of them and the other under: whichever
+            // is placed first or last, and whichever window was made first,
+            // they are stacked the same.
+            let after = match level {
+                Level::Above => HWND_TOP,
+                Level::Beneath => HWND_BOTTOM,
+            };
             // SAFETY: `window` is a live window of this thread. The regions
             // are created here; `SetWindowRgn` takes ownership of `region`,
             // and each `cut` is deleted once it has been taken out of it.
             unsafe {
-                if cutouts.is_empty() {
+                if cutouts.is_empty() && *corners == Corners::default() {
                     SetWindowRgn(window, std::ptr::null_mut(), 1);
                 } else {
-                    // Inside a cutout the page has no window: the mouse there
-                    // goes to the host window, whose content is drawn above.
-                    let region = CreateRectRgn(0, 0, area.width, area.height);
+                    // Outside its region the page has no window: the mouse
+                    // there goes to what is under it, the host window or the
+                    // page beneath, and so does what is drawn there.
+                    let region = rounded(area, corners);
                     for cutout in cutouts {
                         let rect = cutout.rect;
                         let cut = CreateRoundRectRgn(
@@ -109,15 +124,62 @@ pub fn place(window: *mut c_void, placement: &Placement) {
                 EnableWindow(window, i32::from(!*inert));
                 SetWindowPos(
                     window,
-                    std::ptr::null_mut(),
+                    after,
                     area.x,
                     area.y,
                     area.width,
                     area.height,
-                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW,
                 );
             }
         }
+    }
+}
+
+/// The shape of a window as large as `area`, its corners rounded, as a
+/// region the caller owns.
+///
+/// A region has whole pixels only: its edge is a staircase where the
+/// rounded shape has a curve. Each corner is rounded a pixel less than
+/// asked, so that the window covers every pixel of the shape: what the
+/// application draws along the edge then lies on the window, not on a gap
+/// beside it.
+fn rounded(area: &Rect, corners: &Corners) -> HRGN {
+    // SAFETY: the regions are created here, and belong to no window yet;
+    // each `corner` and `round` is deleted once it has been combined into
+    // `region`, which is the caller's.
+    unsafe {
+        let region = CreateRectRgn(0, 0, area.width, area.height);
+        let most = area.width.min(area.height) / 2;
+        // Each corner: its radius, and whether it is at the right and at
+        // the bottom of the window.
+        for (radius, right, bottom) in [
+            (corners.top_left, false, false),
+            (corners.top_right, true, false),
+            (corners.bottom_right, true, true),
+            (corners.bottom_left, false, true),
+        ] {
+            let radius = (radius - 1).min(most);
+            if radius <= 0 {
+                continue;
+            }
+            let x = if right { area.width - radius } else { 0 };
+            let y = if bottom { area.height - radius } else { 0 };
+            // The square of the corner is taken out, and the quarter of a
+            // disc that rounds it put back: the rest of the disc is inside
+            // the window already.
+            let corner = CreateRectRgn(x, y, x + radius, y + radius);
+            CombineRgn(region, region, corner, RGN_DIFF);
+            DeleteObject(corner);
+            let left = if right { area.width - 2 * radius } else { 0 };
+            let top = if bottom { area.height - 2 * radius } else { 0 };
+            // A region made from an ellipse stops a pixel short of the
+            // right and the bottom of the box it is given.
+            let round = CreateEllipticRgn(left, top, left + 2 * radius + 1, top + 2 * radius + 1);
+            CombineRgn(region, region, round, RGN_OR);
+            DeleteObject(round);
+        }
+        region
     }
 }
 

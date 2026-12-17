@@ -1369,6 +1369,11 @@ impl Shell {
                 self.session
                     .open(url, Placement::OpenedBy(tab), !background);
             }
+            // A link followed with Shift held.
+            PageEvent::WindowRequested { url } => {
+                self.by_keyboard = false;
+                self.session.open(url, Placement::OpenedBy(tab), true);
+            }
             PageEvent::StoppedWorking(stoppage) => {
                 let stoppage = match stoppage {
                     Stoppage::Failed => session::Stoppage::Failed,

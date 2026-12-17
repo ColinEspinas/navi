@@ -47,6 +47,8 @@ pub enum Op {
     Close(PageId),
     Show(PageId),
     HideAll,
+    /// The page to show above the visible one, or none.
+    ShowAbove(Option<PageId>),
     SetOverlays(Vec<Overlay>),
     SetInert(bool),
     FocusPage(PageId),
@@ -448,6 +450,20 @@ pub fn set_area(area: Rect) {
     }
 }
 
+/// Puts the page shown above the visible one in `area`, now, as `set_area`
+/// does the visible one. With `None` it has no place, and is not seen.
+pub fn set_area_above(area: Option<(Rect, crate::Corners)>) {
+    let stopped = state(|state| {
+        if !state.stopped {
+            state.arrangement.above_area = area;
+        }
+        state.stopped
+    });
+    if !stopped {
+        lay_out();
+    }
+}
+
 pub fn ask(op: Op) {
     let asked = state(|state| {
         if !state.stopped {
@@ -498,7 +514,9 @@ pub fn pump() {
 /// changing it: the mouse wheel does too, in the page. So it is looked at
 /// after each round of work.
 fn report_zoom() {
-    let Some(page) = state(|state| state.arrangement.shown) else {
+    // With two pages in view, the one above is the one the user is in.
+    let in_view = state(|state| state.arrangement.above.or(state.arrangement.shown));
+    let Some(page) = in_view else {
         return;
     };
     let Some(now) = browser_of(page).and_then(|browser| zoom_of(&browser)) else {
@@ -565,6 +583,9 @@ fn carry_out(op: Op) {
                 if state.arrangement.shown == Some(page) {
                     state.arrangement.shown = None;
                 }
+                if state.arrangement.above == Some(page) {
+                    state.arrangement.above = None;
+                }
                 state.pages.remove(&page).and_then(|page| page.browser)
             });
             leave_private_storage();
@@ -605,6 +626,19 @@ fn carry_out(op: Op) {
         Op::HideAll => {
             state(|state| state.arrangement.shown = None);
             lay_out();
+        }
+        Op::ShowAbove(page) => {
+            state(|state| {
+                state.arrangement.above = page;
+                // As for a page made the visible one: its zoom is not news.
+                if let Some(page) = page.and_then(|page| state.pages.get_mut(&page)) {
+                    page.zoom = None;
+                }
+            });
+            lay_out();
+            if let Some(browser) = page.and_then(browser_of) {
+                ask_background(&browser);
+            }
         }
         Op::SetOverlays(overlays) => {
             state(|state| state.arrangement.overlays = overlays);
@@ -1043,10 +1077,16 @@ fn kind_of(resource: ResourceType) -> Option<ResourceKind> {
 }
 
 /// What a page tells of an address it wants opened outside itself: in a new
-/// tab, unless it is an app link, which no tab loads.
+/// tab, unless it is an app link, which no tab loads, or the user asked for
+/// a window of its own.
 fn opened(url: String, disposition: WindowOpenDisposition, by_user: bool) -> PageEvent {
     if is_app_link(&url) {
         return PageEvent::AppLinkFollowed { url, by_user };
+    }
+    // Chromium has a link followed with Shift held ask for a window. A
+    // script that asks for one is not the user asking: it gets a tab.
+    if disposition == WindowOpenDisposition::NEW_WINDOW && by_user {
+        return PageEvent::WindowRequested { url };
     }
     PageEvent::OpenRequested {
         url,
@@ -1288,15 +1328,19 @@ fn lay_out() {
             .shown
             .and_then(|shown| pages.get(&shown))
             .is_some_and(|page| page.browser.is_none());
-        if awaited {
-            return Vec::new();
-        }
         pages
             .iter_mut()
             .filter_map(|(id, page)| {
                 let browser = page.browser.clone()?;
                 let wanted = arrangement.placement_of(*id);
                 if page.placed.as_ref() == Some(&wanted) {
+                    return None;
+                }
+                // The page shown above another does not wait with it: it
+                // comes and goes when it is told to.
+                let above =
+                    wanted.is_above() || page.placed.as_ref().is_some_and(Placement::is_above);
+                if awaited && !above {
                     return None;
                 }
                 page.placed = Some(wanted.clone());

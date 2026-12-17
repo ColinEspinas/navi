@@ -115,6 +115,16 @@ pub struct Overlay {
     pub radius: i32,
 }
 
+/// How far each corner of a rectangle is rounded: the radius of each, in
+/// device pixels. None is rounded by default.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Corners {
+    pub top_left: i32,
+    pub top_right: i32,
+    pub bottom_right: i32,
+    pub bottom_left: i32,
+}
+
 /// A key pressed with modifiers. The key is named in lower case: a letter or
 /// digit, or a name such as `tab`, `left`, `f5`, `=`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -617,7 +627,8 @@ pub enum PageEvent {
     Background(Option<[u8; 3]>),
     /// The zoom of the page in view changed, whatever changed it: 1 is the
     /// page's own size. Not sent when the zoom changes because the page went
-    /// to another site, which has a zoom of its own.
+    /// to another site, which has a zoom of its own. With a page shown above
+    /// the visible one, it is told of that page alone.
     Zoomed(f32),
     /// What a search of the page for a text has found so far: how many
     /// times the text is there, and which of them is the one marked, counted
@@ -651,6 +662,14 @@ pub enum PageEvent {
     OpenRequested {
         url: String,
         background: bool,
+    },
+    /// The user followed a link in the page the way that asks for a window
+    /// of its own: with Shift held. The engine makes no window, and the
+    /// page stays where it is: where the address is shown is the
+    /// application's to decide. A page cannot ask for this by itself: what
+    /// its scripts open is told as [`PageEvent::OpenRequested`].
+    WindowRequested {
+        url: String,
     },
     /// The page followed an app link: an address the engine does not load,
     /// because it is for another program of the system, as `mailto:` is for
@@ -1005,15 +1024,37 @@ impl Engine {
         backend::ask(backend::Op::CloseIfAgreed(page));
     }
 
-    /// Makes `page` the visible one. The others are hidden and stop drawing.
+    /// Makes `page` the visible one. The others are hidden and stop drawing,
+    /// but for the one shown above it: see [`Engine::show_page_above`].
     pub fn show_page(&self, page: PageId) {
         backend::ask(backend::Op::Show(page));
     }
 
-    /// Hides every page: for when the application shows something of its own
-    /// where the page was.
+    /// Hides the visible page: for when the application shows something of
+    /// its own where the page was. A page shown above it is not hidden with
+    /// it: see [`Engine::hide_page_above`].
     pub fn hide_pages(&self) {
         backend::ask(backend::Op::HideAll);
+    }
+
+    /// Shows `page` above the visible one, which stays in view under it:
+    /// two pages are then in view at once. One page at a time is shown this
+    /// way: it takes the place of the one that was.
+    ///
+    /// The page is seen once it is told where it goes, with
+    /// [`Engine::set_area_above`]. From this call on, and until
+    /// [`Engine::hide_page_above`], the mouse over the visible page goes to
+    /// the host window, as for an inert page: the page under another is
+    /// looked at, and what a press on it means is the application's to say.
+    /// The keyboard goes where the application gives it, as ever.
+    pub fn show_page_above(&self, page: PageId) {
+        backend::ask(backend::Op::ShowAbove(Some(page)));
+    }
+
+    /// No page is shown above the visible one any more. The page that was
+    /// is hidden, unless it is made the visible one.
+    pub fn hide_page_above(&self) {
+        backend::ask(backend::Op::ShowAbove(None));
     }
 
     /// Where the visible page goes in the host window.
@@ -1025,14 +1066,29 @@ impl Engine {
         backend::set_area(area);
     }
 
+    /// Where the page shown above the visible one goes in the host window,
+    /// and how far its corners are rounded: the engine draws nothing outside
+    /// that shape, and what is under it shows there. With `None` that page
+    /// has no place and is not seen, whichever it is, until it is given one.
+    ///
+    /// The engine does not smooth the rounded edge: the application draws
+    /// its own line over it.
+    ///
+    /// Like [`Engine::set_page_area`], it acts at once.
+    pub fn set_area_above(&self, area: Option<(Rect, Corners)>) {
+        backend::set_area_above(area);
+    }
+
     /// The parts of the page area that the application draws over and wants
-    /// the mouse in. Replaces the previous ones.
+    /// the mouse in. Replaces the previous ones. They are left to the
+    /// application in each page they are over.
     pub fn set_overlays(&self, overlays: Vec<Overlay>) {
         backend::ask(backend::Op::SetOverlays(overlays));
     }
 
     /// While pages are inert, the mouse over them goes to the host window:
-    /// for when the application shows something modal over the page.
+    /// for when the application shows something modal over the page. It
+    /// holds for the page shown above another too.
     pub fn set_pages_inert(&self, inert: bool) {
         backend::ask(backend::Op::SetInert(inert));
     }
