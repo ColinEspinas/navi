@@ -12,6 +12,11 @@ pub enum Command {
     ReopenClosedTab,
     NextTab,
     PreviousTab,
+    /// Moves the active tab one place towards the start of the tabs. At the
+    /// first place it stays there.
+    MoveTabEarlier,
+    /// Moves the active tab one place towards the end of the tabs.
+    MoveTabLater,
     /// Activates the tab at this position, counted from 1.
     SelectTab(u8),
     SelectLastTab,
@@ -66,6 +71,8 @@ impl Command {
         Command::ReopenClosedTab,
         Command::NextTab,
         Command::PreviousTab,
+        Command::MoveTabEarlier,
+        Command::MoveTabLater,
         Command::EditAddress,
         Command::CopyAddress,
         Command::Print,
@@ -99,6 +106,8 @@ impl Command {
             Command::ReopenClosedTab => "Reopen closed tab",
             Command::NextTab => "Next tab",
             Command::PreviousTab => "Previous tab",
+            Command::MoveTabEarlier => "Move tab earlier",
+            Command::MoveTabLater => "Move tab later",
             Command::SelectTab(_) => "Go to tab",
             Command::SelectLastTab => "Go to last tab",
             Command::EditAddress => "Edit address",

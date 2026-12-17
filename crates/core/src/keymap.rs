@@ -131,6 +131,8 @@ impl Keymap {
             ("ctrl-pagedown", Command::NextTab),
             ("ctrl-shift-tab", Command::PreviousTab),
             ("ctrl-pageup", Command::PreviousTab),
+            ("ctrl-shift-pageup", Command::MoveTabEarlier),
+            ("ctrl-shift-pagedown", Command::MoveTabLater),
             ("ctrl-9", Command::SelectLastTab),
             ("ctrl-l", Command::EditAddress),
             ("alt-d", Command::EditAddress),
@@ -274,6 +276,27 @@ mod tests {
             Some(Command::PreviousTab)
         );
         assert_eq!(keymap.command_for(&chord("t")), None);
+    }
+
+    #[test]
+    fn the_keys_that_go_to_the_next_tab_move_the_tab_with_shift() {
+        let keymap = Keymap::standard();
+        assert_eq!(
+            keymap.command_for(&chord("ctrl-shift-pageup")),
+            Some(Command::MoveTabEarlier)
+        );
+        assert_eq!(
+            keymap.command_for(&chord("ctrl-shift-pagedown")),
+            Some(Command::MoveTabLater)
+        );
+        // No page receives them: they are the browser's.
+        for text in ["ctrl-shift-pageup", "ctrl-shift-pagedown"] {
+            assert!(keymap.reserved().any(|reserved| *reserved == chord(text)));
+        }
+        let shown = keymap
+            .chord_for(Command::MoveTabLater)
+            .map(ToString::to_string);
+        assert_eq!(shown.as_deref(), Some("Ctrl+Shift+Page Down"));
     }
 
     #[test]

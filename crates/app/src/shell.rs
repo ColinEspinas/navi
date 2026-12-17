@@ -604,6 +604,17 @@ impl Shell {
             }
             Command::NextTab => self.session.activate_next(),
             Command::PreviousTab => self.session.activate_previous(),
+            Command::MoveTabEarlier | Command::MoveTabLater => {
+                // At either end of the tabs there is no further to go.
+                let position = active.and_then(|tab| self.session.position(tab));
+                let next = position.and_then(|position| match command {
+                    Command::MoveTabEarlier => position.checked_sub(1),
+                    _ => Some(position + 1),
+                });
+                if let (Some(tab), Some(next)) = (active, next) {
+                    self.session.move_to(tab, next);
+                }
+            }
             Command::SelectTab(position) => self.session.activate_position(usize::from(position)),
             Command::SelectLastTab => self.session.activate_last(),
             Command::ToggleSidebar => self.sidebar_folded = !self.sidebar_folded,
