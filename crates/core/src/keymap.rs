@@ -73,6 +73,7 @@ impl Chord {
             "right" => shown.push('→'),
             "pageup" => shown.push_str("Page Up"),
             "pagedown" => shown.push_str("Page Down"),
+            "escape" => shown.push_str("Esc"),
             key if key.chars().count() == 1 => shown.push_str(&key.to_uppercase()),
             key => {
                 let mut name = key.to_string();
@@ -176,7 +177,9 @@ impl Keymap {
     /// (`ctrl-k`, `ctrl-b`, `ctrl-s`). The chords that find, the one that
     /// prints, the one that pins and the one that shows a page's source are
     /// the page's first: an editor in a page has its own way to find and to
-    /// print, and its own use for `ctrl-d` and `ctrl-u`.
+    /// print, and its own use for `ctrl-d` and `ctrl-u`. So are the two of
+    /// a peek: Escape closes what a page has open before it closes the peek
+    /// the page is in, and a page that opens a file with `ctrl-o` keeps it.
     ///
     /// On a Mac they are the ones its browsers have taught instead: given
     /// with Command, and without the function keys, which are the system's
@@ -232,6 +235,8 @@ impl Keymap {
             ("cmd-shift-j", Command::ShowDownloads),
             ("ctrl-shift-a", Command::GoToPrompt),
             ("cmd-,", Command::OpenSettings),
+            ("escape", Command::ClosePeek),
+            ("cmd-o", Command::KeepPeek),
         ];
         for (chord, command) in bindings {
             keymap.bind(
@@ -251,6 +256,8 @@ impl Keymap {
             "cmd-f",
             "cmd-g",
             "cmd-shift-g",
+            "escape",
+            "cmd-o",
         ]
         .map(|chord| chord.parse().expect("the standard chords are well formed"))
         .to_vec();
@@ -301,6 +308,8 @@ impl Keymap {
             ("ctrl-h", Command::ShowHistory),
             ("ctrl-j", Command::ShowDownloads),
             ("alt-shift-a", Command::GoToPrompt),
+            ("escape", Command::ClosePeek),
+            ("ctrl-o", Command::KeepPeek),
             ("ctrl-,", Command::OpenSettings),
         ];
         for (chord, command) in bindings {
@@ -320,6 +329,8 @@ impl Keymap {
             Chord::new("f", true, false, false),
             Chord::new("g", true, false, false),
             Chord::new("g", true, true, false),
+            Chord::new("escape", false, false, false),
+            Chord::new("o", true, false, false),
         ];
         keymap
     }
@@ -616,6 +627,26 @@ mod tests {
             keymap.reserved().count() + keymap.page_first().count(),
             keymap.chords().count()
         );
+    }
+
+    #[test]
+    fn the_keys_of_a_peek_are_the_page_s_first() {
+        let keymap = Keymap::standard();
+        let close = chord("escape");
+        let keep = chord("ctrl-o");
+        assert_eq!(keymap.command_for(&close), Some(Command::ClosePeek));
+        assert_eq!(keymap.command_for(&keep), Some(Command::KeepPeek));
+        // A page closes what it has open with Escape, and leaves full
+        // screen with it: the peek is closed when the page made nothing of
+        // the key. Escape with a modifier is not the peek's.
+        for chord in [&close, &keep] {
+            assert!(keymap.page_first().any(|first| first == chord));
+            assert!(keymap.reserved().all(|reserved| reserved != chord));
+        }
+        assert_eq!(keymap.command_for(&chord("shift-escape")), None);
+        let shown = |command| keymap.chord_for(command).map(ToString::to_string);
+        assert_eq!(shown(Command::ClosePeek).as_deref(), Some("Esc"));
+        assert_eq!(shown(Command::KeepPeek).as_deref(), Some("Ctrl+O"));
     }
 
     #[test]

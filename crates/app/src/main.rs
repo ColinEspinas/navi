@@ -25,6 +25,7 @@ mod new_tab_page;
 mod page_area;
 mod page_menu;
 mod pages;
+mod peek_card;
 mod permission_prompt;
 mod profile;
 mod quitting;

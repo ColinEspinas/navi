@@ -9,6 +9,11 @@
 //! A tab is on a site, whose page the engine draws, or on a built-in page
 //! (the new tab page, the settings), which the shell draws in the same place.
 //!
+//! A tab on a site may have a peek over it: another page, in a card over
+//! the tab's own. The page in view is then the peek: it has the keyboard,
+//! the address shown is its own, and a command about the page is run on
+//! it. A command about the tab is still about the tab.
+//!
 //! The shell also knows whether the user last used the keyboard or the
 //! pointer. What a key does is drawn at once; what the pointer does may take
 //! the time of a transition (see [`fndn::motion`]).
@@ -32,6 +37,7 @@ use crate::{
     page_area::{AreaHandler, Content, Floating, Notice, PageArea},
     page_menu::{self, Here},
     pages::{self, Over, Pages},
+    peek_card::{self, PeekCard, Peeked},
     permission_prompt::{self, Asked, Choice, PermissionPrompt},
     profile::Profile,
     quitting::{Closed, Quitting},
@@ -48,8 +54,8 @@ use crate::{
     window_controls::{self, window_controls},
 };
 use browser_core::{
-    BuiltIn, Command, Downloads, History, Keymap, Permissions, Placement, Session, Settings, TabId,
-    address,
+    BuiltIn, Command, Downloads, History, Keymap, Permissions, Placement, Session, Settings, Tab,
+    TabId, address,
     calendar::Clock,
     downloads::DownloadState,
     permissions::{self, Decision},
@@ -389,6 +395,12 @@ pub struct Shell {
     last_app_link: u64,
     /// What the prompt the keys are in is for.
     typing: Option<Waited>,
+    /// The card of the peek in view is in its place, neither coming nor
+    /// going: its page is shown in it.
+    peek_settled: bool,
+    /// The tab that was active when the window was last drawn. A peek is
+    /// there or not at once with the tab it is over.
+    peek_under: Option<TabId>,
     /// The section of the settings last on show: the settings are found as
     /// they were left.
     settings_section: Section,
@@ -575,6 +587,8 @@ impl Shell {
             quitting: Quitting::default(),
             last_app_link: 0,
             typing: None,
+            peek_settled: false,
+            peek_under: None,
             settings_section: Section::default(),
             window_title: String::new(),
             save_scheduled: false,
@@ -595,12 +609,15 @@ impl Shell {
     pub fn run(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
         log::debug!("running {command:?}");
         let active = self.session.active_id();
+        // A command about the page is about the one the user is on: the
+        // peek, when the active tab has one over it.
+        let in_view = self.session.in_view_id();
         // A command leaves the blocker's panel, unless it is the panel's own.
         let panel = self.blocking_panel.take();
         // So it does the panel of the downloads.
         let downloads_were_open = std::mem::take(&mut self.downloads_open);
         // A command closes the menu of the page.
-        self.menu = None;
+        let menu_was_open = self.menu.take().is_some();
         // And the permission prompt, if the keys were in it: they go where
         // the command leaves them.
         let answering = self.answering.take();
@@ -654,7 +671,7 @@ impl Shell {
             Command::EditAddress => return self.open_bar(Listing::Places, window, cx),
             Command::FindInPage => {
                 // A page that stopped working has nothing to look in.
-                let page = self.session.active().filter(|tab| tab.has_working_page());
+                let page = self.session.in_view().filter(|tab| tab.has_working_page());
                 if let Some(tab) = page.map(|tab| tab.id()) {
                     // Asked for again, the bar has the keys again and what
                     // it found stays as it is.
@@ -675,7 +692,7 @@ impl Shell {
                 // A built-in page has no address to give to anyone.
                 let page = self
                     .session
-                    .active()
+                    .in_view()
                     .filter(|tab| tab.has_page())
                     .map(|tab| (tab.id(), tab.url().to_string()));
                 if let Some((tab, url)) = page {
@@ -692,10 +709,27 @@ impl Shell {
                 }
                 self.show(BuiltIn::History);
             }
-            Command::CloseTab => match active {
+            // What is closed is what is in view: a peek before the tab it
+            // is over.
+            Command::CloseTab => match in_view {
                 Some(tab) => self.close_tab(tab),
                 None => self.bar = None,
             },
+            Command::ClosePeek => {
+                // Its key closes one thing at a time: what this command
+                // put away already was over the peek, and goes first.
+                let over =
+                    panel.is_some() || downloads_were_open || menu_was_open || self.bar.is_some();
+                if let (false, Some(peek)) = (over, self.peek_in_view()) {
+                    self.close_tab(peek);
+                }
+            }
+            Command::KeepPeek => {
+                if let Some(peek) = self.peek_in_view() {
+                    self.session.keep(peek);
+                }
+                self.bar = None;
+            }
             Command::ReopenClosedTab => {
                 self.session.reopen_closed();
             }
@@ -735,7 +769,6 @@ impl Shell {
             Command::Forward => self.with_page(Pages::go_forward),
             Command::Stop => self.with_page(|pages, tab| pages.stop(tab)),
             Command::FindNext | Command::FindPrevious => {
-                let in_view = self.session.active_id();
                 if self.find.is_some() && self.find == in_view {
                     self.search(command == Command::FindNext, cx);
                 } else {
@@ -755,15 +788,15 @@ impl Shell {
                 // A built-in page has no source to show, nor has a source.
                 let source = self
                     .session
-                    .active()
+                    .in_view()
                     .and_then(|tab| address::source_of(tab.url()));
-                if let (Some(tab), Some(source)) = (active, source) {
+                if let (Some(tab), Some(source)) = (in_view, source) {
                     self.session.open(source, Placement::OpenedBy(tab), true);
                 }
                 self.bar = None;
             }
             Command::ToggleBlocking => {
-                let page = self.session.active().filter(|tab| tab.has_page());
+                let page = self.session.in_view().filter(|tab| tab.has_page());
                 if let Some(url) = page.map(|tab| tab.url().to_string()) {
                     let mut settings = self.settings.clone();
                     settings.set_exempt(&url, !settings.exempts(&url));
@@ -782,7 +815,7 @@ impl Shell {
                 self.bar = None;
             }
             Command::ShowBlocking => {
-                let page = self.session.active().filter(|tab| tab.has_page());
+                let page = self.session.in_view().filter(|tab| tab.has_page());
                 self.blocking_panel = match (panel, page) {
                     (None, Some(tab)) => Some(tab.id()),
                     _ => None,
@@ -964,7 +997,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let in_view = self.session.active_id();
+        let in_view = self.session.in_view_id();
         let tell = |shell: &mut Self, text: String, cx: &mut Context<Self>| {
             if let Some(tab) = in_view {
                 shell.tell(tab, text, cx);
@@ -1211,6 +1244,11 @@ impl Shell {
             PageEvent::TookKeyboard => {
                 self.answering = None;
                 self.typing = None;
+                // The page under a peek is looked at, not used: the keys
+                // go back to where they belong.
+                if self.session.peek_over(tab).is_some() {
+                    self.keyboard = None;
+                }
             }
             PageEvent::MenuAsked { pointed, with_keys } => {
                 self.open_menu(tab, pointed, with_keys);
@@ -1220,7 +1258,7 @@ impl Shell {
                     if self.full_screen == Some(tab) {
                         self.end_full_screen(window);
                     }
-                } else if self.session.active_id() == Some(tab) && self.bar.is_none() {
+                } else if self.session.in_view_id() == Some(tab) && self.bar.is_none() {
                     self.full_screen = Some(tab);
                     self.fill_screen(window);
                     self.tell_with_keys(
@@ -1369,10 +1407,10 @@ impl Shell {
                 self.session
                     .open(url, Placement::OpenedBy(tab), !background);
             }
-            // A link followed with Shift held.
+            // A link followed with Shift held: it is peeked at.
             PageEvent::WindowRequested { url } => {
                 self.by_keyboard = false;
-                self.session.open(url, Placement::OpenedBy(tab), true);
+                self.peek(tab, &url);
             }
             PageEvent::StoppedWorking(stoppage) => {
                 let stoppage = match stoppage {
@@ -1480,12 +1518,33 @@ impl Shell {
         }
     }
 
-    /// Acts on the page of the active tab, when the engine holds one for it.
+    /// Acts on the page in view, when the engine holds one for it: the
+    /// page of the active tab, or of the peek over it.
     fn with_page(&self, act: impl FnOnce(&Pages, TabId)) {
-        if let Some(tab) = self.session.active_id()
+        if let Some(tab) = self.session.in_view_id()
             && self.pages.has_page(tab)
         {
             act(&self.pages, tab);
+        }
+    }
+
+    /// The peek in view: the one over the active tab.
+    fn peek_in_view(&self) -> Option<TabId> {
+        let active = self.session.active_id()?;
+        self.session.peek_over(active).map(Tab::id)
+    }
+
+    /// Shows `url` in a peek over the tab `from` is, or is over. Where
+    /// there is nothing to peek over or at, it opens in a tab next to
+    /// `from` instead.
+    fn peek(&mut self, from: TabId, url: &str) {
+        match self.session.peek(from, url) {
+            // A peek that was there already is sent to the address. One
+            // made for it has no page yet, and loads it once it has.
+            Some(peek) => self.pages.navigate(peek, url),
+            None => {
+                self.session.open(url, Placement::OpenedBy(from), true);
+            }
         }
     }
 
@@ -1499,22 +1558,31 @@ impl Shell {
             self.session
                 .tabs()
                 .iter()
+                .chain(self.session.peeks())
                 .filter(|tab| tab.is_private())
                 .map(|tab| pages::page_of(tab.id()))
                 .collect(),
         );
         let closed = self.pages.sync(&self.session);
         self.pages.attach_views(window, cx);
+        let mut last_closed = false;
         for page in closed {
             self.blocking.read(cx).forget_page(page);
             self.patience.forget(pages::tab_of(page));
             self.app_links.forget(pages::tab_of(page));
+            // A page the browser waits on to close has closed, whoever
+            // closed it: one closed here says nothing of it afterwards, as
+            // the page of a peek whose tab went.
+            last_closed |= self.quitting.closed(pages::tab_of(page)) == Closed::Last;
+        }
+        if last_closed {
+            return self.quit(window, cx);
         }
         // The blocker's panel is for the page in view: it goes with it, and
         // when the command bar comes.
         let in_view = self
             .session
-            .active()
+            .in_view()
             .filter(|tab| tab.has_page())
             .map(|tab| tab.id());
         if self.bar.is_some() || self.blocking_panel != in_view {
@@ -1531,7 +1599,7 @@ impl Shell {
         // its place. The find bar goes with the page it looks in.
         let shown = self
             .session
-            .active()
+            .in_view()
             .filter(|tab| tab.has_working_page())
             .map(|tab| tab.id());
         if self.find.is_some() && self.find != shown {
@@ -1645,7 +1713,7 @@ impl Shell {
         if self.waiting_in_view().is_some() {
             return None;
         }
-        let tab = self.session.active().filter(|tab| tab.has_page())?;
+        let tab = self.session.in_view().filter(|tab| tab.has_page())?;
         self.asking.iter().find(|asking| asking.tab == tab.id())
     }
 
@@ -1665,10 +1733,12 @@ impl Shell {
             // and the user is not kept waiting on it.
             log::info!("the browser closes without waiting on its pages any longer");
         } else {
+            // The page of a peek has its say as the page of a tab has.
             let with_pages: Vec<TabId> = self
                 .session
                 .tabs()
                 .iter()
+                .chain(self.session.peeks())
                 .filter(|tab| tab.has_working_page())
                 .map(|tab| tab.id())
                 .collect();
@@ -1740,6 +1810,11 @@ impl Shell {
     /// was done in it may be lost has them asked first, and its tab stays
     /// until they agree: see [`Pages::close_if_agreed`].
     fn close_tab(&mut self, tab: TabId) {
+        // The peek over a tab goes with it, and goes first: what the tab's
+        // page asks before it closes is asked where the peek was.
+        if let Some(peek) = self.session.peek_over(tab).map(Tab::id) {
+            self.session.close(peek);
+        }
         let has_page = self
             .session
             .tab(tab)
@@ -1752,7 +1827,10 @@ impl Shell {
     /// What the page in view waits on the user for: the oldest of it,
     /// whose prompt is the one that shows.
     fn waiting_in_view(&self) -> Option<&Waiting> {
-        let tab = self.session.active().filter(|tab| tab.has_working_page())?;
+        let tab = self
+            .session
+            .in_view()
+            .filter(|tab| tab.has_working_page())?;
         self.waiting.iter().find(|waiting| waiting.tab == tab.id())
     }
 
@@ -1929,12 +2007,13 @@ impl Shell {
     /// under the highlight, as a menu of the system is: the next key takes
     /// it or moves on.
     fn open_menu(&mut self, tab: TabId, pointed: Pointed, with_keys: bool) {
-        let Some(shown) = self.session.active().filter(|shown| shown.id() == tab) else {
+        let Some(shown) = self.session.in_view().filter(|shown| shown.id() == tab) else {
             return;
         };
         let here = Here {
             can_go_back: shown.can_go_back(),
             can_go_forward: shown.can_go_forward(),
+            in_peek: self.session.peeked_from(tab).is_some(),
         };
         // Asked for with the pointer, it comes as a popup does.
         self.by_keyboard = with_keys;
@@ -2002,6 +2081,7 @@ impl Shell {
             Action::Open(url) => {
                 self.session.open(url, Placement::OpenedBy(tab), false);
             }
+            Action::Peek(url) => self.peek(tab, &url),
             Action::Download(url) => self.pages.download(tab, &url),
             Action::Copy { text, told } => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
@@ -2051,7 +2131,8 @@ impl Shell {
         if let (None, Some(_), Some(asking)) = (self.bar, self.answering, self.prompt_in_view()) {
             return Keyboard::Prompt(asking.tab);
         }
-        match (self.bar, self.session.active()) {
+        // The peek over a tab has the keys, not the page under it.
+        match (self.bar, self.session.in_view()) {
             (Some(_), _) => Keyboard::Bar,
             (None, Some(tab)) if self.find == Some(tab.id()) => Keyboard::Find(tab.id()),
             // A page that stopped working takes no keys: the shell hears
@@ -2203,10 +2284,10 @@ impl Shell {
         .detach();
     }
 
-    /// Opens the command bar: on the address of the active tab, to go
+    /// Opens the command bar: on the address of the page in view, to go
     /// somewhere else, or on the commands.
     fn open_bar(&mut self, listing: Listing, window: &mut Window, cx: &mut Context<Self>) {
-        let text = match (listing, self.session.active()) {
+        let text = match (listing, self.session.in_view()) {
             // A new tab page is nowhere yet: there is no address to edit.
             (Listing::Places, Some(tab)) if tab.built_in() != Some(BuiltIn::NewTab) => tab.url(),
             _ => "",
@@ -2333,7 +2414,7 @@ impl Shell {
         self.fill_screen(window);
         // Nothing on the screen says how to get the browser back: the user
         // is told, as when a page takes it.
-        if let (true, Some(tab)) = (self.screen_given, self.session.active_id()) {
+        if let (true, Some(tab)) = (self.screen_given, self.session.in_view_id()) {
             let keys = crate::navigation::shortcut(&self.keymap, Command::ToggleFullScreen);
             self.tell_with_keys(tab, "Leave full screen", keys, cx);
         }
@@ -2497,9 +2578,10 @@ impl Shell {
         self.settle(window, cx);
     }
 
-    /// Sends the active tab to `url`, or opens a tab on it when there is none.
+    /// Sends what is in view to `url`, the active tab or the peek over it,
+    /// or opens a tab on it when there is none.
     fn go(&mut self, url: &str) {
-        match self.session.active_id() {
+        match self.session.in_view_id() {
             Some(tab) => {
                 self.session.navigate(tab, url);
                 self.pages.navigate(tab, url);
@@ -2675,6 +2757,29 @@ impl Render for Shell {
             self.waiting_last = None;
         }
 
+        // The card of a peek arrives over the dimmed page as a dialog does,
+        // and leaves faster. It is there or gone at once when a key asked,
+        // and with the tab it is over, which is in view or not at once.
+        let peeking = self.peek_in_view().is_some();
+        let under = self.session.active_id();
+        let with_its_tab = std::mem::replace(&mut self.peek_under, under) != under;
+        let peek_shown = motion::follow_from(
+            "peek-shown",
+            0.,
+            if peeking { 1. } else { 0. },
+            if peeking { Timing::SLOW } else { Timing::FAST }
+                .unless(self.by_keyboard || with_its_tab),
+            window,
+            cx,
+        );
+        self.peek_settled = peeking && peek_shown >= 1.;
+        // The engine's page neither fades nor rises: it is put in the card
+        // once the card is in its place. A peek that is gone is left to
+        // the engine, which closes its page or shows it as a tab's.
+        if peeking && !self.peek_settled {
+            self.pages.place_above(None, 1.);
+        }
+
         let shell = cx.weak_entity();
         let on_prompt: permission_prompt::BoundsHandler = Rc::new({
             let shell = shell.clone();
@@ -2698,45 +2803,74 @@ impl Render for Shell {
             }
         });
         let on_menu_intent = on_intent.clone();
+        let on_peek_area: AreaHandler = Rc::new({
+            let shell = shell.clone();
+            move |bounds, window, cx| {
+                let scale = window.scale_factor();
+                let _ = shell.update(cx, |shell, _| {
+                    // Not while the card comes: see where it is drawn.
+                    if shell.peek_settled {
+                        // A page that has the screen has the screen's
+                        // corners.
+                        let whole = shell.full_screen.is_some()
+                            && shell.full_screen == shell.peek_in_view();
+                        let radius = if whole { 0. } else { peek_card::RADIUS };
+                        shell.pages.place_above(Some((bounds, px(radius))), scale);
+                    }
+                });
+            }
+        });
         let on_area: AreaHandler = Rc::new(move |bounds, window, cx| {
             let scale = window.scale_factor();
             let _ = shell.update(cx, |shell, _| shell.pages.set_area(bounds, scale));
         });
 
         let active = self.session.active();
-        // What is being told over the page of the tab in view.
-        let notice = self
+        // The peek over the active tab is what the user is on: what is
+        // said of the page in view, around the page and over it, is said
+        // of the peek.
+        let peek = active.and_then(|tab| self.session.peek_over(tab.id()));
+        let in_view = peek.or(active);
+        // What is being told over the page in view.
+        let mut notice = self
             .notice
             .as_ref()
-            .filter(|notice| Some(notice.tab) == active.map(|tab| tab.id()))
+            .filter(|notice| Some(notice.tab) == in_view.map(|tab| tab.id()))
             .map(|notice| Notice {
                 text: notice.text.clone(),
                 keys: notice.keys.clone(),
                 showing: notice.showing,
                 instant: self.by_keyboard,
             });
-        // A page that could not be loaded, or that stopped working, is
-        // hidden: the shell says what happened where it would be.
-        let message = active.and_then(|tab| {
-            let (keymap, on_intent) = (&self.keymap, on_intent.clone());
-            if let Some(failure) = tab.load_failed() {
-                let failed = FailedPage::new(failure, tab.url(), keymap, on_intent);
-                return Some(failed.into_any_element());
+        // What stands where the page of a site is, a tab's or a peek's:
+        // the page with what the shell has over it, or what the shell says
+        // in its place. A page that could not be loaded, or that stopped
+        // working, is hidden: the shell says what happened where it would
+        // be.
+        let site_content = |tab: &Tab, notice: Option<Notice>, pending: bool| {
+            let message = {
+                let (keymap, on_intent) = (&self.keymap, on_intent.clone());
+                if let Some(failure) = tab.load_failed() {
+                    let failed = FailedPage::new(failure, tab.url(), keymap, on_intent);
+                    Some(failed.into_any_element())
+                } else {
+                    tab.stopped_working().map(|stoppage| {
+                        StoppedPage::new(stoppage, keymap, on_intent).into_any_element()
+                    })
+                }
+            };
+            if let Some(message) = message {
+                return Content::Message {
+                    tab: tab.id(),
+                    message,
+                    notice,
+                };
             }
-            let stopped = StoppedPage::new(tab.stopped_working()?, keymap, on_intent);
-            Some(stopped.into_any_element())
-        });
-        let content = match active.map(|tab| (tab, tab.built_in(), message)) {
-            Some((tab, None, Some(message))) => Content::Message {
-                tab: tab.id(),
-                message,
-                notice,
-            },
-            Some((tab, None, None)) => Content::Page {
+            Content::Page {
                 tab: tab.id(),
                 view: self.pages.view(tab.id()),
                 inert: self.pages.is_inert(),
-                pending: !self.pages.has_started(tab.id()),
+                pending,
                 progress: tab.is_loading().then(|| tab.progress()),
                 notice,
                 floating: (find_shown > 0. && self.find_last == Some(tab.id())).then(|| Floating {
@@ -2774,8 +2908,47 @@ impl Render for Shell {
                         element: prompt.element(),
                         shown: waited_shown,
                     }),
+            }
+        };
+        // The page of a peek has the whole screen: its card is not drawn.
+        let peek_whole = peek.is_some_and(|peek| self.full_screen == Some(peek.id()));
+        let peeked = peek.map(|peek| {
+            // The card is filled until its page is in it, with something
+            // to show.
+            let pending = !self.pages.has_started(peek.id()) || !self.peek_settled;
+            let radius = if peek_whole { 0. } else { peek_card::RADIUS };
+            Peeked {
+                face: TabFace::of(peek, None, &self.icons),
+                site: address::site_of(peek.url()).to_string().into(),
+                body: PageArea::new(
+                    site_content(peek, notice.take(), pending),
+                    on_peek_area.clone(),
+                )
+                .within(radius)
+                .into_any_element(),
+                whole: peek_whole,
+            }
+        });
+        let content = match active.map(|tab| (tab, tab.built_in())) {
+            // Nothing is drawn over the page under a peek but its dimming:
+            // the shell draws over every page, and what it drew here would
+            // lie over the peek's too.
+            Some((tab, None)) if peek.is_some() => Content::Page {
+                tab: tab.id(),
+                view: self.pages.view(tab.id()),
+                // The peek has the mouse and the keys.
+                inert: true,
+                pending: false,
+                progress: None,
+                notice: None,
+                floating: None,
+                asking: None,
+                waited: None,
             },
-            Some((_, Some(BuiltIn::Settings), _)) => Content::BuiltIn(
+            Some((tab, None)) => {
+                site_content(tab, notice.take(), !self.pages.has_started(tab.id()))
+            }
+            Some((_, Some(BuiltIn::Settings))) => Content::BuiltIn(
                 SettingsPage::new(
                     self.settings_section,
                     &self.settings,
@@ -2788,7 +2961,7 @@ impl Render for Shell {
                 .downloads_remembered(self.downloads.ended())
                 .into_any_element(),
             ),
-            Some((_, Some(BuiltIn::History), _)) => {
+            Some((_, Some(BuiltIn::History))) => {
                 let (history, icons, revision) = (&self.history, &self.icons, self.visits_revision);
                 self.history_page.update(cx, |page, cx| {
                     page.show(history, icons, revision, clock(), cx);
@@ -2796,10 +2969,10 @@ impl Render for Shell {
                 Content::BuiltIn(self.history_page.clone().into_any_element())
             }
             // With no tab open, the window shows where a new one would start.
-            Some((tab, Some(BuiltIn::NewTab), _)) if tab.is_private() => Content::BuiltIn(
+            Some((tab, Some(BuiltIn::NewTab))) if tab.is_private() => Content::BuiltIn(
                 NewTabPage::private(&self.keymap, on_intent.clone()).into_any_element(),
             ),
-            Some((_, Some(BuiltIn::NewTab), _)) | None => Content::BuiltIn(
+            Some((_, Some(BuiltIn::NewTab))) | None => Content::BuiltIn(
                 NewTabPage::new(
                     &self.history,
                     &self.icons,
@@ -2816,7 +2989,7 @@ impl Render for Shell {
         for face in &mut faces {
             face.under_menu = menu_open;
         }
-        let blocker = active.filter(|tab| tab.has_page()).map(|tab| {
+        let blocker = in_view.filter(|tab| tab.has_page()).map(|tab| {
             let refused = self
                 .blocking
                 .read(cx)
@@ -2834,10 +3007,11 @@ impl Render for Shell {
             }
         });
         // The address is in the sidebar or in the bar at the top, with the
-        // buttons that go with it.
-        let navigation = NavButtons::new(active, &self.keymap, on_intent.clone());
+        // buttons that go with it. They are those of the page in view, as
+        // the commands they run are.
+        let navigation = NavButtons::new(in_view, &self.keymap, on_intent.clone());
         let field = AddressField::new(
-            active,
+            in_view,
             if frame.top == Top::Bare {
                 Shown::Site
             } else {
@@ -2920,10 +3094,26 @@ impl Render for Shell {
         // A page that took the whole screen has all of the window: the
         // shell shows nothing around it.
         let whole = self.screen_given
-            || (self.full_screen.is_some() && self.full_screen == self.session.active_id());
+            || (self.full_screen.is_some() && self.full_screen == in_view.map(|tab| tab.id()));
         let page = PageArea::new(content, on_area)
             .whole(whole)
             .into_any_element();
+        // The card of a peek lies over the page it was opened from, and so
+        // does what is left of its dimming once the peek is gone.
+        let page = if peeked.is_some() || peek_shown > 0. {
+            let card = PeekCard::new(peeked, peek_shown, &self.keymap, on_intent.clone());
+            div()
+                .relative()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .child(page)
+                .child(card.rounded(!whole))
+                .into_any_element()
+        } else {
+            page
+        };
         let layout = if whole {
             div().flex().size_full().child(page)
         } else {

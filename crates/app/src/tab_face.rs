@@ -48,7 +48,8 @@ impl TabFace {
             .collect()
     }
 
-    fn of(tab: &Tab, active: Option<TabId>, icons: &HashMap<String, Arc<Image>>) -> Self {
+    /// The face of `tab`, or of a peek, which has one as a tab has.
+    pub fn of(tab: &Tab, active: Option<TabId>, icons: &HashMap<String, Arc<Image>>) -> Self {
         Self {
             id: tab.id(),
             title: tab.title().to_string().into(),

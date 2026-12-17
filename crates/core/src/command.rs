@@ -73,6 +73,12 @@ pub enum Command {
     /// Brings the keys to the permission prompt of the active tab's page,
     /// or gives them back to the page.
     GoToPrompt,
+    /// Closes the peek over the active tab, which is left as it was. With
+    /// no peek there, nothing happens.
+    ClosePeek,
+    /// Makes a tab of the peek over the active tab, next to it, and goes
+    /// to it.
+    KeepPeek,
 }
 
 impl Command {
@@ -110,6 +116,8 @@ impl Command {
         Command::ToggleBlocking,
         Command::ShowBlocking,
         Command::GoToPrompt,
+        Command::KeepPeek,
+        Command::ClosePeek,
         Command::ShowHistory,
         Command::ShowDownloads,
         Command::OpenSettings,
@@ -156,6 +164,8 @@ impl Command {
             Command::ToggleBlocking => "Block or allow ads on this site",
             Command::ShowBlocking => "Show what is blocked on this page",
             Command::GoToPrompt => "Answer what this page asks",
+            Command::ClosePeek => "Close peek",
+            Command::KeepPeek => "Open peek in a new tab",
         }
     }
 }

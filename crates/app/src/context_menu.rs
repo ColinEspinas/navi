@@ -36,6 +36,8 @@ pub const ASKED_ON_PRESS: bool = MenuPanel::ASKED_ON_PRESS;
 pub enum Action {
     /// Opens an address in a new tab, behind the one in view.
     Open(String),
+    /// Shows an address in a peek, over the page the menu is about.
+    Peek(String),
     /// Keeps the file at an address in the downloads.
     Download(String),
     /// Puts a text on the clipboard, and tells the user so in these words.

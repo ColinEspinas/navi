@@ -128,6 +128,8 @@ pub struct PageArea {
     content: Content,
     /// The area is the whole window: it has no corners to round.
     whole: bool,
+    /// The area is inside a card, whose bottom corners have this radius.
+    card: Option<f32>,
     on_area: AreaHandler,
 }
 
@@ -137,8 +139,18 @@ impl PageArea {
         Self {
             content,
             whole: false,
+            card: None,
             on_area,
         }
+    }
+
+    /// The area is the inside of a card the shell draws, under the card's
+    /// header: the corners are the card's, of which the two at the bottom
+    /// are rounded by `radius`. What is drawn here follows them, and
+    /// nothing rounds the page's own: the engine cuts its window to them.
+    pub fn within(mut self, radius: f32) -> Self {
+        self.card = Some(radius);
+        self
     }
 
     /// The area fills the window, for a page that took the whole screen:
@@ -153,6 +165,7 @@ impl RenderOnce for PageArea {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.theme().colors();
         let area = div().relative().flex_1().min_w_0().h_full();
+        let card = self.card;
         match self.content {
             Content::Page {
                 tab,
@@ -191,10 +204,18 @@ impl RenderOnce for PageArea {
                     area.child(div().absolute().size_full().occlude())
                 })
                 .when(cover > 0., |area| {
-                    area.child(div().absolute().inset_0().bg(faded(colors.page, cover)))
+                    area.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .when_some(card, |cover, radius| cover.rounded_b(px(radius)))
+                            .bg(faded(colors.page, cover)),
+                    )
                 })
-                .when(!self.whole, |area| {
-                    area.children(Corner::ALL.map(|corner| corner.cover(colors.canvas.into())))
+                .when(!self.whole && card.is_none(), |area| {
+                    area.children(
+                        Corner::ALL.map(|corner| corner.cover(RADIUS, colors.canvas.into())),
+                    )
                 })
                 .child(
                     div()
@@ -259,9 +280,13 @@ impl RenderOnce for PageArea {
                 // The same notice as over the page: it goes on being told
                 // when the page comes back under it.
                 let key = ElementId::NamedInteger("page-notice".into(), tab.as_u64());
-                area.bg(colors.canvas)
-                    .child(surface(message.into_any_element(), cx))
-                    .children(notice.and_then(|notice| told(notice, key, 0., window, cx)))
+                let said = surface(message.into_any_element(), cx);
+                match card {
+                    // The card is the surface: this is the foot of it.
+                    Some(radius) => area.child(said.rounded_t(px(0.)).rounded_b(px(radius))),
+                    None => area.bg(colors.canvas).child(said),
+                }
+                .children(notice.and_then(|notice| told(notice, key, 0., window, cx)))
             }
         }
     }
@@ -313,9 +338,10 @@ fn told(
 
 /// A corner of the page. The engine draws pages square; each corner is
 /// rounded by drawing over it the part of the surroundings that a rounded
-/// page would let through.
+/// page would let through. So is a corner of what the shell has over a
+/// page, where the surroundings are to be seen around it.
 #[derive(Clone, Copy)]
-enum Corner {
+pub(crate) enum Corner {
     TopLeft,
     TopRight,
     BottomLeft,
@@ -323,32 +349,34 @@ enum Corner {
 }
 
 impl Corner {
-    const ALL: [Corner; 4] = [
+    pub(crate) const ALL: [Corner; 4] = [
         Corner::TopLeft,
         Corner::TopRight,
         Corner::BottomLeft,
         Corner::BottomRight,
     ];
 
-    fn cover(self, color: Hsla) -> impl IntoElement {
+    /// What lies outside this corner, rounded by `radius`, of the element
+    /// this is a child of, filled with `color`.
+    pub(crate) fn cover(self, radius: f32, color: Hsla) -> impl IntoElement {
         // A ring whose hole has the page's rounded corner, seen through a
         // window the size of that corner: what shows is what lies outside it.
         let ring = div()
             .absolute()
-            .size(px(RADIUS * 4.))
-            .rounded(px(RADIUS * 2.))
-            .border(px(RADIUS))
+            .size(px(radius * 4.))
+            .rounded(px(radius * 2.))
+            .border(px(radius))
             .border_color(color);
-        let window = div().absolute().size(px(RADIUS)).overflow_hidden();
+        let window = div().absolute().size(px(radius)).overflow_hidden();
         let (window, ring) = match self {
-            Corner::TopLeft | Corner::TopRight => (window.top_0(), ring.top(px(-RADIUS))),
+            Corner::TopLeft | Corner::TopRight => (window.top_0(), ring.top(px(-radius))),
             Corner::BottomLeft | Corner::BottomRight => {
-                (window.bottom_0(), ring.bottom(px(-RADIUS)))
+                (window.bottom_0(), ring.bottom(px(-radius)))
             }
         };
         let (window, ring) = match self {
-            Corner::TopLeft | Corner::BottomLeft => (window.left_0(), ring.left(px(-RADIUS))),
-            Corner::TopRight | Corner::BottomRight => (window.right_0(), ring.right(px(-RADIUS))),
+            Corner::TopLeft | Corner::BottomLeft => (window.left_0(), ring.left(px(-radius))),
+            Corner::TopRight | Corner::BottomRight => (window.right_0(), ring.right(px(-radius))),
         };
         window.child(ring)
     }

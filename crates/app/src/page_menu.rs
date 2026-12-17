@@ -24,6 +24,9 @@ const CORRECTIONS: usize = 5;
 pub struct Here {
     pub can_go_back: bool,
     pub can_go_forward: bool,
+    /// The page is a peek's: a link in it is followed in it, and there is
+    /// no peek over a peek to offer.
+    pub in_peek: bool,
 }
 
 /// The actions for what was pointed at, in the groups the menu rules off.
@@ -31,8 +34,14 @@ pub struct Here {
 pub fn groups(pointed: &Pointed, here: Here, keymap: &Keymap) -> Vec<Vec<Item>> {
     let mut groups = Vec::new();
     if let Some(link) = &pointed.link {
-        groups.push(vec![
-            Item::new("Open link in new tab", Action::Open(link.clone())),
+        let mut items = vec![Item::new(
+            "Open link in new tab",
+            Action::Open(link.clone()),
+        )];
+        if !here.in_peek {
+            items.push(Item::new("Peek at link", Action::Peek(link.clone())));
+        }
+        items.extend([
             Item::new("Download link", Action::Download(link.clone())),
             Item::new(
                 "Copy link address",
@@ -42,6 +51,7 @@ pub fn groups(pointed: &Pointed, here: Here, keymap: &Keymap) -> Vec<Vec<Item>> 
                 },
             ),
         ]);
+        groups.push(items);
     }
     if let Some(image) = &pointed.image {
         groups.push(vec![
@@ -234,6 +244,7 @@ mod tests {
         let here = Here {
             can_go_back: true,
             can_go_forward: false,
+            in_peek: false,
         };
         let groups = groups(&pointed(), here, &Keymap::standard());
         assert_eq!(
@@ -261,7 +272,12 @@ mod tests {
         assert_eq!(
             labels(&groups),
             [
-                vec!["Open link in new tab", "Download link", "Copy link address"],
+                vec![
+                    "Open link in new tab",
+                    "Peek at link",
+                    "Download link",
+                    "Copy link address"
+                ],
                 vec!["Open image in new tab", "Save image", "Copy image address"],
                 vec!["Inspect"],
             ]
@@ -269,6 +285,27 @@ mod tests {
         assert_eq!(
             groups[0][0].action,
             Action::Open("https://example.org/a".into())
+        );
+        assert_eq!(
+            groups[0][1].action,
+            Action::Peek("https://example.org/a".into())
+        );
+    }
+
+    #[test]
+    fn a_link_in_a_peek_is_not_offered_a_peek_of_its_own() {
+        let pointed = Pointed {
+            link: Some("https://example.org/a".into()),
+            ..pointed()
+        };
+        let here = Here {
+            in_peek: true,
+            ..Here::default()
+        };
+        let groups = groups(&pointed, here, &Keymap::standard());
+        assert_eq!(
+            labels(&groups)[0],
+            ["Open link in new tab", "Download link", "Copy link address"]
         );
     }
 
