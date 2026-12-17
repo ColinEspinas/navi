@@ -1,10 +1,12 @@
 //! Dragging a tab to another position among the tabs.
 //!
-//! The sidebar and the tab strip both list the tabs along one axis, each tab
-//! as long as the others, and both get the same behaviour from here. A tab
-//! that is pressed and pulled is carried under the pointer, drawn by its list
-//! as it looks there. Its place among the others stays, empty, and goes where
-//! the tab would land, while the others travel to make that room. Let go, the
+//! The sidebar and the tab strip both list the tabs along one axis, and both
+//! get the same behaviour from here. A list has its tabs in groups, the
+//! pinned ones and then the others: the tabs of a group are each as long as
+//! the others of it, and a tab is carried only among them. A tab that is
+//! pressed and pulled is carried under the pointer, drawn by its list as it
+//! looks there. Its place among the others stays, empty, and goes where the
+//! tab would land, while the others travel to make that room. Let go, the
 //! tab is there. Let go to the side of the list, it is where it was. A press
 //! that pulled the tab nowhere is still a click on it.
 //!
@@ -24,11 +26,23 @@ use gpui::{
     IntoElement, MouseButton, Pixels, Point, Render, ScrollHandle, Stateful,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
-use std::rc::Rc;
+use std::{collections::HashMap, rc::Rc};
 
 /// How far to the side of its list a tab can be carried and still land in it:
 /// a hand does not keep to a line.
 const REACH: f32 = 24.;
+
+/// Where the tabs of one group are: they follow each other, each as long as
+/// the others.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Group {
+    /// How many tabs the group has.
+    pub count: usize,
+    /// How far from the start of what is scrolled its first tab starts.
+    pub first: f32,
+    /// From the start of one tab to the start of the next.
+    pub pitch: f32,
+}
 
 /// Where the tabs of a list are.
 pub struct Slots {
@@ -37,22 +51,16 @@ pub struct Slots {
     /// What scrolls the tabs: where it is in the window, and how far it is
     /// scrolled.
     pub scroll: ScrollHandle,
-    /// How far from the start of what is scrolled the first tab starts.
-    pub first: f32,
-    /// From the start of one tab to the start of the next.
-    pub pitch: f32,
+    /// The groups the tabs are in, in the order of the tabs. A group may
+    /// have no tab.
+    pub groups: Vec<Group>,
 }
 
 impl Slots {
-    /// The position among `count` tabs at which a tab would land that is
-    /// carried with its corner at `corner` by a pointer at `pointer`. None
-    /// when the pointer is too far to the side of the list.
-    fn landing(
-        &self,
-        corner: Point<Pixels>,
-        pointer: Point<Pixels>,
-        count: usize,
-    ) -> Option<usize> {
+    /// The position among the tabs at which the tab at `from` would land
+    /// when it is carried with its corner at `corner` by a pointer at
+    /// `pointer`. None when the pointer is too far to the side of the list.
+    fn landing(&self, corner: Point<Pixels>, pointer: Point<Pixels>, from: usize) -> Option<usize> {
         let list = self.scroll.bounds();
         let scrolled = self.scroll.offset();
         let (along, aside, breadth) = match self.axis {
@@ -67,10 +75,8 @@ impl Slots {
                 list.size.height,
             ),
         };
-        within_reach(f32::from(aside), f32::from(breadth)).then(|| {
-            let middle = f32::from(along) - self.first + self.pitch / 2.;
-            position_at(middle, self.pitch, count)
-        })
+        within_reach(f32::from(aside), f32::from(breadth))
+            .then(|| landing_in(&self.groups, from, f32::from(along)))
     }
 }
 
@@ -78,6 +84,32 @@ impl Slots {
 /// over the list or within reach of it.
 fn within_reach(aside: f32, breadth: f32) -> bool {
     (-REACH..=breadth + REACH).contains(&aside)
+}
+
+/// The group the tab at `position` is in: which of `groups`, and the
+/// position of its first tab. None when there is no tab at that position.
+fn group_of(groups: &[Group], position: usize) -> Option<(usize, usize)> {
+    let mut first = 0;
+    for (index, group) in groups.iter().enumerate() {
+        if position < first + group.count {
+            return Some((index, first));
+        }
+        first += group.count;
+    }
+    None
+}
+
+/// The position among the tabs at which the tab at `from` would land when
+/// its start is `along` from the start of what is scrolled: that of the tab
+/// of its own group its middle is over. Carried past an end of its group, it
+/// lands at that end, however far into the next group it is.
+fn landing_in(groups: &[Group], from: usize, along: f32) -> usize {
+    let Some((index, first)) = group_of(groups, from) else {
+        return from;
+    };
+    let group = groups[index];
+    let middle = along - group.first + group.pitch / 2.;
+    first + position_at(middle, group.pitch, group.count)
 }
 
 /// The position, among `count` tabs `pitch` apart, of the one whose middle
@@ -107,6 +139,25 @@ fn rearrange<T>(items: &mut Vec<T>, is_tab: impl Fn(&T) -> bool, from: usize, to
     }
 }
 
+/// Whether a tab is in another group than it was: one that was in `before`
+/// and still is in `after`. A tab that came or went changed no group.
+fn regrouped(before: &HashMap<TabId, usize>, after: &HashMap<TabId, usize>) -> bool {
+    after
+        .iter()
+        .any(|(tab, group)| before.get(tab).is_some_and(|was| was != group))
+}
+
+/// Whether the tabs travel to their places on a frame, and are not there at
+/// once. They do while a tab is carried, to make room where it would land.
+/// They do on the frame after it was `held`, to go where letting it go
+/// leaves them, and when the pointer had one of them `regrouped`, pinned or
+/// unpinned. What a key did is there at once: that is `instant`, which says
+/// nothing of a drag under way, a key pressed before it having been the
+/// last the shell heard of.
+fn travels(held: bool, dragging: bool, regrouped: bool, instant: bool) -> bool {
+    (held && dragging) || ((held || regrouped) && !instant)
+}
+
 /// The tab a drag carries: what GPUI's drag holds.
 struct DraggedTab(TabId);
 
@@ -128,6 +179,8 @@ impl Render for CarriedTab {
 #[derive(Default)]
 struct Kept {
     held: Option<Held>,
+    /// The group each tab was in when the list was last drawn.
+    groups: HashMap<TabId, usize>,
 }
 
 /// A tab the pointer holds.
@@ -169,26 +222,38 @@ impl Carried {
 pub struct TabDrag {
     kept: Entity<Kept>,
     carried: Option<Carried>,
-    /// The tabs travel to their places: a drag moves them about, or has
-    /// just ended and they go back.
+    /// The tabs travel to their places: see [`travels`].
     travelling: bool,
 }
 
 impl TabDrag {
     /// The drag of the list named `key`, which lists `tabs` in this order
-    /// and has them at `slots`.
+    /// and has them at `slots`. `instant` says that the user last pressed a
+    /// key: what it did to the tabs is there at once.
     pub fn of(
         key: impl Into<ElementId>,
         tabs: &[TabId],
         slots: &Slots,
+        instant: bool,
         window: &mut Window,
         cx: &mut App,
     ) -> Self {
         let kept = window.use_keyed_state(key, cx, |_, _| Kept::default());
         let dragging = cx.has_active_drag();
         let pointer = window.mouse_position();
+        let groups: HashMap<TabId, usize> = tabs
+            .iter()
+            .enumerate()
+            .filter_map(|(position, tab)| Some((*tab, group_of(&slots.groups, position)?.0)))
+            .collect();
         let (carried, travelling) = kept.update(cx, |kept, _| {
-            let travelling = kept.held.is_some();
+            let travelling = travels(
+                kept.held.is_some(),
+                dragging,
+                regrouped(&kept.groups, &groups),
+                instant,
+            );
+            kept.groups = groups;
             // GPUI ended the drag: the tab was let go away from the list.
             if !dragging {
                 kept.held = None;
@@ -196,7 +261,7 @@ impl TabDrag {
             let carried = kept.held.as_mut().and_then(|held| {
                 // A tab that closed while it was carried lands nowhere.
                 let from = tabs.iter().position(|tab| *tab == held.tab)?;
-                let to = slots.landing(pointer - held.grip, pointer, tabs.len());
+                let to = slots.landing(pointer - held.grip, pointer, from);
                 held.strayed |= to != Some(from);
                 Some(Carried {
                     tab: held.tab,
@@ -236,7 +301,8 @@ impl TabDrag {
 
     /// How far from its place a tab is to be drawn, when its place is `place`
     /// along the list. A tab travels to its place while a drag moves the
-    /// tabs about. The rest of the time it is there at once: moved from the
+    /// tabs about, and when the pointer had one pinned or unpinned. The rest
+    /// of the time it is there at once: moved, pinned or unpinned from the
     /// keyboard, or following the tabs that come and go before it.
     pub fn offset(
         &self,
@@ -356,6 +422,110 @@ mod tests {
         assert!(!within_reach(27. + REACH, 26.));
     }
 
+    /// A column of rows of 32 a pixel apart under one more row: two pinned
+    /// ones, a rule that takes 8, then three others.
+    const COLUMN: [Group; 2] = [
+        Group {
+            count: 2,
+            first: 33.,
+            pitch: 33.,
+        },
+        Group {
+            count: 3,
+            first: 107.,
+            pitch: 33.,
+        },
+    ];
+
+    /// A row of tabs two pixels apart: two pinned ones 36 wide, then three
+    /// others 120 wide.
+    const ROW: [Group; 2] = [
+        Group {
+            count: 2,
+            first: 0.,
+            pitch: 38.,
+        },
+        Group {
+            count: 3,
+            first: 76.,
+            pitch: 122.,
+        },
+    ];
+
+    #[test]
+    fn a_tab_belongs_to_the_group_its_position_is_in() {
+        assert_eq!(group_of(&COLUMN, 0), Some((0, 0)));
+        assert_eq!(group_of(&COLUMN, 1), Some((0, 0)));
+        assert_eq!(group_of(&COLUMN, 2), Some((1, 2)));
+        assert_eq!(group_of(&COLUMN, 4), Some((1, 2)));
+        assert_eq!(group_of(&COLUMN, 5), None);
+        // A group without tabs has no position.
+        let others_only = [Group { count: 0, ..ROW[0] }, ROW[1]];
+        assert_eq!(group_of(&others_only, 0), Some((1, 0)));
+    }
+
+    #[test]
+    fn a_tab_lands_where_it_is_when_it_is_carried_nowhere() {
+        // Each tab at its own place lands at its own position.
+        for (position, along) in [(0, 33.), (1, 66.), (2, 107.), (3, 140.), (4, 173.)] {
+            assert_eq!(landing_in(&COLUMN, position, along), position);
+        }
+        for (position, along) in [(0, 0.), (1, 38.), (2, 76.), (3, 198.), (4, 320.)] {
+            assert_eq!(landing_in(&ROW, position, along), position);
+        }
+    }
+
+    #[test]
+    fn a_tab_lands_among_the_tabs_of_its_group_past_what_stands_between_the_groups() {
+        // The second of the others, in a column: over the first of them once
+        // its middle is past that one's end.
+        assert_eq!(landing_in(&COLUMN, 3, 124.), 3);
+        assert_eq!(landing_in(&COLUMN, 3, 123.), 2);
+        // And over the last once its middle is in it.
+        assert_eq!(landing_in(&COLUMN, 3, 156.), 3);
+        assert_eq!(landing_in(&COLUMN, 3, 157.), 4);
+        // The first pinned row, over the second.
+        assert_eq!(landing_in(&COLUMN, 0, 49.), 0);
+        assert_eq!(landing_in(&COLUMN, 0, 50.), 1);
+    }
+
+    #[test]
+    fn a_tab_carried_into_the_other_group_lands_at_the_end_of_its_own() {
+        // A pinned row carried down among the others, and past them all.
+        assert_eq!(landing_in(&COLUMN, 0, 140.), 1);
+        assert_eq!(landing_in(&COLUMN, 1, 4000.), 1);
+        // One of the others carried up among the pinned rows, and over the
+        // row above them all.
+        assert_eq!(landing_in(&COLUMN, 4, 66.), 2);
+        assert_eq!(landing_in(&COLUMN, 3, 0.), 2);
+        assert_eq!(landing_in(&COLUMN, 2, -500.), 2);
+        // The same along a row, where the groups differ in length.
+        assert_eq!(landing_in(&ROW, 1, 320.), 1);
+        assert_eq!(landing_in(&ROW, 4, 0.), 2);
+    }
+
+    #[test]
+    fn narrow_tabs_and_wide_ones_each_land_by_their_own_length() {
+        // A pinned tab 36 wide is over its neighbour after 19 pixels.
+        assert_eq!(landing_in(&ROW, 0, 18.), 0);
+        assert_eq!(landing_in(&ROW, 0, 19.), 1);
+        // One of the others, 120 wide, after 61.
+        assert_eq!(landing_in(&ROW, 2, 76. + 60.), 2);
+        assert_eq!(landing_in(&ROW, 2, 76. + 61.), 3);
+        // Carried back, its middle has to be in the tab before it.
+        assert_eq!(landing_in(&ROW, 4, 320. - 61.), 4);
+        assert_eq!(landing_in(&ROW, 4, 320. - 62.), 3);
+    }
+
+    #[test]
+    fn the_only_tab_of_its_group_has_one_position_to_land_at() {
+        let groups = [Group { count: 1, ..ROW[0] }, ROW[1]];
+        assert_eq!(landing_in(&groups, 0, 400.), 0);
+        assert_eq!(landing_in(&groups, 0, -400.), 0);
+        // A position there is no tab at lands where it is.
+        assert_eq!(landing_in(&groups, 9, 100.), 9);
+    }
+
     fn rearranged(items: &[i32], from: usize, to: usize) -> Vec<i32> {
         let mut items = items.to_vec();
         // The negative ones are tabs on their way out.
@@ -407,5 +577,55 @@ mod tests {
     #[test]
     fn a_tab_brought_back_to_its_place_stays_as_it_was() {
         assert_eq!(carried(2, 2, true).release(), None);
+    }
+
+    fn grouping(groups: &[(u64, usize)]) -> HashMap<TabId, usize> {
+        groups
+            .iter()
+            .map(|(tab, group)| (TabId::from_u64(*tab), *group))
+            .collect()
+    }
+
+    #[test]
+    fn a_tab_that_is_pinned_or_unpinned_is_in_another_group() {
+        let before = grouping(&[(1, 0), (2, 1), (3, 1)]);
+        assert!(regrouped(&before, &grouping(&[(1, 0), (3, 0), (2, 1)])));
+        assert!(regrouped(&before, &grouping(&[(1, 1), (2, 1), (3, 1)])));
+        assert!(!regrouped(&before, &before));
+    }
+
+    #[test]
+    fn tabs_that_come_and_go_change_no_group() {
+        let before = grouping(&[(1, 0), (2, 1)]);
+        // One opens, one closes, and the first time nothing was anywhere.
+        assert!(!regrouped(&before, &grouping(&[(1, 0), (2, 1), (3, 1)])));
+        assert!(!regrouped(&before, &grouping(&[(2, 1)])));
+        assert!(!regrouped(&HashMap::new(), &before));
+    }
+
+    #[test]
+    fn the_tabs_travel_while_one_is_carried_whatever_was_pressed_last() {
+        assert!(travels(true, true, false, false));
+        // A key pressed before the drag says nothing of it.
+        assert!(travels(true, true, false, true));
+    }
+
+    #[test]
+    fn the_tabs_travel_to_where_a_tab_let_go_leaves_them() {
+        assert!(travels(true, false, false, false));
+        // Nothing was carried, nothing changed: they are where they are.
+        assert!(!travels(false, false, false, false));
+        assert!(!travels(false, true, false, false));
+    }
+
+    #[test]
+    fn a_tab_put_back_by_a_key_is_back_at_once() {
+        assert!(!travels(true, false, false, true));
+    }
+
+    #[test]
+    fn the_tabs_travel_when_the_pointer_had_one_pinned_and_not_when_a_key_did() {
+        assert!(travels(false, false, true, false));
+        assert!(!travels(false, false, true, true));
     }
 }

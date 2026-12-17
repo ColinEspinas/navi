@@ -22,7 +22,7 @@ use crate::{
     downloads_panel::DownloadsButton,
     navigation::{self, NavButtons, shortcut},
     shell::{Intent, IntentHandler},
-    tab_drag::{Slots, TabDrag},
+    tab_drag::{Group, Slots, TabDrag},
     tab_face::{TOOL, TabFace, tool},
     tab_strip::{moved, scroll_showing},
 };
@@ -292,10 +292,13 @@ impl RenderOnce for Sidebar {
         let slots = Slots {
             axis: Axis::Vertical,
             scroll: scroll.clone(),
-            first: pitch,
-            pitch,
+            groups: vec![Group {
+                count: order.len(),
+                first: pitch,
+                pitch,
+            }],
         };
-        let drag = TabDrag::of("sidebar-drag", &order, &slots, window, cx);
+        let drag = TabDrag::of("sidebar-drag", &order, &slots, instant, window, cx);
         drag.arrange(&mut tabs, |tab| (!tab.leaving).then_some(tab.item.id));
 
         // Where each tab's row is in the list, under the row that opens a

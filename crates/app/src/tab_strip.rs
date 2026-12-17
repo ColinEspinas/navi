@@ -22,7 +22,7 @@ use crate::{
     context_menu,
     navigation::shortcut,
     shell::{Intent, IntentHandler},
-    tab_drag::{Slots, TabDrag},
+    tab_drag::{Group, Slots, TabDrag},
     tab_face::{SITE_ICON, TOOL, TabFace, tool},
 };
 use browser_core::{Command, Keymap, TabId};
@@ -182,10 +182,13 @@ impl RenderOnce for TabStrip {
         let slots = Slots {
             axis: Axis::Horizontal,
             scroll: scroll.clone(),
-            first: 0.,
-            pitch: width + GAP,
+            groups: vec![Group {
+                count: order.len(),
+                first: 0.,
+                pitch: width + GAP,
+            }],
         };
-        let drag = TabDrag::of("strip-drag", &order, &slots, window, cx);
+        let drag = TabDrag::of("strip-drag", &order, &slots, instant, window, cx);
         drag.arrange(&mut tabs, |tab| (!tab.leaving).then_some(tab.item.id));
 
         let mut left = 0.;
