@@ -1,9 +1,10 @@
 //! The address field: where the user is, and the way to go elsewhere.
 //!
-//! It is a pill that says the site of the page in view, or its whole address
-//! where there is room. Pressing it opens the command bar on that address:
-//! nothing is typed in the pill itself. At its end, on a page of the web, is
-//! the blocker's button, from which the blocker's panel drops.
+//! It is fndn's subtle field, as an address bar in chrome has it, that says
+//! the site of the page in view, or its whole address where there is room.
+//! Pressing it opens the command bar on that address: nothing is typed in the
+//! field itself. At its end, on a page of the web, is the blocker's button,
+//! from which the blocker's panel drops.
 //!
 //! It stands in the sidebar or in a bar at the top of the window, as the
 //! layout has it, and is the same thing in both.
@@ -16,8 +17,8 @@ use crate::{
 };
 use browser_core::{BuiltIn, Command, Keymap, Tab, address};
 use fndn::{
-    ActiveTheme as _, Icon, IconName, Tooltip,
-    motion::{self, faded, mix},
+    ActiveTheme as _, Button, ButtonSize, ButtonVariant, Icon, IconName, Shape, Tooltip,
+    motion::{self, mix},
     tokens,
 };
 use gpui::{
@@ -34,8 +35,19 @@ const GLYPH: f32 = 16.;
 /// How far under the field the blocker's panel opens: a popover stands
 /// this close to what opens it.
 const PANEL_GAP: f32 = 6.;
-/// How far the blocker's button is from the end of the pill.
-const BUTTON_INSET: f32 = 5.;
+/// The height of the blocker's button, fndn's smallest. It stands as far
+/// from the end of the field as from its top and bottom.
+const BUTTON: f32 = 24.;
+
+/// The corners of a field `height` tall, as fndn's controls have them: the
+/// chip's up to 28px, the control's from 32px.
+fn radius(height: f32) -> f32 {
+    if height <= 28. {
+        tokens::RADIUS_CHIP
+    } else {
+        tokens::RADIUS_CONTROL
+    }
+}
 
 /// The blocker on the page in view, as the address field tells it.
 pub struct BlockerHere {
@@ -159,7 +171,6 @@ impl RenderOnce for AddressField {
                 } else {
                     "The blocker leaves this page alone"
                 };
-                let (pointed, on_point) = motion::hover("blocker-here-hover", window, cx);
                 // Pressing outside the open panel closes it, and the button
                 // is outside it: what the panel was when the button was
                 // pressed says whether releasing it opens the panel.
@@ -170,47 +181,40 @@ impl RenderOnce for AddressField {
                         pressed_open.update(cx, |was_open, _| *was_open = panel_open);
                     }
                 };
-                // The button of an open panel stays filled, as one held down.
-                let lit = if panel_open { 1. } else { pointed };
-                let button = div()
-                    .id("blocker-here")
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(3.))
-                    .h(px(22.))
-                    .mr(px(BUTTON_INSET))
-                    .px(px(tokens::SPACE_1))
-                    .rounded(px(tokens::RADIUS_CHIP))
-                    .opacity(copy)
-                    .cursor_pointer()
-                    .text_size(px(tokens::TEXT_XS))
-                    .bg(faded(colors.line_strong, lit))
-                    .text_color(mix(colors.ink_2, colors.ink, lit))
-                    .on_hover(on_point)
-                    .when(!panel_open, |button| {
-                        button.tooltip(move |_, cx| Tooltip::build(said, None, cx))
+                // fndn's button inside a field: ghost, the smallest, with a
+                // field's corners, quiet until the pointer is on it. It
+                // keeps the pressed fill while its panel is open.
+                let button = Button::new("blocker-here")
+                    .icon(if here.at_work {
+                        IconName::EyeSlash
+                    } else {
+                        IconName::Eye
                     })
-                    .on_mouse_down(MouseButton::Left, note_press)
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Xs)
+                    .shape(Shape::Rounded)
+                    .muted()
+                    .open(panel_open)
+                    .when(here.refused > 0, |button| {
+                        button.label(match here.refused {
+                            0..1000 => grouped(here.refused),
+                            _ => "999+".to_string(),
+                        })
+                    })
+                    .when(!panel_open, |button| {
+                        button.tooltip(said, None::<SharedString>)
+                    })
                     .on_click(move |_, window, cx| {
                         if !*pressed_open.read(cx) {
                             on_intent(Intent::Run(Command::ShowBlocking), window, cx)
                         }
-                    })
-                    .child(
-                        Icon::new(if here.at_work {
-                            IconName::EyeSlash
-                        } else {
-                            IconName::Eye
-                        })
-                        .size(px(14.)),
-                    )
-                    .when(here.refused > 0, |button| {
-                        button.child(match here.refused {
-                            0..1000 => grouped(here.refused),
-                            _ => "999+".to_string(),
-                        })
                     });
+                let button = div()
+                    .flex_none()
+                    .mr(px((height - BUTTON) / 2.))
+                    .opacity(copy)
+                    .on_mouse_down(MouseButton::Left, note_press)
+                    .child(button);
                 (Some(button), Some(here.panel))
             }
             None => (None, None),
@@ -218,7 +222,7 @@ impl RenderOnce for AddressField {
         let button = button.filter(|_| copy > 0.);
 
         // The part that opens the address for editing. The blocker's button
-        // stands beside it, in the same pill: the pointer on the button is
+        // stands beside it, in the same field: the pointer on the button is
         // not on the address.
         let address = div()
             .id("address")
@@ -227,8 +231,7 @@ impl RenderOnce for AddressField {
             .min_w_0()
             .items_center()
             .h_full()
-            .pl(px(INSET))
-            .pr(px(if button.is_some() { 6. } else { INSET }))
+            .px(px(INSET))
             .gap(px(6.))
             .cursor_pointer()
             .on_hover(on_hover)
@@ -268,18 +271,26 @@ impl RenderOnce for AddressField {
                         .gap(px(4.))
                         .opacity(copy)
                         .text_size(px(tokens::TEXT_XS))
-                        .text_color(colors.ink_3)
-                        .child(Icon::new(IconName::Detective).size(px(14.)))
+                        // The word says something and reads in ink-2; its
+                        // icon is decoration.
+                        .text_color(colors.ink_2)
+                        .child(
+                            Icon::new(IconName::Detective)
+                                .size(px(14.))
+                                .color(colors.ink_3),
+                        )
                         .child("Private"),
                 )
             });
-        let pill = div()
+        // fndn's subtle field: the inset grey at rest, the hover fill under
+        // the pointer, and a field's corners for its height.
+        let field = div()
             .flex()
             .items_center()
             .h(px(height))
-            .rounded(px(tokens::RADIUS_CONTROL))
+            .rounded(px(radius(height)))
             .overflow_hidden()
-            .bg(mix(colors.hover, colors.hover_2, hovered))
+            .bg(mix(colors.inset, colors.hover, hovered))
             .text_color(colors.ink_2)
             .child(address)
             .children(button);
@@ -288,7 +299,7 @@ impl RenderOnce for AddressField {
         div()
             .relative()
             .w_full()
-            .child(pill)
+            .child(field)
             .when_some(panel, |field, panel| {
                 field.child(panel.offset(point(px(0.), px(height + PANEL_GAP))))
             })
