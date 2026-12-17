@@ -139,12 +139,13 @@ applications.
 Early. There is no installer and no update mechanism. Each change is built
 for Windows and macOS by the [build workflow](.github/workflows/build.yml),
 whose runs keep the result to download: a folder to unzip on Windows
-(`Navi-windows-x64`), an application on macOS (`Navi-macos-arm64`, for Apple
+(`Navi-windows-x64`), a disk image on macOS (`Navi-macos-arm64`, for Apple
 silicon). Neither is signed by a known developer. On macOS the system
-refuses such a download until it is told the application may run:
+refuses such a download until it is told the application may run, once it
+has been dragged to the Applications folder:
 
 ```sh
-xattr -dr com.apple.quarantine Navi.app
+xattr -dr com.apple.quarantine /Applications/Navi.app
 ```
 
 | | |
@@ -186,6 +187,7 @@ it.
 mise exec -- cargo build --release
 scripts/bundle-macos.sh
 open dist/Navi.app
+scripts/package-macos.sh   # the disk image, to give to someone else
 ```
 
 On Windows `scripts/package-windows.ps1` gathers the program and the engine's
