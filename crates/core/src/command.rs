@@ -108,8 +108,12 @@ pub enum Command {
     /// with a login saved for its origin: the list of them opens under the
     /// field, to choose from.
     FillPassword,
-    /// Shows the saved logins, in the settings.
+    /// Shows the saved logins, on a page of their own.
     ShowPasswords,
+    /// Shows the mods, on a page of their own.
+    ShowMods,
+    /// Shows what the blocker kept out, on a page of its own.
+    ShowPrivacyReport,
 }
 
 impl Command {
@@ -162,6 +166,8 @@ impl Command {
         Command::ShowDownloads,
         Command::FillPassword,
         Command::ShowPasswords,
+        Command::ShowMods,
+        Command::ShowPrivacyReport,
         Command::OpenSettings,
         Command::ShowCommands,
     ];
@@ -238,6 +244,8 @@ impl Command {
             Command::DeleteSpace => "Delete space",
             Command::FillPassword => "Fill password",
             Command::ShowPasswords => "Passwords",
+            Command::ShowMods => "Mods",
+            Command::ShowPrivacyReport => "Privacy report",
         }
     }
 }

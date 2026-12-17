@@ -49,14 +49,17 @@ use crate::{
     keys,
     link_drop::{LinkDrag, LinksOver},
     mod_view::{self, ModViews, ModViewsEvent},
+    mods_page::ModsPage,
     navigation::NavButtons,
     new_tab_page::{self, NewTabPage},
     page_area::{AreaHandler, Content, Floating, Notice, PageArea},
     page_menu::{self, Here},
     pages::{self, Over, Pages},
     password_prompt::{self, PasswordPrompt},
+    passwords_page::PasswordsPage,
     peek_card::{self, PeekCard, Peeked},
     permission_prompt::{self, Asked, Choice, PermissionPrompt},
+    privacy_report_page::PrivacyReportPage,
     quitting::{Closed, Quitting},
     search_suggestions::{self, SearchSuggestions},
     settings_page::{BlockingReport, Section, SettingsPage},
@@ -420,6 +423,9 @@ pub struct Shell {
     /// The find bar goes at once: the page it was over is no longer in view.
     find_at_once: bool,
     history_page: Entity<HistoryPage>,
+    /// The page of the saved logins, which keeps what the user is doing
+    /// there from one drawing to the next.
+    passwords_page: Entity<PasswordsPage>,
     /// Links dragged over the window, while they are.
     links_over: Option<LinksOver>,
     /// How many drags of links there were: tells one from the next.
@@ -622,6 +628,8 @@ impl Shell {
             },
         )
         .detach();
+        let passwords = browser.read(cx).passwords().clone();
+        let passwords_page = cx.new(|cx| PasswordsPage::new(passwords, window, cx));
         // The keys leave the permission prompt when something else of the
         // shell's takes them, a press beside it for instance.
         let prompt_focus = cx.focus_handle();
@@ -713,6 +721,7 @@ impl Shell {
             find_settled: false,
             find_at_once: false,
             history_page,
+            passwords_page,
             links_over: None,
             link_drags: 0,
             downloads_at_quit: DownloadsAtQuit::NotAsked,
@@ -874,9 +883,20 @@ impl Shell {
             Command::ShowCommands => return self.open_bar(Listing::Commands, window, cx),
             Command::OpenSettings => self.show(BuiltIn::Settings),
             Command::ShowPasswords => {
-                self.settings_section = Section::Passwords;
-                self.show(BuiltIn::Settings);
+                // A page opened anew starts on the list, every password
+                // hidden.
+                if self.tab_on(BuiltIn::Passwords).is_none() {
+                    self.passwords_page.update(cx, PasswordsPage::reset);
+                }
+                self.show(BuiltIn::Passwords);
             }
+            Command::ShowMods => {
+                // Whoever looks at the mods sees them as their files are.
+                self.browser
+                    .update(cx, |browser, cx| browser.reload_mods(cx));
+                self.show(BuiltIn::Mods);
+            }
+            Command::ShowPrivacyReport => self.show(BuiltIn::PrivacyReport),
             Command::FillPassword => {
                 self.bar = None;
                 self.fill_password(window, cx);
@@ -3154,10 +3174,7 @@ impl Shell {
                 self.settle(window, cx);
             }
             // The mods are read again, as whenever they are shown.
-            ModViewsEvent::ShowMods => {
-                self.run(Command::OpenSettings, window, cx);
-                self.handle(Intent::ShowSettingsSection(Section::Mods), window, cx);
-            }
+            ModViewsEvent::ShowMods => self.run(Command::ShowMods, window, cx),
             // Their place makes their room, or takes it back.
             ModViewsEvent::Shown => cx.notify(),
         }
@@ -3525,6 +3542,15 @@ impl Render for Shell {
                 });
             });
         }
+        // The passwords page changes the settings it is drawn with.
+        let passwords_shown = shown.iter().any(|(tab, _)| {
+            self.session.tab(*tab).and_then(Tab::built_in) == Some(BuiltIn::Passwords)
+        });
+        if passwords_shown {
+            let settings = self.browser.read(cx).settings().clone();
+            self.passwords_page
+                .update(cx, |page, _| page.follow(&settings, on_intent.clone()));
+        }
         let frame = self.browser.read(cx).settings().frame();
         // Where the system draws the window's buttons itself, they are at
         // its top left corner: over a sidebar on the left, which keeps
@@ -3701,6 +3727,27 @@ impl Render for Shell {
             Some((_, Some(BuiltIn::History))) => {
                 Content::BuiltIn(self.history_page.clone().into_any_element())
             }
+            Some((_, Some(BuiltIn::Passwords))) => {
+                Content::BuiltIn(self.passwords_page.clone().into_any_element())
+            }
+            Some((_, Some(BuiltIn::Mods))) => Content::BuiltIn(
+                ModsPage::new(
+                    shared.settings(),
+                    shared.mods().mods(),
+                    shared.mods().stopped_views(),
+                    on_intent.clone(),
+                )
+                .into_any_element(),
+            ),
+            Some((_, Some(BuiltIn::PrivacyReport))) => Content::BuiltIn(
+                PrivacyReportPage::new(
+                    shared.settings(),
+                    shared.blocking().read(cx),
+                    clock(),
+                    on_intent.clone(),
+                )
+                .into_any_element(),
+            ),
             // With no tab open, the window shows where a new one would start:
             // a private window, a private one.
             Some((tab, Some(BuiltIn::NewTab))) if tab.is_private() => Content::BuiltIn(

@@ -12,12 +12,27 @@ pub enum BuiltIn {
     Settings,
     /// The pages the user visited.
     History,
+    /// The logins the browser saved.
+    Passwords,
+    /// The mods: the user's, and the ones the browser comes with.
+    Mods,
+    /// What the blocker kept out.
+    PrivacyReport,
 }
 
 impl BuiltIn {
+    const ALL: [BuiltIn; 6] = [
+        BuiltIn::NewTab,
+        BuiltIn::Settings,
+        BuiltIn::History,
+        BuiltIn::Passwords,
+        BuiltIn::Mods,
+        BuiltIn::PrivacyReport,
+    ];
+
     /// The built-in page at `url`, if it is the address of one.
     pub fn of(url: &str) -> Option<Self> {
-        [BuiltIn::NewTab, BuiltIn::Settings, BuiltIn::History]
+        Self::ALL
             .into_iter()
             .find(|page| page.url().eq_ignore_ascii_case(url.trim()))
     }
@@ -27,6 +42,9 @@ impl BuiltIn {
             BuiltIn::NewTab => "about:newtab",
             BuiltIn::Settings => "about:settings",
             BuiltIn::History => "about:history",
+            BuiltIn::Passwords => "about:passwords",
+            BuiltIn::Mods => "about:mods",
+            BuiltIn::PrivacyReport => "about:privacy-report",
         }
     }
 
@@ -35,6 +53,9 @@ impl BuiltIn {
             BuiltIn::NewTab => "New tab",
             BuiltIn::Settings => "Settings",
             BuiltIn::History => "History",
+            BuiltIn::Passwords => "Passwords",
+            BuiltIn::Mods => "Mods",
+            BuiltIn::PrivacyReport => "Privacy report",
         }
     }
 }
@@ -49,6 +70,24 @@ mod tests {
         assert_eq!(BuiltIn::of(" About:NewTab "), Some(BuiltIn::NewTab));
         assert_eq!(BuiltIn::of("about:history"), Some(BuiltIn::History));
         assert_eq!(BuiltIn::of(BuiltIn::NewTab.url()), Some(BuiltIn::NewTab));
+    }
+
+    #[test]
+    fn the_pages_taken_out_of_the_settings_have_addresses_of_their_own() {
+        assert_eq!(BuiltIn::of("about:passwords"), Some(BuiltIn::Passwords));
+        assert_eq!(BuiltIn::of("about:mods"), Some(BuiltIn::Mods));
+        assert_eq!(
+            BuiltIn::of(" About:Privacy-Report "),
+            Some(BuiltIn::PrivacyReport)
+        );
+    }
+
+    #[test]
+    fn every_page_is_found_by_its_own_address_and_named() {
+        for page in BuiltIn::ALL {
+            assert_eq!(BuiltIn::of(page.url()), Some(page));
+            assert!(!page.title().is_empty());
+        }
     }
 
     #[test]
