@@ -5,18 +5,27 @@
 //! of them shows the keys of a command, which are for the tab in view.
 
 use crate::context_menu::{Action, Item};
-use browser_core::Tab;
+use browser_core::{Session, Tab};
 
-/// The actions for `tab`, in the groups the menu rules off. `alone` says it
-/// is the only tab.
-pub fn groups(tab: &Tab, alone: bool) -> Vec<Vec<Item>> {
+/// The actions for `tab`, one of the tabs of `session`, in the groups the
+/// menu rules off.
+pub fn groups(session: &Session, tab: &Tab) -> Vec<Vec<Item>> {
     // A built-in page is shown once and has no address to give.
     let page = tab.built_in().is_none();
+    let pin = if tab.is_pinned() {
+        Item::new("Unpin", Action::UnpinTab)
+    } else {
+        Item::new("Pin", Action::PinTab)
+    };
+    // The pinned tabs stay when the others are closed: beside them alone, a
+    // tab has no other to close.
+    let others = session.others_to_close(tab.id()).next().is_some();
     vec![
         vec![
             // A tab that sleeps has nothing loaded to load again.
             Item::new("Reload", Action::ReloadTab).enabled(tab.has_page()),
             Item::new("Duplicate", Action::DuplicateTab).enabled(page),
+            pin,
             Item::new(
                 "Copy address",
                 Action::Copy {
@@ -28,7 +37,7 @@ pub fn groups(tab: &Tab, alone: bool) -> Vec<Vec<Item>> {
         ],
         vec![
             Item::new("Close", Action::CloseTab),
-            Item::new("Close other tabs", Action::CloseOtherTabs).enabled(!alone),
+            Item::new("Close other tabs", Action::CloseOtherTabs).enabled(others),
         ],
     ]
 }
@@ -36,10 +45,13 @@ pub fn groups(tab: &Tab, alone: bool) -> Vec<Vec<Item>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use browser_core::{BuiltIn, Placement, Session};
+    use browser_core::{BuiltIn, Placement, TabId};
 
-    fn shown(groups: &[Vec<Item>]) -> Vec<Vec<(String, bool)>> {
-        groups
+    /// The menu of a tab of `session`, as it is shown: the name of each
+    /// action, and whether it can be taken.
+    fn shown(session: &Session, tab: TabId) -> Vec<Vec<(String, bool)>> {
+        let tab = session.tab(tab).expect("a tab of the session");
+        groups(session, tab)
             .iter()
             .map(|group| {
                 group
@@ -54,25 +66,36 @@ mod tests {
         (label.to_string(), enabled)
     }
 
+    /// A session with a tab on each of `urls`, the last one in view.
+    fn session_of(urls: &[&str]) -> (Session, Vec<TabId>) {
+        let mut session = Session::new();
+        let tabs = urls
+            .iter()
+            .map(|url| session.open(*url, Placement::End, true))
+            .collect();
+        (session, tabs)
+    }
+
     #[test]
     fn a_tab_with_a_page_offers_all_of_it() {
-        let mut session = Session::new();
-        let tab = session.open("https://example.org/", Placement::End, true);
-        session.open("https://example.com/", Placement::End, false);
-        let groups = groups(session.tab(tab).expect("the tab just opened"), false);
+        let (session, tabs) = session_of(&["https://example.org/", "https://example.com/"]);
         assert_eq!(
-            shown(&groups),
+            shown(&session, tabs[0]),
             [
                 vec![
                     row("Reload", true),
                     row("Duplicate", true),
+                    row("Pin", true),
                     row("Copy address", true)
                 ],
                 vec![row("Close", true), row("Close other tabs", true)],
             ]
         );
+        let tab = session.tab(tabs[0]).expect("a tab of the session");
+        let groups = groups(&session, tab);
+        assert_eq!(groups[0][2].action, Action::PinTab);
         assert_eq!(
-            groups[0][2].action,
+            groups[0][3].action,
             Action::Copy {
                 text: "https://example.org/".into(),
                 told: "Link copied"
@@ -82,17 +105,15 @@ mod tests {
 
     #[test]
     fn a_tab_that_sleeps_has_nothing_to_reload() {
-        let mut session = Session::new();
-        session.open("https://example.org/", Placement::End, false);
-        session.open("https://example.com/", Placement::End, true);
+        let (session, _) = session_of(&["https://example.org/", "https://example.com/"]);
         // Restored, only the tab in view is awake.
         let session = Session::restore(session.snapshot());
-        let groups = groups(&session.tabs()[0], false);
         assert_eq!(
-            shown(&groups)[0],
+            shown(&session, session.tabs()[0].id())[0],
             [
                 row("Reload", false),
                 row("Duplicate", true),
+                row("Pin", true),
                 row("Copy address", true)
             ]
         );
@@ -100,28 +121,63 @@ mod tests {
 
     #[test]
     fn the_only_tab_has_no_others_to_close() {
-        let mut session = Session::new();
-        let tab = session.open("https://example.org/", Placement::End, true);
-        let groups = groups(session.tab(tab).expect("the tab just opened"), true);
+        let (session, tabs) = session_of(&["https://example.org/"]);
         assert_eq!(
-            shown(&groups)[1],
+            shown(&session, tabs[0])[1],
             [row("Close", true), row("Close other tabs", false)]
         );
     }
 
     #[test]
-    fn a_built_in_page_is_only_closed() {
-        let mut session = Session::new();
-        let tab = session.open(BuiltIn::Settings.url(), Placement::End, true);
-        session.open("https://example.org/", Placement::End, false);
-        let groups = groups(session.tab(tab).expect("the tab just opened"), false);
+    fn a_built_in_page_is_pinned_and_closed_and_no_more() {
+        let (session, tabs) = session_of(&[BuiltIn::Settings.url(), "https://example.org/"]);
         assert_eq!(
-            shown(&groups)[0],
+            shown(&session, tabs[0])[0],
             [
                 row("Reload", false),
                 row("Duplicate", false),
+                row("Pin", true),
                 row("Copy address", false)
             ]
+        );
+    }
+
+    #[test]
+    fn a_pinned_tab_is_unpinned_from_its_menu() {
+        let (mut session, tabs) = session_of(&["https://example.org/", "https://example.com/"]);
+        session.pin(tabs[1]);
+        let tab = session.tab(tabs[1]).expect("a tab of the session");
+        let groups = groups(&session, tab);
+        assert_eq!(groups[0][2].label.as_ref(), "Unpin");
+        assert_eq!(groups[0][2].action, Action::UnpinTab);
+        // It is closed as any tab is.
+        assert_eq!(shown(&session, tabs[1])[1][0], row("Close", true));
+    }
+
+    #[test]
+    fn closing_the_other_tabs_is_offered_when_one_of_them_is_not_pinned() {
+        let (mut session, tabs) = session_of(&["a", "b", "c"]);
+        let close_others = |session: &Session, tab: TabId| shown(session, tab)[1][1].clone();
+        session.pin(tabs[0]);
+        // Beside a pinned tab and one that is not, the latter would close.
+        assert_eq!(
+            close_others(&session, tabs[1]),
+            row("Close other tabs", true)
+        );
+        assert_eq!(
+            close_others(&session, tabs[0]),
+            row("Close other tabs", true)
+        );
+        // Beside pinned tabs alone, nothing would.
+        session.pin(tabs[1]);
+        assert_eq!(
+            close_others(&session, tabs[2]),
+            row("Close other tabs", false)
+        );
+        session.pin(tabs[2]);
+        assert_eq!(
+            close_others(&session, tabs[0]),
+            row("Close other tabs", false)
         );
     }
 }

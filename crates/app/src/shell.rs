@@ -1657,11 +1657,10 @@ impl Shell {
 
     /// Opens the menu of a tab, where the user pointed at it.
     fn open_tab_menu(&mut self, tab: TabId, at: Point<Pixels>) {
-        let alone = self.session.tabs().len() == 1;
         let Some(groups) = self
             .session
             .tab(tab)
-            .map(|tab| tab_menu::groups(tab, alone))
+            .map(|tab| tab_menu::groups(&self.session, tab))
         else {
             return;
         };
@@ -1703,14 +1702,15 @@ impl Shell {
                     self.session.open(url, Placement::OpenedBy(tab), true);
                 }
             }
+            Action::PinTab => self.session.pin(tab),
+            Action::UnpinTab => self.session.unpin(tab),
             Action::CloseTab => self.close_tab(tab),
             Action::CloseOtherTabs => {
+                // The pinned tabs are kept: each is closed on its own.
                 let others: Vec<TabId> = self
                     .session
-                    .tabs()
-                    .iter()
+                    .others_to_close(tab)
                     .map(|other| other.id())
-                    .filter(|other| *other != tab)
                     .collect();
                 for other in others {
                     self.close_tab(other);

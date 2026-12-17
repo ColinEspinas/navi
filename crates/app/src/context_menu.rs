@@ -44,8 +44,12 @@ pub enum Action {
     ReloadTab,
     /// Opens the tab's address in one more tab, next to it.
     DuplicateTab,
+    /// Pins the tab: it goes after the tabs that are pinned already.
+    PinTab,
+    /// Unpins the tab: it goes before the tabs that are not pinned.
+    UnpinTab,
     CloseTab,
-    /// Closes every tab but this one.
+    /// Closes every tab but this one and the pinned ones.
     CloseOtherTabs,
 }
 
