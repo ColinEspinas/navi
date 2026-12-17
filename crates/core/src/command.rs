@@ -27,6 +27,11 @@ pub enum Command {
     DuplicateTab,
     /// Pins the active tab, or unpins it when it is pinned.
     TogglePinned,
+    /// Puts the active tab to sleep: its page closes and gives back what it
+    /// held, and loads again when the tab is gone to. The tab after it is
+    /// gone to first, or the one before when it is the last. A page that
+    /// would lose what was done in it stays awake.
+    PutTabToSleep,
     /// Activates the tab at this position, counted from 1.
     SelectTab(u8),
     SelectLastTab,
@@ -110,6 +115,7 @@ impl Command {
         Command::MoveTabLater,
         Command::DuplicateTab,
         Command::TogglePinned,
+        Command::PutTabToSleep,
         Command::NextSpace,
         Command::PreviousSpace,
         Command::NewSpace,
@@ -158,6 +164,7 @@ impl Command {
             Command::MoveTabLater => "Move tab later",
             Command::DuplicateTab => "Duplicate tab",
             Command::TogglePinned => "Pin or unpin tab",
+            Command::PutTabToSleep => "Put tab to sleep",
             Command::SelectTab(_) => "Go to tab",
             Command::SelectLastTab => "Go to last tab",
             Command::EditAddress => "Edit address",

@@ -72,6 +72,7 @@ mod layout;
 mod mac;
 mod menu_keys;
 mod privacy;
+mod sound;
 #[cfg(windows)]
 mod win32;
 
@@ -603,6 +604,20 @@ pub enum PermissionAnswer {
     NotNow,
 }
 
+/// Whether a page plays sound, as the engine finds when asked with
+/// [`Engine::listen`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Sound {
+    /// Something in it plays: a video or a sound unmuted, or an audio
+    /// context that runs, which may be silent.
+    Playing,
+    /// Nothing in it plays.
+    Silent,
+    /// The engine cannot tell: a part of the page could not be looked in,
+    /// or did not answer.
+    Unknown,
+}
+
 /// How a page stopped working, as far as the engine is told.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Stoppage {
@@ -649,8 +664,9 @@ pub enum Storage {
     Profile,
     /// Apart from the profile and in memory only. The private pages open at
     /// one time share it, as the tabs of one visit do; it is gone with the
-    /// last of them. What the engine is set to tell sites, and to refuse
-    /// them, holds there as everywhere.
+    /// last of them, unless it is kept (see [`Engine::keep_private_storage`]).
+    /// What the engine is set to tell sites, and to refuse them, holds there
+    /// as everywhere.
     Private,
 }
 
@@ -809,6 +825,19 @@ pub enum PageEvent {
     /// sent for a dialog the application answered, nor for those of a page
     /// it closes.
     DialogWithdrawn(DialogRequestId),
+    /// The page was asked to close with [`Engine::close_page_quietly`] and
+    /// stays open: it would have had the user asked whether to leave it.
+    /// Nothing was put to the user, and the page is as it was.
+    StayedOpen,
+    /// The page films or listens, or stopped: `video` while it uses the
+    /// camera or records the screen, `audio` while it uses the microphone
+    /// or records the sound the computer plays. Told when either changes.
+    Capturing {
+        video: bool,
+        audio: bool,
+    },
+    /// What [`Engine::listen`] found of the sound the page plays.
+    Sound(Sound),
     /// The page stopped working: what ran it is gone, though the application
     /// did not close the page. Nothing runs in it and nothing is drawn where
     /// it was. Told once each time it happens.
@@ -1081,6 +1110,36 @@ impl Engine {
     /// page that does not answer is closed all the same, after a moment.
     pub fn close_page_if_agreed(&self, page: PageId) {
         backend::ask(backend::Op::CloseIfAgreed(page));
+    }
+
+    /// Closes a page unless the user would be asked whether to leave it, as
+    /// [`Engine::close_page_if_agreed`] has them asked: for closing a page
+    /// the user did not ask to close. Such a page is left as it was, nothing
+    /// is put to the user, and it says so with [`PageEvent::StayedOpen`].
+    /// Any other closes, told as [`PageEvent::Closed`].
+    ///
+    /// Leaving a page has its scripts hear that it is left, as when the
+    /// user closes it: they may save what they hold, and the one that would
+    /// have the user asked has itself kept open by that.
+    pub fn close_page_quietly(&self, page: PageId) {
+        backend::ask(backend::Op::CloseQuietly(page));
+    }
+
+    /// Finds out whether a page plays sound now, told as
+    /// [`PageEvent::Sound`] once the page has answered. Chromium does not
+    /// say what it plays: the page is looked in, with what that can reach
+    /// and what it cannot (see the `sound` module). A page that does not
+    /// answer is not told of: whoever asks does not wait on it for ever.
+    pub fn listen(&self, page: PageId) {
+        backend::ask(backend::Op::Listen(page));
+    }
+
+    /// Keeps what private pages store while `kept`, though no private page
+    /// is open: for private tabs that sleep, and find it again as they wake.
+    /// Once not kept, it is gone with the last private page, or at once
+    /// when there is none.
+    pub fn keep_private_storage(&self, kept: bool) {
+        backend::ask(backend::Op::KeepPrivateStorage(kept));
     }
 
     /// Makes `page` the visible one of its window. The others of that window

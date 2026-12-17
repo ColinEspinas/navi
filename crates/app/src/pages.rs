@@ -198,6 +198,34 @@ impl Pages {
         }
     }
 
+    /// Whether the page of `tab` has downloads under way, which it is kept
+    /// for.
+    pub fn is_downloading(&self, tab: TabId) -> bool {
+        self.downloading.contains_key(&tab)
+    }
+
+    /// Has the engine close the page of a tab unless the user would be
+    /// asked whether to leave it: see [`Engine::close_page_quietly`]. `false`
+    /// when the engine was not asked, the tab having no page, or one that
+    /// is kept for what it downloads, which closing would stop.
+    pub fn close_quietly(&self, tab: TabId) -> bool {
+        let asks = self.live.open.contains(&tab) && !self.downloading.contains_key(&tab);
+        if asks {
+            self.engine.close_page_quietly(page_of(tab));
+        }
+        asks
+    }
+
+    /// Has the engine find out whether the page of a tab plays sound: see
+    /// [`Engine::listen`]. `false` when the tab has no page to ask.
+    pub fn listen(&self, tab: TabId) -> bool {
+        let asks = self.live.open.contains(&tab);
+        if asks {
+            self.engine.listen(page_of(tab));
+        }
+        asks
+    }
+
     /// Whether the engine holds a page of `tab` for this window: open for a
     /// tab, or kept for its downloads.
     pub fn holds(&self, tab: TabId) -> bool {

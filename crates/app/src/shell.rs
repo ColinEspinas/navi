@@ -26,6 +26,11 @@
 //! The shell also knows whether the user last used the keyboard or the
 //! pointer. What a key does is drawn at once; what the pointer does may take
 //! the time of a transition (see [`fndn::motion`]).
+//!
+//! The tabs of the window go to sleep once unseen for a while: see
+//! [`sleeping`].
+
+mod sleeping;
 
 use crate::{
     address_field::{AddressField, BlockerHere, Shown},
@@ -90,6 +95,7 @@ use gpui::{
     InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Point, Render,
     Styled as _, Window, WindowHandle, anchored, deferred, div, prelude::FluentBuilder as _, px,
 };
+use sleeping::Sleeping;
 use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
@@ -487,6 +493,8 @@ pub struct Shell {
     settings_section: Section,
     window_title: String,
     save_scheduled: bool,
+    /// What the window keeps to put its tabs to sleep.
+    sleeping: Sleeping,
 }
 
 impl Shell {
@@ -520,7 +528,12 @@ impl Shell {
         };
         let shortcuts = shortcuts_of(shared.keymap());
         // What all windows share is drawn again in each when it changes.
-        cx.observe(&browser, |_, _, cx| cx.notify()).detach();
+        // The settings may say tabs sleep sooner, or later.
+        cx.observe(&browser, |shell, _, cx| {
+            shell.look_for_sleep(std::time::Instant::now(), cx);
+            cx.notify();
+        })
+        .detach();
         cx.subscribe(&browser, |shell, browser, event, cx| match event {
             BrowserEvent::KeymapChanged => {
                 let shortcuts = shortcuts_of(browser.read(cx).keymap());
@@ -699,6 +712,7 @@ impl Shell {
             settings_section: Section::default(),
             window_title: String::new(),
             save_scheduled: false,
+            sleeping: Sleeping::default(),
         };
         if shell.session.active().is_none() || shell.session.is_private() {
             // Nothing to come back to, or nothing but the pinned tabs of a
@@ -870,6 +884,12 @@ impl Shell {
                     (Some(tab), Some(true)) => self.session.unpin(tab),
                     (Some(tab), Some(false)) => self.session.pin(tab),
                     _ => {}
+                }
+                self.bar = None;
+            }
+            Command::PutTabToSleep => {
+                if let Some(tab) = active {
+                    self.put_tab_to_sleep(tab, cx);
                 }
                 self.bar = None;
             }
@@ -1519,8 +1539,13 @@ impl Shell {
             // The page closed: the user agreed to it, or a script closed
             // the page a script opened. Closed because the browser is
             // closing, it leaves its tab: see [`Quitting`].
+            // One closed for its tab to sleep leaves it too, asleep.
             PageEvent::Closed => match self.quitting.closed(tab) {
-                Closed::OnItsOwn => self.session.close(tab),
+                Closed::OnItsOwn => {
+                    if !self.fell_asleep(tab, window, cx) {
+                        self.session.close(tab);
+                    }
+                }
                 Closed::Kept => self.session.put_to_sleep(tab),
                 Closed::Last => {
                     self.session.put_to_sleep(tab);
@@ -1531,6 +1556,9 @@ impl Shell {
                 self.waiting
                     .retain(|waiting| waiting.request != Waited::Dialog(request));
             }
+            PageEvent::StayedOpen => self.stayed_awake(tab, cx),
+            PageEvent::Capturing { video, audio } => self.capturing(tab, video || audio),
+            PageEvent::Sound(sound) => self.sleep_heard(tab, sound, cx),
             PageEvent::KeyPressed(press) => {
                 let command = self.keymap(cx).command_for(&keys::chord_of_press(&press));
                 if let Some(command) = command {
@@ -1862,6 +1890,7 @@ impl Shell {
             self.window_title = title;
         }
 
+        self.follow_sleep(cx);
         self.schedule_save(cx);
         cx.notify();
     }
@@ -2531,6 +2560,7 @@ impl Shell {
             Action::DuplicateTab => self.duplicate(tab),
             Action::PinTab => self.session.pin(tab),
             Action::UnpinTab => self.session.unpin(tab),
+            Action::SleepTab => self.put_tab_to_sleep(tab, cx),
             Action::CloseTab => self.close_tab(tab),
             Action::MoveToSpace(space) => self.session.move_to_space(tab, space),
             Action::CloseOtherTabs => {

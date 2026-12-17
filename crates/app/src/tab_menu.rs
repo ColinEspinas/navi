@@ -24,6 +24,11 @@ pub fn groups(session: &Session, tab: &Tab) -> Vec<Vec<Item>> {
     // The pinned tabs stay when the others are closed: beside them alone, a
     // tab has no other to close.
     let others = session.others_to_close(tab.id()).next().is_some();
+    // Only a page of a site has something to give back by sleeping. The
+    // active tab sleeps once another of its space is gone to: there must be
+    // one.
+    let sleeps =
+        tab.has_page() && (session.active_id() != Some(tab.id()) || session.tabs().len() > 1);
     let mut groups = vec![
         vec![
             // A tab that sleeps has nothing loaded to load again.
@@ -40,6 +45,7 @@ pub fn groups(session: &Session, tab: &Tab) -> Vec<Vec<Item>> {
             .enabled(page),
         ],
         vec![
+            Item::new("Put to sleep", Action::SleepTab).enabled(sleeps),
             Item::new("Close", Action::CloseTab),
             Item::new("Close other tabs", Action::CloseOtherTabs).enabled(others),
         ],
@@ -110,7 +116,11 @@ mod tests {
                     row("Pin", true),
                     row("Copy address", true)
                 ],
-                vec![row("Close", true), row("Close other tabs", true)],
+                vec![
+                    row("Put to sleep", true),
+                    row("Close", true),
+                    row("Close other tabs", true)
+                ],
             ]
         );
         let tab = session.tab(tabs[0]).expect("a tab of the session");
@@ -139,14 +149,34 @@ mod tests {
                 row("Copy address", true)
             ]
         );
+        // Nor anything to put to sleep.
+        assert_eq!(
+            shown(&session, session.tabs()[0].id())[1][0],
+            row("Put to sleep", false)
+        );
     }
 
     #[test]
-    fn the_only_tab_has_no_others_to_close() {
+    fn the_only_tab_has_no_others_to_close_nor_to_go_to_as_it_sleeps() {
         let (session, tabs) = session_of(&["https://example.org/"]);
         assert_eq!(
             shown(&session, tabs[0])[1],
-            [row("Close", true), row("Close other tabs", false)]
+            [
+                row("Put to sleep", false),
+                row("Close", true),
+                row("Close other tabs", false)
+            ]
+        );
+    }
+
+    #[test]
+    fn the_active_tab_is_put_to_sleep_when_there_is_another_to_go_to() {
+        let (session, tabs) = session_of(&["https://example.org/", "https://example.com/"]);
+        assert_eq!(session.active_id(), Some(tabs[1]));
+        assert_eq!(shown(&session, tabs[1])[1][0], row("Put to sleep", true));
+        assert_eq!(
+            groups(&session, session.tab(tabs[1]).expect("a tab"))[1][0].action,
+            Action::SleepTab
         );
     }
 
@@ -162,6 +192,8 @@ mod tests {
                 row("Copy address", false)
             ]
         );
+        // It has nothing to give back by sleeping.
+        assert_eq!(shown(&session, tabs[0])[1][0], row("Put to sleep", false));
     }
 
     #[test]
@@ -180,13 +212,13 @@ mod tests {
         assert_eq!(groups[0][2].label.as_ref(), "Unpin");
         assert_eq!(groups[0][2].action, Action::UnpinTab);
         // It is closed as any tab is.
-        assert_eq!(shown(&session, tabs[1])[1][0], row("Close", true));
+        assert_eq!(shown(&session, tabs[1])[1][1], row("Close", true));
     }
 
     #[test]
     fn closing_the_other_tabs_is_offered_when_one_of_them_is_not_pinned() {
         let (mut session, tabs) = session_of(&["a", "b", "c"]);
-        let close_others = |session: &Session, tab: TabId| shown(session, tab)[1][1].clone();
+        let close_others = |session: &Session, tab: TabId| shown(session, tab)[1][2].clone();
         session.pin(tabs[0]);
         // Beside a pinned tab and one that is not, the latter would close.
         assert_eq!(

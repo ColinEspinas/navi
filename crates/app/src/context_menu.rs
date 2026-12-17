@@ -65,6 +65,8 @@ pub enum Action {
     PinTab,
     /// Unpins the tab: it goes before the tabs that are not pinned.
     UnpinTab,
+    /// Puts the tab to sleep: its page closes until it is gone to again.
+    SleepTab,
     CloseTab,
     /// Closes every tab but this one and the pinned ones.
     CloseOtherTabs,

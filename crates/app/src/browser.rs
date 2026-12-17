@@ -125,6 +125,9 @@ pub struct Browser {
     /// The pages of private tabs, by the window they are in: the blocker
     /// is told all of them at once.
     private_pages: HashMap<WindowId, HashSet<engine::PageId>>,
+    /// The engine keeps what private pages store, there being private tabs:
+    /// those asleep find it again as they wake.
+    private_storage_kept: bool,
     /// The user asked the browser to quit: every window is closing.
     quitting: bool,
     /// The user agreed to quit though downloads have not ended: no window
@@ -200,6 +203,7 @@ impl Browser {
             tab_ids: TabIds::new(),
             windows: Vec::new(),
             private_pages: HashMap::new(),
+            private_storage_kept: false,
             quitting: false,
             downloads_agreed: false,
             ended: false,
@@ -400,7 +404,9 @@ impl Browser {
     }
 
     /// Says which pages of a window are those of private tabs: what the
-    /// blocker refuses them is not written down. All of them, each time.
+    /// blocker refuses them is not written down. All of them, each time,
+    /// the asleep ones too: what sites store for private tabs is kept
+    /// while there is one.
     pub fn keep_private(&mut self, window: WindowId, pages: HashSet<engine::PageId>, cx: &App) {
         if pages.is_empty() {
             self.private_pages.remove(&window);
@@ -413,6 +419,17 @@ impl Browser {
                 .flat_map(|pages| pages.iter().copied())
                 .collect(),
         );
+        self.follow_private_tabs();
+    }
+
+    /// Has the engine keep what sites store for private tabs while there
+    /// is one, awake or asleep, and let it go with the last of them.
+    fn follow_private_tabs(&mut self) {
+        let kept = !self.private_pages.is_empty();
+        if self.private_storage_kept != kept {
+            self.private_storage_kept = kept;
+            self.engine.keep_private_storage(kept);
+        }
     }
 
     /// A page closed: the blocker forgets what it refused it.
@@ -711,6 +728,7 @@ impl Browser {
     pub fn window_closing(&mut self, handle: WindowHandle<Shell>, cx: &mut Context<Self>) {
         self.windows.retain(|open| open.handle != handle);
         self.private_pages.remove(&handle.window_id());
+        self.follow_private_tabs();
         if self.windows.is_empty() {
             self.ended = true;
             self.ending(cx);

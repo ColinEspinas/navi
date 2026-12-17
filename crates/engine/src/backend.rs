@@ -11,12 +11,13 @@ use crate::{
     DownloadEvent, DownloadId, Edit, Editable, Event, FetchError, FetchId, Hider, Hiding,
     HostWindow, KeyPress, Leaving, LoadFailure, MoreHiding, Overlay, PageEvent, PageId, PageLook,
     Permission, PermissionAnswer, PermissionRequestId, Pointed, Rect, RequestFilter, ResourceKind,
-    ResourceRequest, Scripter, SignInRequestId, StartError, Stoppage, Storage, Styler, Zoom,
+    ResourceRequest, Scripter, SignInRequestId, Sound, StartError, Stoppage, Storage, Styler, Zoom,
     app_link::is_app_link,
     background, hiding, keys, languages,
     layout::{Arrangement, Placement},
     menu_keys::MenuKeys,
     platform, privacy,
+    sound::{self, Listening},
 };
 use cef::{args::Args, *};
 use futures::channel::mpsc::UnboundedSender;
@@ -80,6 +81,10 @@ pub enum Op {
     AnswerSignIn(SignInRequestId, Option<Credentials>),
     AnswerDialog(DialogRequestId, DialogAnswer),
     CloseIfAgreed(PageId),
+    CloseQuietly(PageId),
+    /// Look for what plays in a page.
+    Listen(PageId),
+    KeepPrivateStorage(bool),
     Find {
         page: PageId,
         text: String,
@@ -245,6 +250,11 @@ struct Page {
     /// The application asked for the page to be closed if the user agrees,
     /// and they have not said that they would rather stay.
     closing: bool,
+    /// It asked for that without the user, who is not to be asked: a page
+    /// that would ask them stays open.
+    quietly: bool,
+    /// The look for what plays in the page, while it has not answered.
+    listening: Option<Listening>,
     /// Where the page keeps what sites store.
     storage: Storage,
     /// What the page's keys said about asking for its menu.
@@ -378,6 +388,10 @@ struct State {
     last_dialog: u64,
     /// The number of the last request made of a page about hiding.
     last_hiding_request: c_int,
+    /// The number of the last request made of a page about its sound.
+    last_sound_request: c_int,
+    /// What private pages store is kept though none is open.
+    private_storage_kept: bool,
     /// The browsers CEF has created and not yet destroyed.
     live_browsers: usize,
     /// Where the private pages keep what sites store, while there is one.
@@ -921,10 +935,14 @@ fn carry_out(op: Op) {
                 pending.give(answer);
             }
         }
-        Op::CloseIfAgreed(page) => {
+        Op::CloseIfAgreed(page) | Op::CloseQuietly(page) => {
+            let quietly = matches!(op, Op::CloseQuietly(_));
             let browser = state(|state| {
                 let entry = state.pages.get_mut(&page)?;
                 entry.closing = true;
+                // Asked by the user, it is theirs to answer, whoever asked
+                // before.
+                entry.quietly = quietly;
                 Some(entry.browser.clone())
             });
             match browser.map(|browser| browser.and_then(|browser| browser.host())) {
@@ -940,6 +958,11 @@ fn carry_out(op: Op) {
                 }
                 None => {}
             }
+        }
+        Op::Listen(page) => listen(page),
+        Op::KeepPrivateStorage(kept) => {
+            state(|state| state.private_storage_kept = kept);
+            leave_private_storage();
         }
         Op::BlockThirdPartyCookies(block) => privacy::block_third_party_cookies(block),
         Op::CheckSpellingIn(spelled) => languages::check_spelling_in(&spelled),
@@ -1051,6 +1074,8 @@ fn open(page: PageId, host: HostWindow, url: &str, storage: Storage) {
                 zoom: None,
                 naming: None,
                 closing: false,
+                quietly: false,
+                listening: None,
                 storage,
                 menu_keys: MenuKeys::default(),
             },
@@ -1122,6 +1147,75 @@ fn ask_background(browser: &Browser) {
     if let Some(host) = browser.host() {
         host.send_dev_tools_message(Some(background::request().as_bytes()));
     }
+}
+
+/// Starts looking for what plays in a page: the answers come to its
+/// [`PageAnswers`], which tells the application once it knows. A look
+/// already under way starts again: its answers are no longer heard.
+fn listen(page: PageId) {
+    let browser = state(|state| state.pages.get(&page).map(|page| page.browser.clone()));
+    let Some(host) = browser.map(|browser| browser.and_then(|browser| browser.host())) else {
+        // A page that is gone has nothing to say.
+        return;
+    };
+    let Some(host) = host else {
+        // A page whose browser is not made yet has nothing to play.
+        return send_page(page, PageEvent::Sound(Sound::Silent));
+    };
+    let (listening, send) = Listening::start(&mut || state(next_sound_request));
+    let started = state(|state| {
+        let entry = state.pages.get_mut(&page)?;
+        entry.listening = Some(listening);
+        Some(())
+    });
+    if started.is_some() {
+        for message in send {
+            host.send_dev_tools_message(Some(message.as_bytes()));
+        }
+    }
+}
+
+fn next_sound_request(state: &mut State) -> c_int {
+    state.last_sound_request = sound::request_after(state.last_sound_request);
+    state.last_sound_request
+}
+
+/// Takes in a message of a page's developer tools session when it is one
+/// of the look for what plays in it: says whether it was, and tells the
+/// application the answer once there is one.
+fn heard(page: PageId, browser: Option<&mut Browser>, message: &[u8]) -> bool {
+    // Out of the state while the message is read.
+    let Some(mut listening) = state(|state| state.pages.get_mut(&page)?.listening.take()) else {
+        return false;
+    };
+    let mut next = || state(next_sound_request);
+    let Some(heard) = listening.heard(message, &mut next) else {
+        state(|state| {
+            if let Some(entry) = state.pages.get_mut(&page) {
+                entry.listening.get_or_insert(listening);
+            }
+        });
+        return false;
+    };
+    let mut send = heard.send;
+    match heard.sound {
+        Some(_) => send.extend(listening.ending(&mut next)),
+        None => state(|state| {
+            if let Some(entry) = state.pages.get_mut(&page) {
+                entry.listening.get_or_insert(listening);
+            }
+        }),
+    }
+    if let Some(host) = browser.and_then(|browser| browser.host()) {
+        for message in send {
+            host.send_dev_tools_message(Some(message.as_bytes()));
+        }
+    }
+    if let Some(sound) = heard.sound {
+        log::debug!("{page:?} is heard: {sound:?}");
+        send_page(page, PageEvent::Sound(sound));
+    }
+    true
 }
 
 /// Starts fetching `url` for the application, into a file when one is
@@ -1310,13 +1404,21 @@ wrap_resource_request_handler! {
 }
 
 // What a page answers to what the engine asks it through the developer
-// tools protocol: its background, and the names its document has.
+// tools protocol: its background, the names its document has, and what
+// plays in it.
 wrap_dev_tools_message_observer! {
     struct PageAnswers {
         page: PageId,
     }
 
     impl DevToolsMessageObserver {
+        /// The look for what plays in the page reads its messages whole:
+        /// those of the frames attached for it carry the name of their
+        /// session, which CEF does not give.
+        fn on_dev_tools_message(&self, browser: Option<&mut Browser>, message: Option<&[u8]>) -> c_int {
+            c_int::from(message.is_some_and(|message| heard(self.page, browser, message)))
+        }
+
         fn on_dev_tools_method_result(
             &self,
             _browser: Option<&mut Browser>,
@@ -2179,6 +2281,23 @@ wrap_display_handler! {
             send_page(self.page, PageEvent::FullScreen(fullscreen != 0));
         }
 
+        /// Video is the camera or the screen, audio the microphone or the
+        /// sound of the computer.
+        fn on_media_access_change(
+            &self,
+            _browser: Option<&mut Browser>,
+            has_video_access: c_int,
+            has_audio_access: c_int,
+        ) {
+            send_page(
+                self.page,
+                PageEvent::Capturing {
+                    video: has_video_access != 0,
+                    audio: has_audio_access != 0,
+                },
+            );
+        }
+
         fn on_title_change(&self, browser: Option<&mut Browser>, title: Option<&CefString>) {
             let title = title.map(CefString::to_string).unwrap_or_default();
             let page = self.page;
@@ -2987,8 +3106,25 @@ wrap_jsdialog_handler! {
                 .map(|frame| CefString::from(&frame.url()).to_string())
                 .unwrap_or_default();
             let page = self.page;
-            let closing =
-                state(|state| state.pages.get(&page).is_some_and(|page| page.closing));
+            let (closing, quietly) = state(|state| {
+                let Some(entry) = state.pages.get_mut(&page) else {
+                    return (false, false);
+                };
+                if entry.closing && entry.quietly {
+                    // It stays: it is no longer closing.
+                    entry.closing = false;
+                    entry.quietly = false;
+                    return (false, true);
+                }
+                (entry.closing, false)
+            });
+            if quietly {
+                // Nobody is asked: the page stays, and says so.
+                log::debug!("{page:?} would ask the user before it closes: it stays open");
+                callback.cont(0, None);
+                send_page(page, PageEvent::StayedOpen);
+                return 1;
+            }
             let dialog = Dialog::Leaving(match (closing, is_reload != 0) {
                 (true, _) => Leaving::Closing,
                 (false, true) => Leaving::Reloading,
@@ -3378,16 +3514,17 @@ fn private_context() -> Option<RequestContext> {
     Some(context)
 }
 
-/// Lets go of the private pages' storage once no page uses it: CEF does
-/// away with it, and all that was kept there, when the last of their
-/// browsers is closed. Private pages opened later start from nothing.
+/// Lets go of the private pages' storage once no page uses it and the
+/// application does not keep it: CEF does away with it, and all that was
+/// kept there, when the last of their browsers is closed. Private pages
+/// opened later start from nothing.
 fn leave_private_storage() {
     let left = state(|state| {
         let used = state
             .pages
             .values()
             .any(|page| page.storage == Storage::Private);
-        if used {
+        if used || state.private_storage_kept {
             None
         } else {
             state.private_context.take()

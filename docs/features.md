@@ -38,7 +38,7 @@ version see the [README](../README.md); for how it is built, see
   it is not reopened once closed, and what it decides about permissions is
   not kept. What sites store for it (cookies, their storage, the cache) is
   in memory only, apart from the other tabs', shared by the private tabs
-  open at one time and gone when the last of them closes. What a private
+  open at one time, asleep ones too, and gone when the last of them closes. What a private
   tab opens is private too. Sites are told and refused the same as
   everywhere, and what the blocker refuses a private tab is counted for
   its page only, not in the figures that are kept. A private tab wears a
@@ -77,12 +77,28 @@ version see the [README](../README.md); for how it is built, see
 - A tab's menu: the other button on a tab, in the sidebar or in the strip,
   opens the same kind of menu for that tab, which need not be the one in
   view: reload it, duplicate it, pin or unpin it, copy its address, move
-  it to another space, close it, or close every other tab that is not
-  pinned. The tab in view is
+  it to another space, put it to sleep, close it, or close every other tab
+  that is not pinned. The tab in view is
   duplicated by a command too, run by its name: it has no chord.
 - The session is restored on start, with its spaces and the space that was
   shown; only the active tab of that space is loaded, the others stay asleep
   until used.
+- Tabs go to sleep by themselves: a tab not seen for an hour has its page
+  closed, which gives back the memory it held, and stays in its place, its
+  name dimmed, until it is gone to and loads again. How long, or never, is
+  set in Settings, under General. The tab in view never sleeps; a tab in a
+  space left counts from when it was last seen. A tab stays awake while its
+  page plays sound, uses the camera, the microphone or the screen, downloads,
+  waits on the user for a dialog, a sign-in or a permission, or would ask
+  before it is left, having been given something to lose: it is looked at
+  again later. Chromium does not say when a page plays sound, so the page is
+  asked as its tab is due, in its frames from other sites too; one that
+  cannot be told about stays awake. A built-in page has nothing to give back
+  and stays as it is. A private tab sleeps as the others do, and finds what
+  sites stored for it as it wakes: that is kept while there is a private
+  tab, awake or asleep. "Put tab to sleep", in the command bar or a tab's
+  menu, puts one to sleep at once; the tab in view goes to the one after it
+  first. One that would lose something stays awake, and says so.
 - Peek: a link clicked with `Shift` held, or "Peek at link" in the page's
   menu, opens in a card over the page it is on, which stays in view around
   the card, dimmed. The card names the page and its site, and has a button

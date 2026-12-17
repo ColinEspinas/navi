@@ -33,6 +33,7 @@ use browser_core::{
     calendar::Clock,
     mods::{Mod, Mods, Origin},
     settings::{Appearance, Languages, Layout, Motion},
+    sleep::SleepAfter,
 };
 use choices::{Choices, window_picture};
 use fndn::{
@@ -303,6 +304,19 @@ impl SettingsPage {
             )
             .shape(Shape::Rounded)
             .on_change(self.change(|settings, choice| settings.languages = Languages::ALL[choice]));
+        let sleep = SleepAfter::ALL
+            .iter()
+            .fold(
+                Select::new(
+                    "sleep-tabs-after",
+                    position(&SleepAfter::ALL, self.settings.sleep_tabs_after),
+                    px(SELECT_WIDTH),
+                ),
+                |select, after| select.option(after.label()),
+            )
+            .on_change(
+                self.change(|settings, choice| settings.sleep_tabs_after = SleepAfter::ALL[choice]),
+            );
         vec![
             card(
                 Group::new().title("Startup"),
@@ -315,6 +329,16 @@ impl SettingsPage {
                 .into_iter()
                 .chain(self.default_browser_row())
                 .collect(),
+            ),
+            card(
+                Group::new().title("Tabs"),
+                vec![SettingRow::new(
+                    "Put tabs to sleep",
+                    "A tab you have not looked at for this long gives back the memory its page \
+                     holds, and loads again when you go to it. A tab that plays sound, films, \
+                     downloads or holds what you typed stays awake.",
+                    sleep,
+                )],
             ),
             card(
                 Group::new()
