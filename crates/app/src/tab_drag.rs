@@ -578,21 +578,21 @@ mod tests {
 
     #[test]
     fn a_tab_lands_at_the_position_its_middle_is_over() {
-        // Five rows of 32 a pixel apart.
-        assert_eq!(position_at(16., 33., 5), 0);
-        assert_eq!(position_at(32.9, 33., 5), 0);
-        assert_eq!(position_at(33., 33., 5), 1);
-        assert_eq!(position_at(100., 33., 5), 3);
-        assert_eq!(position_at(164., 33., 5), 4);
+        // Five rows of the sidebar, 28 high and a pixel apart.
+        assert_eq!(position_at(14., 29., 5), 0);
+        assert_eq!(position_at(28.9, 29., 5), 0);
+        assert_eq!(position_at(29., 29., 5), 1);
+        assert_eq!(position_at(100., 29., 5), 3);
+        assert_eq!(position_at(140., 29., 5), 4);
     }
 
     #[test]
     fn a_tab_carried_past_an_end_of_the_tabs_lands_at_that_end() {
-        assert_eq!(position_at(-40., 33., 5), 0);
-        assert_eq!(position_at(165., 33., 5), 4);
-        assert_eq!(position_at(4000., 33., 5), 4);
+        assert_eq!(position_at(-40., 29., 5), 0);
+        assert_eq!(position_at(145., 29., 5), 4);
+        assert_eq!(position_at(4000., 29., 5), 4);
         // A tab alone has one position to be at.
-        assert_eq!(position_at(90., 33., 1), 0);
+        assert_eq!(position_at(90., 29., 1), 0);
         // Tabs with no room at all are all at the start.
         assert_eq!(position_at(90., 0., 5), 0);
     }
