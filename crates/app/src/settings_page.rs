@@ -9,7 +9,9 @@
 //! The page shows the settings it is given and reports each change as an
 //! [`Intent`]; the shell keeps them, applies them and saves them. A change
 //! takes effect at once: there is nothing to confirm or to save, except
-//! forgetting the history, which cannot be undone and asks first.
+//! what forgets all of something (the history, the decisions about
+//! permissions, the list of downloads, the blocker's count), which cannot be
+//! undone and asks first.
 
 mod choices;
 
@@ -19,7 +21,7 @@ use crate::{
     blocking_panel::kept_out,
     history_page, page_area,
     setting_row::SettingRow,
-    shell::{Intent, IntentHandler},
+    shell::{Forgetting, Intent, IntentHandler},
     updating::Status as UpdateStatus,
 };
 use blocker::Ledger;
@@ -674,7 +676,7 @@ impl SettingsPage {
         let forget = {
             let on_intent = self.on_intent.clone();
             move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                on_intent(Intent::ForgetBlockingCounts, window, cx)
+                on_intent(Intent::AskToForget(Forgetting::BlockingCounts), window, cx)
             }
         };
         let block = || div().flex().flex_col().gap(px(tokens::SPACE_3));
@@ -749,7 +751,9 @@ impl SettingsPage {
                 .label("Forget all")
                 .size(ButtonSize::Sm)
                 .shape(Shape::Rounded)
-                .on_click(move |_, window, cx| on_intent(Intent::ForgetAllPermissions, window, cx)),
+                .on_click(move |_, window, cx| {
+                    on_intent(Intent::AskToForget(Forgetting::Decisions), window, cx)
+                }),
         ));
         card(
             card_of("What you allowed sites, and what you refused them."),
@@ -782,7 +786,9 @@ impl SettingsPage {
                     .size(ButtonSize::Sm)
                     .shape(Shape::Rounded)
                     .disabled(remembered == 0)
-                    .on_click(move |_, window, cx| on_intent(Intent::ClearDownloads, window, cx)),
+                    .on_click(move |_, window, cx| {
+                        on_intent(Intent::AskToForget(Forgetting::Downloads), window, cx)
+                    }),
             )],
         )
     }

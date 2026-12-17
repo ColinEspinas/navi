@@ -193,6 +193,35 @@ enum DownloadsAtQuit {
     Agreed,
 }
 
+/// What the settings forget all of at once. None of it can be had back:
+/// the user is asked first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Forgetting {
+    /// What was decided about the permissions of every site.
+    Decisions,
+    /// The downloads that have ended.
+    Downloads,
+    /// What the blocker counted of what it refused.
+    BlockingCounts,
+}
+
+impl Forgetting {
+    const ALL: [Forgetting; 3] = [
+        Forgetting::Decisions,
+        Forgetting::Downloads,
+        Forgetting::BlockingCounts,
+    ];
+
+    /// What forgets it, once the user agreed.
+    fn intent(self) -> Intent {
+        match self {
+            Forgetting::Decisions => Intent::ForgetAllPermissions,
+            Forgetting::Downloads => Intent::ClearDownloads,
+            Forgetting::BlockingCounts => Intent::ForgetBlockingCounts,
+        }
+    }
+}
+
 /// What a view asks of the shell.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Intent {
@@ -256,6 +285,8 @@ pub enum Intent {
     /// Forget what was decided about the permissions of every site.
     ForgetAllPermissions,
     ClearHistory,
+    /// Ask the user whether to forget this, and forget it if they agree.
+    AskToForget(Forgetting),
 }
 
 pub type IntentHandler = Rc<dyn Fn(Intent, &mut Window, &mut App)>;
@@ -384,6 +415,8 @@ pub struct Shell {
     /// have not ended: `Asking` while the question is up, `Agreed` once
     /// they said to quit all the same.
     downloads_at_quit: DownloadsAtQuit,
+    /// What the user is asked whether to forget, while the question is up.
+    asking_to_forget: Option<Forgetting>,
     /// Counts the changes to what the history page shows: the history and
     /// the icons of its sites.
     visits_revision: u64,
@@ -669,6 +702,7 @@ impl Shell {
             links_over: None,
             link_drags: 0,
             downloads_at_quit: DownloadsAtQuit::NotAsked,
+            asking_to_forget: None,
             visits_revision: 0,
             bar: None,
             search_suggestions: SearchSuggestions::default(),
@@ -1084,6 +1118,7 @@ impl Shell {
                 self.history.clear();
                 self.history_changed();
             }
+            Intent::AskToForget(forgetting) => self.asking_to_forget = Some(forgetting),
         }
         self.settle(window, cx);
     }
@@ -2094,6 +2129,68 @@ impl Shell {
             self.downloads_at_quit = DownloadsAtQuit::NotAsked;
             // Staying, the user is not restarting either.
             self.restart_to_update = false;
+        }
+        cx.notify();
+    }
+
+    /// The question asked before the settings forget all of `forgetting`.
+    /// The words do not count what is lost: they would change under the
+    /// dialog as it fades, once it is forgotten.
+    fn forgetting_dialog(&self, forgetting: Forgetting, cx: &mut Context<Self>) -> AlertDialog {
+        let (id, title, description, action) = match forgetting {
+            Forgetting::Decisions => (
+                "forget-all-decisions",
+                "Forget all decisions?",
+                "What you allowed sites and what you refused them is forgotten. Each site asks \
+                 again the next time it wants something.",
+                "Forget decisions",
+            ),
+            Forgetting::Downloads => (
+                "forget-all-downloads",
+                "Forget all downloads?",
+                "The downloads that have ended leave the list. Their files stay where they are.",
+                "Forget downloads",
+            ),
+            Forgetting::BlockingCounts => (
+                "start-counting-over",
+                "Start counting over?",
+                "What the blocker refused so far is forgotten: the total, the last 30 days and \
+                 the sites refused most. Counting starts again now.",
+                "Start over",
+            ),
+        };
+        let shell = cx.weak_entity();
+        let answer = move |forget: bool| {
+            let shell = shell.clone();
+            move |window: &mut Window, cx: &mut App| {
+                shell
+                    .update(cx, |shell, cx| {
+                        shell.answered_forgetting(forgetting, forget, window, cx)
+                    })
+                    .ok();
+            }
+        };
+        AlertDialog::new(id, self.asking_to_forget == Some(forgetting))
+            .title(title)
+            .description(description)
+            .action(action)
+            .danger()
+            .on_cancel(answer(false))
+            .on_action(answer(true))
+    }
+
+    /// The user answered whether to forget all of `forgetting`: it is
+    /// forgotten only if they said to.
+    fn answered_forgetting(
+        &mut self,
+        forgetting: Forgetting,
+        forget: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.asking_to_forget = None;
+        if forget {
+            self.handle(forgetting.intent(), window, cx);
         }
         cx.notify();
     }
@@ -3555,6 +3652,7 @@ impl Render for Shell {
             }))
             .child(layout)
             .child(self.downloads_at_quit_dialog(cx))
+            .children(Forgetting::ALL.map(|forgetting| self.forgetting_dialog(forgetting, cx)))
             // Drawn after everything else, so over it, and kept inside the
             // window: a menu asked for near an edge opens inward.
             .children(

@@ -109,7 +109,8 @@ version see the [README](../README.md); for how it is built, see
   here, or let one category through.
 - The settings show what was refused over time: the total, the share of each
   category, the last 30 days and the sites refused most. The count is kept on
-  the computer and names who was refused, never the pages visited.
+  the computer and names who was refused, never the pages visited. Starting
+  it over asks first.
 - Sites are told less than Chromium tells them when left as it comes. Every
   request says the user does not want their data sold or shared (Global
   Privacy Control). Third-party cookies are refused; a switch in the settings
@@ -167,7 +168,7 @@ version see the [README](../README.md); for how it is built, see
   prompt, where Tab and the arrows go from one answer to the next, Enter
   gives it and Escape puts the question off. The settings list the sites
   with what was decided for each, and forget it for one site or for all of
-  them: the site then asks again.
+  them: the site then asks again. Forgetting it for all of them asks first.
 - Signing in: a site that will not answer before the user says who they are
   (HTTP authentication), or a proxy on the way to it, has them asked for a
   name and a password, in a prompt over the same corner of the page. The
@@ -255,7 +256,10 @@ version see the [README](../README.md); for how it is built, see
 - Settings (`Ctrl+,`), sorted in tabs: startup and search engine; theme,
   motion and layout; the blocker, the cookies, the permissions, the history
   and clearing it, the list of downloads and forgetting it; the keyboard
-  shortcuts. They are kept in `settings.json` in the profile.
+  shortcuts. They are kept in `settings.json` in the profile. What forgets
+  all of something (the history, the decisions about permissions, the list
+  of downloads, the blocker's count) asks first, and says what is lost:
+  none of it can be had back.
 - Light and dark, following the system or the settings. Sites are told the
   same, so those with a dark version show it.
 - Languages: sites are told the languages the user listed in their system,
