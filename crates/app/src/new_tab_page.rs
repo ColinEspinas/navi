@@ -156,12 +156,12 @@ impl RenderOnce for NewTabPage {
                     ),
             )
         } else if self.sites.is_empty() {
-            div()
-                .flex()
-                .justify_center()
-                .text_size(px(tokens::TEXT_XS))
-                .text_color(colors.ink_3)
-                .child("The sites you visit most will show here.")
+            div().flex().justify_center().child(
+                EmptyState::new("No sites yet")
+                    .size(EmptyStateSize::Block)
+                    .icon(IconName::Globe)
+                    .hint("The sites you visit most will show here."),
+            )
         } else {
             let tile_width = (WIDTH - SITE_GAP * (SITES_PER_ROW - 1.)) / SITES_PER_ROW;
             div().flex().flex_wrap().gap(px(SITE_GAP)).children(
