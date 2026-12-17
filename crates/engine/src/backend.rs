@@ -7,11 +7,11 @@
 //! a call into CEF or Win32.
 
 use crate::{
-    ColorScheme, Config, Document, DownloadEnd, DownloadEvent, DownloadId, Edit, Editable, Event,
-    FetchError, FetchId, Hider, Hiding, HostWindow, KeyPress, MoreHiding, Overlay, PageEvent,
-    PageId, PageLook, Permission, PermissionAnswer, PermissionRequestId, Pointed, Rect,
-    RequestFilter, ResourceKind, ResourceRequest, StartError, Stoppage, Zoom, background, hiding,
-    keys,
+    ColorScheme, Config, Credentials, Document, DownloadEnd, DownloadEvent, DownloadId, Edit,
+    Editable, Event, FetchError, FetchId, Hider, Hiding, HostWindow, KeyPress, MoreHiding, Overlay,
+    PageEvent, PageId, PageLook, Permission, PermissionAnswer, PermissionRequestId, Pointed, Rect,
+    RequestFilter, ResourceKind, ResourceRequest, SignInRequestId, StartError, Stoppage, Zoom,
+    background, hiding, keys,
     layout::{Arrangement, Placement},
     privacy, win32,
 };
@@ -59,6 +59,7 @@ pub enum Op {
     Zoom(PageId, Zoom),
     AnswerPermission(PermissionRequestId, PermissionAnswer),
     ForgetPermissions(Vec<String>),
+    AnswerSignIn(SignInRequestId, Option<Credentials>),
     Find {
         page: PageId,
         text: String,
@@ -168,6 +169,10 @@ struct State {
     permissions: HashMap<PermissionRequestId, PendingPermission>,
     /// The id of the last request for permission.
     last_permission: u64,
+    /// Who asked the user to sign in and the application has not answered.
+    sign_ins: HashMap<SignInRequestId, PendingSignIn>,
+    /// The id of the last request to sign in.
+    last_sign_in: u64,
     /// The number of the last request made of a page about hiding.
     last_hiding_request: c_int,
     /// The browsers CEF has created and not yet destroyed.
@@ -295,6 +300,7 @@ pub fn stop() {
     });
     let Some(browsers) = browsers else { return };
     refuse_permissions(|_| true);
+    cancel_sign_ins(|_| true);
     for browser in browsers {
         if let Some(host) = browser.host() {
             // Its developer tools are a browser too, in a window of their
@@ -435,6 +441,7 @@ fn carry_out(op: Op) {
         Op::Open { page, host, url } => open(page, host, &url),
         Op::Close(page) => {
             refuse_permissions(|pending| pending.page == page);
+            cancel_sign_ins(|pending| pending.page == page);
             let browser = state(|state| {
                 if state.arrangement.shown == Some(page) {
                     state.arrangement.shown = None;
@@ -588,6 +595,12 @@ fn carry_out(op: Op) {
             }
         }
         Op::ForgetPermissions(origins) => forget_permissions(&origins),
+        Op::AnswerSignIn(request, credentials) => {
+            // Gone when the request was over before the answer came.
+            if let Some(pending) = state(|state| state.sign_ins.remove(&request)) {
+                pending.give(credentials);
+            }
+        }
         Op::BlockThirdPartyCookies(block) => privacy::block_third_party_cookies(block),
         Op::Fetch { id, url } => fetch(id, &url),
         Op::SaveDownload(id, path) => {
@@ -1120,6 +1133,10 @@ const QUIET_SWITCHES: &[&str] = &[
     "no-default-browser-check",
 ];
 
+/// The switch by which CEF hands every request to sign in to
+/// `get_auth_credentials`, in place of Chromium's own prompt.
+const ASK_SIGN_IN_HERE: &str = "disable-chrome-login-prompt";
+
 wrap_app! {
     struct EngineApp;
 
@@ -1145,6 +1162,11 @@ wrap_app! {
                     Some(&CefString::from("enable-features")),
                     Some(&CefString::from("OverlayScrollbar")),
                 );
+                // Who is to sign in is asked through the page's handler,
+                // whatever the style of the page's browser: CEF can leave
+                // it to a prompt of Chromium's own interface instead, which
+                // the application neither draws nor hears of.
+                command_line.append_switch(Some(&CefString::from(ASK_SIGN_IN_HERE)));
                 privacy::add_to_command_line(command_line);
             }
         }
@@ -1590,6 +1612,7 @@ wrap_life_span_handler! {
             });
             if gone {
                 refuse_permissions(|pending| pending.page == page);
+                cancel_sign_ins(|pending| pending.page == page);
             }
         }
     }
@@ -1768,6 +1791,9 @@ wrap_load_handler! {
                 for request in over {
                     send_page(page, PageEvent::PermissionWithdrawn(request));
                 }
+                // Whoever asked the user to sign in asked the document
+                // before, or what was on its way to take its place.
+                withdraw_sign_ins(page);
             }
             if let Some(browser) = browser {
                 hide_in(page, browser, frame, main);
@@ -2055,6 +2081,149 @@ fn refuse_permissions(over: impl Fn(&PendingPermission) -> bool) -> Vec<Permissi
         .collect()
 }
 
+/// Who asks the user to sign in, as CEF names them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Challenge {
+    host: String,
+    port: u16,
+    realm: String,
+    proxy: bool,
+    unencrypted: bool,
+}
+
+impl Challenge {
+    /// `address` is the one CEF gives with the request: its scheme says how
+    /// the server is reached.
+    fn new(address: &str, proxy: bool, host: &str, port: c_int, realm: &str) -> Self {
+        Self {
+            host: host.to_string(),
+            // A port is never outside of these; 0 says it is not known.
+            port: u16::try_from(port).unwrap_or(0),
+            realm: realm.to_string(),
+            proxy,
+            unencrypted: proxy || !is_encrypted(address),
+        }
+    }
+}
+
+/// Whether what is sent to `address` is kept from others on the way: only
+/// where its scheme says so. An address that cannot be read is not trusted
+/// to be.
+fn is_encrypted(address: &str) -> bool {
+    address.split_once(':').is_some_and(|(scheme, _)| {
+        scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("wss")
+    })
+}
+
+/// A request to sign in, waiting for the application's answer.
+struct PendingSignIn {
+    page: PageId,
+    callback: AuthCallback,
+}
+
+impl PendingSignIn {
+    /// Gives CEF the answer: who the user is, or nothing. CEF may call the
+    /// handlers back from in here, so this is not for inside `state`.
+    fn give(self, credentials: Option<Credentials>) {
+        match credentials {
+            Some(Credentials { name, password }) => self.callback.cont(
+                Some(&CefString::from(name.as_str())),
+                Some(&CefString::from(password.as_str())),
+            ),
+            None => self.callback.cancel(),
+        }
+    }
+}
+
+// Brings a request to sign in from CEF's network thread, where it is made,
+// to the main thread, where the engine's state is. CEF runs it there from
+// its own loop, during a pump.
+wrap_task! {
+    struct AskSignIn {
+        page: PageId,
+        challenge: Challenge,
+        callback: AuthCallback,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            ask_sign_in(self.page, self.challenge.clone(), self.callback.clone());
+        }
+    }
+}
+
+/// Tells the application that the user is asked to sign in, and keeps how
+/// to answer until it does. Who asks a page the application closed is given
+/// nothing at once. On the main thread.
+fn ask_sign_in(page: PageId, challenge: Challenge, callback: AuthCallback) {
+    let asked = state(|state| {
+        if state.stopped || !state.pages.contains_key(&page) {
+            return Err(callback);
+        }
+        state.last_sign_in += 1;
+        let request = SignInRequestId(state.last_sign_in);
+        state
+            .sign_ins
+            .insert(request, PendingSignIn { page, callback });
+        Ok(request)
+    });
+    match asked {
+        Ok(request) => {
+            log::debug!("{page:?} is asked to sign in by {challenge:?}: {request:?}");
+            let Challenge {
+                host,
+                port,
+                realm,
+                proxy,
+                unencrypted,
+            } = challenge;
+            send_page(
+                page,
+                PageEvent::SignInAsked {
+                    request,
+                    host,
+                    port,
+                    realm,
+                    proxy,
+                    unencrypted,
+                },
+            );
+        }
+        Err(callback) => callback.cancel(),
+    }
+}
+
+/// Ends the requests to sign in that `over` picks among those not answered
+/// yet: who asked is given nothing. Says which requests they were.
+///
+/// CEF does not say when a request is over by itself, as it does for a
+/// prompt: one whose page went elsewhere is still here, and giving it
+/// nothing does nothing.
+fn cancel_sign_ins(over: impl Fn(&PendingSignIn) -> bool) -> Vec<SignInRequestId> {
+    let ended: Vec<(SignInRequestId, PendingSignIn)> = state(|state| {
+        state
+            .sign_ins
+            .extract_if(|_, pending| over(pending))
+            .collect()
+    });
+    ended
+        .into_iter()
+        .map(|(request, pending)| {
+            pending.give(None);
+            request
+        })
+        .collect()
+}
+
+/// Ends what a page was asked to sign in for, and tells the application,
+/// which may be showing it to the user.
+fn withdraw_sign_ins(page: PageId) {
+    for request in cancel_sign_ins(|pending| pending.page == page) {
+        log::debug!("{page:?} is no longer asked to sign in: {request:?}");
+        send_page(page, PageEvent::SignInWithdrawn(request));
+    }
+}
+
 /// Where Chromium keeps the answer to each thing a prompt can ask (see
 /// `prompt_permissions`): the content setting it then answers from by
 /// itself, for who asked. `None` where resetting a setting for an origin
@@ -2337,6 +2506,56 @@ wrap_request_handler! {
             Some(Refusal::new())
         }
 
+        /// The page is about to be sent somewhere: by the user, the
+        /// application or the page itself. What it was asked to sign in for
+        /// is over with where it was going, or with the document it leaves.
+        /// A server that sends it on is part of the same journey.
+        fn on_before_browse(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            _request: Option<&mut Request>,
+            _user_gesture: c_int,
+            is_redirect: c_int,
+        ) -> c_int {
+            if is_redirect == 0 && frame.is_some_and(|frame| frame.is_main() != 0) {
+                withdraw_sign_ins(self.page);
+            }
+            // Nothing is decided here: the page goes where it was sent.
+            0
+        }
+
+        /// A server, or a proxy on the way to it, wants the user to sign in
+        /// before it answers. Called on CEF's network thread, so the
+        /// request is taken to the main thread, and answered from there
+        /// once the application has asked the user: see `ask_sign_in`.
+        fn auth_credentials(
+            &self,
+            _browser: Option<&mut Browser>,
+            origin_url: Option<&CefString>,
+            is_proxy: c_int,
+            host: Option<&CefString>,
+            port: c_int,
+            realm: Option<&CefString>,
+            _scheme: Option<&CefString>,
+            callback: Option<&mut AuthCallback>,
+        ) -> c_int {
+            // Without a way to answer, nothing is given.
+            let Some(callback) = callback.cloned() else { return 0 };
+            let text = |text: Option<&CefString>| text.map(CefString::to_string).unwrap_or_default();
+            let challenge = Challenge::new(
+                &text(origin_url),
+                is_proxy != 0,
+                &text(host),
+                port,
+                &text(realm),
+            );
+            let mut task = AskSignIn::new(self.page, challenge, callback);
+            // Handled when the main thread will hear of it: CEF then waits
+            // for the answer. Otherwise it gives nothing by itself.
+            c_int::from(post_task(ThreadId::UI, Some(&mut task)) != 0)
+        }
+
         /// A link the user opened for a new tab, with the middle button or
         /// a modifier.
         fn on_open_urlfrom_tab(
@@ -2399,6 +2618,8 @@ wrap_request_handler! {
             for request in refuse_permissions(|pending| pending.page == page) {
                 send_page(page, PageEvent::PermissionWithdrawn(request));
             }
+            // What it was asked to sign in for had nowhere left to show.
+            withdraw_sign_ins(page);
             send_page(page, PageEvent::StoppedWorking(stoppage(status)));
         }
     }
@@ -2711,6 +2932,79 @@ mod tests {
                 .count();
             assert_eq!(placed, usize::from(named), "bit {bit:#x}");
         }
+    }
+
+    #[test]
+    fn a_connection_is_encrypted_only_where_its_address_says_so() {
+        assert!(is_encrypted("https://example.org/private"));
+        assert!(is_encrypted("HTTPS://example.org/"));
+        assert!(is_encrypted("wss://example.org/socket"));
+        assert!(!is_encrypted("http://example.org/private"));
+        assert!(!is_encrypted("ws://example.org/socket"));
+        assert!(!is_encrypted("ftp://example.org/file"));
+        // Not known, or not an address: not trusted to be.
+        assert!(!is_encrypted(""));
+        assert!(!is_encrypted("example.org"));
+        assert!(!is_encrypted("httpsx://example.org/"));
+    }
+
+    #[test]
+    fn who_asks_to_sign_in_is_told_as_cef_names_them() {
+        assert_eq!(
+            Challenge::new(
+                "https://example.org/private",
+                false,
+                "example.org",
+                443,
+                "Staff"
+            ),
+            Challenge {
+                host: "example.org".to_string(),
+                port: 443,
+                realm: "Staff".to_string(),
+                proxy: false,
+                unencrypted: false,
+            }
+        );
+        let plain = Challenge::new("http://example.org:8080/", false, "example.org", 8080, "");
+        assert_eq!(plain.port, 8080);
+        assert!(plain.realm.is_empty());
+        assert!(plain.unencrypted);
+    }
+
+    #[test]
+    fn a_proxy_is_taken_as_reached_without_encryption() {
+        // The address is the one of what was asked for through it, which
+        // says nothing of the way to the proxy.
+        let proxy = Challenge::new("https://example.org/", true, "proxy.example", 3128, "");
+        assert!(proxy.proxy);
+        assert!(proxy.unencrypted);
+    }
+
+    #[test]
+    fn a_port_that_is_none_is_told_as_not_known() {
+        let port =
+            |port| Challenge::new("https://example.org/", false, "example.org", port, "").port;
+        assert_eq!(port(-1), 0);
+        assert_eq!(port(70_000), 0);
+        assert_eq!(port(65_535), 65_535);
+    }
+
+    #[test]
+    fn what_the_user_signs_in_with_is_never_written_out() {
+        let credentials = Credentials {
+            name: "ada".to_string(),
+            password: "correct horse".to_string(),
+        };
+        let written = format!("{credentials:?}");
+        assert!(!written.contains("ada"), "{written}");
+        assert!(!written.contains("correct"), "{written}");
+        // Nor in what the engine logs of what it carries out.
+        let op = Op::AnswerSignIn(SignInRequestId(7), Some(credentials));
+        let written = format!("{op:?}");
+        assert!(written.contains("AnswerSignIn"), "{written}");
+        assert!(!written.contains("ada"), "{written}");
+        assert!(!written.contains("correct"), "{written}");
     }
 
     #[test]

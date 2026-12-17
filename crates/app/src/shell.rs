@@ -801,9 +801,12 @@ impl Shell {
             .map(|tab| tab.url().to_string())
         else {
             // Such a page has no one to ask: it is told so, not left waiting.
-            if let PageEvent::PermissionRequested { request, .. } = event {
-                self.pages
-                    .answer_permission(request, PermissionAnswer::NotNow);
+            match event {
+                PageEvent::PermissionRequested { request, .. } => self
+                    .pages
+                    .answer_permission(request, PermissionAnswer::NotNow),
+                PageEvent::SignInAsked { request, .. } => self.engine.answer_sign_in(request, None),
+                _ => {}
             }
             return;
         };
@@ -893,6 +896,10 @@ impl Shell {
             PageEvent::PermissionWithdrawn(request) => {
                 self.asking.retain(|asking| asking.asked.request != request);
             }
+            // Nothing asks the user yet: who asks is given nothing, and
+            // answers as it does to anyone it does not know.
+            PageEvent::SignInAsked { request, .. } => self.engine.answer_sign_in(request, None),
+            PageEvent::SignInWithdrawn(_) => {}
             PageEvent::KeyPressed(press) => {
                 self.by_keyboard = true;
                 if let Some(command) = self.keymap.command_for(&keys::chord_of_press(&press)) {

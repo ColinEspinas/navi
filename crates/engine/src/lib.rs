@@ -371,6 +371,27 @@ pub type AddressCleaner = Arc<dyn Fn(&str, &str) -> Option<String> + Send + Sync
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PermissionRequestId(u64);
 
+/// Names one time a page was asked to sign in. The engine chooses the ids
+/// and never reuses one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct SignInRequestId(u64);
+
+/// A name and a password, as the user gives them to sign in.
+///
+/// Neither is ever written out: what this prints of itself, in a log or in
+/// a failed test, says only that it is there.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Credentials {
+    pub name: String,
+    pub password: String,
+}
+
+impl fmt::Debug for Credentials {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Credentials").finish_non_exhaustive()
+    }
+}
+
 /// What the user pointed at in a page when they asked for its menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pointed {
@@ -522,6 +543,39 @@ pub enum PageEvent {
     /// answer would do nothing now. Not sent for a request the application
     /// answered, nor for those of a page it closes.
     PermissionWithdrawn(PermissionRequestId),
+    /// A server will not give the page, or something in it, before the user
+    /// says who they are: it answered that they must sign in, as HTTP has
+    /// it (`401`, or `407` from a proxy). What was asked for waits for
+    /// [`Engine::answer_sign_in`], and the page shows nothing of it
+    /// meanwhile.
+    ///
+    /// A server that does not take what it is given asks again: that is
+    /// another request, with another id.
+    SignInAsked {
+        request: SignInRequestId,
+        /// Who asks: the name of the server, or of the proxy, as the address
+        /// has it. It may be a part of the page and not the page: an image
+        /// or a frame of another site.
+        host: String,
+        port: u16,
+        /// What the server calls what it keeps behind the sign-in. It is
+        /// the server's word, and any server may say anything here. Empty
+        /// when it says nothing.
+        realm: String,
+        /// A proxy asks, on the way to the server, and not the server.
+        proxy: bool,
+        /// What the user gives would travel where others on the way can
+        /// read it: the connection to who asks is not encrypted. The engine
+        /// is not told how a proxy is reached and says so of every proxy,
+        /// as most are reached that way.
+        unencrypted: bool,
+    },
+    /// A request to sign in is over before it was answered, because the
+    /// page was sent elsewhere, another document took its place, or it
+    /// stopped working: nothing was given to who asked, and an answer would
+    /// do nothing now. Not sent for a request the application answered, nor
+    /// for those of a page it closes.
+    SignInWithdrawn(SignInRequestId),
     /// The page stopped working: what ran it is gone, though the application
     /// did not close the page. Nothing runs in it and nothing is drawn where
     /// it was. Told once each time it happens.
@@ -535,6 +589,8 @@ pub enum PageEvent {
     /// * What it asked permission for and was not answered is refused, with
     ///   nothing kept of it: each request is told as
     ///   [`PageEvent::PermissionWithdrawn`], before this.
+    /// * What it was asked to sign in for and was not answered is cancelled:
+    ///   each request is told as [`PageEvent::SignInWithdrawn`], before this.
     /// * If it had the whole screen it gave it back, told as
     ///   [`PageEvent::FullScreen`].
     /// * Nothing more is found in it, and its document is asked nothing
@@ -792,6 +848,24 @@ impl Engine {
     /// nothing.
     pub fn answer_permission(&self, request: PermissionRequestId, answer: PermissionAnswer) {
         backend::ask(backend::Op::AnswerPermission(request, answer));
+    }
+
+    /// Answers who asked the user to sign in, in [`PageEvent::SignInAsked`]:
+    /// with a name and a password, which are sent to them, or with `None`,
+    /// which gives them nothing. The page then shows what the server
+    /// answers: what was asked for, its refusal, or the same question again
+    /// when it does not take what it was given.
+    ///
+    /// The engine keeps what was given for as long as it runs and gives it
+    /// again by itself to the same server, which is how HTTP has a user
+    /// stay signed in. It writes none of it to the profile.
+    ///
+    /// A request is answered once. One that is never answered ends as if
+    /// answered with `None`: when its page is sent elsewhere, stops working
+    /// or is closed, and when the engine shuts down. Answering a request
+    /// that is over does nothing.
+    pub fn answer_sign_in(&self, request: SignInRequestId, credentials: Option<Credentials>) {
+        backend::ask(backend::Op::AnswerSignIn(request, credentials));
     }
 
     /// Forgets what the engine remembers about permissions for `origins`,
