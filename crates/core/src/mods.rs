@@ -260,13 +260,45 @@ pub struct Contributions {
     scripts: Vec<(String, SiteScript)>,
     themes: Vec<Arc<Theme>>,
     /// The view it adds to the sidebar.
-    sidebar: Option<Arc<SidebarView>>,
+    sidebar: Option<Arc<ViewSource>>,
+    /// The view it adds to the new tab page.
+    new_tab: Option<Arc<ViewSource>>,
 }
 
-/// A view a mod adds to the sidebar: a script of its folder, which says
-/// what the view shows. See the `mod-views` crate.
+/// Where a mod's view shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ViewPlace {
+    /// Under the tabs, in the layouts with a sidebar.
+    Sidebar,
+    /// Under the sites of the new tab page, in every layout.
+    NewTab,
+}
+
+impl ViewPlace {
+    pub const ALL: [ViewPlace; 2] = [ViewPlace::Sidebar, ViewPlace::NewTab];
+
+    /// What the view is called where the user reads of it: "its sidebar
+    /// view".
+    pub fn view_named(self) -> &'static str {
+        match self {
+            ViewPlace::Sidebar => "sidebar view",
+            ViewPlace::NewTab => "new tab view",
+        }
+    }
+
+    /// The manifest's field that adds a view here.
+    pub fn field(self) -> &'static str {
+        match self {
+            ViewPlace::Sidebar => "sidebar",
+            ViewPlace::NewTab => "new-tab",
+        }
+    }
+}
+
+/// A view a mod adds to the sidebar or the new tab page: a script of its
+/// folder, which says what the view shows. See the `mod-views` crate.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SidebarView {
+pub struct ViewSource {
     /// The script's file, in the mod's folder.
     pub file: String,
     /// What the script holds.
@@ -276,23 +308,26 @@ pub struct SidebarView {
     pub props: String,
 }
 
-/// A view in the sidebar, of a mod that is on.
+/// A view of a mod that is on, in one place.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModView {
     /// The id of the mod.
     pub id: String,
     /// What the mod calls itself.
     pub name: String,
-    pub view: Arc<SidebarView>,
+    pub view: Arc<ViewSource>,
 }
 
 /// The longest the props of a view are, written as JSON.
 const PROPS_LENGTH: usize = 16 * 1024;
 
 impl Contributions {
-    /// The view it adds to the sidebar.
-    pub fn sidebar(&self) -> Option<&SidebarView> {
-        self.sidebar.as_deref()
+    /// The view it adds to a place.
+    pub fn view(&self, place: ViewPlace) -> Option<&ViewSource> {
+        match place {
+            ViewPlace::Sidebar => self.sidebar.as_deref(),
+            ViewPlace::NewTab => self.new_tab.as_deref(),
+        }
     }
 
     /// The sites it restyles.
@@ -334,6 +369,7 @@ impl Contributions {
             && self.scripts.is_empty()
             && self.themes.is_empty()
             && self.sidebar.is_none()
+            && self.new_tab.is_none()
     }
 }
 
@@ -445,17 +481,21 @@ impl Mods {
         Self { mods }
     }
 
-    /// The views of the mods that are on, in the sidebar's order: the
+    /// The views the mods that are on add to a place, in their order: the
     /// shipped mods' first, then the user's.
-    pub fn sidebar_views(&self) -> Vec<ModView> {
+    pub fn views(&self, place: ViewPlace) -> Vec<ModView> {
         self.mods
             .iter()
             .filter(|one| one.on)
             .filter_map(|one| {
+                let view = match place {
+                    ViewPlace::Sidebar => one.adds.sidebar.clone(),
+                    ViewPlace::NewTab => one.adds.new_tab.clone(),
+                }?;
                 Some(ModView {
                     id: one.id.clone(),
                     name: one.name.clone(),
-                    view: one.adds.sidebar.clone()?,
+                    view,
                 })
             })
             .collect()
@@ -580,13 +620,16 @@ struct Manifest {
     themes: BTreeMap<String, ThemeEntry>,
     /// A view in the sidebar.
     #[serde(default)]
-    sidebar: Option<SidebarEntry>,
+    sidebar: Option<ViewEntry>,
+    /// A view in the new tab page.
+    #[serde(default, rename = "new-tab")]
+    new_tab: Option<ViewEntry>,
 }
 
-/// A view in the sidebar as a manifest writes it.
+/// A view as a manifest writes it.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct SidebarEntry {
+struct ViewEntry {
     /// The script of the mod's folder that draws it.
     script: String,
     /// What the view is given to start with.
@@ -712,7 +755,11 @@ fn read(
 
     let sidebar = manifest
         .sidebar
-        .map(|entry| sidebar_view(entry, files).map(Arc::new))
+        .map(|entry| view(ViewPlace::Sidebar, entry, files).map(Arc::new))
+        .transpose()?;
+    let new_tab = manifest
+        .new_tab
+        .map(|entry| view(ViewPlace::NewTab, entry, files).map(Arc::new))
         .transpose()?;
 
     Ok((
@@ -730,32 +777,35 @@ fn read(
             scripts,
             themes,
             sidebar,
+            new_tab,
         },
     ))
 }
 
-/// The view a manifest adds to the sidebar, with its script from `files`.
-fn sidebar_view(
-    entry: SidebarEntry,
+/// The view a manifest adds to a place, with its script from `files`.
+fn view(
+    place: ViewPlace,
+    entry: ViewEntry,
     files: &BTreeMap<String, String>,
-) -> Result<SidebarView, String> {
+) -> Result<ViewSource, String> {
+    let field = place.field();
     let file = entry.script;
     if !Addition::Scripts.names(&file) {
         return Err(format!(
-            "the sidebar's script {file:?} is not a script: name a .js file of the mod's folder"
+            "{field}: the script {file:?} is not a script: name a .js file of the mod's folder"
         ));
     }
     let script = files
         .get(&file)
-        .ok_or_else(|| format!("the sidebar's script: there is no {file:?} in the mod's folder"))?;
+        .ok_or_else(|| format!("{field}: the script: there is no {file:?} in the mod's folder"))?;
     let props = serde_json::Value::Object(entry.props.unwrap_or_default()).to_string();
     if props.len() > PROPS_LENGTH {
         return Err(format!(
-            "the sidebar's props are longer than {} KiB",
+            "{field}: the props are longer than {} KiB",
             PROPS_LENGTH / 1024
         ));
     }
-    Ok(SidebarView {
+    Ok(ViewSource {
         file,
         script: Arc::from(script.as_str()),
         props,
@@ -1016,15 +1066,15 @@ mod tests {
         assert!(one(&mods, "search-engines").is_on() && one(&mods, "clean-links").is_on());
         let timer = one(&mods, "focus-timer");
         assert!(!timer.is_on());
-        assert!(timer.adds().sidebar().is_some());
-        assert!(mods.sidebar_views().is_empty());
+        assert!(timer.adds().view(ViewPlace::Sidebar).is_some());
+        assert!(mods.views(ViewPlace::Sidebar).is_empty());
 
         let on = Switched {
             on: BTreeSet::from(["focus-timer".to_string()]),
             off: BTreeSet::new(),
         };
         let mods = mods.read(vec![], &on);
-        let views = mods.sidebar_views();
+        let views = mods.views(ViewPlace::Sidebar);
         assert_eq!(views.len(), 1);
         assert_eq!(views[0].id, "focus-timer");
         assert_eq!(views[0].view.file, "focus-timer.js");
@@ -1034,6 +1084,36 @@ mod tests {
             ..on
         };
         assert!(!one(&mods.read(vec![], &off), "focus-timer").is_on());
+    }
+
+    #[test]
+    fn a_mod_adds_a_view_to_the_new_tab_page_apart_from_its_sidebar_view() {
+        let manifest = r#"{
+            "name": "Notes",
+            "sidebar": { "script": "side.js" },
+            "new-tab": { "script": "page.js", "props": { "lines": 3 } }
+        }"#;
+        let mods = with(vec![with_files(
+            "notes",
+            manifest,
+            &[("side.js", "// side"), ("page.js", "// page")],
+        )]);
+        let page = mods.views(ViewPlace::NewTab);
+        assert_eq!(page.len(), 1);
+        assert_eq!(page[0].view.file, "page.js");
+        assert_eq!(page[0].view.props, r#"{"lines":3}"#);
+        assert_eq!(mods.views(ViewPlace::Sidebar)[0].view.file, "side.js");
+
+        let only_page = r#"{ "name": "Page", "new-tab": { "script": "page.js" } }"#;
+        let mods = with(vec![with_files("page", only_page, &[("page.js", "")])]);
+        assert!(mods.views(ViewPlace::Sidebar).is_empty());
+        assert_eq!(mods.views(ViewPlace::NewTab).len(), 1);
+
+        let missing = r#"{ "name": "Page", "new-tab": { "script": "gone.js" } }"#;
+        let problem = read(missing, &BTreeMap::new())
+            .map(|_| ())
+            .expect_err("no file");
+        assert!(problem.starts_with("new-tab:"), "{problem}");
     }
 
     #[test]
@@ -1061,7 +1141,7 @@ mod tests {
             manifest,
             &[("clock.js", "export default class {}")],
         )]);
-        let views = mods.sidebar_views();
+        let views = mods.views(ViewPlace::Sidebar);
         assert_eq!(views.len(), 1);
         let clock = &views[0];
         assert_eq!((clock.id.as_str(), clock.name.as_str()), ("clock", "Clock"));
@@ -1077,7 +1157,7 @@ mod tests {
             )],
             &Switched::off(["clock"]),
         );
-        assert!(mods.sidebar_views().is_empty());
+        assert!(mods.views(ViewPlace::Sidebar).is_empty());
 
         let read_with = |sidebar: &str, files: &[(&str, &str)]| {
             let manifest = format!(r#"{{ "name": "View", "sidebar": {sidebar} }}"#);

@@ -77,6 +77,7 @@ use browser_core::{
     BuiltIn, Command, Keymap, Placement, Session, Settings, SpaceId, Tab, TabId, address,
     calendar::Clock,
     downloads::DownloadState,
+    mods::ViewPlace,
     permissions::Decision,
     session::{self, PageUpdate},
     settings::{Side, Top},
@@ -521,6 +522,8 @@ pub struct Shell {
     logins: logins::Logins,
     /// The views mods add to the sidebar.
     mod_views: Entity<ModViews>,
+    /// The views mods add to the new tab page.
+    new_tab_views: Entity<ModViews>,
 }
 
 impl Shell {
@@ -684,14 +687,20 @@ impl Shell {
                 .unwrap_or(true)
         });
 
-        let mod_views =
-            cx.new(|cx| ModViews::new(browser.clone(), private, mod_view::seen(&session), cx));
-        cx.subscribe_in(&mod_views, window, Self::mod_views_event)
-            .detach();
+        let views_in = |place, window: &mut Window, cx: &mut Context<Self>| {
+            let seen = mod_view::seen(&session);
+            let views = cx.new(|cx| ModViews::new(browser.clone(), place, private, seen, cx));
+            cx.subscribe_in(&views, window, Self::mod_views_event)
+                .detach();
+            views
+        };
+        let mod_views = views_in(ViewPlace::Sidebar, window, cx);
+        let new_tab_views = views_in(ViewPlace::NewTab, window, cx);
         let spaces = spaces::SpaceQuestions::new(window, cx);
         let mut shell = Self {
             session,
             mod_views,
+            new_tab_views,
             spaces,
             pages: Pages::new(engine.clone(), host),
             engine,
@@ -3149,7 +3158,7 @@ impl Shell {
                 self.run(Command::OpenSettings, window, cx);
                 self.handle(Intent::ShowSettingsSection(Section::Mods), window, cx);
             }
-            // The sidebar makes their room, or takes it back.
+            // Their place makes their room, or takes it back.
             ModViewsEvent::Shown => cx.notify(),
         }
     }
@@ -3157,8 +3166,9 @@ impl Shell {
     /// Tells the views of mods what the window's tabs and spaces are now.
     fn views_follow_window(&mut self, cx: &mut Context<Self>) {
         let seen = mod_view::seen(&self.session);
-        self.mod_views
-            .update(cx, |views, cx| views.window_is(seen, cx));
+        for views in [&self.mod_views, &self.new_tab_views] {
+            views.update(cx, |views, cx| views.window_is(seen.clone(), cx));
+        }
     }
 
     fn bar_event(
@@ -3534,6 +3544,11 @@ impl Render for Shell {
         let browser = self.browser.clone();
         let shared = browser.read(cx);
         let keymap = shared.keymap();
+        let new_tab_views = self
+            .new_tab_views
+            .read(cx)
+            .shows_anything()
+            .then(|| self.new_tab_views.clone());
         // What stands where the page of a site is, a tab's or a peek's:
         // the page with what the shell has over it, or what the shell says
         // in its place. A page that could not be loaded, or that stopped
@@ -3688,12 +3703,16 @@ impl Render for Shell {
             }
             // With no tab open, the window shows where a new one would start:
             // a private window, a private one.
-            Some((tab, Some(BuiltIn::NewTab))) if tab.is_private() => {
-                Content::BuiltIn(NewTabPage::private(keymap, on_intent.clone()).into_any_element())
-            }
-            None if self.session.is_private() => {
-                Content::BuiltIn(NewTabPage::private(keymap, on_intent.clone()).into_any_element())
-            }
+            Some((tab, Some(BuiltIn::NewTab))) if tab.is_private() => Content::BuiltIn(
+                NewTabPage::private(keymap, on_intent.clone())
+                    .views(new_tab_views.clone())
+                    .into_any_element(),
+            ),
+            None if self.session.is_private() => Content::BuiltIn(
+                NewTabPage::private(keymap, on_intent.clone())
+                    .views(new_tab_views.clone())
+                    .into_any_element(),
+            ),
             Some((_, Some(BuiltIn::NewTab))) | None => Content::BuiltIn(
                 NewTabPage::new(
                     shared.history(),
@@ -3702,6 +3721,7 @@ impl Render for Shell {
                     now(),
                     on_intent.clone(),
                 )
+                .views(new_tab_views.clone())
                 .into_any_element(),
             ),
         };

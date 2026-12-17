@@ -185,8 +185,8 @@ xattr -dr com.apple.quarantine /Applications/Navi.app
 
 Not built yet:
 
-- Mods that change the layout, or add views elsewhere than the sidebar. What
-  mods do today is in [docs/mods.md](docs/mods.md).
+- Mods that change the layout, or add views elsewhere than the sidebar and
+  the new tab page. What mods do today is in [docs/mods.md](docs/mods.md).
 - Taking up a download the browser was closed on where it stopped: it can
   be downloaded again, from the start.
 - Protection against a site recognising the machine by its fonts, canvas,

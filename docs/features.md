@@ -432,7 +432,8 @@ version see the [README](../README.md); for how it is built, see
   and frames take with their own; scripts: a script of its folder for
   each site it names, run in that site's pages once they are read; and
   themes: colours for the browser's own interface, by the names of fndn's
-  colours, chosen in Settings → Appearance; and a view in the sidebar.
+  colours, chosen in Settings → Appearance; a view in the sidebar; and a
+  view in the new tab page.
 - A view in the sidebar is a block under the tabs, drawn by a script of the
   mod's folder with the browser's own parts: rows like the tabs', text,
   buttons, switches, icons, keys, counts, rules, progress bars. It reads the
@@ -442,7 +443,9 @@ version see the [README](../README.md); for how it is built, see
   script runs in QuickJS, apart from the pages, in 16 MiB and for 50 ms at a
   time, with no network and no files; one that goes wrong stops, its block
   says so, and its mod says why in the settings. The layouts with the tabs at
-  the top show no views, nor does the rail.
+  the top show no sidebar views, nor does the rail. A view in the new tab
+  page is the same, drawn under the sites, in every layout; a mod can add
+  one there, one in the sidebar, or both, each with a script of its own.
 - The search engines and the tracking parameters the browser comes with are
   shipped mods: part of the program, written as the user's are. So is a
   focus timer in the sidebar, which is off until the user turns it on.

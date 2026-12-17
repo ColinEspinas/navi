@@ -6,6 +6,7 @@
 
 use crate::{
     command_bar,
+    mod_view::ModViews,
     shell::{Intent, IntentHandler},
 };
 use browser_core::{Command, History, Keymap, address, history::Timestamp};
@@ -16,7 +17,7 @@ use fndn::{
     tokens,
 };
 use gpui::{
-    App, ElementId, FontWeight, Image, InteractiveElement as _, IntoElement, ObjectFit,
+    App, ElementId, Entity, FontWeight, Image, InteractiveElement as _, IntoElement, ObjectFit,
     ParentElement as _, RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _,
     StyledImage as _, Window, div, img, prelude::FluentBuilder as _, px, relative,
 };
@@ -43,6 +44,9 @@ pub struct NewTabPage {
     sites: Vec<Site>,
     edit_address: Option<SharedString>,
     on_intent: IntentHandler,
+    /// The views mods add to the page, under its sites, when any shows
+    /// something.
+    views: Option<Entity<ModViews>>,
 }
 
 struct Site {
@@ -84,7 +88,14 @@ impl NewTabPage {
                 .chord_for(Command::EditAddress)
                 .map(|chord| chord.to_string().into()),
             on_intent,
+            views: None,
         }
+    }
+
+    /// Shows the views mods add to the page, when any shows something.
+    pub fn views(mut self, views: Option<Entity<ModViews>>) -> Self {
+        self.views = views;
+        self
     }
 }
 
@@ -98,6 +109,7 @@ impl NewTabPage {
                 .chord_for(Command::EditAddress)
                 .map(|chord| chord.to_string().into()),
             on_intent,
+            views: None,
         }
     }
 }
@@ -178,7 +190,8 @@ impl RenderOnce for NewTabPage {
             .items_center()
             .size_full()
             .px(px(tokens::SPACE_4))
-            .overflow_hidden()
+            // The views of mods may run past the page's foot.
+            .overflow_y_scroll()
             .child(div().flex_none().h(relative(FIELD_FROM_TOP)))
             .child(
                 div()
@@ -188,8 +201,10 @@ impl RenderOnce for NewTabPage {
                     .max_w_full()
                     .gap(px(tokens::SPACE_6))
                     .child(field)
-                    .child(sites),
+                    .child(sites)
+                    .children(self.views),
             )
+            .child(div().flex_none().h(px(tokens::SPACE_6)))
     }
 }
 

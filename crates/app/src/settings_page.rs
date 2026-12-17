@@ -24,6 +24,7 @@ use crate::{
     blocking_panel::kept_out,
     history_page, page_area,
     passwords::Passwords,
+    profile_mods::{self, StoppedViews},
     setting_row::SettingRow,
     shell::{Forgetting, Intent, IntentHandler},
     updating::Status as UpdateStatus,
@@ -35,7 +36,7 @@ use browser_core::{
     blocking::{Category, Region, SiteRule},
     calendar::Clock,
     dns::{DnsServer, SecureDns},
-    mods::{Mod, Mods, Origin},
+    mods::{Mod, Mods, Origin, ViewPlace},
     settings::{Appearance, Languages, Layout, Motion},
     sleep::SleepAfter,
 };
@@ -51,7 +52,7 @@ use gpui::{
 };
 use group::Group;
 use passwords::PasswordsSettings;
-use std::{collections::BTreeMap, rc::Rc};
+use std::rc::Rc;
 
 const SELECT_WIDTH: f32 = 176.;
 /// How many days the count of refusals is drawn for.
@@ -153,8 +154,8 @@ pub struct SettingsPage {
     search: Search,
     /// Every mod, the shipped ones first.
     mods: Vec<Mod>,
-    /// Why the sidebar views of mods stopped, by the mods' ids.
-    stopped_views: BTreeMap<String, String>,
+    /// Why the views of mods stopped.
+    stopped_views: StoppedViews,
     /// The names of the themes the mods give.
     themes: Vec<SharedString>,
     pages_remembered: usize,
@@ -198,7 +199,7 @@ impl SettingsPage {
             settings: settings.clone(),
             search: mods.search(settings.search()),
             mods: mods.list().to_vec(),
-            stopped_views: BTreeMap::new(),
+            stopped_views: StoppedViews::new(),
             themes: mods
                 .themes()
                 .iter()
@@ -230,8 +231,8 @@ impl SettingsPage {
         self
     }
 
-    /// Says why the sidebar views of mods stopped, by the mods' ids.
-    pub fn stopped_views(mut self, stopped: BTreeMap<String, String>) -> Self {
+    /// Says why the views of mods stopped.
+    pub fn stopped_views(mut self, stopped: StoppedViews) -> Self {
         self.stopped_views = stopped;
         self
     }
@@ -1216,10 +1217,9 @@ impl SettingsPage {
                         .into_any_element()
                 }
             };
-            let problem = match (one.problem(), self.stopped_views.get(one.id())) {
-                (Some(problem), _) => Some(format!("Its mod.json is not followed: {problem}")),
-                (None, Some(stopped)) => Some(format!("Its sidebar view stopped: {stopped}")),
-                (None, None) => None,
+            let problem = match one.problem() {
+                Some(problem) => Some(format!("Its mod.json is not followed: {problem}")),
+                None => profile_mods::stopped_said(&self.stopped_views, one, false),
             };
             SettingRow::new(one.name().to_string(), mod_hint(one), control).problem(problem)
         };
@@ -1392,7 +1392,14 @@ fn mod_hint(one: &Mod) -> String {
     ]
     .into_iter()
     .flatten()
-    .chain(adds.sidebar().map(|_| "a view in the sidebar".to_string()))
+    .chain(
+        adds.view(ViewPlace::Sidebar)
+            .map(|_| "a view in the sidebar".to_string()),
+    )
+    .chain(
+        adds.view(ViewPlace::NewTab)
+            .map(|_| "a view in the new tab page".to_string()),
+    )
     .collect();
     let added = match parts.as_slice() {
         [] => "Adds nothing.".to_string(),

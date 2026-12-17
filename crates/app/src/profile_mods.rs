@@ -16,7 +16,7 @@
 //! own in `mod-data` of the profile: see [`ModStores`].
 
 use browser_core::{
-    mods::{self, MANIFEST, Mods, Origin, Source, Switched},
+    mods::{self, MANIFEST, Mods, Origin, Source, Switched, ViewPlace},
     site_additions::{SiteAdditions, SiteScript},
     tracking::Tracking,
 };
@@ -40,8 +40,8 @@ const FILES: usize = 64;
 pub struct ProfileMods {
     folder: PathBuf,
     mods: Mods,
-    /// Why the view of a mod stopped, by the mod's id, while it is stopped.
-    stopped_views: BTreeMap<String, String>,
+    /// Why the views of mods stopped, while they are stopped.
+    stopped_views: StoppedViews,
     /// What the engine's cleaner follows, on the threads it is asked on.
     tracking: Arc<RwLock<Tracking>>,
     /// What the engine's styler follows.
@@ -92,19 +92,18 @@ impl ProfileMods {
         true
     }
 
-    /// Why the views of mods stopped, by the mods' ids.
-    pub fn stopped_views(&self) -> &BTreeMap<String, String> {
+    /// Why the views of mods stopped.
+    pub fn stopped_views(&self) -> &StoppedViews {
         &self.stopped_views
     }
 
-    /// The view of the mod `id` stopped, for `problem`, or runs again with
-    /// none. Whether that is news.
-    pub fn view_stopped(&mut self, id: &str, problem: Option<String>) -> bool {
+    /// The view the mod `id` adds to `place` stopped, for `problem`, or
+    /// runs again with none. Whether that is news.
+    pub fn view_stopped(&mut self, id: &str, place: ViewPlace, problem: Option<String>) -> bool {
+        let key = (id.to_string(), place);
         let changed = match problem {
-            Some(problem) => {
-                self.stopped_views.insert(id.to_string(), problem.clone()) != Some(problem)
-            }
-            None => self.stopped_views.remove(id).is_some(),
+            Some(problem) => self.stopped_views.insert(key, problem.clone()) != Some(problem),
+            None => self.stopped_views.remove(&key).is_some(),
         };
         if changed {
             report(&self.folder, &self.mods, &self.stopped_views);
@@ -313,27 +312,40 @@ fn sources_in(folder: &Path) -> Vec<Source> {
         .collect()
 }
 
-/// What `mod.error` says of a view that stopped for `problem`.
-fn stopped_view(view: Option<&mods::SidebarView>, problem: &str) -> String {
-    match view {
-        Some(view) => format!("Its sidebar view, {}, stopped: {problem}\n", view.file),
-        None => format!("Its sidebar view stopped: {problem}\n"),
-    }
+/// Why the views of mods stopped, by the mod's id and where the view is,
+/// while they are stopped.
+pub type StoppedViews = BTreeMap<(String, ViewPlace), String>;
+
+/// What is said of the views of `one` that stopped, a line each, as
+/// "Its sidebar view stopped: …". `files` names the script of each.
+pub fn stopped_said(stopped: &StoppedViews, one: &mods::Mod, files: bool) -> Option<String> {
+    let lines: Vec<String> = ViewPlace::ALL
+        .into_iter()
+        .filter_map(|place| {
+            let problem = stopped.get(&(one.id().to_string(), place))?;
+            let named = place.view_named();
+            Some(match one.adds().view(place).filter(|_| files) {
+                Some(view) => format!("Its {named}, {}, stopped: {problem}", view.file),
+                None => format!("Its {named} stopped: {problem}"),
+            })
+        })
+        .collect();
+    (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
 /// Writes beside each of the user's manifests what is wrong with it, or
 /// why its view stopped, and takes that away from beside one that reads
 /// well and runs.
-fn report(folder: &Path, mods: &Mods, stopped_views: &BTreeMap<String, String>) {
+fn report(folder: &Path, mods: &Mods, stopped_views: &StoppedViews) {
     for one in mods
         .list()
         .iter()
         .filter(|one| one.origin() == Origin::User)
     {
         let path = folder.join(one.id()).join(PROBLEM);
-        let problem = match (one.problem(), stopped_views.get(one.id())) {
+        let problem = match (one.problem(), stopped_said(stopped_views, one, true)) {
             (Some(problem), _) => Some(format!("{problem}\n")),
-            (None, Some(stopped)) => Some(stopped_view(one.adds().sidebar(), stopped)),
+            (None, Some(stopped)) => Some(format!("{stopped}\n")),
             (None, None) => None,
         };
         match problem {
@@ -475,7 +487,7 @@ mod tests {
         let copy = mods.copy_shipped("focus-timer").expect("a copy");
         assert!(copy.join("focus-timer.js").exists());
         assert!(mods.reload(&on));
-        let views = mods.mods().sidebar_views();
+        let views = mods.mods().views(ViewPlace::Sidebar);
         assert_eq!(views.len(), 1);
         assert_eq!(views[0].id, "focus-timer");
         assert_eq!(
@@ -495,8 +507,9 @@ mod tests {
         let mut mods = ProfileMods::open(folder.path().to_path_buf(), &none_off());
         let problem = folder.path().join("kagi").join(PROBLEM);
 
-        assert!(mods.view_stopped("kagi", Some("line 3: Error: no".into())));
-        assert!(!mods.view_stopped("kagi", Some("line 3: Error: no".into())));
+        let sidebar = ViewPlace::Sidebar;
+        assert!(mods.view_stopped("kagi", sidebar, Some("line 3: Error: no".into())));
+        assert!(!mods.view_stopped("kagi", sidebar, Some("line 3: Error: no".into())));
         let said = fs::read_to_string(&problem).expect("the problem written");
         assert_eq!(said, "Its sidebar view stopped: line 3: Error: no\n");
         assert_eq!(mods.stopped_views().len(), 1);
@@ -505,7 +518,10 @@ mod tests {
         assert!(mods.reload(&none_off()));
         assert!(problem.exists());
 
-        assert!(mods.view_stopped("kagi", None));
+        // The new tab view running says nothing of the sidebar's.
+        assert!(!mods.view_stopped("kagi", ViewPlace::NewTab, None));
+        assert!(problem.exists());
+        assert!(mods.view_stopped("kagi", sidebar, None));
         assert!(!problem.exists());
         assert!(mods.stopped_views().is_empty());
     }

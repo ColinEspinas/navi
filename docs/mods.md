@@ -2,7 +2,8 @@
 
 A mod changes the browser: it adds sites to search, names tracking parameters
 to take out of links, gives keys to commands, restyles sites and runs scripts
-in them, gives the browser other colours, adds a view to the sidebar. The
+in them, gives the browser other colours, adds a view to the sidebar or to
+the new tab page. The
 browser's own features of that kind are mods too, shipped inside the program
 and written exactly as yours are.
 
@@ -250,7 +251,8 @@ mod changes them without touching the script.
 
 The views show where the layout has a sidebar. The layouts that put the
 tabs in a strip at the top have none, and show no view; nor does a folded
-sidebar, a rail with no room for them.
+sidebar, a rail with no room for them. A view in the new tab page shows in
+every layout: see [`new-tab`](#new-tab-a-view-in-the-new-tab-page).
 
 Here is a whole view, which counts the tabs of the space shown and those
 asleep:
@@ -445,7 +447,7 @@ cx.log("started with", props);
 
 A view runs for at most 50 milliseconds at a time (250 as it starts), in
 16 MiB of memory. A view that throws, runs longer or takes more stops: its
-block says so in the sidebar, with the mod's name, and a click on it shows
+block says so where it was, with the mod's name, and a click on it shows
 **Settings → Mods**, where its mod says why, with the line of the script:
 
 ```
@@ -460,6 +462,29 @@ or its props change, and its store is kept.
 
 Each window runs a view on its own, so a view with a timer runs it once in
 each window.
+
+### `new-tab`: a view in the new tab page
+
+```json
+"new-tab": {
+  "script": "today.js",
+  "props": { "city": "Lyon" }
+}
+```
+
+A mod adds a block to the new tab page, under the sites, as wide as the
+field above it. It is written as a sidebar view is, with the same parts,
+the same `cx` and the same limits: everything said of the sidebar's views
+above holds for it. It shows in every layout, the tab strip's included, and
+in private tabs, whose page says they are private.
+
+A mod can have a view in each place: each has a script of its own, and
+each window runs both, apart. They share the mod's store, so a timer started
+in one is seen in the other. When one stops, its mod says which:
+
+```
+Its new tab view stopped: line 4: ReferenceError: tab is not defined
+```
 
 ## The shipped mods
 

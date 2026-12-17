@@ -1,8 +1,10 @@
-//! The views mods add to the sidebar, as a window runs and draws them.
+//! The views mods add to the sidebar and to the new tab page, as a window
+//! runs and draws them.
 //!
-//! Each window runs the view of each mod that is on, in a runtime of its
-//! own (see the `mod-views` crate), under its list of tabs: a view reads
-//! the tabs of its window. The views of one mod share its store, kept in
+//! Each window runs the views of each mod that is on, each in a runtime of
+//! its own (see the `mod-views` crate): those of the sidebar under its list
+//! of tabs, those of the new tab page under its sites. A view reads the
+//! tabs of its window. The views of one mod share its store, kept in
 //! the profile; one that changes it has the others drawn again.
 //!
 //! A view is drawn again when its script asks, when the tabs or the spaces
@@ -26,7 +28,7 @@ use crate::{
 };
 use browser_core::{
     Command, Session,
-    mods::{ModView, SidebarView},
+    mods::{ModView, ViewPlace, ViewSource},
 };
 use fndn::{
     ActiveTheme as _, Button, ButtonSize, ButtonVariant, Count, CountSize, CountVariant,
@@ -41,9 +43,11 @@ use gpui::{
 use mod_views::{Detail, Event, Gap, Host, Justify, Node, Problem, TextSize, Tone, View, Weight};
 use std::{cell::RefCell, rc::Rc, sync::Arc, time::Instant};
 
-/// The views of mods in one window's sidebar.
+/// The views of mods in one place of one window: its sidebar, or its new
+/// tab page.
 pub struct ModViews {
     browser: Entity<Browser>,
+    place: ViewPlace,
     /// The window is private: what its views keep stays in it.
     private: bool,
     /// The tabs and the spaces of the window, as its views read them.
@@ -68,7 +72,7 @@ pub enum ModViewsEvent {
     /// stopped.
     ShowMods,
     /// The views began to show something, or stopped showing anything:
-    /// the sidebar makes their room, or takes it back.
+    /// their place makes their room, or takes it back.
     Shown,
 }
 
@@ -120,7 +124,7 @@ struct Running {
     /// What the mod calls itself.
     name: SharedString,
     /// What the view was started from: it starts again when that changes.
-    source: Arc<SidebarView>,
+    source: Arc<ViewSource>,
     /// The view, or why it did not start.
     view: Result<View, Problem>,
     /// What the view showed when it was last drawn.
@@ -152,10 +156,11 @@ struct Asked {
 }
 
 impl ModViews {
-    /// The views of the mods that are on, in a window whose tabs and spaces
-    /// are `seen`.
+    /// The views the mods that are on add to `place`, in a window whose
+    /// tabs and spaces are `seen`.
     pub fn new(
         browser: Entity<Browser>,
+        place: ViewPlace,
         private: bool,
         seen: Seen,
         cx: &mut Context<Self>,
@@ -170,6 +175,7 @@ impl ModViews {
         .detach();
         let mut views = Self {
             browser,
+            place,
             private,
             window: Rc::new(RefCell::new(seen)),
             views: Vec::new(),
@@ -180,7 +186,7 @@ impl ModViews {
         views
     }
 
-    /// Whether any view shows something: the sidebar has room for them.
+    /// Whether any view shows something: their place has room for them.
     pub fn shows_anything(&self) -> bool {
         self.shows
     }
@@ -203,7 +209,7 @@ impl ModViews {
     /// Runs the views of the mods as they are now: one that came or whose
     /// files changed starts, and one that went stops.
     fn follow(&mut self, cx: &mut Context<Self>) {
-        let wanted = self.browser.read(cx).mods().mods().sidebar_views();
+        let wanted = self.browser.read(cx).mods().mods().views(self.place);
         let mut before = std::mem::take(&mut self.views);
         let mut views = Vec::with_capacity(wanted.len());
         for one in wanted {
@@ -224,7 +230,7 @@ impl ModViews {
         for gone in before {
             if gone.problem().is_some() && !self.views.iter().any(|one| one.id == gone.id) {
                 self.browser.update(cx, |browser, cx| {
-                    browser.mod_view_stopped(&gone.id, None, cx)
+                    browser.mod_view_stopped(&gone.id, self.place, None, cx)
                 });
             }
         }
@@ -242,7 +248,7 @@ impl ModViews {
             private: self.private,
             kept: None,
         };
-        log::info!("starting the sidebar view of mod {}", one.id);
+        log::info!("starting the {} of mod {}", self.place.view_named(), one.id);
         let view = View::load(
             &one.view.file,
             &one.view.script,
@@ -337,14 +343,14 @@ impl ModViews {
             }
         }
 
-        let by = cx.entity_id();
+        let (by, place) = (cx.entity_id(), self.place);
         self.browser.update(cx, |browser, cx| {
             for (id, problem) in stopped {
-                log::warn!("the sidebar view of mod {id} stopped: {problem}");
-                browser.mod_view_stopped(&id, Some(problem), cx);
+                log::warn!("the {} of mod {id} stopped: {problem}", place.view_named());
+                browser.mod_view_stopped(&id, place, Some(problem), cx);
             }
             for id in started {
-                browser.mod_view_stopped(&id, None, cx);
+                browser.mod_view_stopped(&id, place, None, cx);
             }
             for id in wrote {
                 browser.mod_store_written(&id, by, cx);
@@ -406,7 +412,7 @@ impl Render for ModViews {
                 let mut draw = Draw {
                     this: this.clone(),
                     place,
-                    key: format!("mod-view-{}", running.id).into(),
+                    key: format!("mod-view-{}-{}", self.place.field(), running.id).into(),
                     parts: 0,
                 };
                 Some(draw.block(tree, cx))

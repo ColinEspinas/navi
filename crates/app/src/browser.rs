@@ -35,6 +35,7 @@ use browser_core::{
     Downloads, History, Keymap, Permissions, Settings, TabIds,
     address::Search,
     downloads::{DownloadId, DownloadState},
+    mods::ViewPlace,
     permissions::{self, Decision, Permission},
 };
 use engine::{DialogAnswer, Engine, FetchError, FetchId, HostWindow, PageEvent, PermissionAnswer};
@@ -306,8 +307,14 @@ impl Browser {
 
     /// The view of the mod `id` stopped, for `problem`, or runs again with
     /// none: the settings say so, and so does the mod's folder.
-    pub fn mod_view_stopped(&mut self, id: &str, problem: Option<String>, cx: &mut Context<Self>) {
-        if self.mods.view_stopped(id, problem) {
+    pub fn mod_view_stopped(
+        &mut self,
+        id: &str,
+        place: ViewPlace,
+        problem: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.mods.view_stopped(id, place, problem) {
             cx.notify();
         }
     }
