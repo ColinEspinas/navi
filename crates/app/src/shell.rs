@@ -1041,7 +1041,9 @@ impl Shell {
         if let Some(menu) = &self.menu
             && (self.bar.is_some()
                 || self.session.tab(menu.tab).is_none()
-                || (menu.of_page && self.session.active_id() != Some(menu.tab)))
+                // A page that is not shown, another being in view or this one
+                // having stopped working, has no place to have a menu at.
+                || (menu.of_page && shown != Some(menu.tab)))
         {
             self.menu = None;
         }
