@@ -306,9 +306,60 @@ pub fn window_of(host: &BrowserHost) -> *mut c_void {
     host.window_handle()
 }
 
+/// The corners of a view's layer, as Core Animation names them. A view's
+/// layer has its origin at the bottom left.
+const BOTTOM_LEFT: usize = 1 << 0;
+const BOTTOM_RIGHT: usize = 1 << 1;
+const TOP_LEFT: usize = 1 << 2;
+const TOP_RIGHT: usize = 1 << 3;
+
 /// The toolkit places a page's holder, and the browser's view fills it:
-/// nothing is left to do here.
-pub fn place(_window: *mut c_void, _placement: &Placement) {}
+/// what is left to do here is to round the holder's corners, which the
+/// toolkit knows nothing of. A layer has one radius for the corners it
+/// rounds: the largest asked for is the one, which is every one of them in
+/// what the application asks.
+pub fn place(window: *mut c_void, placement: &Placement) {
+    let Placement::Shown { corners, .. } = placement else {
+        return;
+    };
+    let rounded = [
+        (corners.bottom_left, BOTTOM_LEFT),
+        (corners.bottom_right, BOTTOM_RIGHT),
+        (corners.top_left, TOP_LEFT),
+        (corners.top_right, TOP_RIGHT),
+    ];
+    let radius = rounded.iter().map(|(radius, _)| *radius).max().unwrap_or(0);
+    let which = rounded
+        .iter()
+        .filter(|(radius, _)| *radius > 0)
+        .fold(0, |which, (_, corner)| which | corner);
+    // SAFETY: `window` is the live view CEF made for a browser, its
+    // superview is the page's holder, and each object is asked what its
+    // class answers.
+    unsafe {
+        let Some(view) = window.cast::<AnyObject>().as_ref() else {
+            return;
+        };
+        let holder: *mut AnyObject = msg_send![view, superview];
+        let Some(holder) = holder.as_ref() else {
+            return;
+        };
+        // The radius is in the pixels of the screen; a layer counts in points.
+        let in_window: *mut AnyObject = msg_send![holder, window];
+        let scale: f64 = match in_window.as_ref() {
+            Some(in_window) => msg_send![in_window, backingScaleFactor],
+            None => 1.,
+        };
+        let _: () = msg_send![holder, setWantsLayer: true];
+        let layer: *mut AnyObject = msg_send![holder, layer];
+        let Some(layer) = layer.as_ref() else {
+            return;
+        };
+        let _: () = msg_send![layer, setCornerRadius: f64::from(radius) / scale.max(1.)];
+        let _: () = msg_send![layer, setMaskedCorners: which];
+        let _: () = msg_send![layer, setMasksToBounds: radius > 0];
+    }
+}
 
 /// Takes a browser's view out of its holder, which is what lets CEF destroy
 /// the browser: the view tells it so as it goes.
