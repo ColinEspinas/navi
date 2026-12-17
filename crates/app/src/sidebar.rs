@@ -489,11 +489,9 @@ impl RenderOnce for Sidebar {
             .children(field)
             .child(list)
             .children(spaces.filter(|spaces| spaces.switcher).map(|spaces| {
-                SpaceBar::new(spaces, new_space, on_intent.clone()).folding(
-                    fold.openness,
-                    fold.copy,
-                    TOOL_INSET,
-                )
+                SpaceBar::new(spaces, new_space, on_intent.clone())
+                    .folding(fold.openness, fold.copy, TOOL_INSET)
+                    .room(WIDTH - 2. * PADDING)
             }))
     }
 }

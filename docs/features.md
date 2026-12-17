@@ -61,8 +61,10 @@ version see the [README](../README.md); for how it is built, see
   at a time; the sidebar and the strip list its tabs alone, and a tab the
   user opens, or a link given to the browser, goes into it. The marks stand
   at the foot of the sidebar, the one of the space shown pressed, with a
-  button that makes a space; folded to a rail, the sidebar keeps the mark of
-  the space shown. With the tabs in a strip, the strip starts with that mark,
+  button that makes a space. When they do not all fit, the row keeps the
+  first marks and the one of the space shown, and ends with a button that
+  opens the menu of all the spaces. Folded to a rail, the sidebar keeps the
+  mark of the space shown. With the tabs in a strip, the strip starts with that mark,
   which opens the menu of the spaces: each space to go to, the one shown
   chosen, then "New space", "Rename space" and "Delete space". A mark is
   pressed, a space chosen, or "Next space" and "Previous space"

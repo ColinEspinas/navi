@@ -4,7 +4,10 @@
 //!
 //! A mark is the space's icon, tinted with its colour when it has one. The
 //! mark of the space shown is pressed; each is named by its tooltip. The
-//! row ends with the button that makes a space. Folded to a rail, the
+//! row ends with the button that makes a space. When the marks and that
+//! button do not all fit, the row keeps the first marks, the one of the
+//! space shown among them, and ends with a button that opens the menu of
+//! all the spaces instead, where a space is made too. Folded to a rail, the
 //! sidebar keeps the mark of the space shown alone, where the first mark
 //! is: the others fade as the texts of the sidebar do.
 //!
@@ -36,6 +39,36 @@ pub const MARK: f32 = 28.;
 const MARK_GAP: f32 = 2.;
 /// From the start of one mark to the start of the next.
 const MARK_PITCH: f32 = MARK + MARK_GAP;
+
+/// What the row of marks shows in its room.
+#[derive(Debug, PartialEq, Eq)]
+struct Row {
+    /// The places of the spaces whose marks show, in their order.
+    marks: Vec<usize>,
+    /// The row ends with the button that opens the menu of all the spaces,
+    /// rather than the one that makes a space.
+    more: bool,
+}
+
+/// What a row with room for `slots` buttons shows of `count` spaces, the
+/// one at `shown` being shown: all of them and the button that makes one
+/// when they fit, or else as many of the first as leave the last slot to
+/// the menu's button, the mark of the space shown taking the last of their
+/// places when it is not among them.
+fn row_of(count: usize, shown: usize, slots: usize) -> Row {
+    if count < slots {
+        return Row {
+            marks: (0..count).collect(),
+            more: false,
+        };
+    }
+    let room = slots.saturating_sub(1).max(1);
+    let mut marks: Vec<usize> = (0..room).collect();
+    if shown >= room {
+        marks[room - 1] = shown;
+    }
+    Row { marks, more: true }
+}
 
 /// The picture of a space's icon among fndn's.
 pub fn icon_of(icon: SpaceIcon) -> IconName {
@@ -274,6 +307,8 @@ pub struct SpaceBar {
     copy: f32,
     /// From the sidebar's edge to the first mark.
     inset: f32,
+    /// The width the row has, open, from the sidebar's edge.
+    room: f32,
     new_space: Option<SharedString>,
     on_intent: IntentHandler,
 }
@@ -285,6 +320,7 @@ impl SpaceBar {
             openness: 1.,
             copy: 1.,
             inset: 0.,
+            room: f32::INFINITY,
             new_space,
             on_intent,
         }
@@ -298,6 +334,12 @@ impl SpaceBar {
         self.inset = inset;
         self
     }
+
+    /// The row is `room` wide when the sidebar is open, from its edge.
+    pub fn room(mut self, room: f32) -> Self {
+        self.room = room;
+        self
+    }
 }
 
 impl RenderOnce for SpaceBar {
@@ -307,15 +349,22 @@ impl RenderOnce for SpaceBar {
             openness,
             copy,
             inset,
+            room,
             new_space,
             on_intent,
         } = self;
         let theme = cx.theme();
         let shown = spaces.shown;
-        let count = spaces.faces.len();
+        // Each button takes its pitch, but the last has no gap after it.
+        let slots = ((room - inset + MARK_GAP) / MARK_PITCH).floor().max(1.) as usize;
+        let Row { marks, more } = row_of(spaces.faces.len(), shown, slots);
+        let count = marks.len();
         let mut row = div().id("space-bar").relative().flex_none().h(px(MARK));
-        for (place, face) in spaces.faces.into_iter().enumerate() {
-            let is_shown = place == shown;
+        for (place, &at) in marks.iter().enumerate() {
+            let Some(face) = spaces.faces.get(at).cloned() else {
+                continue;
+            };
+            let is_shown = at == shown;
             // The mark of the space shown goes to the first place as the
             // sidebar folds; the others fade where they are.
             let (left, opacity) = if is_shown {
@@ -354,6 +403,21 @@ impl RenderOnce for SpaceBar {
         }
         if copy > 0. {
             let on_intent = on_intent.clone();
+            let end = if more {
+                Button::new("all-spaces")
+                    .icon(IconName::DotsThree)
+                    .tooltip("All spaces", None::<SharedString>)
+                    .on_click(move |event, window, cx| {
+                        on_intent(Intent::OpenSpacesMenu(event.position()), window, cx);
+                    })
+            } else {
+                Button::new("new-space")
+                    .icon(IconName::Plus)
+                    .tooltip("New space", new_space)
+                    .on_click(move |_, window, cx| {
+                        on_intent(Intent::Run(Command::NewSpace), window, cx);
+                    })
+            };
             row = row.child(
                 div()
                     .absolute()
@@ -361,16 +425,10 @@ impl RenderOnce for SpaceBar {
                     .left(px(inset + count as f32 * MARK_PITCH))
                     .opacity(copy)
                     .child(
-                        Button::new("new-space")
-                            .icon(IconName::Plus)
-                            .variant(ButtonVariant::Ghost)
+                        end.variant(ButtonVariant::Ghost)
                             .size(ButtonSize::Sm)
                             .shape(Shape::Rounded)
-                            .muted()
-                            .tooltip("New space", new_space)
-                            .on_click(move |_, window, cx| {
-                                on_intent(Intent::Run(Command::NewSpace), window, cx);
-                            }),
+                            .muted(),
                     ),
             );
         }
@@ -437,6 +495,27 @@ mod tests {
             .find(|item| item.action == Action::Run(Command::DeleteSpace))
             .map(|item| item.enabled);
         assert_eq!(delete, Some(false), "the last space stays");
+    }
+
+    #[test]
+    fn a_row_shows_every_mark_while_they_fit_and_keeps_the_one_shown() {
+        let all = |marks: &[usize]| Row {
+            marks: marks.to_vec(),
+            more: false,
+        };
+        let some = |marks: &[usize]| Row {
+            marks: marks.to_vec(),
+            more: true,
+        };
+        // The button that makes a space takes the last slot.
+        assert_eq!(row_of(5, 0, 6), all(&[0, 1, 2, 3, 4]));
+        // One more and the last slot opens the menu of them all.
+        assert_eq!(row_of(6, 0, 6), some(&[0, 1, 2, 3, 4]));
+        assert_eq!(row_of(9, 2, 6), some(&[0, 1, 2, 3, 4]));
+        // The space shown keeps its mark, at the last of the places.
+        assert_eq!(row_of(9, 7, 6), some(&[0, 1, 2, 3, 7]));
+        // However little the room, the mark of the space shown stays.
+        assert_eq!(row_of(3, 2, 1), some(&[2]));
     }
 
     #[test]
