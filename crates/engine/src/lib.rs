@@ -498,6 +498,8 @@ pub struct Editable {
 /// A change to the text the user is in, or a use of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Edit {
+    Undo,
+    Redo,
     Cut,
     Copy,
     Paste,

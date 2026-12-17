@@ -28,6 +28,7 @@ use crate::{
     tab_drag::{Group, Slots, TabDrag},
     tab_face::{TOOL, TabFace, tool},
     tab_strip::{moved, scroll_showing},
+    window_controls,
 };
 use browser_core::{Command, Keymap, TabId};
 use fndn::{
@@ -39,8 +40,8 @@ use fndn::{
 use gpui::{
     AnyElement, App, Axis, ClickEvent, ElementId, FontWeight, InteractiveElement as _, IntoElement,
     MouseButton, ParentElement as _, RenderOnce, ScrollHandle, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Window, WindowControlArea, div, point,
-    prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled as _, Window, div, point, prelude::FluentBuilder as _,
+    px,
 };
 
 /// The widths of the sidebar: open, and folded to a rail.
@@ -70,6 +71,9 @@ pub struct Sidebar {
     /// A bar runs above the sidebar, which then needs no room of its own at
     /// the top.
     under_top_bar: bool,
+    /// The system's own window buttons are over the sidebar's top left
+    /// corner: it keeps their room free above what it holds.
+    lights: bool,
     folded: bool,
     /// The user last pressed a key: what changes is there at once.
     instant: bool,
@@ -125,6 +129,7 @@ impl Sidebar {
     pub fn new(tabs: Vec<TabFace>, keymap: &Keymap, on_intent: IntentHandler) -> Self {
         Self {
             under_top_bar: false,
+            lights: false,
             folded: false,
             instant: false,
             address: None,
@@ -153,6 +158,27 @@ impl Sidebar {
         self
     }
 
+    /// The system draws its own window buttons over the sidebar's top left
+    /// corner: the sidebar keeps their room free above what it holds.
+    pub fn lights(mut self, lights: bool) -> Self {
+        self.lights = lights;
+        self
+    }
+
+    /// The room the sidebar takes in the window at this moment, on its way
+    /// between rail and open: for what is laid out against it and is not
+    /// beside it in the layout.
+    pub fn width_now(folded: bool, instant: bool, window: &mut Window, cx: &mut App) -> f32 {
+        let openness = motion::follow(
+            "sidebar-openness-seen-from-outside",
+            if folded { 0. } else { 1. },
+            Timing::MOVE.unless(instant),
+            window,
+            cx,
+        );
+        RAIL + (WIDTH - RAIL) * openness
+    }
+
     /// Has the sidebar hold the address, over its tabs.
     pub fn address(mut self, navigation: NavButtons, field: AddressField) -> Self {
         self.address = Some((navigation, field));
@@ -171,6 +197,7 @@ impl RenderOnce for Sidebar {
         let colors = cx.theme().colors();
         let Self {
             under_top_bar,
+            lights,
             folded,
             instant,
             address,
@@ -218,12 +245,7 @@ impl RenderOnce for Sidebar {
                     .on_click(run(Command::ToggleSidebar)),
             )
             // The space between the buttons moves the window, as a title bar does.
-            .child(
-                div()
-                    .flex_1()
-                    .h_full()
-                    .window_control_area(WindowControlArea::Drag),
-            )
+            .child(window_controls::handle().flex_1().h_full())
             .children(
                 navigation
                     .filter(|_| fold.copy > 0.)
@@ -396,6 +418,15 @@ impl RenderOnce for Sidebar {
             // is under the pointer.
             .occlude()
             .bg(colors.canvas)
+            // The room of the system's buttons moves the window, as the
+            // title bar they would be in does.
+            .children(lights.then(|| {
+                window_controls::handle()
+                    .flex_none()
+                    .h(px(window_controls::LIGHTS_STRIP
+                        - PADDING
+                        - tokens::SPACE_2))
+            }))
             .child(tools)
             .children(field)
             .child(list)

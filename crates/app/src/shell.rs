@@ -16,7 +16,7 @@
 use crate::{
     address_field::{AddressField, BlockerHere, Shown},
     app_links::AppLinks,
-    appearance,
+    app_menu, appearance,
     blocking::{Blocking, Guard},
     blocking_panel::{self, BlockingPanel},
     command_bar::{CommandBar, CommandBarEvent, Listing},
@@ -45,7 +45,7 @@ use crate::{
     tab_menu,
     tab_strip::TabStrip,
     top_bar::TopBar,
-    window_controls::window_controls,
+    window_controls::{self, window_controls},
 };
 use browser_core::{
     BuiltIn, Command, Downloads, History, Keymap, Permissions, Placement, Session, Settings, TabId,
@@ -867,12 +867,16 @@ impl Shell {
                     // no more.
                     Some((About::Field(field), Action::Edit(edit))) => {
                         let edit = match edit {
-                            Edit::Cut => TextEdit::Cut,
-                            Edit::Copy => TextEdit::Copy,
-                            Edit::Paste => TextEdit::Paste,
-                            Edit::SelectAll => TextEdit::SelectAll,
+                            Edit::Cut => Some(TextEdit::Cut),
+                            Edit::Copy => Some(TextEdit::Copy),
+                            Edit::Paste => Some(TextEdit::Paste),
+                            Edit::SelectAll => Some(TextEdit::SelectAll),
+                            // A field's menu offers neither.
+                            Edit::Undo | Edit::Redo => None,
                         };
-                        field.update(cx, |field, cx| field.edit(edit, window, cx));
+                        if let Some(edit) = edit {
+                            field.update(cx, |field, cx| field.edit(edit, window, cx));
+                        }
                     }
                     Some((About::Field(_), _)) | None => {}
                 }
@@ -1688,6 +1692,25 @@ impl Shell {
         self.save();
         self.blocking.read(cx).save();
         true
+    }
+
+    /// The user asked to quit, from the system's menu: the window closes as
+    /// when its own button is pressed, pages that would lose something
+    /// asked first.
+    pub fn quit_asked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.asked_to_close(window, cx) {
+            window.remove_window();
+        }
+    }
+
+    /// Undoes or redoes in the page that has the keyboard, for the system's
+    /// menu: a page has no other way to hear of it.
+    fn edit_page(&mut self, edit: Edit, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(tab) = self.session.active_id()
+            && self.pages.has_keyboard(tab, window, cx)
+        {
+            self.pages.edit(tab, edit);
+        }
     }
 
     /// Closes the browser: every page asked has closed.
@@ -2830,11 +2853,25 @@ impl Render for Shell {
             )
         });
         let has_downloads = downloads.is_some();
-        let top_bar = TopBar::new(frame.top, window_controls(window, cx));
+        // Where the system draws the window's buttons itself, they are at
+        // its top left corner: over a sidebar on the left, which keeps
+        // their room, and over the bar at the top for what of them the
+        // sidebar is not under, which is all of them without one.
+        let lights = window_controls::leading_room(window);
+        let lights_on_bar = match frame.sidebar {
+            Some(Side::Left) if lights > 0. => {
+                let sidebar = Sidebar::width_now(self.sidebar_folded, self.by_keyboard, window, cx);
+                (lights - sidebar).max(0.)
+            }
+            Some(Side::Left) => 0.,
+            _ => lights,
+        };
+        let top_bar = TopBar::new(frame.top, window_controls(window, cx)).leading(lights_on_bar);
         let sidebar = frame.sidebar.map(|side| {
             Sidebar::new(faces.clone(), &self.keymap, on_intent.clone())
                 .folded(self.sidebar_folded)
                 .instant(self.by_keyboard)
+                .lights(side == Side::Left && lights > 0.)
                 // The window's buttons are at its top right corner: a bar
                 // that holds them runs over a sidebar on the right.
                 .under_top_bar(side == Side::Right)
@@ -2854,6 +2891,7 @@ impl Render for Shell {
                             frame.top,
                             window.viewport_size().width,
                             has_downloads,
+                            lights_on_bar,
                         ),
                         self.by_keyboard,
                         &self.keymap,
@@ -2933,6 +2971,13 @@ impl Render for Shell {
             .track_focus(&self.focus_handle)
             .capture_key_down(cx.listener(Self::key_down_first))
             .on_key_down(cx.listener(Self::key_down))
+            // What a Mac's menu bar asks of the page the user is in.
+            .on_action(cx.listener(|shell, _: &app_menu::Undo, window, cx| {
+                shell.edit_page(Edit::Undo, window, cx);
+            }))
+            .on_action(cx.listener(|shell, _: &app_menu::Redo, window, cx| {
+                shell.edit_page(Edit::Redo, window, cx);
+            }))
             .child(layout)
             // Drawn after everything else, so over it, and kept inside the
             // window: a menu asked for near an edge opens inward.

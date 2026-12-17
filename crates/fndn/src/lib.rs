@@ -43,6 +43,12 @@ pub mod tokens {
 mod oklch;
 
 pub use assets::Assets;
+/// What a text field does when asked from outside it, as a menu bar asks:
+/// the actions its own keys are bound to.
+pub mod text_actions {
+    pub use crate::components::text_field::{Copy, Cut, Paste, SelectAll};
+}
+
 pub use components::{
     alert_dialog::AlertDialog,
     button::{Button, ButtonSize, ButtonVariant, Shape},

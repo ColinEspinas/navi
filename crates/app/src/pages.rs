@@ -241,6 +241,14 @@ impl Pages {
         self.engine.focus_page(page_of(tab));
     }
 
+    /// Whether a tab's page has the keyboard, as far as the shell's toolkit
+    /// knows: only where the page has a view of it.
+    pub fn has_keyboard(&self, tab: TabId, window: &Window, cx: &App) -> bool {
+        self.views
+            .get(&tab)
+            .is_some_and(|view| view.focus_handle(cx).is_focused(window))
+    }
+
     /// Keeps the colour a tab's page paints behind its content, as the engine
     /// reported it.
     pub fn remember_background(&mut self, tab: TabId, background: Option<[u8; 3]>) {

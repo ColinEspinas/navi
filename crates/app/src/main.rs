@@ -6,6 +6,7 @@
 
 mod address_field;
 mod app_links;
+mod app_menu;
 mod appearance;
 mod blocking;
 mod blocking_figures;
@@ -84,6 +85,7 @@ fn main() -> ExitCode {
         .with_assets(fndn::Assets)
         .run(move |cx| {
             fndn::init(cx);
+            app_menu::install(cx);
             if let Err(error) = start(profile, cx) {
                 log::error!("the browser could not start: {error:#}");
                 cx.quit();
@@ -127,7 +129,7 @@ fn start(profile: Profile, cx: &mut App) -> anyhow::Result<()> {
             title: None,
             // The shell draws its own title bar.
             appears_transparent: true,
-            traffic_light_position: None,
+            traffic_light_position: window_controls::lights_position(),
         }),
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,

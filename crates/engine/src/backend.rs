@@ -800,6 +800,8 @@ fn carry_out(op: Op) {
             let frame = browser_of(page).and_then(|browser| browser.focused_frame());
             if let Some(frame) = frame {
                 match edit {
+                    Edit::Undo => frame.undo(),
+                    Edit::Redo => frame.redo(),
                     Edit::Cut => frame.cut(),
                     Edit::Copy => frame.copy(),
                     Edit::Paste => frame.paste(),
