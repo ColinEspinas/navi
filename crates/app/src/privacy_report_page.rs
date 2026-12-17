@@ -68,8 +68,7 @@ impl PrivacyReportPage {
     /// turn the blocker on, when it is off.
     fn nothing_yet(&self) -> AnyElement {
         let empty = if self.settings.blocking {
-            EmptyState::new("Nothing blocked yet")
-                .hint("Ads and trackers Navi blocks show up here.")
+            EmptyState::new("Nothing blocked yet").hint("Blocked ads and trackers show up here.")
         } else {
             let (settings, on_intent) = (self.settings.clone(), self.on_intent.clone());
             EmptyState::new("The blocker is off")
@@ -202,7 +201,7 @@ fn summary(status: Status, kept_out: &str, lists: &[&str]) -> String {
         Status::Preparing => "Getting the filter lists…".to_string(),
         Status::Following { .. } => format!("Blocking {kept_out} with {lists}."),
         Status::Unavailable => {
-            "Navi couldn't download the filter lists. Nothing is blocked.".to_string()
+            "Couldn't download the filter lists. Nothing is blocked.".to_string()
         }
     }
 }

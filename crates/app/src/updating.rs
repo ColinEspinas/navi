@@ -92,13 +92,13 @@ impl Status {
         match self {
             Status::Off => "Automatic updates are off.".into(),
             Status::Unavailable(why) => why.says().into(),
-            Status::NotChecked => "Navi checks for updates shortly after it starts.".into(),
+            Status::NotChecked => "Checks for updates shortly after starting.".into(),
             Status::Checking => "Checking for updates.".into(),
-            Status::UpToDate => "Navi is up to date.".into(),
-            Status::Unreachable => {
-                "Couldn't reach the update server. Navi will try again later.".into()
+            Status::UpToDate => "Up to date.".into(),
+            Status::Unreachable => "Couldn't reach the update server. Trying again later.".into(),
+            Status::Untrusted => {
+                "The update isn't signed with Navi's key, so it was ignored.".into()
             }
-            Status::Untrusted => "The update isn't signed by Navi, so Navi ignored it.".into(),
             Status::Fetching {
                 version,
                 saved,

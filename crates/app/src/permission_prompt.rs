@@ -274,7 +274,7 @@ impl RenderOnce for PermissionPrompt {
                                 div()
                                     .text_size(px(tokens::TEXT_XS))
                                     .text_color(colors.ink_2)
-                                    .child("Navi remembers your choice for this site."),
+                                    .child("Your choice is kept for this site."),
                             )
                         }),
                 ),

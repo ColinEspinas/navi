@@ -280,7 +280,7 @@ mod platform {
     }
 
     pub fn make_default() -> Result<(), String> {
-        Err("Navi can't be set as the default browser on this system yet".into())
+        Err("Can't be set as the default browser on this system yet".into())
     }
 }
 

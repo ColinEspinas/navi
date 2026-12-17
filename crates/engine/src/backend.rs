@@ -2809,7 +2809,7 @@ fn prompt_result(answer: PermissionAnswer) -> PermissionRequestResult {
 
 /// What a bit of CEF's that has no name here is told as. It is granted with
 /// the rest of what a page asks, so the user must hear of it.
-const UNNAMED_PERMISSION: &str = "use a feature Navi doesn't recognize";
+const UNNAMED_PERMISSION: &str = "use a feature this browser doesn't recognize";
 
 /// What a page asks for when it asks for media, from CEF's bits.
 fn media_permissions(asked: u32) -> Vec<Permission> {

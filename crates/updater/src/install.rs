@@ -124,8 +124,8 @@ impl NotUpdatable {
             NotUpdatable::NoReleases => "Updates aren't available for this system yet.",
             NotUpdatable::BuiltHere => "This is a local build. Rebuild it to update.",
             NotUpdatable::NotInstalled => "Move Navi to the Applications folder to get updates.",
-            NotUpdatable::ReadOnly => "Navi can't write to its install folder.",
-            NotUpdatable::Managed => "Navi is updated by the tool that installed it.",
+            NotUpdatable::ReadOnly => "Can't write to the install folder.",
+            NotUpdatable::Managed => "Updates come from the tool that installed Navi.",
             NotUpdatable::Trying => "Updates are off in a test profile.",
         }
     }

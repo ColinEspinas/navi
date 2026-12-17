@@ -79,11 +79,11 @@ pub fn words(failure: LoadFailure, who: &str) -> (&'static str, String) {
     match failure {
         LoadFailure::NoConnection => (
             "No internet connection",
-            format!("Navi can't reach {who}. Check your network and try again."),
+            format!("Can't reach {who}. Check your network and try again."),
         ),
         LoadFailure::UnknownName => (
             "Site not found",
-            format!("Navi can't find {who}. Check the address for typos."),
+            format!("Can't find {who}. Check the address for typos."),
         ),
         LoadFailure::Refused => (
             "Site refused to connect",
@@ -95,15 +95,15 @@ pub fn words(failure: LoadFailure, who: &str) -> (&'static str, String) {
         ),
         LoadFailure::Untrusted => (
             "Certificate not trusted",
-            format!("Navi can't verify that this is really {who}, so it didn't load the page."),
+            format!("Can't verify that this is really {who}, so the page didn't load."),
         ),
         LoadFailure::NotSecure => (
             "No secure connection",
-            format!("{who} has no secure connection, so Navi didn't load the page."),
+            format!("{who} has no secure connection, so the page didn't load."),
         ),
         LoadFailure::NotAllowed => (
             "Address not allowed",
-            format!("Navi doesn't open {who} this way. Check the address."),
+            format!("{who} can't be opened this way. Check the address."),
         ),
         LoadFailure::Other => (
             "Page didn't load",

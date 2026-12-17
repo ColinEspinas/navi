@@ -258,7 +258,7 @@ impl PasswordsPage {
         let exported = match self.passwords.read(cx).store().export() {
             Ok(exported) => exported,
             Err(error) => {
-                self.said = Some(format!("Navi couldn't export your passwords: {error:#}").into());
+                self.said = Some(format!("Couldn't export your passwords: {error:#}").into());
                 return;
             }
         };
@@ -275,7 +275,7 @@ impl PasswordsPage {
             let _ = view.update(cx, |view, cx| {
                 view.said = Some(match written {
                     Ok(()) => exported_to(count, &path.display().to_string()).into(),
-                    Err(error) => format!("Navi couldn't write the file: {error}").into(),
+                    Err(error) => format!("Couldn't write the file: {error}").into(),
                 });
                 cx.notify();
             });
@@ -310,7 +310,7 @@ impl PasswordsPage {
                             Err(error) => format!("Nothing was imported: {error:#}"),
                         }
                     }
-                    Err(error) => format!("Navi couldn't read {}: {error}", path.display()),
+                    Err(error) => format!("Couldn't read {}: {error}", path.display()),
                 };
                 view.said = Some(said.into());
                 cx.notify();
@@ -336,7 +336,7 @@ impl PasswordsPage {
         });
         self.said = match changed {
             Ok(_) => Some("Changes saved".into()),
-            Err(error) => Some(format!("Navi couldn't save the changes: {error:#}").into()),
+            Err(error) => Some(format!("Couldn't save the changes: {error:#}").into()),
         };
         cx.notify();
     }
@@ -377,7 +377,7 @@ impl PasswordsPage {
                 true,
             ),
             Opening::Unavailable(why) => (
-                format!("Navi can't save passwords right now: {why}").into(),
+                format!("Can't save passwords right now: {why}").into(),
                 true,
             ),
         }
@@ -391,7 +391,7 @@ impl PasswordsPage {
             let (title, hint) = if store_empty {
                 (
                     "No saved passwords",
-                    "When you sign in to a site, Navi offers to save the password.",
+                    "Offers to save the password when you sign in to a site.",
                 )
             } else {
                 ("No passwords match", "Try another word.")
@@ -691,7 +691,7 @@ impl PasswordsPage {
             .collect();
         let mut rows = vec![SettingRow::new(
             "Offer to save passwords",
-            "Navi asks when you sign in. Private windows never ask.",
+            "Asks when you sign in. Private windows never ask.",
             offer,
         )];
         rows.extend(never.into_iter().enumerate().map(|(place, origin)| {
@@ -746,7 +746,7 @@ impl PasswordsPage {
                     1 => "1 login available.".to_string(),
                     count => format!("{count} logins available."),
                 },
-                Standing::Failed(why) => format!("Navi couldn't read it: {why}"),
+                Standing::Failed(why) => format!("Couldn't read it: {why}"),
             };
             let view = cx.weak_entity();
             let switch = Switch::new(("password-manager", id as usize), on)
@@ -793,7 +793,7 @@ impl PasswordsPage {
                 rows.push(
                     SettingRow::new(
                         "Bitwarden session",
-                        "Kept in memory until Navi quits. Navi never sees your master password.",
+                        "Kept in memory until you quit. Your master password is never seen or stored.",
                         div()
                             .flex()
                             .items_center()
@@ -834,7 +834,7 @@ impl PasswordsPage {
         let deleting = AlertDialog::new("confirm-delete-password", self.deleting.is_some())
             .title("Delete password?")
             .description(match &self.deleting {
-                Some((_, who)) => format!("Navi deletes {who}. You can't undo this."),
+                Some((_, who)) => format!("This deletes {who}. You can't undo this."),
                 None => String::new(),
             })
             .action("Delete")
@@ -855,7 +855,7 @@ impl PasswordsPage {
                         view.said = Some("Password deleted".into());
                     }
                     Err(error) => {
-                        view.said = Some(format!("Navi couldn't delete it: {error:#}").into());
+                        view.said = Some(format!("Couldn't delete it: {error:#}").into());
                     }
                 }
             }));
@@ -875,8 +875,8 @@ impl PasswordsPage {
         let asking_instead = AlertDialog::new("confirm-without-system", instead.is_some())
             .title(instead.map_or("", |(guarded, _)| guarded.question()))
             .description(
-                "Your system can't confirm it's you, so Navi asks instead. Anyone at this \
-                 computer can answer: lock it when you leave.",
+                "Your system can't confirm it's you here. Anyone at this computer can \
+                 answer, so lock it when you leave.",
             )
             .action(instead.map_or("", |(guarded, _)| guarded.action()))
             .on_cancel(update(|view, _, _| view.asking_instead = None))
