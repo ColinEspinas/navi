@@ -7,7 +7,8 @@
 //! so every glyph stays where it was, while the texts fade and drift away and
 //! the rows narrow to squares. The page beside it follows its edge. The rows
 //! share one highlight that glides with the pointer; the active tab's row is
-//! filled. A tab that opens makes its room, and one that closes gives it back.
+//! filled, and a row that is pressed takes the same fill. A tab that opens
+//! makes its room, and one that closes gives it back.
 //! The pinned tabs come first, and a hairline rules them off from the others
 //! while there are both. A pinned tab's row has a pin where the others have
 //! their close button. A tab is dragged to another place among those of its
@@ -272,6 +273,7 @@ impl RenderOnce for Sidebar {
         )
         .font_weight(FontWeight::MEDIUM)
         .text_color(colors.ink_2)
+        .active(|row| row.bg(colors.hover_2))
         .when_some(new_tab.filter(|_| fold.copy > 0.), |row, keys| {
             row.child(
                 div()
@@ -665,6 +667,8 @@ fn tab_row(
         .font_weight(FontWeight::MEDIUM)
         .bg(faded(colors.hover_2, active))
         .text_color(mix(colors.ink_2, colors.ink, active))
+        // Pressed, the row darkens, as fndn's rows do.
+        .active(|row| row.bg(colors.hover_2))
         .on_hover(on_hover)
         // A pinned tab is not closed by a slip of the pointer: its row has
         // a pin where a close button would be.
