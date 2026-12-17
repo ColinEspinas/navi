@@ -285,6 +285,9 @@ pub fn stop() {
     refuse_permissions(|_| true);
     for browser in browsers {
         if let Some(host) = browser.host() {
+            // Its developer tools are a browser too, in a window of their
+            // own: left open, they keep the process alive.
+            host.close_dev_tools();
             host.close_browser(1);
         }
     }
@@ -427,6 +430,8 @@ fn carry_out(op: Op) {
                 state.pages.remove(&page).and_then(|page| page.browser)
             });
             if let Some(host) = browser.and_then(|browser| browser.host()) {
+                // The tools of a page that is gone have nothing to show.
+                host.close_dev_tools();
                 host.close_browser(1);
             }
         }
@@ -594,7 +599,7 @@ fn carry_out(op: Op) {
                 let at = at.map(|(x, y)| Point { x, y });
                 host.show_dev_tools(
                     Some(&window),
-                    None,
+                    Some(&mut ToolsClient::new()),
                     Some(&BrowserSettings::default()),
                     at.as_ref(),
                 );
@@ -1192,6 +1197,32 @@ wrap_client! {
 
         fn context_menu_handler(&self) -> Option<ContextMenuHandler> {
             Some(PageMenus::new(self.page))
+        }
+    }
+}
+
+// The client of a page's developer tools. They are a browser of the
+// engine's as a page is: it must see them closed before it shuts down.
+wrap_client! {
+    struct ToolsClient;
+
+    impl Client {
+        fn life_span_handler(&self) -> Option<LifeSpanHandler> {
+            Some(ToolsLifeSpan::new())
+        }
+    }
+}
+
+wrap_life_span_handler! {
+    struct ToolsLifeSpan;
+
+    impl LifeSpanHandler {
+        fn on_after_created(&self, _browser: Option<&mut Browser>) {
+            state(|state| state.live_browsers += 1);
+        }
+
+        fn on_before_close(&self, _browser: Option<&mut Browser>) {
+            state(|state| state.live_browsers = state.live_browsers.saturating_sub(1));
         }
     }
 }
