@@ -676,6 +676,9 @@ pub enum LoadFailure {
     /// The engine does not go to the address: its port, its kind or the way
     /// it is written is not allowed.
     NotAllowed,
+    /// The site could not be reached over HTTPS, and pages are kept to it
+    /// (see [`Engine::keep_to_https`]): the page was not loaded over HTTP.
+    NotSecure,
     /// Anything else: the connection was cut, the answer could not be read,
     /// the file is not there.
     Other,
@@ -1009,6 +1012,9 @@ pub struct Config {
     /// Where the engine starts looking up names. See
     /// [`Engine::look_up_names`].
     pub name_lookup: NameLookup,
+    /// Whether the engine starts with pages kept to HTTPS. See
+    /// [`Engine::keep_to_https`].
+    pub keep_to_https: bool,
     /// The languages the user reads and writes. What sites are told holds
     /// until the engine is started again; what spelling is checked in can
     /// be changed with [`Engine::check_spelling_in`].
@@ -1445,6 +1451,25 @@ impl Engine {
     /// Has names looked up as `lookup` says, from the next one looked up,
     /// for the pages already open too. Chromium keeps it with what it
     /// keeps for every profile.
+    /// Keeps pages from loading over HTTP, or no longer, from the next page
+    /// asked for. A site of the internet that cannot be reached over HTTPS
+    /// then fails with [`LoadFailure::NotSecure`], until the user goes on
+    /// to it with [`Engine::go_without_https`]. Sites of the local network
+    /// load over HTTP all the same: their devices seldom have HTTPS.
+    pub fn keep_to_https(&self, keep: bool) {
+        privacy::keep_to_https(keep);
+    }
+
+    /// Has the page load again `url`, which could not be reached over
+    /// HTTPS, over HTTP: the user chose to go on. Its site loads over HTTP
+    /// until the browser quits.
+    pub fn go_without_https(&self, page: PageId, url: &str) {
+        backend::ask(backend::Op::GoWithoutHttps {
+            page,
+            url: url.to_string(),
+        });
+    }
+
     pub fn look_up_names(&self, lookup: NameLookup) {
         backend::ask(backend::Op::LookUpNames(lookup));
     }

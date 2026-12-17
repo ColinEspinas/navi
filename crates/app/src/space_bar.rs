@@ -8,11 +8,17 @@
 //! sidebar keeps the mark of the space shown alone, where the first mark
 //! is: the others fade as the texts of the sidebar do.
 //!
+//! Where there is no sidebar, the tab strip starts with the mark of the
+//! space shown alone, which opens the menu of the spaces: see [`menu`].
+//!
 //! When another space is shown, the tabs of a list come in from the side
 //! that space is on, a short way, as they fade in: those of the space left
 //! are gone at once. Under reduced motion they only fade.
 
-use crate::shell::{Intent, IntentHandler};
+use crate::{
+    context_menu::{Action, Item},
+    shell::{Intent, IntentHandler},
+};
 use browser_core::{Command, Session, SpaceColor, SpaceIcon, SpaceId};
 use fndn::{
     ActiveTheme as _, Button, ButtonSize, ButtonVariant, IconName, Shape, Theme,
@@ -206,6 +212,57 @@ pub fn keyed(key: &'static str, spaces: &Spaces) -> ElementId {
     ElementId::NamedInteger(key.into(), space)
 }
 
+/// The menu of the spaces of a window, where no row of marks shows them:
+/// each space to go to, as a radio option chosen for the space shown, then
+/// the commands that make and change them.
+pub fn menu(spaces: &Spaces) -> Vec<Vec<Item>> {
+    let go = spaces
+        .faces
+        .iter()
+        .enumerate()
+        .map(|(place, face)| {
+            Item::new(face.name.clone(), Action::ShowSpace(face.id)).radio(place == spaces.shown)
+        })
+        .collect();
+    let change = [
+        Command::NewSpace,
+        Command::RenameSpace,
+        Command::DeleteSpace,
+    ]
+    .into_iter()
+    .map(|command| {
+        // The last space stays.
+        let can = command != Command::DeleteSpace || spaces.faces.len() > 1;
+        Item::new(command.label(), Action::Run(command)).enabled(can)
+    })
+    .collect();
+    vec![go, change]
+}
+
+/// The mark of the space shown, as a button that opens the menu of the
+/// spaces, under itself when the keys pressed it, where the pointer is
+/// otherwise. `None` in a window without spaces to go between.
+pub fn switcher(spaces: &Spaces, theme: &Theme, on_intent: IntentHandler) -> Option<Button> {
+    if !spaces.switcher {
+        return None;
+    }
+    let face = spaces.faces.get(spaces.shown)?;
+    let mark = Button::new("space-switcher")
+        .icon(icon_of(face.icon))
+        .variant(ButtonVariant::Ghost)
+        .size(ButtonSize::Sm)
+        .shape(Shape::Rounded)
+        .muted()
+        .tooltip(face.name.clone(), None::<SharedString>);
+    let mark = match face.color {
+        Some(color) => mark.icon_color(color_of(color, theme)),
+        None => mark,
+    };
+    Some(mark.on_click(move |event, window, cx| {
+        on_intent(Intent::OpenSpacesMenu(event.position()), window, cx)
+    }))
+}
+
 /// The row of the marks of the spaces, at the foot of the sidebar.
 #[derive(IntoElement)]
 pub struct SpaceBar {
@@ -348,6 +405,38 @@ mod tests {
         assert_eq!(spaces.shown_id(), Some(work));
         assert_eq!(spaces.faces[1].name, "Work");
         assert!(spaces.switcher);
+    }
+
+    #[test]
+    fn the_menu_of_the_spaces_goes_to_the_others_and_changes_them() {
+        let mut session = Session::new();
+        let home = session.shown_space_id();
+        let work = session
+            .add_space("Work", SpaceIcon::Code, None)
+            .expect("a session that is kept has spaces");
+        session.show_space(work);
+        let groups = menu(&Spaces::of(&session));
+        let go: Vec<_> = groups[0]
+            .iter()
+            .map(|item| (item.action.clone(), item.radio))
+            .collect();
+        // The space shown is the one chosen.
+        assert_eq!(
+            go,
+            [
+                (Action::ShowSpace(home), Some(false)),
+                (Action::ShowSpace(work), Some(true))
+            ]
+        );
+        assert_eq!(groups[0][1].label, "Work");
+        assert!(groups[1].iter().all(|item| item.enabled));
+
+        let alone = Session::new();
+        let delete = menu(&Spaces::of(&alone))[1]
+            .iter()
+            .find(|item| item.action == Action::Run(Command::DeleteSpace))
+            .map(|item| item.enabled);
+        assert_eq!(delete, Some(false), "the last space stays");
     }
 
     #[test]

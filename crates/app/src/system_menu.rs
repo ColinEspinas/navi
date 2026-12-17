@@ -15,6 +15,8 @@ pub struct Entry {
     pub label: String,
     /// It can be chosen now.
     pub enabled: bool,
+    /// It is the chosen one of a set: the system marks it.
+    pub chosen: bool,
 }
 
 /// Whether the system shows context menus for the shell.
@@ -173,6 +175,10 @@ mod mac {
                     let _: () = msg_send![&*item, setTarget: this];
                     let _: () = msg_send![&*item, setTag: line];
                     let _: () = msg_send![&*item, setEnabled: entry.enabled];
+                    // NSControlStateValueOn: the system's check mark.
+                    if entry.chosen {
+                        let _: () = msg_send![&*item, setState: 1_isize];
+                    }
                     let _: () = msg_send![&*menu, addItem: &*item];
                     line += 1;
                 }

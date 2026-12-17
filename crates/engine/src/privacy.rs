@@ -19,9 +19,10 @@
 use crate::{AddressCleaner, Config, NameLookup};
 use cef::*;
 use std::{
+    collections::BTreeSet,
     os::raw::c_int,
     sync::{
-        Mutex, OnceLock,
+        Mutex, OnceLock, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -46,6 +47,14 @@ const ENABLED_FEATURES: &[&str] = &[
 
 /// Features turned off.
 const DISABLED_FEATURES: &[&str] = &[
+    // HTTPS-First "balanced" mode, which Chromium 158 turns on by itself.
+    // It tries an address that starts with http: over HTTPS, as the upgrade
+    // Chromium also does, but when that fails it means to show Chrome's
+    // warning page in place of the page, which the pages of this engine
+    // cannot show: the load ends as refused (ERR_BLOCKED_BY_CLIENT), and no
+    // site without HTTPS can be visited. Without it, the upgrade that is
+    // left falls back to HTTP by itself when HTTPS fails.
+    "HttpsFirstBalancedModeAutoEnable",
     // Reports a site asks the browser to send it later, in the background:
     // about errors reaching it, and about what its pages did
     // (services/network/network_context.cc).
@@ -127,6 +136,14 @@ static CLEANER: OnceLock<AddressCleaner> = OnceLock::new();
 /// Whether the cookies of other sites are refused when the engine starts.
 static BLOCK_THIRD_PARTY_COOKIES: AtomicBool = AtomicBool::new(true);
 
+/// Whether a page is kept from loading over HTTP. See
+/// [`crate::Engine::keep_to_https`].
+static KEEP_TO_HTTPS: AtomicBool = AtomicBool::new(false);
+
+/// The sites the user chose to go to over HTTP all the same, by host, until
+/// the browser quits.
+static HTTP_ALLOWED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
 /// Where names are looked up when the engine starts.
 static NAME_LOOKUP: Mutex<NameLookup> = Mutex::new(NameLookup::Automatic);
 
@@ -145,6 +162,7 @@ pub fn configure(config: &Config) {
         let _ = CLEANER.set(cleaner.clone());
     }
     BLOCK_THIRD_PARTY_COOKIES.store(config.block_third_party_cookies, Ordering::Relaxed);
+    KEEP_TO_HTTPS.store(config.keep_to_https, Ordering::Relaxed);
     if let Ok(mut lookup) = NAME_LOOKUP.lock() {
         *lookup = config.name_lookup.clone();
     }
@@ -298,6 +316,79 @@ fn written(value: &Value) -> String {
     }
 }
 
+/// Has pages kept from loading over HTTP, or no longer.
+pub fn keep_to_https(keep: bool) {
+    KEEP_TO_HTTPS.store(keep, Ordering::Relaxed);
+}
+
+/// Lets the site of `url` load over HTTP all the same, until the browser
+/// quits.
+pub fn allow_http(url: &str) {
+    if let Some(host) = http_host(url) {
+        log::info!("{host} may be loaded over HTTP, until the browser quits");
+        HTTP_ALLOWED
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(host);
+    }
+}
+
+/// Whether a page at `url` is kept from loading: it is asked for over HTTP,
+/// from a site of the internet the user did not let load that way, while
+/// pages are kept to HTTPS.
+///
+/// Chromium asks for an `http:` address over HTTPS first, and over HTTP only
+/// once that failed (or failed lately): a page that comes to be asked for
+/// over HTTP is one that could not be had over HTTPS.
+pub fn is_kept_from(url: &str) -> bool {
+    KEEP_TO_HTTPS.load(Ordering::Relaxed)
+        && http_host(url).is_some_and(|host| {
+            is_of_the_internet(&host)
+                && !HTTP_ALLOWED
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .contains(&host)
+        })
+}
+
+/// The host of `url`, in small letters, when it is asked for over HTTP.
+fn http_host(url: &str) -> Option<String> {
+    let url = url::Url::parse(url).ok()?;
+    if url.scheme() != "http" {
+        return None;
+    }
+    Some(url.host_str()?.to_ascii_lowercase())
+}
+
+/// Whether `host` is a name the internet knows, as Chromium also tells
+/// apart the hosts it asks for over HTTPS: not an address written in
+/// numbers, which is most often a device of the local network, nor a name
+/// of one word or under a name kept for local networks and tests.
+fn is_of_the_internet(host: &str) -> bool {
+    const LOCAL: [&str; 11] = [
+        "localhost",
+        // A router of one maker, fritz.box.
+        "box",
+        "local",
+        "internal",
+        "lan",
+        "home",
+        "arpa",
+        "test",
+        "example",
+        "invalid",
+        "intranet",
+    ];
+    let host = host.trim_end_matches('.');
+    if host.starts_with('[') || host.parse::<std::net::Ipv4Addr>().is_ok() {
+        return false;
+    }
+    match host.rsplit_once('.') {
+        Some((_, last)) => !LOCAL.contains(&last),
+        None => false,
+    }
+}
+
 /// What sends a request to a cleaner address than its own, when the
 /// application has one to give for it: `None` leaves the request as it is.
 ///
@@ -355,6 +446,39 @@ wrap_resource_request_handler! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_sites_of_the_internet_are_kept_to_https() {
+        for host in ["info.cern.ch", "www.a.example.com", "neverssl.com"] {
+            assert!(is_of_the_internet(host), "{host}");
+        }
+        for host in [
+            "localhost",
+            "router",
+            "printer.local",
+            "nas.lan",
+            "app.localhost",
+            "fritz.box",
+            "gateway.home",
+            "a.example",
+            "192.168.1.1",
+            "8.8.8.8",
+            "[::1]",
+        ] {
+            assert!(!is_of_the_internet(host), "{host}");
+        }
+    }
+
+    #[test]
+    fn only_an_address_asked_for_over_http_has_a_host_to_keep_from() {
+        assert_eq!(
+            http_host("http://Info.CERN.ch/hypertext/").as_deref(),
+            Some("info.cern.ch")
+        );
+        assert_eq!(http_host("https://info.cern.ch/"), None);
+        assert_eq!(http_host("navi://settings"), None);
+        assert_eq!(http_host("not an address"), None);
+    }
 
     #[test]
     fn features_are_added_to_those_already_named() {

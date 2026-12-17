@@ -77,6 +77,8 @@ pub enum Action {
     Unsplit,
     /// Moves the tab to this space, after the tabs of its kind there.
     MoveToSpace(SpaceId),
+    /// Shows this space in the window.
+    ShowSpace(SpaceId),
 }
 
 /// One action of a menu, as it is shown.
@@ -87,6 +89,9 @@ pub struct Item {
     pub keys: Option<SharedString>,
     /// The action can be taken now.
     pub enabled: bool,
+    /// The action is one of a set of which one is chosen, and whether it is
+    /// the one.
+    pub radio: Option<bool>,
     pub action: Action,
 }
 
@@ -96,6 +101,7 @@ impl Item {
             label: label.into(),
             keys: None,
             enabled: true,
+            radio: None,
             action,
         }
     }
@@ -107,6 +113,13 @@ impl Item {
 
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
+        self
+    }
+
+    /// Makes the action one of a set of which one is chosen, `chosen`
+    /// saying whether it is the one.
+    pub fn radio(mut self, chosen: bool) -> Self {
+        self.radio = Some(chosen);
         self
     }
 }
@@ -250,11 +263,13 @@ impl RenderOnce for ContextMenu {
                 panel = panel.separator();
             }
             for item in group {
-                panel = panel.item(
-                    MenuItem::new(item.label)
-                        .keys(item.keys)
-                        .disabled(!item.enabled),
-                );
+                let line = MenuItem::new(item.label)
+                    .keys(item.keys)
+                    .disabled(!item.enabled);
+                panel = panel.item(match item.radio {
+                    Some(chosen) => line.radio(chosen),
+                    None => line,
+                });
             }
         }
         let point = intent(&self.on_intent);

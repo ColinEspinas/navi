@@ -101,6 +101,12 @@ pub fn words(failure: LoadFailure, who: &str) -> (&'static str, String) {
             "This site's certificate is not trusted",
             format!("Nothing proves that what answered is {who}, so the page was not loaded."),
         ),
+        LoadFailure::NotSecure => (
+            "This site has no secure connection",
+            format!(
+                "{who} could not be reached over a secure connection, so the page was not loaded."
+            ),
+        ),
         LoadFailure::NotAllowed => (
             "This address is not allowed",
             format!("The browser does not go to {who} this way. Check how the address is written."),
@@ -122,16 +128,31 @@ pub fn going_on(who: &str) -> String {
     )
 }
 
+/// What the details of a site that has no secure connection say of going
+/// on to `who` all the same.
+pub fn going_on_unsecured(who: &str) -> String {
+    format!(
+        "Without a secure connection, the network you are on can read and change what you see \
+         and send to {who}. Go on only if you know the site has none, such as the sign-in page \
+         of a hotel or airport network. Navi then goes to it this way until you quit."
+    )
+}
+
 impl RenderOnce for FailedPage {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.theme().colors();
         let (title, hint) = words(self.failure, &self.who);
         let on_intent = self.on_intent;
-        let details = (self.failure == LoadFailure::Untrusted).then(|| {
+        let going_on = match self.failure {
+            LoadFailure::Untrusted => Some((going_on(&self.who), Intent::TrustAnyway)),
+            LoadFailure::NotSecure => Some((going_on_unsecured(&self.who), Intent::GoWithoutHttps)),
+            _ => None,
+        };
+        let details = going_on.map(|(explained, intent)| {
             let on_intent = on_intent.clone();
             div().w(px(DETAILS_WIDTH)).child(
                 Collapsible::new(
-                    ElementId::Name(format!("certificate-details-{}", self.who).into()),
+                    ElementId::Name(format!("going-on-details-{}", self.who).into()),
                     "Details",
                 )
                 .child(
@@ -143,7 +164,7 @@ impl RenderOnce for FailedPage {
                         .pb(px(tokens::SPACE_3))
                         .text_size(px(tokens::TEXT_XS))
                         .text_color(colors.ink_2)
-                        .child(going_on(&self.who))
+                        .child(explained)
                         .child(
                             Button::new("trust-anyway")
                                 .label(format!("Continue to {}", self.who))
@@ -151,7 +172,7 @@ impl RenderOnce for FailedPage {
                                 .size(ButtonSize::Sm)
                                 .shape(Shape::Rounded)
                                 .on_click(move |_, window, cx| {
-                                    on_intent(Intent::TrustAnyway, window, cx)
+                                    on_intent(intent.clone(), window, cx)
                                 }),
                         ),
                 ),
@@ -186,13 +207,14 @@ impl RenderOnce for FailedPage {
 mod tests {
     use super::*;
 
-    const ALL: [LoadFailure; 7] = [
+    const ALL: [LoadFailure; 8] = [
         LoadFailure::NoConnection,
         LoadFailure::UnknownName,
         LoadFailure::Refused,
         LoadFailure::TimedOut,
         LoadFailure::Untrusted,
         LoadFailure::NotAllowed,
+        LoadFailure::NotSecure,
         LoadFailure::Other,
     ];
 

@@ -52,6 +52,9 @@ pub struct Settings {
     /// another site's page: a frame, an image, a script. Some sites need
     /// them there, to keep the user signed in to what they embed.
     pub block_third_party_cookies: bool,
+    /// Whether a site of the internet that cannot be reached over HTTPS is
+    /// kept from loading over HTTP, until the user goes on to it.
+    pub keep_to_https: bool,
     /// Where the names of sites are looked up.
     pub secure_dns: SecureDns,
     /// Which languages sites are told the user reads, and spelling is
@@ -97,6 +100,7 @@ impl Default for Settings {
             exempt_sites: BTreeSet::new(),
             let_through: BTreeMap::new(),
             block_third_party_cookies: true,
+            keep_to_https: false,
             secure_dns: SecureDns::default(),
             languages: Languages::default(),
             update_by_itself: true,

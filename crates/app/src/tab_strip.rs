@@ -25,7 +25,8 @@
 //! and it scrolls under a tab that is carried near an end of it.
 //!
 //! The tabs are those of the space shown, and turn in when another space is,
-//! as in the sidebar: see [`space_bar`](crate::space_bar).
+//! as in the sidebar: see [`space_bar`](crate::space_bar). The strip starts
+//! with the mark of that space, which opens the menu of the spaces.
 
 use crate::{
     context_menu,
@@ -222,7 +223,11 @@ impl RenderOnce for TabStrip {
 
         // The widths are worked out here, so that the pill knows where each
         // tab is without a frame to measure.
-        let for_tabs = (f32::from(room) - TOOL - GAP).max(0.);
+        let switcher = spaces
+            .as_ref()
+            .and_then(|spaces| space_bar::switcher(spaces, cx.theme(), on_intent.clone()));
+        let tools = if switcher.is_some() { 2. } else { 1. };
+        let for_tabs = (f32::from(room) - tools * (TOOL + GAP)).max(0.);
         let shares = |pinned: bool| -> f32 {
             let of_kind = tabs.iter().filter(|tab| tab.item.pinned == pinned);
             of_kind.map(|tab| tab.presence).sum()
@@ -363,6 +368,7 @@ impl RenderOnce for TabStrip {
             .flex_none()
             .items_center()
             .text_size(px(tokens::TEXT_SM))
+            .children(switcher.map(|switcher| div().flex_none().mr(px(GAP)).child(switcher)))
             .child(
                 div()
                     .relative()

@@ -80,6 +80,10 @@ pub enum Op {
         page: PageId,
         url: String,
     },
+    GoWithoutHttps {
+        page: PageId,
+        url: String,
+    },
     Zoom(PageId, Zoom),
     AnswerPermission(PermissionRequestId, PermissionAnswer),
     ForgetPermissions(Vec<String>),
@@ -909,6 +913,14 @@ fn carry_out(op: Op) {
             log::info!("{site} is trusted anyway, until the browser quits");
             state(|state| state.trusted_anyway.insert(site));
             carry_out(Op::Reload { page, fresh: false });
+        }
+        Op::GoWithoutHttps { page, url } => {
+            privacy::allow_http(&url);
+            // The refused load left nothing for Chromium to load again: the
+            // address is loaded anew.
+            if let Some(browser) = browser_of(page) {
+                load(&browser, &url);
+            }
         }
         Op::Reload { page, fresh } => {
             let found = state(|state| {
@@ -2617,14 +2629,22 @@ wrap_load_handler! {
             if !frame.is_some_and(|frame| frame.is_main() != 0) {
                 return;
             }
+            let url = failed_url.map(CefString::to_string).unwrap_or_default();
+            // The engine itself refused it, which Chromium tells as a load
+            // given up: see `privacy::is_kept_from`.
+            let kept_from = privacy::is_kept_from(&url)
+                && matches!(error_code, Errorcode::ABORTED | Errorcode::BLOCKED_BY_CLIENT);
             // Given up, not failed: the load was stopped, another took its
             // place, or what came is a file to keep. The page is as it was.
-            if error_code == Errorcode::ABORTED {
+            if error_code == Errorcode::ABORTED && !kept_from {
                 return;
             }
             let page = self.page;
-            let url = failed_url.map(CefString::to_string).unwrap_or_default();
-            let failure = load_failure(error_code);
+            let failure = if kept_from {
+                LoadFailure::NotSecure
+            } else {
+                load_failure(error_code)
+            };
             // A browser the application closed says nothing more, also when
             // its page was opened again since, with another browser.
             let ours = state(|state| {
@@ -3667,6 +3687,14 @@ wrap_request_handler! {
             _disable_default_handling: Option<&mut c_int>,
         ) -> Option<ResourceRequestHandler> {
             let request = request?;
+            // A page that could not be had over HTTPS is not had over HTTP
+            // either, while pages are kept to HTTPS.
+            if request.resource_type() == ResourceType::MAIN_FRAME
+                && privacy::is_kept_from(&CefString::from(&request.url()).to_string())
+            {
+                log::debug!("{:?} is kept from loading over HTTP", self.page);
+                return Some(Refusal::new());
+            }
             // Where the user goes is never refused, but it may be given a
             // cleaner address to go to. That makes a request of its own,
             // which is the one counted and asked about below.

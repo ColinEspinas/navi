@@ -437,6 +437,12 @@ impl Pages {
         self.engine.trust_anyway(page_of(tab), url);
     }
 
+    /// Has the page of `tab` load `url` again, going on though its site
+    /// cannot be reached over a secure connection.
+    pub fn go_without_https(&self, tab: TabId, url: &str) {
+        self.engine.go_without_https(page_of(tab), url);
+    }
+
     pub fn zoom(&self, tab: TabId, zoom: Zoom) {
         self.engine.zoom(page_of(tab), zoom);
     }

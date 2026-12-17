@@ -11,6 +11,10 @@
 //! left out. An action that cannot be taken now is shown faint, and is
 //! neither pointed at nor chosen.
 //!
+//! An action may be one of a set of which one is chosen: its row leads with
+//! the radio-group's control, filled for the one chosen. The menu opens and
+//! closes on a choice, so the control does not move while it shows.
+//!
 //! The panel grows with its rows and does not scroll: a menu is short.
 
 use crate::{
@@ -29,6 +33,8 @@ pub struct MenuItem {
     label: SharedString,
     keys: Option<SharedString>,
     disabled: bool,
+    /// One of a set of which one is chosen, and whether it is the one.
+    radio: Option<bool>,
 }
 
 impl MenuItem {
@@ -37,7 +43,15 @@ impl MenuItem {
             label: label.into(),
             keys: None,
             disabled: false,
+            radio: None,
         }
+    }
+
+    /// Makes the action one of a set of which one is chosen: `chosen` says
+    /// whether it is the one.
+    pub fn radio(mut self, chosen: bool) -> Self {
+        self.radio = Some(chosen);
+        self
     }
 
     /// The keys that do the same, shown as a key hint at the row's end.
@@ -150,6 +164,9 @@ impl RenderOnce for MenuPanel {
             let row = OptionRow::new(("action", action), item.label)
                 .height(OptionRow::HEIGHT_MD)
                 .disabled(item.disabled)
+                .when_some(item.radio, |row, chosen| {
+                    row.leading(radio_control(chosen, cx))
+                })
                 .when_some(item.keys, |row, keys| {
                     row.meta(Kbd::new(keys).variant(KbdVariant::Plain))
                 })
@@ -175,5 +192,37 @@ impl RenderOnce for MenuPanel {
             .bg(colors.surface)
             .elevated_around(px(tokens::RADIUS_CARD), elevation(shadows.raised))
             .child(list)
+    }
+}
+
+/// The radio-group's control, as a menu's radio option leads with it: a
+/// 16px round with a hairline ring, or, chosen, an ink ring 5px wide around
+/// a centre of the ink's opposite.
+fn radio_control(chosen: bool, cx: &App) -> gpui::Div {
+    /// The control's side.
+    const SIDE: f32 = 16.;
+    /// The ring of a control that is not chosen.
+    const HAIRLINE: f32 = 1.5;
+    /// The ring of the chosen control, which leaves this centre.
+    const RING: f32 = 5.;
+    let colors = cx.theme().colors();
+    let control = div()
+        .flex_none()
+        .size(px(SIDE))
+        .rounded_full()
+        .flex()
+        .items_center()
+        .justify_center();
+    if chosen {
+        control.bg(colors.ink).child(
+            div()
+                .size(px(SIDE - 2. * RING))
+                .rounded_full()
+                .bg(colors.on_ink),
+        )
+    } else {
+        control
+            .border(px(HAIRLINE))
+            .border_color(colors.line_strong)
     }
 }

@@ -732,6 +732,73 @@ mod tests {
         assert_eq!(read(&install.place.join("navi.exe")), "new program");
     }
 
+    /// On Windows the program is a launcher, `navi.exe`, and the browser a
+    /// library it loads, `navi.dll`: both are in use while the browser that
+    /// installs runs. A file in use as a program or a library may be
+    /// renamed, and so set aside, though not removed.
+    #[cfg(windows)]
+    #[test]
+    fn an_install_replaces_the_library_the_running_browser_loaded() {
+        use std::os::windows::ffi::OsStrExt as _;
+
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn LoadLibraryW(name: *const u16) -> *mut std::ffi::c_void;
+            fn FreeLibrary(library: *mut std::ffi::c_void) -> i32;
+        }
+
+        let folder = tempfile::tempdir().expect("folder");
+        let updates = updates(folder.path());
+        let install = installed(folder.path());
+        // Any library does: one of the system's, small and with no
+        // effect when loaded.
+        let system = std::env::var_os("SystemRoot").expect("a system folder");
+        let library = install.place.join("navi.dll");
+        fs::copy(
+            Path::new(&system).join("System32").join("version.dll"),
+            &library,
+        )
+        .expect("a library to load");
+        let name: Vec<u16> = library.as_os_str().encode_wide().chain([0]).collect();
+        // SAFETY: the name ends with a NUL, and the library is the system's
+        // own, which does nothing when it is loaded.
+        let loaded = unsafe { LoadLibraryW(name.as_ptr()) };
+        assert!(!loaded.is_null(), "the library is loaded");
+        let digest = archive_of(
+            &updates,
+            NEW,
+            &[("navi.exe", "new launcher"), ("navi.dll", "new browser")],
+        );
+        updates.unpack(NEW, &digest).expect("it unpacks");
+        let installed = updates.install(&install, OLD, Duration::from_secs(5));
+        // SAFETY: loaded above, and nothing of it is used.
+        unsafe { FreeLibrary(loaded) };
+        assert_eq!(installed, Some(NEW));
+        assert_eq!(read(&install.place.join("navi.exe")), "new launcher");
+        assert_eq!(read(&library), "new browser");
+    }
+
+    /// A version may have a part the installed one had not: it is brought
+    /// in beside the others.
+    #[test]
+    fn an_install_brings_in_a_part_the_installed_version_had_not() {
+        let folder = tempfile::tempdir().expect("folder");
+        let updates = updates(folder.path());
+        let install = installed(folder.path());
+        assert!(!install.place.join("navi.dll").exists());
+        let digest = archive_of(
+            &updates,
+            NEW,
+            &[("navi.exe", "new launcher"), ("navi.dll", "new browser")],
+        );
+        updates.unpack(NEW, &digest).expect("it unpacks");
+        assert_eq!(
+            updates.install(&install, OLD, Duration::from_secs(5)),
+            Some(NEW)
+        );
+        assert_eq!(read(&install.place.join("navi.dll")), "new browser");
+    }
+
     #[test]
     fn a_version_is_unpacked_checked_and_put_in_the_place_of_the_one_installed() {
         let folder = tempfile::tempdir().expect("folder");

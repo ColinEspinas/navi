@@ -62,7 +62,7 @@ use crate::{
     settings_page::{BlockingReport, Section, SettingsPage},
     sidebar::Sidebar,
     sign_in_prompt::{self, SignInPrompt, SignInPromptEvent},
-    space_bar::Spaces,
+    space_bar::{self, Spaces},
     stopped_page::StoppedPage,
     system, system_menu, tab_drag,
     tab_face::TabFace,
@@ -267,6 +267,9 @@ pub enum Intent {
     /// Load the page in view, whose site's certificate is not trusted, all
     /// the same.
     TrustAnyway,
+    /// Load the page in view, whose site cannot be reached over a secure
+    /// connection, all the same.
+    GoWithoutHttps,
     /// Offer Navi to the system as its browser.
     MakeDefaultBrowser,
     /// Show the folder the user's mods are in, in the system's file manager.
@@ -292,6 +295,8 @@ pub enum Intent {
     ChooseAnswer(Choice),
     /// Open the menu of this tab, at this place of the window.
     OpenTabMenu(TabId, Point<Pixels>),
+    /// Open the menu of the window's spaces, at this place of the window.
+    OpenSpacesMenu(Point<Pixels>),
     /// The highlight of the open menu goes to this action, or leaves.
     PointInMenu(Option<usize>),
     /// Take this action of the open menu.
@@ -356,6 +361,8 @@ enum About {
     /// nothing changes for what holds it: the shell hears them first, and
     /// has the menu's go to the menu.
     Field(Entity<TextField>),
+    /// The spaces of the window.
+    Spaces,
 }
 
 /// The keys shown next to the commands of the command bar: for each
@@ -375,7 +382,7 @@ impl Menu {
     fn tab(&self) -> Option<TabId> {
         match self.about {
             About::Tab(tab) | About::Page(tab) => Some(tab),
-            About::Field(_) => None,
+            About::Field(_) | About::Spaces => None,
         }
     }
 
@@ -1046,6 +1053,13 @@ impl Shell {
                     self.pages.trust_anyway(tab.id(), &url);
                 }
             }
+            Intent::GoWithoutHttps => {
+                if let Some(tab) = self.session.in_view()
+                    && self.pages.has_page(tab.id())
+                {
+                    self.pages.go_without_https(tab.id(), tab.url());
+                }
+            }
             Intent::ShowSettingsSection(section) => {
                 self.settings_section = section;
                 // Whoever looks at the mods sees them as their files are.
@@ -1085,6 +1099,14 @@ impl Shell {
                 self.answer_permission(request, answer, cx)
             }
             Intent::OpenTabMenu(tab, at) => self.open_tab_menu(tab, at),
+            Intent::OpenSpacesMenu(at) => {
+                self.menu = Some(Menu {
+                    about: About::Spaces,
+                    at,
+                    groups: space_bar::menu(&Spaces::of(&self.session)),
+                    highlighted: None,
+                });
+            }
             Intent::PointInMenu(action) => {
                 if let Some(menu) = &mut self.menu {
                     // Only what can be taken is pointed at.
@@ -1117,7 +1139,14 @@ impl Shell {
                             field.update(cx, |field, cx| field.edit(edit, window, cx));
                         }
                     }
-                    Some((About::Field(_), _)) | None => {}
+                    Some((About::Spaces, Action::ShowSpace(space))) => {
+                        self.session.show_space(space);
+                        self.bar = None;
+                    }
+                    Some((About::Spaces, Action::Run(command))) => {
+                        return self.run(command, window, cx);
+                    }
+                    Some((About::Field(_) | About::Spaces, _)) | None => {}
                 }
             }
             Intent::DismissMenu => self.menu = None,
@@ -1652,6 +1681,7 @@ impl Shell {
                     LoadFailure::TimedOut => session::LoadFailure::TimedOut,
                     LoadFailure::Untrusted => session::LoadFailure::Untrusted,
                     LoadFailure::NotAllowed => session::LoadFailure::NotAllowed,
+                    LoadFailure::NotSecure => session::LoadFailure::NotSecure,
                     LoadFailure::Other => session::LoadFailure::Other,
                 };
                 self.session
@@ -1899,6 +1929,7 @@ impl Shell {
             About::Page(tab) => self.bar.is_some() || shown != Some(tab),
             // The command bar's own field has a menu as any other has.
             About::Field(_) => false,
+            About::Spaces => self.bar.is_some(),
         });
         if gone {
             self.menu = None;
@@ -2512,6 +2543,7 @@ impl Shell {
                     .map(|item| system_menu::Entry {
                         label: item.label.to_string(),
                         enabled: item.enabled,
+                        chosen: item.radio == Some(true),
                     })
                     .collect()
             })
@@ -2612,6 +2644,11 @@ impl Shell {
             Action::Correct(word) => self.pages.correct_spelling(tab, &word),
             Action::LearnWord(word) => self.pages.learn_word(tab, &word),
             Action::Run(command) => return self.run(command, window, cx),
+            // Offered by the menu of the spaces only.
+            Action::ShowSpace(space) => {
+                self.session.show_space(space);
+                self.bar = None;
+            }
             Action::Inspect(at) => self.pages.inspect(tab, at),
             Action::ReloadTab => {
                 if self.pages.has_page(tab) {
@@ -3884,6 +3921,12 @@ impl Render for Shell {
                                 .child(
                                     anchored()
                                         .position(menu.at)
+                                        // It hangs from the pointer, and comes
+                                        // from it as a popover from its trigger.
+                                        .offset(Point::new(
+                                            px(0.),
+                                            -motion::popup_shift(menu_shown, cx),
+                                        ))
                                         .snap_to_window_with_margin(px(MENU_MARGIN))
                                         .child(div().opacity(menu_shown).child(panel)),
                                 ),
