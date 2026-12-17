@@ -52,7 +52,8 @@ use crate::{
     tab_menu,
     tab_strip::TabStrip,
     top_bar::TopBar,
-    updating::{Readied, Updating},
+    update_button::UpdateButton,
+    updating::{Readied, Status as UpdateStatus, Updating},
     window_controls::{self, window_controls},
 };
 use browser_core::{
@@ -3227,7 +3228,12 @@ impl Render for Shell {
                 on_intent.clone(),
             )
         });
-        let has_downloads = downloads.is_some();
+        // A version that is ready has its button until the browser restarts.
+        let update = match self.updating.read(cx).status() {
+            UpdateStatus::Ready(version) => Some(UpdateButton::new(*version, on_intent.clone())),
+            _ => None,
+        };
+        let tools = usize::from(downloads.is_some()) + usize::from(update.is_some());
         // Where the system draws the window's buttons itself, they are at
         // its top left corner: over a sidebar on the left, which keeps
         // their room, and over the bar at the top for what of them the
@@ -3253,18 +3259,24 @@ impl Render for Shell {
         let (top_bar, sidebar) = match (frame.top, sidebar) {
             (Top::Bare, Some(sidebar)) => (
                 top_bar,
-                Some(sidebar.address(navigation, field).downloads(downloads)),
+                Some(
+                    sidebar
+                        .address(navigation, field)
+                        .downloads(downloads)
+                        .update(update),
+                ),
             ),
             (Top::TabsOverAddress | Top::OneRow, sidebar) => (
                 top_bar
                     .address(navigation, field)
                     .downloads(downloads)
+                    .update(update)
                     .tabs(TabStrip::new(
                         faces,
                         TopBar::room_for_tabs(
                             frame.top,
                             window.viewport_size().width,
-                            has_downloads,
+                            tools,
                             lights_on_bar,
                         ),
                         &self.keymap,
@@ -3273,7 +3285,10 @@ impl Render for Shell {
                 sidebar,
             ),
             (_, sidebar) => (
-                top_bar.address(navigation, field).downloads(downloads),
+                top_bar
+                    .address(navigation, field)
+                    .downloads(downloads)
+                    .update(update),
                 sidebar,
             ),
         };

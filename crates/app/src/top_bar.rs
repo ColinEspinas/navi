@@ -11,10 +11,12 @@
 
 use crate::{
     address_field::AddressField,
-    downloads_panel::{self, DownloadsButton},
+    downloads_panel::DownloadsButton,
     navigation::{self, NavButtons},
     sidebar,
+    tab_face::TOOL,
     tab_strip::TabStrip,
+    update_button::UpdateButton,
     window_controls,
 };
 use browser_core::settings::Top;
@@ -62,6 +64,8 @@ pub struct TopBar {
     address: Option<(NavButtons, AddressField)>,
     /// The downloads, after the address.
     downloads: Option<DownloadsButton>,
+    /// The button of a version that is ready, after the downloads.
+    update: Option<UpdateButton>,
     tabs: Option<TabStrip>,
     controls: AnyElement,
 }
@@ -86,25 +90,22 @@ impl TopBar {
     }
 
     /// The width a strip of tabs may take in the bar of `top`, across a
-    /// window `window_width` wide, with or without the `downloads` in it,
-    /// after the `leading` room of the system's own buttons.
-    pub fn room_for_tabs(top: Top, window_width: Pixels, downloads: bool, leading: f32) -> Pixels {
+    /// window `window_width` wide, with `tools` buttons after the address
+    /// (the downloads, a version that is ready), after the `leading` room
+    /// of the system's own buttons.
+    pub fn room_for_tabs(top: Top, window_width: Pixels, tools: usize, leading: f32) -> Pixels {
         let width = f32::from(window_width);
         let taken = match top {
             Top::Bare | Top::Address => width,
             Top::TabsOverAddress => TABS_INSET.max(leading),
             Top::OneRow => {
-                let downloads = if downloads {
-                    downloads_panel::WIDTH + GAP
-                } else {
-                    0.
-                };
+                let tools = tools as f32 * (TOOL + GAP);
                 tokens::SPACE_2.max(leading)
                     + navigation::WIDTH
                     + GAP
                     + row_field_width(width)
                     + GAP
-                    + downloads
+                    + tools
             }
         };
         px((width - taken - HANDLE - window_controls::trailing_room()).max(0.))
@@ -118,6 +119,7 @@ impl TopBar {
             leading: 0.,
             address: None,
             downloads: None,
+            update: None,
             tabs: None,
             controls: controls.into_any_element(),
         }
@@ -148,6 +150,13 @@ impl TopBar {
         self
     }
 
+    /// Gives the bar the button of a version that is ready, after the
+    /// downloads.
+    pub fn update(mut self, update: Option<UpdateButton>) -> Self {
+        self.update = update;
+        self
+    }
+
     /// Gives the bar the tabs to hold.
     pub fn tabs(mut self, tabs: TabStrip) -> Self {
         self.tabs = Some(tabs);
@@ -174,6 +183,7 @@ impl RenderOnce for TopBar {
             leading,
             address,
             downloads,
+            update,
             tabs,
             controls,
         } = self;
@@ -190,6 +200,7 @@ impl RenderOnce for TopBar {
                     .children(navigation)
                     .child(div().flex_1().min_w_0().children(field))
                     .children(downloads)
+                    .children(update)
                     .child(handle().flex_none().w(px(HANDLE - GAP)))
                     .child(controls),
             ),
@@ -208,7 +219,8 @@ impl RenderOnce for TopBar {
                         .gap(px(GAP))
                         .children(navigation)
                         .child(div().flex_1().min_w_0().children(field))
-                        .children(downloads),
+                        .children(downloads)
+                        .children(update),
                 ),
             Top::OneRow => {
                 let field_width = row_field_width(f32::from(window.viewport_size().width));
@@ -227,6 +239,7 @@ impl RenderOnce for TopBar {
                             downloads
                                 .map(|downloads| div().flex_none().mr(px(GAP)).child(downloads)),
                         )
+                        .children(update.map(|update| div().flex_none().mr(px(GAP)).child(update)))
                         .children(tabs)
                         .child(handle().flex_1())
                         .child(controls),
@@ -242,8 +255,7 @@ mod tests {
 
     #[test]
     fn the_system_s_own_buttons_take_their_room_from_the_tabs() {
-        let room =
-            |top, leading: f32| f32::from(TopBar::room_for_tabs(top, px(1200.), false, leading));
+        let room = |top, leading: f32| f32::from(TopBar::room_for_tabs(top, px(1200.), 0, leading));
         for top in [Top::TabsOverAddress, Top::OneRow] {
             // Less than what the bar keeps at its left end anyway changes
             // nothing: the buttons are in that room.
@@ -255,7 +267,7 @@ mod tests {
 
     #[test]
     fn a_strip_of_tabs_leaves_room_to_move_the_window_by() {
-        let room = |top, width: f32| f32::from(TopBar::room_for_tabs(top, px(width), false, 0.));
+        let room = |top, width: f32| f32::from(TopBar::room_for_tabs(top, px(width), 0, 0.));
         assert_eq!(
             room(Top::TabsOverAddress, 1200.),
             1200. - TABS_INSET - HANDLE - window_controls::trailing_room()
@@ -268,8 +280,8 @@ mod tests {
         assert_eq!(room(Top::Address, 1200.), 0.);
         // The downloads take their room from the tabs of the one row only.
         let with_downloads =
-            |top| f32::from(TopBar::room_for_tabs(top, px(1200.), true, 0.)) - room(top, 1200.);
-        assert_eq!(with_downloads(Top::OneRow), -(downloads_panel::WIDTH + GAP));
+            |top| f32::from(TopBar::room_for_tabs(top, px(1200.), 1, 0.)) - room(top, 1200.);
+        assert_eq!(with_downloads(Top::OneRow), -(TOOL + GAP));
         assert_eq!(with_downloads(Top::TabsOverAddress), 0.);
     }
 

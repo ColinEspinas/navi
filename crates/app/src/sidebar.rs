@@ -28,6 +28,7 @@ use crate::{
     tab_drag::{Group, Slots, TabDrag},
     tab_face::{TOOL, TabFace, tool},
     tab_strip::{moved, scroll_showing},
+    update_button::UpdateButton,
     window_controls,
 };
 use browser_core::{Command, Keymap, TabId};
@@ -80,6 +81,8 @@ pub struct Sidebar {
     address: Option<(NavButtons, AddressField)>,
     /// The downloads, beside the buttons of the address.
     downloads: Option<DownloadsButton>,
+    /// The button of a version that is ready, after the downloads.
+    update: Option<UpdateButton>,
     tabs: Vec<TabFace>,
     toggle: Option<SharedString>,
     new_tab: Option<SharedString>,
@@ -131,6 +134,7 @@ impl Sidebar {
             folded: false,
             address: None,
             downloads: None,
+            update: None,
             tabs,
             toggle: shortcut(keymap, Command::ToggleSidebar),
             new_tab: shortcut(keymap, Command::NewTab),
@@ -181,6 +185,13 @@ impl Sidebar {
         self.downloads = downloads;
         self
     }
+
+    /// Has the sidebar hold the button of a version that is ready, after
+    /// the downloads.
+    pub fn update(mut self, update: Option<UpdateButton>) -> Self {
+        self.update = update;
+        self
+    }
 }
 
 impl RenderOnce for Sidebar {
@@ -192,6 +203,7 @@ impl RenderOnce for Sidebar {
             folded,
             address,
             downloads,
+            update,
             tabs,
             toggle,
             new_tab,
@@ -234,6 +246,12 @@ impl RenderOnce for Sidebar {
                     .flex_none()
                     .ml(px(navigation::GAP))
                     .child(downloads.opacity(fold.copy))
+            }))
+            .children(update.filter(|_| fold.copy > 0.).map(|update| {
+                div()
+                    .flex_none()
+                    .ml(px(navigation::GAP))
+                    .child(update.opacity(fold.copy))
             }));
         let field = field.map(|field| {
             div()

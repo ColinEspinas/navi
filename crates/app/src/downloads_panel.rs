@@ -28,8 +28,6 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 
-/// The room the button takes in a row.
-pub const WIDTH: f32 = TOOL;
 /// The width of the list, as fndn's has it, and the popover's padding round it.
 const LIST: f32 = 300.;
 /// What separates the panel from its button, as every popover.
