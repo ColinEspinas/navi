@@ -253,7 +253,7 @@ impl Shell {
         });
         if let Err(error) = done {
             log::error!("the login could not be saved: {error:#}");
-            self.tell(offer.tab, "The password could not be saved", cx);
+            self.tell(offer.tab, "Couldn't save the password", cx);
         }
         cx.notify();
     }
@@ -290,7 +290,7 @@ impl Shell {
             return;
         };
         let Some(field) = self.logins.field.as_mut().filter(|field| field.tab == tab) else {
-            self.tell(tab, "Go into the sign-in form of the page first", cx);
+            self.tell(tab, "Click a sign-in field first", cx);
             return;
         };
         // What the sources have may have changed since.
@@ -307,7 +307,7 @@ impl Shell {
             .count();
         if field.offered.is_empty() {
             let site = field.origin.site();
-            self.tell(tab, format!("No password is saved for {site}"), cx);
+            self.tell(tab, format!("No saved password for {site}"), cx);
         } else if exact == 1 && field.offered.len() == 1 {
             self.fill_with(0, window, cx);
         } else {
@@ -346,7 +346,7 @@ impl Shell {
             Err(error) => {
                 log::warn!("a login could not be filled: {error:#}");
                 let _ = shell.update(cx, |shell, cx| {
-                    shell.tell(field.tab, "The password could not be had", cx);
+                    shell.tell(field.tab, "Couldn't get the password", cx);
                 });
             }
         })

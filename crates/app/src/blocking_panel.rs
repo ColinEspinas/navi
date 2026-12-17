@@ -98,11 +98,11 @@ impl BlockingPanel {
     /// Why there are no figures for this page, in a sentence.
     fn nothing_to_show(&self) -> &'static str {
         if !self.settings.blocking {
-            "The blocker is turned off."
+            "Blocking is off."
         } else if self.settings.exempts(&self.url) {
-            "The blocker leaves this site alone."
+            "Blocking is off for this site."
         } else {
-            "Nothing was refused on this page."
+            "Nothing blocked on this page."
         }
     }
 }
@@ -146,7 +146,7 @@ impl RenderOnce for BlockingPanel {
                 hosts => format!("{hosts} hosts"),
             };
             div().border_b_1().border_color(colors.line_soft).child(
-                Collapsible::new("blocking-panel-hosts", "Refused most")
+                Collapsible::new("blocking-panel-hosts", "Most blocked")
                     .meta(named)
                     .inset(tokens::SPACE_3)
                     .child(Hosts::new(hosts).stacked()),

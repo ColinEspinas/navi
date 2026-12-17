@@ -139,12 +139,10 @@ impl Asked {
     fn words(&self) -> String {
         match &self.question {
             Question::Page(Dialog::Leaving(Leaving::Closing)) => {
-                "What you changed in its page may not be saved.".to_string()
+                "Changes you made may not be saved.".to_string()
             }
-            Question::Quitting => "What you changed in this page may not be saved.".to_string(),
-            Question::Page(Dialog::Leaving(_)) => {
-                "What you changed in it may not be saved.".to_string()
-            }
+            Question::Quitting => "Changes you made may not be saved.".to_string(),
+            Question::Page(Dialog::Leaving(_)) => "Changes you made may not be saved.".to_string(),
             Question::AppLink { program, .. } => {
                 let who = match self.site.as_str() {
                     "" => "This page",
@@ -735,7 +733,7 @@ mod tests {
     fn leaving_is_asked_in_the_browser_s_words() {
         let leaving = asked("example.org", Dialog::Leaving(Leaving::Elsewhere), "");
         assert_eq!(leaving.title(), "Leave this page?");
-        assert_eq!(leaving.words(), "What you changed in it may not be saved.");
+        assert_eq!(leaving.words(), "Changes you made may not be saved.");
         assert_eq!(leaving.answers(), (Some("Stay"), "Leave"));
         let reloading = asked("example.org", Dialog::Leaving(Leaving::Reloading), "");
         assert_eq!(reloading.title(), "Reload this page?");
@@ -743,10 +741,7 @@ mod tests {
         let closing = asked("example.org", Dialog::Leaving(Leaving::Closing), "");
         assert_eq!(closing.title(), "Close this tab?");
         assert_eq!(closing.answers(), (Some("Stay"), "Close"));
-        assert_eq!(
-            closing.words(),
-            "What you changed in its page may not be saved."
-        );
+        assert_eq!(closing.words(), "Changes you made may not be saved.");
         assert!(closing.is_about_closing() && !reloading.is_about_closing());
     }
 
@@ -755,10 +750,7 @@ mod tests {
         let mut quitting = asked("example.org", Dialog::Leaving(Leaving::Closing), "");
         quitting.question = Question::Quitting;
         assert_eq!(quitting.title(), "Close the browser?");
-        assert_eq!(
-            quitting.words(),
-            "What you changed in this page may not be saved."
-        );
+        assert_eq!(quitting.words(), "Changes you made may not be saved.");
         assert_eq!(quitting.answers(), (Some("Stay"), "Close"));
         assert!(quitting.is_about_closing());
     }

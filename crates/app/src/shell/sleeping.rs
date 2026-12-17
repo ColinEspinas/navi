@@ -282,7 +282,7 @@ impl Shell {
         };
         self.sleeping.seen_again(tab, Instant::now());
         if asked == Asked::ByUser {
-            self.tell_of_sleep("Kept awake: it holds changes", cx);
+            self.tell_of_sleep("Tab stays awake: it has unsaved changes", cx);
         }
     }
 
@@ -301,7 +301,7 @@ impl Shell {
             return;
         };
         if self.pages.is_downloading(tab) {
-            return self.tell_of_sleep("Kept awake: it downloads", cx);
+            return self.tell_of_sleep("Tab stays awake: it's downloading", cx);
         }
         // A tab beside the one in view would be seen as it sleeps: it
         // leaves its split first.

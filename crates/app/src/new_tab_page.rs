@@ -163,8 +163,8 @@ impl RenderOnce for NewTabPage {
                     .size(EmptyStateSize::Block)
                     .icon(IconName::Detective)
                     .hint(
-                        "Nothing of it is kept: no history, and what sites store is gone when \
-                         the last private tab closes. What you download stays.",
+                        "Navi saves no history here and clears site data when you close the \
+                         last private tab. Downloads stay.",
                     ),
             )
         } else if self.sites.is_empty() {
@@ -172,7 +172,7 @@ impl RenderOnce for NewTabPage {
                 EmptyState::new("No sites yet")
                     .size(EmptyStateSize::Block)
                     .icon(IconName::Globe)
-                    .hint("The sites you visit most will show here."),
+                    .hint("Your most visited sites appear here."),
             )
         } else {
             let tile_width = (WIDTH - SITE_GAP * (SITES_PER_ROW - 1.)) / SITES_PER_ROW;

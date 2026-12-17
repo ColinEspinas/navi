@@ -762,7 +762,7 @@ impl Host for WindowHost {
 
     fn run(&mut self, name: &str) -> Result<(), String> {
         let command = Command::named(name).ok_or_else(|| {
-            format!("there is no command {name:?}: commands are named as in keys, as \"new-tab\"")
+            format!("unknown command {name:?}: use a command name such as \"new-tab\"")
         })?;
         self.asked
             .borrow_mut()
@@ -778,7 +778,7 @@ impl Host for WindowHost {
             .map(|(scheme, _)| scheme.to_ascii_lowercase());
         if !matches!(scheme.as_deref(), Some("http" | "https")) {
             return Err(format!(
-                "{address:?} is not an address of the web: a view opens http and https addresses"
+                "{address:?} is not a web address: views open http and https addresses only"
             ));
         }
         self.asked

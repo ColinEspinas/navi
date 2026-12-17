@@ -221,18 +221,16 @@ impl NotGivable {
     pub fn message(self, keyboard: Keyboard) -> &'static str {
         match (self, keyboard) {
             (NotGivable::Types, Keyboard::Pc) => {
-                "Hold Ctrl or Alt with the key, or use a function key: alone, it types."
+                "Add Ctrl or Alt, or use a function key. A key alone types text."
             }
             (NotGivable::Types, Keyboard::Mac) => {
-                "Hold ⌘, ⌃ or ⌥ with the key, or use a function key: alone, it types."
+                "Add ⌘, ⌃ or ⌥, or use a function key. A key alone types text."
             }
             (NotGivable::TypesOnSomeKeyboards, _) => {
-                "Ctrl and Alt together type characters on many keyboards: hold one of them."
+                "Ctrl+Alt types characters on many keyboards. Use only one of them."
             }
-            (NotGivable::Systems, _) => "The system takes these keys before Navi sees them.",
-            (NotGivable::Edits, _) => {
-                "These keys copy, paste or undo in every field and page: use others."
-            }
+            (NotGivable::Systems, _) => "Your system reserves these keys.",
+            (NotGivable::Edits, _) => "These keys copy, paste or undo everywhere. Choose others.",
         }
     }
 }

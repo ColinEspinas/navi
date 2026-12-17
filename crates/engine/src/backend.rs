@@ -2809,7 +2809,7 @@ fn prompt_result(answer: PermissionAnswer) -> PermissionRequestResult {
 
 /// What a bit of CEF's that has no name here is told as. It is granted with
 /// the rest of what a page asks, so the user must hear of it.
-const UNNAMED_PERMISSION: &str = "do something this browser has no name for";
+const UNNAMED_PERMISSION: &str = "use a feature Navi doesn't recognize";
 
 /// What a page asks for when it asks for media, from CEF's bits.
 fn media_permissions(asked: u32) -> Vec<Permission> {
@@ -2852,7 +2852,7 @@ fn prompt_permissions(asked: u32) -> Vec<Permission> {
             ),
             (
                 Prompt::CAPTURED_SURFACE_CONTROL.get_raw(),
-                Other("scroll and zoom what you share with it"),
+                Other("scroll and zoom a tab you share"),
             ),
             (
                 Prompt::FILE_SYSTEM_ACCESS.get_raw(),
@@ -2864,59 +2864,56 @@ fn prompt_permissions(asked: u32) -> Vec<Permission> {
             ),
             (
                 Prompt::DISK_QUOTA.get_raw(),
-                Other("keep large amounts of data on this computer"),
+                Other("store large amounts of data on this computer"),
             ),
             (
                 Prompt::MULTIPLE_DOWNLOADS.get_raw(),
-                Other("download several files"),
+                Other("download multiple files"),
             ),
             (
                 Prompt::LOCAL_NETWORK.get_raw(),
-                Other("reach the devices on your network"),
+                Other("access devices on your local network"),
             ),
             (
                 Prompt::LOCAL_NETWORK_ACCESS_DEPRECATED.get_raw(),
-                Other("reach the devices on your network"),
+                Other("access devices on your local network"),
             ),
             (
                 Prompt::LOOPBACK_NETWORK.get_raw(),
-                Other("reach the programs on this computer"),
+                Other("access apps running on this computer"),
             ),
             (
                 Prompt::MIDI_SYSEX.get_raw(),
                 Other("control your MIDI devices"),
             ),
-            (
-                Prompt::SENSORS.get_raw(),
-                Other("read the motion sensors of this computer"),
-            ),
+            (Prompt::SENSORS.get_raw(), Other("use motion sensors")),
             (
                 Prompt::IDLE_DETECTION.get_raw(),
-                Other("know when you are at this computer"),
+                Other("know when you're using this computer"),
             ),
             (
                 Prompt::KEYBOARD_LOCK.get_raw(),
-                Other("receive every key you press, the system's too"),
+                Other("capture all keys you press, including system shortcuts"),
             ),
             (
                 Prompt::POINTER_LOCK.get_raw(),
-                Other("hide the mouse pointer and keep it"),
+                Other("lock and hide your mouse pointer"),
             ),
             (
                 Prompt::WINDOW_MANAGEMENT.get_raw(),
-                Other("place windows on all your screens"),
+                Other("manage windows on all your displays"),
             ),
             (
                 Prompt::STORAGE_ACCESS.get_raw(),
-                Other("use its cookies inside another site"),
+                Other("use its cookies on another site"),
             ),
             (
                 Prompt::TOP_LEVEL_STORAGE_ACCESS.get_raw(),
-                Other("let a site it shows use that site's cookies"),
+                Other("let an embedded site use its own cookies"),
             ),
             (
                 Prompt::IDENTITY_PROVIDER.get_raw(),
-                Other("sign you in with an account of another site"),
+                Other("sign you in with another site's account"),
             ),
             (
                 Prompt::PROTECTED_MEDIA_IDENTIFIER.get_raw(),
@@ -2924,11 +2921,11 @@ fn prompt_permissions(asked: u32) -> Vec<Permission> {
             ),
             (
                 Prompt::REGISTER_PROTOCOL_HANDLER.get_raw(),
-                Other("open a kind of link from now on"),
+                Other("handle a type of link"),
             ),
             (
                 Prompt::WEB_APP_INSTALLATION.get_raw(),
-                Other("install an application"),
+                Other("install an app"),
             ),
             (
                 Prompt::AR_SESSION.get_raw(),
@@ -2940,7 +2937,7 @@ fn prompt_permissions(asked: u32) -> Vec<Permission> {
             ),
             (
                 Prompt::HAND_TRACKING.get_raw(),
-                Other("follow the movements of your hands"),
+                Other("track your hand movements"),
             ),
         ],
     )
@@ -4203,7 +4200,7 @@ mod tests {
             prompt_permissions(
                 bit(Prompt::LOCAL_NETWORK) | bit(Prompt::LOCAL_NETWORK_ACCESS_DEPRECATED)
             ),
-            [Permission::Other("reach the devices on your network")]
+            [Permission::Other("access devices on your local network")]
         );
     }
 

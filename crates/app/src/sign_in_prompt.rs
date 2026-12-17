@@ -71,10 +71,10 @@ impl Asked {
     /// on.
     fn title(&self) -> String {
         match (self.host.is_empty(), self.proxy) {
-            (true, false) => "A site asks you to sign in".to_string(),
-            (true, true) => "A proxy asks you to sign in".to_string(),
-            (false, false) => format!("{} asks you to sign in", self.site()),
-            (false, true) => format!("The proxy {} asks you to sign in", self.site()),
+            (true, false) => "Sign in to this site".to_string(),
+            (true, true) => "Sign in to the proxy".to_string(),
+            (false, false) => format!("Sign in to {}", self.site()),
+            (false, true) => format!("Sign in to the proxy {}", self.site()),
         }
     }
 }
@@ -359,13 +359,13 @@ impl Render for SignInPrompt {
                         .child(
                             Field::new(
                                 "sign-in-name-label",
-                                "Name",
+                                "User name",
                                 InputGroup::new("sign-in-name", self.name.clone()),
                             )
                             .focus(&self.name_focus),
                         )
                         .child(if self.asked.unencrypted {
-                            password.helper("Your password will be sent without encryption.")
+                            password.helper("This connection isn't secure. Your password will be sent unencrypted.")
                         } else {
                             password
                         }),
@@ -419,7 +419,7 @@ mod tests {
     fn who_asks_is_named_first() {
         assert_eq!(
             asked("example.org", 443, false, false).title(),
-            "example.org asks you to sign in"
+            "Sign in to example.org"
         );
     }
 
@@ -427,12 +427,12 @@ mod tests {
     fn a_proxy_that_asks_is_said_to_be_one() {
         assert_eq!(
             asked("proxy.example", 3128, true, true).title(),
-            "The proxy proxy.example:3128 asks you to sign in"
+            "Sign in to the proxy proxy.example:3128"
         );
         // A proxy has no port that goes without saying.
         assert_eq!(
             asked("proxy.example", 80, true, true).title(),
-            "The proxy proxy.example:80 asks you to sign in"
+            "Sign in to the proxy proxy.example:80"
         );
     }
 
@@ -475,14 +475,8 @@ mod tests {
 
     #[test]
     fn someone_without_a_name_still_asks() {
-        assert_eq!(
-            asked("", 0, false, true).title(),
-            "A site asks you to sign in"
-        );
-        assert_eq!(
-            asked("", 0, true, true).title(),
-            "A proxy asks you to sign in"
-        );
+        assert_eq!(asked("", 0, false, true).title(), "Sign in to this site");
+        assert_eq!(asked("", 0, true, true).title(), "Sign in to the proxy");
     }
 
     #[test]

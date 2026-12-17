@@ -692,7 +692,7 @@ fn read(
         )
         .map_err(|problem| format!("search engine {:?}: {problem}", entry.name))?;
         if search.iter().any(|had| had.bang == engine.bang) {
-            return Err(format!("the bang {:?} is given twice", engine.bang));
+            return Err(format!("the bang {:?} is used twice", engine.bang));
         }
         search.push(Arc::new(engine));
     }
@@ -712,7 +712,7 @@ fn read(
             None => None,
             Some(name) => Some(
                 Command::named(&name)
-                    .ok_or_else(|| format!("key {chord:?}: no command is named {name:?}"))?,
+                    .ok_or_else(|| format!("key {chord:?}: unknown command {name:?}"))?,
             ),
         };
         keys.push((chord, command));
@@ -732,12 +732,12 @@ fn read(
         let theme_name = theme_name.trim().to_string();
         if theme_name.is_empty() || theme_name.chars().count() > NAME_LENGTH {
             return Err(format!(
-                "a theme's name has from 1 to {NAME_LENGTH} characters"
+                "a theme's name must be 1 to {NAME_LENGTH} characters"
             ));
         }
         if entry.light.is_empty() && entry.dark.is_empty() {
             return Err(format!(
-                "the theme {theme_name:?} gives no colour: give \"light\", \"dark\" or both"
+                "the theme {theme_name:?} gives no colour: add \"light\", \"dark\" or both"
             ));
         }
         let mode = |mode: &str, written| {
@@ -792,12 +792,12 @@ fn view(
     let file = entry.script;
     if !Addition::Scripts.names(&file) {
         return Err(format!(
-            "{field}: the script {file:?} is not a script: name a .js file of the mod's folder"
+            "{field}: {file:?} is not a script: name a .js file in the mod's folder"
         ));
     }
     let script = files
         .get(&file)
-        .ok_or_else(|| format!("{field}: the script: there is no {file:?} in the mod's folder"))?;
+        .ok_or_else(|| format!("{field}: there is no {file:?} in the mod's folder"))?;
     let props = serde_json::Value::Object(entry.props.unwrap_or_default()).to_string();
     if props.len() > PROPS_LENGTH {
         return Err(format!(
@@ -829,7 +829,7 @@ fn additions(
             }
             if !addition.names(&file) {
                 return Err(format!(
-                    "{field} for {site:?}: {file:?} is not a {}: name a {} file of the mod's folder",
+                    "{field} for {site:?}: {file:?} is not a {}: name a {} file in the mod's folder",
                     addition.file(),
                     addition.extension(),
                 ));

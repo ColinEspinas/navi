@@ -90,28 +90,28 @@ impl Status {
     /// What it says to the user.
     pub fn says(&self) -> String {
         match self {
-            Status::Off => "Navi does not look for new versions.".into(),
+            Status::Off => "Automatic updates are off.".into(),
             Status::Unavailable(why) => why.says().into(),
-            Status::NotChecked => "Navi looks for a new version a little after it starts.".into(),
-            Status::Checking => "Looking for a new version.".into(),
-            Status::UpToDate => "This is the newest version.".into(),
+            Status::NotChecked => "Navi checks for updates shortly after it starts.".into(),
+            Status::Checking => "Checking for updates.".into(),
+            Status::UpToDate => "Navi is up to date.".into(),
             Status::Unreachable => {
-                "The releases could not be reached. Navi tries again later.".into()
+                "Couldn't reach the update server. Navi will try again later.".into()
             }
-            Status::Untrusted => "What answered is not signed by Navi, and was left alone.".into(),
+            Status::Untrusted => "The update isn't signed by Navi, so Navi ignored it.".into(),
             Status::Fetching {
                 version,
                 saved,
                 size,
             } => {
                 let done = (*saved).saturating_mul(100) / (*size).max(1);
-                format!("Fetching Navi {version}: {}%.", done.min(100))
+                format!("Downloading Navi {version}: {}%.", done.min(100))
             }
-            Status::Unpacking(version) => format!("Getting Navi {version} ready."),
+            Status::Unpacking(version) => format!("Preparing Navi {version}."),
             Status::Ready(version) => {
-                format!("Navi {version} is ready. It is installed when Navi starts again.")
+                format!("Navi {version} is ready. Restart to install it.")
             }
-            Status::Failed { version, .. } => format!("Navi {version} could not be installed."),
+            Status::Failed { version, .. } => format!("Couldn't install Navi {version}."),
         }
     }
 
@@ -329,7 +329,7 @@ impl Updating {
             Err(error) => {
                 return Status::Failed {
                     version,
-                    reason: format!("no room to keep it: {error}"),
+                    reason: format!("not enough disk space: {error}"),
                 };
             }
         };
@@ -445,7 +445,7 @@ mod tests {
             saved: 50,
             size: 200,
         };
-        assert_eq!(fetching.says(), "Fetching Navi 0.2.0: 25%.");
+        assert_eq!(fetching.says(), "Downloading Navi 0.2.0: 25%.");
         assert!(!fetching.may_check());
         assert!(Status::UpToDate.may_check());
         assert!(!Status::Ready(Version::new(0, 2, 0)).may_check());

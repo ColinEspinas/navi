@@ -27,7 +27,7 @@ impl Category {
     pub fn hint(self) -> &'static str {
         match self {
             Category::Ads => "Banners, video ads and the scripts that place them.",
-            Category::Trackers => "Analytics and the scripts that follow you from site to site.",
+            Category::Trackers => "Analytics and scripts that follow you across sites.",
             Category::Annoyances => "Cookie notices, newsletter prompts and social buttons.",
         }
     }

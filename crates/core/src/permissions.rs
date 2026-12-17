@@ -60,7 +60,7 @@ impl Decision {
     pub fn label(self) -> &'static str {
         match self {
             Decision::Allowed => "Allowed",
-            Decision::Refused => "Refused",
+            Decision::Refused => "Blocked",
         }
     }
 }
@@ -386,9 +386,9 @@ mod tests {
 
         assert_eq!(
             permissions.summary("meet.example"),
-            "Camera allowed · Screen capture refused"
+            "Camera allowed · Screen capture blocked"
         );
-        assert_eq!(permissions.summary("map.example"), "Location refused");
+        assert_eq!(permissions.summary("map.example"), "Location blocked");
         assert_eq!(permissions.summary("unknown.example"), "");
     }
 

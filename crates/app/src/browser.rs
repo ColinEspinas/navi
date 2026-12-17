@@ -732,7 +732,7 @@ impl Browser {
             .end(download, state)
             .and_then(|ended| match state {
                 DownloadState::Saved => Some(format!("{} downloaded", ended.name())),
-                DownloadState::Failed => Some(format!("{} could not be downloaded", ended.name())),
+                DownloadState::Failed => Some(format!("Couldn't download {}", ended.name())),
                 _ => None,
             });
         self.profile.save_downloads(&self.downloads);

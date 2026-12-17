@@ -121,16 +121,12 @@ impl NotUpdatable {
     /// What to tell the user.
     pub fn says(self) -> &'static str {
         match self {
-            NotUpdatable::NoReleases => "Updates are not made for this system yet.",
-            NotUpdatable::BuiltHere => "This Navi was built here: it is updated by building it.",
-            NotUpdatable::NotInstalled => {
-                "Move Navi to the Applications folder to have it update itself."
-            }
-            NotUpdatable::ReadOnly => "Navi may not write to the folder it is in.",
-            NotUpdatable::Managed => "Navi is updated by what installed it.",
-            NotUpdatable::Trying => {
-                "Navi runs on a profile for trying things: it is not updated from it."
-            }
+            NotUpdatable::NoReleases => "Updates aren't available for this system yet.",
+            NotUpdatable::BuiltHere => "This is a local build. Rebuild it to update.",
+            NotUpdatable::NotInstalled => "Move Navi to the Applications folder to get updates.",
+            NotUpdatable::ReadOnly => "Navi can't write to its install folder.",
+            NotUpdatable::Managed => "Navi is updated by the tool that installed it.",
+            NotUpdatable::Trying => "Updates are off in a test profile.",
         }
     }
 }

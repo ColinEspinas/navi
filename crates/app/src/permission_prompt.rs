@@ -143,8 +143,8 @@ pub fn said(permission: Permission) -> SharedString {
     match permission {
         Permission::Camera => "Use your camera".into(),
         Permission::Microphone => "Use your microphone".into(),
-        Permission::Location => "Know where you are".into(),
-        Permission::Notifications => "Show you notifications".into(),
+        Permission::Location => "Know your location".into(),
+        Permission::Notifications => "Show notifications".into(),
         Permission::Clipboard => "Read what you copied".into(),
         Permission::ScreenCapture => "Record your screen".into(),
         Permission::Other(words) => capitalised(words).into(),
@@ -217,7 +217,7 @@ impl RenderOnce for PermissionPrompt {
                 on_intent(intent, window, cx);
             }
         };
-        let header = CardHeader::new(format!("{} asks to", self.asked.site));
+        let header = CardHeader::new(format!("{} wants to", self.asked.site));
 
         let rows = self.asked.permissions.iter().map(|permission| {
             div()
@@ -274,7 +274,7 @@ impl RenderOnce for PermissionPrompt {
                                 div()
                                     .text_size(px(tokens::TEXT_XS))
                                     .text_color(colors.ink_2)
-                                    .child("Your answer is kept for this site."),
+                                    .child("Navi remembers your choice for this site."),
                             )
                         }),
                 ),
@@ -294,7 +294,7 @@ impl RenderOnce for PermissionPrompt {
                     )
                     .child(
                         Button::new("permission-refuse")
-                            .label("Refuse")
+                            .label("Block")
                             .variant(ButtonVariant::Outline)
                             .size(ButtonSize::Sm)
                             .shape(Shape::Rounded)
@@ -322,7 +322,7 @@ mod tests {
     #[test]
     fn what_is_asked_is_said_as_what_the_page_would_do() {
         assert_eq!(said(Permission::Camera), "Use your camera");
-        assert_eq!(said(Permission::Location), "Know where you are");
+        assert_eq!(said(Permission::Location), "Know your location");
     }
 
     #[test]

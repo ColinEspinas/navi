@@ -40,7 +40,7 @@ fn registration(program: &str) -> Vec<(String, Vec<(&'static str, String)>)> {
                 ("ApplicationName", "Navi".to_string()),
                 (
                     "ApplicationDescription",
-                    "A minimal browser that can be changed with mods.".to_string(),
+                    "A minimal browser you can change with mods.".to_string(),
                 ),
                 ("ApplicationIcon", icon.clone()),
             ],
@@ -150,10 +150,10 @@ mod platform {
 
     pub fn make_default() -> Result<(), String> {
         let program = std::env::current_exe()
-            .map_err(|error| format!("the program could not be found: {error}"))?;
+            .map_err(|error| format!("couldn't find the Navi program: {error}"))?;
         let program = program.to_string_lossy();
         for (key, values) in registration(&program) {
-            write(&key, &values).map_err(|code| format!("{key} could not be written ({code})"))?;
+            write(&key, &values).map_err(|code| format!("couldn't write {key} ({code})"))?;
         }
         // The system's settings, at Navi's page among the browsers.
         let page = wide("ms-settings:defaultapps?registeredAppUser=Navi");
@@ -280,7 +280,7 @@ mod platform {
     }
 
     pub fn make_default() -> Result<(), String> {
-        Err("Navi cannot be made the default browser on this system yet".into())
+        Err("Navi can't be set as the default browser on this system yet".into())
     }
 }
 

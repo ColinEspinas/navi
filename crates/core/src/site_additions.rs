@@ -15,20 +15,22 @@ const HOST_LENGTH: usize = 253;
 /// anything.
 pub fn problem_with(host: &str) -> Option<String> {
     if host.is_empty() {
-        return Some("no site is named".into());
+        return Some("no site given".into());
     }
     if host.len() > HOST_LENGTH {
         return Some(format!("a site's name is at most {HOST_LENGTH} characters"));
     }
     if host.contains("://") || host.contains('/') {
-        return Some("name the site alone, as github.com, without a scheme or a path".into());
+        return Some("name only the site, such as github.com, without a scheme or path".into());
     }
     let allowed = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '.';
     if !host.chars().all(allowed) {
-        return Some("a site's name has lower-case letters, digits, dots and dashes only".into());
+        return Some(
+            "a site's name can only have lowercase letters, digits, dots and dashes".into(),
+        );
     }
     if host.split('.').any(str::is_empty) {
-        return Some("a site's name has no empty part between its dots".into());
+        return Some("a site's name can't have empty parts between dots".into());
     }
     None
 }
