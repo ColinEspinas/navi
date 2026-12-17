@@ -58,6 +58,7 @@ pub fn heard(
         log::debug!("{page:?} told something of its logins that is not read: {kind}");
         return true;
     };
+    log::debug!("a frame of {page:?} at {origin} told: {kind}");
     let at = LoginFrame {
         frame: FrameId(text(frame.identifier())),
         origin,

@@ -144,19 +144,32 @@
     tell('submit', what);
   };
 
+  // The user went into a frame of this document: where its content starts,
+  // for the fields in it to be placed.
+  const enteredFrame = (frame) => {
+    const rect = apply(rectOf, frame, []);
+    tell('frame', {
+      x: rect.x + apply(clientLeft, frame, []),
+      y: rect.y + apply(clientTop, frame, []),
+      width: rect.width,
+      height: rect.height,
+    });
+  };
+  // A frame of another site runs apart from this document, which hears
+  // only that it lost the focus to it.
+  apply(listen, window, ['blur', (event) => {
+    if (!event.isTrusted || event.target !== window) return;
+    later(() => {
+      const active = doc.activeElement;
+      if (active instanceof Frame) enteredFrame(active);
+    }, 0);
+  }, true]);
+
   apply(listen, window, ['focusin', (event) => {
     if (!event.isTrusted) return;
     const target = event.target;
-    // The user went into a frame of this document: where its content
-    // starts, for the fields in it to be placed.
     if (target instanceof Frame) {
-      const rect = apply(rectOf, target, []);
-      tell('frame', {
-        x: rect.x + apply(clientLeft, target, []),
-        y: rect.y + apply(clientTop, target, []),
-        width: rect.width,
-        height: rect.height,
-      });
+      enteredFrame(target);
       return;
     }
     const role = roleOf(target);
