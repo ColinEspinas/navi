@@ -333,7 +333,7 @@ fn command_icon(command: Command) -> IconName {
         Command::KeepPeek => IconName::ArrowSquareOut,
         Command::ClosePeek => IconName::XSquare,
         Command::ShowHistory => IconName::ClockCounterClockwise,
-        Command::ShowDownloads => IconName::DownloadSimple,
+        Command::ShowDownloads | Command::ShowAllDownloads => IconName::DownloadSimple,
         Command::OpenSettings => IconName::Gear,
         Command::ShowCommands => IconName::List,
         Command::NextSpace => IconName::CaretDoubleRight,
@@ -342,5 +342,7 @@ fn command_icon(command: Command) -> IconName {
         Command::RenameSpace => IconName::PencilLine,
         Command::DeleteSpace => IconName::Trash,
         Command::FillPassword | Command::ShowPasswords => IconName::Lock,
+        Command::ShowMods => IconName::Package,
+        Command::ShowPrivacyReport => IconName::ChartBar,
     }
 }

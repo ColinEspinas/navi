@@ -106,6 +106,10 @@ impl AddressField {
             Some((Some(page @ BuiltIn::History), _)) => {
                 (IconName::ClockCounterClockwise, page.title())
             }
+            Some((Some(page @ BuiltIn::Passwords), _)) => (IconName::Lock, page.title()),
+            Some((Some(page @ BuiltIn::Mods), _)) => (IconName::Package, page.title()),
+            Some((Some(page @ BuiltIn::PrivacyReport), _)) => (IconName::ChartBar, page.title()),
+            Some((Some(page @ BuiltIn::Downloads), _)) => (IconName::DownloadSimple, page.title()),
             Some((None, url)) => (
                 // No lock where nothing was reached: the address alone
                 // promises nothing of who would have answered.
