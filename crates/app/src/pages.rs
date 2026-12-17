@@ -12,7 +12,7 @@ use engine::{
     Credentials, DialogAnswer, DialogRequestId, Edit, Engine, HostWindow, Overlay, PageId,
     PageLook, PermissionAnswer, PermissionRequestId, Rect, SignInRequestId, Storage, Zoom,
 };
-use gpui::{Bounds, Pixels, Point};
+use gpui::{App, Bounds, Focusable as _, NativeView, Pixels, Point, Window};
 use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
@@ -31,6 +31,10 @@ pub struct Pages {
     outliving: HashSet<TabId>,
     /// The colour each page paints behind its content, for those that name one.
     backgrounds: HashMap<TabId, [u8; 3]>,
+    /// The view of each page, where the system has the application put a
+    /// page's view in its window (see [`Engine::page_view`]): the shell
+    /// draws it in the page area like anything else of its own.
+    views: HashMap<TabId, NativeView>,
     area: Option<Rect>,
     /// Where the visible page starts in the window.
     origin: Point<Pixels>,
@@ -71,6 +75,7 @@ impl Pages {
             downloading: HashMap::new(),
             outliving: HashSet::new(),
             backgrounds: HashMap::new(),
+            views: HashMap::new(),
             area: None,
             origin: Point::default(),
             overlays: [None; Over::COUNT],
@@ -89,6 +94,8 @@ impl Pages {
                         true => Storage::Private,
                         false => Storage::Profile,
                     };
+                    // The page is another one, whatever its tab had before.
+                    self.views.remove(tab);
                     self.engine
                         .open_page(page_of(*tab), self.host, url, storage)
                 }
@@ -100,6 +107,7 @@ impl Pages {
                         self.engine.close_page(page_of(*tab));
                     }
                     closed.push(page_of(*tab));
+                    self.views.remove(tab);
                     self.started.remove(tab);
                     self.backgrounds.remove(tab);
                 }
@@ -109,6 +117,48 @@ impl Pages {
             self.live.apply(&op);
         }
         closed
+    }
+
+    /// Puts in the window the views of the pages that have one and are
+    /// not there yet. To be called after [`Pages::sync`].
+    pub fn attach_views(&mut self, window: &mut Window, cx: &mut App) {
+        for tab in &self.live.open {
+            if self.views.contains_key(tab) {
+                continue;
+            }
+            let Some(view) = self.engine.page_view(page_of(*tab)) else {
+                continue;
+            };
+            // SAFETY: the engine hands over a live view of the kind the
+            // window's system embeds, which is in no window yet, and leaves
+            // its place and its order to whoever it hands it to.
+            match unsafe { NativeView::new(view, window, cx) } {
+                Ok(view) => {
+                    self.views.insert(*tab, view);
+                }
+                Err(error) => log::error!("the page of {tab:?} cannot be shown: {error:#}"),
+            }
+        }
+    }
+
+    /// The view of a tab's page, to draw where the page goes. `None` where
+    /// the engine places pages in the window by itself.
+    pub fn view(&self, tab: TabId) -> Option<NativeView> {
+        self.views.get(&tab).cloned()
+    }
+
+    /// Whether pages leave the mouse to the shell: see [`Pages::set_inert`].
+    pub fn is_inert(&self) -> bool {
+        self.inert
+    }
+
+    /// Says what colour shows where the view of a tab's page has not caught
+    /// up with its place yet.
+    pub fn set_view_backdrop(&self, tab: TabId, color: [u8; 3], cx: &mut App) {
+        if let Some(view) = self.views.get(&tab) {
+            let [red, green, blue] = color.map(u32::from);
+            view.set_background(gpui::rgb(red << 16 | green << 8 | blue), cx);
+        }
     }
 
     /// A download began in the page of `tab`: the page is kept, whatever
@@ -181,7 +231,13 @@ impl Pages {
         self.started.contains(&tab)
     }
 
-    pub fn give_keyboard(&self, tab: TabId) {
+    /// Gives the keyboard to a tab's page. Where the page has a view of the
+    /// shell's toolkit, the toolkit is told too: it is what lets the view
+    /// take the keys.
+    pub fn give_keyboard(&self, tab: TabId, window: &mut Window, cx: &mut App) {
+        if let Some(view) = self.views.get(&tab) {
+            window.focus(&view.focus_handle(cx), cx);
+        }
         self.engine.focus_page(page_of(tab));
     }
 

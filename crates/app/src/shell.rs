@@ -1460,13 +1460,15 @@ impl Shell {
     /// Chooses what shows where the active tab's page has drawn nothing yet,
     /// as happens for a few frames while it is resized: the page's own
     /// background, so that the strip it has not reached reads as more of it.
-    fn sync_backdrop(&self, cx: &App) {
-        let backdrop = self
-            .session
-            .active_id()
+    fn sync_backdrop(&self, cx: &mut App) {
+        let active = self.session.active_id();
+        let backdrop = active
             .and_then(|tab| self.pages.background(tab))
             .unwrap_or_else(|| appearance::empty_page_color(cx));
         system::set_page_backdrop(backdrop);
+        if let Some(tab) = active {
+            self.pages.set_view_backdrop(tab, backdrop, cx);
+        }
     }
 
     /// Acts on the page of the active tab, when the engine holds one for it.
@@ -1493,6 +1495,7 @@ impl Shell {
                 .collect(),
         );
         let closed = self.pages.sync(&self.session);
+        self.pages.attach_views(window, cx);
         for page in closed {
             self.blocking.read(cx).forget_page(page);
             self.patience.forget(pages::tab_of(page));
@@ -2068,7 +2071,7 @@ impl Shell {
             }
             Keyboard::Page(tab) => {
                 window.focus(&self.focus_handle, cx);
-                self.pages.give_keyboard(tab);
+                self.pages.give_keyboard(tab, window, cx);
             }
             Keyboard::Shell => {
                 self.pages.take_keyboard();
@@ -2703,6 +2706,8 @@ impl Render for Shell {
             },
             Some((tab, None, None)) => Content::Page {
                 tab: tab.id(),
+                view: self.pages.view(tab.id()),
+                inert: self.pages.is_inert(),
                 pending: !self.pages.has_started(tab.id()),
                 progress: tab.is_loading().then(|| tab.progress()),
                 notice,

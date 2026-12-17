@@ -8,8 +8,10 @@ use browser_core::{
 };
 use std::path::{Path, PathBuf};
 
-/// The product has no name yet: this is the directory it keeps its data in.
-const DATA_DIRECTORY: &str = "Browser";
+/// The directory the browser keeps its data in, among those of the user's
+/// other applications. On Windows it is still the one from before the
+/// product had a name: the profiles that exist are there.
+const DATA_DIRECTORY: &str = if cfg!(windows) { "Browser" } else { "Navi" };
 
 /// Names another directory to use as the profile, for trying things out
 /// without touching one's own tabs and history.
@@ -32,9 +34,8 @@ impl Profile {
                 let directory = PathBuf::from(directory);
                 std::path::absolute(&directory).unwrap_or(directory)
             }
-            None => std::env::var_os("LOCALAPPDATA")
-                .map(PathBuf::from)
-                .context("no directory for application data: LOCALAPPDATA is not set")?
+            None => dirs::data_local_dir()
+                .context("the system names no directory for application data")?
                 .join(DATA_DIRECTORY)
                 .join("profile"),
         };

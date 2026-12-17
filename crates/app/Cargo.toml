@@ -11,6 +11,10 @@ publish.workspace = true
 name = "navi"
 path = "src/main.rs"
 
+[features]
+# See the engine's feature of the same name.
+check-only = ["engine/check-only"]
+
 [dependencies]
 anyhow.workspace = true
 blocker.workspace = true

@@ -135,12 +135,11 @@ fn start(profile: Profile, cx: &mut App) -> anyhow::Result<()> {
             cx,
         ))),
         window_min_size: Some(size(px(480.), px(360.))),
-        // Pages are drawn under the shell: the window must let them show.
-        window_background: WindowBackgroundAppearance::Transparent,
+        window_background: window_background(),
         ..Default::default()
     };
     cx.open_window(options, move |window, cx| {
-        let host = HostWindow::of(window).expect("a window on Windows has a Win32 handle");
+        let host = HostWindow::of(window).expect("the window has a handle of its system");
         system::keep_out_of_menu_mode(window);
         let shell =
             cx.new(|cx| Shell::new(engine.clone(), host, profile, settings, guard, window, cx));
@@ -161,6 +160,19 @@ fn start(profile: Profile, cx: &mut App) -> anyhow::Result<()> {
     })
     .detach_and_log_err(cx);
     Ok(())
+}
+
+/// What the window has behind what the shell draws. On Windows pages are
+/// windows of their own under the shell's, which must let them show. On
+/// macOS the toolkit sets a page's view under what it draws and opens the
+/// way to it by itself, and an opaque window is what lets it give the
+/// colour seen where a page has not caught up with its place.
+fn window_background() -> WindowBackgroundAppearance {
+    if cfg!(windows) {
+        WindowBackgroundAppearance::Transparent
+    } else {
+        WindowBackgroundAppearance::Opaque
+    }
 }
 
 /// Lets the engine work when it asks to, passes what happens in its pages on

@@ -16,8 +16,9 @@ use fndn::{
 };
 use gpui::SharedString;
 use gpui::{
-    AnyElement, App, Bounds, Div, ElementId, Hsla, IntoElement, ParentElement as _, Pixels,
-    RenderOnce, Styled as _, Window, canvas, div, prelude::FluentBuilder as _, px, relative,
+    AnyElement, App, Bounds, Div, ElementId, Hsla, InteractiveElement as _, IntoElement,
+    NativeView, ParentElement as _, Pixels, RenderOnce, Styled as _, Window, canvas, div,
+    prelude::FluentBuilder as _, px, relative,
 };
 use std::rc::Rc;
 
@@ -54,6 +55,12 @@ pub enum Content {
     /// The page of the active tab.
     Page {
         tab: TabId,
+        /// The page's view, where the shell is the one to put it in the
+        /// window: it is drawn first, under everything else of the area.
+        /// Without one the engine shows the page there by itself.
+        view: Option<NativeView>,
+        /// The page leaves the mouse to the shell.
+        inert: bool,
         /// The engine has not made the page yet: the area is filled meanwhile.
         pending: bool,
         /// How far the page has loaded, while it loads.
@@ -149,6 +156,8 @@ impl RenderOnce for PageArea {
         match self.content {
             Content::Page {
                 tab,
+                view,
+                inert,
                 pending,
                 progress,
                 notice,
@@ -174,6 +183,13 @@ impl RenderOnce for PageArea {
                     .absolute()
                     .size_full(),
                 )
+                .children(view.map(|view| div().absolute().size_full().child(view)))
+                // A page's view takes the mouse wherever nothing in front of
+                // it keeps it: while it is to leave the mouse alone, the
+                // whole of it is kept from it.
+                .when(inert, |area| {
+                    area.child(div().absolute().size_full().occlude())
+                })
                 .when(cover > 0., |area| {
                     area.child(div().absolute().inset_0().bg(faded(colors.page, cover)))
                 })
@@ -206,6 +222,8 @@ impl RenderOnce for PageArea {
                         .top(px(CORNER_TOP - floating.rise(cx)))
                         .right(px(CORNER_SIDE))
                         .opacity(floating.shown)
+                        // The pointer over it is the shell's, not the page's.
+                        .occlude()
                         .child(floating.element)
                 }))
                 .children([asking, waited].into_iter().flatten().map(|asking| {
@@ -214,6 +232,7 @@ impl RenderOnce for PageArea {
                         .top(px(CORNER_TOP - asking.rise(cx)))
                         .left(px(CORNER_START))
                         .opacity(asking.shown)
+                        .occlude()
                         .child(asking.element)
                 }))
             }
