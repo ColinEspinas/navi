@@ -463,6 +463,9 @@ pub struct Shell {
     /// The card of the peek in view is in its place, neither coming nor
     /// going: its page is shown in it.
     peek_settled: bool,
+    /// The peek last in view: once it is closed, its card is drawn from
+    /// it while it leaves.
+    peek_leaving: Option<Tab>,
     /// The tab that was active when the window was last drawn. A peek is
     /// there or not at once with the tab it is over.
     peek_under: Option<TabId>,
@@ -676,6 +679,7 @@ impl Shell {
             last_app_link: 0,
             typing: None,
             peek_settled: false,
+            peek_leaving: None,
             peek_under: None,
             settings_section: Section::default(),
             window_title: String::new(),
@@ -3309,7 +3313,23 @@ impl Render for Shell {
         };
         // The page of a peek has the whole screen: its card is not drawn.
         let peek_whole = peek.is_some_and(|peek| self.full_screen == Some(peek.id()));
-        let peeked = peek.map(|peek| {
+        // A peek that is closed leaves as its card came, empty: its page is
+        // gone at once. One kept as a tab has its page in the tab's place
+        // at once, and nothing of it is left to leave.
+        if let Some(peek) = peek {
+            self.peek_leaving = Some(peek.clone());
+        } else if peek_shown <= 0. {
+            self.peek_leaving = None;
+        }
+        let leaving = self.peek_leaving.as_ref().filter(|leaving| {
+            peek.is_none()
+                && !self
+                    .session
+                    .tabs()
+                    .iter()
+                    .any(|tab| tab.id() == leaving.id())
+        });
+        let peeked = peek.or(leaving).map(|peek| {
             // The card is filled until its page is in it, with something
             // to show.
             let pending = !self.pages.has_started(peek.id()) || !self.peek_settled;
