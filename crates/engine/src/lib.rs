@@ -319,6 +319,41 @@ pub type MoreHiding = Box<dyn FnMut(&[String], &[String]) -> String + Send>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PermissionRequestId(u64);
 
+/// What the user pointed at in a page when they asked for its menu.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pointed {
+    /// Where: across and down from the top left corner of the page, in the
+    /// units the page's area is given in, before the display's scale.
+    pub at: (i32, i32),
+    /// Where the link there leads.
+    pub link: Option<String>,
+    /// The address of the image there.
+    pub image: Option<String>,
+    /// The text selected there. Never empty, nor only blanks.
+    pub selection: Option<String>,
+    /// What can be done to the text of the field there, when it is one the
+    /// user writes in.
+    pub field: Option<Editable>,
+}
+
+/// What can be done now to the text of a field the user writes in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Editable {
+    pub can_cut: bool,
+    pub can_copy: bool,
+    pub can_paste: bool,
+    pub can_select_all: bool,
+}
+
+/// A change to the text the user is in, or a use of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edit {
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
+}
+
 /// Something a page may do only when the user allows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Permission {
@@ -383,6 +418,10 @@ pub enum PageEvent {
         current: u32,
         total: u32,
     },
+    /// The user asked for the menu of what they point at in the page, with
+    /// the other button of the pointer or the menu key. The engine shows no
+    /// menu of its own: what to offer is the application's.
+    MenuAsked(Pointed),
     /// The page has the keyboard and the application did not give it: the
     /// user pressed in the page while something else had the keys.
     TookKeyboard,
@@ -689,7 +728,25 @@ impl Engine {
 
     /// Opens the developer tools of a page, in a window of their own.
     pub fn open_dev_tools(&self, page: PageId) {
-        backend::ask(backend::Op::OpenDevTools(page));
+        backend::ask(backend::Op::OpenDevTools(page, None));
+    }
+
+    /// Opens the developer tools of a page on what is at `at` in it, as
+    /// [`Pointed::at`] says where.
+    pub fn inspect(&self, page: PageId, at: (i32, i32)) {
+        backend::ask(backend::Op::OpenDevTools(page, Some(at)));
+    }
+
+    /// Edits the text the user is in, in a page: in the field that has the
+    /// page's keys, or what is selected in the page.
+    pub fn edit(&self, page: PageId, edit: Edit) {
+        backend::ask(backend::Op::Edit(page, edit));
+    }
+
+    /// Has a page fetch `url` as a file to keep: a download as any other,
+    /// told with [`Event::Download`].
+    pub fn download(&self, page: PageId, url: &str) {
+        backend::ask(backend::Op::Download(page, url.to_string()));
     }
 }
 

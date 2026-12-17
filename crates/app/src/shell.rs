@@ -25,7 +25,8 @@ use crate::{
     keys,
     navigation::NavButtons,
     new_tab_page::{self, NewTabPage},
-    page_area::{AreaHandler, Content, Floating, Notice, PageArea},
+    page_area::{AreaHandler, Content, Floating, MenuAt, Notice, PageArea},
+    page_menu::{self, Action, Here, PageMenu},
     pages::{self, Over, Pages},
     permission_prompt::{self, Asked, Choice, PermissionPrompt},
     profile::Profile,
@@ -49,7 +50,7 @@ use browser_core::{
 };
 use engine::{
     DownloadEnd, DownloadEvent, DownloadId, Engine, FetchError, FetchId, HostWindow, PageEvent,
-    PageId, Permission, PermissionAnswer, PermissionRequestId, Zoom,
+    PageId, Permission, PermissionAnswer, PermissionRequestId, Pointed, Zoom,
 };
 use fndn::{
     ActiveTheme as _,
@@ -138,6 +139,11 @@ pub enum Intent {
     AnswerPermission(PermissionRequestId, PermissionAnswer),
     /// Put the keys on this answer of the permission prompt.
     ChooseAnswer(Choice),
+    /// The highlight of the page's menu goes to this action, or leaves.
+    PointInMenu(Option<usize>),
+    /// Take this action of the page's menu.
+    ChooseInMenu(usize),
+    DismissMenu,
     /// Forget what was decided about the permissions of this site.
     ForgetPermissions(String),
     /// Forget what was decided about the permissions of every site.
@@ -151,6 +157,8 @@ pub type IntentHandler = Rc<dyn Fn(Intent, &mut Window, &mut App)>;
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Keyboard {
     Bar,
+    /// The menu of this tab's page.
+    Menu(TabId),
     /// The permission prompt over this tab's page.
     Prompt(TabId),
     /// The find bar, open for this tab's page.
@@ -159,6 +167,23 @@ enum Keyboard {
     /// No page of a site to give them to: the shell keeps them, for its
     /// commands.
     Shell,
+}
+
+/// The menu of a page, open where the user asked for it.
+#[derive(Clone)]
+struct Menu {
+    tab: TabId,
+    /// Where in the page.
+    at: (i32, i32),
+    groups: Vec<Vec<page_menu::Item>>,
+    /// The action the highlight is on, counted through the groups.
+    highlighted: Option<usize>,
+}
+
+impl Menu {
+    fn item(&self, action: usize) -> Option<&page_menu::Item> {
+        self.groups.iter().flatten().nth(action)
+    }
 }
 
 pub struct Shell {
@@ -219,6 +244,12 @@ pub struct Shell {
     asked_last: Option<(TabId, Asked)>,
     /// The prompt is in its place: the page leaves the pointer to it.
     asking_settled: bool,
+    /// The menu of the page in view, while it is open.
+    menu: Option<Menu>,
+    /// The menu last shown, kept while it leaves.
+    menu_last: Option<Menu>,
+    /// What has the keys while the menu is open.
+    menu_focus: FocusHandle,
     /// What has the keys while they are in the prompt.
     prompt_focus: FocusHandle,
     /// The question the keys were brought to, and the answer they are on.
@@ -366,6 +397,9 @@ impl Shell {
             asking: Vec::new(),
             asked_last: None,
             asking_settled: false,
+            menu: None,
+            menu_last: None,
+            menu_focus: cx.focus_handle(),
             prompt_focus,
             answering: None,
             settings_section: Section::default(),
@@ -390,6 +424,8 @@ impl Shell {
         let panel = self.blocking_panel.take();
         // So it does the panel of the downloads.
         let downloads_were_open = std::mem::take(&mut self.downloads_open);
+        // A command closes the menu of the page.
+        self.menu = None;
         // And the permission prompt, if the keys were in it: they go where
         // the command leaves them.
         let answering = self.answering.take();
@@ -550,6 +586,23 @@ impl Shell {
                     .update(cx, |blocking, cx| blocking.forget_counts(cx));
             }
             Intent::AnswerPermission(request, answer) => self.answer_permission(request, answer),
+            Intent::PointInMenu(action) => {
+                if let Some(menu) = &mut self.menu {
+                    // Only what can be taken is pointed at.
+                    menu.highlighted =
+                        action.filter(|at| menu.item(*at).is_some_and(|item| item.enabled));
+                }
+            }
+            Intent::ChooseInMenu(action) => {
+                let chosen = self.menu.take().and_then(|menu| {
+                    let item = menu.item(action).filter(|item| item.enabled)?;
+                    Some((menu.tab, menu.at, item.action.clone()))
+                });
+                if let Some((tab, at, action)) = chosen {
+                    return self.take(tab, at, action, window, cx);
+                }
+            }
+            Intent::DismissMenu => self.menu = None,
             Intent::ChooseAnswer(choice) => {
                 if let Some((_, chosen)) = &mut self.answering {
                     *chosen = choice;
@@ -772,6 +825,7 @@ impl Shell {
             // The user pressed in the page: the keys are no longer in the
             // prompt.
             PageEvent::TookKeyboard => self.answering = None,
+            PageEvent::MenuAsked(pointed) => self.open_menu(tab, pointed),
             PageEvent::FullScreen(taken) => {
                 if !taken {
                     if self.full_screen == Some(tab) {
@@ -923,6 +977,12 @@ impl Shell {
         let session = &self.session;
         self.asking
             .retain(|asking| session.tab(asking.tab).is_some_and(|tab| tab.has_page()));
+        // A menu is of the page in view, and closes for the command bar.
+        if let Some(menu) = &self.menu
+            && (self.bar.is_some() || self.session.active_id() != Some(menu.tab))
+        {
+            self.menu = None;
+        }
         // The keys leave the prompt with its question, and for the command
         // bar.
         if let Some((request, _)) = self.answering {
@@ -935,8 +995,12 @@ impl Shell {
         }
         // The pointer is the shell's while something of its own lies over
         // the page.
-        self.pages
-            .set_inert(self.bar.is_some() || self.blocking_panel.is_some() || self.downloads_open);
+        self.pages.set_inert(
+            self.bar.is_some()
+                || self.blocking_panel.is_some()
+                || self.downloads_open
+                || self.menu.is_some(),
+        );
         self.sync_backdrop(cx);
 
         if self.keyboard != Some(self.keyboard_owner()) {
@@ -963,7 +1027,58 @@ impl Shell {
         self.asking.iter().find(|asking| asking.tab == tab.id())
     }
 
+    /// Opens the menu of a tab's page, for what the user pointed at in it.
+    fn open_menu(&mut self, tab: TabId, pointed: Pointed) {
+        let Some(shown) = self.session.active().filter(|shown| shown.id() == tab) else {
+            return;
+        };
+        let here = Here {
+            can_go_back: shown.can_go_back(),
+            can_go_forward: shown.can_go_forward(),
+        };
+        // Asked for with the pointer: it comes as a popup does.
+        self.by_keyboard = false;
+        self.menu = Some(Menu {
+            tab,
+            at: pointed.at,
+            groups: page_menu::groups(&pointed, here, &self.keymap),
+            highlighted: None,
+        });
+    }
+
+    /// Takes an action of the menu of a tab's page.
+    fn take(
+        &mut self,
+        tab: TabId,
+        at: (i32, i32),
+        action: Action,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            Action::Open(url) => {
+                self.session.open(url, Placement::OpenedBy(tab), false);
+            }
+            Action::Download(url) => self.pages.download(tab, &url),
+            Action::Copy { text, told } => {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                self.tell(tab, told, cx);
+            }
+            Action::Search(text) => {
+                let url = self.settings.search_engine().url_for(&text);
+                self.session.open(url, Placement::OpenedBy(tab), true);
+            }
+            Action::Edit(edit) => self.pages.edit(tab, edit),
+            Action::Run(command) => return self.run(command, window, cx),
+            Action::Inspect => self.pages.inspect(tab, at),
+        }
+        self.settle(window, cx);
+    }
+
     fn keyboard_owner(&self) -> Keyboard {
+        if let (None, Some(menu)) = (self.bar, &self.menu) {
+            return Keyboard::Menu(menu.tab);
+        }
         if let (None, Some(_), Some(asking)) = (self.bar, self.answering, self.prompt_in_view()) {
             return Keyboard::Prompt(asking.tab);
         }
@@ -982,6 +1097,10 @@ impl Shell {
                 self.pages.take_keyboard();
                 let bar = self.command_bar.focus_handle(cx);
                 window.focus(&bar, cx);
+            }
+            Keyboard::Menu(_) => {
+                self.pages.take_keyboard();
+                window.focus(&self.menu_focus, cx);
             }
             Keyboard::Prompt(_) => {
                 self.pages.take_keyboard();
@@ -1334,6 +1453,26 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors();
 
+        // The page's menu comes as a popup does and leaves faster, and at
+        // once when a key closed it.
+        let menu_open = self.menu.is_some();
+        if menu_open {
+            self.menu_last = self.menu.clone();
+        }
+        let menu_shown = motion::follow_from(
+            "page-menu-shown",
+            0.,
+            if menu_open { 1. } else { 0. },
+            if menu_open {
+                Timing::POPUP
+            } else {
+                Timing::FAST
+            }
+            .unless(self.by_keyboard),
+            window,
+            cx,
+        );
+
         // The find bar comes as a popup does and leaves faster. It is asked
         // for by name, so it comes the same way from the keyboard.
         let finding = self.find.is_some();
@@ -1421,6 +1560,22 @@ impl Render for Shell {
                     element: self.find_bar.clone().into_any_element(),
                     shown: find_shown,
                 }),
+                menu: self
+                    .menu_last
+                    .as_ref()
+                    .filter(|menu| menu.tab == tab.id() && menu_shown > 0.)
+                    .map(|menu| MenuAt {
+                        element: PageMenu::new(
+                            menu.groups.clone(),
+                            self.menu.as_ref().and_then(|menu| menu.highlighted),
+                            menu_open,
+                            self.menu_focus.clone(),
+                            on_intent.clone(),
+                        )
+                        .into_any_element(),
+                        at: gpui::point(px(menu.at.0 as f32), px(menu.at.1 as f32)),
+                        shown: menu_shown,
+                    }),
                 asking: self
                     .asked_last
                     .as_ref()

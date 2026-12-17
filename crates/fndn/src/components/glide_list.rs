@@ -10,6 +10,9 @@
 //! A list given a height to stay within ([`GlideList::max_height`]) scrolls,
 //! and brings the row the caller names into view.
 //!
+//! A rule can stand between two rows ([`GlideList::rule`]): the highlight
+//! passes behind it and never stands on it.
+//!
 //! Rows are all as tall as each other, which is what lets the list place the
 //! highlight without measuring. A row can take only a share of its room
 //! ([`GlideList::row_present`]): one arriving or leaving, as
@@ -38,13 +41,25 @@ pub struct GlideList {
     max_height: Option<Pixels>,
     follows: Follows,
     on_point: Option<PointHandler>,
+    /// The next row added has a rule before it.
+    rule_due: bool,
+    rule_bleed: Pixels,
 }
 
 struct Row {
     key: ElementId,
     element: AnyElement,
     presence: f32,
+    /// A rule stands before the row.
+    ruled: bool,
+    /// The pointer makes nothing of the row.
+    unpointed: bool,
 }
+
+/// What a rule takes between two rows: a line, and the space around it.
+const RULE_LINE: f32 = 1.;
+const RULE_SPACE: f32 = 4.;
+const RULE_ROOM: f32 = RULE_LINE + 2. * RULE_SPACE;
 
 enum Follows {
     Pointer,
@@ -81,7 +96,33 @@ impl GlideList {
             max_height: None,
             follows: Follows::Pointer,
             on_point: None,
+            rule_due: false,
+            rule_bleed: px(0.),
         }
+    }
+
+    /// Puts a rule before the next row added: the rows after it are another
+    /// group. It is not a row: positions do not count it.
+    pub fn rule(mut self) -> Self {
+        self.rule_due = true;
+        self
+    }
+
+    /// How far a rule runs past the list's sides: the padding of the
+    /// surface the list is in, which a rule crosses.
+    pub fn rule_bleed(mut self, bleed: Pixels) -> Self {
+        self.rule_bleed = bleed;
+        self
+    }
+
+    /// Adds a row the pointer makes nothing of: the highlight does not come
+    /// to it, and [`Self::on_point`] is not called for it.
+    pub fn row_unpointed(mut self, key: impl Into<ElementId>, row: impl IntoElement) -> Self {
+        self = self.row(key, row);
+        if let Some(row) = self.rows.last_mut() {
+            row.unpointed = true;
+        }
+        self
     }
 
     /// The space between two rows.
@@ -109,10 +150,13 @@ impl GlideList {
         row: impl IntoElement,
         presence: f32,
     ) -> Self {
+        let ruled = std::mem::take(&mut self.rule_due);
         self.rows.push(Row {
             key: key.into(),
             element: row.into_any_element(),
             presence: presence.clamp(0., 1.),
+            ruled,
+            unpointed: false,
         });
         self
     }
@@ -141,6 +185,7 @@ impl GlideList {
 impl RenderOnce for GlideList {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let color = cx.theme().colors().hover;
+        let line = cx.theme().colors().line;
         let glide = window.use_keyed_state(self.id.clone(), cx, |_, _| Glide {
             pointed: None,
             on: None,
@@ -160,6 +205,9 @@ impl RenderOnce for GlideList {
             .rows
             .iter()
             .map(|row| {
+                if row.ruled {
+                    top += px(RULE_ROOM) * row.presence;
+                }
                 let own = top;
                 top += pitch * row.presence;
                 own
@@ -263,32 +311,46 @@ impl RenderOnce for GlideList {
                         .bg(faded(color, shown)),
                 )
             })
-            .children(self.rows.into_iter().enumerate().map(|(index, row)| {
+            .children(self.rows.into_iter().enumerate().flat_map(|(index, row)| {
                 let glide = glide.clone();
                 let on_point = self.on_point.clone();
                 let key = row.key.clone();
-                div()
+                // Drawn after the highlight, so over it as it passes.
+                let rule = row.ruled.then(|| {
+                    div()
+                        .flex_none()
+                        .h(px(RULE_LINE) * row.presence)
+                        .my(px(RULE_SPACE) * row.presence)
+                        .mx(-self.rule_bleed)
+                        .bg(line)
+                        .into_any_element()
+                });
+                let slot = div()
                     .id(row.key)
                     .flex_none()
                     .h(pitch * row.presence)
                     .when(row.presence < 1., |slot| {
                         slot.overflow_hidden().opacity(row.presence)
                     })
-                    .on_hover(move |hovered, window, cx| {
-                        if !*hovered {
-                            return;
-                        }
-                        glide.update(cx, |glide, cx| {
-                            if glide.pointed.as_ref() != Some(&key) {
-                                glide.pointed = Some(key.clone());
-                                cx.notify();
+                    .when(!row.unpointed, |slot| {
+                        slot.on_hover(move |hovered, window, cx| {
+                            if !*hovered {
+                                return;
                             }
-                        });
-                        if let Some(on_point) = &on_point {
-                            on_point(index, window, cx);
-                        }
+                            glide.update(cx, |glide, cx| {
+                                if glide.pointed.as_ref() != Some(&key) {
+                                    glide.pointed = Some(key.clone());
+                                    cx.notify();
+                                }
+                            });
+                            if let Some(on_point) = &on_point {
+                                on_point(index, window, cx);
+                            }
+                        })
                     })
                     .child(row.element)
+                    .into_any_element();
+                rule.into_iter().chain(std::iter::once(slot))
             }))
     }
 }

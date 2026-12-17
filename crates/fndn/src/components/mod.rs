@@ -8,6 +8,7 @@ pub mod collapsible;
 pub mod glide_list;
 pub mod input_group;
 pub mod kbd;
+pub mod menu;
 pub mod option_row;
 pub mod popover;
 pub mod progress;

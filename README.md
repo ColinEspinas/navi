@@ -56,6 +56,13 @@ Windows only for now. What works today:
 - Full screen: a page that asks for the whole screen, as a video does, gets
   it: the window fills the screen and shows the page alone. Escape gives it
   back, and so does going to another tab.
+- The page's menu: the other button of the pointer on a page opens the
+  browser's own menu where the pointer is, with what can be done there. On a
+  link: open it in a new tab, download it, copy its address. On an image:
+  open it, save it, copy its address. On selected text: copy it, or search
+  for it. In a field: cut, copy, paste, select all. Elsewhere: back, forward,
+  reload. Always: inspect what was pointed at in the developer tools. The
+  arrows move in it, Enter takes an action and Escape closes it.
 - `Ctrl+Shift+C` copies the address of the page. That, and a page's new zoom,
   is told for a moment over the page's corner.
 - Settings (`Ctrl+,`), sorted in tabs: startup and search engine; theme,

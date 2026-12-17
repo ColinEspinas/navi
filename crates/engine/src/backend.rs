@@ -7,10 +7,10 @@
 //! a call into CEF or Win32.
 
 use crate::{
-    ColorScheme, Config, Document, DownloadEnd, DownloadEvent, DownloadId, Event, FetchError,
-    FetchId, Hider, Hiding, HostWindow, KeyPress, MoreHiding, Overlay, PageEvent, PageId, PageLook,
-    Permission, PermissionAnswer, PermissionRequestId, Rect, RequestFilter, ResourceKind,
-    ResourceRequest, StartError, Zoom, background, hiding, keys,
+    ColorScheme, Config, Document, DownloadEnd, DownloadEvent, DownloadId, Edit, Editable, Event,
+    FetchError, FetchId, Hider, Hiding, HostWindow, KeyPress, MoreHiding, Overlay, PageEvent,
+    PageId, PageLook, Permission, PermissionAnswer, PermissionRequestId, Pointed, Rect,
+    RequestFilter, ResourceKind, ResourceRequest, StartError, Zoom, background, hiding, keys,
     layout::{Arrangement, Placement},
     win32,
 };
@@ -64,7 +64,9 @@ pub enum Op {
         forward: bool,
     },
     StopFinding(PageId),
-    OpenDevTools(PageId),
+    OpenDevTools(PageId, Option<(i32, i32)>),
+    Edit(PageId, Edit),
+    Download(PageId, String),
     Fetch {
         id: FetchId,
         url: String,
@@ -579,11 +581,35 @@ fn carry_out(op: Op) {
                 stop.cancel();
             }
         }
-        Op::OpenDevTools(page) => {
+        Op::OpenDevTools(page, at) => {
             if let Some(host) = browser_of(page).and_then(|browser| browser.host()) {
                 let window = WindowInfo::default()
                     .set_as_popup(sys::HWND(std::ptr::null_mut()), "Developer tools");
-                host.show_dev_tools(Some(&window), None, Some(&BrowserSettings::default()), None);
+                let at = at.map(|(x, y)| Point { x, y });
+                host.show_dev_tools(
+                    Some(&window),
+                    None,
+                    Some(&BrowserSettings::default()),
+                    at.as_ref(),
+                );
+            }
+        }
+        Op::Edit(page, edit) => {
+            // The frame the user is in: a field of a frame inside the page
+            // is edited there.
+            let frame = browser_of(page).and_then(|browser| browser.focused_frame());
+            if let Some(frame) = frame {
+                match edit {
+                    Edit::Cut => frame.cut(),
+                    Edit::Copy => frame.copy(),
+                    Edit::Paste => frame.paste(),
+                    Edit::SelectAll => frame.select_all(),
+                }
+            }
+        }
+        Op::Download(page, url) => {
+            if let Some(host) = browser_of(page).and_then(|browser| browser.host()) {
+                host.start_download(Some(&CefString::from(url.as_str())));
             }
         }
     }
@@ -1139,6 +1165,62 @@ wrap_client! {
         fn focus_handler(&self) -> Option<FocusHandler> {
             Some(PageFocus::new(self.page))
         }
+
+        fn context_menu_handler(&self) -> Option<ContextMenuHandler> {
+            Some(PageMenus::new(self.page))
+        }
+    }
+}
+
+wrap_context_menu_handler! {
+    struct PageMenus {
+        page: PageId,
+    }
+
+    impl ContextMenuHandler {
+        /// The user asks for the menu of what they point at. CEF shows the
+        /// menu it is left with, and none when it is left with nothing: it
+        /// is emptied, and the application told what was pointed at.
+        fn on_before_context_menu(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            params: Option<&mut ContextMenuParams>,
+            model: Option<&mut MenuModel>,
+        ) {
+            if let Some(model) = model {
+                model.clear();
+            }
+            let Some(params) = params else { return };
+            let pointed = pointed(params);
+            log::debug!("{:?} is asked for its menu: {pointed:?}", self.page);
+            send_page(self.page, PageEvent::MenuAsked(pointed));
+        }
+    }
+}
+
+/// What CEF says was pointed at, in the engine's words.
+fn pointed(params: &ContextMenuParams) -> Pointed {
+    use sys::cef_context_menu_edit_state_flags_t as Can;
+    let text = |text: CefStringUserfree| CefString::from(&text).to_string();
+    let named = |address: String| Some(address).filter(|address| !address.is_empty());
+    let is_image =
+        *params.media_type().as_ref() == sys::cef_context_menu_media_type_t::CM_MEDIATYPE_IMAGE;
+    let field = (params.is_editable() != 0).then(|| {
+        let can = params.edit_state_flags().as_ref().0;
+        Editable {
+            can_cut: can & Can::CM_EDITFLAG_CAN_CUT.0 != 0,
+            can_copy: can & Can::CM_EDITFLAG_CAN_COPY.0 != 0,
+            can_paste: can & Can::CM_EDITFLAG_CAN_PASTE.0 != 0,
+            can_select_all: can & Can::CM_EDITFLAG_CAN_SELECT_ALL.0 != 0,
+        }
+    });
+    Pointed {
+        at: (params.xcoord(), params.ycoord()),
+        link: named(text(params.link_url())),
+        image: named(text(params.source_url())).filter(|_| is_image),
+        selection: Some(text(params.selection_text())).filter(|text| !text.trim().is_empty()),
+        field,
     }
 }
 

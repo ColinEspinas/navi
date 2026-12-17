@@ -51,6 +51,7 @@ pub use components::{
     glide_list::GlideList,
     input_group::InputGroup,
     kbd::{Kbd, KbdVariant},
+    menu::{MenuItem, MenuPanel},
     option_row::OptionRow,
     popover::Popover,
     progress::{Progress, ProgressSize},

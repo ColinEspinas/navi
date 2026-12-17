@@ -9,8 +9,8 @@ use browser_core::{
     pages::{self, LivePages, PageOp},
 };
 use engine::{
-    Engine, HostWindow, Overlay, PageId, PageLook, PermissionAnswer, PermissionRequestId, Rect,
-    Zoom,
+    Edit, Engine, HostWindow, Overlay, PageId, PageLook, PermissionAnswer, PermissionRequestId,
+    Rect, Zoom,
 };
 use gpui::{Bounds, Pixels};
 use std::{
@@ -270,5 +270,20 @@ impl Pages {
 
     pub fn open_dev_tools(&self, tab: TabId) {
         self.engine.open_dev_tools(page_of(tab));
+    }
+
+    /// Opens the developer tools of a tab's page on what is at `at` in it.
+    pub fn inspect(&self, tab: TabId, at: (i32, i32)) {
+        self.engine.inspect(page_of(tab), at);
+    }
+
+    /// Edits the text the user is in, in a tab's page.
+    pub fn edit(&self, tab: TabId, edit: Edit) {
+        self.engine.edit(page_of(tab), edit);
+    }
+
+    /// Has a tab's page fetch an address as a file to keep.
+    pub fn download(&self, tab: TabId, url: &str) {
+        self.engine.download(page_of(tab), url);
     }
 }

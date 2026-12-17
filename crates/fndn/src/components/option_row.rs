@@ -22,6 +22,7 @@ pub struct OptionRow {
     text: SharedString,
     description: Option<SharedString>,
     meta: Option<AnyElement>,
+    disabled: bool,
     on_click: Option<ClickHandler>,
 }
 
@@ -41,6 +42,7 @@ impl OptionRow {
             text: text.into(),
             description: None,
             meta: None,
+            disabled: false,
             on_click: None,
         }
     }
@@ -70,6 +72,12 @@ impl OptionRow {
         self
     }
 
+    /// The row cannot be chosen now: it is faint and takes no press.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
     pub fn on_click(
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -93,9 +101,15 @@ impl RenderOnce for OptionRow {
             .rounded(px(Self::RADIUS))
             .text_size(px(tokens::TEXT_DENSE))
             .text_color(colors.ink)
-            .cursor_pointer()
-            // Pressed: the background only, as every row.
-            .active(|style| style.bg(colors.hover_2))
+            .map(|row| {
+                if self.disabled {
+                    row.opacity(0.5)
+                } else {
+                    row.cursor_pointer()
+                        // Pressed: the background only, as every row.
+                        .active(|style| style.bg(colors.hover_2))
+                }
+            })
             .when_some(self.leading, |row, leading| {
                 row.child(
                     div()
@@ -108,24 +122,29 @@ impl RenderOnce for OptionRow {
                         .child(leading),
                 )
             })
-            .child(
-                div()
-                    .min_w_0()
-                    .max_w(gpui::relative(0.7))
-                    .truncate()
-                    .child(self.text),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(tokens::TEXT_XS))
-                    .text_color(colors.ink_2)
-                    .when_some(self.description, |description, text| {
-                        description.child(text)
-                    }),
-            )
+            .map(|row| match self.description {
+                // The label keeps up to 70% of the row: the description
+                // gives way to it.
+                Some(description) => row
+                    .child(
+                        div()
+                            .min_w_0()
+                            .max_w(gpui::relative(0.7))
+                            .truncate()
+                            .child(self.text),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(tokens::TEXT_XS))
+                            .text_color(colors.ink_2)
+                            .child(description),
+                    ),
+                // Alone, the label takes the free space.
+                None => row.child(div().flex_1().min_w_0().truncate().child(self.text)),
+            })
             .when_some(self.meta, |row, meta| {
                 row.child(
                     div()
@@ -135,6 +154,8 @@ impl RenderOnce for OptionRow {
                         .child(meta),
                 )
             })
-            .when_some(self.on_click, |row, handler| row.on_click(handler))
+            .when_some(self.on_click.filter(|_| !self.disabled), |row, handler| {
+                row.on_click(handler)
+            })
     }
 }
