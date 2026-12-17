@@ -7,7 +7,8 @@
 //! so every glyph stays where it was, while the texts fade and drift away and
 //! the rows narrow to squares. The page beside it follows its edge. The rows
 //! share one highlight that glides with the pointer; the active tab's row is
-//! filled. A tab that opens makes its room, and one that closes gives it back.
+//! filled, and a row that is pressed takes the same fill. A tab that opens
+//! makes its room, and one that closes gives it back.
 //! The pinned tabs come first, and a hairline rules them off from the others
 //! while there are both. A pinned tab's row has a pin where the others have
 //! their close button. A tab is dragged to another place among those of its
@@ -49,15 +50,20 @@ use gpui::{
 /// The widths of the sidebar: open, and folded to a rail.
 const WIDTH: f32 = 224.;
 const RAIL: f32 = 52.;
-const PADDING: f32 = 8.;
-/// The height of a row, and of the address field over the rows.
-pub const ROW_HEIGHT: f32 = 32.;
+/// The room around what the sidebar holds.
+pub const PADDING: f32 = 8.;
+/// The height of a row, and of the address field over the rows. The rows
+/// are those of fndn's sidebar at its small size, the size beside content
+/// set at 13px: 28px high, with 16px glyphs and the chip's corners.
+pub const ROW_HEIGHT: f32 = 28.;
 const ROW_GAP: f32 = 1.;
+const ROW_RADIUS: f32 = tokens::RADIUS_CHIP;
 /// A row's padding at its start, and the box its glyph sits in: together
-/// they put the glyph in the middle of the rail.
+/// they put the glyph in the middle of the rail. The box is the same at
+/// every size of the rows.
 const ROW_INSET: f32 = 8.;
 const GLYPH_BOX: f32 = 20.;
-const GLYPH: f32 = 18.;
+const GLYPH: f32 = 16.;
 /// The close button of a tab's row: the smallest of fndn's buttons.
 const CLOSE: f32 = 24.;
 /// The pin of a pinned tab's row, which stands where a close button would:
@@ -277,6 +283,7 @@ impl RenderOnce for Sidebar {
         )
         .font_weight(FontWeight::MEDIUM)
         .text_color(colors.ink_2)
+        .active(|row| row.bg(colors.hover_2))
         .when_some(new_tab.filter(|_| fold.copy > 0.), |row, keys| {
             row.child(
                 div()
@@ -392,7 +399,7 @@ impl RenderOnce for Sidebar {
 
         let mut list = GlideList::new("tab-list", px(ROW_HEIGHT))
             .gap(px(ROW_GAP))
-            .radius(px(tokens::RADIUS_CONTROL))
+            .radius(px(ROW_RADIUS))
             .row("new-tab-slot", new_tab_row);
         for (row, (tab, top)) in tabs.into_iter().zip(tops).enumerate() {
             // The hairline between the pinned tabs and the others.
@@ -561,7 +568,7 @@ fn row(
         .h(px(ROW_HEIGHT))
         .px(px(ROW_INSET))
         .gap(px(6.))
-        .rounded(px(tokens::RADIUS_CONTROL))
+        .rounded(px(ROW_RADIUS))
         .overflow_hidden()
         .cursor_pointer()
         .child(
@@ -595,9 +602,9 @@ fn carried(tab: &TabFace, fold: Fold, window: &mut Window, cx: &mut App) -> AnyE
     div()
         // As wide as the rows of the list.
         .w(px(RAIL + (WIDTH - RAIL) * fold.openness - 2. * PADDING))
-        .rounded(px(tokens::RADIUS_CONTROL))
+        .rounded(px(ROW_RADIUS))
         .bg(colors.surface)
-        .elevated(px(tokens::RADIUS_CONTROL), elevation(shadows.raised))
+        .elevated(px(ROW_RADIUS), elevation(shadows.raised))
         // Nothing of the shell is around it to take these from.
         .font_family(cx.theme().font_family())
         .text_size(px(tokens::TEXT_SM))
@@ -617,7 +624,7 @@ fn carried(tab: &TabFace, fold: Fold, window: &mut Window, cx: &mut App) -> AnyE
 fn landing_place(cx: &App) -> AnyElement {
     div()
         .h(px(ROW_HEIGHT))
-        .rounded(px(tokens::RADIUS_CONTROL))
+        .rounded(px(ROW_RADIUS))
         .bg(cx.theme().colors().hover_2)
         .into_any_element()
 }
@@ -647,11 +654,6 @@ fn tab_row(
     let (hovered, on_hover) = motion::hover(tab.key("tab-hover"), window, cx);
     let leading = tab.icon(GLYPH, window, cx);
 
-    let resting = if tab.asleep {
-        colors.ink_3
-    } else {
-        colors.ink_2
-    };
     let pinned = tab.pinned;
     let close = {
         let on_intent = on_intent.clone();
@@ -690,7 +692,9 @@ fn tab_row(
     row(tab.key("tab"), leading, tab.title.clone(), fold)
         .font_weight(FontWeight::MEDIUM)
         .bg(faded(colors.hover_2, active))
-        .text_color(mix(resting, colors.ink, active))
+        .text_color(mix(colors.ink_2, colors.ink, active))
+        // Pressed, the row darkens, as fndn's rows do.
+        .active(|row| row.bg(colors.hover_2))
         .on_hover(on_hover)
         // A pinned tab is not closed by a slip of the pointer: its row has
         // a pin where a close button would be.

@@ -428,11 +428,6 @@ fn strip_tab(
     );
     let (hovered, on_hover) = motion::hover(tab.key("strip-tab-hover"), window, cx);
     let titled = width >= TITLED_FROM;
-    let resting = if tab.asleep {
-        colors.ink_3
-    } else {
-        colors.ink_2
-    };
 
     let (close_hovered, on_close_hover) = motion::hover(tab.key("strip-close-hover"), window, cx);
     let close = {
@@ -484,7 +479,7 @@ fn strip_tab(
         .mr(px(GAP * presence))
         .opacity(presence)
         // Hover is a colour, as on every single-choice strip.
-        .text_color(mix(resting, colors.ink, active.max(hovered)))
+        .text_color(mix(colors.ink_2, colors.ink, active.max(hovered)))
         .cursor_pointer()
         .on_hover(on_hover)
         .when(titled && !leaving, |tab| tab.child(close))

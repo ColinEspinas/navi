@@ -19,8 +19,8 @@ use browser_core::{
     downloads::{Download, DownloadId, DownloadState},
 };
 use fndn::{
-    ActiveTheme as _, Button, ButtonSize, ButtonVariant, Icon, IconName, Popover, Progress,
-    ProgressSize, tokens,
+    ActiveTheme as _, Button, ButtonSize, ButtonVariant, EmptyState, Icon, IconName, Popover,
+    Progress, ProgressSize, tokens,
 };
 use gpui::{
     App, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement as _,
@@ -163,9 +163,18 @@ impl RenderOnce for DownloadsButton {
         };
         let button = tool("downloads", IconName::DownloadSimple)
             .progress(progress)
+            .open(open)
             .on_click(toggle)
             .when(!open, |button| button.tooltip("Downloads", shortcut));
 
+        // fndn's empty state for a popup: one quiet line, with no icon, which
+        // would push the hint under it in this width. Its own inline room is
+        // given back, so that it starts where the title does.
+        let empty = rows.is_empty().then(|| {
+            div()
+                .mx(px(-tokens::SPACE_2))
+                .child(EmptyState::new("No downloads").hint("Files you download appear here."))
+        });
         // The list scrolls past a few files; the button under it stays put.
         let list = div()
             .id("downloads-list")
@@ -174,13 +183,7 @@ impl RenderOnce for DownloadsButton {
             .gap(px(tokens::SPACE_3))
             .max_h(px(LIST_HEIGHT))
             .overflow_y_scroll()
-            .when(rows.is_empty(), |list| {
-                list.child(
-                    div()
-                        .text_color(colors.ink_2)
-                        .child("Files you download appear here."),
-                )
-            })
+            .children(empty)
             .children(rows.into_iter().map(|row| {
                 let receiving = row.state == DownloadState::Receiving;
                 // A file that is no longer there cannot be shown: its

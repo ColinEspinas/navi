@@ -29,8 +29,8 @@ use gpui::{
 /// The height of the bar that has nothing of the browser's in it.
 const BARE: f32 = 32.;
 /// The bar with the address, beside or above a sidebar: its field is level
-/// with the sidebar's first row.
-const ADDRESS: f32 = 48.;
+/// with the sidebar's first row, with the sidebar's room above and under it.
+const ADDRESS: f32 = sidebar::ROW_HEIGHT + 2. * sidebar::PADDING;
 /// The strip of tabs, and the bar with the address under it.
 /// The same room is kept over the tabs, between them and the address, and
 /// under the address: the tabs stand in the middle of their row, and the
