@@ -62,7 +62,10 @@ version see the [README](../README.md); for how it is built, see
   user opens, or a link given to the browser, goes into it. The marks stand
   at the foot of the sidebar, the one of the space shown pressed, with a
   button that makes a space; folded to a rail, the sidebar keeps the mark of
-  the space shown. A mark is pressed, or "Next space" and "Previous space"
+  the space shown. With the tabs in a strip, the strip starts with that mark,
+  which opens the menu of the spaces: each space to go to, the one shown
+  chosen, then "New space", "Rename space" and "Delete space". A mark is
+  pressed, a space chosen, or "Next space" and "Previous space"
   run from the command bar, to go to another space: its tabs come in from
   the side it is on, and only its active tab wakes. The space left keeps its
   pages as they were. "New space" and "Rename space" ask for a name, an icon
