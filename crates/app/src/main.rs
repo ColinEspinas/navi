@@ -146,8 +146,9 @@ fn hold_profile(
     } else {
         Duration::ZERO
     };
-    let alone = (ready || Lock::after_quit()).then(|| Lock::alone(profile.directory(), wait));
-    if let (Some(Some(_)), Ok(install)) = (&alone, install)
+    // Had alone, the profile has no other browser running on it.
+    let alone = Lock::alone(profile.directory(), wait);
+    if let (true, Some(_), Ok(install)) = (ready, &alone, install)
         && updates.install(install, running, wait).is_some()
     {
         // Let go before the new version wants it.
@@ -162,8 +163,13 @@ fn hold_profile(
         install.tidy();
     }
     updates.sweep(running);
-    let lock = match alone.flatten() {
-        Some(alone) => alone.share(),
+    let lock = match alone {
+        Some(alone) => {
+            // What the engine said in the last run is kept through this
+            // one: it says why that run ended, if it ended badly.
+            profile.keep_last_engine_log();
+            alone.share()
+        }
         None => Lock::shared(profile.directory()),
     };
     if let Err(error) = &lock {

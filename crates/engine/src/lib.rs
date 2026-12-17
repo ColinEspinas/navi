@@ -62,7 +62,7 @@ compile_error!("the engine supports Windows and macOS so far");
 
 mod app_link;
 mod backend;
-pub use backend::trusted_site;
+pub use backend::{LOG, trusted_site};
 mod background;
 mod hiding;
 mod keys;

@@ -34,6 +34,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// The name of the file the engine logs to, in its profile folder. It
+/// starts afresh at each start.
+pub const LOG: &str = "engine.log";
+
 /// One request of the application, waiting for the next pump.
 #[derive(Debug)]
 pub enum Op {
@@ -461,7 +465,7 @@ pub fn start(config: &Config, events: UnboundedSender<Event>) -> Result<(), Star
         cache_path: path(&config.profile_dir.join("default")),
         // Tabs are restored between runs, so the sessions of their sites are too.
         persist_session_cookies: 1,
-        log_file: path(&config.profile_dir.join("engine.log")),
+        log_file: path(&config.profile_dir.join(LOG)),
         accept_language_list: CefString::from(languages::told(&config.languages.told).as_str()),
         background_color: background,
         ..Default::default()

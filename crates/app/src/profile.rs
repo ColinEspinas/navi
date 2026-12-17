@@ -18,6 +18,8 @@ const FORMER_DATA_DIRECTORY: &str = "Browser";
 
 /// The folder of the profile in the data directory.
 const PROFILE: &str = "profile";
+/// The engine's log of the run before, beside that of this one.
+const LAST_ENGINE_LOG: &str = "engine.last.log";
 
 /// Names another directory to use as the profile, for trying things out
 /// without touching one's own tabs and history.
@@ -61,6 +63,20 @@ impl Profile {
     /// Where the web engine keeps what belongs to it: cookies, cache, site data.
     pub fn engine_directory(&self) -> PathBuf {
         self.directory.join("engine")
+    }
+
+    /// Sets aside what the engine logged in the last run, in place of what
+    /// was set aside before, for the engine starts its log afresh. To be
+    /// called only while no browser runs on the profile.
+    pub fn keep_last_engine_log(&self) {
+        let engine = self.engine_directory();
+        let last = engine.join(engine::LOG);
+        if !last.exists() {
+            return;
+        }
+        if let Err(error) = std::fs::rename(&last, engine.join(LAST_ENGINE_LOG)) {
+            log::warn!("the engine's last log could not be kept: {error}");
+        }
     }
 
     /// Where the filter lists the blocker follows are kept.
@@ -233,6 +249,28 @@ mod tests {
     fn write(path: &Path) {
         fs::create_dir_all(path.parent().expect("a file is in a folder")).expect("folder");
         fs::write(path, "{}").expect("file");
+    }
+
+    #[test]
+    fn the_engine_log_of_the_last_run_is_kept_in_place_of_the_one_before() {
+        let folder = tempfile::tempdir().expect("folder");
+        let profile = Profile {
+            directory: folder.path().to_path_buf(),
+            for_trying: true,
+        };
+        let engine = profile.engine_directory();
+        fs::create_dir_all(&engine).expect("folder");
+        fs::write(engine.join(LAST_ENGINE_LOG), "the run before last").expect("file");
+        fs::write(engine.join(engine::LOG), "the last run").expect("file");
+        profile.keep_last_engine_log();
+        assert!(!engine.join(engine::LOG).exists());
+        assert_eq!(
+            fs::read_to_string(engine.join(LAST_ENGINE_LOG)).expect("kept"),
+            "the last run"
+        );
+        // A run with nothing logged leaves the last log as it is.
+        profile.keep_last_engine_log();
+        assert!(engine.join(LAST_ENGINE_LOG).is_file());
     }
 
     #[test]

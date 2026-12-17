@@ -219,6 +219,11 @@ Two environment variables help while developing:
   and history alone.
 - `BROWSER_LOG=info|debug|trace` says more on the terminal.
 
+Chromium logs to `engine/engine.log` in the profile, and the run before is
+kept as `engine/engine.last.log`: after a crash, that is where the reason is.
+The profile is `%LOCALAPPDATA%\Navi\profile` on Windows and
+`~/Library/Application Support/Navi/profile` on macOS.
+
 ## How it is put together
 
 Six crates, each a small interface over what it hides:
