@@ -11,6 +11,7 @@
 
 use crate::{
     address_field::AddressField,
+    downloads_panel::{self, DownloadsButton},
     navigation::{self, NavButtons},
     sidebar,
     tab_strip::TabStrip,
@@ -57,6 +58,8 @@ pub struct TopBar {
     /// How far from its left end what the bar holds starts.
     inset: f32,
     address: Option<(NavButtons, AddressField)>,
+    /// The downloads, after the address.
+    downloads: Option<DownloadsButton>,
     tabs: Option<TabStrip>,
     controls: AnyElement,
 }
@@ -81,13 +84,20 @@ impl TopBar {
     }
 
     /// The width a strip of tabs may take in the bar of `top`, across a
-    /// window `window_width` wide.
-    pub fn room_for_tabs(top: Top, window_width: Pixels) -> Pixels {
+    /// window `window_width` wide, with or without the `downloads` in it.
+    pub fn room_for_tabs(top: Top, window_width: Pixels, downloads: bool) -> Pixels {
         let width = f32::from(window_width);
         let taken = match top {
             Top::Bare | Top::Address => width,
             Top::TabsOverAddress => TABS_INSET,
-            Top::OneRow => tokens::SPACE_2 + navigation::WIDTH + GAP + row_field_width(width) + GAP,
+            Top::OneRow => {
+                let downloads = if downloads {
+                    downloads_panel::WIDTH + GAP
+                } else {
+                    0.
+                };
+                tokens::SPACE_2 + navigation::WIDTH + GAP + row_field_width(width) + GAP + downloads
+            }
         };
         px((width - taken - HANDLE - window_controls::WIDTH).max(0.))
     }
@@ -98,6 +108,7 @@ impl TopBar {
             top,
             inset: tokens::SPACE_2,
             address: None,
+            downloads: None,
             tabs: None,
             controls: controls.into_any_element(),
         }
@@ -112,6 +123,12 @@ impl TopBar {
     /// Gives the bar the address to hold, with the buttons beside it.
     pub fn address(mut self, navigation: NavButtons, field: AddressField) -> Self {
         self.address = Some((navigation, field));
+        self
+    }
+
+    /// Gives the bar the downloads to hold, after the address.
+    pub fn downloads(mut self, downloads: Option<DownloadsButton>) -> Self {
+        self.downloads = downloads.map(DownloadsButton::end);
         self
     }
 
@@ -139,6 +156,7 @@ impl RenderOnce for TopBar {
             top,
             inset,
             address,
+            downloads,
             tabs,
             controls,
         } = self;
@@ -154,6 +172,7 @@ impl RenderOnce for TopBar {
                     .gap(px(GAP))
                     .children(navigation)
                     .child(div().flex_1().min_w_0().children(field))
+                    .children(downloads)
                     .child(handle().flex_none().w(px(HANDLE - GAP)))
                     .child(controls),
             ),
@@ -171,7 +190,8 @@ impl RenderOnce for TopBar {
                         .px(px(tokens::SPACE_2))
                         .gap(px(GAP))
                         .children(navigation)
-                        .child(div().flex_1().min_w_0().children(field)),
+                        .child(div().flex_1().min_w_0().children(field))
+                        .children(downloads),
                 ),
             Top::OneRow => {
                 let field_width = row_field_width(f32::from(window.viewport_size().width));
@@ -185,6 +205,10 @@ impl RenderOnce for TopBar {
                                 .w(px(field_width))
                                 .mx(px(GAP))
                                 .children(field),
+                        )
+                        .children(
+                            downloads
+                                .map(|downloads| div().flex_none().mr(px(GAP)).child(downloads)),
                         )
                         .children(tabs)
                         .child(handle().flex_1())
@@ -201,7 +225,7 @@ mod tests {
 
     #[test]
     fn a_strip_of_tabs_leaves_room_to_move_the_window_by() {
-        let room = |top, width: f32| f32::from(TopBar::room_for_tabs(top, px(width)));
+        let room = |top, width: f32| f32::from(TopBar::room_for_tabs(top, px(width), false));
         assert_eq!(
             room(Top::TabsOverAddress, 1200.),
             1200. - TABS_INSET - HANDLE - window_controls::WIDTH
@@ -212,6 +236,11 @@ mod tests {
         assert_eq!(room(Top::OneRow, 300.), 0.);
         // The bars without tabs have no room for them.
         assert_eq!(room(Top::Address, 1200.), 0.);
+        // The downloads take their room from the tabs of the one row only.
+        let with_downloads =
+            |top| f32::from(TopBar::room_for_tabs(top, px(1200.), true)) - room(top, 1200.);
+        assert_eq!(with_downloads(Top::OneRow), -(downloads_panel::WIDTH + GAP));
+        assert_eq!(with_downloads(Top::TabsOverAddress), 0.);
     }
 
     #[test]

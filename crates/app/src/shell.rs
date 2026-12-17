@@ -19,6 +19,7 @@ use crate::{
     blocking::{Blocking, Guard},
     blocking_panel::{self, BlockingPanel},
     command_bar::{CommandBar, CommandBarEvent, Listing},
+    downloads_panel::DownloadsButton,
     find_bar::{self, FindBar, FindBarEvent, Found},
     history_page::{HistoryPage, HistoryPageEvent},
     keys,
@@ -36,13 +37,17 @@ use crate::{
     window_controls::window_controls,
 };
 use browser_core::{
-    BuiltIn, Command, History, Keymap, Placement, Session, Settings, TabId, address,
+    BuiltIn, Command, Downloads, History, Keymap, Placement, Session, Settings, TabId, address,
     calendar::Clock,
+    downloads::DownloadState,
     session::PageUpdate,
     settings::{Side, Top},
     suggest::{self, Sources, Suggestion},
 };
-use engine::{Engine, FetchError, FetchId, HostWindow, PageEvent, PageId, Zoom};
+use engine::{
+    DownloadEnd, DownloadEvent, DownloadId, Engine, FetchError, FetchId, HostWindow, PageEvent,
+    PageId, Zoom,
+};
 use fndn::{
     ActiveTheme as _,
     motion::{self, Timing},
@@ -103,6 +108,14 @@ pub enum Intent {
     ForgetBlockingCounts,
     /// Show another section of the settings.
     ShowSettingsSection(Section),
+    /// The pointer was pressed outside the panel of the downloads.
+    DismissDownloads,
+    /// Stop receiving this file.
+    CancelDownload(browser_core::downloads::DownloadId),
+    /// Show this file where it is, in the system's file manager.
+    RevealDownload(browser_core::downloads::DownloadId),
+    /// Forget the downloads that have ended.
+    ClearDownloads,
     ClearHistory,
 }
 
@@ -121,6 +134,7 @@ enum Keyboard {
 }
 
 pub struct Shell {
+    engine: Rc<Engine>,
     session: Session,
     history: History,
     keymap: Keymap,
@@ -158,6 +172,12 @@ pub struct Shell {
     notice: Option<PageNotice>,
     /// The tab whose page the blocker's panel is open for.
     blocking_panel: Option<TabId>,
+    /// The files kept from pages since the browser started.
+    downloads: Downloads,
+    /// The tab each download under way was asked for in.
+    downloading: HashMap<DownloadId, TabId>,
+    /// The panel of the downloads is open.
+    downloads_open: bool,
     /// The section of the settings last on show: the settings are found as
     /// they were left.
     settings_section: Section,
@@ -260,7 +280,8 @@ impl Shell {
             history: profile.load_history(),
             keymap,
             settings,
-            pages: Pages::new(engine, host),
+            pages: Pages::new(engine.clone(), host),
+            engine,
             profile,
             icons: HashMap::new(),
             command_bar,
@@ -279,6 +300,9 @@ impl Shell {
             by_keyboard: false,
             notice: None,
             blocking_panel: None,
+            downloads: Downloads::new(),
+            downloading: HashMap::new(),
+            downloads_open: false,
             settings_section: Section::default(),
             window_title: String::new(),
             save_scheduled: false,
@@ -299,6 +323,8 @@ impl Shell {
         let active = self.session.active_id();
         // A command leaves the blocker's panel, unless it is the panel's own.
         let panel = self.blocking_panel.take();
+        // So it does the panel of the downloads.
+        let downloads_were_open = std::mem::take(&mut self.downloads_open);
         match command {
             Command::NewTab => {
                 // A tab that went nowhere yet is used again, rather than
@@ -395,6 +421,10 @@ impl Shell {
                 }
                 self.bar = None;
             }
+            Command::ShowDownloads => {
+                self.downloads_open = !downloads_were_open;
+                self.bar = None;
+            }
             Command::ShowBlocking => {
                 let page = self.session.active().filter(|tab| tab.has_page());
                 self.blocking_panel = match (panel, page) {
@@ -425,6 +455,20 @@ impl Shell {
             }
             Intent::DismissBlockingPanel => self.blocking_panel = None,
             Intent::ShowSettingsSection(section) => self.settings_section = section,
+            Intent::DismissDownloads => self.downloads_open = false,
+            // The list says it stopped when the engine does.
+            Intent::CancelDownload(download) => self.engine.cancel_download(DownloadId(download)),
+            Intent::RevealDownload(download) => {
+                if let Some(download) = self.downloads.iter().find(|one| one.id() == download) {
+                    cx.reveal_path(download.path());
+                }
+                self.downloads_open = false;
+            }
+            Intent::ClearDownloads => {
+                self.downloads.clear();
+                // An empty list has no panel to show.
+                self.downloads_open &= !self.downloads.is_empty();
+            }
             Intent::ForgetBlockingCounts => {
                 self.blocking
                     .update(cx, |blocking, cx| blocking.forget_counts(cx));
@@ -460,6 +504,101 @@ impl Shell {
         // Filter lists are all that is fetched so far.
         self.blocking
             .update(cx, |blocking, cx| blocking.fetched(fetch, result, cx));
+    }
+
+    /// Takes in what the engine tells of a file a page gives to keep.
+    pub fn download_event(
+        &mut self,
+        download: DownloadId,
+        event: DownloadEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let in_view = self.session.active_id();
+        let tell = |shell: &mut Self, text: String, cx: &mut Context<Self>| {
+            if let Some(tab) = in_view {
+                shell.tell(tab, text, cx);
+            }
+        };
+        match event {
+            DownloadEvent::Asked {
+                page,
+                name,
+                page_shows,
+                ..
+            } => {
+                // The engine asks again for a download it takes up after a
+                // break: the file goes on where it was going.
+                let going = self
+                    .downloads
+                    .receiving()
+                    .find(|one| one.id() == download.0)
+                    .map(|one| one.path().to_path_buf());
+                if let Some(path) = going {
+                    self.engine.save_download(download, path);
+                    return;
+                }
+                let directory = self.profile.downloads_directory();
+                let path = self
+                    .downloads
+                    .place(&directory, &name, |path| path.exists());
+                self.engine.save_download(download, &path);
+                self.downloads.begin(download.0, path);
+                let begun = self.downloads.iter().next().map(|begun| begun.name());
+                if let Some(name) = begun {
+                    tell(self, format!("Downloading {name}"), cx);
+                }
+                // The download is its page's: the page stays until it ends.
+                let tab = pages::tab_of(page);
+                self.pages.download_began(tab);
+                self.downloading.insert(download, tab);
+                if self.session.tab(tab).is_some() {
+                    match page_shows {
+                        // The tab was sent to the file's address and its
+                        // page stayed where it was.
+                        Some(url) => self.session.update(tab, PageUpdate::Url(url)),
+                        // A tab opened for the file alone has nothing to show.
+                        None => {
+                            self.session.close(tab);
+                            if self.session.tabs().is_empty() {
+                                self.session
+                                    .open(BuiltIn::NewTab.url(), Placement::End, true);
+                            }
+                        }
+                    }
+                    self.settle(window, cx);
+                }
+            }
+            DownloadEvent::Received {
+                bytes,
+                of,
+                per_second,
+            } => self.downloads.receive(download.0, bytes, of, per_second),
+            DownloadEvent::Ended(end) => {
+                if let Some(tab) = self.downloading.remove(&download) {
+                    self.pages.download_ended(tab);
+                }
+                let state = match end {
+                    DownloadEnd::Saved => DownloadState::Saved,
+                    DownloadEnd::Cancelled => DownloadState::Cancelled,
+                    DownloadEnd::Failed => DownloadState::Failed,
+                };
+                let said = self.downloads.end(download.0, state).and_then(|ended| {
+                    match state {
+                        DownloadState::Saved => Some(format!("{} downloaded", ended.name())),
+                        DownloadState::Failed => {
+                            Some(format!("{} could not be downloaded", ended.name()))
+                        }
+                        // The user stopped it: they know.
+                        _ => None,
+                    }
+                });
+                if let Some(said) = said {
+                    tell(self, said, cx);
+                }
+            }
+        }
+        cx.notify();
     }
 
     /// Takes in what a page reports.
@@ -622,6 +761,9 @@ impl Shell {
         if self.bar.is_some() || self.blocking_panel != in_view {
             self.blocking_panel = None;
         }
+        if self.bar.is_some() {
+            self.downloads_open = false;
+        }
         // So is the find bar.
         if self.find.is_some() && self.find != in_view {
             self.close_find(true);
@@ -629,7 +771,7 @@ impl Shell {
         // The pointer is the shell's while something of its own lies over
         // the page.
         self.pages
-            .set_inert(self.bar.is_some() || self.blocking_panel.is_some());
+            .set_inert(self.bar.is_some() || self.blocking_panel.is_some() || self.downloads_open);
         self.sync_backdrop(cx);
 
         if self.keyboard != Some(self.keyboard_owner()) {
@@ -1020,6 +1162,16 @@ impl Render for Shell {
             &self.keymap,
             on_intent.clone(),
         );
+        // The downloads have their button once there is one, or when asked for.
+        let downloads = (!self.downloads.is_empty() || self.downloads_open).then(|| {
+            DownloadsButton::new(
+                &self.downloads,
+                self.downloads_open,
+                &self.keymap,
+                on_intent.clone(),
+            )
+        });
+        let has_downloads = downloads.is_some();
         let top_bar = TopBar::new(frame.top, window_controls(window, cx));
         let sidebar = frame.sidebar.map(|side| {
             Sidebar::new(faces.clone(), &self.keymap, on_intent.clone())
@@ -1030,18 +1182,31 @@ impl Render for Shell {
                 .under_top_bar(side == Side::Right)
         });
         let (top_bar, sidebar) = match (frame.top, sidebar) {
-            (Top::Bare, Some(sidebar)) => (top_bar, Some(sidebar.address(navigation, field))),
+            (Top::Bare, Some(sidebar)) => (
+                top_bar,
+                Some(sidebar.address(navigation, field).downloads(downloads)),
+            ),
             (Top::TabsOverAddress | Top::OneRow, sidebar) => (
-                top_bar.address(navigation, field).tabs(TabStrip::new(
-                    faces,
-                    TopBar::room_for_tabs(frame.top, window.viewport_size().width),
-                    self.by_keyboard,
-                    &self.keymap,
-                    on_intent.clone(),
-                )),
+                top_bar
+                    .address(navigation, field)
+                    .downloads(downloads)
+                    .tabs(TabStrip::new(
+                        faces,
+                        TopBar::room_for_tabs(
+                            frame.top,
+                            window.viewport_size().width,
+                            has_downloads,
+                        ),
+                        self.by_keyboard,
+                        &self.keymap,
+                        on_intent.clone(),
+                    )),
                 sidebar,
             ),
-            (_, sidebar) => (top_bar.address(navigation, field), sidebar),
+            (_, sidebar) => (
+                top_bar.address(navigation, field).downloads(downloads),
+                sidebar,
+            ),
         };
         // Beside a sidebar on the left, the bar starts where the page does.
         let top_bar = match frame.sidebar {

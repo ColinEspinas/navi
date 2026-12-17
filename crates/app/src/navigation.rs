@@ -24,7 +24,8 @@ pub fn shortcut(keymap: &Keymap, command: Command) -> Option<SharedString> {
 
 /// The room the buttons take in a row.
 pub const WIDTH: f32 = 3. * TOOL + 2. * GAP;
-const GAP: f32 = 2.;
+/// What separates two of the buttons, and them from one that stands with them.
+pub const GAP: f32 = 2.;
 
 #[derive(IntoElement)]
 pub struct NavButtons {

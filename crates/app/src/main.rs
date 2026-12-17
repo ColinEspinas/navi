@@ -10,6 +10,7 @@ mod blocking;
 mod blocking_figures;
 mod blocking_panel;
 mod command_bar;
+mod downloads_panel;
 mod find_bar;
 mod history_page;
 mod keys;
@@ -151,6 +152,16 @@ async fn drive_engine(
                 Some(Event::Page(page, event)) => {
                     let delivered = window.update(cx, |_, window, cx| {
                         shell.update(cx, |shell, cx| shell.page_event(page, event, window, cx))
+                    });
+                    if !matches!(delivered, Ok(Ok(()))) {
+                        break;
+                    }
+                }
+                Some(Event::Download(download, event)) => {
+                    let delivered = window.update(cx, |_, window, cx| {
+                        shell.update(cx, |shell, cx| {
+                            shell.download_event(download, event, window, cx);
+                        })
                     });
                     if !matches!(delivered, Ok(Ok(()))) {
                         break;

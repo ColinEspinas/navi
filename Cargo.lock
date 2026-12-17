@@ -605,6 +605,7 @@ dependencies = [
  "anyhow",
  "blocker",
  "browser-core",
+ "dirs",
  "engine",
  "fndn",
  "futures",

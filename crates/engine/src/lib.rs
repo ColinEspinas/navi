@@ -51,6 +51,11 @@ pub struct PageId(pub u64);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct FetchId(pub u64);
 
+/// Names a download. The engine chooses the ids and never reuses one while
+/// it runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct DownloadId(pub u32);
+
 /// A rectangle in device pixels, relative to the host window's content.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Rect {
@@ -107,6 +112,8 @@ pub enum Event {
     Page(PageId, PageEvent),
     /// What [`Engine::fetch`] was asked for arrived, or did not.
     Fetched(FetchId, Result<Vec<u8>, FetchError>),
+    /// Something happened to a file a page gives to keep.
+    Download(DownloadId, DownloadEvent),
 }
 
 impl fmt::Debug for Event {
@@ -120,8 +127,55 @@ impl fmt::Debug for Event {
                 .field(id)
                 .field(&result.as_ref().map(Vec::len))
                 .finish(),
+            Event::Download(id, event) => f.debug_tuple("Download").field(id).field(event).finish(),
         }
     }
+}
+
+/// What happens to a download, in the order it happens: it is asked for
+/// once, then received in parts, then it ends.
+///
+/// A download belongs to the page that asked for it: closing that page
+/// before the download has ended stops it, and no end is told.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DownloadEvent {
+    /// A page gives a file to keep: a link to something that is not a page,
+    /// or one the page says is to be saved. Nothing is received until the
+    /// application says where the file goes, with [`Engine::save_download`].
+    ///
+    /// A download that broke may be taken up again by the engine, which
+    /// then asks again, under the same id.
+    Asked {
+        page: PageId,
+        url: String,
+        /// The name the file would have, as the page or its address says.
+        name: String,
+        /// The address of the document the page shows, and goes on showing:
+        /// going to a file leaves the page where it was. `None` when it
+        /// shows none: the page was opened for this download.
+        page_shows: Option<String>,
+    },
+    /// So much of the file has arrived.
+    Received {
+        bytes: u64,
+        /// The size of the whole file, when the server said it.
+        of: Option<u64>,
+        /// How fast it arrives now, in bytes per second.
+        per_second: u64,
+    },
+    /// The download is over. Nothing more is told of it.
+    Ended(DownloadEnd),
+}
+
+/// How a download ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DownloadEnd {
+    /// The whole file is where it was asked to be.
+    Saved,
+    /// It was stopped with [`Engine::cancel_download`]. No file is left.
+    Cancelled,
+    /// The transfer broke, or the file could not be written. No file is left.
+    Failed,
 }
 
 /// Why something was not fetched.
@@ -447,6 +501,19 @@ impl Engine {
             id,
             url: url.to_string(),
         });
+    }
+
+    /// Answers [`DownloadEvent::Asked`]: the file is received and written at
+    /// `path`, replacing what is there. The directory is made if it is
+    /// missing.
+    pub fn save_download(&self, id: DownloadId, path: impl Into<PathBuf>) {
+        backend::ask(backend::Op::SaveDownload(id, path.into()));
+    }
+
+    /// Stops a download that has not ended, and removes what was received
+    /// of it. It ends as [`DownloadEnd::Cancelled`].
+    pub fn cancel_download(&self, id: DownloadId) {
+        backend::ask(backend::Op::CancelDownload(id));
     }
 
     /// Opens the developer tools of a page, in a window of their own.

@@ -34,6 +34,8 @@ pub enum Command {
     OpenSettings,
     /// Shows the pages the user visited.
     ShowHistory,
+    /// Shows the files kept from pages, or puts them away.
+    ShowDownloads,
     /// Has the blocker leave the site of the active tab alone, or stop
     /// leaving it alone.
     ToggleBlocking,
@@ -76,6 +78,7 @@ impl Command {
         Command::ToggleBlocking,
         Command::ShowBlocking,
         Command::ShowHistory,
+        Command::ShowDownloads,
         Command::OpenSettings,
         Command::ShowCommands,
     ];
@@ -108,6 +111,7 @@ impl Command {
             Command::ShowCommands => "Command palette",
             Command::OpenSettings => "Settings",
             Command::ShowHistory => "History",
+            Command::ShowDownloads => "Downloads",
             Command::ToggleBlocking => "Block or allow ads on this site",
             Command::ShowBlocking => "Show what is blocked on this page",
         }

@@ -36,6 +36,11 @@ Windows only for now. What works today:
   as it is typed, says how many times it is there and steps through the
   places (`Enter`, `F3` or `Ctrl+G`; with `Shift`, backwards). A page that
   has its own use for `Ctrl+F` or `Ctrl+G` keeps it.
+- Downloads: a file a page gives is saved in the Downloads folder, under a
+  name that takes no other file's place. A button beside the address shows
+  how far the files have come, and its list (`Ctrl+J`) says the size and the
+  time left of each, stops one, or shows one in its folder. A tab opened for
+  a file alone closes by itself.
 - `Ctrl+Shift+C` copies the address of the page. That, and a page's new zoom,
   is told for a moment over the page's corner.
 - Settings (`Ctrl+,`), sorted in tabs: startup and search engine; theme,
@@ -49,9 +54,10 @@ Windows only for now. What works today:
 - Light and dark, following the system or the settings. Sites are told the
   same, so those with a dark version show it.
 
-Not built yet: mods, hiding the empty places ads leave in a page, find in
-page, downloads, permission prompts, full-screen video, changing the keymap,
-Linux and macOS.
+Not built yet: mods, hiding the empty places ads leave in a page, permission
+prompts, full-screen video, changing the keymap, Linux and macOS. The list of
+downloads is kept while the browser runs, not between runs, and a download
+under way ends when the browser is closed.
 
 ## Building
 

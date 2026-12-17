@@ -1,0 +1,267 @@
+//! The downloads: a button beside the address, ringed by how far the files
+//! being received have come, and the panel that drops from it with the list.
+//!
+//! It follows the downloads of fndn's browser: a popover with each file's
+//! glyph, name, a thin bar while it is received and one line on where it is;
+//! at the end of a row what can be done with it, to stop it or to show it in
+//! its folder; and under the list the button that clears what has ended.
+
+use crate::{
+    shell::{Intent, IntentHandler},
+    tab_face::{TOOL, tool},
+};
+use browser_core::{
+    Command, Downloads, Keymap,
+    downloads::{Download, DownloadId, DownloadState},
+};
+use fndn::{
+    ActiveTheme as _, Button, ButtonSize, ButtonVariant, Icon, IconName, Popover, Progress,
+    ProgressSize, tokens,
+};
+use gpui::{
+    App, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement as _,
+    RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, point,
+    prelude::FluentBuilder as _, px,
+};
+
+/// The room the button takes in a row.
+pub const WIDTH: f32 = TOOL;
+/// The width of the list, as fndn's has it, and the popover's padding round it.
+const LIST: f32 = 300.;
+/// What separates the panel from its button, as every popover.
+const PANEL_GAP: f32 = 6.;
+const GLYPH: f32 = 20.;
+/// How tall the list grows before it scrolls: about five files.
+const LIST_HEIGHT: f32 = 320.;
+
+/// One download, as the list shows it.
+struct Row {
+    id: DownloadId,
+    name: SharedString,
+    status: SharedString,
+    state: DownloadState,
+    /// How far it has come, when that can be said.
+    progress: Option<f32>,
+}
+
+impl Row {
+    fn of(download: &Download) -> Self {
+        Self {
+            id: download.id(),
+            name: download.name().into(),
+            status: download.status().into(),
+            state: download.state(),
+            progress: download.progress(),
+        }
+    }
+
+    /// The glyph for the kind of file its name says it is.
+    fn glyph(&self) -> IconName {
+        const ARCHIVES: [&str; 9] = ["zip", "7z", "rar", "gz", "tgz", "tar", "xz", "bz2", "zst"];
+        let extension = self
+            .name
+            .rsplit_once('.')
+            .map(|(_, extension)| extension.to_ascii_lowercase())
+            .unwrap_or_default();
+        match extension.as_str() {
+            "pdf" => IconName::FilePdf,
+            extension if ARCHIVES.contains(&extension) => IconName::Package,
+            _ => IconName::File,
+        }
+    }
+}
+
+#[derive(IntoElement)]
+pub struct DownloadsButton {
+    open: bool,
+    /// The panel hangs from the button's right end, for a button near the
+    /// window's right edge.
+    end: bool,
+    opacity: f32,
+    rows: Vec<Row>,
+    /// How far what is being received has come, while something is.
+    progress: Option<f32>,
+    any_ended: bool,
+    shortcut: Option<SharedString>,
+    on_intent: IntentHandler,
+}
+
+impl DownloadsButton {
+    pub fn new(
+        downloads: &Downloads,
+        open: bool,
+        keymap: &Keymap,
+        on_intent: IntentHandler,
+    ) -> Self {
+        Self {
+            open,
+            end: false,
+            opacity: 1.,
+            rows: downloads.iter().map(Row::of).collect(),
+            progress: downloads.progress(),
+            any_ended: downloads.any_ended(),
+            shortcut: crate::navigation::shortcut(keymap, Command::ShowDownloads),
+            on_intent,
+        }
+    }
+
+    /// Hangs the panel from the button's right end.
+    pub fn end(mut self) -> Self {
+        self.end = true;
+        self
+    }
+
+    /// How opaque the button is: the sidebar that holds it folds.
+    pub fn opacity(mut self, opacity: f32) -> Self {
+        self.opacity = opacity;
+        self
+    }
+}
+
+impl RenderOnce for DownloadsButton {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = cx.theme().colors();
+        let Self {
+            open,
+            end,
+            opacity,
+            rows,
+            progress,
+            any_ended,
+            shortcut,
+            on_intent,
+        } = self;
+        let send = |intent: fn(DownloadId) -> Intent, id: DownloadId| {
+            let on_intent = on_intent.clone();
+            move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+                on_intent(intent(id), window, cx)
+            }
+        };
+
+        // Pressing outside the open panel closes it, and the button is
+        // outside it: what the panel was when the button was pressed says
+        // whether releasing it opens the panel.
+        let pressed_open = window.use_keyed_state("downloads-press", cx, |_, _| false);
+        let note_press = {
+            let pressed_open = pressed_open.clone();
+            move |_: &MouseDownEvent, _: &mut Window, cx: &mut App| {
+                pressed_open.update(cx, |was_open, _| *was_open = open);
+            }
+        };
+        let toggle = {
+            let on_intent = on_intent.clone();
+            move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+                if !*pressed_open.read(cx) {
+                    on_intent(Intent::Run(Command::ShowDownloads), window, cx)
+                }
+            }
+        };
+        let button = tool("downloads", IconName::DownloadSimple)
+            .progress(progress)
+            .on_click(toggle)
+            .when(!open, |button| button.tooltip("Downloads", shortcut));
+
+        // The list scrolls past a few files; the button under it stays put.
+        let list = div()
+            .id("downloads-list")
+            .flex()
+            .flex_col()
+            .gap(px(tokens::SPACE_3))
+            .max_h(px(LIST_HEIGHT))
+            .overflow_y_scroll()
+            .when(rows.is_empty(), |list| {
+                list.child(
+                    div()
+                        .text_color(colors.ink_2)
+                        .child("Files you download appear here."),
+                )
+            })
+            .children(rows.into_iter().map(|row| {
+                let receiving = row.state == DownloadState::Receiving;
+                let action = match row.state {
+                    DownloadState::Receiving => Some(
+                        tool(("cancel-download", row.id as usize), IconName::X)
+                            .tooltip("Cancel download", None::<SharedString>)
+                            .on_click(send(Intent::CancelDownload, row.id)),
+                    ),
+                    DownloadState::Saved => Some(
+                        tool(("reveal-download", row.id as usize), IconName::FolderOpen)
+                            .tooltip("Show in folder", None::<SharedString>)
+                            .on_click(send(Intent::RevealDownload, row.id)),
+                    ),
+                    DownloadState::Cancelled | DownloadState::Failed => None,
+                };
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(px(tokens::SPACE_3))
+                    .child(
+                        div()
+                            .flex_none()
+                            .mt(px(2.))
+                            .text_color(colors.ink_3)
+                            .child(Icon::new(row.glyph()).size(px(GLYPH))),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(tokens::SPACE_1))
+                            // A file that did not arrive is named more quietly.
+                            .child(
+                                div()
+                                    .when(action.is_none(), |name| name.text_color(colors.ink_2))
+                                    .child(row.name),
+                            )
+                            .when(receiving, |about| {
+                                about.child(
+                                    Progress::new(("download", row.id as usize), row.progress)
+                                        .size(ProgressSize::Sm),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .text_size(px(tokens::TEXT_XS))
+                                    .text_color(colors.ink_2)
+                                    .child(row.status),
+                            ),
+                    )
+                    // The room of the button is kept where there is none:
+                    // the names of a list end at one edge.
+                    .child(div().flex_none().size(px(TOOL)).children(action))
+            }));
+        let clear = any_ended.then(|| {
+            let on_intent = on_intent.clone();
+            div().flex().child(
+                Button::new("clear-downloads")
+                    .label("Clear list")
+                    .variant(ButtonVariant::Outline)
+                    .size(ButtonSize::Sm)
+                    .on_click(move |_, window, cx| on_intent(Intent::ClearDownloads, window, cx)),
+            )
+        });
+        let content = div()
+            .flex()
+            .flex_col()
+            .gap(px(tokens::SPACE_3))
+            .pt(px(tokens::SPACE_2))
+            .child(list)
+            .children(clear);
+
+        let panel = Popover::new("downloads-panel", open)
+            .title("Downloads")
+            .width(px(LIST + 2. * tokens::SPACE_3))
+            .offset(point(px(0.), px(TOOL + PANEL_GAP)))
+            .on_dismiss(move |window, cx| on_intent(Intent::DismissDownloads, window, cx))
+            .child(content);
+        div()
+            .relative()
+            .flex_none()
+            .opacity(opacity)
+            .on_mouse_down(MouseButton::Left, note_press)
+            .child(button)
+            .child(if end { panel.end() } else { panel })
+    }
+}

@@ -14,13 +14,21 @@ const PROFILE_VARIABLE: &str = "BROWSER_PROFILE";
 
 pub struct Profile {
     directory: PathBuf,
+    /// The profile is one named for trying things out, not the user's own.
+    for_trying: bool,
 }
 
 impl Profile {
     /// Opens the user's profile, creating it the first time.
     pub fn open() -> Result<Self> {
-        let directory = match std::env::var_os(PROFILE_VARIABLE) {
-            Some(directory) => PathBuf::from(directory),
+        let named = std::env::var_os(PROFILE_VARIABLE);
+        let for_trying = named.is_some();
+        let directory = match named {
+            // Written as the system writes its own paths, whatever was typed.
+            Some(directory) => {
+                let directory = PathBuf::from(directory);
+                std::path::absolute(&directory).unwrap_or(directory)
+            }
             None => std::env::var_os("LOCALAPPDATA")
                 .map(PathBuf::from)
                 .context("no directory for application data: LOCALAPPDATA is not set")?
@@ -29,7 +37,10 @@ impl Profile {
         };
         std::fs::create_dir_all(&directory)
             .with_context(|| format!("creating the profile in {}", directory.display()))?;
-        Ok(Self { directory })
+        Ok(Self {
+            directory,
+            for_trying,
+        })
     }
 
     /// Where the web engine keeps what belongs to it: cookies, cache, site data.
@@ -40,6 +51,15 @@ impl Profile {
     /// Where the filter lists the blocker follows are kept.
     pub fn blocker_directory(&self) -> PathBuf {
         self.directory.join("blocker")
+    }
+
+    /// Where the files kept from pages go: the user's Downloads folder. A
+    /// profile for trying things out keeps them to itself, and so does one
+    /// on a system that names no such folder.
+    pub fn downloads_directory(&self) -> PathBuf {
+        dirs::download_dir()
+            .filter(|_| !self.for_trying)
+            .unwrap_or_else(|| self.directory.join("downloads"))
     }
 
     /// The tabs as they were left, or none.

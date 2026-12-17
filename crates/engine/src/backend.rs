@@ -7,9 +7,9 @@
 //! a call into CEF or Win32.
 
 use crate::{
-    ColorScheme, Config, Event, FetchError, FetchId, HostWindow, KeyPress, Overlay, PageEvent,
-    PageId, PageLook, Rect, RequestFilter, ResourceKind, ResourceRequest, StartError, Zoom,
-    background, keys,
+    ColorScheme, Config, DownloadEnd, DownloadEvent, DownloadId, Event, FetchError, FetchId,
+    HostWindow, KeyPress, Overlay, PageEvent, PageId, PageLook, Rect, RequestFilter, ResourceKind,
+    ResourceRequest, StartError, Zoom, background, keys,
     layout::{Arrangement, Placement},
     win32,
 };
@@ -19,6 +19,7 @@ use std::{
     cell::RefCell,
     collections::{HashMap, HashSet, VecDeque},
     os::raw::c_int,
+    path::PathBuf,
     sync::{
         Arc, OnceLock,
         atomic::{AtomicU32, Ordering},
@@ -64,6 +65,19 @@ pub enum Op {
         id: FetchId,
         url: String,
     },
+    SaveDownload(DownloadId, PathBuf),
+    CancelDownload(DownloadId),
+}
+
+/// A download between the moment a page asks for it and its end.
+#[derive(Default)]
+struct Download {
+    /// What says where the file goes, until it was said.
+    place: Option<BeforeDownloadCallback>,
+    /// What stops the download: Chromium gives it with each of its reports.
+    stop: Option<DownloadItemCallback>,
+    /// It is to stop as soon as there is something to stop it with.
+    cancelled: bool,
 }
 
 /// Something being fetched for the application.
@@ -107,6 +121,7 @@ struct State {
     queue: VecDeque<Op>,
     pages: HashMap<PageId, Page>,
     fetches: HashMap<FetchId, Fetch>,
+    downloads: HashMap<DownloadId, Download>,
     /// How pages look where they have not decided for themselves.
     look: PageLook,
     arrangement: Arrangement,
@@ -486,6 +501,34 @@ fn carry_out(op: Op) {
             }
         }
         Op::Fetch { id, url } => fetch(id, &url),
+        Op::SaveDownload(id, path) => {
+            let place = state(|state| state.downloads.get_mut(&id)?.place.take());
+            if let Some(place) = place {
+                // Chromium takes a whole path written as the system writes
+                // its own, and no other.
+                let path = std::path::absolute(&path).unwrap_or(path);
+                // Chromium does not make the directory. Where it cannot be
+                // made the download fails, and is told as failed.
+                if let Some(directory) = path.parent()
+                    && let Err(error) = std::fs::create_dir_all(directory)
+                {
+                    log::warn!("{} could not be made: {error}", directory.display());
+                }
+                let path = CefString::from(path.to_string_lossy().as_ref());
+                // Without Chromium's own dialog: the application chose.
+                place.cont(Some(&path), 0);
+            }
+        }
+        Op::CancelDownload(id) => {
+            let stop = state(|state| {
+                let download = state.downloads.get_mut(&id)?;
+                download.cancelled = true;
+                download.stop.clone()
+            });
+            if let Some(stop) = stop {
+                stop.cancel();
+            }
+        }
         Op::OpenDevTools(page) => {
             if let Some(host) = browser_of(page).and_then(|browser| browser.host()) {
                 let window = WindowInfo::default()
@@ -864,6 +907,127 @@ wrap_client! {
 
         fn find_handler(&self) -> Option<FindHandler> {
             Some(PageFind::new(self.page))
+        }
+
+        fn download_handler(&self) -> Option<DownloadHandler> {
+            Some(PageDownloads::new(self.page))
+        }
+    }
+}
+
+wrap_download_handler! {
+    struct PageDownloads {
+        page: PageId,
+    }
+
+    impl DownloadHandler {
+        /// Chromium asks whether the page may give a file at all, before
+        /// anything else. It may: where the file goes is asked next.
+        fn can_download(
+            &self,
+            _browser: Option<&mut Browser>,
+            _url: Option<&CefString>,
+            _request_method: Option<&CefString>,
+        ) -> c_int {
+            1
+        }
+
+        /// A page gives a file to keep. The application is asked where it
+        /// goes, and answers later: see `Op::SaveDownload`.
+        fn on_before_download(
+            &self,
+            browser: Option<&mut Browser>,
+            download_item: Option<&mut DownloadItem>,
+            suggested_name: Option<&CefString>,
+            callback: Option<&mut BeforeDownloadCallback>,
+        ) -> c_int {
+            let (Some(item), Some(callback)) = (download_item, callback) else {
+                return 0;
+            };
+            let id = DownloadId(item.id());
+            state(|state| {
+                state.downloads.entry(id).or_default().place = Some(callback.clone());
+            });
+            // What the page shows is where its last document came from: a
+            // page that has shown none has no such address, or a blank one.
+            let page_shows = browser
+                .and_then(|browser| browser.main_frame())
+                .map(|frame| CefString::from(&frame.url()).to_string())
+                .filter(|url| !url.is_empty() && url != "about:blank");
+            send(Event::Download(
+                id,
+                DownloadEvent::Asked {
+                    page: self.page,
+                    url: CefString::from(&item.url()).to_string(),
+                    name: suggested_name.map(ToString::to_string).unwrap_or_default(),
+                    page_shows,
+                },
+            ));
+            // Handled here: Chromium shows nothing of its own.
+            1
+        }
+
+        /// Chromium tells how a download goes, from before it asks where
+        /// the file goes until after it has ended.
+        fn on_download_updated(
+            &self,
+            _browser: Option<&mut Browser>,
+            download_item: Option<&mut DownloadItem>,
+            callback: Option<&mut DownloadItemCallback>,
+        ) {
+            let Some(item) = download_item else {
+                return;
+            };
+            let id = DownloadId(item.id());
+            let end = if item.is_complete() != 0 {
+                Some(DownloadEnd::Saved)
+            } else if item.is_canceled() != 0 {
+                Some(DownloadEnd::Cancelled)
+            } else if item.is_interrupted() != 0 {
+                log::warn!(
+                    "a download broke: {:?}",
+                    item.interrupt_reason()
+                );
+                Some(DownloadEnd::Failed)
+            } else {
+                None
+            };
+            // What the application knows of the download, and whether it
+            // asked to stop it before there was a way to.
+            let (known, placed, stop_now) = state(|state| {
+                if end.is_some() {
+                    let known = state.downloads.remove(&id);
+                    return (known.is_some(), true, false);
+                }
+                let Some(download) = state.downloads.get_mut(&id) else {
+                    // Not asked for yet: `on_before_download` comes first
+                    // for the application.
+                    return (false, false, false);
+                };
+                let first = download.stop.is_none();
+                download.stop = callback.as_deref().cloned();
+                (true, download.place.is_none(), download.cancelled && first)
+            });
+            if stop_now && let Some(callback) = callback {
+                callback.cancel();
+            }
+            if !known {
+                return;
+            }
+            match end {
+                Some(end) => send(Event::Download(id, DownloadEvent::Ended(end))),
+                // Nothing arrives before the application said where to.
+                None if placed => send(Event::Download(
+                    id,
+                    DownloadEvent::Received {
+                        bytes: u64::try_from(item.received_bytes()).unwrap_or(0),
+                        // Chromium says 0 for a size the server did not give.
+                        of: u64::try_from(item.total_bytes()).ok().filter(|&of| of > 0),
+                        per_second: u64::try_from(item.current_speed()).unwrap_or(0),
+                    },
+                )),
+                None => {}
+            }
         }
     }
 }

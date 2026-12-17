@@ -131,8 +131,12 @@ The bar that floats over a corner of the page while the user looks for a text in
 _Avoid_: search bar, find box, find toolbar
 
 **Notice**:
-A few words told for a moment over a corner of the page about what was just done to it: its new zoom, or that its address was copied.
+A few words told for a moment over a corner of the page about what was just done: the page's new zoom, that its address was copied, or that a download began or ended.
 _Avoid_: toast, badge, snackbar
+
+**Download**:
+A file a **Page** gives to keep, from the moment it is asked for until it is saved, stopped by the user, or broken. It belongs to the page that asked for it, which outlives its **Tab** until the download has ended.
+_Avoid_: transfer, save, fetch
 
 ### Keeping things out
 

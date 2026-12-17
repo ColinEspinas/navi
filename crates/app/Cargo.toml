@@ -10,6 +10,7 @@ publish.workspace = true
 anyhow.workspace = true
 blocker.workspace = true
 browser-core.workspace = true
+dirs.workspace = true
 engine.workspace = true
 fndn.workspace = true
 futures.workspace = true

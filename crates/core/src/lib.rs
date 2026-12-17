@@ -10,6 +10,7 @@ pub mod blocking;
 pub mod built_in;
 pub mod calendar;
 pub mod command;
+pub mod downloads;
 pub mod history;
 pub mod keymap;
 pub mod pages;
@@ -20,6 +21,7 @@ pub mod suggest;
 
 pub use built_in::BuiltIn;
 pub use command::Command;
+pub use downloads::Downloads;
 pub use history::History;
 pub use keymap::{Chord, Keymap};
 pub use session::{Placement, Session, Tab, TabId};

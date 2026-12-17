@@ -11,7 +11,8 @@
 
 use crate::{
     address_field::AddressField,
-    navigation::{NavButtons, shortcut},
+    downloads_panel::DownloadsButton,
+    navigation::{self, NavButtons, shortcut},
     shell::{Intent, IntentHandler},
     tab_face::{TOOL, TabFace, tool},
 };
@@ -55,6 +56,8 @@ pub struct Sidebar {
     /// The address and the buttons beside it, when the layout has them here
     /// and not at the top of the window.
     address: Option<(NavButtons, AddressField)>,
+    /// The downloads, beside the buttons of the address.
+    downloads: Option<DownloadsButton>,
     tabs: Vec<TabFace>,
     toggle: Option<SharedString>,
     new_tab: Option<SharedString>,
@@ -90,6 +93,7 @@ impl Sidebar {
             folded: false,
             instant: false,
             address: None,
+            downloads: None,
             tabs,
             toggle: shortcut(keymap, Command::ToggleSidebar),
             new_tab: shortcut(keymap, Command::NewTab),
@@ -119,6 +123,12 @@ impl Sidebar {
         self.address = Some((navigation, field));
         self
     }
+
+    /// Has the sidebar hold the downloads, beside the buttons of the address.
+    pub fn downloads(mut self, downloads: Option<DownloadsButton>) -> Self {
+        self.downloads = downloads;
+        self
+    }
 }
 
 impl RenderOnce for Sidebar {
@@ -129,6 +139,7 @@ impl RenderOnce for Sidebar {
             folded,
             instant,
             address,
+            downloads,
             tabs,
             toggle,
             new_tab,
@@ -182,7 +193,13 @@ impl RenderOnce for Sidebar {
                 navigation
                     .filter(|_| fold.copy > 0.)
                     .map(|navigation| navigation.opacity(fold.copy)),
-            );
+            )
+            .children(downloads.filter(|_| fold.copy > 0.).map(|downloads| {
+                div()
+                    .flex_none()
+                    .ml(px(navigation::GAP))
+                    .child(downloads.opacity(fold.copy))
+            }));
         let field = field.map(|field| {
             div()
                 .flex_none()

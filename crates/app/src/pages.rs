@@ -21,6 +21,11 @@ pub struct Pages {
     live: LivePages,
     /// The tabs whose page has been heard from: the engine has made it.
     started: HashSet<TabId>,
+    /// How many downloads each page has under way. A download stops when
+    /// its page closes: such a page is kept until they have ended.
+    downloading: HashMap<TabId, usize>,
+    /// The pages kept though their tab is gone, for their downloads.
+    outliving: HashSet<TabId>,
     /// The colour each page paints behind its content, for those that name one.
     backgrounds: HashMap<TabId, [u8; 3]>,
     area: Option<Rect>,
@@ -45,6 +50,8 @@ impl Pages {
             host,
             live: LivePages::default(),
             started: HashSet::new(),
+            downloading: HashMap::new(),
+            outliving: HashSet::new(),
             backgrounds: HashMap::new(),
             area: None,
             overlay: None,
@@ -60,7 +67,12 @@ impl Pages {
             match &op {
                 PageOp::Open { tab, url } => self.engine.open_page(page_of(*tab), self.host, url),
                 PageOp::Close { tab } => {
-                    self.engine.close_page(page_of(*tab));
+                    if self.downloading.contains_key(tab) {
+                        // Out of sight, and closed when its downloads end.
+                        self.outliving.insert(*tab);
+                    } else {
+                        self.engine.close_page(page_of(*tab));
+                    }
                     closed.push(page_of(*tab));
                     self.started.remove(tab);
                     self.backgrounds.remove(tab);
@@ -71,6 +83,27 @@ impl Pages {
             self.live.apply(&op);
         }
         closed
+    }
+
+    /// A download began in the page of `tab`: the page is kept, whatever
+    /// becomes of the tab, until [`Pages::download_ended`] is told as often.
+    pub fn download_began(&mut self, tab: TabId) {
+        *self.downloading.entry(tab).or_default() += 1;
+    }
+
+    /// A download of the page of `tab` is over. A page that was only kept
+    /// for its downloads is closed with the last of them.
+    pub fn download_ended(&mut self, tab: TabId) {
+        let Some(under_way) = self.downloading.get_mut(&tab) else {
+            return;
+        };
+        *under_way -= 1;
+        if *under_way == 0 {
+            self.downloading.remove(&tab);
+            if self.outliving.remove(&tab) {
+                self.engine.close_page(page_of(tab));
+            }
+        }
     }
 
     /// Where the visible page goes: `bounds` in the window, at the window's scale.

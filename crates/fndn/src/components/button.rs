@@ -4,7 +4,7 @@
 //! lg 36. A button with an icon and no label is square.
 
 use crate::{
-    ActiveTheme as _, Elevated as _, Icon, IconName, Tooltip, elevation,
+    ActiveTheme as _, Elevated as _, Icon, IconName, ProgressRing, Tooltip, elevation,
     motion::{self, faded, mix},
     tokens,
 };
@@ -116,6 +116,7 @@ pub struct Button {
     shape: Shape,
     muted: bool,
     disabled: bool,
+    progress: Option<f32>,
     tooltip: Option<(SharedString, Option<SharedString>)>,
     on_click: Option<ClickHandler>,
 }
@@ -131,6 +132,7 @@ impl Button {
             shape: Shape::default(),
             muted: false,
             disabled: false,
+            progress: None,
             tooltip: None,
             on_click: None,
         }
@@ -169,6 +171,13 @@ impl Button {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// Rings the button's icon with how far something has come, from 0 to
+    /// 1: the button of a task that is under way.
+    pub fn progress(mut self, progress: Option<f32>) -> Self {
+        self.progress = progress;
         self
     }
 
@@ -224,6 +233,8 @@ impl RenderOnce for Button {
         } else {
             self.size.text()
         };
+
+        let ring = ElementId::NamedChild(Arc::new(self.id.clone()), "ring".into());
 
         div()
             .id(self.id)
@@ -291,7 +302,11 @@ impl RenderOnce for Button {
                     })
             })
             .when_some(self.icon, |button, icon| {
-                button.child(Icon::new(icon).size(px(icon_size)))
+                let icon = Icon::new(icon).size(px(icon_size));
+                match self.progress {
+                    Some(progress) => button.child(ProgressRing::new(ring, progress).child(icon)),
+                    None => button.child(icon),
+                }
             })
             .when_some(self.label, |button, label| {
                 button.child(div().min_w_0().truncate().child(label))
