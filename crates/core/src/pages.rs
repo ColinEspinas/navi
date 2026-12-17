@@ -11,8 +11,13 @@ use std::collections::BTreeSet;
 /// One change to make to the engine's pages.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PageOp {
-    /// Create the tab's page and load `url` in it.
-    Open { tab: TabId, url: String },
+    /// Create the tab's page and load `url` in it. A private page keeps
+    /// what sites store apart from the other pages'.
+    Open {
+        tab: TabId,
+        url: String,
+        private: bool,
+    },
     /// Destroy the tab's page.
     Close { tab: TabId },
     /// Make this tab's page the visible one.
@@ -67,6 +72,7 @@ pub fn plan(session: &Session, live: &LivePages) -> Vec<PageOp> {
             ops.push(PageOp::Open {
                 tab: tab.id(),
                 url: tab.url().to_string(),
+                private: tab.is_private(),
             });
         }
     }
@@ -103,6 +109,21 @@ mod tests {
     }
 
     #[test]
+    fn a_private_tab_gets_a_private_page() {
+        let mut session = Session::new();
+        let mut live = LivePages::default();
+        let tab = session.open_private("https://a.example", Placement::End, true);
+        assert_eq!(
+            sync(&session, &mut live)[0],
+            PageOp::Open {
+                tab,
+                url: "https://a.example".into(),
+                private: true,
+            }
+        );
+    }
+
+    #[test]
     fn an_opened_tab_gets_a_page_that_is_shown() {
         let mut session = Session::new();
         let tab = session.open("a", Placement::End, true);
@@ -112,7 +133,8 @@ mod tests {
             [
                 PageOp::Open {
                     tab,
-                    url: "a".into()
+                    url: "a".into(),
+                    private: false,
                 },
                 PageOp::Show { tab }
             ]
@@ -148,7 +170,8 @@ mod tests {
             [
                 PageOp::Open {
                     tab,
-                    url: "https://a.example".into()
+                    url: "https://a.example".into(),
+                    private: false,
                 },
                 PageOp::Show { tab }
             ]
@@ -256,7 +279,8 @@ mod tests {
             sync(&session, &mut live),
             [PageOp::Open {
                 tab: background,
-                url: "b".into()
+                url: "b".into(),
+                private: false,
             }]
         );
         assert_eq!(live.shown, Some(first));
@@ -292,7 +316,8 @@ mod tests {
             [
                 PageOp::Open {
                     tab: active,
-                    url: "b".into()
+                    url: "b".into(),
+                    private: false,
                 },
                 PageOp::Show { tab: active }
             ]
@@ -304,7 +329,8 @@ mod tests {
             [
                 PageOp::Open {
                     tab: asleep,
-                    url: "a".into()
+                    url: "a".into(),
+                    private: false,
                 },
                 PageOp::Show { tab: asleep }
             ]

@@ -544,6 +544,21 @@ pub enum LoadFailure {
     Other,
 }
 
+/// Where a page keeps what sites store with the browser: their cookies,
+/// their storage, the cache of what was loaded, and what Chromium itself
+/// remembers of a site.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Storage {
+    /// With the profile, from one run to the next.
+    #[default]
+    Profile,
+    /// Apart from the profile and in memory only. The private pages open at
+    /// one time share it, as the tabs of one visit do; it is gone with the
+    /// last of them. What the engine is set to tell sites, and to refuse
+    /// them, holds there as everywhere.
+    Private,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum PageEvent {
     Title(String),
@@ -872,12 +887,13 @@ impl Engine {
     }
 
     /// Creates a page in `host` and loads `url` in it. The page stays hidden
-    /// until it is shown.
-    pub fn open_page(&self, page: PageId, host: HostWindow, url: &str) {
+    /// until it is shown. `storage` says where it keeps what sites store.
+    pub fn open_page(&self, page: PageId, host: HostWindow, url: &str, storage: Storage) {
         backend::ask(backend::Op::Open {
             page,
             host,
             url: url.to_string(),
+            storage,
         });
     }
 

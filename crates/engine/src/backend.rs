@@ -11,7 +11,7 @@ use crate::{
     DownloadEvent, DownloadId, Edit, Editable, Event, FetchError, FetchId, Hider, Hiding,
     HostWindow, KeyPress, Leaving, LoadFailure, MoreHiding, Overlay, PageEvent, PageId, PageLook,
     Permission, PermissionAnswer, PermissionRequestId, Pointed, Rect, RequestFilter, ResourceKind,
-    ResourceRequest, SignInRequestId, StartError, Stoppage, Zoom,
+    ResourceRequest, SignInRequestId, StartError, Stoppage, Storage, Zoom,
     app_link::is_app_link,
     background, hiding, keys,
     layout::{Arrangement, Placement},
@@ -41,6 +41,7 @@ pub enum Op {
         page: PageId,
         host: HostWindow,
         url: String,
+        storage: Storage,
     },
     Close(PageId),
     Show(PageId),
@@ -141,6 +142,8 @@ struct Page {
     /// The application asked for the page to be closed if the user agrees,
     /// and they have not said that they would rather stay.
     closing: bool,
+    /// Where the page keeps what sites store.
+    storage: Storage,
 }
 
 /// A load of a page that failed, for as long as Chromium's own document about
@@ -233,6 +236,9 @@ struct State {
     last_hiding_request: c_int,
     /// The browsers CEF has created and not yet destroyed.
     live_browsers: usize,
+    /// Where the private pages keep what sites store, while there is one.
+    /// See `private_context`.
+    private_context: Option<RequestContext>,
     /// The windows of browsers that are done closing, to destroy at the next
     /// pump. See `do_close`.
     doomed_windows: Vec<isize>,
@@ -495,7 +501,12 @@ fn carry_out(op: Op) {
     match op {
         Op::ReserveKeys(keys) => state(|state| state.reserved_keys = keys.into_iter().collect()),
         Op::TakeUnusedKeys(keys) => state(|state| state.unused_keys = keys.into_iter().collect()),
-        Op::Open { page, host, url } => open(page, host, &url),
+        Op::Open {
+            page,
+            host,
+            url,
+            storage,
+        } => open(page, host, &url, storage),
         Op::Close(page) => {
             refuse_permissions(|pending| pending.page == page);
             cancel_sign_ins(|pending| pending.page == page);
@@ -506,6 +517,7 @@ fn carry_out(op: Op) {
                 }
                 state.pages.remove(&page).and_then(|page| page.browser)
             });
+            leave_private_storage();
             if let Some(host) = browser.and_then(|browser| browser.host()) {
                 // The tools of a page that is gone have nothing to show.
                 host.close_dev_tools();
@@ -687,6 +699,7 @@ fn carry_out(op: Op) {
                 // lose. It is closed as soon as it is made.
                 Some(None) => {
                     state(|state| state.pages.remove(&page));
+                    leave_private_storage();
                     send_page(page, PageEvent::Closed);
                 }
                 None => {}
@@ -761,7 +774,7 @@ fn carry_out(op: Op) {
     }
 }
 
-fn open(page: PageId, host: HostWindow, url: &str) {
+fn open(page: PageId, host: HostWindow, url: &str, storage: Storage) {
     state(|state| {
         state.pages.insert(
             page,
@@ -779,6 +792,7 @@ fn open(page: PageId, host: HostWindow, url: &str) {
                 zoom: None,
                 naming: None,
                 closing: false,
+                storage,
             },
         )
     });
@@ -805,7 +819,22 @@ fn open(page: PageId, host: HostWindow, url: &str) {
         background_color: opaque(DOCUMENT_BACKGROUND),
         ..Default::default()
     };
-    let mut context = pages_context();
+    let mut context = match storage {
+        Storage::Profile => pages_context(),
+        Storage::Private => {
+            let context = private_context();
+            if context.is_none() {
+                // Opened with the profile's storage, it would leave there
+                // what the user was told is not kept.
+                log::error!(
+                    "{page:?} is not opened: there is nowhere apart to keep what it stores"
+                );
+                state(|state| state.pages.remove(&page));
+                return send_page(page, PageEvent::Closed);
+            }
+            context
+        }
+    };
     if context.is_none() {
         log::warn!("{page:?} is opened without its workers' requests asked about");
     }
@@ -1730,6 +1759,7 @@ wrap_life_span_handler! {
                 same_browser
             });
             if gone {
+                leave_private_storage();
                 refuse_permissions(|pending| pending.page == page);
                 cancel_sign_ins(|pending| pending.page == page);
                 end_dialogs(|pending| pending.page == page);
@@ -2930,6 +2960,43 @@ fn pages_context() -> Option<RequestContext> {
     let mut shared = request_context_get_global_context()?;
     let mut workers = WorkerRequests::new();
     request_context_cef_create_context_shared(Some(&mut shared), Some(&mut workers))
+}
+
+/// Where the private pages keep what sites store: in memory, apart from the
+/// profile. One for all the private pages open at one time, made for the
+/// first of them. The requests of their sites' workers are asked about as
+/// everywhere.
+fn private_context() -> Option<RequestContext> {
+    if let Some(context) = state(|state| state.private_context.clone()) {
+        return Some(context);
+    }
+    // With no place on disk, CEF keeps everything in memory.
+    let settings = RequestContextSettings::default();
+    let mut workers = WorkerRequests::new();
+    let context = request_context_create_context(Some(&settings), Some(&mut workers))?;
+    log::debug!("private pages have a storage of their own");
+    state(|state| state.private_context = Some(context.clone()));
+    Some(context)
+}
+
+/// Lets go of the private pages' storage once no page uses it: CEF does
+/// away with it, and all that was kept there, when the last of their
+/// browsers is closed. Private pages opened later start from nothing.
+fn leave_private_storage() {
+    let left = state(|state| {
+        let used = state
+            .pages
+            .values()
+            .any(|page| page.storage == Storage::Private);
+        if used {
+            None
+        } else {
+            state.private_context.take()
+        }
+    });
+    if left.is_some() {
+        log::debug!("the private pages' storage is let go");
+    }
 }
 
 wrap_request_handler! {

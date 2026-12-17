@@ -10,7 +10,7 @@ use browser_core::{
 };
 use engine::{
     Credentials, DialogAnswer, DialogRequestId, Edit, Engine, HostWindow, Overlay, PageId,
-    PageLook, PermissionAnswer, PermissionRequestId, Rect, SignInRequestId, Zoom,
+    PageLook, PermissionAnswer, PermissionRequestId, Rect, SignInRequestId, Storage, Zoom,
 };
 use gpui::{Bounds, Pixels, Point};
 use std::{
@@ -84,7 +84,14 @@ impl Pages {
         let mut closed = Vec::new();
         for op in pages::plan(session, &self.live) {
             match &op {
-                PageOp::Open { tab, url } => self.engine.open_page(page_of(*tab), self.host, url),
+                PageOp::Open { tab, url, private } => {
+                    let storage = match private {
+                        true => Storage::Private,
+                        false => Storage::Profile,
+                    };
+                    self.engine
+                        .open_page(page_of(*tab), self.host, url, storage)
+                }
                 PageOp::Close { tab } => {
                     if self.downloading.contains_key(tab) {
                         // Out of sight, and closed when its downloads end.
