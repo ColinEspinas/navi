@@ -6,6 +6,7 @@ use crate::KeyPress;
 const SHIFT_DOWN: u32 = 1 << 1;
 const CONTROL_DOWN: u32 = 1 << 2;
 const ALT_DOWN: u32 = 1 << 3;
+const COMMAND_DOWN: u32 = 1 << 7;
 
 /// The key press behind a key-down of the engine. `None` for a key that has
 /// no name here, such as a modifier pressed on its own.
@@ -15,6 +16,7 @@ pub fn key_press(virtual_key: i32, modifiers: u32) -> Option<KeyPress> {
         ctrl: modifiers & CONTROL_DOWN != 0,
         shift: modifiers & SHIFT_DOWN != 0,
         alt: modifiers & ALT_DOWN != 0,
+        cmd: modifiers & COMMAND_DOWN != 0,
     })
 }
 
@@ -30,6 +32,7 @@ pub fn escape() -> KeyPress {
         ctrl: false,
         shift: false,
         alt: false,
+        cmd: false,
     }
 }
 
@@ -62,6 +65,8 @@ fn key_name(virtual_key: i32) -> Option<String> {
         0xBB | 0x6B => "=",
         0xBD | 0x6D => "-",
         0xBC => ",",
+        0xDB => "[",
+        0xDD => "]",
         0xBE => ".",
         0xBF => "/",
         _ => return None,

@@ -17,6 +17,9 @@ pub struct Chord {
     pub ctrl: bool,
     pub shift: bool,
     pub alt: bool,
+    /// The Command key of a Mac's keyboard. No chord of another keyboard
+    /// holds it: its like there, the Windows key, is the system's.
+    pub cmd: bool,
 }
 
 impl Chord {
@@ -26,6 +29,78 @@ impl Chord {
             ctrl,
             shift,
             alt,
+            cmd: false,
+        }
+    }
+
+    /// The key held with what `keyboard` holds to give a command: Command
+    /// on a Mac, Control elsewhere. It is how the keys every program shares
+    /// are written, such as the one that copies.
+    pub fn primary(key: impl Into<String>, keyboard: Keyboard) -> Self {
+        let mut chord = Self::new(key, false, false, false);
+        match keyboard {
+            Keyboard::Mac => chord.cmd = true,
+            Keyboard::Pc => chord.ctrl = true,
+        }
+        chord
+    }
+
+    /// The chord as shown to someone at `keyboard`, its keys joined by `+`:
+    /// `Ctrl+Shift+T`, or `⇧+⌘+T` on a Mac, where the keys that are held
+    /// are shown by their signs and in the order its menus have them.
+    pub fn shown(&self, keyboard: Keyboard) -> String {
+        let held: [(bool, &str); 4] = match keyboard {
+            Keyboard::Pc => [
+                (self.ctrl, "Ctrl"),
+                (self.alt, "Alt"),
+                (self.shift, "Shift"),
+                (self.cmd, "Cmd"),
+            ],
+            Keyboard::Mac => [
+                (self.ctrl, "⌃"),
+                (self.alt, "⌥"),
+                (self.shift, "⇧"),
+                (self.cmd, "⌘"),
+            ],
+        };
+        let mut shown = String::new();
+        for (_, name) in held.iter().filter(|(held, _)| *held) {
+            shown.push_str(name);
+            shown.push('+');
+        }
+        match self.key.as_str() {
+            "left" => shown.push('←'),
+            "right" => shown.push('→'),
+            "pageup" => shown.push_str("Page Up"),
+            "pagedown" => shown.push_str("Page Down"),
+            key if key.chars().count() == 1 => shown.push_str(&key.to_uppercase()),
+            key => {
+                let mut name = key.to_string();
+                name[..1].make_ascii_uppercase();
+                shown.push_str(&name);
+            }
+        }
+        shown
+    }
+}
+
+/// The keyboard the browser is used with, as far as its chords go: which
+/// key is held to give a command, and how keys are shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Keyboard {
+    /// A Mac's: commands are given with Command.
+    Mac,
+    /// Any other: commands are given with Control.
+    Pc,
+}
+
+impl Keyboard {
+    /// The keyboard of the system the browser was built for.
+    pub fn here() -> Self {
+        if cfg!(target_os = "macos") {
+            Keyboard::Mac
+        } else {
+            Keyboard::Pc
         }
     }
 }
@@ -64,6 +139,7 @@ impl FromStr for Chord {
                 "ctrl" => &mut chord.ctrl,
                 "shift" => &mut chord.shift,
                 "alt" => &mut chord.alt,
+                "cmd" => &mut chord.cmd,
                 _ => return Err(error()),
             };
             if std::mem::replace(flag, true) {
@@ -75,30 +151,10 @@ impl FromStr for Chord {
 }
 
 impl fmt::Display for Chord {
-    /// The chord as shown to the user: `Ctrl+Shift+T`.
+    /// The chord as shown to the user at this system's keyboard: see
+    /// [`Chord::shown`].
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (held, name) in [
-            (self.ctrl, "Ctrl"),
-            (self.alt, "Alt"),
-            (self.shift, "Shift"),
-        ] {
-            if held {
-                write!(f, "{name}+")?;
-            }
-        }
-        let key = match self.key.as_str() {
-            "left" => "←".to_string(),
-            "right" => "→".to_string(),
-            "pageup" => "Page Up".to_string(),
-            "pagedown" => "Page Down".to_string(),
-            key if key.chars().count() == 1 => key.to_uppercase(),
-            key => {
-                let mut name = key.to_string();
-                name[..1].make_ascii_uppercase();
-                name
-            }
-        };
-        f.write_str(&key)
+        f.write_str(&self.shown(Keyboard::here()))
     }
 }
 
@@ -121,7 +177,87 @@ impl Keymap {
     /// prints, the one that pins and the one that shows a page's source are
     /// the page's first: an editor in a page has its own way to find and to
     /// print, and its own use for `ctrl-d` and `ctrl-u`.
+    ///
+    /// On a Mac they are the ones its browsers have taught instead: given
+    /// with Command, and without the function keys, which are the system's
+    /// there.
     pub fn standard() -> Self {
+        Self::standard_for(Keyboard::here())
+    }
+
+    /// The keys the browser comes with at `keyboard`.
+    pub fn standard_for(keyboard: Keyboard) -> Self {
+        match keyboard {
+            Keyboard::Pc => Self::standard_pc(),
+            Keyboard::Mac => Self::standard_mac(),
+        }
+    }
+
+    fn standard_mac() -> Self {
+        let mut keymap = Self::default();
+        let bindings = [
+            ("cmd-t", Command::NewTab),
+            ("cmd-shift-n", Command::NewPrivateTab),
+            ("cmd-w", Command::CloseTab),
+            ("cmd-shift-t", Command::ReopenClosedTab),
+            ("ctrl-tab", Command::NextTab),
+            ("cmd-alt-right", Command::NextTab),
+            ("ctrl-pagedown", Command::NextTab),
+            ("ctrl-shift-tab", Command::PreviousTab),
+            ("cmd-alt-left", Command::PreviousTab),
+            ("ctrl-pageup", Command::PreviousTab),
+            ("ctrl-shift-pageup", Command::MoveTabEarlier),
+            ("ctrl-shift-pagedown", Command::MoveTabLater),
+            ("cmd-d", Command::TogglePinned),
+            ("cmd-9", Command::SelectLastTab),
+            ("cmd-l", Command::EditAddress),
+            ("cmd-shift-c", Command::CopyAddress),
+            ("cmd-p", Command::Print),
+            ("cmd-f", Command::FindInPage),
+            ("cmd-g", Command::FindNext),
+            ("cmd-shift-g", Command::FindPrevious),
+            ("cmd-shift-b", Command::ToggleSidebar),
+            ("ctrl-cmd-f", Command::ToggleFullScreen),
+            ("cmd-[", Command::Back),
+            ("cmd-]", Command::Forward),
+            ("cmd-r", Command::Reload),
+            ("cmd-shift-r", Command::ReloadFresh),
+            ("cmd-=", Command::ZoomIn),
+            ("cmd--", Command::ZoomOut),
+            ("cmd-0", Command::ResetZoom),
+            ("cmd-alt-i", Command::OpenDevTools),
+            ("cmd-alt-u", Command::ViewSource),
+            ("cmd-shift-p", Command::ShowCommands),
+            ("cmd-y", Command::ShowHistory),
+            ("cmd-shift-j", Command::ShowDownloads),
+            ("ctrl-shift-a", Command::GoToPrompt),
+            ("cmd-,", Command::OpenSettings),
+        ];
+        for (chord, command) in bindings {
+            keymap.bind(
+                chord.parse().expect("the standard chords are well formed"),
+                command,
+            );
+        }
+        for position in 1..=8u8 {
+            let chord = Chord::primary(position.to_string(), Keyboard::Mac);
+            keymap.bind(chord, Command::SelectTab(position));
+        }
+        // The same chords as at another keyboard, as a Mac has them.
+        keymap.page_first = [
+            "cmd-d",
+            "cmd-p",
+            "cmd-alt-u",
+            "cmd-f",
+            "cmd-g",
+            "cmd-shift-g",
+        ]
+        .map(|chord| chord.parse().expect("the standard chords are well formed"))
+        .to_vec();
+        keymap
+    }
+
+    fn standard_pc() -> Self {
         let mut keymap = Self::default();
         let bindings = [
             ("ctrl-t", Command::NewTab),
@@ -262,13 +398,74 @@ mod tests {
     }
 
     #[test]
+    fn a_mac_gives_its_commands_with_command() {
+        let (mac, pc) = (
+            Keymap::standard_for(Keyboard::Mac),
+            Keymap::standard_for(Keyboard::Pc),
+        );
+        assert_eq!(mac.command_for(&chord("cmd-t")), Some(Command::NewTab));
+        assert_eq!(
+            mac.command_for(&chord("cmd-3")),
+            Some(Command::SelectTab(3))
+        );
+        assert_eq!(mac.command_for(&chord("ctrl-t")), None);
+        // Going from tab to tab is with Control there too.
+        assert_eq!(mac.command_for(&chord("ctrl-tab")), Some(Command::NextTab));
+        // Every command with keys at one keyboard has some at the other.
+        for (keymap, other) in [(&pc, &mac), (&mac, &pc)] {
+            for bound in keymap.chords() {
+                let command = keymap.command_for(bound).expect("a bound chord");
+                assert!(
+                    other.chord_for(command).is_some(),
+                    "{command:?} has no keys"
+                );
+            }
+        }
+        // The keys that are the system's on a Mac are left to it.
+        for taken in ["cmd-q", "cmd-h", "cmd-m", "cmd-tab", "cmd-space"] {
+            assert_eq!(mac.command_for(&chord(taken)), None, "{taken}");
+        }
+        // The same commands are the page's first at both.
+        let page_first = |keymap: &Keymap| {
+            let mut commands: Vec<String> = keymap
+                .page_first()
+                .filter_map(|chord| keymap.command_for(chord))
+                .map(|command| format!("{command:?}"))
+                .collect();
+            commands.sort();
+            commands.dedup();
+            commands
+        };
+        assert_eq!(page_first(&mac), page_first(&pc));
+    }
+
+    #[test]
+    fn a_chord_is_shown_as_its_keyboard_writes_it() {
+        let reopen = chord("ctrl-shift-t");
+        assert_eq!(reopen.shown(Keyboard::Pc), "Ctrl+Shift+T");
+        assert_eq!(chord("cmd-shift-t").shown(Keyboard::Mac), "⇧+⌘+T");
+        assert_eq!(chord("ctrl-cmd-f").shown(Keyboard::Mac), "⌃+⌘+F");
+        assert_eq!(chord("cmd-alt-left").shown(Keyboard::Mac), "⌥+⌘+←");
+        assert_eq!(chord("cmd-,").shown(Keyboard::Mac), "⌘+,");
+        // What copies is held with the key that gives commands.
+        assert_eq!(
+            Chord::primary("c", Keyboard::Pc).shown(Keyboard::Pc),
+            "Ctrl+C"
+        );
+        assert_eq!(
+            Chord::primary("c", Keyboard::Mac).shown(Keyboard::Mac),
+            "⌘+C"
+        );
+    }
+
+    #[test]
     fn a_key_is_named_the_same_in_any_case() {
         assert_eq!(Chord::new("T", true, false, false), chord("ctrl-t"));
     }
 
     #[test]
     fn the_standard_keys_run_their_commands() {
-        let keymap = Keymap::standard();
+        let keymap = Keymap::standard_for(Keyboard::Pc);
         assert_eq!(keymap.command_for(&chord("ctrl-t")), Some(Command::NewTab));
         assert_eq!(
             keymap.command_for(&chord("ctrl-3")),
@@ -287,7 +484,7 @@ mod tests {
 
     #[test]
     fn the_keys_that_go_to_the_next_tab_move_the_tab_with_shift() {
-        let keymap = Keymap::standard();
+        let keymap = Keymap::standard_for(Keyboard::Pc);
         assert_eq!(
             keymap.command_for(&chord("ctrl-shift-pageup")),
             Some(Command::MoveTabEarlier)
@@ -302,13 +499,13 @@ mod tests {
         }
         let shown = keymap
             .chord_for(Command::MoveTabLater)
-            .map(ToString::to_string);
+            .map(|chord| chord.shown(Keyboard::Pc));
         assert_eq!(shown.as_deref(), Some("Ctrl+Shift+Page Down"));
     }
 
     #[test]
     fn a_private_tab_has_a_chord_no_page_takes() {
-        let keymap = Keymap::standard();
+        let keymap = Keymap::standard_for(Keyboard::Pc);
         let private = chord("ctrl-shift-n");
         assert_eq!(keymap.command_for(&private), Some(Command::NewPrivateTab));
         assert!(keymap.page_first().all(|chord| *chord != private));
@@ -316,7 +513,7 @@ mod tests {
 
     #[test]
     fn the_chord_that_pins_is_the_page_s_first() {
-        let keymap = Keymap::standard();
+        let keymap = Keymap::standard_for(Keyboard::Pc);
         let pin = chord("ctrl-d");
         assert_eq!(keymap.command_for(&pin), Some(Command::TogglePinned));
         // A page that duplicates with it, or ends a terminal's input, keeps
@@ -325,13 +522,13 @@ mod tests {
         assert!(keymap.reserved().all(|chord| *chord != pin));
         let shown = keymap
             .chord_for(Command::TogglePinned)
-            .map(ToString::to_string);
+            .map(|chord| chord.shown(Keyboard::Pc));
         assert_eq!(shown.as_deref(), Some("Ctrl+D"));
     }
 
     #[test]
     fn the_chord_that_shows_a_page_s_source_is_the_page_s_first() {
-        let keymap = Keymap::standard();
+        let keymap = Keymap::standard_for(Keyboard::Pc);
         let source = chord("ctrl-u");
         assert_eq!(keymap.command_for(&source), Some(Command::ViewSource));
         // A page that underlines with it, or clears a line of a terminal,
@@ -340,7 +537,7 @@ mod tests {
         assert!(keymap.reserved().all(|chord| *chord != source));
         let shown = keymap
             .chord_for(Command::ViewSource)
-            .map(ToString::to_string);
+            .map(|chord| chord.shown(Keyboard::Pc));
         assert_eq!(shown.as_deref(), Some("Ctrl+U"));
     }
 
@@ -348,7 +545,7 @@ mod tests {
     fn duplicating_a_tab_has_no_chord_until_it_is_given_one() {
         // Browsers have taught no chord for it: it is run by its name, in
         // the command bar.
-        let mut keymap = Keymap::standard();
+        let mut keymap = Keymap::standard_for(Keyboard::Pc);
         assert_eq!(keymap.chord_for(Command::DuplicateTab), None);
         assert!(
             keymap
@@ -363,13 +560,13 @@ mod tests {
         );
         let shown = keymap
             .chord_for(Command::DuplicateTab)
-            .map(ToString::to_string);
+            .map(|chord| chord.shown(Keyboard::Pc));
         assert_eq!(shown.as_deref(), Some("Ctrl+Shift+K"));
     }
 
     #[test]
     fn chords_that_web_applications_use_are_left_to_the_page() {
-        let keymap = Keymap::standard();
+        let keymap = Keymap::standard_for(Keyboard::Pc);
         for text in ["ctrl-k", "ctrl-b", "ctrl-s"] {
             assert_eq!(keymap.command_for(&chord(text)), None, "{text} is taken");
         }
@@ -377,7 +574,7 @@ mod tests {
 
     #[test]
     fn the_key_that_gives_the_whole_screen_is_not_a_page_s() {
-        let keymap = Keymap::standard();
+        let keymap = Keymap::standard_for(Keyboard::Pc);
         let full_screen = chord("f11");
         assert_eq!(
             keymap.command_for(&full_screen),
@@ -389,7 +586,7 @@ mod tests {
 
     #[test]
     fn the_chord_that_prints_is_the_page_s_first() {
-        let keymap = Keymap::standard();
+        let keymap = Keymap::standard_for(Keyboard::Pc);
         let print = chord("ctrl-p");
         assert_eq!(keymap.command_for(&print), Some(Command::Print));
         assert!(keymap.page_first().any(|chord| *chord == print));
@@ -398,7 +595,7 @@ mod tests {
 
     #[test]
     fn the_chords_that_find_are_the_page_s_first() {
-        let keymap = Keymap::standard();
+        let keymap = Keymap::standard_for(Keyboard::Pc);
         let find = chord("ctrl-f");
         assert_eq!(keymap.command_for(&find), Some(Command::FindInPage));
         for text in ["ctrl-f", "ctrl-g", "ctrl-shift-g"] {
@@ -423,7 +620,7 @@ mod tests {
 
     #[test]
     fn binding_a_chord_again_replaces_its_command() {
-        let mut keymap = Keymap::standard();
+        let mut keymap = Keymap::standard_for(Keyboard::Pc);
         keymap.bind(chord("ctrl-t"), Command::Reload);
         assert_eq!(keymap.command_for(&chord("ctrl-t")), Some(Command::Reload));
         assert_eq!(
@@ -437,10 +634,14 @@ mod tests {
 
     #[test]
     fn a_command_shows_its_first_chord() {
-        let keymap = Keymap::standard();
-        let shown = keymap.chord_for(Command::Reload).map(ToString::to_string);
+        let keymap = Keymap::standard_for(Keyboard::Pc);
+        let shown = keymap
+            .chord_for(Command::Reload)
+            .map(|chord| chord.shown(Keyboard::Pc));
         assert_eq!(shown.as_deref(), Some("Ctrl+R"));
-        let back = keymap.chord_for(Command::Back).map(ToString::to_string);
+        let back = keymap
+            .chord_for(Command::Back)
+            .map(|chord| chord.shown(Keyboard::Pc));
         assert_eq!(back.as_deref(), Some("Alt+←"));
         assert_eq!(chord("ctrl-shift-tab").to_string(), "Ctrl+Shift+Tab");
         assert_eq!(chord("f12").to_string(), "F12");

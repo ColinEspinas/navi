@@ -27,7 +27,7 @@ pub use built_in::BuiltIn;
 pub use command::Command;
 pub use downloads::Downloads;
 pub use history::History;
-pub use keymap::{Chord, Keymap};
+pub use keymap::{Chord, Keyboard, Keymap};
 pub use permissions::Permissions;
 pub use session::{Placement, Session, Tab, TabId};
 pub use settings::Settings;

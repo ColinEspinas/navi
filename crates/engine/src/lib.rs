@@ -123,6 +123,8 @@ pub struct KeyPress {
     pub ctrl: bool,
     pub shift: bool,
     pub alt: bool,
+    /// The Command key of a Mac's keyboard.
+    pub cmd: bool,
 }
 
 /// The application's window, in which pages are shown.

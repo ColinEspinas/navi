@@ -10,7 +10,7 @@ use crate::{
     context_menu::{Action, Item},
     navigation::shortcut,
 };
-use browser_core::{Command, Keymap};
+use browser_core::{Chord, Command, Keyboard, Keymap};
 use engine::{Edit, Editable, Misspelling, Pointed};
 
 /// The most of a selected text that the menu repeats.
@@ -63,7 +63,7 @@ pub fn groups(pointed: &Pointed, here: Here, keymap: &Keymap) -> Vec<Vec<Item>> 
         groups.push(edits(field));
     } else if let Some(selection) = pointed.selection.as_deref().map(one_line) {
         groups.push(vec![
-            Item::new("Copy", Action::Edit(Edit::Copy)).keys(Some("Ctrl+C")),
+            Item::new("Copy", Action::Edit(Edit::Copy)).keys(held("c")),
             Item::new(
                 format!("Search for \u{201c}{}\u{201d}", shortened(&selection)),
                 Action::Search(selection.clone()),
@@ -113,20 +113,27 @@ fn corrections(misspelling: &Misspelling) -> Vec<Item> {
     items
 }
 
+/// The keys that every program has for what is done in a field, as this
+/// system's keyboard gives them: `key` held with Control, or with Command
+/// on a Mac.
+fn held(key: &str) -> Option<String> {
+    Some(Chord::primary(key, Keyboard::here()).to_string())
+}
+
 /// The keys of these are not the keymap's: every field has them.
 pub fn edits(field: Editable) -> Vec<Item> {
     vec![
         Item::new("Cut", Action::Edit(Edit::Cut))
-            .keys(Some("Ctrl+X"))
+            .keys(held("x"))
             .enabled(field.can_cut),
         Item::new("Copy", Action::Edit(Edit::Copy))
-            .keys(Some("Ctrl+C"))
+            .keys(held("c"))
             .enabled(field.can_copy),
         Item::new("Paste", Action::Edit(Edit::Paste))
-            .keys(Some("Ctrl+V"))
+            .keys(held("v"))
             .enabled(field.can_paste),
         Item::new("Select all", Action::Edit(Edit::SelectAll))
-            .keys(Some("Ctrl+A"))
+            .keys(held("a"))
             .enabled(field.can_select_all),
     ]
 }
@@ -235,7 +242,12 @@ mod tests {
         );
         let enabled: Vec<bool> = groups[0].iter().map(|item| item.enabled).collect();
         assert_eq!(enabled, [true, false, true, true]);
-        assert_eq!(groups[0][2].keys.as_deref(), Some("Ctrl+R"));
+        // As the keymap has it for this system's keyboard.
+        let reload = Keymap::standard()
+            .chord_for(Command::Reload)
+            .map(ToString::to_string);
+        assert_eq!(groups[0][2].keys.as_deref(), reload.as_deref());
+        assert!(reload.is_some());
     }
 
     #[test]
