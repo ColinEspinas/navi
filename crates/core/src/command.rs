@@ -17,6 +17,8 @@ pub enum Command {
     MoveTabEarlier,
     /// Moves the active tab one place towards the end of the tabs.
     MoveTabLater,
+    /// Pins the active tab, or unpins it when it is pinned.
+    TogglePinned,
     /// Activates the tab at this position, counted from 1.
     SelectTab(u8),
     SelectLastTab,
@@ -73,6 +75,7 @@ impl Command {
         Command::PreviousTab,
         Command::MoveTabEarlier,
         Command::MoveTabLater,
+        Command::TogglePinned,
         Command::EditAddress,
         Command::CopyAddress,
         Command::Print,
@@ -108,6 +111,7 @@ impl Command {
             Command::PreviousTab => "Previous tab",
             Command::MoveTabEarlier => "Move tab earlier",
             Command::MoveTabLater => "Move tab later",
+            Command::TogglePinned => "Pin or unpin tab",
             Command::SelectTab(_) => "Go to tab",
             Command::SelectLastTab => "Go to last tab",
             Command::EditAddress => "Edit address",

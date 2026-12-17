@@ -629,6 +629,15 @@ impl Shell {
                     self.session.move_to(tab, next);
                 }
             }
+            Command::TogglePinned => {
+                let pinned = self.session.active().map(|tab| tab.is_pinned());
+                match (active, pinned) {
+                    (Some(tab), Some(true)) => self.session.unpin(tab),
+                    (Some(tab), Some(false)) => self.session.pin(tab),
+                    _ => {}
+                }
+                self.bar = None;
+            }
             Command::SelectTab(position) => self.session.activate_position(usize::from(position)),
             Command::SelectLastTab => self.session.activate_last(),
             Command::ToggleSidebar => self.sidebar_folded = !self.sidebar_folded,

@@ -117,9 +117,10 @@ pub struct Keymap {
 impl Keymap {
     /// The keys the browser comes with. They follow what browsers have taught
     /// people, and leave alone the chords that web applications rely on
-    /// (`ctrl-k`, `ctrl-b`, `ctrl-s`). The chords that find and the one that
-    /// prints are the page's first: an editor in a page has its own way to
-    /// find, and to print.
+    /// (`ctrl-k`, `ctrl-b`, `ctrl-s`). The chords that find, the one that
+    /// prints and the one that pins are the page's first: an editor in a
+    /// page has its own way to find and to print, and its own use for
+    /// `ctrl-d`.
     pub fn standard() -> Self {
         let mut keymap = Self::default();
         let bindings = [
@@ -133,6 +134,7 @@ impl Keymap {
             ("ctrl-pageup", Command::PreviousTab),
             ("ctrl-shift-pageup", Command::MoveTabEarlier),
             ("ctrl-shift-pagedown", Command::MoveTabLater),
+            ("ctrl-d", Command::TogglePinned),
             ("ctrl-9", Command::SelectLastTab),
             ("ctrl-l", Command::EditAddress),
             ("alt-d", Command::EditAddress),
@@ -173,6 +175,7 @@ impl Keymap {
             keymap.bind(chord, Command::SelectTab(position));
         }
         keymap.page_first = vec![
+            Chord::new("d", true, false, false),
             Chord::new("p", true, false, false),
             Chord::new("f", true, false, false),
             Chord::new("g", true, false, false),
@@ -297,6 +300,21 @@ mod tests {
             .chord_for(Command::MoveTabLater)
             .map(ToString::to_string);
         assert_eq!(shown.as_deref(), Some("Ctrl+Shift+Page Down"));
+    }
+
+    #[test]
+    fn the_chord_that_pins_is_the_page_s_first() {
+        let keymap = Keymap::standard();
+        let pin = chord("ctrl-d");
+        assert_eq!(keymap.command_for(&pin), Some(Command::TogglePinned));
+        // A page that duplicates with it, or ends a terminal's input, keeps
+        // it: the tab is pinned when the page made nothing of it.
+        assert!(keymap.page_first().any(|chord| *chord == pin));
+        assert!(keymap.reserved().all(|chord| *chord != pin));
+        let shown = keymap
+            .chord_for(Command::TogglePinned)
+            .map(ToString::to_string);
+        assert_eq!(shown.as_deref(), Some("Ctrl+D"));
     }
 
     #[test]
