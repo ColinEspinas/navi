@@ -2131,6 +2131,7 @@ impl Render for Shell {
                     &self.keymap,
                     on_intent.clone(),
                 )
+                .downloads_remembered(self.downloads.ended())
                 .into_any_element(),
             ),
             Some((_, Some(BuiltIn::History), _)) => {

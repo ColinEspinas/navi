@@ -135,6 +135,8 @@ pub struct SettingsPage {
     section: Section,
     settings: Settings,
     pages_remembered: usize,
+    /// How many downloads that have ended are in the list.
+    downloads_remembered: usize,
     blocking: BlockingReport,
     /// The sites the user decided permissions for, in the order of the
     /// alphabet.
@@ -169,6 +171,7 @@ impl SettingsPage {
             section,
             settings: settings.clone(),
             pages_remembered,
+            downloads_remembered: 0,
             blocking,
             decided: permissions
                 .sites()
@@ -191,6 +194,12 @@ impl SettingsPage {
                 .collect(),
             on_intent,
         }
+    }
+
+    /// Says how many downloads that have ended are in the list.
+    pub fn downloads_remembered(mut self, downloads: usize) -> Self {
+        self.downloads_remembered = downloads;
+        self
     }
 
     /// What a control calls with the choice made on it: the settings are
@@ -588,6 +597,36 @@ impl SettingsPage {
         )
     }
 
+    /// The card of the downloads: how many are remembered, and the button
+    /// that has them forgotten, as the panel of the downloads does.
+    fn downloads(&self) -> AnyElement {
+        let remembered = self.downloads_remembered;
+        let on_intent = self.on_intent.clone();
+        card(
+            Card::new()
+                .title("Downloads")
+                .description("Kept on this computer only."),
+            vec![SettingRow::new(
+                "List of downloads",
+                match remembered {
+                    0 => "No download is remembered yet.".to_string(),
+                    1 => "1 download is remembered. Forgetting it leaves its file where it is."
+                        .to_string(),
+                    downloads => format!(
+                        "{downloads} downloads are remembered. Forgetting them leaves their \
+                         files where they are."
+                    ),
+                },
+                Button::new("forget-downloads")
+                    .label("Forget all")
+                    .size(ButtonSize::Sm)
+                    .shape(Shape::Rounded)
+                    .disabled(remembered == 0)
+                    .on_click(move |_, window, cx| on_intent(Intent::ClearDownloads, window, cx)),
+            )],
+        )
+    }
+
     /// The card of the cookies: whether a site has its own while it is only
     /// a part of another site's page.
     fn cookies(&self) -> AnyElement {
@@ -669,6 +708,7 @@ impl SettingsPage {
                         .on_click(show_history),
                 )],
             ),
+            self.downloads(),
             // The zone says what it is by its title and its red-edged button.
             // The filled red is kept for the dialog, where it is decided.
             card(
