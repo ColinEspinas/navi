@@ -326,6 +326,9 @@ impl Browser {
             self.engine
                 .block_third_party_cookies(settings.block_third_party_cookies);
         }
+        if self.settings.keep_to_https != settings.keep_to_https {
+            self.engine.keep_to_https(settings.keep_to_https);
+        }
         if self.settings.secure_dns != settings.secure_dns {
             self.engine.look_up_names(name_lookup(&settings.secure_dns));
         }

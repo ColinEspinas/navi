@@ -75,6 +75,8 @@ The short version. Every behaviour is described in
   links, no local addresses through WebRTC, nothing fetched ahead of the
   user. [docs/privacy.md](docs/privacy.md) says what this rests on and what
   it does not cover.
+- Always use secure connections: a site without HTTPS is loaded only once
+  the user chooses to go on to it.
 - Secure DNS: names of sites can always be looked up over HTTPS through
   Cloudflare, Quad9, Mullvad, Google or a server of the user's choice.
 - Pages run in Chromium's sandbox, on Windows and on macOS: a page that
@@ -182,7 +184,7 @@ Not built yet:
 - Changing the keymap from the settings: a mod does it for now.
 - Taking up a download the browser was closed on.
 - Protection against a site recognising the machine by its fonts, canvas,
-  screen or graphics card; an HTTPS-only mode.
+  screen or graphics card.
 
 ## Building
 

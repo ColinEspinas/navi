@@ -184,6 +184,13 @@ version see the [README](../README.md); for how it is built, see
   connected to or fetched ahead of the user, and the reports a site asks the
   browser to send it in the background are not sent. See [privacy.md](privacy.md)
   for what it rests on, what was watched working and what it leaves out.
+- Always use secure connections, in the privacy settings, off unless the
+  user turns it on. An address that starts with `http:` is always tried
+  over HTTPS first; with this on, a site of the internet that cannot be
+  reached that way is not loaded over HTTP. Its page says so, and its
+  details let the user go on to it, which holds for that site until the
+  browser quits. Devices of the local network (addresses in numbers, names
+  of one word, `.local`, `.lan`, `.box` and the like) load either way.
 - Secure DNS, in the privacy settings. Left on Automatic, names are looked
   up as Chromium does: through the network's name servers, over HTTPS when
   they are known to answer over it. Chosen, one server is always asked, over
@@ -461,5 +468,4 @@ A download under way ends when the browser is closed: the list names it as
 not finished at the next start, and there is no way yet to take it up again.
 
 Nothing is done yet against a site recognising the browser by what it can
-read of the machine (fonts, canvas, screen, graphics card). There is no mode
-that keeps to HTTPS.
+read of the machine (fonts, canvas, screen, graphics card).

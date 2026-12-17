@@ -266,6 +266,9 @@ pub enum Intent {
     /// Load the page in view, whose site's certificate is not trusted, all
     /// the same.
     TrustAnyway,
+    /// Load the page in view, whose site cannot be reached over a secure
+    /// connection, all the same.
+    GoWithoutHttps,
     /// Offer Navi to the system as its browser.
     MakeDefaultBrowser,
     /// Show the folder the user's mods are in, in the system's file manager.
@@ -1036,6 +1039,13 @@ impl Shell {
                     self.pages.trust_anyway(tab.id(), &url);
                 }
             }
+            Intent::GoWithoutHttps => {
+                if let Some(tab) = self.session.in_view()
+                    && self.pages.has_page(tab.id())
+                {
+                    self.pages.go_without_https(tab.id(), tab.url());
+                }
+            }
             Intent::ShowSettingsSection(section) => {
                 self.settings_section = section;
                 // Whoever looks at the mods sees them as their files are.
@@ -1640,6 +1650,7 @@ impl Shell {
                     LoadFailure::TimedOut => session::LoadFailure::TimedOut,
                     LoadFailure::Untrusted => session::LoadFailure::Untrusted,
                     LoadFailure::NotAllowed => session::LoadFailure::NotAllowed,
+                    LoadFailure::NotSecure => session::LoadFailure::NotSecure,
                     LoadFailure::Other => session::LoadFailure::Other,
                 };
                 self.session

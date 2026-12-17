@@ -116,6 +116,9 @@ pub enum LoadFailure {
     Untrusted,
     /// The address is one the browser does not go to.
     NotAllowed,
+    /// The site could not be reached over a secure connection, and the
+    /// browser keeps to secure ones.
+    NotSecure,
     /// Anything else.
     Other,
 }

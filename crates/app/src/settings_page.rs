@@ -951,10 +951,11 @@ impl SettingsPage {
         )
     }
 
-    /// The card of where the names of sites are looked up: through the
-    /// network's name servers, or always through one server, over HTTPS.
-    /// A server the user names by its address is taken once it is one.
-    fn secure_dns(&self, window: &mut Window, cx: &mut App) -> AnyElement {
+    /// The card of how sites are reached: whether a site without HTTPS
+    /// loads, and where the names of sites are looked up, through the
+    /// network's name servers or always through one server, over HTTPS. A
+    /// server the user names by its address is taken once it is one.
+    fn connections(&self, window: &mut Window, cx: &mut App) -> AnyElement {
         /// The place of "Another server" among the choices, after the
         /// automatic one and the named servers.
         const OTHER: usize = DnsServer::NAMED.len() + 1;
@@ -1024,7 +1025,19 @@ impl SettingsPage {
                 )
             }
         };
-        let mut rows = vec![SettingRow::new("Look up sites", hint, select)];
+        let keep = self.change(|settings, on| settings.keep_to_https = on == 1);
+        let mut rows = vec![
+            SettingRow::new(
+                "Always use secure connections",
+                concat!(
+                    "A site that cannot be reached over HTTPS is not loaded until you choose to ",
+                    "go on to it. Devices on your own network load either way."
+                ),
+                Switch::new("keep-to-https", self.settings.keep_to_https)
+                    .on_change(move |on, window, cx| keep(usize::from(on), window, cx)),
+            ),
+            SettingRow::new("Secure DNS", hint, select),
+        ];
         if picking {
             let settings = self.settings.clone();
             let on_intent = self.on_intent.clone();
@@ -1076,8 +1089,8 @@ impl SettingsPage {
         }
         card(
             Group::new()
-                .title("Secure DNS")
-                .description("Where the names of the sites you visit are looked up."),
+                .title("Connections")
+                .description("How Navi reaches the sites you visit."),
             rows,
         )
     }
@@ -1120,7 +1133,7 @@ impl SettingsPage {
         let mut cards = self.blocking();
         cards.extend([
             self.cookies(),
-            self.secure_dns(window, cx),
+            self.connections(window, cx),
             self.permissions(),
             self.app_links(),
             card(

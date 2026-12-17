@@ -48,6 +48,13 @@ function that cleans an address.
   hotel and airport networks, would end as refused. Watched working:
   info.cern.ch, http.badssl.com and neverssl.com load over HTTP;
   example.com, asked for over HTTP, loads over HTTPS.
+  "Always use secure connections" is the engine's own, not Chromium's
+  HTTPS-only mode, whose warning page could not be shown either: Chromium
+  asks for a page over HTTP only once HTTPS failed, so the engine refuses
+  a page asked for over HTTP from a site of the internet the user did not
+  go on to (`privacy::is_kept_from`), and tells it apart as its own
+  failure. Watched working: info.cern.ch refused, then loaded once the user
+  went on; example.org loaded over HTTPS; localhost left alone.
   Preferences:
   nothing typed in forms kept to be offered again, nor addresses or cards
   (the browser offers its own saved logins), third-party cookies refused, WebRTC limited to the route the page itself
