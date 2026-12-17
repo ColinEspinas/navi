@@ -15,7 +15,11 @@ function that cleans an address.
   asked. Off: the Reporting API and Network Error Logging, and what Chromium
   158 has left of the advertising APIs of the Privacy Sandbox, and the
   search for screens and speakers to cast to, which asks the local network
-  who is there without being asked to. Preferences:
+  who is there without being asked to. On macOS, names are looked up by
+  the system and not by Chromium's own DNS client: that client talks to the
+  network's name server itself, most often the router, and macOS answers
+  that with a question to the user about finding devices on local networks.
+  Preferences:
   third-party cookies refused, WebRTC limited to the route the page itself
   takes, no prediction (no DNS lookup, connection, fetch or rendering ahead
   of the user), and sites that declare one owner kept apart. Chromium's own
