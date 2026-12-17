@@ -131,6 +131,10 @@ _Avoid_: keyword search, shortcut
 One row the command bar offers for the text typed: go to its destination, switch to an open tab, return to a page visited before, or run a command.
 _Avoid_: completion, result, autocomplete
 
+**Search suggestion**:
+A suggestion that is a search the chosen search engine proposes for the text typed. Asking for them sends the engine what is typed before the user chose to search for it: it is done only for a user who turned it on, and never from a private tab.
+_Avoid_: autocomplete, query completion, remote suggestion
+
 **History**:
 The pages the user visited, kept on their machine to make suggestions and to be found again.
 

@@ -16,6 +16,12 @@ Windows only for now. What works today:
   Bangs such as `!w`, `!gh`, `!mdn` are resolved locally.
 - A command palette (`Ctrl+Shift+P`): the command bar listing every command
   with its chord.
+- Search suggestions, off until the user turns them on in the settings: the
+  command bar then lists, after its own rows, the searches that the chosen
+  search engine suggests for what is typed (DuckDuckGo, Google and Wikipedia
+  have some). What is typed is sent to that engine while it is typed, a
+  moment after the last key and without the user's cookies. An address, a
+  search with a bang and what is typed in a private tab are never sent.
 - A new tab page with the sites visited most.
 - A history page (`Ctrl+H`): the pages visited, the last first, searched by
   word and narrowed to a period. A page can be forgotten on its own, or all
