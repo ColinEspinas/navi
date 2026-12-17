@@ -166,8 +166,11 @@ pub fn of_launch(argument: &str) -> Option<String> {
     Some(url)
 }
 
-/// Schemes that are addresses without `//` after the colon.
-const OPAQUE_SCHEMES: &[&str] = &["about", "data", "view-source", "blob", "javascript"];
+/// Schemes that are addresses without `//` after the colon. `javascript:` is
+/// not among them: what is typed or pasted after it would run in the page in
+/// view, with all that page may do, which is how people are tricked into
+/// handing over their accounts.
+const OPAQUE_SCHEMES: &[&str] = &["about", "data", "view-source", "blob"];
 
 fn as_address(input: &str) -> Option<String> {
     if input.contains(char::is_whitespace) {
@@ -296,6 +299,16 @@ mod tests {
 
     fn resolve(input: &str) -> Option<Destination> {
         super::resolve(input, DEFAULT_SEARCH)
+    }
+
+    #[test]
+    fn a_script_is_searched_for_and_not_run() {
+        for typed in ["javascript:alert(1)", "JavaScript:fetch(`/account`)"] {
+            assert!(
+                matches!(resolve(typed), Some(Destination::Search { .. })),
+                "{typed}"
+            );
+        }
     }
 
     #[test]
