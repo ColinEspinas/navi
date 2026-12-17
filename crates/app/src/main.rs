@@ -142,6 +142,10 @@ fn start(profile: Profile, cx: &mut App) -> anyhow::Result<()> {
             cx,
         ))),
         window_min_size: Some(size(px(480.), px(360.))),
+        // On macOS the system would move the window from any press in the
+        // band its title bar has, a tab's included: the shell draws that
+        // band, and says itself which of its parts move the window.
+        app_owns_titlebar_drag: true,
         window_background: window_background(),
         ..Default::default()
     };

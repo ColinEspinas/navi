@@ -73,6 +73,30 @@ ASK
     sleep 1
 }
 
+# Where the application's window is on the screen, as the system tells it.
+window_at() {
+    osascript -e 'tell application "System Events" to get position of window 1 of (first process whose unix id is '"$1"')' 2>> "$out/events.log" \
+        | tr -d ' '
+}
+
+# Presses the mouse at one place, moves it to another and lets go, slowly
+# enough to be a drag. Then says whether the window of the process moved:
+# a tab that is dragged must not take the window with it.
+drag_tab() {
+    process="$1"; from="$2"; by="$3"; to="$4"; what="$5"
+    before="$(window_at "$process")"
+    mouse "dd:$from" w:300 "dm:$by" w:300 "dm:$to" w:300 "du:$to"
+    sleep 2
+    after="$(window_at "$process")"
+    if [ -z "$before" ]; then
+        echo "dragging $what: the window's place could not be read"
+    elif [ "$before" = "$after" ]; then
+        echo "dragging $what: the window stayed at $before"
+    else
+        echo "dragging $what: THE WINDOW MOVED from $before to $after"
+    fi
+}
+
 # The window, then the page a little later.
 sleep 12
 shot 01-started
@@ -134,6 +158,12 @@ if kill -0 "$started" 2>/dev/null; then
     events 'key code 53'
     sleep 1
 
+    # A tab dragged under the other one in the sidebar: the tabs change
+    # places, and the window stays where it is.
+    settle
+    drag_tab "$started" 90,183 90,205 90,232 "a tab in the sidebar"
+    shot 11b-tab-dragged
+
     # The sidebar folds from the keyboard.
     settle
     events 'keystroke "b" using {command down, shift down}'
@@ -162,6 +192,30 @@ ps -axo pid,command | grep -i "[N]avi" | cut -c1-160 || true
 kill "$started" 2>/dev/null
 sleep 3
 pkill -f "Navi Helper" 2>/dev/null
+
+# Once more with the tabs in a strip at the top, where the system's title
+# bar would be: a tab dragged there must not move the window either.
+strip="$(mktemp -d)"
+printf '{ "layout": "tab-strip" }\n' > "$strip/settings.json"
+BROWSER_PROFILE="$strip" BROWSER_LOG=debug "$program" "file://$profile/start.html" "https://example.org/" > "$out/navi-strip.log" 2>&1 &
+second=$!
+sleep 18
+if kill -0 "$second" 2>/dev/null; then
+    events 'set frontmost of (first process whose unix id is '"$second"') to true'
+    sleep 1
+    shot 14-strip
+    drag_tab "$second" 150,43 260,45 420,45 "a tab in the strip at the top"
+    shot 15-strip-tab-dragged
+    # The empty end of the strip does move the window, as a title bar does.
+    before="$(window_at "$second")"
+    mouse dd:900,43 w:300 dm:920,80 w:300 dm:940,120 w:300 du:940,120
+    sleep 2
+    echo "dragging the empty end of the strip: the window went from $before to $(window_at "$second")"
+    shot 16-strip-window-moved
+    events 'keystroke "q" using command down'
+    sleep 5
+fi
+kill "$second" 2>/dev/null
 
 find "$profile" -maxdepth 2 -name '*.log' -exec cp {} "$out/" \; 2>/dev/null
 find "$profile" -maxdepth 1 -name '*.json' -exec cp {} "$out/" \; 2>/dev/null
