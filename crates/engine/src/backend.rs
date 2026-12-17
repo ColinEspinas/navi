@@ -341,6 +341,11 @@ pub fn start(config: &Config, events: UnboundedSender<Event>) -> Result<(), Star
     }
     privacy::configure(config);
     languages::configure(&config.languages.spelled);
+    // Says which version of CEF's interface the engine was written
+    // against. A helper process says so as it starts; so does the program
+    // itself where it is one of them, but not where they are a program of
+    // their own, and saying it again costs nothing.
+    let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
     #[cfg(target_os = "macos")]
     platform::prepare_application();
     let args = Args::new();
