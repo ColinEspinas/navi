@@ -626,11 +626,6 @@ fn tab_row(
     let (hovered, on_hover) = motion::hover(tab.key("tab-hover"), window, cx);
     let leading = tab.icon(GLYPH, window, cx);
 
-    let resting = if tab.asleep {
-        colors.ink_3
-    } else {
-        colors.ink_2
-    };
     let pinned = tab.pinned;
     let close = {
         let on_intent = on_intent.clone();
@@ -669,7 +664,7 @@ fn tab_row(
     row(tab.key("tab"), leading, tab.title.clone(), fold)
         .font_weight(FontWeight::MEDIUM)
         .bg(faded(colors.hover_2, active))
-        .text_color(mix(resting, colors.ink, active))
+        .text_color(mix(colors.ink_2, colors.ink, active))
         .on_hover(on_hover)
         // A pinned tab is not closed by a slip of the pointer: its row has
         // a pin where a close button would be.

@@ -17,6 +17,8 @@ use std::{collections::HashMap, sync::Arc};
 
 /// The side of a site's icon.
 pub const SITE_ICON: f32 = 16.;
+/// How opaque the icon of a tab that sleeps is.
+const ASLEEP: f32 = 0.5;
 
 #[derive(Clone)]
 pub struct TabFace {
@@ -30,7 +32,8 @@ pub struct TabFace {
     pub pinned: bool,
     pub active: bool,
     loading: bool,
-    pub asleep: bool,
+    /// The tab's page is not loaded: it loads when the user goes to it.
+    asleep: bool,
     /// A menu is open over the tabs. The tab then tells no title to a
     /// pointer that rests on it, as a tooltip asked for before the menu
     /// opened would come over it; and it still hears the menu's button,
@@ -82,6 +85,9 @@ impl TabFace {
     /// The tab's icon, which gives its place to a spinner while the page
     /// loads: the two share one cell and cross-fade. It fills what holds it.
     /// A glyph that stands in for a site's icon is `glyph` wide.
+    ///
+    /// A tab that sleeps has its icon faded, as Chrome fades the icon of a
+    /// tab whose page it let go: its title reads as every other's.
     pub fn icon(&self, glyph: f32, window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
         let colors = cx.theme().colors();
         let loading = motion::follow(
@@ -103,10 +109,16 @@ impl TabFace {
                 .into_any_element(),
         };
         let centered = || div().flex().items_center().justify_center();
+        let resting = if self.asleep { ASLEEP } else { 1. };
         div()
             .relative()
             .size_full()
-            .child(centered().size_full().opacity(1. - loading).child(icon))
+            .child(
+                centered()
+                    .size_full()
+                    .opacity(resting * (1. - loading))
+                    .child(icon),
+            )
             .when(loading > 0., |cell| {
                 cell.child(
                     centered()
