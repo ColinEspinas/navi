@@ -60,7 +60,17 @@ impl Host for TestHost {
     }
 
     fn knows_icon(&self, name: &str) -> bool {
-        ["clock", "moon", "plus"].contains(&name)
+        [
+            "clock",
+            "moon",
+            "plus",
+            "hourglass",
+            "play",
+            "pause",
+            "check-circle",
+            "arrow-counter-clockwise",
+        ]
+        .contains(&name)
     }
 }
 
@@ -452,4 +462,57 @@ fn a_view_reaches_no_eval() {
         "import { View } from \"navi\";\nexport default class extends View { render() { return eval(\"1\"); } }\n",
     );
     assert!(problem.message().contains("eval"), "{problem}");
+}
+
+#[test]
+fn the_shipped_focus_timer_starts_pauses_and_starts_over() {
+    let host = TestHost::default();
+    let mut view = View::load(
+        "focus-timer.js",
+        include_str!("../../../mods/focus-timer/focus-timer.js"),
+        r#"{"minutes":1}"#,
+        Box::new(host.clone()),
+    )
+    .expect("loaded");
+    let label = |node: &Node| match node {
+        Node::Item { label, detail, .. } => (label.clone(), detail.clone()),
+        other => panic!("not an item: {other:?}"),
+    };
+    let idle = rendered(&mut view);
+    assert_eq!(
+        label(&idle),
+        ("Focus".into(), Some(Detail::Text("1:00".into())))
+    );
+    assert_eq!(view.next_tick(), None);
+    let Node::Item {
+        on_click: Some(start),
+        ..
+    } = idle
+    else {
+        panic!("not clicked");
+    };
+
+    view.handle(Event::Click(start)).expect("started");
+    let running = rendered(&mut view);
+    assert_eq!(label(&running.children()[0]).0, "Focus");
+    assert!(matches!(
+        running.children()[1],
+        Node::Progress { value: Some(_) }
+    ));
+    assert!(view.next_tick().is_some());
+    assert!(
+        host.0
+            .borrow()
+            .store
+            .as_deref()
+            .is_some_and(|kept| kept.contains("endsAt"))
+    );
+
+    view.handle(click(&running, 0)).expect("paused");
+    let paused = rendered(&mut view);
+    assert_eq!(label(&paused.children()[0]).0, "Paused");
+    assert_eq!(view.next_tick(), None);
+
+    view.handle(click(&paused, 1)).expect("started over");
+    assert_eq!(label(&rendered(&mut view)).0, "Focus");
 }

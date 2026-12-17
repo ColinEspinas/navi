@@ -210,6 +210,13 @@ impl View {
         }
     }
 
+    /// The view is to be drawn again: what it shows may have changed, as
+    /// after the user acted on it, or when another window's view of the
+    /// same mod changed the store.
+    pub fn refresh(&mut self) {
+        self.shared.wants_render.set(true);
+    }
+
     /// Has the script draw the view: what it shows now, nothing for a view
     /// that shows nothing.
     pub fn render(&mut self) -> Result<Option<Node>, Problem> {

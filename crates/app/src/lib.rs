@@ -26,6 +26,7 @@ mod keys;
 mod link_drop;
 mod logging;
 mod login_list;
+mod mod_view;
 mod navigation;
 mod new_tab_page;
 mod page_area;
@@ -201,7 +202,7 @@ fn start(
     let settings = profile.load_settings();
     // The mods say which tracking parameters links lose, from the first
     // page on, and the colours of the browser, from its first frame.
-    let mods = ProfileMods::open(profile.mods_directory(), settings.mods_off());
+    let mods = ProfileMods::open(profile.mods_directory(), &settings.mods_switched());
     appearance::apply(&settings, &mods.mods().themes(), cx.window_appearance(), cx);
 
     // The engine asks the guard from its first request on, and for each

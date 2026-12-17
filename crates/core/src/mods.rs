@@ -34,17 +34,78 @@ use std::{
 /// The name of the manifest in a mod's folder.
 pub const MANIFEST: &str = "mod.json";
 
-/// The mods the browser comes with, by id, as their manifests are written.
-const SHIPPED: &[(&str, &str)] = &[
-    (
-        "search-engines",
-        include_str!("../../../mods/search-engines/mod.json"),
-    ),
-    (
-        "clean-links",
-        include_str!("../../../mods/clean-links/mod.json"),
-    ),
+/// A mod the browser comes with, as its files are written.
+struct Shipped {
+    id: &'static str,
+    manifest: &'static str,
+    /// The other files of its folder, by name.
+    files: &'static [(&'static str, &'static str)],
+    /// Whether it is on until the user says otherwise. One that shows
+    /// itself, as a view in the sidebar does, waits to be asked for.
+    on: bool,
+}
+
+/// The mods the browser comes with.
+const SHIPPED: &[Shipped] = &[
+    Shipped {
+        id: "search-engines",
+        manifest: include_str!("../../../mods/search-engines/mod.json"),
+        files: &[],
+        on: true,
+    },
+    Shipped {
+        id: "clean-links",
+        manifest: include_str!("../../../mods/clean-links/mod.json"),
+        files: &[],
+        on: true,
+    },
+    Shipped {
+        id: "focus-timer",
+        manifest: include_str!("../../../mods/focus-timer/mod.json"),
+        files: &[(
+            "focus-timer.js",
+            include_str!("../../../mods/focus-timer/focus-timer.js"),
+        )],
+        on: false,
+    },
 ];
+
+impl Shipped {
+    fn files(&self) -> BTreeMap<String, String> {
+        self.files
+            .iter()
+            .map(|(name, text)| (name.to_string(), text.to_string()))
+            .collect()
+    }
+}
+
+/// The mods the user turned on, and those they turned off, by id. A mod
+/// they did neither to is as it comes: on, but for a shipped one that
+/// waits to be asked for.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Switched {
+    pub on: BTreeSet<String>,
+    pub off: BTreeSet<String>,
+}
+
+impl Switched {
+    /// The user turned these off, and no other.
+    pub fn off<I: IntoIterator<Item = S>, S: Into<String>>(ids: I) -> Self {
+        Self {
+            on: BTreeSet::new(),
+            off: ids.into_iter().map(Into::into).collect(),
+        }
+    }
+
+    /// Whether the mod `id` is on, being `by_default` until the user said.
+    fn is_on(&self, id: &str, by_default: bool) -> bool {
+        if self.off.contains(id) {
+            false
+        } else {
+            by_default || self.on.contains(id)
+        }
+    }
+}
 
 /// The longest a mod's words about itself are shown: a name, and a
 /// description.
@@ -198,9 +259,42 @@ pub struct Contributions {
     /// A site, and the script run in its pages, named by its file.
     scripts: Vec<(String, SiteScript)>,
     themes: Vec<Arc<Theme>>,
+    /// The view it adds to the sidebar.
+    sidebar: Option<Arc<SidebarView>>,
 }
 
+/// A view a mod adds to the sidebar: a script of its folder, which says
+/// what the view shows. See the `mod-views` crate.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SidebarView {
+    /// The script's file, in the mod's folder.
+    pub file: String,
+    /// What the script holds.
+    pub script: Arc<str>,
+    /// What the manifest gives the view to start with, as JSON: an object,
+    /// empty when it gives nothing.
+    pub props: String,
+}
+
+/// A view in the sidebar, of a mod that is on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModView {
+    /// The id of the mod.
+    pub id: String,
+    /// What the mod calls itself.
+    pub name: String,
+    pub view: Arc<SidebarView>,
+}
+
+/// The longest the props of a view are, written as JSON.
+const PROPS_LENGTH: usize = 16 * 1024;
+
 impl Contributions {
+    /// The view it adds to the sidebar.
+    pub fn sidebar(&self) -> Option<&SidebarView> {
+        self.sidebar.as_deref()
+    }
+
     /// The sites it restyles.
     pub fn styled_sites(&self) -> impl Iterator<Item = &str> {
         self.styles.iter().map(|(site, _)| site.as_str())
@@ -239,6 +333,7 @@ impl Contributions {
             && self.styles.is_empty()
             && self.scripts.is_empty()
             && self.themes.is_empty()
+            && self.sidebar.is_none()
     }
 }
 
@@ -250,15 +345,16 @@ pub struct Mods {
 }
 
 impl Mods {
-    /// The mods the browser comes with, all of them on.
+    /// The mods the browser comes with, as they are until the user turns
+    /// any on or off.
     pub fn shipped() -> Self {
         let mods = SHIPPED
             .iter()
-            .map(|(id, manifest)| {
-                let (about, adds) = read(manifest, &BTreeMap::new())
-                    .unwrap_or_else(|problem| panic!("shipped mod {id}: {problem}"));
+            .map(|shipped| {
+                let (about, adds) = read(shipped.manifest, &shipped.files())
+                    .unwrap_or_else(|problem| panic!("shipped mod {}: {problem}", shipped.id));
                 Mod {
-                    id: (*id).to_string(),
+                    id: shipped.id.to_string(),
                     origin: Origin::Shipped,
                     name: about.name,
                     description: about.description,
@@ -266,7 +362,7 @@ impl Mods {
                     author: about.author,
                     adds,
                     problem: None,
-                    on: true,
+                    on: shipped.on,
                 }
             })
             .collect();
@@ -278,18 +374,26 @@ impl Mods {
     pub fn shipped_manifest(id: &str) -> Option<&'static str> {
         SHIPPED
             .iter()
-            .find_map(|(shipped, manifest)| (*shipped == id).then_some(*manifest))
+            .find_map(|shipped| (shipped.id == id).then_some(shipped.manifest))
+    }
+
+    /// The other files of a shipped mod's folder, by name: its scripts.
+    pub fn shipped_files(id: &str) -> &'static [(&'static str, &'static str)] {
+        SHIPPED
+            .iter()
+            .find_map(|shipped| (shipped.id == id).then_some(shipped.files))
+            .unwrap_or_default()
     }
 
     /// The mods after the user's folder was read: the shipped ones, with
     /// `user`'s in place of those they share an id with and after the
-    /// rest, by id. Those named in `off` add nothing.
+    /// rest, by id. Those `switched` has off add nothing.
     ///
     /// `self` is what was in force until now. A manifest that cannot be
     /// followed leaves its mod adding what the mod of that id added then,
     /// and has it say what is wrong.
     #[must_use]
-    pub fn read(&self, mut user: Vec<Source>, off: &BTreeSet<String>) -> Self {
+    pub fn read(&self, mut user: Vec<Source>, switched: &Switched) -> Self {
         let mut mods = Self::shipped().mods;
         user.sort_by(|a, b| a.id.cmp(&b.id));
         user.dedup_by(|later, earlier| later.id == earlier.id);
@@ -331,9 +435,30 @@ impl Mods {
             }
         }
         for one in &mut mods {
-            one.on = !off.contains(&one.id);
+            // A copy of a shipped mod comes as the shipped one does.
+            let by_default = SHIPPED
+                .iter()
+                .find(|shipped| shipped.id == one.id)
+                .is_none_or(|shipped| shipped.on);
+            one.on = switched.is_on(&one.id, by_default);
         }
         Self { mods }
+    }
+
+    /// The views of the mods that are on, in the sidebar's order: the
+    /// shipped mods' first, then the user's.
+    pub fn sidebar_views(&self) -> Vec<ModView> {
+        self.mods
+            .iter()
+            .filter(|one| one.on)
+            .filter_map(|one| {
+                Some(ModView {
+                    id: one.id.clone(),
+                    name: one.name.clone(),
+                    view: one.adds.sidebar.clone()?,
+                })
+            })
+            .collect()
     }
 
     /// Every mod, on or off, the shipped ones first.
@@ -453,6 +578,20 @@ struct Manifest {
     /// A theme's name, and its colours.
     #[serde(default)]
     themes: BTreeMap<String, ThemeEntry>,
+    /// A view in the sidebar.
+    #[serde(default)]
+    sidebar: Option<SidebarEntry>,
+}
+
+/// A view in the sidebar as a manifest writes it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SidebarEntry {
+    /// The script of the mod's folder that draws it.
+    script: String,
+    /// What the view is given to start with.
+    #[serde(default)]
+    props: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
 /// A theme as a manifest writes it: the colours of each mode it gives, by
@@ -529,7 +668,7 @@ fn read(
         let command = match command {
             None => None,
             Some(name) => Some(
-                command_named(&name)
+                Command::named(&name)
                     .ok_or_else(|| format!("key {chord:?}: no command is named {name:?}"))?,
             ),
         };
@@ -571,6 +710,11 @@ fn read(
         }));
     }
 
+    let sidebar = manifest
+        .sidebar
+        .map(|entry| sidebar_view(entry, files).map(Arc::new))
+        .transpose()?;
+
     Ok((
         About {
             name: name.to_string(),
@@ -585,8 +729,37 @@ fn read(
             styles,
             scripts,
             themes,
+            sidebar,
         },
     ))
+}
+
+/// The view a manifest adds to the sidebar, with its script from `files`.
+fn sidebar_view(
+    entry: SidebarEntry,
+    files: &BTreeMap<String, String>,
+) -> Result<SidebarView, String> {
+    let file = entry.script;
+    if !Addition::Scripts.names(&file) {
+        return Err(format!(
+            "the sidebar's script {file:?} is not a script: name a .js file of the mod's folder"
+        ));
+    }
+    let script = files
+        .get(&file)
+        .ok_or_else(|| format!("the sidebar's script: there is no {file:?} in the mod's folder"))?;
+    let props = serde_json::Value::Object(entry.props.unwrap_or_default()).to_string();
+    if props.len() > PROPS_LENGTH {
+        return Err(format!(
+            "the sidebar's props are longer than {} KiB",
+            PROPS_LENGTH / 1024
+        ));
+    }
+    Ok(SidebarView {
+        file,
+        script: Arc::from(script.as_str()),
+        props,
+    })
 }
 
 /// The additions of one kind a manifest gives the sites it names, as
@@ -617,12 +790,6 @@ fn additions(
             Ok((site, file, Arc::from(text.as_str())))
         })
         .collect()
-}
-
-/// The command a manifest names: as the commands are written everywhere a
-/// file names one, in lower case with `-` between the words.
-fn command_named(name: &str) -> Option<Command> {
-    serde_json::from_value(serde_json::Value::String(name.to_string())).ok()
 }
 
 #[cfg(test)]
@@ -659,7 +826,7 @@ mod tests {
                     ("plain.css", "body { font: 16px serif }"),
                 ],
             )],
-            &BTreeSet::new(),
+            &Switched::default(),
         );
         let styles = mods.site_styles();
         let for_url = |url| styles.for_url(url).concat();
@@ -676,7 +843,7 @@ mod tests {
             .expect("listed");
         assert_eq!(calmer.adds().styled_sites().count(), 2);
 
-        let off = BTreeSet::from(["calmer".to_string()]);
+        let off = Switched::off(["calmer"]);
         assert!(
             Mods::shipped()
                 .read(
@@ -725,7 +892,7 @@ mod tests {
                 manifest,
                 &[("quiet.js", "document.title = 'quiet'")],
             )],
-            &BTreeSet::new(),
+            &Switched::default(),
         );
         let scripts = mods.site_scripts();
         assert_eq!(
@@ -812,7 +979,7 @@ mod tests {
     }
 
     fn with(sources: Vec<Source>) -> Mods {
-        Mods::shipped().read(sources, &BTreeSet::new())
+        Mods::shipped().read(sources, &Switched::default())
     }
 
     fn one<'a>(mods: &'a Mods, id: &str) -> &'a Mod {
@@ -831,10 +998,12 @@ mod tests {
     fn the_browser_comes_with_its_search_engines_and_its_tracking_names() {
         let mods = Mods::shipped();
         let ids: Vec<_> = mods.list().iter().map(Mod::id).collect();
-        assert_eq!(ids, ["search-engines", "clean-links"]);
-        assert!(mods.list().iter().all(|one| {
-            one.origin() == Origin::Shipped && one.is_on() && one.problem().is_none()
-        }));
+        assert_eq!(ids, ["search-engines", "clean-links", "focus-timer"]);
+        assert!(
+            mods.list()
+                .iter()
+                .all(|one| { one.origin() == Origin::Shipped && one.problem().is_none() })
+        );
         let search = mods.search("ddg");
         assert_eq!(search.chosen().name, "DuckDuckGo");
         assert_eq!(search.engines().len(), 8);
@@ -842,12 +1011,95 @@ mod tests {
     }
 
     #[test]
-    fn a_shipped_mod_has_its_manifest_to_start_from() {
+    fn a_shipped_mod_that_shows_itself_waits_to_be_turned_on() {
+        let mods = Mods::shipped();
+        assert!(one(&mods, "search-engines").is_on() && one(&mods, "clean-links").is_on());
+        let timer = one(&mods, "focus-timer");
+        assert!(!timer.is_on());
+        assert!(timer.adds().sidebar().is_some());
+        assert!(mods.sidebar_views().is_empty());
+
+        let on = Switched {
+            on: BTreeSet::from(["focus-timer".to_string()]),
+            off: BTreeSet::new(),
+        };
+        let mods = mods.read(vec![], &on);
+        let views = mods.sidebar_views();
+        assert_eq!(views.len(), 1);
+        assert_eq!(views[0].id, "focus-timer");
+        assert_eq!(views[0].view.file, "focus-timer.js");
+        // Turned on, then off again, it is off.
+        let off = Switched {
+            off: on.on.clone(),
+            ..on
+        };
+        assert!(!one(&mods.read(vec![], &off), "focus-timer").is_on());
+    }
+
+    #[test]
+    fn a_shipped_mod_has_its_files_to_start_from() {
         for one in Mods::shipped().list() {
             let manifest = Mods::shipped_manifest(one.id()).expect("a shipped mod");
-            assert!(read(manifest, &BTreeMap::new()).is_ok(), "{}", one.id());
+            let files = Mods::shipped_files(one.id())
+                .iter()
+                .map(|(name, text)| (name.to_string(), text.to_string()))
+                .collect();
+            assert!(read(manifest, &files).is_ok(), "{}", one.id());
         }
         assert_eq!(Mods::shipped_manifest("kagi"), None);
+        assert!(Mods::shipped_files("kagi").is_empty());
+    }
+
+    #[test]
+    fn a_mod_adds_a_view_to_the_sidebar_drawn_by_a_script_of_its_folder() {
+        let manifest = r#"{
+            "name": "Clock",
+            "sidebar": { "script": "clock.js", "props": { "seconds": true } }
+        }"#;
+        let mods = with(vec![with_files(
+            "clock",
+            manifest,
+            &[("clock.js", "export default class {}")],
+        )]);
+        let views = mods.sidebar_views();
+        assert_eq!(views.len(), 1);
+        let clock = &views[0];
+        assert_eq!((clock.id.as_str(), clock.name.as_str()), ("clock", "Clock"));
+        assert_eq!(&*clock.view.script, "export default class {}");
+        assert_eq!(clock.view.props, r#"{"seconds":true}"#);
+
+        // Off, it is not in the sidebar.
+        let mods = mods.read(
+            vec![with_files(
+                "clock",
+                manifest,
+                &[("clock.js", "export default class {}")],
+            )],
+            &Switched::off(["clock"]),
+        );
+        assert!(mods.sidebar_views().is_empty());
+
+        let read_with = |sidebar: &str, files: &[(&str, &str)]| {
+            let manifest = format!(r#"{{ "name": "View", "sidebar": {sidebar} }}"#);
+            let files = files
+                .iter()
+                .map(|(name, text)| (name.to_string(), text.to_string()))
+                .collect();
+            read(&manifest, &files).map(|_| ())
+        };
+        let no_props = read_with(r#"{ "script": "a.js" }"#, &[("a.js", "")]);
+        assert!(no_props.is_ok());
+        let missing = read_with(r#"{ "script": "a.js" }"#, &[]).expect_err("no file");
+        assert!(missing.contains("there is no \"a.js\""), "{missing}");
+        let stylesheet =
+            read_with(r#"{ "script": "a.css" }"#, &[("a.css", "")]).expect_err("not a script");
+        assert!(stylesheet.contains("not a script"), "{stylesheet}");
+        let props = read_with(r#"{ "script": "a.js", "props": [1] }"#, &[("a.js", "")])
+            .expect_err("props that are not an object");
+        assert!(props.contains("map"), "{props}");
+        let misspelled =
+            read_with(r#"{ "scirpt": "a.js" }"#, &[("a.js", "")]).expect_err("a misspelled field");
+        assert!(misspelled.contains("scirpt"), "{misspelled}");
     }
 
     #[test]
@@ -894,7 +1146,7 @@ mod tests {
 
     #[test]
     fn a_mod_that_is_off_adds_nothing() {
-        let off = BTreeSet::from(["kagi".to_string(), "clean-links".to_string()]);
+        let off = Switched::off(["kagi", "clean-links"]);
         let mods = Mods::shipped().read(vec![source("kagi", KAGI)], &off);
         assert!(!one(&mods, "kagi").is_on());
         assert!(one(&mods, "search-engines").is_on());
@@ -928,14 +1180,14 @@ mod tests {
             ] }"#,
         )]);
         let ids: Vec<_> = mods.list().iter().map(Mod::id).collect();
-        assert_eq!(ids, ["search-engines", "clean-links"]);
+        assert_eq!(ids, ["search-engines", "clean-links", "focus-timer"]);
         assert_eq!(one(&mods, "search-engines").origin(), Origin::User);
         let search = mods.search("ddg");
         assert_eq!(search.engines().len(), 1);
         // The engine the user had chosen is gone: the first one is searched.
         assert_eq!(search.chosen().name, "Wikipedia");
         // Taken away again, the shipped one is back.
-        let mods = mods.read(vec![], &BTreeSet::new());
+        let mods = mods.read(vec![], &Switched::default());
         assert_eq!(one(&mods, "search-engines").origin(), Origin::Shipped);
         assert_eq!(mods.search("ddg").engines().len(), 8);
     }
@@ -943,13 +1195,13 @@ mod tests {
     #[test]
     fn a_manifest_that_cannot_be_followed_leaves_the_mod_as_it_last_read_well() {
         let good = with(vec![source("kagi", KAGI)]);
-        let broken = good.read(vec![source("kagi", "{ \"name\": ")], &BTreeSet::new());
+        let broken = good.read(vec![source("kagi", "{ \"name\": ")], &Switched::default());
         let kagi = one(&broken, "kagi");
         assert!(kagi.problem().is_some());
         assert_eq!(kagi.name(), "Kagi");
         assert_eq!(broken.search("k").chosen().name, "Kagi");
         // Mended, it says nothing more.
-        let mended = broken.read(vec![source("kagi", KAGI)], &BTreeSet::new());
+        let mended = broken.read(vec![source("kagi", KAGI)], &Switched::default());
         assert_eq!(one(&mended, "kagi").problem(), None);
     }
 

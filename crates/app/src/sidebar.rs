@@ -25,6 +25,7 @@ use crate::{
     context_menu,
     downloads_panel::DownloadsButton,
     link_drop::{self, LinksOver},
+    mod_view::ModViews,
     navigation::{self, NavButtons, shortcut},
     shell::{Intent, IntentHandler},
     space_bar::{self, SpaceBar, Spaces},
@@ -42,8 +43,8 @@ use fndn::{
     tokens,
 };
 use gpui::{
-    AnyElement, App, Axis, ClickEvent, ElementId, FontWeight, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement as _, RenderOnce, ScrollHandle, SharedString, Stateful,
+    AnyElement, App, Axis, ClickEvent, ElementId, Entity, FontWeight, InteractiveElement as _,
+    IntoElement, MouseButton, ParentElement as _, RenderOnce, ScrollHandle, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Window, div, point, prelude::FluentBuilder as _,
     px,
 };
@@ -57,14 +58,14 @@ pub const PADDING: f32 = 8.;
 /// are those of fndn's sidebar at its small size, the size beside content
 /// set at 13px: 28px high, with 16px glyphs and the chip's corners.
 pub const ROW_HEIGHT: f32 = 28.;
-const ROW_GAP: f32 = 1.;
-const ROW_RADIUS: f32 = tokens::RADIUS_CHIP;
+pub(crate) const ROW_GAP: f32 = 1.;
+pub(crate) const ROW_RADIUS: f32 = tokens::RADIUS_CHIP;
 /// A row's padding at its start, and the box its glyph sits in: together
 /// they put the glyph in the middle of the rail. The box is the same at
 /// every size of the rows.
-const ROW_INSET: f32 = 8.;
+pub(crate) const ROW_INSET: f32 = 8.;
 const GLYPH_BOX: f32 = 20.;
-const GLYPH: f32 = 16.;
+pub(crate) const GLYPH: f32 = 16.;
 /// The close button of a tab's row: the smallest of fndn's buttons.
 const CLOSE: f32 = 24.;
 /// The pin of a pinned tab's row, which stands where a close button would:
@@ -99,6 +100,8 @@ pub struct Sidebar {
     /// The spaces of the window, whose marks stand at the foot.
     spaces: Option<Spaces>,
     new_space: Option<SharedString>,
+    /// The views of mods, under the tabs.
+    views: Option<Entity<ModViews>>,
     on_intent: IntentHandler,
 }
 
@@ -119,7 +122,7 @@ struct Kept {
 
 /// How far the sidebar is between rail and open, as its parts follow it.
 #[derive(Clone, Copy)]
-struct Fold {
+pub(crate) struct Fold {
     /// The width: 0 is the rail, 1 is open.
     openness: f32,
     /// The texts, which fade on their own, shorter time.
@@ -127,6 +130,12 @@ struct Fold {
 }
 
 impl Fold {
+    /// The sidebar open.
+    pub(crate) const OPEN: Fold = Fold {
+        openness: 1.,
+        copy: 1.,
+    };
+
     /// How far a text has drifted towards its glyph.
     fn drift(self) -> f32 {
         tokens::MOTION_ENTER_SHIFT * (1. - self.openness)
@@ -154,8 +163,15 @@ impl Sidebar {
             new_tab: shortcut(keymap, Command::NewTab),
             spaces: None,
             new_space: shortcut(keymap, Command::NewSpace),
+            views: None,
             on_intent,
         }
+    }
+
+    /// The views of mods, under the tabs: see [`crate::mod_view`].
+    pub fn views(mut self, views: Option<Entity<ModViews>>) -> Self {
+        self.views = views;
+        self
     }
 
     pub fn folded(mut self, folded: bool) -> Self {
@@ -237,6 +253,7 @@ impl RenderOnce for Sidebar {
             new_tab,
             spaces,
             new_space,
+            views,
             on_intent,
         } = self;
         let run = |command: Command| {
@@ -488,6 +505,15 @@ impl RenderOnce for Sidebar {
             .child(tools)
             .children(field)
             .child(list)
+            // The views keep their width while the sidebar folds, and fade
+            // as its texts do: a rail has no room for them.
+            .children(views.filter(|_| fold.copy > 0.).map(|views| {
+                div()
+                    .flex_none()
+                    .w(px(WIDTH - 2. * PADDING))
+                    .opacity(fold.copy)
+                    .child(views)
+            }))
             .children(spaces.filter(|spaces| spaces.switcher).map(|spaces| {
                 SpaceBar::new(spaces, new_space, on_intent.clone()).folding(
                     fold.openness,
@@ -591,7 +617,7 @@ fn pin(opacity: f32, cx: &App) -> impl IntoElement {
 
 /// A row of the sidebar: a glyph that stays where it is, and a text that
 /// fades and drifts away as the sidebar folds.
-fn row(
+pub(crate) fn row(
     id: impl Into<ElementId>,
     glyph: impl IntoElement,
     text: SharedString,

@@ -166,6 +166,13 @@ impl Command {
         Command::ShowCommands,
     ];
 
+    /// The command a file or a script names: as the commands are written
+    /// wherever one is named, in small letters with `-` between the words,
+    /// as `new-tab`.
+    pub fn named(name: &str) -> Option<Command> {
+        serde_json::from_value(serde_json::Value::String(name.to_string())).ok()
+    }
+
     /// The name shown to the user, in a tooltip or a list of commands.
     pub fn label(self) -> &'static str {
         match self {

@@ -50,7 +50,7 @@ use gpui::{
 };
 use group::Group;
 use passwords::PasswordsSettings;
-use std::rc::Rc;
+use std::{collections::BTreeMap, rc::Rc};
 
 const SELECT_WIDTH: f32 = 176.;
 /// How many days the count of refusals is drawn for.
@@ -155,6 +155,8 @@ pub struct SettingsPage {
     search: Search,
     /// Every mod, the shipped ones first.
     mods: Vec<Mod>,
+    /// Why the sidebar views of mods stopped, by the mods' ids.
+    stopped_views: BTreeMap<String, String>,
     /// The names of the themes the mods give.
     themes: Vec<SharedString>,
     pages_remembered: usize,
@@ -201,6 +203,7 @@ impl SettingsPage {
             settings: settings.clone(),
             search: mods.search(settings.search()),
             mods: mods.list().to_vec(),
+            stopped_views: BTreeMap::new(),
             themes: mods
                 .themes()
                 .iter()
@@ -233,6 +236,12 @@ impl SettingsPage {
             passwords: None,
             on_intent,
         }
+    }
+
+    /// Says why the sidebar views of mods stopped, by the mods' ids.
+    pub fn stopped_views(mut self, stopped: BTreeMap<String, String>) -> Self {
+        self.stopped_views = stopped;
+        self
     }
 
     /// Says how many pages the history remembers.
@@ -1202,10 +1211,12 @@ impl SettingsPage {
                         .into_any_element()
                 }
             };
-            SettingRow::new(one.name().to_string(), mod_hint(one), control).problem(
-                one.problem()
-                    .map(|problem| format!("Its mod.json is not followed: {problem}")),
-            )
+            let problem = match (one.problem(), self.stopped_views.get(one.id())) {
+                (Some(problem), _) => Some(format!("Its mod.json is not followed: {problem}")),
+                (None, Some(stopped)) => Some(format!("Its sidebar view stopped: {stopped}")),
+                (None, None) => None,
+            };
+            SettingRow::new(one.name().to_string(), mod_hint(one), control).problem(problem)
         };
         let rows_of = |origin: Origin| -> Vec<SettingRow> {
             self.mods
@@ -1233,7 +1244,7 @@ impl SettingsPage {
             card(
                 Group::new().title("Your mods").description(if none_yet {
                     "None yet. A mod adds search engines, tracking parameters to take out of \
-                     links, or keys."
+                     links, keys, or a view in the sidebar."
                 } else {
                     "What you added to the browser, or changed about it."
                 }),
@@ -1400,6 +1411,7 @@ fn mod_hint(one: &Mod) -> String {
     ]
     .into_iter()
     .flatten()
+    .chain(adds.sidebar().map(|_| "a view in the sidebar".to_string()))
     .collect();
     let added = match parts.as_slice() {
         [] => "Adds nothing.".to_string(),

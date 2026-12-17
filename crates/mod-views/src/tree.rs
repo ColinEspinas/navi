@@ -87,6 +87,9 @@ impl Node {
 pub struct Gap(u8);
 
 impl Gap {
+    /// No space at all.
+    pub const NONE: Gap = Gap(0);
+
     pub fn step(self) -> u8 {
         self.0
     }

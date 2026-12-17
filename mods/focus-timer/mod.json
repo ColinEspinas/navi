@@ -1,0 +1,10 @@
+{
+  "name": "Focus timer",
+  "description": "A timer at the foot of the sidebar, to work for a while and then take a break.",
+  "version": "1.0.0",
+  "author": "Navi",
+  "sidebar": {
+    "script": "focus-timer.js",
+    "props": { "minutes": 25 }
+  }
+}

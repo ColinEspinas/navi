@@ -10,15 +10,19 @@
 //!
 //! A manifest that cannot be followed is told to its author where they
 //! are looking: in a file `mod.error` beside it, gone once it is mended.
+//! So is a view of the mod that stopped, until it starts again.
+//!
+//! The stores of the mods' views are kept here too, each a file of its
+//! own in `mod-data` of the profile: see [`ModStores`].
 
 use browser_core::{
-    mods::{self, MANIFEST, Mods, Origin, Source},
+    mods::{self, MANIFEST, Mods, Origin, Source, Switched},
     site_additions::{SiteAdditions, SiteScript},
     tracking::Tracking,
 };
 use engine::{AddressCleaner, PageScript, Scripter, Styler};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, HashMap},
     fs, io,
     path::{Path, PathBuf},
     sync::{Arc, PoisonError, RwLock},
@@ -36,6 +40,8 @@ const FILES: usize = 64;
 pub struct ProfileMods {
     folder: PathBuf,
     mods: Mods,
+    /// Why the view of a mod stopped, by the mod's id, while it is stopped.
+    stopped_views: BTreeMap<String, String>,
     /// What the engine's cleaner follows, on the threads it is asked on.
     tracking: Arc<RwLock<Tracking>>,
     /// What the engine's styler follows.
@@ -45,17 +51,19 @@ pub struct ProfileMods {
 }
 
 impl ProfileMods {
-    /// Reads the mods in `folder`, which need not exist. Those named in
-    /// `off` are turned off.
-    pub fn open(folder: PathBuf, off: &BTreeSet<String>) -> Self {
-        let mods = Mods::shipped().read(sources_in(&folder), off);
-        report(&folder, &mods);
+    /// Reads the mods in `folder`, which need not exist, turned on and off
+    /// as `switched` says.
+    pub fn open(folder: PathBuf, switched: &Switched) -> Self {
+        let mods = Mods::shipped().read(sources_in(&folder), switched);
+        let stopped_views = BTreeMap::new();
+        report(&folder, &mods, &stopped_views);
         let tracking = Arc::new(RwLock::new(mods.tracking()));
         let styles = Arc::new(RwLock::new(mods.site_styles()));
         let scripts = Arc::new(RwLock::new(mods.site_scripts()));
         Self {
             folder,
             mods,
+            stopped_views,
             tracking,
             styles,
             scripts,
@@ -68,12 +76,12 @@ impl ProfileMods {
     }
 
     /// Reads the folder again. Whether anything changed.
-    pub fn reload(&mut self, off: &BTreeSet<String>) -> bool {
-        let mods = self.mods.read(sources_in(&self.folder), off);
+    pub fn reload(&mut self, switched: &Switched) -> bool {
+        let mods = self.mods.read(sources_in(&self.folder), switched);
         if mods == self.mods {
             return false;
         }
-        report(&self.folder, &mods);
+        report(&self.folder, &mods, &self.stopped_views);
         *self
             .tracking
             .write()
@@ -82,6 +90,26 @@ impl ProfileMods {
         *self.scripts.write().unwrap_or_else(PoisonError::into_inner) = mods.site_scripts();
         self.mods = mods;
         true
+    }
+
+    /// Why the views of mods stopped, by the mods' ids.
+    pub fn stopped_views(&self) -> &BTreeMap<String, String> {
+        &self.stopped_views
+    }
+
+    /// The view of the mod `id` stopped, for `problem`, or runs again with
+    /// none. Whether that is news.
+    pub fn view_stopped(&mut self, id: &str, problem: Option<String>) -> bool {
+        let changed = match problem {
+            Some(problem) => {
+                self.stopped_views.insert(id.to_string(), problem.clone()) != Some(problem)
+            }
+            None => self.stopped_views.remove(id).is_some(),
+        };
+        if changed {
+            report(&self.folder, &self.mods, &self.stopped_views);
+        }
+        changed
     }
 
     /// What the engine asks for the address to go to in place of one that
@@ -138,20 +166,92 @@ impl ProfileMods {
     }
 
     /// Puts a copy of the shipped mod `id` among the user's, where it
-    /// stands in the shipped one's place and can be changed. The manifest
-    /// of one that is there already is left as it is. Gives the folder of
-    /// the copy.
+    /// stands in the shipped one's place and can be changed: its manifest
+    /// and its scripts. A file that is there already is left as it is.
+    /// Gives the folder of the copy.
     pub fn copy_shipped(&self, id: &str) -> io::Result<PathBuf> {
         let manifest = Mods::shipped_manifest(id)
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no such shipped mod"))?;
         let folder = self.folder.join(id);
         fs::create_dir_all(&folder)?;
-        let path = folder.join(MANIFEST);
-        if !path.exists() {
-            fs::write(path, manifest)?;
+        let files = Mods::shipped_files(id).iter().copied();
+        for (name, text) in [(MANIFEST, manifest)].into_iter().chain(files) {
+            let path = folder.join(name);
+            if !path.exists() {
+                fs::write(path, text)?;
+            }
         }
         Ok(folder)
     }
+}
+
+/// What the mods' views keep: for each mod, a JSON object, which its
+/// views read and write through `cx.store`. Each is a file of its own in
+/// the folder, named after the mod, read the first time a view asks for
+/// it and written each time a view changes it. A mod taken away leaves
+/// its file, for when it comes back.
+pub struct ModStores {
+    folder: PathBuf,
+    /// What each store holds, as read or written last: nothing for one
+    /// with no file yet.
+    held: HashMap<String, Option<String>>,
+}
+
+impl ModStores {
+    pub fn new(folder: PathBuf) -> Self {
+        Self {
+            folder,
+            held: HashMap::new(),
+        }
+    }
+
+    /// What the store of the mod `id` holds.
+    pub fn read(&mut self, id: &str) -> Option<String> {
+        let folder = &self.folder;
+        self.held
+            .entry(id.to_string())
+            .or_insert_with(|| {
+                let path = store_path(folder, id);
+                let read = fs::File::open(&path).and_then(|file| {
+                    let mut text = String::new();
+                    // One longer than a store holds was not written here.
+                    io::Read::read_to_string(
+                        &mut io::Read::take(file, mod_views::LARGEST_STORE as u64 + 1),
+                        &mut text,
+                    )?;
+                    Ok(text)
+                });
+                match read {
+                    Ok(text) if serde_json::from_str::<serde_json::Map<_, _>>(&text).is_ok() => {
+                        Some(text)
+                    }
+                    Ok(_) => {
+                        log::warn!("{} holds no store: left out", path.display());
+                        None
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+                    Err(error) => {
+                        log::warn!("{} could not be read: {error}", path.display());
+                        None
+                    }
+                }
+            })
+            .clone()
+    }
+
+    /// Keeps `json` as what the store of the mod `id` holds.
+    pub fn write(&mut self, id: &str, json: String) {
+        let path = store_path(&self.folder, id);
+        if let Err(error) = browser_core::store::write_whole(&path, json.as_bytes()) {
+            log::warn!("{} could not be written: {error:#}", path.display());
+        }
+        self.held.insert(id.to_string(), Some(json));
+    }
+}
+
+/// The file the store of the mod `id` is kept in.
+fn store_path(folder: &Path, id: &str) -> PathBuf {
+    folder.join(format!("{id}.json"))
 }
 
 /// The files of the mod in `folder` that its manifest may name, by name.
@@ -213,19 +313,32 @@ fn sources_in(folder: &Path) -> Vec<Source> {
         .collect()
 }
 
-/// Writes beside each of the user's manifests what is wrong with it, and
-/// takes that away from beside one that reads well.
-fn report(folder: &Path, mods: &Mods) {
+/// What `mod.error` says of a view that stopped for `problem`.
+fn stopped_view(view: Option<&mods::SidebarView>, problem: &str) -> String {
+    match view {
+        Some(view) => format!("Its sidebar view, {}, stopped: {problem}\n", view.file),
+        None => format!("Its sidebar view stopped: {problem}\n"),
+    }
+}
+
+/// Writes beside each of the user's manifests what is wrong with it, or
+/// why its view stopped, and takes that away from beside one that reads
+/// well and runs.
+fn report(folder: &Path, mods: &Mods, stopped_views: &BTreeMap<String, String>) {
     for one in mods
         .list()
         .iter()
         .filter(|one| one.origin() == Origin::User)
     {
         let path = folder.join(one.id()).join(PROBLEM);
-        match one.problem() {
-            Some(problem) => {
-                log::warn!("mod {}: {problem}", one.id());
-                let said = format!("{problem}\n");
+        let problem = match (one.problem(), stopped_views.get(one.id())) {
+            (Some(problem), _) => Some(format!("{problem}\n")),
+            (None, Some(stopped)) => Some(stopped_view(one.adds().sidebar(), stopped)),
+            (None, None) => None,
+        };
+        match problem {
+            Some(said) => {
+                log::warn!("mod {}: {}", one.id(), said.trim_end());
                 // Written again only when it says something new.
                 if fs::read_to_string(&path).ok().as_deref() != Some(&said)
                     && let Err(error) = fs::write(&path, said)
@@ -260,8 +373,8 @@ mod tests {
         fs::write(mod_folder.join(MANIFEST), manifest).expect("a manifest written");
     }
 
-    fn none_off() -> BTreeSet<String> {
-        BTreeSet::new()
+    fn none_off() -> Switched {
+        Switched::default()
     }
 
     #[test]
@@ -282,7 +395,10 @@ mod tests {
 
         let mods = ProfileMods::open(folder.path().to_path_buf(), &none_off());
         let ids: Vec<_> = mods.mods().list().iter().map(|one| one.id()).collect();
-        assert_eq!(ids, ["search-engines", "clean-links", "kagi"]);
+        assert_eq!(
+            ids,
+            ["search-engines", "clean-links", "focus-timer", "kagi"]
+        );
         assert_eq!(mods.mods().search("k").chosen().name, "Kagi");
     }
 
@@ -301,7 +417,7 @@ mod tests {
         assert_eq!(clean(link, "").as_deref(), Some("https://a.example/"));
 
         // Turned off, it adds nothing more.
-        let off = BTreeSet::from(["kagi".to_string()]);
+        let off = Switched::off(["kagi"]);
         assert!(mods.reload(&off));
         assert_eq!(clean(link, ""), None);
     }
@@ -346,5 +462,69 @@ mod tests {
         assert_eq!(mods.mods().list()[0].name(), "Mine");
 
         assert!(mods.copy_shipped("kagi").is_err());
+    }
+
+    #[test]
+    fn a_shipped_mod_is_copied_with_its_scripts() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let on = Switched {
+            on: ["focus-timer".to_string()].into(),
+            off: Default::default(),
+        };
+        let mut mods = ProfileMods::open(folder.path().join("mods"), &on);
+        let copy = mods.copy_shipped("focus-timer").expect("a copy");
+        assert!(copy.join("focus-timer.js").exists());
+        assert!(mods.reload(&on));
+        let views = mods.mods().sidebar_views();
+        assert_eq!(views.len(), 1);
+        assert_eq!(views[0].id, "focus-timer");
+        assert_eq!(
+            mods.mods()
+                .list()
+                .iter()
+                .find(|one| one.id() == "focus-timer")
+                .map(mods::Mod::origin),
+            Some(Origin::User)
+        );
+    }
+
+    #[test]
+    fn why_a_view_stopped_is_written_beside_its_manifest_until_it_runs_again() {
+        let folder = tempfile::tempdir().expect("a folder");
+        write(folder.path(), "kagi", KAGI);
+        let mut mods = ProfileMods::open(folder.path().to_path_buf(), &none_off());
+        let problem = folder.path().join("kagi").join(PROBLEM);
+
+        assert!(mods.view_stopped("kagi", Some("line 3: Error: no".into())));
+        assert!(!mods.view_stopped("kagi", Some("line 3: Error: no".into())));
+        let said = fs::read_to_string(&problem).expect("the problem written");
+        assert_eq!(said, "Its sidebar view stopped: line 3: Error: no\n");
+        assert_eq!(mods.stopped_views().len(), 1);
+        // Read again, the folder leaves it there.
+        write(folder.path(), "kagi", &KAGI.replace("Kagi", "Kagi search"));
+        assert!(mods.reload(&none_off()));
+        assert!(problem.exists());
+
+        assert!(mods.view_stopped("kagi", None));
+        assert!(!problem.exists());
+        assert!(mods.stopped_views().is_empty());
+    }
+
+    #[test]
+    fn the_store_of_a_view_is_kept_in_a_file_of_its_own() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let data = folder.path().join("mod-data");
+        let mut stores = ModStores::new(data.clone());
+        assert_eq!(stores.read("clock"), None);
+        stores.write("clock", r#"{"seen":1}"#.into());
+        assert_eq!(stores.read("clock").as_deref(), Some(r#"{"seen":1}"#));
+
+        // Read by the next run of the browser.
+        let mut next = ModStores::new(data.clone());
+        assert_eq!(next.read("clock").as_deref(), Some(r#"{"seen":1}"#));
+
+        // A file that holds no store is left out.
+        fs::write(data.join("broken.json"), "[1, 2").expect("a file written");
+        assert_eq!(ModStores::new(data).read("broken"), None);
     }
 }
