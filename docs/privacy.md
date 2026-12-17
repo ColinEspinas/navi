@@ -39,7 +39,9 @@ function that cleans an address.
   takes, no prediction (no DNS lookup, connection, fetch or rendering ahead
   of the user), and sites that declare one owner kept apart. Chromium's own
   traffic was already off: sync, updates of its parts, the pings of links,
-  the measurements it sends its maker.
+  the measurements it sends its maker. Chromium installs no extension,
+  not even one another program names for Chrome in the system's registry;
+  its own PDF viewer still works.
 - `browser_core::tracking` is the pure part of cleaning an address: the
   names of the tracking parameters, and `clean`, which gives the address
   without them and touches nothing else in it. The engine asks it, through

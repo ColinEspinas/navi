@@ -1768,6 +1768,11 @@ const QUIET_SWITCHES: &[&str] = &[
     "disable-sync",
     "no-pings",
     "no-default-browser-check",
+    // The browser has no extensions: Chromium installs none, not even those
+    // another program on the computer names for Chrome in the system's
+    // registry. Its own parts made as extensions, the PDF viewer among
+    // them, still load.
+    "disable-extensions",
 ];
 
 /// The switch by which CEF hands every request to sign in to
