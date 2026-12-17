@@ -81,6 +81,24 @@ Only `name` is required. A word the manifest does not have, such as a
 misspelled `serach`, refuses the file: it is more likely a mistake than
 meant.
 
+### `navi`: the versions it is for
+
+```json
+"navi": ">=0.2"
+```
+
+The versions of Navi the mod works with, written as Cargo writes version
+requirements: `">=0.2"`, `">=0.2, <0.4"`. It is optional, and read before
+the rest of the manifest. A mod that needs a later Navi is refused, with
+its mod saying so in **Settings → Mods** and in `mod.error`:
+
+```
+Needs Navi 0.3 or later. This is 0.2.0.
+```
+
+Write `>=`. A bare `"0.2"` means `^0.2`, which before 1.0 takes 0.2 and
+not 0.3.
+
 ### `search`: sites to search
 
 Each entry adds a site to the command bar and to **Settings → General →

@@ -465,6 +465,9 @@ version see the [README](../README.md); for how it is built, see
 - A manifest that cannot be followed changes nothing. Its mod goes on as it
   last read well, the settings say what is wrong under its name, and so
   does a `mod.error` beside the manifest until it is mended.
+- A manifest can say which versions of Navi it is for, as `"navi":
+  ">=0.2"`. A mod that needs a later Navi is refused with words that say
+  so, not with a field this Navi does not know.
 - [mods.md](mods.md) is the guide for writing one.
 
 ## Starting the browser
