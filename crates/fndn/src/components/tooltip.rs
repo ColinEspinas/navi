@@ -69,8 +69,8 @@ pub fn tooltip_chip(
                 inset: false,
             }],
         )
-        // A long label is cut short rather than spilling out of the chip.
-        .child(div().min_w_0().truncate().child(label.into()))
+        // A long label wraps inside the chip, as fndn wraps it.
+        .child(div().min_w_0().child(label.into()))
         .when_some(shortcut, |chip, shortcut| {
             chip.child(
                 div()
