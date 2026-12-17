@@ -182,7 +182,10 @@ impl RenderOnce for Select {
             deferred(
                 anchored()
                     .snap_to_window_with_margin(px(8.))
-                    .offset(point(px(0.), px(HEIGHT + GAP)))
+                    .offset(point(
+                        px(0.),
+                        px(HEIGHT + GAP) - motion::popup_shift(shown, cx),
+                    ))
                     .child(
                         div()
                             .id(part("list"))

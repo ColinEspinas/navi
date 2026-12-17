@@ -182,7 +182,7 @@ impl RenderOnce for Popover {
                         Anchor::TopLeft
                     })
                     .snap_to_window_with_margin(px(8.))
-                    .offset(self.offset)
+                    .offset(self.offset - point(px(0.), motion::popup_shift(shown, cx)))
                     .child(surface),
             )
             .with_priority(1),
