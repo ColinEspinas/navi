@@ -333,5 +333,10 @@ fn command_icon(command: Command) -> IconName {
         Command::ShowDownloads => IconName::DownloadSimple,
         Command::OpenSettings => IconName::Gear,
         Command::ShowCommands => IconName::List,
+        Command::NextSpace => IconName::CaretDoubleRight,
+        Command::PreviousSpace => IconName::CaretDoubleLeft,
+        Command::NewSpace => IconName::SquaresFour,
+        Command::RenameSpace => IconName::PencilLine,
+        Command::DeleteSpace => IconName::Trash,
     }
 }

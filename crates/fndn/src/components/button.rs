@@ -135,6 +135,7 @@ pub struct Button {
     id: ElementId,
     label: Option<SharedString>,
     icon: Option<IconName>,
+    icon_color: Option<Rgba>,
     variant: ButtonVariant,
     size: ButtonSize,
     shape: Shape,
@@ -153,6 +154,7 @@ impl Button {
             id: id.into(),
             label: None,
             icon: None,
+            icon_color: None,
             variant: ButtonVariant::default(),
             size: ButtonSize::default(),
             shape: Shape::default(),
@@ -173,6 +175,13 @@ impl Button {
 
     pub fn icon(mut self, icon: IconName) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    /// Tints the icon with a colour of its own, as an icon in a button may
+    /// have: the mark of something coloured. The label keeps the button's.
+    pub fn icon_color(mut self, color: Rgba) -> Self {
+        self.icon_color = Some(color);
         self
     }
 
@@ -367,6 +376,10 @@ impl RenderOnce for Button {
             })
             .when_some(self.icon, |button, icon| {
                 let icon = Icon::new(icon).size(px(icon_size));
+                let icon = match self.icon_color {
+                    Some(color) => icon.color(color),
+                    None => icon,
+                };
                 match self.progress {
                     Some(progress) => button.child(ProgressRing::new(ring, progress).child(icon)),
                     None => button.child(icon),

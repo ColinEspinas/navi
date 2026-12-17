@@ -82,6 +82,17 @@ pub enum Command {
     /// Makes a tab of the peek over the active tab, next to it, and goes
     /// to it.
     KeepPeek,
+    /// Shows the space after the one shown, going around at the end.
+    NextSpace,
+    /// Shows the space before the one shown, going around at the start.
+    PreviousSpace,
+    /// Asks for the name and the mark of a new space, and shows it.
+    NewSpace,
+    /// Asks for another name and mark for the space shown.
+    RenameSpace,
+    /// Deletes the space shown and closes its tabs, asking first when it
+    /// has some. The last space stays.
+    DeleteSpace,
 }
 
 impl Command {
@@ -99,6 +110,11 @@ impl Command {
         Command::MoveTabLater,
         Command::DuplicateTab,
         Command::TogglePinned,
+        Command::NextSpace,
+        Command::PreviousSpace,
+        Command::NewSpace,
+        Command::RenameSpace,
+        Command::DeleteSpace,
         Command::EditAddress,
         Command::CopyAddress,
         Command::Print,
@@ -171,6 +187,11 @@ impl Command {
             Command::GoToPrompt => "Answer what this page asks",
             Command::ClosePeek => "Close peek",
             Command::KeepPeek => "Open peek in a new tab",
+            Command::NextSpace => "Next space",
+            Command::PreviousSpace => "Previous space",
+            Command::NewSpace => "New space",
+            Command::RenameSpace => "Rename space",
+            Command::DeleteSpace => "Delete space",
         }
     }
 }
