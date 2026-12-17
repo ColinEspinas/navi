@@ -43,7 +43,7 @@ impl RenderOnce for Kbd {
             KbdVariant::Plain => div()
                 .flex_none()
                 .text_size(px(tokens::TEXT_2XS))
-                .child(self.keys),
+                .child(SharedString::from(plain(&self.keys))),
             KbdVariant::Boxed => div()
                 .flex()
                 .flex_none()
@@ -65,5 +65,43 @@ impl RenderOnce for Kbd {
                         .child(SharedString::from(key.to_string()))
                 })),
         }
+    }
+}
+
+/// The signs a Mac's keyboard has for the keys that are held.
+const MAC_SIGNS: [char; 4] = ['⌃', '⌥', '⇧', '⌘'];
+
+/// A chord as plain text. Keys named by words are joined by `+`, as
+/// written. A Mac's signs stand against the key they are held with, as its
+/// menus write them: `⇧⌘T`.
+fn plain(keys: &str) -> String {
+    if !keys.contains(MAC_SIGNS) {
+        return keys.to_string();
+    }
+    let mut text: String = keys.split('+').collect();
+    // The key itself may be the plus.
+    if keys.ends_with("++") || keys == "+" {
+        text.push('+');
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::plain;
+
+    #[test]
+    fn a_mac_s_signs_stand_against_their_key() {
+        assert_eq!(plain("⌘+T"), "⌘T");
+        assert_eq!(plain("⇧+⌘+T"), "⇧⌘T");
+        assert_eq!(plain("⌃+Tab"), "⌃Tab");
+        assert_eq!(plain("⌘++"), "⌘+");
+    }
+
+    #[test]
+    fn keys_named_by_words_stay_joined_as_written() {
+        assert_eq!(plain("Ctrl+Shift+T"), "Ctrl+Shift+T");
+        assert_eq!(plain("Esc"), "Esc");
+        assert_eq!(plain("Ctrl++"), "Ctrl++");
     }
 }
