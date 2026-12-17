@@ -96,6 +96,7 @@ impl TabFace {
                 Some(BuiltIn::Passwords) => IconName::Lock,
                 Some(BuiltIn::Mods) => IconName::Package,
                 Some(BuiltIn::PrivacyReport) => IconName::ChartBar,
+                Some(BuiltIn::Downloads) => IconName::DownloadSimple,
                 None => IconName::Globe,
             },
             pinned: tab.is_pinned(),

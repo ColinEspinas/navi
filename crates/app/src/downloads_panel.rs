@@ -63,19 +63,22 @@ impl Row {
         }
     }
 
-    /// The glyph for the kind of file its name says it is.
     fn glyph(&self) -> IconName {
-        const ARCHIVES: [&str; 9] = ["zip", "7z", "rar", "gz", "tgz", "tar", "xz", "bz2", "zst"];
-        let extension = self
-            .name
-            .rsplit_once('.')
-            .map(|(_, extension)| extension.to_ascii_lowercase())
-            .unwrap_or_default();
-        match extension.as_str() {
-            "pdf" => IconName::FilePdf,
-            extension if ARCHIVES.contains(&extension) => IconName::Package,
-            _ => IconName::File,
-        }
+        glyph(&self.name)
+    }
+}
+
+/// The glyph for the kind of file `name` says it is.
+pub fn glyph(name: &str) -> IconName {
+    const ARCHIVES: [&str; 9] = ["zip", "7z", "rar", "gz", "tgz", "tar", "xz", "bz2", "zst"];
+    let extension = name
+        .rsplit_once('.')
+        .map(|(_, extension)| extension.to_ascii_lowercase())
+        .unwrap_or_default();
+    match extension.as_str() {
+        "pdf" => IconName::FilePdf,
+        extension if ARCHIVES.contains(&extension) => IconName::Package,
+        _ => IconName::File,
     }
 }
 
@@ -273,21 +276,37 @@ impl RenderOnce for DownloadsButton {
             }));
         let clear = any_ended.then(|| {
             let on_intent = on_intent.clone();
-            div().flex().child(
-                Button::new("clear-downloads")
-                    .label("Clear list")
-                    .variant(ButtonVariant::Outline)
-                    .size(ButtonSize::Sm)
-                    .on_click(move |_, window, cx| on_intent(Intent::ClearDownloads, window, cx)),
-            )
+            Button::new("clear-downloads")
+                .label("Clear list")
+                .variant(ButtonVariant::Outline)
+                .size(ButtonSize::Sm)
+                .on_click(move |_, window, cx| on_intent(Intent::ClearDownloads, window, cx))
         });
+        // The page lists them all, with room to search them.
+        let see_all = {
+            let on_intent = on_intent.clone();
+            Button::new("see-all-downloads")
+                .label("See all downloads")
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Sm)
+                .on_click(move |_, window, cx| {
+                    on_intent(Intent::Run(Command::ShowAllDownloads), window, cx)
+                })
+        };
+        let actions = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(tokens::SPACE_2))
+            .children(clear)
+            .child(see_all);
         let content = div()
             .flex()
             .flex_col()
             .gap(px(tokens::SPACE_3))
             .pt(px(tokens::SPACE_2))
             .child(list)
-            .children(clear);
+            .child(actions);
 
         let panel = Popover::new("downloads-panel", open)
             .title("Downloads")

@@ -19,6 +19,7 @@ mod command_bar;
 mod context_menu;
 mod default_browser;
 mod dialog_prompt;
+mod downloads_page;
 mod downloads_panel;
 mod failed_page;
 mod find_bar;

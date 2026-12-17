@@ -68,6 +68,12 @@ impl Download {
         &self.path
     }
 
+    /// Where it was fetched from, when that is known: never of a private
+    /// tab's download.
+    pub fn url(&self) -> Option<&str> {
+        self.url.as_deref()
+    }
+
     /// Where to fetch it again from: of a download that ended without its
     /// file, when where it came from is known.
     pub fn again(&self) -> Option<&str> {

@@ -18,16 +18,19 @@ pub enum BuiltIn {
     Mods,
     /// What the blocker kept out.
     PrivacyReport,
+    /// Every file the user downloaded, in full.
+    Downloads,
 }
 
 impl BuiltIn {
-    const ALL: [BuiltIn; 6] = [
+    const ALL: [BuiltIn; 7] = [
         BuiltIn::NewTab,
         BuiltIn::Settings,
         BuiltIn::History,
         BuiltIn::Passwords,
         BuiltIn::Mods,
         BuiltIn::PrivacyReport,
+        BuiltIn::Downloads,
     ];
 
     /// The built-in page at `url`, if it is the address of one.
@@ -45,6 +48,7 @@ impl BuiltIn {
             BuiltIn::Passwords => "about:passwords",
             BuiltIn::Mods => "about:mods",
             BuiltIn::PrivacyReport => "about:privacy-report",
+            BuiltIn::Downloads => "about:downloads",
         }
     }
 
@@ -56,6 +60,7 @@ impl BuiltIn {
             BuiltIn::Passwords => "Passwords",
             BuiltIn::Mods => "Mods",
             BuiltIn::PrivacyReport => "Privacy report",
+            BuiltIn::Downloads => "Downloads",
         }
     }
 }
@@ -76,6 +81,7 @@ mod tests {
     fn the_pages_taken_out_of_the_settings_have_addresses_of_their_own() {
         assert_eq!(BuiltIn::of("about:passwords"), Some(BuiltIn::Passwords));
         assert_eq!(BuiltIn::of("about:mods"), Some(BuiltIn::Mods));
+        assert_eq!(BuiltIn::of("about:downloads"), Some(BuiltIn::Downloads));
         assert_eq!(
             BuiltIn::of(" About:Privacy-Report "),
             Some(BuiltIn::PrivacyReport)

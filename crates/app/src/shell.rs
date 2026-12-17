@@ -42,6 +42,7 @@ use crate::{
     command_bar::{CommandBar, CommandBarEvent, Listing},
     context_menu::{self, Action, ContextMenu},
     dialog_prompt::{self, DialogPrompt, DialogPromptEvent, Heard, Question},
+    downloads_page::DownloadsPage,
     downloads_panel::DownloadsButton,
     failed_page::FailedPage,
     find_bar::{self, FindBar, FindBarEvent, Found},
@@ -287,6 +288,8 @@ pub enum Intent {
     CancelDownload(browser_core::downloads::DownloadId),
     /// Show this file where it is, in the system's file manager.
     RevealDownload(browser_core::downloads::DownloadId),
+    /// Open this file with the program the system has for it.
+    OpenDownload(browser_core::downloads::DownloadId),
     /// Fetches again a download that ended without its file.
     DownloadAgain(browser_core::downloads::DownloadId),
     /// Forget this download, which has ended. Its file stays.
@@ -426,6 +429,7 @@ pub struct Shell {
     /// The page of the saved logins, which keeps what the user is doing
     /// there from one drawing to the next.
     passwords_page: Entity<PasswordsPage>,
+    downloads_page: Entity<DownloadsPage>,
     /// Links dragged over the window, while they are.
     links_over: Option<LinksOver>,
     /// How many drags of links there were: tells one from the next.
@@ -630,6 +634,7 @@ impl Shell {
         .detach();
         let passwords = browser.read(cx).passwords().clone();
         let passwords_page = cx.new(|cx| PasswordsPage::new(passwords, window, cx));
+        let downloads_page = cx.new(|cx| DownloadsPage::new(window, cx));
         // The keys leave the permission prompt when something else of the
         // shell's takes them, a press beside it for instance.
         let prompt_focus = cx.focus_handle();
@@ -722,6 +727,7 @@ impl Shell {
             find_at_once: false,
             history_page,
             passwords_page,
+            downloads_page,
             links_over: None,
             link_drags: 0,
             downloads_at_quit: DownloadsAtQuit::NotAsked,
@@ -897,6 +903,15 @@ impl Shell {
                 self.show(BuiltIn::Mods);
             }
             Command::ShowPrivacyReport => self.show(BuiltIn::PrivacyReport),
+            Command::ShowAllDownloads => {
+                if self.tab_on(BuiltIn::Downloads).is_none() {
+                    self.downloads_page.update(cx, DownloadsPage::reset);
+                }
+                // The page says which files are gone since.
+                self.browser
+                    .update(cx, |browser, cx| browser.look_for_downloads(cx));
+                self.show(BuiltIn::Downloads);
+            }
             Command::FillPassword => {
                 self.bar = None;
                 self.fill_password(window, cx);
@@ -1112,6 +1127,24 @@ impl Shell {
                     .update(cx, |browser, cx| browser.reveal_download(download, cx));
                 if revealed {
                     self.downloads_open = false;
+                }
+            }
+            Intent::OpenDownload(download) => {
+                let file = self
+                    .browser
+                    .read(cx)
+                    .downloads()
+                    .iter()
+                    .find(|one| one.id() == download && one.has_file())
+                    .map(|one| one.path().to_path_buf());
+                match file {
+                    Some(file) if file.exists() => cx.open_with_system(&file),
+                    // Gone since it was last looked for: the list is to
+                    // say so, rather than nothing opening.
+                    Some(_) => self
+                        .browser
+                        .update(cx, |browser, cx| browser.look_for_downloads(cx)),
+                    None => {}
                 }
             }
             Intent::DownloadAgain(download) => self.download_again(download, window, cx),
@@ -3542,6 +3575,19 @@ impl Render for Shell {
                 });
             });
         }
+        // The downloads page shows the downloads as they are now.
+        let downloads_shown = shown.iter().any(|(tab, _)| {
+            self.session.tab(*tab).and_then(Tab::built_in) == Some(BuiltIn::Downloads)
+        });
+        if downloads_shown {
+            let downloads_page = self.downloads_page.clone();
+            let on_intent = on_intent.clone();
+            self.browser.update(cx, |browser, cx| {
+                downloads_page.update(cx, |page, cx| {
+                    page.show(browser.downloads(), on_intent, cx);
+                });
+            });
+        }
         // The passwords page changes the settings it is drawn with.
         let passwords_shown = shown.iter().any(|(tab, _)| {
             self.session.tab(*tab).and_then(Tab::built_in) == Some(BuiltIn::Passwords)
@@ -3726,6 +3772,9 @@ impl Render for Shell {
             ),
             Some((_, Some(BuiltIn::History))) => {
                 Content::BuiltIn(self.history_page.clone().into_any_element())
+            }
+            Some((_, Some(BuiltIn::Downloads))) => {
+                Content::BuiltIn(self.downloads_page.clone().into_any_element())
             }
             Some((_, Some(BuiltIn::Passwords))) => {
                 Content::BuiltIn(self.passwords_page.clone().into_any_element())

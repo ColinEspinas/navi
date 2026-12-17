@@ -114,6 +114,8 @@ pub enum Command {
     ShowMods,
     /// Shows what the blocker kept out, on a page of its own.
     ShowPrivacyReport,
+    /// Shows every download, on a page of its own.
+    ShowAllDownloads,
 }
 
 impl Command {
@@ -164,6 +166,7 @@ impl Command {
         Command::ClosePeek,
         Command::ShowHistory,
         Command::ShowDownloads,
+        Command::ShowAllDownloads,
         Command::FillPassword,
         Command::ShowPasswords,
         Command::ShowMods,
@@ -246,6 +249,7 @@ impl Command {
             Command::ShowPasswords => "Passwords",
             Command::ShowMods => "Mods",
             Command::ShowPrivacyReport => "Privacy report",
+            Command::ShowAllDownloads => "All downloads",
         }
     }
 }
