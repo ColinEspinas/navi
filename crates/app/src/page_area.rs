@@ -3,7 +3,8 @@
 //! A site's page is drawn by the engine, under the shell: this element
 //! draws nothing where the page shows, tells the shell where that is, and
 //! draws what goes over the page: its rounded corners, its loading line. A
-//! built-in page is drawn here, by the shell, in the same place and shape.
+//! built-in page is drawn here, by the shell, in the same place and shape,
+//! and so is what the shell says of a page that stopped working.
 
 use crate::find_bar;
 use browser_core::TabId;
@@ -14,8 +15,8 @@ use fndn::{
 };
 use gpui::SharedString;
 use gpui::{
-    AnyElement, App, Bounds, ElementId, Hsla, IntoElement, ParentElement as _, Pixels, RenderOnce,
-    Styled as _, Window, canvas, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, Bounds, Div, ElementId, Hsla, IntoElement, ParentElement as _, Pixels,
+    RenderOnce, Styled as _, Window, canvas, div, prelude::FluentBuilder as _, px,
 };
 use std::rc::Rc;
 
@@ -61,6 +62,15 @@ pub enum Content {
     },
     /// A built-in page, as the shell drew it.
     BuiltIn(AnyElement),
+    /// The active tab's page stopped working and has nothing to show: what
+    /// the shell says of it stands in its place, drawn as a built-in page is.
+    Stopped {
+        tab: TabId,
+        /// What is said, as the shell drew it.
+        message: AnyElement,
+        /// What the shell has just done about the page, to tell over it.
+        notice: Option<Notice>,
+    },
 }
 
 /// Something of the shell's over the page's corner.
@@ -166,37 +176,14 @@ impl RenderOnce for PageArea {
                         .child(ProgressLine::new(key("page-progress"), progress)),
                 )
                 // A notice is told under what floats in the same corner.
-                .when_some(notice, |area, notice| {
+                .children(notice.and_then(|notice| {
                     let under = if floating.is_some() {
                         FLOATING_ROOM
                     } else {
                         0.
                     };
-                    // It comes as a tooltip does, and leaves faster.
-                    let timing = if notice.showing {
-                        Timing::TOOLTIP
-                    } else {
-                        Timing::FAST
-                    };
-                    let shown = motion::follow_from(
-                        key("page-notice"),
-                        0.,
-                        if notice.showing { 1. } else { 0. },
-                        timing.unless(notice.instant),
-                        window,
-                        cx,
-                    );
-                    area.when(shown > 0., |area| {
-                        area.child(
-                            div()
-                                .absolute()
-                                .top(px(CORNER_TOP + under))
-                                .right(px(CORNER_SIDE))
-                                .opacity(shown)
-                                .child(tooltip_chip(notice.text, notice.keys, cx)),
-                        )
-                    })
-                })
+                    told(notice, key("page-notice"), under, window, cx)
+                }))
                 // What floats comes down into its place from under the
                 // shell's edge, and goes back the way it came. Reduced
                 // motion keeps the fade and drops the travel.
@@ -217,17 +204,65 @@ impl RenderOnce for PageArea {
                         .child(asking.element)
                 }))
             }
-            // A surface joined to the shell around it, in the page's shape.
-            Content::BuiltIn(page) => area.bg(colors.canvas).child(
-                div()
-                    .size_full()
-                    .rounded(px(RADIUS))
-                    .bg(colors.surface)
-                    .overflow_hidden()
-                    .child(page),
-            ),
+            Content::BuiltIn(page) => area.bg(colors.canvas).child(surface(page, cx)),
+            Content::Stopped {
+                tab,
+                message,
+                notice,
+            } => {
+                // The same notice as over the page: it goes on being told
+                // when the page comes back under it.
+                let key = ElementId::NamedInteger("page-notice".into(), tab.as_u64());
+                area.bg(colors.canvas)
+                    .child(surface(message, cx))
+                    .children(notice.and_then(|notice| told(notice, key, 0., window, cx)))
+            }
         }
     }
+}
+
+/// What the shell draws in the page's place: a surface joined to the shell
+/// around it, in the page's shape.
+fn surface(content: AnyElement, cx: &App) -> Div {
+    div()
+        .size_full()
+        .rounded(px(RADIUS))
+        .bg(cx.theme().colors().surface)
+        .overflow_hidden()
+        .child(content)
+}
+
+/// A notice over the area's corner, `under` what floats there by that much.
+/// Nothing once it has left.
+fn told(
+    notice: Notice,
+    key: ElementId,
+    under: f32,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<Div> {
+    // It comes as a tooltip does, and leaves faster.
+    let timing = if notice.showing {
+        Timing::TOOLTIP
+    } else {
+        Timing::FAST
+    };
+    let shown = motion::follow_from(
+        key,
+        0.,
+        if notice.showing { 1. } else { 0. },
+        timing.unless(notice.instant),
+        window,
+        cx,
+    );
+    (shown > 0.).then(|| {
+        div()
+            .absolute()
+            .top(px(CORNER_TOP + under))
+            .right(px(CORNER_SIDE))
+            .opacity(shown)
+            .child(tooltip_chip(notice.text, notice.keys, cx))
+    })
 }
 
 /// A corner of the page. The engine draws pages square; each corner is

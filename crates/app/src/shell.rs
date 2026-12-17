@@ -33,6 +33,7 @@ use crate::{
     profile::Profile,
     settings_page::{BlockingReport, Section, SettingsPage},
     sidebar::Sidebar,
+    stopped_page::StoppedPage,
     system,
     tab_face::TabFace,
     tab_menu,
@@ -464,7 +465,8 @@ impl Shell {
             }
             Command::EditAddress => return self.open_bar(Listing::Places, window, cx),
             Command::FindInPage => {
-                let page = self.session.active().filter(|tab| tab.has_page());
+                // A page that stopped working has nothing to look in.
+                let page = self.session.active().filter(|tab| tab.has_working_page());
                 if let Some(tab) = page.map(|tab| tab.id()) {
                     // Asked for again, the bar has the keys again and what
                     // it found stays as it is.
@@ -807,10 +809,18 @@ impl Shell {
         };
         // The page is covered until it has a document to show, or is done
         // trying: before that the engine draws white, whatever the theme.
-        if matches!(
-            event,
-            PageEvent::Url(_) | PageEvent::Load { loading: false, .. }
-        ) {
+        // One that stopped working is done with nothing: it may say that it
+        // loads no more after it said that it stopped.
+        let working = self
+            .session
+            .tab(tab)
+            .is_some_and(|tab| tab.has_working_page());
+        if working
+            && matches!(
+                event,
+                PageEvent::Url(_) | PageEvent::Load { loading: false, .. }
+            )
+        {
             self.pages.mark_started(tab);
         }
         match event {
@@ -903,6 +913,8 @@ impl Shell {
                 };
                 self.session
                     .update(tab, PageUpdate::StoppedWorking(stoppage));
+                // It is covered again until the document it loads next.
+                self.pages.mark_stopped(tab);
             }
         }
         self.settle(window, cx);
@@ -999,8 +1011,14 @@ impl Shell {
         if self.bar.is_some() {
             self.downloads_open = false;
         }
-        // So is the find bar.
-        if self.find.is_some() && self.find != in_view {
+        // A page that stopped working is not shown: the shell says so in
+        // its place. The find bar goes with the page it looks in.
+        let shown = self
+            .session
+            .active()
+            .filter(|tab| tab.has_working_page())
+            .map(|tab| tab.id());
+        if self.find.is_some() && self.find != shown {
             self.close_find(true);
         }
         // A page has the screen while it is the one in view, with nothing of
@@ -1008,7 +1026,7 @@ impl Shell {
         // window does not wait for it.
         if let Some(tab) = self
             .full_screen
-            .filter(|tab| Some(*tab) != in_view || self.bar.is_some())
+            .filter(|tab| Some(*tab) != shown || self.bar.is_some())
         {
             self.pages.leave_full_screen(tab);
             self.end_full_screen(window);
@@ -1166,7 +1184,9 @@ impl Shell {
         match (self.bar, self.session.active()) {
             (Some(_), _) => Keyboard::Bar,
             (None, Some(tab)) if self.find == Some(tab.id()) => Keyboard::Find(tab.id()),
-            (None, Some(tab)) if tab.has_page() => Keyboard::Page(tab.id()),
+            // A page that stopped working takes no keys: the shell hears
+            // those that bring it back.
+            (None, Some(tab)) if tab.has_working_page() => Keyboard::Page(tab.id()),
             (None, _) => Keyboard::Shell,
         }
     }
@@ -1623,21 +1643,31 @@ impl Render for Shell {
         });
 
         let active = self.session.active();
-        let content = match active.map(|tab| (tab, tab.built_in())) {
-            Some((tab, None)) => Content::Page {
+        // What is being told over the page of the tab in view.
+        let notice = self
+            .notice
+            .as_ref()
+            .filter(|notice| Some(notice.tab) == active.map(|tab| tab.id()))
+            .map(|notice| Notice {
+                text: notice.text.clone(),
+                keys: notice.keys.clone(),
+                showing: notice.showing,
+                instant: self.by_keyboard,
+            });
+        let content = match active.map(|tab| (tab, tab.built_in(), tab.stopped_working())) {
+            // A page that stopped working is hidden: the shell says what
+            // happened where it was.
+            Some((tab, None, Some(stoppage))) => Content::Stopped {
+                tab: tab.id(),
+                message: StoppedPage::new(stoppage, &self.keymap, on_intent.clone())
+                    .into_any_element(),
+                notice,
+            },
+            Some((tab, None, None)) => Content::Page {
                 tab: tab.id(),
                 pending: !self.pages.has_started(tab.id()),
                 progress: tab.is_loading().then(|| tab.progress()),
-                notice: self
-                    .notice
-                    .as_ref()
-                    .filter(|notice| notice.tab == tab.id())
-                    .map(|notice| Notice {
-                        text: notice.text.clone(),
-                        keys: notice.keys.clone(),
-                        showing: notice.showing,
-                        instant: self.by_keyboard,
-                    }),
+                notice,
                 floating: (find_shown > 0. && self.find_last == Some(tab.id())).then(|| Floating {
                     element: self.find_bar.clone().into_any_element(),
                     shown: find_shown,
@@ -1666,7 +1696,7 @@ impl Render for Shell {
                         shown: asking_shown,
                     }),
             },
-            Some((_, Some(BuiltIn::Settings))) => Content::BuiltIn(
+            Some((_, Some(BuiltIn::Settings), _)) => Content::BuiltIn(
                 SettingsPage::new(
                     self.settings_section,
                     &self.settings,
@@ -1678,7 +1708,7 @@ impl Render for Shell {
                 )
                 .into_any_element(),
             ),
-            Some((_, Some(BuiltIn::History))) => {
+            Some((_, Some(BuiltIn::History), _)) => {
                 let (history, icons, revision) = (&self.history, &self.icons, self.visits_revision);
                 self.history_page.update(cx, |page, cx| {
                     page.show(history, icons, revision, clock(), cx);
@@ -1686,7 +1716,7 @@ impl Render for Shell {
                 Content::BuiltIn(self.history_page.clone().into_any_element())
             }
             // With no tab open, the window shows where a new one would start.
-            Some((_, Some(BuiltIn::NewTab))) | None => Content::BuiltIn(
+            Some((_, Some(BuiltIn::NewTab), _)) | None => Content::BuiltIn(
                 NewTabPage::new(
                     &self.history,
                     &self.icons,

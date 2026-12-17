@@ -160,6 +160,12 @@ impl Pages {
         self.started.insert(tab);
     }
 
+    /// Notes that the page of a tab has nothing to show any more: it stopped
+    /// working, and is blank until a document arrives again.
+    pub fn mark_stopped(&mut self, tab: TabId) {
+        self.started.remove(&tab);
+    }
+
     /// Whether a tab's page has something to show yet. The engine makes a
     /// page a moment after it is asked to, and the page is blank until its
     /// first document arrives.

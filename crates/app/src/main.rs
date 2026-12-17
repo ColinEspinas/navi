@@ -27,6 +27,7 @@ mod setting_row;
 mod settings_page;
 mod shell;
 mod sidebar;
+mod stopped_page;
 mod system;
 mod tab_face;
 mod tab_menu;
