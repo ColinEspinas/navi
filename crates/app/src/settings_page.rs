@@ -1024,7 +1024,8 @@ fn suggestions_hint(engine: &SearchEngine) -> String {
     if engine.suggests() {
         format!(
             "Sends what you type in the command bar to {name} as you type it, to list the \
-             searches it suggests. Addresses, bangs and private tabs are never sent."
+             searches it suggests. A search with a bang goes to the site the bang names instead. \
+             Addresses and private tabs are never sent."
         )
     } else {
         format!("{name} has no suggestions to give: nothing is sent to it.")

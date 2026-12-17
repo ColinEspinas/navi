@@ -82,9 +82,10 @@ version see the [README](../README.md); for how it is built, see
   search engine suggests for what is typed (DuckDuckGo, Google and Wikipedia
   have some). What is typed is sent to that engine while it is typed, a
   moment after the last key, without the user's cookies, and without a
-  trace in the cache. An address, a search with a bang, a text with a path
-  or a mail address in it and what is typed in a private tab are never
-  sent. The searches already listed that still complete the text stay
+  trace in the cache. A search with a bang is sent to the site the bang
+  names, once a space follows the bang, and only if that site gives
+  suggestions at an address of its own. An address, a text with a path or
+  a mail address in it and what is typed in a private tab are never sent. The searches already listed that still complete the text stay
   until the engine answers for it, so the list does not empty at each key.
 - A new tab page with the sites visited most.
 - A history page (`Ctrl+H`): the pages visited, the last first, searched by

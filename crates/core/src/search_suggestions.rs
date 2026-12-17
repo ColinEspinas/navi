@@ -29,25 +29,38 @@ pub struct Question {
 }
 
 impl Question {
-    /// The question that `typed` makes for the engine a plain search goes
-    /// to in `search`. `None` when nothing may be sent:
+    /// The question that `typed` makes for the engine Enter would search
+    /// on: the one a bang names, or the one a plain search goes to in
+    /// `search`. `None` when nothing may be sent:
     ///
     /// - nothing is typed, or blanks only;
     /// - the text is an address: where the user goes is not the engine's to
     ///   know;
-    /// - a word starts with `!`: it is a bang or may become one, so the text
-    ///   may be meant for another site than this engine;
+    /// - a word that starts with `!` is not yet a bang: it ends the text, and
+    ///   may still become another one (`!g` on its way to `!gh`), or it
+    ///   names no engine. The text is meant for a site, and it is not yet
+    ///   known which. Two bangs say no more which;
     /// - a word is written as a path, an address with a name to sign in by,
     ///   or a mail address is: it names a place or a person, whatever Enter
     ///   would make of it;
     /// - the text is longer than an engine completes;
     /// - the engine is not known to suggest anything.
     pub fn of(typed: &str, search: &Search) -> Option<Self> {
-        let typed = typed.trim();
-        if typed.chars().count() > LENGTH {
+        // A bang is settled once something follows it: a space at least.
+        let bangs: Vec<&str> = typed
+            .split_whitespace()
+            .filter(|word| word.starts_with('!'))
+            .collect();
+        let settled = match bangs.as_slice() {
+            [] => true,
+            [bang] => !typed.ends_with(bang) && search.with_bang(&bang[1..]).is_some(),
+            _ => false,
+        };
+        if !settled {
             return None;
         }
-        if typed.split_whitespace().any(|word| word.starts_with('!')) {
+        let typed = typed.trim();
+        if typed.chars().count() > LENGTH {
             return None;
         }
         if typed.contains(['/', '\\', '@']) {
@@ -56,6 +69,13 @@ impl Question {
         let Destination::Search { query, engine } = address::resolve(typed, search)? else {
             return None;
         };
+        // A bang with nothing to search for is searched for itself, on the
+        // chosen engine: that is not where the user means to go.
+        if let [bang] = bangs.as_slice()
+            && search.with_bang(&bang[1..]) != Some(&engine)
+        {
+            return None;
+        }
         let url = engine.suggestions_url_for(&query)?;
         Some(Self { query, engine, url })
     }
@@ -214,18 +234,32 @@ mod tests {
     }
 
     #[test]
-    fn a_text_with_a_bang_is_not_sent() {
+    fn a_text_with_a_bang_is_asked_about_at_the_site_it_names_once_it_is_settled() {
+        let asked = |typed: &str| question(typed).map(|asked| asked.engine().bang.clone());
+        // Something follows the bang: it is the site the search goes to.
+        assert_eq!(asked("!w rust"), Some("w".into()));
+        assert_eq!(asked("rust !w lang"), Some("w".into()));
+        assert_eq!(asked("rust !w "), Some("w".into()));
+        assert_eq!(asked("!g rust"), Some("g".into()));
+        assert_eq!(
+            question("!w rust").expect("asked").url(),
+            engine("w")
+                .suggestions_url_for("rust")
+                .expect("it suggests")
+        );
         for typed in [
-            // For another site.
-            "!w rust",
-            "tokio select !gh",
             // Still being typed: `!g` is on its way to `!gh`.
             "tokio select !g",
             "tokio select !",
-            // For the chosen engine itself.
-            "!ddg rust",
+            "!w",
             // No bang the browser knows, but one the user means.
             "!nope cats",
+            // Which one is meant is not known.
+            "!w !g rust",
+            // Nothing to search for yet.
+            "!w ",
+            // A site that suggests nothing is not asked, nor another for it.
+            "!gh tokio",
         ] {
             assert_eq!(question(typed), None, "{typed}");
         }
