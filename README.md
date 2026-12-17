@@ -108,13 +108,22 @@ Windows only for now. What works today:
   arrows move in it, Enter takes an action and Escape closes it.
 - A tab's menu: the other button on a tab, in the sidebar or in the strip,
   opens the same kind of menu for that tab, which need not be the one in
-  view: reload it, duplicate it, copy its address, close it, or close every
-  other tab.
+  view: reload it, duplicate it, pin or unpin it, copy its address, close
+  it, or close every other tab that is not pinned.
 - The tabs are in the order the user gives them: a tab is dragged to another
   place among the others, in the sidebar or in the strip, and the others make
-  room where it would land. Let go away from the tabs, it stays where it was.
+  room where it would land. Let go away from the tabs, it stays where it was,
+  and so it does when Escape is pressed while it is carried.
   `Ctrl+Shift+Page Up` and `Ctrl+Shift+Page Down` move the active tab one
   place from the keyboard.
+- Pinned tabs: a tab is pinned from its menu or with `Ctrl+D`, and unpinned
+  the same way. The pinned tabs come first. In the sidebar a hairline rules
+  them off from the others; in the strip they are narrow and show their
+  icons only. A pinned tab has no close button, though it closes as any tab
+  does from the keyboard, its menu or the middle button, and closing the
+  other tabs leaves it open. A tab is moved among those of its kind only,
+  and a new tab opens after the pinned ones. The pinned tabs come back at
+  every start, for a user who starts without their other tabs too.
 - A page that stops working, because it crashed, ran out of memory or was
   ended from outside the browser, says so where it was, with a button that
   reloads it (`Ctrl+R` does the same). Its tab stays, and so do the others:
@@ -135,8 +144,8 @@ Windows only for now. What works today:
   shortcuts. They are kept in `settings.json` in the profile.
 - The usual keys while a page has the keyboard: close, reopen, next and
   previous tab, tab by number, back, forward, reload, zoom, print, developer
-  tools. A page that has its own use for `Ctrl+P` or the keys that find
-  keeps it.
+  tools. A page that has its own use for `Ctrl+P`, `Ctrl+D` or the keys that
+  find keeps it.
   While a page loads, the button that reloads stops it instead.
 - Started with the address of a page or the path of a file, as another
   program does to have a link opened, the browser opens it in a new tab.
@@ -338,8 +347,9 @@ Motion follows fndn's motion book, and all of it goes through `fndn::motion`:
   a transition. The shell keeps track of which was used last. The one
   exception is a list's highlight, which glides under the arrow keys too.
 - A tab that is dragged is under the pointer, and the others travel to make
-  room where it would land. Moved from the keyboard, a tab is in its new
-  place at once.
+  room where it would land. A tab pinned or unpinned with the pointer
+  travels to its new place too. Moved, pinned or unpinned from the keyboard,
+  a tab is in its new place at once, and so is one that Escape puts back.
 - Nothing plays when the window is first drawn: restored tabs are simply there.
 - With "Animation effects" turned off in Windows, or motion set to reduced in
   the settings, travel is dropped and fades stay.

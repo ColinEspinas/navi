@@ -64,8 +64,12 @@ A tab not yet awake: it keeps its address and title and costs nothing until the 
 _Avoid_: discarded tab, suspended tab, unloaded tab
 
 **Active tab**:
-The one tab whose page is shown. There is none when no tab is open.
+The one tab whose page is shown. There is none when no tab is open, nor when the browser started with its pinned tabs alone and the user has not gone to one yet.
 _Avoid_: current tab, selected tab, focused tab
+
+**Pinned tab**:
+A tab the user chose to keep at hand. The pinned tabs come before the others in the list, stay open when the other tabs are closed together, and come back each time the browser starts, whether or not the rest of the session does.
+_Avoid_: favourite, bookmark, sticky tab
 
 **Stopped page**:
 A page that no longer works though its tab is open: something went wrong in it, it ran out of memory, or it was ended from outside the browser. It shows nothing until it loads again; the page area says what happened in its place.
@@ -84,7 +88,7 @@ The built-in page a tab starts on, before it has gone anywhere. It is also what 
 _Avoid_: start page, home page, blank page
 
 **Session**:
-The user's tabs, their order, and which one is active. It is restored when the browser starts again.
+The user's tabs, their order, which of them are pinned, and which one is active. It is restored when the browser starts again.
 _Avoid_: window state, workspace
 
 **Site**:
