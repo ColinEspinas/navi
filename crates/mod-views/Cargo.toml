@@ -14,6 +14,14 @@ log.workspace = true
 rquickjs = { version = "=0.15.0", default-features = false, features = ["std"] }
 serde.workspace = true
 serde_json.workspace = true
+# Named only for its feature below: rquickjs takes it in either way.
+rquickjs-sys = { version = "=0.15.0", optional = true }
+
+[features]
+# Compiles no C: for a check of the code for another platform, which needs
+# no C compiler for it then. What is built so does not run. See the patched
+# rquickjs-sys in vendor/.
+check-only = ["dep:rquickjs-sys", "rquickjs-sys/check-only"]
 
 [lints]
 workspace = true

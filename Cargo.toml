@@ -51,8 +51,15 @@ unwrap_used = "warn"
 # windows instead of behind them, and it can show one colour behind them. The
 # engine's pages are child windows: the first lets the shell draw over a page,
 # the second is what shows where a page has not drawn yet.
+#
+# The sys crate of QuickJS, under the scripts of mods' views, trimmed to the
+# desktop targets and with one change, marked PATCHED in
+# vendor/rquickjs-sys: a feature, check-only, with which it compiles no C. A
+# check for another platform, as the macOS one from Windows, then needs no C
+# compiler for it.
 [patch.crates-io]
 gpui_renderer_d3d11 = { path = "vendor/gpui_renderer_d3d11" }
+rquickjs-sys = { path = "vendor/rquickjs-sys" }
 
 [profile.dev]
 # Keep debug builds small and quick to link: the dependency tree (GPUI, CEF bindings) is large.
