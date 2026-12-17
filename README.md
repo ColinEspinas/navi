@@ -21,9 +21,10 @@ Windows only for now. What works today:
   word and narrowed to a period. A page can be forgotten on its own, or all
   of them at once.
 - Ads and trackers are blocked from the first start: requests that EasyList
-  and EasyPrivacy name are refused before they leave the computer. Annoyances
-  (cookie notices, newsletter prompts, social buttons) can be blocked too, and
-  one more list followed for the sites of another language.
+  and EasyPrivacy name are refused before they leave the computer, and the
+  places they would have had in a page are hidden. Annoyances (cookie notices,
+  newsletter prompts, social buttons) can be blocked too, and one more list
+  followed for the sites of another language.
 - The address field says how many requests were refused on the page. Its
   panel counts them by category and has switches for the site: block nothing
   here, or let one category through.
@@ -66,11 +67,10 @@ Windows only for now. What works today:
 - Light and dark, following the system or the settings. Sites are told the
   same, so those with a dark version show it.
 
-Not built yet: mods, hiding the empty places ads leave in a page, changing the
-keymap, Linux and macOS. The list of downloads is kept
-while the browser runs, not between runs, and a download under way ends when
-the browser is closed. The permission prompt is answered with the pointer
-only.
+Not built yet: mods, changing the keymap, Linux and macOS. The list of
+downloads is kept while the browser runs, not between runs, and a download
+under way ends when the browser is closed. The permission prompt is answered
+with the pointer only.
 
 ## Building
 
@@ -105,7 +105,7 @@ Five crates, each a small interface over what it hides:
 | --- | --- | --- |
 | `crates/core` (`browser-core`) | The browser's own logic: the session, what typed text means, the keymap, the history, suggestions, the settings, the permissions decided for each site. | Nothing but itself. No UI toolkit, no engine: all of it is tested without a window. |
 | `crates/fndn` | The [fndn](https://github.com/ColinEspinas/fndn-ui) design system for GPUI. Tokens and icons are generated from fndn's spec files at build time. | GPUI. |
-| `crates/engine` | The web engine: pages, where they go in the window, what happens in them, and which of their requests may leave. | Chromium (through CEF) and Win32. Nothing outside this crate knows Chromium. |
+| `crates/engine` | The web engine: pages, where they go in the window, what happens in them, which of their requests may leave, and what their documents are kept from displaying. | Chromium (through CEF) and Win32. Nothing outside this crate knows Chromium. |
 | `crates/blocker` | Whether a request is for an ad, a tracker or an annoyance, what of them to hide in a page, the filter lists that say so, kept on disk, and the count of what was refused. | Brave's `adblock` engine. No UI toolkit, no web engine, no network. |
 | `crates/app` (`browser`) | The shell: the window, the sidebar, the top bar and its tab strip, the command bar, the built-in pages, and the loop that keeps the engine working. | The four crates above. |
 
@@ -138,6 +138,15 @@ Three parts, none of which knows the two others' insides:
 - The engine asks a `RequestFilter` before each request a page makes for a
   resource, on Chromium's network thread, and refuses the request when the
   answer is no. It is never asked about the page the user chose to go to.
+  It asks a `Hider` as each document of the web takes its place, in a page
+  or in a frame, and has the document adopt the stylesheet it is answered.
+  The page's own document is then asked for the classes and ids of its
+  elements, a few at a time as they come, and given the rules the hider says
+  they lead to. A script the engine runs in the document does both. It is
+  started and asked through Chromium's developer tools protocol, with none of
+  the protocol's domains turned on. The page has no way to call the browser:
+  it is asked, as often as the engine chooses, and what it tells is read as
+  its own word, short and of names only.
 - `blocker::Blocker` answers whether a request is named by the filter lists
   of the categories that are wanted, and for which category. It holds one set
   of rules per category, and an exception in one spares a request from the
@@ -153,20 +162,25 @@ Three parts, none of which knows the two others' insides:
   beside them so that a start does not parse megabytes of rules.
   `blocker::Ledger` counts the refusals: by category, by day (90 days are
   kept) and by the site refused.
-- `app::blocking` joins them. Its `Guard` is the filter given to the engine:
-  the settings, the current blocker and the counts behind locks. It also
-  counts what was refused to each page since that page was last loaded. Its
-  `Blocking` reads the library when the browser starts, has the engine fetch
-  the lists that are due (through Chromium's network stack, without cookies),
-  builds the next blocker off the main thread, and saves the ledger.
+- `app::blocking` joins them. Its `Guard` is the filter and the hider given
+  to the engine: the settings, the current blocker and the counts behind
+  locks. Where the user has the blocker leave a site alone, or lets a
+  category through, nothing of it is hidden either. It also counts what was
+  refused to each page since that page was last loaded. Its `Blocking` reads
+  the library when the browser starts, has the engine fetch the lists that
+  are due (through Chromium's network stack, without cookies), builds the
+  next blocker off the main thread, and saves the ledger.
 
-Until the lists have arrived on the very first start, nothing is refused.
-What is not covered yet: requests made by a page's service worker and its
-WebSockets do not pass the filter, a request that is redirected is not asked
-about again, and nothing is hidden in the page itself: the blocker says what
-to hide, and nothing puts it in pages yet. So the place of a refused ad can
-stay empty, and of the annoyances only those a page loads from elsewhere are
-kept out.
+Until the lists have arrived on the very first start, nothing is refused nor
+hidden. What is not covered yet: requests made by a page's service worker and
+its WebSockets do not pass the filter, and a request that is redirected is
+not asked about again. Of what the lists say to hide, the rules made for all
+sites that are looked up by class and id are not followed in the documents of
+frames, which are not asked for theirs; nothing is hidden inside a shadow
+tree; and a page that is open keeps what it had when the settings change,
+until it is loaded again. The stylesheet is the page's to see and to
+overrule: a rule of the page's own that insists on showing something can win
+over it.
 
 ### Motion
 
