@@ -25,6 +25,9 @@ pub struct TabFace {
     icon: Option<Arc<Image>>,
     /// What stands for the tab when it has no icon of a site.
     glyph: IconName,
+    /// The user pinned the tab: it stands with the pinned ones, before the
+    /// others.
+    pub pinned: bool,
     pub active: bool,
     loading: bool,
     pub asleep: bool,
@@ -56,6 +59,7 @@ impl TabFace {
                 Some(BuiltIn::History) => IconName::ClockCounterClockwise,
                 None => IconName::Globe,
             },
+            pinned: tab.is_pinned(),
             active: active == Some(tab.id()),
             loading: tab.is_loading(),
             asleep: !tab.is_awake(),

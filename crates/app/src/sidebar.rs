@@ -8,9 +8,11 @@
 //! the rows narrow to squares. The page beside it follows its edge. The rows
 //! share one highlight that glides with the pointer; the active tab's row is
 //! filled. A tab that opens makes its room, and one that closes gives it back.
-//! A tab is dragged to another place among the others, as
-//! [`tab_drag`](crate::tab_drag) has it: the others make room where it would
-//! land.
+//! The pinned tabs come first, and a hairline rules them off from the others
+//! while there are both. A pinned tab's row has a pin where the others have
+//! their close button. A tab is dragged to another place among those of its
+//! kind, as [`tab_drag`](crate::tab_drag) has it: the others make room where
+//! it would land.
 //!
 //! With more tabs than fit, the list scrolls. When the user goes to another
 //! tab, the active tab is moved, or the room changes, it scrolls by the least
@@ -54,6 +56,11 @@ const GLYPH_BOX: f32 = 20.;
 const GLYPH: f32 = 18.;
 /// The close button of a tab's row: the smallest of fndn's buttons.
 const CLOSE: f32 = 24.;
+/// The pin of a pinned tab's row, which stands where a close button would:
+/// as large as that button's glyph.
+const PIN: f32 = 14.;
+/// From the start of one row of the list to the start of the next.
+const PITCH: f32 = ROW_HEIGHT + ROW_GAP;
 /// What puts the fold button in the middle of the rail.
 const TOOL_INSET: f32 = (RAIL - TOOL) / 2. - PADDING;
 
@@ -254,6 +261,7 @@ impl RenderOnce for Sidebar {
         // The order the tabs are in, which a drag changes only when its tab
         // is let go.
         let order: Vec<TabId> = tabs.iter().map(|tab| tab.id).collect();
+        let pinned = tabs.iter().filter(|tab| tab.pinned).count();
         let mut tabs = motion::presence(
             "tabs-present",
             tabs.into_iter().map(|tab| (tab.id, tab)).collect(),
@@ -261,7 +269,6 @@ impl RenderOnce for Sidebar {
             window,
             cx,
         );
-        let pitch = ROW_HEIGHT + ROW_GAP;
         let settled = tabs.iter().all(|tab| tab.presence == 1.);
         let active = tabs
             .iter()
@@ -286,40 +293,36 @@ impl RenderOnce for Sidebar {
             )
         };
 
-        // A tab that is dragged is drawn where it would land, and the
-        // others where that leaves them. The tabs come under the row that
-        // opens one.
+        // A tab that is dragged is drawn where it would land among those of
+        // its kind, and the others where that leaves them.
         let slots = Slots {
             axis: Axis::Vertical,
             scroll: scroll.clone(),
-            groups: vec![Group {
-                count: order.len(),
-                first: pitch,
-                pitch,
-            }],
+            groups: groups(pinned, order.len() - pinned),
         };
         let drag = TabDrag::of("sidebar-drag", &order, &slots, instant, window, cx);
         drag.arrange(&mut tabs, |tab| (!tab.leaving).then_some(tab.item.id));
 
-        // Where each tab's row is in the list, under the row that opens a
-        // tab: the rows have one height, so no frame is needed to measure
-        // them.
-        let mut top = pitch;
-        let mut place = None;
-        let mut tops = Vec::with_capacity(tabs.len());
-        for tab in &tabs {
-            if tab.item.active && !tab.leaving {
+        // Where each tab's row is in the list: the rows have one height, so
+        // no frame is needed to measure them.
+        let drawn: Vec<(bool, f32)> = tabs
+            .iter()
+            .map(|tab| (tab.item.pinned, tab.presence))
+            .collect();
+        let Rows { tops, rule } = rows(&drawn);
+        let place = tabs
+            .iter()
+            .zip(&tops)
+            .find(|(tab, _)| tab.item.active && !tab.leaving)
+            .map(|(tab, top)| {
                 // The first tab brings the row over it along: the list is
                 // then at its start, where it reads as whole.
-                place = Some(if top == pitch {
-                    (0., pitch + ROW_HEIGHT * tab.presence)
+                if *top == PITCH {
+                    (0., PITCH + ROW_HEIGHT * tab.presence)
                 } else {
-                    (top, ROW_HEIGHT * tab.presence)
-                });
-            }
-            tops.push(top);
-            top += pitch * tab.presence;
-        }
+                    (*top, ROW_HEIGHT * tab.presence)
+                }
+            });
         // The room is known once the list was drawn: until then the tab
         // waits to be shown.
         let room = f32::from(scroll.bounds().size.height);
@@ -348,7 +351,11 @@ impl RenderOnce for Sidebar {
             .gap(px(ROW_GAP))
             .radius(px(tokens::RADIUS_CONTROL))
             .row("new-tab-slot", new_tab_row);
-        for (tab, top) in tabs.into_iter().zip(tops) {
+        for (row, (tab, top)) in tabs.into_iter().zip(tops).enumerate() {
+            // The hairline between the pinned tabs and the others.
+            if let Some((_, share)) = rule.filter(|(ruled, _)| *ruled == row) {
+                list = list.rule_present(share);
+            }
             let slot = tab.item.key("tab-slot");
             let presence = tab.presence;
             // How far from its place the row is, while a drag has the rows
@@ -392,6 +399,97 @@ impl RenderOnce for Sidebar {
             .children(field)
             .child(list)
     }
+}
+
+/// What the hairline between the pinned tabs and the others takes of the
+/// list: fndn's separator, with the same space on each side.
+fn rule_room() -> f32 {
+    f32::from(GlideList::rule_room(px(ROW_GAP)))
+}
+
+/// Where the rows of the tabs are in the list.
+#[derive(Debug, PartialEq)]
+struct Rows {
+    /// How far from the start of the list each row starts.
+    tops: Vec<f32>,
+    /// The row the hairline stands before, and the share of its room it
+    /// takes. None while there are not both pinned tabs and others.
+    rule: Option<(usize, f32)>,
+}
+
+/// Lays out the rows of the tabs, under the row that opens one. `tabs` says
+/// of each, in the order they are drawn, whether it is pinned and the share
+/// of its room it takes, one that arrives or leaves taking less than all.
+///
+/// The hairline stands after the last pinned tab. It takes the share of its
+/// room that the lesser of the two kinds takes of a row: it comes with the
+/// first tab of a kind and goes with the last.
+fn rows(tabs: &[(bool, f32)]) -> Rows {
+    let room_of = |kind: bool| -> f32 {
+        let of_kind = tabs.iter().filter(|(pinned, _)| *pinned == kind);
+        of_kind.map(|(_, presence)| presence).sum()
+    };
+    let share = room_of(true).min(room_of(false)).min(1.);
+    let rule = tabs
+        .iter()
+        .rposition(|(pinned, _)| *pinned)
+        .map(|last| last + 1)
+        .filter(|row| *row < tabs.len() && share > 0.)
+        .map(|row| (row, share));
+    let mut top = PITCH;
+    let tops = tabs
+        .iter()
+        .enumerate()
+        .map(|(row, (_, presence))| {
+            if rule.is_some_and(|(ruled, _)| ruled == row) {
+                top += rule_room() * share;
+            }
+            let own = top;
+            top += PITCH * presence;
+            own
+        })
+        .collect();
+    Rows { tops, rule }
+}
+
+/// Where the tabs are for a drag, each in its place: the `pinned` ones under
+/// the row that opens a tab, then the `others`, past the hairline when
+/// there are both.
+fn groups(pinned: usize, others: usize) -> Vec<Group> {
+    let rule = if pinned > 0 && others > 0 {
+        rule_room()
+    } else {
+        0.
+    };
+    vec![
+        Group {
+            count: pinned,
+            first: PITCH,
+            pitch: PITCH,
+        },
+        Group {
+            count: others,
+            first: PITCH * (1 + pinned) as f32 + rule,
+            pitch: PITCH,
+        },
+    ]
+}
+
+/// The pin of a pinned tab's row, in the room a close button takes: the
+/// titles of all the rows end on one line.
+fn pin(opacity: f32, cx: &App) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(CLOSE))
+        .opacity(opacity)
+        .child(
+            Icon::new(IconName::PushPin)
+                .size(px(PIN))
+                .color(cx.theme().colors().ink_3),
+        )
 }
 
 /// A row of the sidebar: a glyph that stays where it is, and a text that
@@ -501,6 +599,7 @@ fn tab_row(
     } else {
         colors.ink_2
     };
+    let pinned = tab.pinned;
     let close = {
         let on_intent = on_intent.clone();
         Button::new(tab.key("close-tab"))
@@ -519,11 +618,12 @@ fn tab_row(
     // While a tab is carried nothing tells a title.
     let under_menu = tab.under_menu;
     let hinted = !under_menu && !drag.is_on();
-    // The row is dragged by all of it but its close button.
+    // The row is dragged by all of it but its close button, which a pinned
+    // tab's row does not have.
     let grip = drag.grip(
         tab.key("tab-grip"),
         id,
-        if fold.copy > 0. {
+        if fold.copy > 0. && !pinned {
             ROW_INSET + CLOSE
         } else {
             0.
@@ -539,8 +639,13 @@ fn tab_row(
         .bg(faded(colors.hover_2, active))
         .text_color(mix(resting, colors.ink, active))
         .on_hover(on_hover)
+        // A pinned tab is not closed by a slip of the pointer: its row has
+        // a pin where a close button would be.
+        .when(fold.copy > 0. && pinned, |row| {
+            row.child(pin(fold.copy, cx))
+        })
         // The close button shows on the active row and under the pointer.
-        .when(fold.copy > 0. && !leaving, |row| {
+        .when(fold.copy > 0. && !pinned && !leaving, |row| {
             row.child(
                 div()
                     .flex_none()
@@ -581,4 +686,77 @@ fn tab_row(
             .child(grip)
         })
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A pinned tab and one that is not, each with all of its room.
+    const PINNED: (bool, f32) = (true, 1.);
+    const OTHER: (bool, f32) = (false, 1.);
+
+    #[test]
+    fn the_rows_follow_each_other_under_the_row_that_opens_a_tab() {
+        let rows = rows(&[OTHER, OTHER, OTHER]);
+        assert_eq!(rows.tops, [PITCH, 2. * PITCH, 3. * PITCH]);
+    }
+
+    #[test]
+    fn a_hairline_stands_between_the_pinned_tabs_and_the_others() {
+        let rows = rows(&[PINNED, PINNED, OTHER, OTHER]);
+        assert_eq!(rows.rule, Some((2, 1.)));
+        let rule = rule_room();
+        assert_eq!(
+            rows.tops,
+            [PITCH, 2. * PITCH, 3. * PITCH + rule, 4. * PITCH + rule]
+        );
+    }
+
+    #[test]
+    fn there_is_no_hairline_without_both_kinds_of_tabs() {
+        assert_eq!(rows(&[OTHER, OTHER]).rule, None);
+        assert_eq!(rows(&[PINNED, PINNED]).rule, None);
+        assert_eq!(rows(&[]).rule, None);
+        assert_eq!(rows(&[PINNED, PINNED]).tops, [PITCH, 2. * PITCH]);
+    }
+
+    #[test]
+    fn the_hairline_comes_with_the_first_tab_of_a_kind_and_goes_with_the_last() {
+        // The only pinned tab closes: the hairline gives its room back as
+        // the row does.
+        let closing = rows(&[(true, 0.25), OTHER]);
+        assert_eq!(closing.rule, Some((1, 0.25)));
+        assert_eq!(closing.tops, [PITCH, 1.25 * PITCH + 0.25 * rule_room()]);
+        // The first of the others opens under two pinned tabs.
+        assert_eq!(rows(&[PINNED, PINNED, (false, 0.5)]).rule, Some((2, 0.5)));
+        // One pinned tab of two closes: the other holds the hairline.
+        assert_eq!(rows(&[(true, 0.25), PINNED, OTHER]).rule, Some((2, 1.)));
+    }
+
+    #[test]
+    fn the_hairline_stays_under_the_pinned_tabs_while_a_tab_closes_above_them() {
+        // The last of the others to close may still be drawn before a tab
+        // that was pinned since.
+        let rows = rows(&[(false, 0.5), PINNED, OTHER]);
+        assert_eq!(rows.rule, Some((2, 1.)));
+        assert_eq!(rows.tops, [PITCH, 1.5 * PITCH, 2.5 * PITCH + rule_room()]);
+    }
+
+    #[test]
+    fn a_drag_has_the_others_past_the_pinned_tabs_and_the_hairline() {
+        let with_both = groups(2, 3);
+        assert_eq!(with_both[0].count, 2);
+        assert_eq!(with_both[0].first, PITCH);
+        assert_eq!(with_both[1].count, 3);
+        assert_eq!(with_both[1].first, 3. * PITCH + rule_room());
+        // The slots of a drag are where the rows are drawn.
+        let rows = rows(&[PINNED, PINNED, OTHER, OTHER, OTHER]);
+        assert_eq!(rows.tops[0], with_both[0].first);
+        assert_eq!(rows.tops[2], with_both[1].first);
+        assert_eq!(rows.tops[3], with_both[1].first + with_both[1].pitch);
+        // Without both kinds no hairline is in the way.
+        assert_eq!(groups(0, 3)[1].first, PITCH);
+        assert_eq!(groups(2, 0)[1].first, 3. * PITCH);
+    }
 }
