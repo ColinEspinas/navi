@@ -21,7 +21,8 @@
 //! the strip scrolls, with the pinned tabs.
 //! It then keeps the active tab in sight: when another tab becomes active, the
 //! active tab is moved, or the room changes, it scrolls by the least that
-//! shows that tab whole. In between, the user scrolls it where they like.
+//! shows that tab whole. In between, the user scrolls it where they like,
+//! and it scrolls under a tab that is carried near an end of it.
 
 use crate::{
     context_menu,

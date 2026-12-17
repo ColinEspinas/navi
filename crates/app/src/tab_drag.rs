@@ -11,6 +11,12 @@
 //! it is when Escape ends the drag ([`cancel`]). A press that pulled the tab
 //! nowhere is still a click on it.
 //!
+//! A list with more tabs than it has room for scrolls under a tab that is
+//! carried near an end of that room, or past it: the faster the nearer, until
+//! that end of the tabs is in sight. The tab then lands among the tabs that
+//! came into sight. A tab taken near an end scrolls nothing until it is
+//! carried nearer still.
+//!
 //! A list asks for its [`TabDrag`] each time it is drawn and learns from it
 //! all it has to draw. Nothing is changed here: what the user let go is
 //! reported as an [`Intent`].
@@ -28,11 +34,26 @@ use gpui::{
     IntoElement, MouseButton, Pixels, Point, Render, ScrollHandle, Stateful,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
-use std::{collections::HashMap, rc::Rc};
+use std::{
+    collections::HashMap,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 /// How far to the side of its list a tab can be carried and still land in it:
 /// a hand does not keep to a line.
 const REACH: f32 = 24.;
+
+/// How far from an end of its room a list starts to scroll under a carried
+/// tab: a little more than a row of the sidebar, or a narrow tab of the
+/// strip.
+const EDGE: f32 = 40.;
+/// How fast a list scrolls under a carried tab at most, in pixels a second:
+/// some twenty rows of the sidebar, or narrow tabs of the strip.
+const FASTEST: f32 = 720.;
+/// The longest time one frame scrolls for: after a frame that was long in
+/// coming, the list does not leap.
+const LONGEST_STEP: Duration = Duration::from_millis(50);
 
 /// Where the tabs of one group are: they follow each other, each as long as
 /// the others.
@@ -81,6 +102,55 @@ impl Slots {
             .then(|| landing_in(&self.groups, from, f32::from(along)))
     }
 
+    /// Scrolls the list under a tab carried by a pointer at `pointer`, as far
+    /// as `elapsed` seconds take it, and says whether it has further to go:
+    /// the pointer is near an end of the list's room and that end of the tabs
+    /// is not in sight. `held_off` is how deep into the zone of each end the
+    /// pointer has been at the least since the tab was taken, which this
+    /// keeps: see [`pace`]. A pointer too far to the side of the list scrolls
+    /// nothing: the tab would not land.
+    fn scroll_under(&self, pointer: Point<Pixels>, held_off: &mut [f32; 2], elapsed: f32) -> bool {
+        let list = self.scroll.bounds();
+        let offset = self.scroll.offset();
+        let most = self.scroll.max_offset();
+        let (along, room, aside, breadth, scrolled, most) = match self.axis {
+            Axis::Vertical => (
+                pointer.y - list.top(),
+                list.size.height,
+                pointer.x - list.left(),
+                list.size.width,
+                -offset.y,
+                most.y,
+            ),
+            Axis::Horizontal => (
+                pointer.x - list.left(),
+                list.size.width,
+                pointer.y - list.top(),
+                list.size.height,
+                -offset.x,
+                most.x,
+            ),
+        };
+        let depths = if within_reach(f32::from(aside), f32::from(breadth)) {
+            depths(f32::from(along), f32::from(room))
+        } else {
+            [0.; 2]
+        };
+        for (held_off, depth) in held_off.iter_mut().zip(depths) {
+            *held_off = held_off.min(depth);
+        }
+        let speed = scroll_speed(depths, *held_off);
+        let (scrolled, most) = (f32::from(scrolled), f32::from(most));
+        let next = scrolled_after(scrolled, speed, elapsed, most);
+        if next != scrolled {
+            self.scroll.set_offset(match self.axis {
+                Axis::Vertical => Point::new(offset.x, px(-next)),
+                Axis::Horizontal => Point::new(px(-next), offset.y),
+            });
+        }
+        scrolls_on(next, speed, most)
+    }
+
     /// Whether the tab at `from`, carried with its corner at `corner`, is
     /// away from its own place.
     fn away(&self, corner: Point<Pixels>, from: usize) -> bool {
@@ -111,6 +181,54 @@ fn away_in(groups: &[Group], from: usize, along: f32) -> bool {
 /// over the list or within reach of it.
 fn within_reach(aside: f32, breadth: f32) -> bool {
     (-REACH..=breadth + REACH).contains(&aside)
+}
+
+/// How deep a pointer `along` a list's room, `room` long, is in the zone of
+/// each end of it, the start first: 0 out of the zone, 1 at the end of the
+/// room and past it. The zones are [`EDGE`] long, and no more than a third
+/// of the room: the middle of a short list scrolls nothing.
+fn depths(along: f32, room: f32) -> [f32; 2] {
+    let zone = EDGE.min(room / 3.);
+    if zone <= 0. {
+        return [0.; 2];
+    }
+    let depth = |from_end: f32| (1. - from_end / zone).clamp(0., 1.);
+    [depth(along), depth(room - along)]
+}
+
+/// How fast a list scrolls towards an end for a pointer `depth` into the
+/// zone of that end, in pixels a second. It is slow where the zone starts,
+/// for a tab to be put down near the end, and fastest at the end of the room.
+///
+/// The zone starts no earlier than `held_off`, the least deep the pointer has
+/// been in it since the tab was taken: a tab taken near an end scrolls
+/// nothing until it is carried nearer still, and all of the zone counts once
+/// the pointer has been out of it.
+fn pace(depth: f32, held_off: f32) -> f32 {
+    if depth <= held_off {
+        return 0.;
+    }
+    let share = (depth - held_off) / (1. - held_off);
+    FASTEST * share * share
+}
+
+/// How fast a list scrolls under a carried tab, in pixels a second: towards
+/// its end when positive, towards its start when negative. `depths` and
+/// `held_off` are of the two ends, the start first.
+fn scroll_speed(depths: [f32; 2], held_off: [f32; 2]) -> f32 {
+    pace(depths[1], held_off[1]) - pace(depths[0], held_off[0])
+}
+
+/// How far a list scrolled by `scrolled` is scrolled after `elapsed` seconds
+/// at `speed`, when it can be scrolled by `most`: it stops at either end.
+fn scrolled_after(scrolled: f32, speed: f32, elapsed: f32, most: f32) -> f32 {
+    (scrolled + speed * elapsed).clamp(0., most.max(0.))
+}
+
+/// Whether a list scrolled by `scrolled`, of `most`, has further to go at
+/// `speed`: it is not at the end it scrolls towards.
+fn scrolls_on(scrolled: f32, speed: f32, most: f32) -> bool {
+    (speed < 0. && scrolled > 0.) || (speed > 0. && scrolled < most)
 }
 
 /// The group the tab at `position` is in: which of `groups`, and the
@@ -231,6 +349,12 @@ struct Held {
     /// It was carried away from its place, even if it is back there: letting
     /// it go is no longer a click.
     strayed: bool,
+    /// How deep into the zone of each end of the list the pointer has been
+    /// at the least since it took the tab: see [`pace`].
+    held_off: [f32; 2],
+    /// When the list last scrolled under the tab with further to go. None
+    /// while it is still.
+    scrolled_at: Option<Instant>,
 }
 
 /// The tab a drag carries, as its list is to draw it this frame.
@@ -286,7 +410,8 @@ impl TabDrag {
             .enumerate()
             .filter_map(|(position, tab)| Some((*tab, group_of(&slots.groups, position)?.0)))
             .collect();
-        let (carried, travelling) = kept.update(cx, |kept, _| {
+        let now = Instant::now();
+        let (carried, travelling, scrolling) = kept.update(cx, |kept, _| {
             let travelling = travels(
                 kept.held.is_some(),
                 dragging,
@@ -299,9 +424,17 @@ impl TabDrag {
             if !dragging {
                 kept.held = None;
             }
+            let mut scrolling = false;
             let carried = kept.held.as_mut().and_then(|held| {
                 // A tab that closed while it was carried lands nowhere.
                 let from = tabs.iter().position(|tab| *tab == held.tab)?;
+                // The list scrolls under the tab first: the tab lands where
+                // that leaves the others.
+                let elapsed = held.scrolled_at.map_or(Duration::ZERO, |at| {
+                    now.saturating_duration_since(at).min(LONGEST_STEP)
+                });
+                scrolling = slots.scroll_under(pointer, &mut held.held_off, elapsed.as_secs_f32());
+                held.scrolled_at = scrolling.then_some(now);
                 let corner = pointer - held.grip;
                 let to = slots.landing(corner, pointer, from);
                 held.strayed |= to != Some(from) || slots.away(corner, from);
@@ -312,8 +445,13 @@ impl TabDrag {
                     strayed: held.strayed,
                 })
             });
-            (carried, travelling)
+            (carried, travelling, scrolling)
         });
+        // A pointer that rests near an end moves nothing that would have the
+        // list drawn again: it asks for the frame that scrolls on.
+        if scrolling {
+            window.request_animation_frame();
+        }
         Self {
             kept,
             carried,
@@ -388,6 +526,10 @@ impl TabDrag {
                     tab: dragged.0,
                     grip,
                     strayed: false,
+                    // Wherever the pointer is when the list is drawn next,
+                    // it has been no nearer an end.
+                    held_off: [1.; 2],
+                    scrolled_at: None,
                 };
                 kept.update(cx, |kept, cx| {
                     kept.held = Some(held);
@@ -473,6 +615,122 @@ mod tests {
         assert!(within_reach(26. + REACH, 26.));
         assert!(!within_reach(-REACH - 1., 26.));
         assert!(!within_reach(27. + REACH, 26.));
+    }
+
+    #[test]
+    fn a_pointer_is_in_the_zone_of_an_end_within_reach_of_that_end() {
+        // A column with room for 400: the zones are the first and the last
+        // 40 of it.
+        assert_eq!(depths(200., 400.), [0., 0.]);
+        assert_eq!(depths(40., 400.), [0., 0.]);
+        assert_eq!(depths(360., 400.), [0., 0.]);
+        assert_eq!(depths(30., 400.), [0.25, 0.]);
+        assert_eq!(depths(370., 400.), [0., 0.25]);
+        assert_eq!(depths(0., 400.), [1., 0.]);
+        assert_eq!(depths(400., 400.), [0., 1.]);
+        // Past an end it is as deep as it gets.
+        assert_eq!(depths(-300., 400.), [1., 0.]);
+        assert_eq!(depths(900., 400.), [0., 1.]);
+    }
+
+    #[test]
+    fn the_middle_of_a_short_list_is_in_no_zone() {
+        // Room for 60: a third of it at each end.
+        assert_eq!(depths(30., 60.), [0., 0.]);
+        assert_eq!(depths(20., 60.), [0., 0.]);
+        assert_eq!(depths(10., 60.), [0.5, 0.]);
+        assert_eq!(depths(50., 60.), [0., 0.5]);
+        // A list with no room has no zone at all.
+        assert_eq!(depths(0., 0.), [0., 0.]);
+        assert_eq!(depths(10., -4.), [0., 0.]);
+    }
+
+    #[test]
+    fn a_list_scrolls_faster_the_nearer_the_end_the_tab_is_carried() {
+        // Out of the zones nothing scrolls.
+        assert_eq!(scroll_speed([0., 0.], [0., 0.]), 0.);
+        // Towards the end of the tabs, slowly where the zone starts.
+        let speeds: Vec<f32> = [0.25, 0.5, 0.75, 1.]
+            .iter()
+            .map(|depth| scroll_speed([0., *depth], [0., 0.]))
+            .collect();
+        assert_eq!(speeds, [45., 180., 405., FASTEST]);
+        // And as fast towards the start.
+        assert_eq!(scroll_speed([0.5, 0.], [0., 0.]), -180.);
+        assert_eq!(scroll_speed([1., 0.], [0., 0.]), -FASTEST);
+    }
+
+    #[test]
+    fn a_tab_taken_near_an_end_scrolls_nothing_until_it_is_carried_nearer() {
+        // Taken half way into the zone of the end, and held there.
+        assert_eq!(pace(0.5, 0.5), 0.);
+        // Carried away from the end, within the zone.
+        assert_eq!(pace(0.3, 0.5), 0.);
+        // Carried nearer: what is left of the zone is all of it.
+        assert_eq!(pace(0.75, 0.5), FASTEST / 4.);
+        assert_eq!(pace(1., 0.5), FASTEST);
+        // Taken at the very end, it has no nearer to go.
+        assert_eq!(pace(1., 1.), 0.);
+        // The other end is not held off by it.
+        assert_eq!(scroll_speed([1., 0.], [0., 0.5]), -FASTEST);
+    }
+
+    #[test]
+    fn a_list_scrolls_as_far_as_the_time_passed_takes_it() {
+        // A frame of a sixty-fourth of a second at the fastest, and at a
+        // quarter of it.
+        assert_eq!(scrolled_after(100., FASTEST, 1. / 64., 1000.), 111.25);
+        assert_eq!(scrolled_after(100., -180., 1. / 64., 1000.), 97.1875);
+        // No time passed on the frame the scrolling starts, and nothing
+        // moves without a speed.
+        assert_eq!(scrolled_after(100., FASTEST, 0., 1000.), 100.);
+        assert_eq!(scrolled_after(100., 0., 1., 1000.), 100.);
+    }
+
+    #[test]
+    fn a_list_stops_scrolling_at_its_ends() {
+        assert_eq!(scrolled_after(995., FASTEST, 1. / 64., 1000.), 1000.);
+        assert_eq!(scrolled_after(5., -FASTEST, 1. / 64., 1000.), 0.);
+        // There it has no further to go, and asks for no frame.
+        assert!(!scrolls_on(1000., FASTEST, 1000.));
+        assert!(!scrolls_on(0., -FASTEST, 1000.));
+        // Towards the other end it has.
+        assert!(scrolls_on(1000., -FASTEST, 1000.));
+        assert!(scrolls_on(0., FASTEST, 1000.));
+        assert!(scrolls_on(400., 45., 1000.));
+        // Nor without a speed.
+        assert!(!scrolls_on(400., 0., 1000.));
+    }
+
+    #[test]
+    fn a_list_with_room_for_its_tabs_does_not_scroll() {
+        assert_eq!(scrolled_after(0., FASTEST, 1. / 64., 0.), 0.);
+        assert_eq!(scrolled_after(0., -FASTEST, 1. / 64., 0.), 0.);
+        assert!(!scrolls_on(0., FASTEST, 0.));
+        assert!(!scrolls_on(0., -FASTEST, 0.));
+    }
+
+    #[test]
+    fn a_tab_lands_among_the_tabs_the_list_scrolled_into_sight() {
+        // The second of the others in a column of twelve, held with its
+        // start 300 from the start of the list's room while the list
+        // scrolls under it.
+        let column = [
+            COLUMN[0],
+            Group {
+                count: 12,
+                ..COLUMN[1]
+            },
+        ];
+        let landing = |scrolled: f32| landing_in(&column, 3, 300. + scrolled);
+        assert_eq!(landing(0.), 2 + 6);
+        // Each row that passes under it is one place further.
+        assert_eq!(landing(33.), 2 + 7);
+        assert_eq!(landing(99.), 2 + 9);
+        // To the last of them, and no further.
+        assert_eq!(landing(132.), 2 + 10);
+        assert_eq!(landing(165.), 2 + 11);
+        assert_eq!(landing(400.), 2 + 11);
     }
 
     /// A column of rows of 32 a pixel apart under one more row: two pinned

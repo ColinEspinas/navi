@@ -16,7 +16,8 @@
 //!
 //! With more tabs than fit, the list scrolls. When the user goes to another
 //! tab, the active tab is moved, or the room changes, it scrolls by the least
-//! that shows that tab whole. In between, the user scrolls it where they like.
+//! that shows that tab whole. In between, the user scrolls it where they like,
+//! and it scrolls under a tab that is carried near an end of it.
 
 use crate::{
     address_field::AddressField,
