@@ -379,6 +379,39 @@ pub struct PermissionRequestId(u64);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SignInRequestId(u64);
 
+/// Names one time a page put a dialog to the user. The engine chooses the
+/// ids and never reuses one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct DialogRequestId(u64);
+
+/// What a page puts to the user, and waits on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Dialog {
+    /// The page says something, and there is only reading it (`alert`).
+    Notice,
+    /// The page asks something that is answered by yes or no (`confirm`).
+    Question,
+    /// The page asks for a line of text (`prompt`), and may suggest one.
+    Entry { suggested: String },
+    /// The page asks not to be left, as the user sends it elsewhere or
+    /// loads it again: it says that what was done in it may be lost. Pages
+    /// are not let to choose the words of this one, which are the
+    /// application's to write.
+    Leaving { reloading: bool },
+}
+
+/// What the user answers to a page's [`Dialog`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DialogAnswer {
+    /// The user agrees: a notice is read, a question is answered yes, an
+    /// entry is given `entered`, the page is left. `entered` is nothing to
+    /// any dialog but an entry.
+    Accept { entered: String },
+    /// The user does not: a question is answered no, an entry is given
+    /// nothing, the page is stayed on. A notice is read all the same.
+    Dismiss,
+}
+
 /// A name and a password, as the user gives them to sign in.
 ///
 /// Neither is ever written out: what this prints of itself, in a log or in
@@ -579,6 +612,23 @@ pub enum PageEvent {
     /// do nothing now. Not sent for a request the application answered, nor
     /// for those of a page it closes.
     SignInWithdrawn(SignInRequestId),
+    /// The page puts a dialog to the user. Its scripts wait for
+    /// [`Engine::answer_dialog`], and so does the page: nothing in it moves
+    /// meanwhile.
+    DialogAsked {
+        request: DialogRequestId,
+        /// The address of who asks: the page, or a frame inside it.
+        origin: String,
+        dialog: Dialog,
+        /// What the page says or asks, in its own words, which may run over
+        /// several lines. Empty for [`Dialog::Leaving`].
+        message: String,
+    },
+    /// A dialog is over before it was answered, because the page went
+    /// elsewhere or stopped working: an answer would do nothing now. Not
+    /// sent for a dialog the application answered, nor for those of a page
+    /// it closes.
+    DialogWithdrawn(DialogRequestId),
     /// The page stopped working: what ran it is gone, though the application
     /// did not close the page. Nothing runs in it and nothing is drawn where
     /// it was. Told once each time it happens.
@@ -594,6 +644,8 @@ pub enum PageEvent {
     ///   [`PageEvent::PermissionWithdrawn`], before this.
     /// * What it was asked to sign in for and was not answered is cancelled:
     ///   each request is told as [`PageEvent::SignInWithdrawn`], before this.
+    /// * A dialog it put to the user and that was not answered is over: told
+    ///   as [`PageEvent::DialogWithdrawn`], before this.
     /// * If it had the whole screen it gave it back, told as
     ///   [`PageEvent::FullScreen`].
     /// * Nothing more is found in it, and its document is asked nothing
@@ -869,6 +921,17 @@ impl Engine {
     /// that is over does nothing.
     pub fn answer_sign_in(&self, request: SignInRequestId, credentials: Option<Credentials>) {
         backend::ask(backend::Op::AnswerSignIn(request, credentials));
+    }
+
+    /// Answers a dialog a page put to the user, in
+    /// [`PageEvent::DialogAsked`]. The page's scripts go on from there.
+    ///
+    /// A dialog is answered once. One that is never answered ends as if
+    /// dismissed: when its page goes elsewhere, stops working or is closed,
+    /// and when the engine shuts down. Answering a dialog that is over does
+    /// nothing.
+    pub fn answer_dialog(&self, request: DialogRequestId, answer: DialogAnswer) {
+        backend::ask(backend::Op::AnswerDialog(request, answer));
     }
 
     /// Forgets what the engine remembers about permissions for `origins`,

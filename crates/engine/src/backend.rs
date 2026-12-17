@@ -7,11 +7,11 @@
 //! a call into CEF or Win32.
 
 use crate::{
-    ColorScheme, Config, Credentials, Document, DownloadEnd, DownloadEvent, DownloadId, Edit,
-    Editable, Event, FetchError, FetchId, Hider, Hiding, HostWindow, KeyPress, MoreHiding, Overlay,
-    PageEvent, PageId, PageLook, Permission, PermissionAnswer, PermissionRequestId, Pointed, Rect,
-    RequestFilter, ResourceKind, ResourceRequest, SignInRequestId, StartError, Stoppage, Zoom,
-    background, hiding, keys,
+    ColorScheme, Config, Credentials, Dialog, DialogAnswer, DialogRequestId, Document, DownloadEnd,
+    DownloadEvent, DownloadId, Edit, Editable, Event, FetchError, FetchId, Hider, Hiding,
+    HostWindow, KeyPress, MoreHiding, Overlay, PageEvent, PageId, PageLook, Permission,
+    PermissionAnswer, PermissionRequestId, Pointed, Rect, RequestFilter, ResourceKind,
+    ResourceRequest, SignInRequestId, StartError, Stoppage, Zoom, background, hiding, keys,
     layout::{Arrangement, Placement},
     privacy, win32,
 };
@@ -60,6 +60,7 @@ pub enum Op {
     AnswerPermission(PermissionRequestId, PermissionAnswer),
     ForgetPermissions(Vec<String>),
     AnswerSignIn(SignInRequestId, Option<Credentials>),
+    AnswerDialog(DialogRequestId, DialogAnswer),
     Find {
         page: PageId,
         text: String,
@@ -173,6 +174,11 @@ struct State {
     sign_ins: HashMap<SignInRequestId, PendingSignIn>,
     /// The id of the last request to sign in.
     last_sign_in: u64,
+    /// The dialogs pages put to the user and the application has not
+    /// answered.
+    dialogs: HashMap<DialogRequestId, PendingDialog>,
+    /// The id of the last dialog.
+    last_dialog: u64,
     /// The number of the last request made of a page about hiding.
     last_hiding_request: c_int,
     /// The browsers CEF has created and not yet destroyed.
@@ -301,6 +307,7 @@ pub fn stop() {
     let Some(browsers) = browsers else { return };
     refuse_permissions(|_| true);
     cancel_sign_ins(|_| true);
+    end_dialogs(|_| true);
     for browser in browsers {
         if let Some(host) = browser.host() {
             // Its developer tools are a browser too, in a window of their
@@ -442,6 +449,7 @@ fn carry_out(op: Op) {
         Op::Close(page) => {
             refuse_permissions(|pending| pending.page == page);
             cancel_sign_ins(|pending| pending.page == page);
+            end_dialogs(|pending| pending.page == page);
             let browser = state(|state| {
                 if state.arrangement.shown == Some(page) {
                     state.arrangement.shown = None;
@@ -599,6 +607,12 @@ fn carry_out(op: Op) {
             // Gone when the request was over before the answer came.
             if let Some(pending) = state(|state| state.sign_ins.remove(&request)) {
                 pending.give(credentials);
+            }
+        }
+        Op::AnswerDialog(request, answer) => {
+            // Gone when the dialog was over before the answer came.
+            if let Some(pending) = state(|state| state.dialogs.remove(&request)) {
+                pending.give(answer);
             }
         }
         Op::BlockThirdPartyCookies(block) => privacy::block_third_party_cookies(block),
@@ -1249,6 +1263,10 @@ wrap_client! {
             Some(PageFind::new(self.page))
         }
 
+        fn jsdialog_handler(&self) -> Option<JsdialogHandler> {
+            Some(PageDialogs::new(self.page))
+        }
+
         fn download_handler(&self) -> Option<DownloadHandler> {
             Some(PageDownloads::new(self.page))
         }
@@ -1617,6 +1635,7 @@ wrap_life_span_handler! {
             if gone {
                 refuse_permissions(|pending| pending.page == page);
                 cancel_sign_ins(|pending| pending.page == page);
+                end_dialogs(|pending| pending.page == page);
             }
         }
     }
@@ -2228,6 +2247,159 @@ fn withdraw_sign_ins(page: PageId) {
     }
 }
 
+/// A dialog a page put to the user, waiting for the application's answer.
+struct PendingDialog {
+    page: PageId,
+    callback: JsdialogCallback,
+}
+
+impl PendingDialog {
+    /// Gives CEF the answer, and the page goes on. CEF may call the
+    /// handlers back from in here, so this is not for inside `state`.
+    fn give(self, answer: DialogAnswer) {
+        match answer {
+            DialogAnswer::Accept { entered } => self
+                .callback
+                .cont(1, Some(&CefString::from(entered.as_str()))),
+            DialogAnswer::Dismiss => self.callback.cont(0, None),
+        }
+    }
+}
+
+// Has the application put to the user what a page says and asks through the
+// browser, in place of the dialogs Chromium draws by itself. Called on the
+// main thread.
+wrap_jsdialog_handler! {
+    struct PageDialogs {
+        page: PageId,
+    }
+
+    impl JsdialogHandler {
+        fn on_jsdialog(
+            &self,
+            _browser: Option<&mut Browser>,
+            origin_url: Option<&CefString>,
+            dialog_type: JsdialogType,
+            message_text: Option<&CefString>,
+            default_prompt_text: Option<&CefString>,
+            callback: Option<&mut JsdialogCallback>,
+            _suppress_message: Option<&mut c_int>,
+        ) -> c_int {
+            let Some(callback) = callback else { return 0 };
+            let text = |text: Option<&CefString>| text.map(CefString::to_string).unwrap_or_default();
+            let dialog = if dialog_type == JsdialogType::CONFIRM {
+                Dialog::Question
+            } else if dialog_type == JsdialogType::PROMPT {
+                Dialog::Entry {
+                    suggested: text(default_prompt_text),
+                }
+            } else {
+                Dialog::Notice
+            };
+            ask_dialog(
+                self.page,
+                text(origin_url),
+                dialog,
+                text(message_text),
+                callback.clone(),
+            );
+            // The application answers, now or later.
+            1
+        }
+
+        fn on_before_unload_dialog(
+            &self,
+            browser: Option<&mut Browser>,
+            _message_text: Option<&CefString>,
+            is_reload: c_int,
+            callback: Option<&mut JsdialogCallback>,
+        ) -> c_int {
+            let Some(callback) = callback else { return 0 };
+            let origin = browser
+                .and_then(|browser| browser.main_frame())
+                .map(|frame| CefString::from(&frame.url()).to_string())
+                .unwrap_or_default();
+            let dialog = Dialog::Leaving {
+                reloading: is_reload != 0,
+            };
+            ask_dialog(self.page, origin, dialog, String::new(), callback.clone());
+            1
+        }
+
+        /// The page went elsewhere, or is closing: what it asked has no one
+        /// left to hear the answer. Called whether or not it asked anything.
+        fn on_reset_dialog_state(&self, _browser: Option<&mut Browser>) {
+            withdraw_dialogs(self.page);
+        }
+    }
+}
+
+/// Tells the application of a dialog a page puts to the user, and keeps how
+/// to answer until it does. The dialog of a page the application closed is
+/// dismissed at once.
+fn ask_dialog(
+    page: PageId,
+    origin: String,
+    dialog: Dialog,
+    message: String,
+    callback: JsdialogCallback,
+) {
+    let asked = state(|state| {
+        if state.stopped || !state.pages.contains_key(&page) {
+            return Err(callback);
+        }
+        state.last_dialog += 1;
+        let request = DialogRequestId(state.last_dialog);
+        state
+            .dialogs
+            .insert(request, PendingDialog { page, callback });
+        Ok(request)
+    });
+    match asked {
+        Ok(request) => {
+            // What the page says is the user's business, not the log's.
+            log::debug!("{page:?} puts {dialog:?} to the user: {request:?}");
+            send_page(
+                page,
+                PageEvent::DialogAsked {
+                    request,
+                    origin,
+                    dialog,
+                    message,
+                },
+            );
+        }
+        Err(callback) => callback.cont(0, None),
+    }
+}
+
+/// Ends the dialogs that `over` picks among those not answered yet, as if
+/// the user had dismissed them. Says which they were.
+fn end_dialogs(over: impl Fn(&PendingDialog) -> bool) -> Vec<DialogRequestId> {
+    let ended: Vec<(DialogRequestId, PendingDialog)> = state(|state| {
+        state
+            .dialogs
+            .extract_if(|_, pending| over(pending))
+            .collect()
+    });
+    ended
+        .into_iter()
+        .map(|(request, pending)| {
+            pending.give(DialogAnswer::Dismiss);
+            request
+        })
+        .collect()
+}
+
+/// Ends the dialogs of a page, and tells the application, which may be
+/// showing one to the user.
+fn withdraw_dialogs(page: PageId) {
+    for request in end_dialogs(|pending| pending.page == page) {
+        log::debug!("{page:?} no longer waits on its dialog: {request:?}");
+        send_page(page, PageEvent::DialogWithdrawn(request));
+    }
+}
+
 /// Where Chromium keeps the answer to each thing a prompt can ask (see
 /// `prompt_permissions`): the content setting it then answers from by
 /// itself, for who asked. `None` where resetting a setting for an origin
@@ -2689,6 +2861,8 @@ wrap_request_handler! {
             }
             // What it was asked to sign in for had nowhere left to show.
             withdraw_sign_ins(page);
+            // Nothing is left to wait for the answer to its dialog.
+            withdraw_dialogs(page);
             send_page(page, PageEvent::StoppedWorking(stoppage(status)));
         }
     }
