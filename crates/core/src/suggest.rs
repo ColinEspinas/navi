@@ -306,6 +306,7 @@ mod tests {
             commands("re", usize::MAX),
             [
                 Suggestion::Run(Command::ReopenClosedTab),
+                Suggestion::Run(Command::RenameSpace),
                 Suggestion::Run(Command::Reload),
                 Suggestion::Run(Command::ReloadFresh),
                 Suggestion::Run(Command::ResetZoom),

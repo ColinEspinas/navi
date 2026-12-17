@@ -54,13 +54,35 @@ version see the [README](../README.md); for how it is built, see
   shared by those of every window, and gone when the last of them closes.
   The window the browser starts with stays the one whose tabs are kept, and
   the browser quits when its last window closes. A private window has no key
-  of its own: a mod can give `new-private-window` one.- A tab's menu: the other button on a tab, in the sidebar or in the strip,
+  of its own: a mod can give `new-private-window` one.
+- Spaces: the tabs of a window are in spaces, each with its own pinned tabs,
+  its other tabs and its active tab, under a name and a mark: an icon and,
+  if the user gives it one, a colour that tints it. A window shows one space
+  at a time; the sidebar and the strip list its tabs alone, and a tab the
+  user opens, or a link given to the browser, goes into it. The marks stand
+  at the foot of the sidebar, the one of the space shown pressed, with a
+  button that makes a space; folded to a rail, the sidebar keeps the mark of
+  the space shown. A mark is pressed, or "Next space" and "Previous space"
+  run from the command bar, to go to another space: its tabs come in from
+  the side it is on, and only its active tab wakes. The space left keeps its
+  pages as they were. "New space" and "Rename space" ask for a name, an icon
+  and a colour; "Delete space" closes the space's tabs, asking first when it
+  has some, and they can be reopened as any closed tab. A window keeps its
+  last space. A tab goes to another space from its menu. None of these has a
+  key: `Ctrl+Alt` is `AltGr` on many keyboards, `Alt+Shift` changes the
+  keyboard's language on Windows, and the others free are a page's or an
+  editor's. A mod can give them some. A private window has no spaces: its
+  tabs are one set. A session saved before there were spaces comes back as
+  one space.
+- A tab's menu: the other button on a tab, in the sidebar or in the strip,
   opens the same kind of menu for that tab, which need not be the one in
-  view: reload it, duplicate it, pin or unpin it, copy its address, close
-  it, or close every other tab that is not pinned. The tab in view is
+  view: reload it, duplicate it, pin or unpin it, copy its address, move
+  it to another space, close it, or close every other tab that is not
+  pinned. The tab in view is
   duplicated by a command too, run by its name: it has no chord.
-- The session is restored on start; only the active tab is loaded, the others
-  stay asleep until used.
+- The session is restored on start, with its spaces and the space that was
+  shown; only the active tab of that space is loaded, the others stay asleep
+  until used.
 - Peek: a link clicked with `Shift` held, or "Peek at link" in the page's
   menu, opens in a card over the page it is on, which stays in view around
   the card, dimmed. The card names the page and its site, and has a button

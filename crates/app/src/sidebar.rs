@@ -27,6 +27,7 @@ use crate::{
     link_drop::{self, LinksOver},
     navigation::{self, NavButtons, shortcut},
     shell::{Intent, IntentHandler},
+    space_bar::{self, SpaceBar, Spaces},
     tab_drag::{self, Group, Slots, TabDrag},
     tab_face::{TOOL, TabFace, tool},
     tab_strip::{moved, scroll_showing},
@@ -95,6 +96,9 @@ pub struct Sidebar {
     links_over: Option<LinksOver>,
     toggle: Option<SharedString>,
     new_tab: Option<SharedString>,
+    /// The spaces of the window, whose marks stand at the foot.
+    spaces: Option<Spaces>,
+    new_space: Option<SharedString>,
     on_intent: IntentHandler,
 }
 
@@ -148,6 +152,8 @@ impl Sidebar {
             links_over: None,
             toggle: shortcut(keymap, Command::ToggleSidebar),
             new_tab: shortcut(keymap, Command::NewTab),
+            spaces: None,
+            new_space: shortcut(keymap, Command::NewSpace),
             on_intent,
         }
     }
@@ -207,6 +213,12 @@ impl Sidebar {
         self.links_over = links;
         self
     }
+
+    /// The spaces of the window: the tabs are those of the space shown.
+    pub fn spaces(mut self, spaces: Spaces) -> Self {
+        self.spaces = Some(spaces);
+        self
+    }
 }
 
 impl RenderOnce for Sidebar {
@@ -223,6 +235,8 @@ impl RenderOnce for Sidebar {
             links_over,
             toggle,
             new_tab,
+            spaces,
+            new_space,
             on_intent,
         } = self;
         let run = |command: Command| {
@@ -298,8 +312,17 @@ impl RenderOnce for Sidebar {
         // is let go.
         let order: Vec<TabId> = tabs.iter().map(|tab| tab.id).collect();
         let pinned = tabs.iter().filter(|tab| tab.pinned).count();
+        // Each space has its own list: going to another changes all of it
+        // at once, and its tabs turn in.
+        let turn = spaces.as_ref().map_or(space_bar::Turn::STILL, |spaces| {
+            space_bar::turning("sidebar-turn", spaces, window, cx)
+        });
+        let keyed = |key: &'static str| match &spaces {
+            Some(spaces) => space_bar::keyed(key, spaces),
+            None => key.into(),
+        };
         let mut tabs = motion::presence(
-            "tabs-present",
+            keyed("tabs-present"),
             tabs.into_iter().map(|tab| (tab.id, tab)).collect(),
             Timing::REVEAL,
             window,
@@ -316,7 +339,7 @@ impl RenderOnce for Sidebar {
         // have scrolled away from it. It glides there when the user chose
         // the tab, and while tabs open or close it stays on the tab frame by
         // frame.
-        let kept = window.use_keyed_state("sidebar-kept", cx, |_, _| Kept::default());
+        let kept = window.use_keyed_state(keyed("sidebar-kept"), cx, |_, _| Kept::default());
         let (chosen, revealing, scroll) = {
             let kept = kept.read(cx);
             let another = kept.active != active;
@@ -427,7 +450,13 @@ impl RenderOnce for Sidebar {
                 .overflow_y_scroll()
                 .track_scroll(&scroll)
                 .relative()
-                .child(list)
+                .child(
+                    div()
+                        .relative()
+                        .left(px(turn.shift))
+                        .opacity(turn.fade)
+                        .child(list),
+                )
                 .children(link_line),
             on_intent.clone(),
         );
@@ -459,6 +488,13 @@ impl RenderOnce for Sidebar {
             .child(tools)
             .children(field)
             .child(list)
+            .children(spaces.filter(|spaces| spaces.switcher).map(|spaces| {
+                SpaceBar::new(spaces, new_space, on_intent.clone()).folding(
+                    fold.openness,
+                    fold.copy,
+                    TOOL_INSET,
+                )
+            }))
     }
 }
 

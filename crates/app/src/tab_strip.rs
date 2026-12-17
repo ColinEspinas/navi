@@ -23,12 +23,16 @@
 //! active tab is moved, or the room changes, it scrolls by the least that
 //! shows that tab whole. In between, the user scrolls it where they like,
 //! and it scrolls under a tab that is carried near an end of it.
+//!
+//! The tabs are those of the space shown, and turn in when another space is,
+//! as in the sidebar: see [`space_bar`](crate::space_bar).
 
 use crate::{
     context_menu,
     link_drop::{self, LinksOver},
     navigation::shortcut,
     shell::{Intent, IntentHandler},
+    space_bar::{self, Spaces},
     tab_drag::{self, Group, Slots, TabDrag},
     tab_face::{SITE_ICON, TOOL, TabFace, tool},
 };
@@ -73,6 +77,8 @@ pub struct TabStrip {
     tabs: Vec<TabFace>,
     /// Links dragged over the window, which land among the tabs.
     links_over: Option<LinksOver>,
+    /// The spaces of the window: the tabs are those of the space shown.
+    spaces: Option<Spaces>,
     /// The width the strip may take.
     room: Pixels,
     new_tab: Option<SharedString>,
@@ -90,6 +96,7 @@ impl TabStrip {
         Self {
             tabs,
             links_over: None,
+            spaces: None,
             room,
             new_tab: shortcut(keymap, Command::NewTab),
             on_intent,
@@ -98,6 +105,12 @@ impl TabStrip {
 
     pub fn links_over(mut self, links: Option<LinksOver>) -> Self {
         self.links_over = links;
+        self
+    }
+
+    /// The spaces of the window: the tabs are those of the space shown.
+    pub fn spaces(mut self, spaces: Spaces) -> Self {
+        self.spaces = Some(spaces);
         self
     }
 }
@@ -180,6 +193,7 @@ impl RenderOnce for TabStrip {
         let Self {
             tabs,
             links_over,
+            spaces,
             room,
             new_tab,
             on_intent,
@@ -189,8 +203,17 @@ impl RenderOnce for TabStrip {
         // is let go.
         let order: Vec<TabId> = tabs.iter().map(|tab| tab.id).collect();
         let pinned = tabs.iter().filter(|tab| tab.pinned).count();
+        // Each space has its own strip: going to another changes all of it
+        // at once, and its tabs turn in.
+        let turn = spaces.as_ref().map_or(space_bar::Turn::STILL, |spaces| {
+            space_bar::turning("strip-turn", spaces, window, cx)
+        });
+        let keyed = |key: &'static str| match &spaces {
+            Some(spaces) => space_bar::keyed(key, spaces),
+            None => key.into(),
+        };
         let mut tabs = motion::presence(
-            "strip-tabs",
+            keyed("strip-tabs"),
             tabs.into_iter().map(|tab| (tab.id, tab)).collect(),
             Timing::REVEAL,
             window,
@@ -211,7 +234,7 @@ impl RenderOnce for TabStrip {
         // The pill glides when the user goes to another tab. When the tabs
         // themselves move (one opens, one closes, one is moved, the window
         // is resized) it stays on its tab.
-        let kept = window.use_keyed_state("strip-kept", cx, |_, _| Kept::default());
+        let kept = window.use_keyed_state(keyed("strip-kept"), cx, |_, _| Kept::default());
         let (chosen, revealing, scroll) = {
             let kept = kept.read(cx);
             let another = kept.active != active;
@@ -340,7 +363,13 @@ impl RenderOnce for TabStrip {
             .flex_none()
             .items_center()
             .text_size(px(tokens::TEXT_SM))
-            .child(list)
+            .child(
+                div()
+                    .relative()
+                    .left(px(turn.shift))
+                    .opacity(turn.fade)
+                    .child(list),
+            )
             .child(
                 tool("strip-new-tab", IconName::Plus)
                     .tooltip("New tab", new_tab)
