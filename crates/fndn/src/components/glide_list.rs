@@ -11,7 +11,9 @@
 //! and brings the row the caller names into view.
 //!
 //! A rule can stand between two rows ([`GlideList::rule`]): the highlight
-//! passes behind it and never stands on it.
+//! passes behind it and never stands on it. It is fndn's separator, a line
+//! with the same space on both sides, and it can take only a share of its
+//! room ([`GlideList::rule_present`]) while the rows it rules off come or go.
 //!
 //! Rows are all as tall as each other, which is what lets the list place the
 //! highlight without measuring. A row can take only a share of its room
@@ -21,6 +23,7 @@
 use crate::{
     ActiveTheme as _,
     motion::{Follower, Timing, faded},
+    tokens,
 };
 use gpui::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
@@ -41,8 +44,9 @@ pub struct GlideList {
     max_height: Option<Pixels>,
     follows: Follows,
     on_point: Option<PointHandler>,
-    /// The next row added has a rule before it.
-    rule_due: bool,
+    /// The next row added has a rule before it, which takes this share of
+    /// its room, or that of the row when it has none of its own.
+    rule_due: Option<Option<f32>>,
     rule_bleed: Pixels,
 }
 
@@ -50,16 +54,16 @@ struct Row {
     key: ElementId,
     element: AnyElement,
     presence: f32,
-    /// A rule stands before the row.
-    ruled: bool,
+    /// A rule stands before the row, and takes this share of its room.
+    rule: Option<f32>,
     /// The pointer makes nothing of the row.
     unpointed: bool,
 }
 
-/// What a rule takes between two rows: a line, and the space around it.
+/// What a rule takes between two rows: a line, and the space on each side
+/// of it.
 const RULE_LINE: f32 = 1.;
-const RULE_SPACE: f32 = 4.;
-const RULE_ROOM: f32 = RULE_LINE + 2. * RULE_SPACE;
+const RULE_SPACE: f32 = tokens::SPACE_1;
 
 enum Follows {
     Pointer,
@@ -92,20 +96,36 @@ impl GlideList {
             rows: Vec::new(),
             row_height,
             gap: px(0.),
-            radius: px(crate::tokens::RADIUS_CHIP),
+            radius: px(tokens::RADIUS_CHIP),
             max_height: None,
             follows: Follows::Pointer,
             on_point: None,
-            rule_due: false,
+            rule_due: None,
             rule_bleed: px(0.),
         }
     }
 
     /// Puts a rule before the next row added: the rows after it are another
-    /// group. It is not a row: positions do not count it.
+    /// group. It is not a row: positions do not count it. It takes the share
+    /// of its room that this row takes of its own.
     pub fn rule(mut self) -> Self {
-        self.rule_due = true;
+        self.rule_due = Some(None);
         self
+    }
+
+    /// Puts a rule before the next row added, as [`Self::rule`] does, which
+    /// takes `presence` of its room, from 0 to 1, whatever the row after it
+    /// takes: the caller knows when the groups it stands between come and go.
+    pub fn rule_present(mut self, presence: f32) -> Self {
+        self.rule_due = Some(Some(presence.clamp(0., 1.)));
+        self
+    }
+
+    /// The room a rule takes between two rows of a list whose rows are `gap`
+    /// apart: the line, and the same space on each side of it. The gap is
+    /// part of that space, not added to it.
+    pub fn rule_room(gap: Pixels) -> Pixels {
+        px(RULE_LINE + RULE_SPACE) + rule_space_before(gap)
     }
 
     /// How far a rule runs past the list's sides: the padding of the
@@ -150,12 +170,13 @@ impl GlideList {
         row: impl IntoElement,
         presence: f32,
     ) -> Self {
-        let ruled = std::mem::take(&mut self.rule_due);
+        let presence = presence.clamp(0., 1.);
+        let rule = self.rule_due.take().map(|own| own.unwrap_or(presence));
         self.rows.push(Row {
             key: key.into(),
             element: row.into_any_element(),
-            presence: presence.clamp(0., 1.),
-            ruled,
+            presence,
+            rule,
             unpointed: false,
         });
         self
@@ -182,6 +203,12 @@ impl GlideList {
     }
 }
 
+/// The space between a rule and the row before it, in a list whose rows
+/// are `gap` apart: what the gap after that row leaves to add.
+fn rule_space_before(gap: Pixels) -> Pixels {
+    (px(RULE_SPACE) - gap).max(px(0.))
+}
+
 impl RenderOnce for GlideList {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let color = cx.theme().colors().hover;
@@ -205,8 +232,8 @@ impl RenderOnce for GlideList {
             .rows
             .iter()
             .map(|row| {
-                if row.ruled {
-                    top += px(RULE_ROOM) * row.presence;
+                if let Some(presence) = row.rule {
+                    top += Self::rule_room(self.gap) * presence;
                 }
                 let own = top;
                 top += pitch * row.presence;
@@ -316,11 +343,12 @@ impl RenderOnce for GlideList {
                 let on_point = self.on_point.clone();
                 let key = row.key.clone();
                 // Drawn after the highlight, so over it as it passes.
-                let rule = row.ruled.then(|| {
+                let rule = row.rule.map(|presence| {
                     div()
                         .flex_none()
-                        .h(px(RULE_LINE) * row.presence)
-                        .my(px(RULE_SPACE) * row.presence)
+                        .h(px(RULE_LINE) * presence)
+                        .mt(rule_space_before(self.gap) * presence)
+                        .mb(px(RULE_SPACE) * presence)
                         .mx(-self.rule_bleed)
                         .bg(line)
                         .into_any_element()
@@ -352,5 +380,29 @@ impl RenderOnce for GlideList {
                     .into_any_element();
                 rule.into_iter().chain(std::iter::once(slot))
             }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rule_keeps_the_same_space_on_each_side() {
+        // Between rows that touch, a line with its space above and below.
+        assert_eq!(
+            GlideList::rule_room(px(0.)),
+            px(RULE_LINE + 2. * RULE_SPACE)
+        );
+        // The gap after the row before it is part of the space above.
+        assert_eq!(
+            GlideList::rule_room(px(1.)),
+            px(RULE_LINE + 2. * RULE_SPACE - 1.)
+        );
+        // A gap wider than that space is all of it: nothing is taken back.
+        assert_eq!(
+            GlideList::rule_room(px(RULE_SPACE + 2.)),
+            px(RULE_LINE + RULE_SPACE)
+        );
     }
 }
