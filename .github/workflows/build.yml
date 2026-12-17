@@ -17,6 +17,8 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
+  # Where the CEF download is kept, as mise.toml has it for a developer.
+  CEF_PATH: ${{ github.workspace }}/.cef
 
 jobs:
   windows:
@@ -24,8 +26,9 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      # cmake and ninja, which build CEF's wrapper, and where CEF is kept.
-      - uses: jdx/mise-action@v2
+      # CEF's wrapper is built with cmake, which the runner has, and ninja.
+      - name: Install ninja
+        run: choco install ninja --no-progress -y
       - name: Install the Rust toolchain
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
@@ -35,9 +38,9 @@ jobs:
           path: .cef
           key: cef-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
       - name: Build
-        run: mise exec -- cargo build --release --workspace
+        run: cargo build --release --workspace
       - name: Test
-        run: mise exec -- cargo test --release --workspace
+        run: cargo test --release --workspace
       - name: Package
         run: scripts/package-windows.ps1
       - uses: actions/upload-artifact@v4
@@ -51,7 +54,8 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
-      - uses: jdx/mise-action@v2
+      - name: Install ninja
+        run: brew install ninja
       - name: Install the Rust toolchain
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
@@ -60,8 +64,26 @@ jobs:
         with:
           path: .cef
           key: cef-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
-      # Until the engine and the shell are ported: what they stand on.
-      - name: Build what the port stands on
-        run: mise exec -- cargo build --release -p cef-dll-sys -p fndn -p blocker -p browser-core
+      - name: Build
+        run: cargo build --release --workspace
       - name: Test
-        run: mise exec -- cargo test --release -p fndn -p blocker -p browser-core
+        run: cargo test --release --workspace
+      - name: Make the application
+        run: scripts/bundle-macos.sh
+      # Starts the application on a profile of its own, long enough to load
+      # a page, and keeps a picture of the screen and what it logged.
+      - name: Try the application
+        continue-on-error: true
+        run: scripts/try-macos.sh smoke
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-trial
+          path: smoke
+      - name: Pack the application
+        run: ditto -c -k --keepParent dist/Navi.app dist/Navi-macos-arm64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Navi-macos-arm64
+          path: dist/Navi-macos-arm64.zip
+          if-no-files-found: error

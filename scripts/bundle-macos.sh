@@ -1,0 +1,119 @@
+#!/bin/sh
+# Makes Navi.app from a build, on a Mac.
+#
+#   scripts/bundle-macos.sh [release|debug]
+#
+# macOS runs Chromium only from an application bundle: the framework sits in
+# it, and each kind of helper process is a small application inside it. This
+# lays the bundle out, from what `cargo build` left in the target directory
+# and the CEF download, and signs it for this machine.
+set -eu
+
+profile="${1:-release}"
+root="$(cd "$(dirname "$0")/.." && pwd)"
+target="${CARGO_TARGET_DIR:-$root/target}/$profile"
+cef="${CEF_PATH:-$root/.cef}"
+app="$root/dist/Navi.app"
+
+name="Navi"
+# Names the application to the system. Changing it makes it another
+# application as far as macOS is concerned: its permissions are asked again.
+identifier="com.github.colinespinas.navi"
+version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)"
+
+for program in navi navi-helper; do
+    if [ ! -x "$target/$program" ]; then
+        echo "missing $target/$program: build first, with cargo build --$profile" >&2
+        exit 1
+    fi
+done
+framework="$(find "$cef" -maxdepth 4 -type d -name 'Chromium Embedded Framework.framework' | head -1)"
+if [ -z "$framework" ]; then
+    echo "no Chromium Embedded Framework.framework under $cef: the build downloads it" >&2
+    exit 1
+fi
+
+# The Info.plist of the application, or of one of its helpers.
+#   plist <file> <executable> <identifier> <helper: yes|no>
+plist() {
+    helper_keys=""
+    if [ "$4" = "yes" ]; then
+        # A helper has no icon in the Dock and no menu bar.
+        helper_keys="    <key>LSUIElement</key>
+    <string>1</string>"
+    fi
+    cat > "$1" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>
+    <string>$name</string>
+    <key>CFBundleDisplayName</key>
+    <string>$name</string>
+    <key>CFBundleExecutable</key>
+    <string>$2</string>
+    <key>CFBundleIdentifier</key>
+    <string>$3</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>$version</string>
+    <key>CFBundleVersion</key>
+    <string>$version</string>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>12.0</string>
+    <key>LSEnvironment</key>
+    <dict>
+        <key>MallocNanoZone</key>
+        <string>0</string>
+    </dict>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSSupportsAutomaticGraphicsSwitching</key>
+    <true/>
+    <key>NSCameraUsageDescription</key>
+    <string>A site you allowed asks to use the camera.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>A site you allowed asks to use the microphone.</string>
+    <key>NSLocationUsageDescription</key>
+    <string>A site you allowed asks where you are.</string>
+    <key>NSBluetoothAlwaysUsageDescription</key>
+    <string>A site you allowed asks to use Bluetooth devices.</string>
+$helper_keys
+</dict>
+</plist>
+EOF
+}
+
+rm -rf "$app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks" "$app/Contents/Resources"
+
+cp "$target/navi" "$app/Contents/MacOS/$name"
+plist "$app/Contents/Info.plist" "$name" "$identifier" no
+
+# Symbolic links inside the framework are kept as they are.
+cp -R "$framework" "$app/Contents/Frameworks/"
+
+# Chromium looks for each helper by the application's name and this suffix.
+for suffix in "" " (GPU)" " (Renderer)" " (Plugin)" " (Alerts)"; do
+    helper="$name Helper$suffix"
+    bundle="$app/Contents/Frameworks/$helper.app"
+    mkdir -p "$bundle/Contents/MacOS"
+    cp "$target/navi-helper" "$bundle/Contents/MacOS/$helper"
+    kind="$(printf '%s' "$suffix" | tr -d ' ()' | tr '[:upper:]' '[:lower:]')"
+    plist "$bundle/Contents/Info.plist" "$helper" "$identifier.helper${kind:+.$kind}" yes
+done
+
+# Signed for no one in particular: enough for the machine that built it, and
+# for another once its owner has said the download may run.
+codesign --force --deep --sign - "$app" >/dev/null 2>&1 || {
+    echo "the application could not be signed" >&2
+    exit 1
+}
+
+echo "made $app ($(du -sh "$app" | cut -f1))"
