@@ -169,7 +169,7 @@ xattr -dr com.apple.quarantine /Applications/Navi.app
 
 Not built yet:
 
-- Mods that restyle or script a site, add to the sidebar or change the
+- Mods that script a site, add to the sidebar or change the
   layout, and themes. What mods do today is in [docs/mods.md](docs/mods.md).
 - Changing the keymap from the settings: a mod does it for now.
 - A password store. Sign-in prompts ask again after a restart.

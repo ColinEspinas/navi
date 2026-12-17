@@ -361,6 +361,16 @@ pub struct Document {
 /// engine asks about it again, and only takes what says what more to hide.
 pub type Hider = Arc<dyn Fn(&Document) -> Option<Hiding> + Send + Sync>;
 
+/// Says what the user adds to the looks of a document: CSS the document
+/// takes as a stylesheet of its own, after what hides parts of it. `None`
+/// adds nothing.
+///
+/// Asked when and where a [`Hider`] is, and for the same documents. The
+/// document takes the CSS as it is, less what it cannot read and whatever
+/// would have it fetch another stylesheet. A document already shown keeps
+/// what it was given.
+pub type Styler = Arc<dyn Fn(&Document) -> Option<String> + Send + Sync>;
+
 /// What a document is not to display.
 pub struct Hiding {
     /// CSS rules that stop the document from displaying it, each with
@@ -869,6 +879,9 @@ pub struct Config {
     /// What says what documents are not to display. Without one, nothing is
     /// hidden in them.
     pub hider: Option<Hider>,
+    /// What says what the user adds to the looks of documents. Without
+    /// one, nothing.
+    pub styler: Option<Styler>,
     /// What may give a cleaner address for a tab to go to. Without one,
     /// every address is left as it is.
     pub address_cleaner: Option<AddressCleaner>,

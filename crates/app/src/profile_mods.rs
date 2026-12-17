@@ -12,12 +12,13 @@
 //! are looking: in a file `mod.error` beside it, gone once it is mended.
 
 use browser_core::{
-    mods::{MANIFEST, Mods, Origin, Source},
+    mods::{self, MANIFEST, Mods, Origin, Source},
+    site_styles::SiteStyles,
     tracking::Tracking,
 };
-use engine::AddressCleaner;
+use engine::{AddressCleaner, Styler};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs, io,
     path::{Path, PathBuf},
     sync::{Arc, PoisonError, RwLock},
@@ -27,12 +28,18 @@ use std::{
 const PROBLEM: &str = "mod.error";
 /// The longest manifest that is read. One that is longer is no manifest.
 const MANIFEST_LENGTH: u64 = 1024 * 1024;
+/// The longest stylesheet of a mod that is read.
+const STYLESHEET_LENGTH: u64 = 256 * 1024;
+/// The most stylesheets read from one mod's folder.
+const STYLESHEETS: usize = 64;
 
 pub struct ProfileMods {
     folder: PathBuf,
     mods: Mods,
     /// What the engine's cleaner follows, on the threads it is asked on.
     tracking: Arc<RwLock<Tracking>>,
+    /// What the engine's styler follows.
+    styles: Arc<RwLock<SiteStyles>>,
 }
 
 impl ProfileMods {
@@ -42,10 +49,12 @@ impl ProfileMods {
         let mods = Mods::shipped().read(sources_in(&folder), off);
         report(&folder, &mods);
         let tracking = Arc::new(RwLock::new(mods.tracking()));
+        let styles = Arc::new(RwLock::new(mods.site_styles()));
         Self {
             folder,
             mods,
             tracking,
+            styles,
         }
     }
 
@@ -65,6 +74,7 @@ impl ProfileMods {
             .tracking
             .write()
             .unwrap_or_else(PoisonError::into_inner) = mods.tracking();
+        *self.styles.write().unwrap_or_else(PoisonError::into_inner) = mods.site_styles();
         self.mods = mods;
         true
     }
@@ -78,6 +88,20 @@ impl ProfileMods {
                 .read()
                 .unwrap_or_else(PoisonError::into_inner)
                 .clean(address, from)
+        })
+    }
+
+    /// What the engine asks for the CSS a document takes from the mods,
+    /// for the sites they restyle. It follows the mods as they change: a
+    /// page loaded afterwards has the change.
+    pub fn styler(&self) -> Styler {
+        let styles = self.styles.clone();
+        Arc::new(move |document| {
+            let css = styles
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .for_url(&document.url);
+            (!css.is_empty()).then_some(css)
         })
     }
 
@@ -105,6 +129,32 @@ impl ProfileMods {
     }
 }
 
+/// The files of the mod in `folder` that its manifest may name, by name.
+/// One too long to be what it says is left out, and the manifest that
+/// names it then says it is not there.
+fn files_in(folder: &Path, id: &str) -> BTreeMap<String, String> {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return BTreeMap::new();
+    };
+    entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            if !mods::names_file(&name) {
+                return None;
+            }
+            let length = entry.metadata().ok().filter(|meta| meta.is_file())?.len();
+            if length > STYLESHEET_LENGTH {
+                log::warn!("{name} of mod {id} is too long to be read: left out");
+                return None;
+            }
+            let text = fs::read(entry.path()).ok()?;
+            Some((name, String::from_utf8_lossy(&text).into_owned()))
+        })
+        .take(STYLESHEETS)
+        .collect()
+}
+
 /// The manifests in `folder`: one for each folder in it that has one.
 fn sources_in(folder: &Path) -> Vec<Source> {
     let Ok(entries) = fs::read_dir(folder) else {
@@ -125,6 +175,7 @@ fn sources_in(folder: &Path) -> Vec<Source> {
                 // Text that is not UTF-8 is read as far as it can be: the
                 // mod then says what is wrong with it.
                 Ok(bytes) => Some(Source {
+                    files: files_in(&entry.path(), &id),
                     id,
                     manifest: String::from_utf8_lossy(&bytes).into_owned(),
                 }),

@@ -183,6 +183,7 @@ fn start(profile: Profile, updating: Updating, cx: &mut App) -> anyhow::Result<(
             request_filter: Some(guard.filter()),
             hider: Some(guard.hider()),
             address_cleaner: Some(mods.cleaner()),
+            styler: Some(mods.styler()),
             block_third_party_cookies: settings.block_third_party_cookies,
             languages: system::languages(settings.languages),
         },

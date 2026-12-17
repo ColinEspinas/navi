@@ -11,7 +11,7 @@ use crate::{
     DownloadEvent, DownloadId, Edit, Editable, Event, FetchError, FetchId, Hider, Hiding,
     HostWindow, KeyPress, Leaving, LoadFailure, MoreHiding, Overlay, PageEvent, PageId, PageLook,
     Permission, PermissionAnswer, PermissionRequestId, Pointed, Rect, RequestFilter, ResourceKind,
-    ResourceRequest, SignInRequestId, StartError, Stoppage, Storage, Zoom,
+    ResourceRequest, SignInRequestId, StartError, Stoppage, Storage, Styler, Zoom,
     app_link::is_app_link,
     background, hiding, keys, languages,
     layout::{Arrangement, Placement},
@@ -389,6 +389,7 @@ static FILTER: OnceLock<RequestFilter> = OnceLock::new();
 
 /// What says what documents are not to display.
 static HIDER: OnceLock<Hider> = OnceLock::new();
+static STYLER: OnceLock<Styler> = OnceLock::new();
 
 /// Where events go. Global because CEF asks for pump work from any thread.
 static EVENTS: OnceLock<UnboundedSender<Event>> = OnceLock::new();
@@ -425,6 +426,9 @@ pub fn start(config: &Config, events: UnboundedSender<Event>) -> Result<(), Star
     }
     if let Some(hider) = &config.hider {
         let _ = HIDER.set(hider.clone());
+    }
+    if let Some(styler) = &config.styler {
+        let _ = STYLER.set(styler.clone());
     }
     privacy::configure(config);
     languages::configure(&config.languages.spelled);
@@ -1282,7 +1286,9 @@ fn hide_in(page: PageId, browser: &Browser, frame: &Frame, main: bool) {
         // The document before is gone, and what it was asked with it.
         forget_naming(page);
     }
-    let Some(hider) = HIDER.get() else { return };
+    if HIDER.get().is_none() && STYLER.get().is_none() {
+        return;
+    }
     let text = |text: CefStringUserfree| CefString::from(&text).to_string();
     let url = text(frame.url());
     if !hiding::is_for(&url) {
@@ -1301,12 +1307,23 @@ fn hide_in(page: PageId, browser: &Browser, frame: &Frame, main: bool) {
         url,
         page_url,
     };
-    let Some(Hiding { stylesheet, more }) = hider(&document) else {
+    // What the user adds to the document's looks, and what is hidden in it.
+    let styles = STYLER
+        .get()
+        .and_then(|styler| styler(&document))
+        .unwrap_or_default();
+    let hiding = HIDER.get().and_then(|hider| hider(&document));
+    if styles.is_empty() && hiding.is_none() {
         return;
-    };
+    }
+    let Hiding { stylesheet, more } = hiding.unwrap_or(Hiding {
+        stylesheet: String::new(),
+        more: None,
+    });
     log::debug!(
-        "{page:?} hides {} bytes of rules in {}{}",
+        "{page:?} hides {} bytes of rules and adds {} bytes of styles in {}{}",
         stylesheet.len(),
+        styles.len(),
         document.url,
         match (main, more.is_some()) {
             (false, _) => ", a frame",
@@ -1315,13 +1332,13 @@ fn hide_in(page: PageId, browser: &Browser, frame: &Frame, main: bool) {
         }
     );
     if !main {
-        if !stylesheet.is_empty() {
-            let script = hiding::script(&stylesheet, false);
+        if !stylesheet.is_empty() || !styles.is_empty() {
+            let script = hiding::script(&stylesheet, &styles, false);
             frame.execute_java_script(Some(&CefString::from(script.as_str())), None, 0);
         }
         return;
     }
-    if stylesheet.is_empty() && more.is_none() {
+    if stylesheet.is_empty() && styles.is_empty() && more.is_none() {
         return;
     }
     let Some(host) = browser.host() else { return };
@@ -1338,7 +1355,9 @@ fn hide_in(page: PageId, browser: &Browser, frame: &Frame, main: bool) {
             },
         );
     }
-    host.send_dev_tools_message(Some(hiding::start(request, &stylesheet, watch).as_bytes()));
+    host.send_dev_tools_message(Some(
+        hiding::start(request, &stylesheet, &styles, watch).as_bytes(),
+    ));
 }
 
 /// A page's document answered what it was asked about its names. The first

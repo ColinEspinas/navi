@@ -21,6 +21,7 @@ use crate::{
     Command,
     address::{Search, SearchEngine},
     keymap::{Chord, Keyboard, Keymap},
+    site_styles::{self, SiteStyles},
     tracking::{self, Tracking},
 };
 use serde::Deserialize;
@@ -65,7 +66,29 @@ pub struct Source {
     pub id: String,
     /// What its `mod.json` holds.
     pub manifest: String,
+    /// The other files of its folder that a manifest may name, by name:
+    /// its stylesheets.
+    pub files: BTreeMap<String, String>,
 }
+
+impl Source {
+    /// A mod that is its manifest alone.
+    pub fn of(id: impl Into<String>, manifest: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            manifest: manifest.into(),
+            files: BTreeMap::new(),
+        }
+    }
+}
+
+/// Whether a file of a mod's folder is one a manifest may name: a
+/// stylesheet, by its extension.
+pub fn names_file(name: &str) -> bool {
+    name.len() > STYLESHEET.len() && name.ends_with(STYLESHEET)
+}
+
+const STYLESHEET: &str = ".css";
 
 /// One mod, as the browser has it now.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -130,9 +153,16 @@ pub struct Contributions {
     search: Vec<Arc<SearchEngine>>,
     tracking: Vec<String>,
     keys: Vec<(String, Option<Command>)>,
+    /// A site, and the CSS its pages take.
+    styles: Vec<(String, Arc<str>)>,
 }
 
 impl Contributions {
+    /// The sites it restyles.
+    pub fn styled_sites(&self) -> impl Iterator<Item = &str> {
+        self.styles.iter().map(|(site, _)| site.as_str())
+    }
+
     /// The sites it has the command bar search.
     pub fn search(&self) -> &[Arc<SearchEngine>] {
         &self.search
@@ -150,7 +180,10 @@ impl Contributions {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.search.is_empty() && self.tracking.is_empty() && self.keys.is_empty()
+        self.search.is_empty()
+            && self.tracking.is_empty()
+            && self.keys.is_empty()
+            && self.styles.is_empty()
     }
 }
 
@@ -167,8 +200,8 @@ impl Mods {
         let mods = SHIPPED
             .iter()
             .map(|(id, manifest)| {
-                let (about, adds) =
-                    read(manifest).unwrap_or_else(|problem| panic!("shipped mod {id}: {problem}"));
+                let (about, adds) = read(manifest, &BTreeMap::new())
+                    .unwrap_or_else(|problem| panic!("shipped mod {id}: {problem}"));
                 Mod {
                     id: (*id).to_string(),
                     origin: Origin::Shipped,
@@ -206,7 +239,7 @@ impl Mods {
         user.sort_by(|a, b| a.id.cmp(&b.id));
         user.dedup_by(|later, earlier| later.id == earlier.id);
         for source in user {
-            let read = match read(&source.manifest) {
+            let read = match read(&source.manifest, &source.files) {
                 Ok((about, adds)) => Mod {
                     id: source.id,
                     origin: Origin::User,
@@ -270,6 +303,11 @@ impl Mods {
         Search::new(engines, chosen)
     }
 
+    /// What the mods add to the looks of sites.
+    pub fn site_styles(&self) -> SiteStyles {
+        SiteStyles::of(self.in_force().flat_map(|adds| &adds.styles))
+    }
+
     /// The tracking parameters taken out of links.
     pub fn tracking(&self) -> Tracking {
         Tracking::of(self.in_force().flat_map(|adds| &adds.tracking))
@@ -321,6 +359,9 @@ struct Manifest {
     /// A chord, and the name of the command it runs: `null` for none.
     #[serde(default)]
     keys: BTreeMap<String, Option<String>>,
+    /// A site, and the stylesheet of the mod's folder its pages take.
+    #[serde(default)]
+    styles: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -336,7 +377,10 @@ struct SearchEntry {
 /// Reads a manifest. The whole of it is refused for one thing that cannot
 /// be followed, with words that say which: half a mod is not what its
 /// author wrote.
-fn read(manifest: &str) -> Result<(About, Contributions), String> {
+fn read(
+    manifest: &str,
+    files: &BTreeMap<String, String>,
+) -> Result<(About, Contributions), String> {
     // A file saved by some editors starts with a mark that is no part of it.
     let manifest = manifest.trim_start_matches('\u{feff}');
     let manifest: Manifest = serde_json::from_str(manifest).map_err(|error| error.to_string())?;
@@ -390,6 +434,22 @@ fn read(manifest: &str) -> Result<(About, Contributions), String> {
         keys.push((chord, command));
     }
 
+    let mut styles = Vec::new();
+    for (site, file) in manifest.styles {
+        if let Some(problem) = site_styles::problem_with(&site) {
+            return Err(format!("styles for {site:?}: {problem}"));
+        }
+        if !names_file(&file) {
+            return Err(format!(
+                "styles for {site:?}: {file:?} is not a stylesheet: name a .css file of the mod's folder"
+            ));
+        }
+        let css = files.get(&file).ok_or_else(|| {
+            format!("styles for {site:?}: there is no {file:?} in the mod's folder")
+        })?;
+        styles.push((site, Arc::from(css.as_str())));
+    }
+
     Ok((
         About {
             name: name.to_string(),
@@ -401,6 +461,7 @@ fn read(manifest: &str) -> Result<(About, Contributions), String> {
             search,
             tracking: manifest.tracking,
             keys,
+            styles,
         },
     ))
 }
@@ -417,10 +478,88 @@ mod tests {
     use crate::address::Destination;
 
     fn source(id: &str, manifest: &str) -> Source {
+        Source::of(id, manifest)
+    }
+
+    fn with_files(id: &str, manifest: &str, files: &[(&str, &str)]) -> Source {
         Source {
-            id: id.into(),
-            manifest: manifest.into(),
+            files: files
+                .iter()
+                .map(|(name, text)| (name.to_string(), text.to_string()))
+                .collect(),
+            ..Source::of(id, manifest)
         }
+    }
+
+    #[test]
+    fn a_mod_restyles_the_sites_it_names_with_stylesheets_of_its_folder() {
+        let manifest = r#"{
+            "name": "Calmer",
+            "styles": { "github.com": "github.css", "example.org": "plain.css" }
+        }"#;
+        let mods = Mods::shipped().read(
+            vec![with_files(
+                "calmer",
+                manifest,
+                &[
+                    ("github.css", ".header { display: none }"),
+                    ("plain.css", "body { font: 16px serif }"),
+                ],
+            )],
+            &BTreeSet::new(),
+        );
+        let styles = mods.site_styles();
+        assert_eq!(
+            styles.for_url("https://gist.github.com/"),
+            ".header { display: none }"
+        );
+        assert_eq!(
+            styles.for_url("https://example.org/"),
+            "body { font: 16px serif }"
+        );
+        assert_eq!(styles.for_url("https://example.com/"), "");
+        let calmer = mods
+            .list()
+            .iter()
+            .find(|one| one.id() == "calmer")
+            .expect("listed");
+        assert_eq!(calmer.adds().styled_sites().count(), 2);
+
+        let off = BTreeSet::from(["calmer".to_string()]);
+        assert!(
+            Mods::shipped()
+                .read(
+                    vec![with_files(
+                        "calmer",
+                        manifest,
+                        &[("github.css", ""), ("plain.css", "")]
+                    )],
+                    &off
+                )
+                .site_styles()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn styles_that_cannot_be_followed_say_why() {
+        let read_with = |styles: &str, files: &[(&str, &str)]| {
+            let manifest = format!(r#"{{ "name": "Styles", "styles": {styles} }}"#);
+            let files = files
+                .iter()
+                .map(|(name, text)| (name.to_string(), text.to_string()))
+                .collect();
+            read(&manifest, &files).map(|_| ())
+        };
+        assert!(read_with(r#"{ "github.com": "a.css" }"#, &[("a.css", "")]).is_ok());
+        let missing = read_with(r#"{ "github.com": "a.css" }"#, &[]).expect_err("no file");
+        assert!(missing.contains("there is no"), "{missing}");
+        let script =
+            read_with(r#"{ "github.com": "a.js" }"#, &[("a.js", "")]).expect_err("a script");
+        assert!(script.contains("not a stylesheet"), "{script}");
+        let address = read_with(r#"{ "https://github.com": "a.css" }"#, &[("a.css", "")])
+            .expect_err("an address");
+        assert!(address.contains("without a scheme"), "{address}");
     }
 
     fn with(sources: Vec<Source>) -> Mods {
@@ -457,7 +596,7 @@ mod tests {
     fn a_shipped_mod_has_its_manifest_to_start_from() {
         for one in Mods::shipped().list() {
             let manifest = Mods::shipped_manifest(one.id()).expect("a shipped mod");
-            assert!(read(manifest).is_ok(), "{}", one.id());
+            assert!(read(manifest, &BTreeMap::new()).is_ok(), "{}", one.id());
         }
         assert_eq!(Mods::shipped_manifest("kagi"), None);
     }
@@ -585,7 +724,9 @@ mod tests {
     }
 
     fn problem(manifest: &str) -> String {
-        read(manifest).err().expect("a manifest that is refused")
+        read(manifest, &BTreeMap::new())
+            .err()
+            .expect("a manifest that is refused")
     }
 
     #[test]
@@ -626,7 +767,7 @@ mod tests {
 
     #[test]
     fn a_file_saved_with_a_mark_at_its_start_is_read_all_the_same() {
-        assert!(read("\u{feff}{ \"name\": \"A\" }").is_ok());
+        assert!(read("\u{feff}{ \"name\": \"A\" }", &BTreeMap::new()).is_ok());
     }
 
     #[test]

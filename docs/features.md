@@ -258,7 +258,9 @@ version see the [README](../README.md); for how it is built, see
 - A mod is a folder of the profile's `mods` folder with a `mod.json`. It
   adds sites to search, each with its bang and, if the site has them at an
   address of its own, its suggestions; names of tracking parameters to take
-  out of links; and keys, given to commands or taken from them.
+  out of links; keys, given to commands or taken from them; and styles: a
+  stylesheet of its folder for each site it names, which that site's pages
+  and frames take with their own.
 - The search engines and the tracking parameters the browser comes with are
   shipped mods: part of the program, written as the user's are. **Copy to
   change** puts a copy among the user's, which stands in the shipped one's
@@ -297,7 +299,7 @@ version see the [README](../README.md); for how it is built, see
 
 ## Not built yet
 
-Not built yet: mods that change a site, the sidebar, the layout or the
+Not built yet: mods that script a site, or change the sidebar, the layout or the
 colours; changing the keymap from the settings, which a mod does for now; a
 password store; Linux.
 On macOS the menus are the system's own, as its users expect of every

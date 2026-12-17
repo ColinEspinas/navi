@@ -81,11 +81,13 @@ pub fn request_after(last: i32) -> i32 {
 }
 
 /// The script that hides what `stylesheet` names in the document it runs
-/// in, as an expression. With `watch`, its value is the document's watcher.
+/// in, as an expression, and has the document take `styles`, the CSS the
+/// user adds to its looks, when there is any. With `watch`, its value is
+/// the document's watcher.
 ///
-/// The stylesheet goes in as a JSON string, which is a string of JavaScript
-/// too, whatever it holds: nothing of it is read as code.
-pub fn script(stylesheet: &str, watch: bool) -> String {
+/// Both go in as JSON strings, which are strings of JavaScript too,
+/// whatever they hold: nothing of them is read as code.
+pub fn script(stylesheet: &str, styles: &str, watch: bool) -> String {
     let watch = watch.then(|| {
         json!({
             "pause": PAUSE,
@@ -94,17 +96,22 @@ pub fn script(stylesheet: &str, watch: bool) -> String {
             "inAll": NAMES_IN_ALL,
         })
     });
-    format!("({SCRIPT})({}, {})", json!(stylesheet), json!(watch))
+    format!(
+        "({SCRIPT})({}, {}, {})",
+        json!(stylesheet),
+        json!(watch),
+        json!(styles)
+    )
 }
 
 /// The message that starts hiding in a page's own document. Its answer
 /// names the watcher: see [`watcher`].
-pub fn start(request: i32, stylesheet: &str, watch: bool) -> String {
+pub fn start(request: i32, stylesheet: &str, styles: &str, watch: bool) -> String {
     json!({
         "id": request,
         "method": "Runtime.evaluate",
         "params": {
-            "expression": script(stylesheet, watch),
+            "expression": script(stylesheet, styles, watch),
             // Nothing of it shows in the page's console, nor stops in the
             // developer tools the user may have open.
             "silent": true,
@@ -254,7 +261,7 @@ mod tests {
     #[test]
     fn the_script_is_the_function_called_with_the_stylesheet() {
         let stylesheet = ".advert { display: none !important; }\n";
-        let script = script(stylesheet, false);
+        let script = script(stylesheet, "", false);
         let arguments = script
             .strip_prefix(&format!("({SCRIPT})("))
             .and_then(|rest| rest.strip_suffix(", null)"))
@@ -267,7 +274,7 @@ mod tests {
         // What would end a string, a call or a script if it were read as
         // code, and the line ends JavaScript once refused in a string.
         let stylesheet = "a[href=\"x\"] {}\n'); alert(1); ('\\\n</script>\u{2028}\u{2029}\0`${x}`";
-        let script = script(stylesheet, false);
+        let script = script(stylesheet, "", false);
         let arguments = script
             .strip_prefix(&format!("({SCRIPT})("))
             .and_then(|rest| rest.strip_suffix(", null)"))
@@ -283,7 +290,7 @@ mod tests {
 
     #[test]
     fn a_watcher_is_asked_for_with_what_bounds_it() {
-        let script = script("", true);
+        let script = script("", "", true);
         let limits = script
             .strip_prefix(&format!("({SCRIPT})(\"\", "))
             .and_then(|rest| rest.strip_suffix(')'))
@@ -302,10 +309,13 @@ mod tests {
     #[test]
     fn hiding_starts_with_one_message_that_enables_nothing() {
         let stylesheet = ".advert { display: none !important; }\n";
-        let message = value(&start(1003, stylesheet, true));
+        let message = value(&start(1003, stylesheet, "", true));
         assert_eq!(message["id"], 1003);
         assert_eq!(message["method"], "Runtime.evaluate");
-        assert_eq!(message["params"]["expression"], script(stylesheet, true));
+        assert_eq!(
+            message["params"]["expression"],
+            script(stylesheet, "", true)
+        );
         assert_eq!(message["params"]["silent"], true);
         // The watcher comes back by name, not as a copy of itself.
         assert_eq!(message["params"].get("returnByValue"), None);

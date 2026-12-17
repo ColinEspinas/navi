@@ -1,11 +1,13 @@
 // Hides parts of the document it runs in: `css` is the stylesheet that stops
 // them from being displayed. With `watch`, it also gives a watcher, which
 // tells the classes and ids the document's elements have, as they come.
+// `styles` is what the user adds to the looks of the document, if anything:
+// a stylesheet of its own, so that nothing in it can undo a rule of `css`.
 //
 // The rules go in stylesheets made here and adopted by the document, not in
 // a <style> element: a page's content security policy can refuse an element,
 // and its scripts can take one out by accident.
-(css, watch) => {
+(css, watch, styles) => {
   try {
     // The first stylesheet says the document is seen to. One that comes
     // back from the back-forward cache starts again with all it had: it is
@@ -23,6 +25,13 @@
     };
     const first = adopt(css);
     first[MARK] = null;
+    if (styles) {
+      try {
+        adopt(styles);
+      } catch (_) {
+        // The user's styles are theirs to get right: hiding goes on.
+      }
+    }
     if (!watch) return null;
 
     const classes = new Set();

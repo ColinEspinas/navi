@@ -140,6 +140,27 @@ The commands:
 `show-blocking`, `go-to-prompt`, `keep-peek`, `close-peek`, `show-history`,
 `show-downloads`, `open-settings`, `show-commands`.
 
+### `styles`: how sites look
+
+```json
+"styles": {
+  "github.com": "github.css",
+  "news.ycombinator.com": "hn.css"
+}
+```
+
+Each site is named by its host, and stands for itself and for every host
+under it: `github.com` is also `gist.github.com`. Its pages take the
+stylesheet named, a `.css` file in the mod's folder, in addition to their
+own, and so do the frames of that site inside other pages. A rule of the
+page that says `!important` wins over one of yours that does not: write
+`!important` where yours must hold.
+
+A page takes the styles as it loads: a stylesheet you change is followed by
+the pages loaded after you come back to the browser, and a page already
+open has it once it is reloaded. A stylesheet longer than 256 KiB is not
+read, and the mod then says it is missing.
+
 ## The shipped mods
 
 The mods the browser comes with are in [`mods/`](../mods) of its source, and

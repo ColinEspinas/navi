@@ -1047,6 +1047,11 @@ fn mod_hint(one: &Mod) -> String {
             "tracking parameters",
         ),
         counted(adds.keys(), "key", "keys"),
+        counted(
+            adds.styled_sites().count(),
+            "style for a site",
+            "styles for sites",
+        ),
     ]
     .into_iter()
     .flatten()
