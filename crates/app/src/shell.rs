@@ -1975,6 +1975,8 @@ impl Shell {
                 self.session.open(url, Placement::OpenedBy(tab), true);
             }
             Action::Edit(edit) => self.pages.edit(tab, edit),
+            Action::Correct(word) => self.pages.correct_spelling(tab, &word),
+            Action::LearnWord(word) => self.pages.learn_word(tab, &word),
             Action::Run(command) => return self.run(command, window, cx),
             Action::Inspect(at) => self.pages.inspect(tab, at),
             Action::ReloadTab => {

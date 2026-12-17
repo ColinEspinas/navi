@@ -334,6 +334,17 @@ impl Pages {
         self.engine.edit(page_of(tab), edit);
     }
 
+    /// Writes a word in place of the misspelled one the page's menu was
+    /// asked on.
+    pub fn correct_spelling(&self, tab: TabId, word: &str) {
+        self.engine.correct_spelling(page_of(tab), word);
+    }
+
+    /// Has the spelling checker know a word from now on.
+    pub fn learn_word(&self, tab: TabId, word: &str) {
+        self.engine.learn_word(page_of(tab), word);
+    }
+
     /// Has a tab's page fetch an address as a file to keep.
     pub fn download(&self, tab: TabId, url: &str) {
         self.engine.download(page_of(tab), url);

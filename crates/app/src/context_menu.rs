@@ -47,6 +47,11 @@ pub enum Action {
     Search(String),
     /// Edits the text the user is in, in the page.
     Edit(Edit),
+    /// Writes this word in place of the misspelled one the menu was asked
+    /// on.
+    Correct(String),
+    /// Has the spelling checker know this word from now on.
+    LearnWord(String),
     Run(Command),
     /// Opens the developer tools on what is at this place of the page.
     Inspect((i32, i32)),

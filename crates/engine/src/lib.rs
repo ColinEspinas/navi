@@ -455,6 +455,19 @@ pub struct Pointed {
     /// What can be done to the text of the field there, when it is one the
     /// user writes in.
     pub field: Option<Editable>,
+    /// The word there that the spelling checker does not know, in a field
+    /// the user writes in.
+    pub misspelling: Option<Misspelling>,
+}
+
+/// A word the spelling checker does not know, as the user wrote it in a
+/// field.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Misspelling {
+    pub word: String,
+    /// The words it may have been meant as, the likeliest first. None when
+    /// the checker knows of none.
+    pub suggestions: Vec<String>,
 }
 
 /// What can be done now to the text of a field the user writes in.
@@ -1131,6 +1144,19 @@ impl Engine {
     /// page's keys, or what is selected in the page.
     pub fn edit(&self, page: PageId, edit: Edit) {
         backend::ask(backend::Op::Edit(page, edit));
+    }
+
+    /// Writes `word` in place of the misspelled word the page's menu was
+    /// last asked on: see [`Pointed::misspelling`]. Nothing happens when
+    /// the menu was asked elsewhere since.
+    pub fn correct_spelling(&self, page: PageId, word: &str) {
+        backend::ask(backend::Op::CorrectSpelling(page, word.to_string()));
+    }
+
+    /// Has the spelling checker know `word` from now on, in every page: it
+    /// is kept in the profile.
+    pub fn learn_word(&self, page: PageId, word: &str) {
+        backend::ask(backend::Op::LearnWord(page, word.to_string()));
     }
 
     /// Has a page fetch `url` as a file to keep: a download as any other,

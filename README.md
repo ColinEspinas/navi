@@ -119,6 +119,11 @@ Windows only for now. What works today:
   open it, save it, copy its address. On selected text: copy it, or search
   for it. In a field: cut, copy, paste, select all. Elsewhere: back, forward,
   reload, print. Always: inspect what was pointed at in the developer tools.
+- Spelling: a word the system's spelling checker does not know is
+  underlined in the fields of a page, and the page's menu asked on it
+  offers the words it may have been meant as, written in its place when
+  chosen, and to add the word to the dictionary. The words are checked on
+  the computer: none is sent anywhere.
 - The menus are drawn by the browser, and keep the ways of the system all
   the same. One opens as the button comes up on Windows, and as it goes
   down elsewhere. The menu key or `Shift+F10` asks for the menu of where

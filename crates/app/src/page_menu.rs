@@ -2,7 +2,8 @@
 //! page.
 //!
 //! What it offers depends on what was pointed at: a link, an image, text
-//! that is selected, a field the user writes in, or the page itself. That
+//! that is selected, a field the user writes in and a word misspelled in
+//! it, or the page itself. That
 //! choice is made here, by [`groups`], and tested without a window.
 
 use crate::{
@@ -10,10 +11,13 @@ use crate::{
     navigation::shortcut,
 };
 use browser_core::{Command, Keymap};
-use engine::{Edit, Editable, Pointed};
+use engine::{Edit, Editable, Misspelling, Pointed};
 
 /// The most of a selected text that the menu repeats.
 const QUOTED: usize = 24;
+/// The most words offered in place of a misspelled one: the checker lists
+/// the likeliest first, and the rest is rarely what was meant.
+const CORRECTIONS: usize = 5;
 
 /// What the page in the tab can do now.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -52,6 +56,9 @@ pub fn groups(pointed: &Pointed, here: Here, keymap: &Keymap) -> Vec<Vec<Item>> 
             ),
         ]);
     }
+    if let Some(misspelling) = &pointed.misspelling {
+        groups.push(corrections(misspelling));
+    }
     if let Some(field) = pointed.field {
         groups.push(edits(field));
     } else if let Some(selection) = pointed.selection.as_deref().map(one_line) {
@@ -81,6 +88,31 @@ pub fn groups(pointed: &Pointed, here: Here, keymap: &Keymap) -> Vec<Vec<Item>> 
 /// What can be done to the text of a field the user writes in: one in a
 /// page, or one of the browser's own, which has the same menu.
 ///
+/// What can be done about a misspelled word: the words it may have been
+/// meant as, each written in its place when chosen, and having the checker
+/// know it as it is. A word the checker has nothing for says so, in a row
+/// that cannot be chosen: the menu was asked on that word, and silence
+/// would read as the word being right.
+fn corrections(misspelling: &Misspelling) -> Vec<Item> {
+    let mut items: Vec<Item> = misspelling
+        .suggestions
+        .iter()
+        .filter(|word| !word.trim().is_empty())
+        .take(CORRECTIONS)
+        .map(|word| Item::new(word.clone(), Action::Correct(word.clone())))
+        .collect();
+    if items.is_empty() {
+        // The action is never taken: the row is not enabled.
+        let none = Action::Correct(misspelling.word.clone());
+        items.push(Item::new("No suggestions", none).enabled(false));
+    }
+    items.push(Item::new(
+        "Add to dictionary",
+        Action::LearnWord(misspelling.word.clone()),
+    ));
+    items
+}
+
 /// The keys of these are not the keymap's: every field has them.
 pub fn edits(field: Editable) -> Vec<Item> {
     vec![
@@ -133,7 +165,61 @@ mod tests {
             image: None,
             selection: None,
             field: None,
+            misspelling: None,
         }
+    }
+
+    #[test]
+    fn a_misspelled_word_is_offered_what_it_may_have_been_meant_as() {
+        let field = Editable {
+            can_cut: false,
+            can_copy: false,
+            can_paste: true,
+            can_select_all: true,
+        };
+        let words = [
+            "receive", "relieve", "recipe", "reprieve", "revive", "recite",
+        ];
+        let pointed = Pointed {
+            field: Some(field),
+            misspelling: Some(Misspelling {
+                word: "recieve".into(),
+                suggestions: words.iter().map(|word| word.to_string()).collect(),
+            }),
+            ..pointed()
+        };
+        let groups = groups(&pointed, Here::default(), &Keymap::standard());
+        assert_eq!(
+            labels(&groups),
+            [
+                vec![
+                    "receive",
+                    "relieve",
+                    "recipe",
+                    "reprieve",
+                    "revive",
+                    "Add to dictionary"
+                ],
+                vec!["Cut", "Copy", "Paste", "Select all"],
+                vec!["Inspect"],
+            ]
+        );
+        assert_eq!(groups[0][0].action, Action::Correct("receive".into()));
+        assert_eq!(groups[0][5].action, Action::LearnWord("recieve".into()));
+    }
+
+    #[test]
+    fn a_misspelled_word_with_nothing_to_offer_says_so() {
+        let pointed = Pointed {
+            misspelling: Some(Misspelling {
+                word: "xqzt".into(),
+                suggestions: Vec::new(),
+            }),
+            ..pointed()
+        };
+        let groups = groups(&pointed, Here::default(), &Keymap::standard());
+        assert_eq!(labels(&groups)[0], ["No suggestions", "Add to dictionary"]);
+        assert!(!groups[0][0].enabled && groups[0][1].enabled);
     }
 
     #[test]

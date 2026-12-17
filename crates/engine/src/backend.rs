@@ -74,6 +74,8 @@ pub enum Op {
     StopFinding(PageId),
     OpenDevTools(PageId, Option<(i32, i32)>),
     Edit(PageId, Edit),
+    CorrectSpelling(PageId, String),
+    LearnWord(PageId, String),
     Print(PageId),
     Download(PageId, String),
     Fetch {
@@ -799,6 +801,16 @@ fn carry_out(op: Op) {
                 }
             }
         }
+        Op::CorrectSpelling(page, word) => {
+            if let Some(host) = browser_of(page).and_then(|browser| browser.host()) {
+                host.replace_misspelling(Some(&CefString::from(word.as_str())));
+            }
+        }
+        Op::LearnWord(page, word) => {
+            if let Some(host) = browser_of(page).and_then(|browser| browser.host()) {
+                host.add_word_to_dictionary(Some(&CefString::from(word.as_str())));
+            }
+        }
         Op::Print(page) => {
             if let Some(host) = browser_of(page).and_then(|browser| browser.host()) {
                 host.print();
@@ -1519,7 +1531,18 @@ fn pointed(params: &ContextMenuParams) -> Pointed {
             can_select_all: can & Can::CM_EDITFLAG_CAN_SELECT_ALL.0 != 0,
         }
     });
+    let misspelling = Some(text(params.misspelled_word()))
+        .filter(|word| !word.trim().is_empty())
+        .map(|word| {
+            let mut suggestions = CefStringList::new();
+            params.dictionary_suggestions(Some(&mut suggestions));
+            crate::Misspelling {
+                word,
+                suggestions: suggestions.into_iter().collect(),
+            }
+        });
     Pointed {
+        misspelling,
         at: (params.xcoord(), params.ycoord()),
         link: named(text(params.link_url())),
         image: named(text(params.source_url())).filter(|_| is_image),
