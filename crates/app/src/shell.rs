@@ -170,6 +170,8 @@ pub enum Intent {
     Run(Command),
     Activate(TabId),
     Close(TabId),
+    /// Move this tab to this position among the tabs, counted from 0.
+    MoveTab(TabId, usize),
     /// Go to this address, in the active tab.
     Go(String),
     /// Make these the settings.
@@ -677,6 +679,7 @@ impl Shell {
             Intent::Run(command) => return self.run(command, window, cx),
             Intent::Activate(tab) => self.session.activate(tab),
             Intent::Close(tab) => self.close_tab(tab),
+            Intent::MoveTab(tab, position) => self.session.move_to(tab, position),
             Intent::Go(url) => self.go(&url),
             Intent::ChangeSettings(settings) => self.change_settings(settings, window, cx),
             Intent::ChangeBlockingHere(settings) => {

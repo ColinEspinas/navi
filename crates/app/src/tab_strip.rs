@@ -7,27 +7,32 @@
 //! and one that closes gives it back. From the keyboard all of it is there
 //! at once.
 //!
+//! A tab is dragged to another place among the others, as
+//! [`tab_drag`](crate::tab_drag) has it: the others make room where it would
+//! land.
+//!
 //! The tabs share the room the strip is given: each is as wide as the
 //! others, up to a width a title reads well in. When they are too many for
 //! their titles they keep their icons only, and past that the strip scrolls.
-//! It then keeps the active tab in sight: when another tab becomes active, or
-//! the room changes, it scrolls by the least that shows that tab whole. In
-//! between, the user scrolls it where they like.
+//! It then keeps the active tab in sight: when another tab becomes active, the
+//! active tab is moved, or the room changes, it scrolls by the least that
+//! shows that tab whole. In between, the user scrolls it where they like.
 
 use crate::{
     navigation::shortcut,
     shell::{Intent, IntentHandler},
+    tab_drag::{Slots, TabDrag},
     tab_face::{SITE_ICON, TOOL, TabFace, tool},
 };
 use browser_core::{Command, Keymap, TabId};
 use fndn::{
-    ActiveTheme as _, Icon, IconName, Tooltip,
+    ActiveTheme as _, Elevated as _, Icon, IconName, Tooltip, elevation,
     motion::{self, Present, Timing, faded, mix},
     tokens,
 };
 use gpui::{
-    AnyElement, App, ClickEvent, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, Pixels, RenderOnce, ScrollHandle, SharedString,
+    AnyElement, App, Axis, ClickEvent, Div, FontWeight, InteractiveElement as _, IntoElement,
+    MouseButton, ParentElement as _, Pixels, RenderOnce, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, point, prelude::FluentBuilder as _,
     px,
 };
@@ -82,9 +87,10 @@ impl TabStrip {
 /// What the strip keeps from one frame to the next.
 #[derive(Default)]
 struct Kept {
-    /// The active tab, and the room the tabs had, when the strip was last
-    /// drawn.
+    /// The active tab, the order of the tabs and the room they had, when
+    /// the strip was last drawn.
     active: Option<TabId>,
+    order: Vec<TabId>,
     room: f32,
     /// How far the tabs are scrolled.
     scroll: ScrollHandle,
@@ -111,6 +117,21 @@ pub fn scroll_showing(left: f32, width: f32, room: f32, scrolled: f32) -> f32 {
     scrolled.max(left + width - room).min(left)
 }
 
+/// Whether `tab` was moved among the others between two orders of the tabs:
+/// it has another place, and the others are as they were. A tab that only
+/// follows the others, as one opens, closes or is moved past it, was not. A
+/// list of tabs then shows its active tab again; the sidebar asks the same.
+pub fn moved(before: &[TabId], after: &[TabId], tab: TabId) -> bool {
+    fn others(tabs: &[TabId], tab: TabId) -> impl Iterator<Item = &TabId> {
+        tabs.iter().filter(move |other| **other != tab)
+    }
+    let place = |tabs: &[TabId]| tabs.iter().position(|other| *other == tab);
+    match (place(before), place(after)) {
+        (Some(was), Some(is)) => was != is && others(before, tab).eq(others(after, tab)),
+        _ => false,
+    }
+}
+
 impl RenderOnce for TabStrip {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.theme().colors();
@@ -122,7 +143,10 @@ impl RenderOnce for TabStrip {
             on_intent,
         } = self;
         let active = tabs.iter().find(|tab| tab.active).map(|tab| tab.id);
-        let tabs = motion::presence(
+        // The order the tabs are in, which a drag changes only when its tab
+        // is let go.
+        let order: Vec<TabId> = tabs.iter().map(|tab| tab.id).collect();
+        let mut tabs = motion::presence(
             "strip-tabs",
             tabs.into_iter().map(|tab| (tab.id, tab)).collect(),
             Timing::REVEAL.unless(instant),
@@ -136,32 +160,49 @@ impl RenderOnce for TabStrip {
         let shares: f32 = tabs.iter().map(|tab| tab.presence).sum();
         let width = tab_width(for_tabs, shares);
         let settled = tabs.iter().all(|tab| tab.presence == 1.);
+
+        // The pill glides when the user goes to another tab. When the tabs
+        // themselves move (one opens, one closes, one is moved, the window
+        // is resized) it stays on its tab.
+        let kept = window.use_keyed_state("strip-kept", cx, |_, _| Kept::default());
+        let (chosen, revealing, scroll) = {
+            let kept = kept.read(cx);
+            let another = kept.active != active;
+            let moved = active.is_some_and(|tab| moved(&kept.order, &order, tab));
+            (
+                another && kept.active.is_some(),
+                kept.revealing || another || moved || kept.room != for_tabs,
+                kept.scroll.clone(),
+            )
+        };
+
+        // A tab that is dragged is drawn where it would land, and the
+        // others where that leaves them.
+        let slots = Slots {
+            axis: Axis::Horizontal,
+            scroll: scroll.clone(),
+            first: 0.,
+            pitch: width + GAP,
+        };
+        let drag = TabDrag::of("strip-drag", &order, &slots, window, cx);
+        drag.arrange(&mut tabs, |tab| (!tab.leaving).then_some(tab.item.id));
+
         let mut left = 0.;
         let mut pill = None;
         let mut placed = Vec::with_capacity(tabs.len());
         for tab in tabs {
             let slot = (width + GAP) * tab.presence;
-            if tab.item.active && !tab.leaving {
-                pill = Some((left, width * tab.presence));
+            // How far from its place the tab is, while a drag has the tabs
+            // travel to theirs.
+            let offset = drag.offset(tab.item.key("strip-tab-place"), left, window, cx);
+            // A tab that is carried has its pill with it, under the pointer.
+            if tab.item.active && !tab.leaving && !drag.carries(tab.item.id) {
+                pill = Some((left, width * tab.presence, offset));
             }
             left += slot;
-            placed.push(tab);
+            placed.push((tab, offset));
         }
         let all_tabs = left;
-
-        // The pill glides when the user goes to another tab. When the tabs
-        // themselves move (one opens, one closes, the window is resized) it
-        // stays on its tab.
-        let kept = window.use_keyed_state("strip-kept", cx, |_, _| Kept::default());
-        let (chosen, revealing, scroll) = {
-            let kept = kept.read(cx);
-            let another = kept.active != active;
-            (
-                another && kept.active.is_some(),
-                kept.revealing || another || kept.room != for_tabs,
-                kept.scroll.clone(),
-            )
-        };
         let glide = if chosen && settled {
             Timing::GLIDE.unless(instant)
         } else {
@@ -174,20 +215,22 @@ impl RenderOnce for TabStrip {
         // and while tabs open or close it stays on the tab frame by frame.
         let scrolled = -f32::from(scroll.offset().x);
         let showing = match pill {
-            Some((left, width)) if revealing => scroll_showing(left, width, for_tabs, scrolled),
+            Some((left, width, _)) if revealing => scroll_showing(left, width, for_tabs, scrolled),
             _ => scrolled,
         };
         let scrolled = motion::follow("strip-scroll", showing, glide, window, cx);
         scroll.set_offset(point(px(-scrolled), px(0.)));
         kept.update(cx, |kept, _| {
             kept.active = active;
+            kept.order = order;
             kept.room = for_tabs;
             kept.revealing = revealing && (scrolled != showing || !settled);
         });
 
-        let pill = pill.map(|(left, width)| {
+        // The pill is as far from its place as its tab is.
+        let pill = pill.map(|(left, width, offset)| {
             (
-                motion::follow("strip-pill-left", left, glide, window, cx),
+                motion::follow("strip-pill-left", left, glide, window, cx) + offset,
                 motion::follow("strip-pill-width", width, glide, window, cx),
             )
         });
@@ -215,11 +258,15 @@ impl RenderOnce for TabStrip {
                     // current item, as the sidebar's active tab does.
                     .bg(colors.hover_2)
             }))
-            .children(
-                placed
-                    .into_iter()
-                    .map(|tab| strip_tab(tab, width, instant, on_intent.clone(), window, cx)),
-            );
+            .children(placed.into_iter().map(|(tab, offset)| {
+                let tab = if drag.carries(tab.item.id) {
+                    landing_place(width, cx)
+                } else {
+                    strip_tab(tab, width, instant, &drag, on_intent.clone(), window, cx)
+                };
+                div().flex_none().relative().left(px(offset)).child(tab)
+            }));
+        let list = drag.landing_on(list, on_intent.clone());
 
         let open = {
             let on_intent = on_intent.clone();
@@ -241,11 +288,66 @@ impl RenderOnce for TabStrip {
     }
 }
 
+/// What a tab of the strip shows of itself when it is `width` wide: its icon,
+/// and its title when there is room for one.
+fn face(tab: &TabFace, width: f32, window: &mut Window, cx: &mut App) -> Div {
+    let icon = div()
+        .flex_none()
+        .size(px(SITE_ICON))
+        .child(tab.icon(SITE_ICON, window, cx));
+    let face = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.))
+        .h(px(HEIGHT))
+        .rounded(px(tokens::RADIUS_CHIP))
+        .overflow_hidden()
+        .font_weight(FontWeight::MEDIUM);
+    if width >= TITLED_FROM {
+        face.pl(px(INSET))
+            .pr(px(CLOSE_ROOM))
+            .child(icon)
+            .child(div().flex_1().min_w_0().truncate().child(tab.title.clone()))
+    } else {
+        face.justify_center().child(icon)
+    }
+}
+
+/// A tab as it is carried under the pointer: its face, lifted off the strip.
+fn carried(tab: &TabFace, width: f32, window: &mut Window, cx: &mut App) -> AnyElement {
+    let colors = cx.theme().colors();
+    let shadows = cx.theme().shadows();
+    div()
+        .rounded(px(tokens::RADIUS_CHIP))
+        .bg(colors.surface)
+        .elevated(px(tokens::RADIUS_CHIP), elevation(shadows.raised))
+        // Nothing of the shell is around it to take these from.
+        .font_family(cx.theme().font_family())
+        .text_size(px(tokens::TEXT_SM))
+        .text_color(colors.ink)
+        .child(face(tab, width, window, cx).w(px(width)))
+        .into_any_element()
+}
+
+/// The place a carried tab would land at, kept empty for it: the fill of the
+/// current item, with no tab on it.
+fn landing_place(width: f32, cx: &App) -> AnyElement {
+    div()
+        .w(px(width))
+        .h(px(HEIGHT))
+        .mr(px(GAP))
+        .rounded(px(tokens::RADIUS_CHIP))
+        .bg(cx.theme().colors().hover_2)
+        .into_any_element()
+}
+
 /// One tab of the strip, in the room its presence gives it.
 fn strip_tab(
     tab: Present<TabFace>,
     width: f32,
     instant: bool,
+    drag: &TabDrag,
     on_intent: IntentHandler,
     window: &mut Window,
     cx: &mut App,
@@ -300,41 +402,30 @@ fn strip_tab(
                 close_hovered,
             )))
     };
-    let icon = div()
-        .flex_none()
-        .size(px(SITE_ICON))
-        .child(tab.icon(SITE_ICON, window, cx));
     let title = tab.title.clone();
-    let hinted = tab.hinted;
+    // While a tab is carried nothing tells a title.
+    let hinted = tab.hinted && !drag.is_on();
+    // The tab is dragged by all of it but its close button.
+    let grip = drag.grip(
+        tab.key("strip-tab-grip"),
+        id,
+        if titled { CLOSE_ROOM } else { 0. },
+        {
+            let tab = tab.clone();
+            move |window, cx| carried(&tab, width, window, cx)
+        },
+    );
 
-    div()
+    face(&tab, width, window, cx)
         .id(tab.key("strip-tab"))
         .relative()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(6.))
         .w(px(width * presence))
-        .h(px(HEIGHT))
         .mr(px(GAP * presence))
-        .rounded(px(tokens::RADIUS_CHIP))
-        .overflow_hidden()
         .opacity(presence)
-        .font_weight(FontWeight::MEDIUM)
         // Hover is a colour, as on every single-choice strip.
         .text_color(mix(resting, colors.ink, active.max(hovered)))
         .cursor_pointer()
         .on_hover(on_hover)
-        .map(|tab| {
-            if titled {
-                tab.pl(px(INSET))
-                    .pr(px(CLOSE_ROOM))
-                    .child(icon)
-                    .child(div().flex_1().min_w_0().truncate().child(title.clone()))
-            } else {
-                tab.justify_center().child(icon)
-            }
-        })
         .when(titled && !leaving, |tab| tab.child(close))
         .when(!leaving, |tab| {
             let activate = {
@@ -358,6 +449,7 @@ fn strip_tab(
                 window.prevent_default();
                 on_intent(Intent::OpenTabMenu(id, event.position), window, cx)
             })
+            .child(grip)
         })
         .into_any_element()
 }
@@ -426,6 +518,37 @@ mod tests {
         let halfway = scroll_showing(380., 18., 380., 0.);
         assert_eq!(halfway, 18.);
         assert_eq!(scroll_showing(380., 36., 380., halfway), 36.);
+    }
+
+    fn ids(tabs: &[u64]) -> Vec<TabId> {
+        tabs.iter().copied().map(TabId::from_u64).collect()
+    }
+
+    #[test]
+    fn a_tab_at_another_place_among_the_same_others_was_moved() {
+        let tab = TabId::from_u64(2);
+        assert!(moved(&ids(&[1, 2, 3]), &ids(&[1, 3, 2]), tab));
+        assert!(moved(&ids(&[1, 2, 3]), &ids(&[2, 1, 3]), tab));
+        assert!(!moved(&ids(&[1, 2, 3]), &ids(&[1, 2, 3]), tab));
+        // The first time the tabs are drawn, nothing was anywhere before.
+        assert!(!moved(&[], &ids(&[1, 2, 3]), tab));
+    }
+
+    #[test]
+    fn a_tab_that_follows_the_others_was_not_moved() {
+        let tab = TabId::from_u64(2);
+        // One closes before it, one opens before it.
+        assert!(!moved(&ids(&[1, 2, 3]), &ids(&[2, 3]), tab));
+        assert!(!moved(&ids(&[1, 2, 3]), &ids(&[4, 1, 2, 3]), tab));
+        // Another is moved past it: that one was moved, not this one.
+        assert!(!moved(&ids(&[1, 2, 3, 4]), &ids(&[4, 1, 2, 3]), tab));
+        assert!(moved(
+            &ids(&[1, 2, 3, 4]),
+            &ids(&[4, 1, 2, 3]),
+            TabId::from_u64(4)
+        ));
+        // It closes.
+        assert!(!moved(&ids(&[1, 2, 3]), &ids(&[1, 3]), tab));
     }
 
     #[test]

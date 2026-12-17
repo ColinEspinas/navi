@@ -8,28 +8,32 @@
 //! the rows narrow to squares. The page beside it follows its edge. The rows
 //! share one highlight that glides with the pointer; the active tab's row is
 //! filled. A tab that opens makes its room, and one that closes gives it back.
+//! A tab is dragged to another place among the others, as
+//! [`tab_drag`](crate::tab_drag) has it: the others make room where it would
+//! land.
 //!
 //! With more tabs than fit, the list scrolls. When the user goes to another
-//! tab, or the room changes, it scrolls by the least that shows that tab
-//! whole. In between, the user scrolls it where they like.
+//! tab, the active tab is moved, or the room changes, it scrolls by the least
+//! that shows that tab whole. In between, the user scrolls it where they like.
 
 use crate::{
     address_field::AddressField,
     downloads_panel::DownloadsButton,
     navigation::{self, NavButtons, shortcut},
     shell::{Intent, IntentHandler},
+    tab_drag::{Slots, TabDrag},
     tab_face::{TOOL, TabFace, tool},
-    tab_strip::scroll_showing,
+    tab_strip::{moved, scroll_showing},
 };
 use browser_core::{Command, Keymap, TabId};
 use fndn::{
-    ActiveTheme as _, Button, ButtonSize, ButtonVariant, GlideList, Icon, IconName, Kbd,
-    KbdVariant, Shape, Tooltip,
+    ActiveTheme as _, Button, ButtonSize, ButtonVariant, Elevated as _, GlideList, Icon, IconName,
+    Kbd, KbdVariant, Shape, Tooltip, elevation,
     motion::{self, Present, Timing, faded, mix},
     tokens,
 };
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, FontWeight, InteractiveElement as _, IntoElement,
+    AnyElement, App, Axis, ClickEvent, ElementId, FontWeight, InteractiveElement as _, IntoElement,
     MouseButton, ParentElement as _, RenderOnce, ScrollHandle, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Window, WindowControlArea, div, point,
     prelude::FluentBuilder as _, px,
@@ -47,6 +51,8 @@ const ROW_GAP: f32 = 1.;
 const ROW_INSET: f32 = 8.;
 const GLYPH_BOX: f32 = 20.;
 const GLYPH: f32 = 18.;
+/// The close button of a tab's row: the smallest of fndn's buttons.
+const CLOSE: f32 = 24.;
 /// What puts the fold button in the middle of the rail.
 const TOOL_INSET: f32 = (RAIL - TOOL) / 2. - PADDING;
 
@@ -72,8 +78,10 @@ pub struct Sidebar {
 /// What the list of tabs keeps from one frame to the next.
 #[derive(Default)]
 struct Kept {
-    /// The active tab, and the room the list had, when it was last drawn.
+    /// The active tab, the order of the tabs and the room the list had,
+    /// when it was last drawn.
     active: Option<TabId>,
+    order: Vec<TabId>,
     room: f32,
     /// How far the list is scrolled.
     scroll: ScrollHandle,
@@ -242,20 +250,59 @@ impl RenderOnce for Sidebar {
         })
         .on_click(run(Command::NewTab));
 
-        let tabs = motion::presence(
+        // The order the tabs are in, which a drag changes only when its tab
+        // is let go.
+        let order: Vec<TabId> = tabs.iter().map(|tab| tab.id).collect();
+        let mut tabs = motion::presence(
             "tabs-present",
             tabs.into_iter().map(|tab| (tab.id, tab)).collect(),
             Timing::REVEAL.unless(instant),
             window,
             cx,
         );
-        // Where the active tab's row is in the list, under the row that
-        // opens a tab: the rows have one height, so no frame is needed to
-        // measure them.
         let pitch = ROW_HEIGHT + ROW_GAP;
         let settled = tabs.iter().all(|tab| tab.presence == 1.);
+        let active = tabs
+            .iter()
+            .find(|tab| tab.item.active && !tab.leaving)
+            .map(|tab| tab.item.id);
+
+        // The list scrolls to show the active tab when that tab or the room
+        // changes, or when the tab is moved, and not otherwise: the user may
+        // have scrolled away from it. It glides there when the user chose
+        // the tab, and while tabs open or close it stays on the tab frame by
+        // frame.
+        let kept = window.use_keyed_state("sidebar-kept", cx, |_, _| Kept::default());
+        let (chosen, revealing, scroll) = {
+            let kept = kept.read(cx);
+            let another = kept.active != active;
+            let moved = active.is_some_and(|tab| moved(&kept.order, &order, tab));
+            let room = f32::from(kept.scroll.bounds().size.height);
+            (
+                another && kept.active.is_some(),
+                kept.revealing || another || moved || kept.room != room,
+                kept.scroll.clone(),
+            )
+        };
+
+        // A tab that is dragged is drawn where it would land, and the
+        // others where that leaves them. The tabs come under the row that
+        // opens one.
+        let slots = Slots {
+            axis: Axis::Vertical,
+            scroll: scroll.clone(),
+            first: pitch,
+            pitch,
+        };
+        let drag = TabDrag::of("sidebar-drag", &order, &slots, window, cx);
+        drag.arrange(&mut tabs, |tab| (!tab.leaving).then_some(tab.item.id));
+
+        // Where each tab's row is in the list, under the row that opens a
+        // tab: the rows have one height, so no frame is needed to measure
+        // them.
         let mut top = pitch;
         let mut place = None;
+        let mut tops = Vec::with_capacity(tabs.len());
         for tab in &tabs {
             if tab.item.active && !tab.leaving {
                 // The first tab brings the row over it along: the list is
@@ -266,28 +313,9 @@ impl RenderOnce for Sidebar {
                     (top, ROW_HEIGHT * tab.presence)
                 });
             }
+            tops.push(top);
             top += pitch * tab.presence;
         }
-        let active = tabs
-            .iter()
-            .find(|tab| tab.item.active && !tab.leaving)
-            .map(|tab| tab.item.id);
-
-        // The list scrolls to show the active tab when that tab or the room
-        // changes, and not otherwise: the user may have scrolled away from
-        // it. It glides there when the user chose the tab, and while tabs
-        // open or close it stays on the tab frame by frame.
-        let kept = window.use_keyed_state("sidebar-kept", cx, |_, _| Kept::default());
-        let (chosen, revealing, scroll) = {
-            let kept = kept.read(cx);
-            let another = kept.active != active;
-            let room = f32::from(kept.scroll.bounds().size.height);
-            (
-                another && kept.active.is_some(),
-                kept.revealing || another || kept.room != room,
-                kept.scroll.clone(),
-            )
-        };
         // The room is known once the list was drawn: until then the tab
         // waits to be shown.
         let room = f32::from(scroll.bounds().size.height);
@@ -307,6 +335,7 @@ impl RenderOnce for Sidebar {
         scroll.set_offset(point(px(0.), px(-scrolled)));
         kept.update(cx, |kept, _| {
             kept.active = active;
+            kept.order = order;
             kept.room = room;
             kept.revealing = revealing && (room <= 0. || scrolled != showing || !settled);
         });
@@ -315,12 +344,30 @@ impl RenderOnce for Sidebar {
             .gap(px(ROW_GAP))
             .radius(px(tokens::RADIUS_CONTROL))
             .row("new-tab-slot", new_tab_row);
-        for tab in tabs {
+        for (tab, top) in tabs.into_iter().zip(tops) {
             let slot = tab.item.key("tab-slot");
             let presence = tab.presence;
-            let row = tab_row(tab, fold, instant, on_intent.clone(), window, cx);
+            // How far from its place the row is, while a drag has the rows
+            // travel to theirs.
+            let offset = drag.offset(tab.item.key("tab-place"), top, window, cx);
+            let row = if drag.carries(tab.item.id) {
+                landing_place(cx)
+            } else {
+                tab_row(tab, fold, instant, &drag, on_intent.clone(), window, cx)
+            };
+            let row = div().relative().top(px(offset)).child(row);
             list = list.row_present(slot, row, presence);
         }
+        let list = drag.landing_on(
+            div()
+                .id("tabs")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .track_scroll(&scroll)
+                .child(list),
+            on_intent.clone(),
+        );
 
         div()
             .id("sidebar")
@@ -339,15 +386,7 @@ impl RenderOnce for Sidebar {
             .bg(colors.canvas)
             .child(tools)
             .children(field)
-            .child(
-                div()
-                    .id("tabs")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&scroll)
-                    .child(list),
-            )
+            .child(list)
     }
 }
 
@@ -393,10 +432,45 @@ fn row(
         })
 }
 
+/// A tab as it is carried under the pointer: its row, lifted off the list.
+fn carried(tab: &TabFace, fold: Fold, window: &mut Window, cx: &mut App) -> AnyElement {
+    let colors = cx.theme().colors();
+    let shadows = cx.theme().shadows();
+    div()
+        // As wide as the rows of the list.
+        .w(px(RAIL + (WIDTH - RAIL) * fold.openness - 2. * PADDING))
+        .rounded(px(tokens::RADIUS_CONTROL))
+        .bg(colors.surface)
+        .elevated(px(tokens::RADIUS_CONTROL), elevation(shadows.raised))
+        // Nothing of the shell is around it to take these from.
+        .font_family(cx.theme().font_family())
+        .text_size(px(tokens::TEXT_SM))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(colors.ink)
+        .child(row(
+            tab.key("tab-carried"),
+            tab.icon(GLYPH, window, cx),
+            tab.title.clone(),
+            fold,
+        ))
+        .into_any_element()
+}
+
+/// The place a carried tab would land at, kept empty for it: the fill of the
+/// current item, with no tab on it.
+fn landing_place(cx: &App) -> AnyElement {
+    div()
+        .h(px(ROW_HEIGHT))
+        .rounded(px(tokens::RADIUS_CONTROL))
+        .bg(cx.theme().colors().hover_2)
+        .into_any_element()
+}
+
 fn tab_row(
     tab: Present<TabFace>,
     fold: Fold,
     instant: bool,
+    drag: &TabDrag,
     on_intent: IntentHandler,
     window: &mut Window,
     cx: &mut App,
@@ -438,7 +512,22 @@ fn tab_row(
             })
     };
     let title = tab.title.clone();
-    let hinted = tab.hinted;
+    // While a tab is carried nothing tells a title.
+    let hinted = tab.hinted && !drag.is_on();
+    // The row is dragged by all of it but its close button.
+    let grip = drag.grip(
+        tab.key("tab-grip"),
+        id,
+        if fold.copy > 0. {
+            ROW_INSET + CLOSE
+        } else {
+            0.
+        },
+        {
+            let tab = tab.clone();
+            move |window, cx| carried(&tab, fold, window, cx)
+        },
+    );
 
     row(tab.key("tab"), leading, tab.title.clone(), fold)
         .font_weight(FontWeight::MEDIUM)
@@ -476,6 +565,7 @@ fn tab_row(
                 window.prevent_default();
                 on_intent(Intent::OpenTabMenu(id, event.position), window, cx)
             })
+            .child(grip)
         })
         .into_any_element()
 }
