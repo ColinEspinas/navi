@@ -59,9 +59,10 @@ pub enum Content {
         /// What the page asks the user, over its other top corner: where
         /// pages start, and where the address says who they are.
         asking: Option<Floating>,
-        /// Who the page is asked to sign in for, in that same corner: it
-        /// is answered before anything else the page asks.
-        signing_in: Option<Floating>,
+        /// What the page waits on the user for, in that same corner: who
+        /// they are, or the answer to its dialog. It is answered before
+        /// anything else the page asks.
+        waited: Option<Floating>,
     },
     /// A built-in page, as the shell drew it.
     BuiltIn(AnyElement),
@@ -145,7 +146,7 @@ impl RenderOnce for PageArea {
                 notice,
                 floating,
                 asking,
-                signing_in,
+                waited,
             } => {
                 let on_area = self.on_area;
                 let key = |name: &'static str| ElementId::NamedInteger(name.into(), tab.as_u64());
@@ -199,7 +200,7 @@ impl RenderOnce for PageArea {
                         .opacity(floating.shown)
                         .child(floating.element)
                 }))
-                .children([asking, signing_in].into_iter().flatten().map(|asking| {
+                .children([asking, waited].into_iter().flatten().map(|asking| {
                     div()
                         .absolute()
                         .top(px(CORNER_TOP - asking.rise(cx)))

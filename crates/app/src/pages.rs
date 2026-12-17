@@ -9,8 +9,8 @@ use browser_core::{
     pages::{self, LivePages, PageOp},
 };
 use engine::{
-    Credentials, Edit, Engine, HostWindow, Overlay, PageId, PageLook, PermissionAnswer,
-    PermissionRequestId, Rect, SignInRequestId, Zoom,
+    Credentials, DialogAnswer, DialogRequestId, Edit, Engine, HostWindow, Overlay, PageId,
+    PageLook, PermissionAnswer, PermissionRequestId, Rect, SignInRequestId, Zoom,
 };
 use gpui::{Bounds, Pixels, Point};
 use std::{
@@ -258,6 +258,11 @@ impl Pages {
     /// nothing.
     pub fn answer_sign_in(&self, request: SignInRequestId, credentials: Option<Credentials>) {
         self.engine.answer_sign_in(request, credentials);
+    }
+
+    /// Answers the dialog a page put to the user.
+    pub fn answer_dialog(&self, request: DialogRequestId, answer: DialogAnswer) {
+        self.engine.answer_dialog(request, answer);
     }
 
     /// Where the shell has `over` the page, which wants the pointer there,

@@ -11,6 +11,7 @@ mod blocking_figures;
 mod blocking_panel;
 mod command_bar;
 mod context_menu;
+mod dialog_prompt;
 mod downloads_panel;
 mod find_bar;
 mod history_page;
