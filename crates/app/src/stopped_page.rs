@@ -36,14 +36,14 @@ impl StoppedPage {
 /// do. Neither the page's fault nor the user's is looked for.
 pub fn words(stoppage: Stoppage) -> (&'static str, &'static str) {
     match stoppage {
-        Stoppage::Failed => ("This page stopped working", "Reload it to open it again."),
+        Stoppage::Failed => ("This page crashed", "Reload to try again."),
         Stoppage::OutOfMemory => (
             "This page ran out of memory",
-            "Closing other tabs leaves it more room. Reload it to open it again.",
+            "Close other tabs to free memory. Reload to try again.",
         ),
         Stoppage::ClosedFromOutside => (
             "This page was stopped",
-            "Something outside the browser ended it. Reload it to open it again.",
+            "Another program or the system closed it. Reload to try again.",
         ),
     }
 }
@@ -95,7 +95,7 @@ mod tests {
             assert!(!title.ends_with('.'), "{title}");
             assert!(title.starts_with("This page "), "{title}");
             // The hint ends on the one thing to do, named as the button is.
-            assert!(hint.ends_with("Reload it to open it again."), "{hint}");
+            assert!(hint.ends_with("Reload to try again."), "{hint}");
             for text in [title, hint] {
                 assert!(!text.contains('!'), "{text}");
                 // Keys are shown as keys, never written into the sentence.

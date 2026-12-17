@@ -78,42 +78,36 @@ pub fn who(url: &str) -> String {
 pub fn words(failure: LoadFailure, who: &str) -> (&'static str, String) {
     match failure {
         LoadFailure::NoConnection => (
-            "There is no connection",
-            format!("Without one, {who} cannot be reached. Check the network, then try again."),
+            "No internet connection",
+            format!("Navi can't reach {who}. Check your network and try again."),
         ),
         LoadFailure::UnknownName => (
-            "This site was not found",
-            format!("Nothing is known by the name {who}. Check the address for a mistake."),
+            "Site not found",
+            format!("Navi can't find {who}. Check the address for typos."),
         ),
         LoadFailure::Refused => (
-            "This site refused the connection",
-            format!(
-                "Nothing at {who} takes connections. The site may be down: try again in a moment."
-            ),
+            "Site refused to connect",
+            format!("{who} may be down. Try again in a moment."),
         ),
         LoadFailure::TimedOut => (
-            "This site took too long to answer",
-            format!(
-                "No answer came from {who} in time. The site may be busy: try again in a moment."
-            ),
+            "Site took too long to respond",
+            format!("{who} didn't respond in time. Try again in a moment."),
         ),
         LoadFailure::Untrusted => (
-            "This site's certificate is not trusted",
-            format!("Nothing proves that what answered is {who}, so the page was not loaded."),
+            "Certificate not trusted",
+            format!("Navi can't verify that this is really {who}, so it didn't load the page."),
         ),
         LoadFailure::NotSecure => (
-            "This site has no secure connection",
-            format!(
-                "{who} could not be reached over a secure connection, so the page was not loaded."
-            ),
+            "No secure connection",
+            format!("{who} has no secure connection, so Navi didn't load the page."),
         ),
         LoadFailure::NotAllowed => (
-            "This address is not allowed",
-            format!("The browser does not go to {who} this way. Check how the address is written."),
+            "Address not allowed",
+            format!("Navi doesn't open {who} this way. Check the address."),
         ),
         LoadFailure::Other => (
-            "This page could not be loaded",
-            format!("Something went wrong on the way to {who}. Try again in a moment."),
+            "Page didn't load",
+            format!("Something went wrong loading {who}. Try again in a moment."),
         ),
     }
 }
@@ -122,9 +116,9 @@ pub fn words(failure: LoadFailure, who: &str) -> (&'static str, String) {
 /// on to `who` all the same.
 pub fn going_on(who: &str) -> String {
     format!(
-        "Someone may be posing as {who} to read or change what you send. Go on only if you know \
-         why its certificate is not trusted, such as a device on your own network. Navi then \
-         trusts it until you quit."
+        "Someone may be pretending to be {who} to read or change what you send. Continue only if \
+         you know why the certificate isn't trusted, such as for a device on your own network. \
+         Navi trusts it until you quit."
     )
 }
 
@@ -132,9 +126,9 @@ pub fn going_on(who: &str) -> String {
 /// on to `who` all the same.
 pub fn going_on_unsecured(who: &str) -> String {
     format!(
-        "Without a secure connection, the network you are on can read and change what you see \
-         and send to {who}. Go on only if you know the site has none, such as the sign-in page \
-         of a hotel or airport network. Navi then goes to it this way until you quit."
+        "Anyone on your network can read and change what you send to {who}. Continue only if you \
+         know the site has no secure version, such as a hotel or airport Wi-Fi sign-in page. Navi \
+         allows it until you quit."
     )
 }
 

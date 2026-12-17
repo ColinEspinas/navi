@@ -198,7 +198,7 @@ impl Render for HistoryPage {
             let (title, hint) = if remembered == 0 {
                 ("Your history is empty", "Pages you visit appear here.")
             } else {
-                ("No pages match", "Try another word or another period.")
+                ("No pages match", "Try another search or time range.")
             };
             // What stands where the list would be: fndn's empty state.
             EmptyState::new(title)
@@ -352,11 +352,11 @@ impl Row {
 /// What the user is told before the history is forgotten.
 pub fn clearing_does(pages_remembered: usize) -> String {
     let pages = match pages_remembered {
-        1 => "The page you visited is".to_string(),
-        pages => format!("The {pages} pages you visited are"),
+        1 => "1 page".to_string(),
+        pages => format!("{pages} pages"),
     };
     format!(
-        "{pages} forgotten on this computer. Open tabs, cookies and site data stay. This cannot \
-         be undone."
+        "This deletes {pages} from your history. Open tabs, cookies and site data stay. You \
+         can't undo this."
     )
 }
