@@ -9,8 +9,8 @@ use browser_core::{
     pages::{self, LivePages, PageOp},
 };
 use engine::{
-    Edit, Engine, HostWindow, Overlay, PageId, PageLook, PermissionAnswer, PermissionRequestId,
-    Rect, Zoom,
+    Credentials, Edit, Engine, HostWindow, Overlay, PageId, PageLook, PermissionAnswer,
+    PermissionRequestId, Rect, SignInRequestId, Zoom,
 };
 use gpui::{Bounds, Pixels, Point};
 use std::{
@@ -45,10 +45,11 @@ pub struct Pages {
 pub enum Over {
     FindBar,
     PermissionPrompt,
+    SignInPrompt,
 }
 
 impl Over {
-    const COUNT: usize = 2;
+    const COUNT: usize = 3;
 }
 
 /// The tab a page of the engine belongs to.
@@ -251,6 +252,12 @@ impl Pages {
     /// Answers a page that asked for permission.
     pub fn answer_permission(&self, request: PermissionRequestId, answer: PermissionAnswer) {
         self.engine.answer_permission(request, answer);
+    }
+
+    /// Answers who asked a page to sign in: with who the user is, or with
+    /// nothing.
+    pub fn answer_sign_in(&self, request: SignInRequestId, credentials: Option<Credentials>) {
+        self.engine.answer_sign_in(request, credentials);
     }
 
     /// Where the shell has `over` the page, which wants the pointer there,

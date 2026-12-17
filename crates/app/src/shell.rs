@@ -33,6 +33,7 @@ use crate::{
     profile::Profile,
     settings_page::{BlockingReport, Section, SettingsPage},
     sidebar::Sidebar,
+    sign_in_prompt::{self, SignInPrompt, SignInPromptEvent},
     stopped_page::StoppedPage,
     system,
     tab_face::TabFace,
@@ -53,7 +54,8 @@ use browser_core::{
 };
 use engine::{
     DownloadEnd, DownloadEvent, DownloadId, Engine, FetchError, FetchId, HostWindow, PageEvent,
-    PageId, Permission, PermissionAnswer, PermissionRequestId, Pointed, Stoppage, Zoom,
+    PageId, Permission, PermissionAnswer, PermissionRequestId, Pointed, SignInRequestId, Stoppage,
+    Zoom,
 };
 use fndn::{
     ActiveTheme as _,
@@ -86,6 +88,14 @@ struct Asking {
     /// Who asked, as the engine named them: decisions are kept under it.
     origin: String,
     asked: Asked,
+}
+
+/// One time a page was asked to sign in, until the user answers.
+struct SigningIn {
+    tab: TabId,
+    request: SignInRequestId,
+    /// What asks the user, with what they have typed in it so far.
+    prompt: Entity<SignInPrompt>,
 }
 
 /// How long a notice stays told over a page.
@@ -166,6 +176,8 @@ enum Keyboard {
     Menu(TabId),
     /// The permission prompt over this tab's page.
     Prompt(TabId),
+    /// The sign-in prompt of this request.
+    SignIn(SignInRequestId),
     /// The find bar, open for this tab's page.
     Find(TabId),
     Page(TabId),
@@ -267,6 +279,22 @@ pub struct Shell {
     prompt_focus: FocusHandle,
     /// The question the keys were brought to, and the answer they are on.
     answering: Option<(PermissionRequestId, Choice)>,
+    /// Who asks the user to sign in and has no answer yet, the oldest
+    /// first.
+    signing_in: Vec<SigningIn>,
+    /// The sign-in prompt last shown and the tab it was over, kept while it
+    /// leaves and no longer: what was typed in it goes with it.
+    sign_in_last: Option<(TabId, Entity<SignInPrompt>)>,
+    /// The sign-in prompt is in its place: the page leaves the pointer to
+    /// it.
+    sign_in_settled: bool,
+    /// The sign-in prompt goes at once: a key answered it.
+    sign_in_at_once: bool,
+    /// The request to sign in whose prompt was last in view. A prompt that
+    /// comes into view takes the keys: it is there to be typed in.
+    sign_in_seen: Option<SignInRequestId>,
+    /// The request to sign in whose prompt the keys are in.
+    typing_sign_in: Option<SignInRequestId>,
     /// The section of the settings last on show: the settings are found as
     /// they were left.
     settings_section: Section,
@@ -415,6 +443,12 @@ impl Shell {
             menu_focus: cx.focus_handle(),
             prompt_focus,
             answering: None,
+            signing_in: Vec::new(),
+            sign_in_last: None,
+            sign_in_settled: false,
+            sign_in_at_once: false,
+            sign_in_seen: None,
+            typing_sign_in: None,
             settings_section: Section::default(),
             window_title: String::new(),
             save_scheduled: false,
@@ -442,13 +476,21 @@ impl Shell {
         // And the permission prompt, if the keys were in it: they go where
         // the command leaves them.
         let answering = self.answering.take();
+        // So do they leave the sign-in prompt.
+        let typing = self.typing_sign_in.take();
         match command {
             Command::GoToPrompt => {
-                // The same keys give the keyboard back to the page.
-                if answering.is_none() {
-                    self.answering = self
-                        .prompt_in_view()
-                        .map(|asking| (asking.asked.request, Choice::FIRST));
+                // The same keys give the keyboard back to the page. The
+                // sign-in prompt is the one that shows when both ask.
+                match self.sign_in_in_view().map(|signing| signing.request) {
+                    Some(request) if typing.is_none() => self.typing_sign_in = Some(request),
+                    Some(_) => {}
+                    None if answering.is_none() => {
+                        self.answering = self
+                            .prompt_in_view()
+                            .map(|asking| (asking.asked.request, Choice::FIRST));
+                    }
+                    None => {}
                 }
             }
             Command::NewTab => {
@@ -805,7 +847,7 @@ impl Shell {
                 PageEvent::PermissionRequested { request, .. } => self
                     .pages
                     .answer_permission(request, PermissionAnswer::NotNow),
-                PageEvent::SignInAsked { request, .. } => self.engine.answer_sign_in(request, None),
+                PageEvent::SignInAsked { request, .. } => self.pages.answer_sign_in(request, None),
                 _ => {}
             }
             return;
@@ -869,7 +911,10 @@ impl Shell {
             } => self.permission_requested(tab, &url, request, origin, permissions),
             // The user pressed in the page: the keys are no longer in the
             // prompt.
-            PageEvent::TookKeyboard => self.answering = None,
+            PageEvent::TookKeyboard => {
+                self.answering = None;
+                self.typing_sign_in = None;
+            }
             PageEvent::MenuAsked(pointed) => self.open_menu(tab, pointed),
             PageEvent::FullScreen(taken) => {
                 if !taken {
@@ -896,10 +941,27 @@ impl Shell {
             PageEvent::PermissionWithdrawn(request) => {
                 self.asking.retain(|asking| asking.asked.request != request);
             }
-            // Nothing asks the user yet: who asks is given nothing, and
-            // answers as it does to anyone it does not know.
-            PageEvent::SignInAsked { request, .. } => self.engine.answer_sign_in(request, None),
-            PageEvent::SignInWithdrawn(_) => {}
+            PageEvent::SignInAsked {
+                request,
+                host,
+                port,
+                // What the server calls what it protects is not shown: any
+                // server may say anything there.
+                realm: _,
+                proxy,
+                unencrypted,
+            } => {
+                let asked = sign_in_prompt::Asked {
+                    host,
+                    port,
+                    proxy,
+                    unencrypted,
+                };
+                self.sign_in_asked(tab, request, asked, window, cx);
+            }
+            PageEvent::SignInWithdrawn(request) => {
+                self.signing_in.retain(|signing| signing.request != request);
+            }
             PageEvent::KeyPressed(press) => {
                 self.by_keyboard = true;
                 if let Some(command) = self.keymap.command_for(&keys::chord_of_press(&press)) {
@@ -1043,6 +1105,29 @@ impl Shell {
         let session = &self.session;
         self.asking
             .retain(|asking| session.tab(asking.tab).is_some_and(|tab| tab.has_page()));
+        // Who asked a page that is gone to sign in is given nothing. The
+        // engine does so for a page it closes, and a page may outlive its
+        // tab, for what it downloads.
+        let (asked, gone): (Vec<_>, Vec<_>) = std::mem::take(&mut self.signing_in)
+            .into_iter()
+            .partition(|signing| session.tab(signing.tab).is_some_and(|tab| tab.has_page()));
+        self.signing_in = asked;
+        for signing in gone {
+            self.pages.answer_sign_in(signing.request, None);
+        }
+        // A sign-in prompt that comes into view takes the keys, and they
+        // leave it with its question.
+        let in_view = self.sign_in_in_view().map(|signing| signing.request);
+        if self.sign_in_seen != in_view {
+            self.sign_in_seen = in_view;
+            self.typing_sign_in = in_view;
+            if in_view.is_some() {
+                self.sign_in_at_once = false;
+            }
+        }
+        if self.typing_sign_in != in_view {
+            self.typing_sign_in = None;
+        }
         // A menu goes with what it is about, and closes for the command
         // bar.
         if let Some(menu) = &self.menu
@@ -1094,8 +1179,97 @@ impl Shell {
     /// What the page in view asks and the user has not answered: the
     /// oldest of it, which is what the prompt shows.
     fn prompt_in_view(&self) -> Option<&Asking> {
+        // Who the page is asked to sign in for comes first: its prompt
+        // stands in the same place, and what the page asks waits.
+        if self.sign_in_in_view().is_some() {
+            return None;
+        }
         let tab = self.session.active().filter(|tab| tab.has_page())?;
         self.asking.iter().find(|asking| asking.tab == tab.id())
+    }
+
+    /// Who asks the page in view to sign in and has no answer yet: the
+    /// oldest of them, whose prompt is the one that shows.
+    fn sign_in_in_view(&self) -> Option<&SigningIn> {
+        let tab = self.session.active().filter(|tab| tab.has_working_page())?;
+        self.signing_in
+            .iter()
+            .find(|signing| signing.tab == tab.id())
+    }
+
+    /// A page is asked to sign in: a prompt is made for it, which shows
+    /// while the page is in view and no older one stands there.
+    fn sign_in_asked(
+        &mut self,
+        tab: TabId,
+        request: SignInRequestId,
+        asked: sign_in_prompt::Asked,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let shell = cx.weak_entity();
+        let on_bounds: sign_in_prompt::BoundsHandler = Rc::new(move |bounds, window, cx| {
+            let scale = window.scale_factor();
+            // The prompt cannot outlive the shell that shows it.
+            let _ = shell.update(cx, |shell: &mut Shell, _| {
+                // Not while it comes or goes: the page shows through it.
+                let in_view = shell.sign_in_in_view().map(|signing| signing.request);
+                if shell.sign_in_settled && in_view == Some(request) {
+                    let overlay = Some((bounds, px(sign_in_prompt::RADIUS)));
+                    shell.pages.set_overlay(Over::SignInPrompt, overlay, scale);
+                }
+            });
+        });
+        let shortcut = crate::navigation::shortcut(&self.keymap, Command::GoToPrompt);
+        let prompt = cx.new(|cx| SignInPrompt::new(asked, shortcut, on_bounds, window, cx));
+        cx.subscribe_in(&prompt, window, move |shell, _, event, window, cx| {
+            shell.sign_in_event(request, event, window, cx)
+        })
+        .detach();
+        self.signing_in.push(SigningIn {
+            tab,
+            request,
+            prompt,
+        });
+    }
+
+    /// Takes in what the sign-in prompt of `request` reports.
+    fn sign_in_event(
+        &mut self,
+        request: SignInRequestId,
+        event: &SignInPromptEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // A prompt on its way out answers nothing, and takes no keys.
+        let Some(at) = self
+            .signing_in
+            .iter()
+            .position(|signing| signing.request == request)
+        else {
+            return;
+        };
+        match event {
+            SignInPromptEvent::Answered(credentials) => {
+                self.signing_in.remove(at);
+                self.pages.answer_sign_in(request, credentials.clone());
+                // Answered from the keyboard, the prompt is gone at once.
+                self.sign_in_at_once = window.last_input_was_keyboard();
+            }
+            SignInPromptEvent::Pressed => {
+                self.typing_sign_in = Some(request);
+                // The page may have taken the keys since: the prompt has
+                // them again.
+                self.keyboard = None;
+            }
+            SignInPromptEvent::Left => {
+                if self.typing_sign_in != Some(request) {
+                    return;
+                }
+                self.typing_sign_in = None;
+            }
+        }
+        self.settle(window, cx);
     }
 
     /// Opens the menu of a tab's page, for what the user pointed at in it.
@@ -1187,6 +1361,9 @@ impl Shell {
         if let (None, Some(menu)) = (self.bar, &self.menu) {
             return Keyboard::Menu(menu.tab);
         }
+        if let (None, Some(request)) = (self.bar, self.typing_sign_in) {
+            return Keyboard::SignIn(request);
+        }
         if let (None, Some(_), Some(asking)) = (self.bar, self.answering, self.prompt_in_view()) {
             return Keyboard::Prompt(asking.tab);
         }
@@ -1215,6 +1392,17 @@ impl Shell {
             Keyboard::Prompt(_) => {
                 self.pages.take_keyboard();
                 window.focus(&self.prompt_focus, cx);
+            }
+            Keyboard::SignIn(request) => {
+                self.pages.take_keyboard();
+                let prompt = self
+                    .signing_in
+                    .iter()
+                    .find(|signing| signing.request == request)
+                    .map(|signing| signing.prompt.clone());
+                if let Some(prompt) = prompt {
+                    prompt.update(cx, |prompt, cx| prompt.take_keys(window, cx));
+                }
             }
             Keyboard::Find(_) => {
                 self.pages.take_keyboard();
@@ -1499,8 +1687,12 @@ impl Shell {
         match event {
             FindBarEvent::Edited => return self.search(true, cx),
             FindBarEvent::Step { forward } => return self.search(*forward, cx),
-            // The page may have taken the keys since: the bar has them again.
-            FindBarEvent::Pressed => self.keyboard = None,
+            // The page may have taken the keys since, or the sign-in
+            // prompt: the bar has them again.
+            FindBarEvent::Pressed => {
+                self.typing_sign_in = None;
+                self.keyboard = None;
+            }
             FindBarEvent::Dismissed => self.close_find(false),
         }
         self.settle(window, cx);
@@ -1623,6 +1815,37 @@ impl Render for Shell {
             self.pages.set_overlay(Over::PermissionPrompt, None, 1.);
         }
 
+        // The sign-in prompt of the page in view comes and goes the same
+        // way, and at once when a key answered it.
+        let signing = self
+            .sign_in_in_view()
+            .map(|signing| (signing.tab, signing.prompt.clone()));
+        let signing_in = signing.is_some();
+        if signing_in {
+            self.sign_in_last = signing;
+        }
+        let sign_in_shown = motion::follow_from(
+            "sign-in-prompt-shown",
+            0.,
+            if signing_in { 1. } else { 0. },
+            if signing_in {
+                Timing::POPUP
+            } else {
+                Timing::FAST.unless(self.sign_in_at_once)
+            },
+            window,
+            cx,
+        );
+        self.sign_in_settled = signing_in && sign_in_shown >= 1.;
+        if !self.sign_in_settled {
+            self.pages.set_overlay(Over::SignInPrompt, None, 1.);
+        }
+        // Once it has left, the prompt is let go, with what was typed in
+        // it.
+        if !signing_in && sign_in_shown <= 0. {
+            self.sign_in_last = None;
+        }
+
         let shell = cx.weak_entity();
         let on_prompt: permission_prompt::BoundsHandler = Rc::new({
             let shell = shell.clone();
@@ -1703,6 +1926,14 @@ impl Render for Shell {
                         ))
                         .into_any_element(),
                         shown: asking_shown,
+                    }),
+                signing_in: self
+                    .sign_in_last
+                    .as_ref()
+                    .filter(|(over, _)| *over == tab.id() && sign_in_shown > 0.)
+                    .map(|(_, prompt)| Floating {
+                        element: prompt.clone().into_any_element(),
+                        shown: sign_in_shown,
                     }),
             },
             Some((_, Some(BuiltIn::Settings), _)) => Content::BuiltIn(
