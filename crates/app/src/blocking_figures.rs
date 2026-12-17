@@ -365,11 +365,24 @@ impl RenderOnce for Days {
 #[derive(IntoElement)]
 pub struct Hosts {
     hosts: Vec<(SharedString, u64)>,
+    /// Each host's bar is under its name, not beside it.
+    stacked: bool,
 }
 
 impl Hosts {
     pub fn new(hosts: Vec<(SharedString, u64)>) -> Self {
-        Self { hosts }
+        Self {
+            hosts,
+            stacked: false,
+        }
+    }
+
+    /// For a narrow card: a host's name has the whole line, its count at
+    /// the end, and its bar is a thinner one under them. Beside each other
+    /// they would leave a name half the card, and cut most names short.
+    pub fn stacked(mut self) -> Self {
+        self.stacked = true;
+        self
     }
 }
 
@@ -382,6 +395,48 @@ impl RenderOnce for Hosts {
             .map(|(_, count)| *count)
             .max()
             .unwrap_or(1);
+        if self.stacked {
+            return div()
+                .flex()
+                .flex_col()
+                .gap(px(tokens::SPACE_2))
+                .text_size(px(tokens::TEXT_SM))
+                .children(self.hosts.into_iter().map(|(host, count)| {
+                    let share = count as f32 / most.max(1) as f32;
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(GAP + GAP))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(tokens::SPACE_3))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_color(colors.ink)
+                                        .child(host),
+                                )
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .text_color(colors.ink_2)
+                                        .child(grouped(count)),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .w(relative(share))
+                                .min_w(px(GAP))
+                                .h(px(BAR / 2.))
+                                .rounded_r(px(END / 2.))
+                                .bg(colors.ink_3),
+                        )
+                }));
+        }
         div()
             .flex()
             .flex_col()

@@ -21,7 +21,10 @@ use gpui::{
     Window, div, px,
 };
 
-const WIDTH: f32 = 320.;
+/// As wide as the address field is in the sidebar, which it opens under:
+/// it stands edge to edge with the field there, and does not reach over
+/// the page. Its rows are a name and a switch, and need no more.
+const WIDTH: f32 = 208.;
 /// How many of the hosts refused on the page are named.
 const HOSTS_NAMED: usize = 5;
 
@@ -137,7 +140,7 @@ impl RenderOnce for BlockingPanel {
                 Collapsible::new("blocking-panel-hosts", "Refused most")
                     .meta(named)
                     .inset(tokens::SPACE_3)
-                    .child(Hosts::new(hosts)),
+                    .child(Hosts::new(hosts).stacked()),
             )
         });
 
