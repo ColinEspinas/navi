@@ -17,6 +17,10 @@ pub struct Settings {
     pub motion: Motion,
     /// The bang of the engine a plain search goes to.
     search: String,
+    /// Whether that engine is asked what it suggests for what is typed in
+    /// the command bar. It is then sent what is typed while it is typed,
+    /// before the user chose to search for it: off unless they say so.
+    pub search_suggestions: bool,
     /// Where the tabs are in the window.
     pub layout: Layout,
     /// Whether the address has a bar of its own at the top of the window,
@@ -47,6 +51,7 @@ impl Default for Settings {
             appearance: Appearance::default(),
             motion: Motion::default(),
             search: address::DEFAULT_SEARCH.bang.to_string(),
+            search_suggestions: false,
             layout: Layout::default(),
             address_on_top: false,
             restore_tabs: true,
@@ -384,12 +389,24 @@ mod tests {
     }
 
     #[test]
+    fn what_is_typed_is_sent_to_no_engine_unless_the_user_says_so() {
+        assert!(!Settings::default().search_suggestions);
+        let settings: Settings =
+            serde_json::from_str(r#"{ "search": "g" }"#).expect("settings that load");
+        assert!(!settings.search_suggestions);
+        let settings: Settings =
+            serde_json::from_str(r#"{ "search-suggestions": true }"#).expect("settings that load");
+        assert!(settings.search_suggestions);
+    }
+
+    #[test]
     fn settings_come_back_as_they_were_saved() {
         let mut settings = Settings {
             motion: Motion::Reduced,
             layout: Layout::SidebarRight,
             restore_tabs: false,
             block_third_party_cookies: false,
+            search_suggestions: true,
             ..Settings::default()
         };
         settings.set_search_engine(address::search_engine("w").expect("a known engine"));
