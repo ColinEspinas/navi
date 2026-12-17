@@ -1,25 +1,40 @@
 #!/bin/sh
 # Starts dist/Navi.app on a profile of its own, uses it a little from the
-# keyboard, and keeps pictures of the screen and what the application logged.
+# keyboard and the mouse, and keeps pictures of the screen and what the
+# application logged.
 #
-#   scripts/try-macos.sh <folder to write into> [address]
+#   scripts/try-macos.sh <folder to write into>
 #
 # It is what the build pipeline runs to see the application work on a Mac,
 # where nobody watches. The profile is a new one each time, in the system's
 # temporary folder: the user's own is never touched. The keys are pressed
-# through System Events, which the system lets a program do only once the
-# user allowed it to control the computer: where it is not allowed, those
-# steps say so and the rest goes on.
+# through System Events and the mouse through cliclick, when it is
+# installed. The system lets a program do either only once the user allowed
+# it to control the computer: where it is not allowed, those steps say so
+# and the rest goes on.
 set -u
 
 out="${1:?the folder to write into}"
-address="${2:-https://example.com}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 program="$root/dist/Navi.app/Contents/MacOS/Navi"
 profile="$(mktemp -d)"
 
 mkdir -p "$out"
-BROWSER_PROFILE="$profile" BROWSER_LOG=debug "$program" "$address" > "$out/navi.log" 2>&1 &
+out="$(cd "$out" && pwd)"
+
+# The page it starts on: a link large enough to be pressed without looking
+# for it, and a word to find.
+cat > "$profile/start.html" <<'PAGE'
+<!doctype html>
+<meta charset="utf-8">
+<title>Trial page</title>
+<body style="margin:0;font:20px -apple-system,sans-serif">
+<a href="https://example.org/" style="display:block;padding:110px 40px;background:#dfe6f5">A link to peek at</a>
+<p style="padding:40px">A word to find in this page: heron. And once more, heron.</p>
+<input placeholder="a field" style="margin:0 40px;font:inherit">
+PAGE
+
+BROWSER_PROFILE="$profile" BROWSER_LOG=debug "$program" "file://$profile/start.html" > "$out/navi.log" 2>&1 &
 started=$!
 
 shot() {
@@ -30,6 +45,15 @@ shot() {
 events() {
     osascript -e "tell application \"System Events\" to $1" > /dev/null 2>> "$out/events.log" \
         || echo "System Events refused: $1"
+}
+
+# Uses the mouse, where there is the program for it.
+mouse() {
+    if command -v cliclick > /dev/null 2>&1; then
+        cliclick "$@" > /dev/null 2>> "$out/events.log" || echo "the mouse was refused: $*"
+    else
+        echo "no cliclick: skipped the mouse for $*"
+    fi
 }
 
 # The system may ask, in a window of its own, whether what started this may
@@ -51,51 +75,78 @@ ASK
 
 # The window, then the page a little later.
 sleep 12
-shot 1-started
-sleep 13
-shot 2-page-loaded
+shot 01-started
+sleep 8
 
 if kill -0 "$started" 2>/dev/null; then
     settle
     sleep 1
-    shot 3-in-front
+    shot 02-in-front
+
+    # The page's menu is the system's own: asked for under the link, then
+    # its first line that can be chosen is, from the keyboard.
+    mouse rc:620,470
+    sleep 2
+    shot 03-page-menu
+    events 'key code 125'
+    sleep 1
+    events 'key code 36'
+    sleep 3
+    shot 04-after-menu
+
+    # A peek: the link, pressed with Shift held. Then away from it.
+    settle
+    mouse kd:shift c:620,200 ku:shift
+    sleep 7
+    shot 05-peek
+    events 'key code 53'
+    sleep 2
+    shot 06-peek-closed
 
     # A new tab, from the page: the command bar opens.
+    settle
     events 'keystroke "t" using command down'
     sleep 2
-    shot 4-new-tab-asked
+    shot 07-new-tab-asked
 
     # An address typed in it, and gone to.
     events 'keystroke "example.org"'
     sleep 1
-    shot 5-address-typed
+    shot 08-address-typed
     events 'key code 36'
     sleep 8
-    shot 6-second-page
+    shot 09-second-page
 
-    settle
     # Find in the page, which the page hears of first, then away from it.
+    settle
     events 'keystroke "f" using command down'
     sleep 1
     events 'keystroke "domain"'
     sleep 2
-    shot 7-find
+    shot 10-find
     events 'key code 53'
     sleep 1
 
-    settle
+    # A tab's menu, the system's too, and away from it.
+    mouse rc:90,183
+    sleep 2
+    shot 11-tab-menu
+    events 'key code 53'
+    sleep 1
+
     # The sidebar folds from the keyboard.
+    settle
     events 'keystroke "b" using {command down, shift down}'
     sleep 2
-    shot 8-sidebar-folded
+    shot 12-sidebar-folded
     events 'keystroke "b" using {command down, shift down}'
     sleep 1
 
-    settle
     # Quit, as the menu bar's item does.
+    settle
     events 'keystroke "q" using command down'
     sleep 6
-    shot 9-after-quit
+    shot 13-after-quit
 fi
 
 if kill -0 "$started" 2>/dev/null; then
