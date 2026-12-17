@@ -335,6 +335,17 @@ impl Session {
         }
     }
 
+    /// Moves a tab to `position` among the tabs, counted from 0 as
+    /// [`Self::position`] counts; past the last place is the last place. The
+    /// other tabs keep their order, and the active tab stays the active one.
+    pub fn move_to(&mut self, id: TabId, position: usize) {
+        let Some(from) = self.position(id) else {
+            return;
+        };
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(position.min(self.tabs.len()), tab);
+    }
+
     /// Records that a tab was sent to a new address, before its page says so.
     pub fn navigate(&mut self, id: TabId, url: impl Into<String>) {
         if let Some(tab) = self.tab_mut(id) {
@@ -565,6 +576,64 @@ mod tests {
         assert_eq!(active_url(&session), Some("a"));
         session.activate_last();
         assert_eq!(active_url(&session), Some("c"));
+    }
+
+    #[test]
+    fn a_tab_moves_to_another_place_among_the_others() {
+        let (mut session, ids) = session_of(&["a", "b", "c", "d"]);
+        // Later in the list: the tabs it passes each come one place earlier.
+        session.move_to(ids[0], 2);
+        assert_eq!(urls(&session), ["b", "c", "a", "d"]);
+        assert_eq!(session.position(ids[0]), Some(2));
+        // And earlier.
+        session.move_to(ids[3], 0);
+        assert_eq!(urls(&session), ["d", "b", "c", "a"]);
+        // To where it already is, nothing changes.
+        session.move_to(ids[1], 1);
+        assert_eq!(urls(&session), ["d", "b", "c", "a"]);
+    }
+
+    #[test]
+    fn a_tab_moved_past_the_last_place_goes_last() {
+        let (mut session, ids) = session_of(&["a", "b", "c"]);
+        session.move_to(ids[0], 9);
+        assert_eq!(urls(&session), ["b", "c", "a"]);
+        session.move_to(ids[0], 3);
+        assert_eq!(urls(&session), ["b", "c", "a"]);
+    }
+
+    #[test]
+    fn moving_a_tab_keeps_the_active_one() {
+        let (mut session, ids) = session_of(&["a", "b", "c"]);
+        // The active tab is moved: it is still the one shown.
+        session.move_to(ids[2], 0);
+        assert_eq!(urls(&session), ["c", "a", "b"]);
+        assert_eq!(active_url(&session), Some("c"));
+        // Another tab is moved across it.
+        session.move_to(ids[1], 0);
+        assert_eq!(urls(&session), ["b", "c", "a"]);
+        assert_eq!(active_url(&session), Some("c"));
+    }
+
+    #[test]
+    fn moving_a_tab_that_is_not_there_changes_nothing() {
+        let (mut session, ids) = session_of(&["a", "b"]);
+        session.close(ids[0]);
+        session.move_to(ids[0], 1);
+        assert_eq!(urls(&session), ["b"]);
+        assert_eq!(active_url(&session), Some("b"));
+    }
+
+    #[test]
+    fn a_session_is_saved_in_the_order_its_tabs_were_moved_to() {
+        let (mut session, ids) = session_of(&["a", "b", "c"]);
+        session.activate(ids[1]);
+        session.move_to(ids[1], 2);
+        session.move_to(ids[2], 0);
+
+        let restored = Session::restore(session.snapshot());
+        assert_eq!(urls(&restored), ["c", "a", "b"]);
+        assert_eq!(active_url(&restored), Some("b"));
     }
 
     #[test]
