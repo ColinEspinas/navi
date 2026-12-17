@@ -57,6 +57,7 @@ pub enum Op {
     },
     Zoom(PageId, Zoom),
     AnswerPermission(PermissionRequestId, PermissionAnswer),
+    ForgetPermissions(Vec<String>),
     Find {
         page: PageId,
         text: String,
@@ -523,6 +524,7 @@ fn carry_out(op: Op) {
                 pending.reply.give(answer);
             }
         }
+        Op::ForgetPermissions(origins) => forget_permissions(&origins),
         Op::Fetch { id, url } => fetch(id, &url),
         Op::SaveDownload(id, path) => {
             let place = state(|state| state.downloads.get_mut(&id)?.place.take());
@@ -1640,6 +1642,129 @@ fn refuse_permissions(over: impl Fn(&PendingPermission) -> bool) -> Vec<Permissi
         .collect()
 }
 
+/// Where Chromium keeps the answer to each thing a prompt can ask (see
+/// `prompt_permissions`): the content setting it then answers from by
+/// itself, for who asked. `None` where resetting a setting for an origin
+/// does not reach the answer.
+///
+/// The settings are those of Chromium's `RequestTypeToContentSettingsType`.
+/// Each must be one Chromium knows as a content setting on this system:
+/// asked to set another, it stops the browser. The location has a second
+/// setting, kept with how exact it may be, that is not one and that Chromium
+/// does not use on a computer yet: it is not here.
+const PROMPT_ANSWERS: [(PermissionRequestTypes, Option<ContentSettingTypes>); 29] = {
+    use ContentSettingTypes as Setting;
+    use PermissionRequestTypes as Prompt;
+    [
+        (Prompt::CAMERA_STREAM, Some(Setting::MEDIASTREAM_CAMERA)),
+        (Prompt::MIC_STREAM, Some(Setting::MEDIASTREAM_MIC)),
+        (Prompt::GEOLOCATION, Some(Setting::GEOLOCATION)),
+        (Prompt::NOTIFICATIONS, Some(Setting::NOTIFICATIONS)),
+        (Prompt::CLIPBOARD, Some(Setting::CLIPBOARD_READ_WRITE)),
+        (
+            Prompt::CAMERA_PAN_TILT_ZOOM,
+            Some(Setting::CAMERA_PAN_TILT_ZOOM),
+        ),
+        (
+            Prompt::CAPTURED_SURFACE_CONTROL,
+            Some(Setting::CAPTURED_SURFACE_CONTROL),
+        ),
+        // Kept with the files the page was given, not as a setting.
+        (Prompt::FILE_SYSTEM_ACCESS, None),
+        (Prompt::LOCAL_FONTS, Some(Setting::LOCAL_FONTS)),
+        // Not kept.
+        (Prompt::DISK_QUOTA, None),
+        // Kept by what limits the downloads of a page, as this setting.
+        (
+            Prompt::MULTIPLE_DOWNLOADS,
+            Some(Setting::AUTOMATIC_DOWNLOADS),
+        ),
+        (Prompt::LOCAL_NETWORK, Some(Setting::LOCAL_NETWORK)),
+        // What the network was asked as before Chromium told its two
+        // halves apart.
+        (
+            Prompt::LOCAL_NETWORK_ACCESS_DEPRECATED,
+            Some(Setting::LOCAL_NETWORK_ACCESS),
+        ),
+        (Prompt::LOOPBACK_NETWORK, Some(Setting::LOOPBACK_NETWORK)),
+        (Prompt::MIDI_SYSEX, Some(Setting::MIDI_SYSEX)),
+        (Prompt::SENSORS, Some(Setting::SENSORS)),
+        (Prompt::IDLE_DETECTION, Some(Setting::IDLE_DETECTION)),
+        (Prompt::KEYBOARD_LOCK, Some(Setting::KEYBOARD_LOCK)),
+        (Prompt::POINTER_LOCK, Some(Setting::POINTER_LOCK)),
+        (Prompt::WINDOW_MANAGEMENT, Some(Setting::WINDOW_MANAGEMENT)),
+        // Kept for a site inside another: one origin does not name it.
+        (Prompt::STORAGE_ACCESS, None),
+        (Prompt::TOP_LEVEL_STORAGE_ACCESS, None),
+        // Kept with the accounts the user signs in with.
+        (Prompt::IDENTITY_PROVIDER, None),
+        // Among computers, Chromium knows this one on Windows only.
+        (
+            Prompt::PROTECTED_MEDIA_IDENTIFIER,
+            Some(Setting::PROTECTED_MEDIA_IDENTIFIER),
+        ),
+        // Kept with the kinds of link and who opens them.
+        (Prompt::REGISTER_PROTOCOL_HANDLER, None),
+        (
+            Prompt::WEB_APP_INSTALLATION,
+            Some(Setting::WEB_APP_INSTALLATION),
+        ),
+        (Prompt::AR_SESSION, Some(Setting::AR)),
+        (Prompt::VR_SESSION, Some(Setting::VR)),
+        (Prompt::HAND_TRACKING, Some(Setting::HAND_TRACKING)),
+    ]
+};
+
+/// The content settings in which Chromium keeps its answers to what a
+/// prompt asked, from CEF's bits: each once, in the order of
+/// `PROMPT_ANSWERS`.
+fn kept_settings(asked: u32) -> Vec<ContentSettingTypes> {
+    let mut settings = Vec::new();
+    for (prompt, setting) in PROMPT_ANSWERS {
+        if asked & prompt.get_raw().cast_unsigned() != 0
+            && let Some(setting) = setting
+            && !settings.contains(&setting)
+        {
+            settings.push(setting);
+        }
+    }
+    settings
+}
+
+/// Has Chromium forget what it kept about permissions for `origins`: its
+/// answers to prompts, and how often each origin's prompts were put off,
+/// which it counts to refuse by itself for a week after the third time.
+///
+/// Pages are made without a request context of their own (see `open`), so
+/// all of it is in the global one.
+fn forget_permissions(origins: &[String]) {
+    let Some(context) = request_context_get_global_context() else {
+        return;
+    };
+    let settings = kept_settings(u32::MAX);
+    // Without an address CEF sets what holds for every origin.
+    for origin in origins.iter().filter(|origin| !origin.is_empty()) {
+        let origin = CefString::from(origin.as_str());
+        // Chromium keeps each of these by who asked alone. The default is
+        // no answer: the page that asks next has the application asked.
+        for setting in &settings {
+            context.set_content_setting(
+                Some(&origin),
+                Some(&origin),
+                *setting,
+                ContentSettingValues::DEFAULT,
+            );
+        }
+        // No value takes the count away: Chromium removes it so itself.
+        context.set_website_setting(
+            Some(&origin),
+            Some(&origin),
+            ContentSettingTypes::PERMISSION_AUTOBLOCKER_DATA,
+            None,
+        );
+    }
+}
+
 // Nothing is granted to a page here: the application is asked, and CEF is
 // not left to decide by itself what the engine can answer.
 wrap_permission_handler! {
@@ -1980,6 +2105,90 @@ mod tests {
             prompt_result(PermissionAnswer::NotNow),
             PermissionRequestResult::DISMISS
         );
+    }
+
+    #[test]
+    fn an_answer_is_forgotten_where_chromium_keeps_it() {
+        use ContentSettingTypes as Setting;
+        use PermissionRequestTypes as Prompt;
+        let bit = |kind: Prompt| kind.get_raw().cast_unsigned();
+        assert_eq!(
+            kept_settings(bit(Prompt::GEOLOCATION)),
+            [Setting::GEOLOCATION]
+        );
+        // Several at once, in one order.
+        assert_eq!(
+            kept_settings(
+                bit(Prompt::CLIPBOARD) | bit(Prompt::NOTIFICATIONS) | bit(Prompt::CAMERA_STREAM)
+            ),
+            [
+                Setting::MEDIASTREAM_CAMERA,
+                Setting::NOTIFICATIONS,
+                Setting::CLIPBOARD_READ_WRITE,
+            ]
+        );
+        // What is asked for in words is kept as well.
+        assert_eq!(
+            kept_settings(bit(Prompt::MIDI_SYSEX)),
+            [Setting::MIDI_SYSEX]
+        );
+        assert_eq!(
+            kept_settings(bit(Prompt::MULTIPLE_DOWNLOADS)),
+            [Setting::AUTOMATIC_DOWNLOADS]
+        );
+        assert!(kept_settings(0).is_empty());
+    }
+
+    #[test]
+    fn what_a_setting_of_one_origin_does_not_keep_is_left_alone() {
+        use ContentSettingTypes as Setting;
+        use PermissionRequestTypes as Prompt;
+        let bit = |kind: Prompt| kind.get_raw().cast_unsigned();
+        assert!(
+            kept_settings(
+                bit(Prompt::STORAGE_ACCESS)
+                    | bit(Prompt::TOP_LEVEL_STORAGE_ACCESS)
+                    | bit(Prompt::FILE_SYSTEM_ACCESS)
+                    | bit(Prompt::REGISTER_PROTOCOL_HANDLER)
+                    | bit(Prompt::IDENTITY_PROVIDER)
+                    | bit(Prompt::DISK_QUOTA)
+            )
+            .is_empty()
+        );
+        // Nor a bit without a name here.
+        assert!(kept_settings(1 << 31).is_empty());
+
+        let all = kept_settings(u32::MAX);
+        // Kept for two sites together, which one origin does not name.
+        assert!(!all.contains(&Setting::STORAGE_ACCESS));
+        assert!(!all.contains(&Setting::TOP_LEVEL_STORAGE_ACCESS));
+        // Not content settings: set as one, they stop Chromium.
+        assert!(!all.contains(&Setting::GEOLOCATION_WITH_OPTIONS));
+        assert!(!all.contains(&Setting::PERMISSION_AUTOBLOCKER_DATA));
+    }
+
+    #[test]
+    fn everything_forgotten_is_each_setting_once() {
+        let all = kept_settings(u32::MAX);
+        assert_eq!(all.len(), 23);
+        for (place, setting) in all.iter().enumerate() {
+            assert!(
+                !all[..place].contains(setting),
+                "{setting:?} is reset twice"
+            );
+        }
+    }
+
+    #[test]
+    fn each_thing_a_prompt_can_ask_says_where_its_answer_is_kept() {
+        for bit in (0..32).map(|place| 1u32 << place) {
+            let named = prompt_permissions(bit) != [Permission::Other(UNNAMED_PERMISSION)];
+            let placed = PROMPT_ANSWERS
+                .iter()
+                .filter(|(prompt, _)| prompt.get_raw().cast_unsigned() == bit)
+                .count();
+            assert_eq!(placed, usize::from(named), "bit {bit:#x}");
+        }
     }
 
     #[test]

@@ -275,7 +275,7 @@ pub enum Permission {
 /// For some of what pages ask, though not for the camera, the microphone or
 /// the screen, Chromium keeps `Allow` and `Refuse` in the profile for who
 /// asked. It then answers the same by itself the next times, and the
-/// application is not told.
+/// application is not told, until [`Engine::forget_permissions`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PermissionAnswer {
     /// The page may do all it asked for.
@@ -572,6 +572,24 @@ impl Engine {
     /// nothing.
     pub fn answer_permission(&self, request: PermissionRequestId, answer: PermissionAnswer) {
         backend::ask(backend::Op::AnswerPermission(request, answer));
+    }
+
+    /// Forgets what the engine remembers about permissions for `origins`,
+    /// each written as [`PageEvent::PermissionRequested`] names who asks:
+    /// `https://example.org/`. That is the answers Chromium kept by itself
+    /// (see [`PermissionAnswer`]), and how often who asked was told
+    /// [`PermissionAnswer::NotNow`], which Chromium counts to stop asking
+    /// for a while. From then on a page of one of these origins that asks
+    /// has the application asked again.
+    ///
+    /// Not everything is within reach: what one site was allowed inside
+    /// another (its cookies there), the kinds of link it opens and the
+    /// files it was given stay as they are. An origin that is no address
+    /// is passed over.
+    pub fn forget_permissions(&self, origins: impl IntoIterator<Item = String>) {
+        backend::ask(backend::Op::ForgetPermissions(
+            origins.into_iter().collect(),
+        ));
     }
 
     /// Fetches what is at `url` and reports it as [`Event::Fetched`]. The
