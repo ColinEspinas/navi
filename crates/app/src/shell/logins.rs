@@ -19,7 +19,7 @@ use browser_core::{
     TabId,
     passwords::{LoginId, LoginOrigin, Offer, Secret, source::Offered},
 };
-use engine::{Credentials, LoginField, LoginFrame, PageEvent, Rect};
+use engine::{Credentials, KeyPress, LoginField, LoginFrame, PageEvent, Rect};
 use fndn::motion::{self, Timing};
 use gpui::{
     AnyElement, App, Context, IntoElement as _, ParentElement as _, Window, anchored, deferred, px,
@@ -53,6 +53,8 @@ pub(super) struct Logins {
     prompt_last: Option<(TabId, password_prompt::Offered)>,
     /// The prompt is in its place: the page leaves the pointer to it.
     prompt_settled: bool,
+    /// The keys the open list takes from the page, as last asked.
+    keys_held: Vec<KeyPress>,
 }
 
 struct SaveOffer {
@@ -351,6 +353,88 @@ impl Shell {
         .detach();
     }
 
+    /// Takes a key the list holds, pressed in the page: `true` when it was
+    /// the list's. Down and Up move the highlight, round from one end to
+    /// the other; Enter fills with the login highlighted; Escape closes the
+    /// list. The field keeps the keyboard, as in Chromium's own lists.
+    pub(super) fn login_list_key(
+        &mut self,
+        press: &KeyPress,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.keys_of_list().contains(press) {
+            return false;
+        }
+        let rows = self
+            .logins
+            .field
+            .as_ref()
+            .map_or(0, |field| field.offered.len());
+        match press.key.as_str() {
+            "down" => {
+                self.logins.highlighted =
+                    Some(self.logins.highlighted.map_or(0, |row| (row + 1) % rows));
+            }
+            "up" => {
+                self.logins.highlighted = Some(
+                    self.logins
+                        .highlighted
+                        .map_or(rows - 1, |row| (row + rows - 1) % rows),
+                );
+            }
+            "enter" => {
+                if let Some(row) = self.logins.highlighted {
+                    self.fill_with(row, window, cx);
+                }
+            }
+            _ => self.close_login_list(cx),
+        }
+        cx.notify();
+        true
+    }
+
+    /// The keys the list takes from the page while it is open over it:
+    /// Enter only while a login is highlighted, so that it otherwise signs
+    /// in as the page has it.
+    fn keys_of_list(&self) -> Vec<KeyPress> {
+        let in_view = self.site_in_view();
+        let open = self.logins.list_open
+            && self
+                .logins
+                .field
+                .as_ref()
+                .is_some_and(|field| Some(field.tab) == in_view && !field.offered.is_empty());
+        if !open {
+            return Vec::new();
+        }
+        let key = |name: &str| KeyPress {
+            key: name.to_owned(),
+            ctrl: false,
+            shift: false,
+            alt: false,
+            cmd: false,
+        };
+        let mut keys = vec![key("down"), key("up"), key("escape")];
+        if self.logins.highlighted.is_some() {
+            keys.push(key("enter"));
+        }
+        keys
+    }
+
+    /// Has the pages leave the list's keys to the window while it is open,
+    /// and give them back once it is not.
+    fn hold_keys_of_list(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let keys = self.keys_of_list();
+        if keys == self.logins.keys_held {
+            return;
+        }
+        self.logins.keys_held = keys.clone();
+        let id = window.window_handle().window_id();
+        self.browser
+            .update(cx, |browser, _| browser.hold_keys(id, keys));
+    }
+
     /// The list of logins under the field the user is in, when it is open
     /// over the page in view.
     pub(super) fn login_list(
@@ -358,6 +442,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        self.hold_keys_of_list(window, cx);
         let in_view = self.site_in_view();
         let field = self
             .logins
@@ -411,7 +496,6 @@ impl Shell {
             on_bounds,
         )
         .highlighted(self.logins.highlighted);
-        let _ = window;
         Some(
             deferred(anchored().position(at).snap_to_window().child(list))
                 .with_priority(1)

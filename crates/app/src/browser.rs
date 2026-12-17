@@ -128,6 +128,9 @@ pub struct Browser {
     /// The pages of private tabs, by the window they are in: the blocker
     /// is told all of them at once.
     private_pages: HashMap<WindowId, HashSet<engine::PageId>>,
+    /// The keys a window takes from its pages for now, beyond those of the
+    /// keymap: those of a list open over a page.
+    held_keys: HashMap<WindowId, Vec<engine::KeyPress>>,
     /// The engine keeps what private pages store, there being private tabs:
     /// those asleep find it again as they wake.
     private_storage_kept: bool,
@@ -217,6 +220,7 @@ impl Browser {
             tab_ids: TabIds::new(),
             windows: Vec::new(),
             private_pages: HashMap::new(),
+            held_keys: HashMap::new(),
             private_storage_kept: false,
             quitting: false,
             downloads_agreed: false,
@@ -366,8 +370,7 @@ impl Browser {
         log::info!("the mods changed: following them");
         self.search = self.mods.mods().search(self.settings.search());
         self.keymap = self.mods.mods().keymap(browser_core::Keyboard::here());
-        self.engine
-            .reserve_keys(self.keymap.reserved().map(keys::press_of_chord));
+        self.reserve_keys();
         self.engine
             .take_unused_keys(self.keymap.page_first().map(keys::press_of_chord));
         cx.emit(BrowserEvent::KeymapChanged);
@@ -424,6 +427,28 @@ impl Browser {
     pub fn forget_blocking_counts(&self, cx: &mut App) {
         self.blocking
             .update(cx, |blocking, cx| blocking.forget_counts(cx));
+    }
+
+    /// Has the pages leave `keys` to `window`, beyond the keymap's, until it
+    /// holds others: none gives them back. A press of one comes as a page's
+    /// key press, to the window whose page had the keyboard.
+    pub fn hold_keys(&mut self, window: WindowId, keys: Vec<engine::KeyPress>) {
+        let before = if keys.is_empty() {
+            self.held_keys.remove(&window)
+        } else {
+            self.held_keys.insert(window, keys.clone())
+        };
+        if before.unwrap_or_default() != keys {
+            self.reserve_keys();
+        }
+    }
+
+    /// Tells the engine the keys it takes from pages: the keymap's, and
+    /// those the windows hold.
+    fn reserve_keys(&self) {
+        let held = self.held_keys.values().flatten().cloned();
+        self.engine
+            .reserve_keys(self.keymap.reserved().map(keys::press_of_chord).chain(held));
     }
 
     /// Says which pages of a window are those of private tabs: what the
@@ -751,6 +776,7 @@ impl Browser {
     pub fn window_closing(&mut self, handle: WindowHandle<Shell>, cx: &mut Context<Self>) {
         self.windows.retain(|open| open.handle != handle);
         self.private_pages.remove(&handle.window_id());
+        self.hold_keys(handle.window_id(), Vec::new());
         self.follow_private_tabs();
         if self.windows.is_empty() {
             self.ended = true;
