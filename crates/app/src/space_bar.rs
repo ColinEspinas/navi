@@ -4,7 +4,9 @@
 //!
 //! A mark is the space's icon, tinted with its colour when it has one. The
 //! mark of the space shown is pressed; each is named by its tooltip. The
-//! row ends with the button that makes a space. When the marks and that
+//! row ends with the button that makes a space. A tab carried over the mark
+//! of another space lights it, and let go there goes to that space. When
+//! the marks and that
 //! button do not all fit, the row keeps the first marks, the one of the
 //! space shown among them, and ends with a button that opens the menu of
 //! all the spaces instead, where a space is made too. Folded to a rail, the
@@ -21,6 +23,7 @@
 use crate::{
     context_menu::{Action, Item},
     shell::{Intent, IntentHandler},
+    tab_drag,
 };
 use browser_core::{Command, Session, SpaceColor, SpaceIcon, SpaceId};
 use fndn::{
@@ -388,18 +391,31 @@ impl RenderOnce for SpaceBar {
                 Some(color) => mark.icon_color(color_of(color, theme)),
                 None => mark,
             };
-            let on_intent = on_intent.clone();
-            let mark = mark.on_click(move |_, window, cx| {
-                on_intent(Intent::ShowSpace(id), window, cx);
+            let mark = mark.on_click({
+                let on_intent = on_intent.clone();
+                move |_, window, cx| on_intent(Intent::ShowSpace(id), window, cx)
             });
-            row = row.child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left(px(inset + left))
-                    .opacity(opacity)
-                    .child(mark),
-            );
+            let place = div()
+                .absolute()
+                .top_0()
+                .left(px(inset + left))
+                .rounded(px(tokens::RADIUS_CHIP))
+                .opacity(opacity)
+                .child(mark);
+            // A tab goes to another space by being let go on its mark.
+            let place = if is_shown {
+                place
+            } else {
+                let lit = theme.colors().hover_2;
+                let on_intent = on_intent.clone();
+                tab_drag::taking(
+                    place,
+                    id.as_u64(),
+                    move |style| style.bg(lit),
+                    move |tab, window, cx| on_intent(Intent::MoveToSpace(tab, id), window, cx),
+                )
+            };
+            row = row.child(place);
         }
         if copy > 0. {
             let on_intent = on_intent.clone();

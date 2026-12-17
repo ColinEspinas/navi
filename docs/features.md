@@ -73,7 +73,8 @@ version see the [README](../README.md); for how it is built, see
   pages as they were. "New space" and "Rename space" ask for a name, an icon
   and a colour; "Delete space" closes the space's tabs, asking first when it
   has some, and they can be reopened as any closed tab. A window keeps its
-  last space. A tab goes to another space from its menu. None of these has a
+  last space. A tab goes to another space from its menu, or by being
+  dragged onto that space's mark in the sidebar. None of these has a
   key: `Ctrl+Alt` is `AltGr` on many keyboards, `Alt+Shift` changes the
   keyboard's language on Windows, and the others free are a page's or an
   editor's. A mod can give them some. A private window has no spaces: its

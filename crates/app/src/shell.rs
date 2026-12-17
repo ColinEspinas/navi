@@ -297,6 +297,8 @@ pub enum Intent {
     OpenTabMenu(TabId, Point<Pixels>),
     /// Open the menu of the window's spaces, at this place of the window.
     OpenSpacesMenu(Point<Pixels>),
+    /// Move this tab to this space, after the tabs of its kind there.
+    MoveToSpace(TabId, SpaceId),
     /// The highlight of the open menu goes to this action, or leaves.
     PointInMenu(Option<usize>),
     /// Take this action of the open menu.
@@ -1172,6 +1174,7 @@ impl Shell {
                 self.session.show_space(space);
                 self.bar = None;
             }
+            Intent::MoveToSpace(tab, space) => self.session.move_to_space(tab, space),
             Intent::AnswerPasswordOffer(number, answer) => {
                 self.answer_password_offer(number, answer, cx)
             }

@@ -25,6 +25,12 @@
 //! its tabs: the list draws a line where they would open ([`link_line`]),
 //! and they open there as tabs that are not pinned ([`Slots::link_landing`]).
 //!
+//! Something other than a list may take a carried tab too: the mark of a
+//! space takes it to that space ([`taking`]). The list, let go beside, puts
+//! the tab back in its place, and the tab then goes. The tab carried is
+//! drawn over what would take it, so it turns faint there, showing what is
+//! under it lit.
+//!
 //! The drag itself is GPUI's. It tells a press from a pull, draws what is
 //! carried at the pointer, and ends when the button is let go, wherever that
 //! is. While it lasts it shows no tooltip, and nothing is under the pointer.
@@ -37,9 +43,10 @@ use fndn::{
     motion::{self, Timing},
 };
 use gpui::{
-    AnyElement, App, AppContext as _, Axis, Context, Div, ElementId, Entity, InteractiveElement,
-    IntoElement, MouseButton, Pixels, Point, Render, ScrollHandle, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    AnyElement, App, AppContext as _, Axis, Context, Div, ElementId, Entity, Global,
+    InteractiveElement, IntoElement, MouseButton, ParentElement as _, Pixels, Point, Render,
+    ScrollHandle, Stateful, StatefulInteractiveElement as _, StyleRefinement, Styled as _, Window,
+    div, px,
 };
 use std::{
     collections::HashMap,
@@ -428,6 +435,44 @@ pub fn cancel(window: &mut Window, cx: &mut App) -> bool {
 /// The tab a drag carries: what GPUI's drag holds.
 struct DraggedTab(TabId);
 
+/// Which of the elements that take a tab the pointer carries one over, by
+/// the key each was given: see [`taking`].
+#[derive(Default)]
+struct OverTaker(Option<u64>);
+
+impl Global for OverTaker {}
+
+/// How much of the tab carried shows over what would take it.
+const FAINT: f32 = 0.4;
+
+/// Has `element` take a tab let go over it, giving it to `take`, and look
+/// `over` while one is carried above it. `key` tells it from the others
+/// that take tabs.
+pub fn taking<E: InteractiveElement>(
+    element: E,
+    key: u64,
+    over: impl Fn(StyleRefinement) -> StyleRefinement + 'static,
+    take: impl Fn(TabId, &mut Window, &mut App) + 'static,
+) -> E {
+    element
+        .drag_over::<DraggedTab>(move |style, _, _, _| over(style))
+        // Every element that takes tabs hears each move: the one under the
+        // pointer says so, and the one that was gives way.
+        .on_drag_move::<DraggedTab>(move |moved, _, cx| {
+            let under = moved.bounds.contains(&moved.event.position);
+            let was = cx.default_global::<OverTaker>().0;
+            if under && was != Some(key) {
+                cx.set_global(OverTaker(Some(key)));
+            } else if !under && was == Some(key) {
+                cx.set_global(OverTaker(None));
+            }
+        })
+        .on_drop::<DraggedTab>(move |dragged, window, cx| {
+            cx.set_global(OverTaker(None));
+            take(dragged.0, window, cx);
+        })
+}
+
 /// Draws a tab as it is carried: its list knows how it looks there.
 type Draw = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 
@@ -438,7 +483,17 @@ struct CarriedTab {
 
 impl Render for CarriedTab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        (self.draw)(window, cx)
+        let over = cx
+            .try_global::<OverTaker>()
+            .is_some_and(|over| over.0.is_some());
+        let shown = motion::follow(
+            "carried-tab-over-taker",
+            if over { FAINT } else { 1. },
+            Timing::FAST,
+            window,
+            cx,
+        );
+        div().opacity(shown).child((self.draw)(window, cx))
     }
 }
 
@@ -637,6 +692,7 @@ impl TabDrag {
                     kept.held = Some(held);
                     cx.notify();
                 });
+                cx.set_global(OverTaker(None));
                 let draw = draw.clone();
                 cx.new(|_| CarriedTab { draw })
             })
