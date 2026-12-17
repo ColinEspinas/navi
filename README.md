@@ -62,6 +62,15 @@ Windows only for now. What works today:
   to the buttons, Enter signs in, Escape gives nothing, and `Alt+Shift+A`
   hands the keys to the page and back. Nothing given is kept between runs:
   there is no password store, and the site asks again after a restart.
+- What a page says and asks through the browser (`alert`, `confirm`,
+  `prompt`, and the question before a page with unsaved work is left or
+  reloaded) is put to the user in a prompt of the browser's own, over that
+  same corner, under the name of the site that speaks. The page waits, so
+  the keys are in the prompt when it comes: Enter agrees, Escape does not,
+  and a line to type in has what the page suggests selected. A page is not
+  let to choose the words of the question before it is left. What a page in
+  another tab says waits until the user goes to it. Closing a tab does not
+  ask: the question is put when a page is sent elsewhere or reloaded.
 - Sites are told less than Chromium tells them when left as it comes. Every
   request says the user does not want their data sold or shared (Global
   Privacy Control). Third-party cookies are refused; a switch in the settings

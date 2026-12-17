@@ -192,6 +192,14 @@ _Avoid_: permission dialog, permission popup, permission bubble
 What asks the user for a name and a password, over a corner of the **Page**, when a server will not answer the page before they say who they are. It names who asks, has the keys when it comes, and goes with the page. What is given to it is kept nowhere.
 _Avoid_: login dialog, auth dialog, credentials popup, password prompt
 
+**Dialog**:
+What a **Page** says to the user or asks them through the browser, waiting for the answer before anything else in it goes on: a notice to read, a question answered yes or no, a line of text to give, or whether to leave it while what was done in it may be lost.
+_Avoid_: alert, popup, modal, message box
+
+**Dialog prompt**:
+What puts a **Dialog** to the user, over a corner of the **Page** that waits on it, under the name of the site that speaks. It has the keys when it comes, and goes with the page.
+_Avoid_: alert box, JavaScript dialog, popup
+
 ### What it runs on and keeps
 
 **Engine**:
