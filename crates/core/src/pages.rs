@@ -4,8 +4,9 @@
 //! only while it is awake, and never while it is on a built-in page, which
 //! the browser draws itself. A peek has a page as a tab has, shown above
 //! the page of the tab it is over while that tab is the active one. The
-//! shell asks here what to change whenever the session changed, and carries
-//! the answer out on the engine.
+//! tabs of a split have their pages side by side, each in its place of the
+//! page area. The shell asks here what to change whenever the session
+//! changed, and carries the answer out on the engine.
 
 use crate::{Session, Tab, TabId};
 use std::collections::BTreeSet;
@@ -22,9 +23,12 @@ pub enum PageOp {
     },
     /// Destroy the tab's page.
     Close { tab: TabId },
-    /// Make this tab's page the visible one.
-    Show { tab: TabId },
-    /// Make no page visible: the active tab has none to show.
+    /// Make these tabs' pages the visible ones, side by side, each at its
+    /// place of the page area from the left: one alone, or those of a
+    /// split. `None` is a place where the shell shows something of its
+    /// own. One of them at least is a page.
+    Show { tabs: Vec<Option<TabId>> },
+    /// Make no page visible: no tab in view has one to show.
     HideAll,
     /// Show this peek's page above the visible one.
     ShowAbove { tab: TabId },
@@ -38,8 +42,9 @@ pub enum PageOp {
 pub struct LivePages {
     /// The tabs that have a page.
     pub open: BTreeSet<TabId>,
-    /// The tab whose page is visible.
-    pub shown: Option<TabId>,
+    /// The tabs whose pages are visible, at their places from the left.
+    /// Empty when none is: it never holds places that are all `None`.
+    pub shown: Vec<Option<TabId>>,
     /// The peek whose page is shown above the visible one.
     pub above: Option<TabId>,
 }
@@ -53,35 +58,56 @@ impl LivePages {
             }
             PageOp::Close { tab } => {
                 self.open.remove(tab);
-                if self.shown == Some(*tab) {
-                    self.shown = None;
-                }
+                self.shown = without(&self.shown, *tab);
                 if self.above == Some(*tab) {
                     self.above = None;
                 }
             }
-            PageOp::Show { tab } => self.shown = Some(*tab),
-            PageOp::HideAll => self.shown = None,
+            PageOp::Show { tabs } => self.shown = tabs.clone(),
+            PageOp::HideAll => self.shown.clear(),
             PageOp::ShowAbove { tab } => self.above = Some(*tab),
             PageOp::HideAbove => self.above = None,
         }
+    }
+
+    /// Whether the page of `tab` is one of the visible ones.
+    pub fn shows(&self, tab: TabId) -> bool {
+        self.shown.contains(&Some(tab))
+    }
+}
+
+/// The places of `shown` once the page of `gone` is no longer at its own,
+/// and nothing when no page is left.
+fn without(shown: &[Option<TabId>], gone: TabId) -> Vec<Option<TabId>> {
+    let left: Vec<Option<TabId>> = shown
+        .iter()
+        .map(|tab| tab.filter(|tab| *tab != gone))
+        .collect();
+    if left.iter().all(Option::is_none) {
+        Vec::new()
+    } else {
+        left
     }
 }
 
 /// The changes that bring `live` in line with `session`: a page for every
 /// tab and every peek that is to have one and for no other, the active
-/// tab's page visible, and the page of the peek over it above that one.
-/// A page that stopped working, or that could not be loaded, is kept and not
-/// shown: it has nothing to show, and the shell says so in its place.
+/// tab's page visible, with those of the other tabs of its split beside it,
+/// and the page of the peek over it above that one. A page that stopped
+/// working, or that could not be loaded, is kept and not shown: it has
+/// nothing to show, and the shell says so in its place.
 ///
 /// Pages are closed before others are opened, so that memory is given back
 /// first. A peek that was kept is made the visible page before it stops
 /// being the one above, so that it is never out of sight in between.
 pub fn plan(session: &Session, live: &LivePages) -> Vec<PageOp> {
     let mut ops = Vec::new();
+    let mut shown_after = live.shown.clone();
     for tab in &live.open {
         if !session.tab(*tab).is_some_and(Tab::has_page) {
             ops.push(PageOp::Close { tab: *tab });
+            // A page closed is hidden by its closing.
+            shown_after = without(&shown_after, *tab);
         }
     }
     for tab in session.all_tabs().chain(session.peeks()) {
@@ -93,20 +119,22 @@ pub fn plan(session: &Session, live: &LivePages) -> Vec<PageOp> {
             });
         }
     }
-    let shown = session
-        .active()
-        .filter(|tab| tab.has_working_page())
-        .map(Tab::id);
-    match shown {
-        Some(tab) if live.shown != Some(tab) => ops.push(PageOp::Show { tab }),
-        // A page closed above is hidden by its closing.
-        None if live
-            .shown
-            .is_some_and(|tab| session.tab(tab).is_some_and(Tab::has_page)) =>
-        {
-            ops.push(PageOp::HideAll)
-        }
-        _ => {}
+    let shown: Vec<Option<TabId>> = session
+        .shown_tabs()
+        .into_iter()
+        .map(|tab| session.tab(tab).filter(|tab| tab.has_working_page()))
+        .map(|tab| tab.map(Tab::id))
+        .collect();
+    let shown = if shown.iter().all(Option::is_none) {
+        Vec::new()
+    } else {
+        shown
+    };
+    if shown != shown_after {
+        ops.push(match shown.is_empty() {
+            true => PageOp::HideAll,
+            false => PageOp::Show { tabs: shown },
+        });
     }
     // The peek is shown whatever becomes of the page under it: they are
     // two pages, and each is shown while it has something to show.
@@ -143,6 +171,100 @@ mod tests {
         ops
     }
 
+    /// Shows the page of `tab` alone.
+    fn show(tab: TabId) -> PageOp {
+        PageOp::Show {
+            tabs: vec![Some(tab)],
+        }
+    }
+
+    /// A session of three tabs on sites, the first two split, and the
+    /// pages the engine holds for it.
+    fn splitting() -> (Session, LivePages, Vec<TabId>) {
+        let mut session = Session::new();
+        let tabs: Vec<TabId> = [
+            "https://a.example",
+            "https://b.example",
+            "https://c.example",
+        ]
+        .into_iter()
+        .map(|url| session.open(url, Placement::End, true))
+        .collect();
+        let mut live = LivePages::default();
+        sync(&session, &mut live);
+        session.split(tabs[0], tabs[1]);
+        session.activate(tabs[1]);
+        (session, live, tabs)
+    }
+
+    #[test]
+    fn the_pages_of_a_split_are_shown_side_by_side() {
+        let (session, mut live, tabs) = splitting();
+        assert_eq!(
+            sync(&session, &mut live),
+            [PageOp::Show {
+                tabs: vec![Some(tabs[0]), Some(tabs[1])]
+            }]
+        );
+        assert!(live.shows(tabs[0]) && live.shows(tabs[1]) && !live.shows(tabs[2]));
+        // Going to the other side moves nothing.
+        let mut session = session;
+        session.activate(tabs[0]);
+        assert_eq!(sync(&session, &mut live), []);
+    }
+
+    #[test]
+    fn a_side_with_nothing_to_show_keeps_its_place_empty() {
+        use crate::session::{LoadFailure, PageUpdate};
+
+        let (mut session, mut live, tabs) = splitting();
+        sync(&session, &mut live);
+        session.update(
+            tabs[0],
+            PageUpdate::LoadFailed {
+                url: "https://a.example".into(),
+                failure: LoadFailure::Refused,
+            },
+        );
+        assert_eq!(
+            sync(&session, &mut live),
+            [PageOp::Show {
+                tabs: vec![None, Some(tabs[1])]
+            }]
+        );
+    }
+
+    #[test]
+    fn leaving_a_split_shows_the_tab_gone_to_alone_and_a_side_closed_leaves_the_other() {
+        let (mut session, mut live, tabs) = splitting();
+        sync(&session, &mut live);
+        session.activate(tabs[2]);
+        assert_eq!(sync(&session, &mut live), [show(tabs[2])]);
+        session.activate(tabs[0]);
+        sync(&session, &mut live);
+
+        session.close(tabs[0]);
+        assert_eq!(
+            sync(&session, &mut live),
+            [PageOp::Close { tab: tabs[0] }, show(tabs[1])]
+        );
+    }
+
+    #[test]
+    fn a_peek_is_shown_over_the_side_the_user_works_in() {
+        let (mut session, mut live, tabs) = splitting();
+        sync(&session, &mut live);
+        let peek = session.peek(tabs[1], "https://d.example");
+        let ops = sync(&session, &mut live);
+        assert_eq!(
+            ops.last(),
+            peek.map(|tab| PageOp::ShowAbove { tab }).as_ref()
+        );
+        // Over the other side, it is out of sight.
+        session.activate(tabs[0]);
+        assert_eq!(sync(&session, &mut live), [PageOp::HideAbove]);
+    }
+
     #[test]
     fn a_private_tab_gets_a_private_page() {
         let mut session = Session::new();
@@ -171,7 +293,7 @@ mod tests {
                     url: "a".into(),
                     private: false,
                 },
-                PageOp::Show { tab }
+                show(tab)
             ]
         );
     }
@@ -185,11 +307,11 @@ mod tests {
 
         session.open("about:settings", Placement::End, true);
         assert_eq!(sync(&session, &mut live), [PageOp::HideAll]);
-        assert_eq!(live.shown, None);
+        assert!(live.shown.is_empty());
         assert_eq!(sync(&session, &mut live), []);
 
         session.activate(site);
-        assert_eq!(sync(&session, &mut live), [PageOp::Show { tab: site }]);
+        assert_eq!(sync(&session, &mut live), [show(site)]);
     }
 
     #[test]
@@ -208,13 +330,13 @@ mod tests {
                     url: "https://a.example".into(),
                     private: false,
                 },
-                PageOp::Show { tab }
+                show(tab)
             ]
         );
 
         session.navigate(tab, "about:settings");
         assert_eq!(sync(&session, &mut live), [PageOp::Close { tab }]);
-        assert_eq!(live.shown, None);
+        assert!(live.shown.is_empty());
     }
 
     #[test]
@@ -239,7 +361,7 @@ mod tests {
                 can_go_forward: false,
             },
         );
-        assert_eq!(sync(&session, &mut live), [PageOp::Show { tab }]);
+        assert_eq!(sync(&session, &mut live), [show(tab)]);
     }
 
     #[test]
@@ -254,7 +376,7 @@ mod tests {
 
         session.update(first, PageUpdate::StoppedWorking(Stoppage::Failed));
         assert_eq!(sync(&session, &mut live), []);
-        assert_eq!(live.shown, Some(second));
+        assert_eq!(live.shown, [Some(second)]);
 
         // Gone to, it is not shown, and the page that was is hidden.
         session.activate(first);
@@ -290,7 +412,7 @@ mod tests {
                 can_go_forward: false,
             },
         );
-        assert_eq!(sync(&session, &mut live), [PageOp::Show { tab }]);
+        assert_eq!(sync(&session, &mut live), [show(tab)]);
     }
 
     #[test]
@@ -318,7 +440,7 @@ mod tests {
                 private: false,
             }]
         );
-        assert_eq!(live.shown, Some(first));
+        assert_eq!(live.shown, [Some(first)]);
     }
 
     #[test]
@@ -332,7 +454,7 @@ mod tests {
         session.close(second);
         assert_eq!(
             sync(&session, &mut live),
-            [PageOp::Close { tab: second }, PageOp::Show { tab: first }]
+            [PageOp::Close { tab: second }, show(first)]
         );
     }
 
@@ -354,7 +476,7 @@ mod tests {
                     url: "b".into(),
                     private: false,
                 },
-                PageOp::Show { tab: active }
+                show(active)
             ]
         );
 
@@ -367,7 +489,7 @@ mod tests {
                     url: "a".into(),
                     private: false,
                 },
-                PageOp::Show { tab: asleep }
+                show(asleep)
             ]
         );
     }
@@ -411,7 +533,7 @@ mod tests {
             ]
         );
         // The page of the tab stays the visible one, under it.
-        assert_eq!(live.shown, Some(tab));
+        assert_eq!(live.shown, [Some(tab)]);
         assert_eq!(live.above, Some(peek));
         assert_eq!(sync(&session, &mut live), []);
     }
@@ -438,7 +560,7 @@ mod tests {
         session.close(peek);
         assert_eq!(sync(&session, &mut live), [PageOp::Close { tab: peek }]);
         assert_eq!(live.above, None);
-        assert_eq!(live.shown, Some(tab));
+        assert_eq!(live.shown, [Some(tab)]);
     }
 
     #[test]
@@ -453,7 +575,7 @@ mod tests {
             [
                 PageOp::Close { tab },
                 PageOp::Close { tab: peek },
-                PageOp::Show { tab: other }
+                show(other)
             ]
         );
         assert_eq!(live.above, None);
@@ -466,16 +588,13 @@ mod tests {
         sync(&session, &mut live);
 
         session.activate(other);
-        assert_eq!(
-            sync(&session, &mut live),
-            [PageOp::Show { tab: other }, PageOp::HideAbove]
-        );
+        assert_eq!(sync(&session, &mut live), [show(other), PageOp::HideAbove]);
         assert!(live.open.contains(&peek));
 
         session.activate(tab);
         assert_eq!(
             sync(&session, &mut live),
-            [PageOp::Show { tab }, PageOp::ShowAbove { tab: peek }]
+            [show(tab), PageOp::ShowAbove { tab: peek }]
         );
     }
 
@@ -486,11 +605,8 @@ mod tests {
 
         assert!(session.keep(peek));
         // No page is closed nor opened: the page goes on as it is.
-        assert_eq!(
-            sync(&session, &mut live),
-            [PageOp::Show { tab: peek }, PageOp::HideAbove]
-        );
-        assert_eq!(live.shown, Some(peek));
+        assert_eq!(sync(&session, &mut live), [show(peek), PageOp::HideAbove]);
+        assert_eq!(live.shown, [Some(peek)]);
         assert_eq!(live.above, None);
         assert_eq!(sync(&session, &mut live), []);
     }
@@ -511,7 +627,7 @@ mod tests {
         );
         assert_eq!(sync(&session, &mut live), [PageOp::HideAbove]);
         assert!(live.open.contains(&peek));
-        assert_eq!(live.shown, Some(tab));
+        assert_eq!(live.shown, [Some(tab)]);
 
         session.update(
             peek,

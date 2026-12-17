@@ -2,8 +2,9 @@
 //!
 //! The session says what tabs there are; this module makes the engine agree:
 //! a page for each tab that is to have one, the active one visible, in the
-//! part of the window the shell gives it. The page of a peek is shown above
-//! that one, in a place of its own.
+//! part of the window the shell gives it, with those of the other tabs of
+//! its split beside it, each at its place. The page of a peek is shown above
+//! them, in a place of its own.
 
 use browser_core::{
     Session, TabId,
@@ -37,9 +38,11 @@ pub struct Pages {
     /// page's view in its window (see [`Engine::page_view`]): the shell
     /// draws it in the page area like anything else of its own.
     views: HashMap<TabId, NativeView>,
-    area: Option<Rect>,
-    /// Where the visible page starts in the window.
-    origin: Point<Pixels>,
+    /// Where each place of the page area is, from the left, as the engine
+    /// was told.
+    areas: Vec<Option<Rect>>,
+    /// Where the page at each place starts in the window.
+    origins: Vec<Point<Pixels>>,
     /// Where the page shown above the visible one goes, once the shell has
     /// said.
     above: Option<(Rect, Corners)>,
@@ -85,8 +88,8 @@ impl Pages {
             outliving: HashSet::new(),
             backgrounds: HashMap::new(),
             views: HashMap::new(),
-            area: None,
-            origin: Point::default(),
+            areas: Vec::new(),
+            origins: Vec::new(),
             above: None,
             above_origin: Point::default(),
             overlays: [None; Over::COUNT],
@@ -122,7 +125,9 @@ impl Pages {
                     self.started.remove(tab);
                     self.backgrounds.remove(tab);
                 }
-                PageOp::Show { tab } => self.engine.show_page(page_of(*tab)),
+                PageOp::Show { tabs } => self
+                    .engine
+                    .show_pages(self.host, tabs.iter().map(|tab| tab.map(page_of)).collect()),
                 PageOp::HideAll => self.engine.hide_pages(self.host),
                 PageOp::ShowAbove { tab } => {
                     // Not where the last one was: it is seen once the shell
@@ -245,19 +250,35 @@ impl Pages {
         self.live = LivePages::default();
     }
 
-    /// Where the visible page goes: `bounds` in the window, at the window's scale.
-    pub fn set_area(&mut self, bounds: Bounds<Pixels>, scale: f32) {
-        self.origin = bounds.origin;
+    /// Where the visible page at `place` of the page area goes, counted
+    /// from the left: `bounds` in the window, at the window's scale. With
+    /// `None` it is not seen: the shell is not ready for it.
+    pub fn set_area(&mut self, place: usize, bounds: Option<Bounds<Pixels>>, scale: f32) {
         let device = |length: Pixels| (f32::from(length) * scale).round() as i32;
-        let area = Rect {
+        let area = bounds.map(|bounds| Rect {
             x: device(bounds.origin.x),
             y: device(bounds.origin.y),
             width: device(bounds.size.width),
             height: device(bounds.size.height),
-        };
-        if self.area != Some(area) {
-            self.area = Some(area);
-            self.engine.set_page_area(self.host, area);
+        });
+        if self.areas.len() <= place {
+            self.areas.resize(place + 1, None);
+            self.origins.resize(place + 1, Point::default());
+        }
+        if let Some(bounds) = bounds {
+            self.origins[place] = bounds.origin;
+        }
+        if self.areas[place] != area {
+            self.areas[place] = area;
+            self.engine.set_page_area(self.host, place, area);
+        }
+    }
+
+    /// The page area has `count` places from now on: those past them have
+    /// no area, so that a page put there later is not seen where one was.
+    pub fn keep_places(&mut self, count: usize) {
+        for place in count..self.areas.len() {
+            self.set_area(place, None, 1.);
         }
     }
 
@@ -292,10 +313,14 @@ impl Pages {
     /// Where a place of the page of `tab` is in the window: `at` is counted
     /// from the page's top left corner, as the engine tells places.
     pub fn in_window(&self, tab: TabId, at: (i32, i32)) -> Point<Pixels> {
+        let place = self.live.shown.iter().position(|shown| *shown == Some(tab));
         let origin = if self.live.above == Some(tab) {
             self.above_origin
         } else {
-            self.origin
+            place
+                .and_then(|place| self.origins.get(place))
+                .copied()
+                .unwrap_or_default()
         };
         origin + gpui::point(gpui::px(at.0 as f32), gpui::px(at.1 as f32))
     }

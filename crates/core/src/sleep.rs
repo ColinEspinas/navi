@@ -59,16 +59,17 @@ impl SleepAfter {
 }
 
 /// The tabs of a window that go to sleep when they go unseen: the awake
-/// tabs on a site, in every space, but the active one of the space shown,
-/// which is seen all along. The active tab of a space left is not seen
-/// until the space is shown again. A built-in page holds nothing that sleep
-/// would give back. A peek is not a tab: it has no sleep of its own, and
-/// stays over its tab when that one sleeps.
+/// tabs on a site, in every space, but those in the page area of the space
+/// shown, the active one and those of its split, which are seen all along.
+/// The active tab of a space left is not seen until the space is shown
+/// again. A built-in page holds nothing that sleep would give back. A peek
+/// is not a tab: it has no sleep of its own, and stays over its tab when
+/// that one sleeps.
 pub fn may_sleep(session: &Session) -> impl Iterator<Item = TabId> + '_ {
-    let active = session.active_id();
+    let shown = session.shown_tabs();
     session
         .all_tabs()
-        .filter(move |tab| tab.has_page() && Some(tab.id()) != active)
+        .filter(move |tab| tab.has_page() && !shown.contains(&tab.id()))
         .map(Tab::id)
 }
 
@@ -232,6 +233,18 @@ mod tests {
         session.activate(site);
         let may: Vec<TabId> = may_sleep(&session).collect();
         assert_eq!(may, [active]);
+    }
+
+    #[test]
+    fn the_tabs_of_the_split_in_view_are_seen_and_do_not_sleep() {
+        use crate::Placement;
+        let mut session = Session::new();
+        let left = session.open("https://example.org/", Placement::End, true);
+        let right = session.open("https://example.com/", Placement::End, true);
+        let other = session.open("https://example.net/", Placement::End, true);
+        session.split(left, right);
+        session.activate(right);
+        assert_eq!(may_sleep(&session).collect::<Vec<_>>(), [other]);
     }
 
     #[test]

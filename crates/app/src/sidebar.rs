@@ -29,7 +29,7 @@ use crate::{
     shell::{Intent, IntentHandler},
     space_bar::{self, SpaceBar, Spaces},
     tab_drag::{self, Group, Slots, TabDrag},
-    tab_face::{TOOL, TabFace, tool},
+    tab_face::{SplitEnd, TOOL, TabFace, tool},
     tab_strip::{moved, scroll_showing},
     update_button::UpdateButton,
     window_controls,
@@ -631,6 +631,38 @@ fn row(
         })
 }
 
+/// The row of a tab of a split, at `end` of it: the rows of a split are
+/// drawn as one, a hairline around them all and no corner between them.
+/// Each but the last reaches over the gap under it, to the next.
+fn in_split(row: Stateful<gpui::Div>, end: Option<SplitEnd>, cx: &App) -> Stateful<gpui::Div> {
+    let Some(end) = end else {
+        return row;
+    };
+    let radius = px(ROW_RADIUS);
+    let outline = div()
+        .absolute()
+        .inset_0()
+        .border_color(cx.theme().colors().line)
+        .border_l_1()
+        .border_r_1();
+    let (row, outline) = match end {
+        SplitEnd::First => (
+            row.rounded_b(px(0.)),
+            outline.border_t_1().rounded_t(radius),
+        ),
+        SplitEnd::Middle => (row.rounded(px(0.)), outline),
+        SplitEnd::Last => (
+            row.rounded_t(px(0.)),
+            outline.border_b_1().rounded_b(radius),
+        ),
+    };
+    let row = match end {
+        SplitEnd::Last => row,
+        SplitEnd::First | SplitEnd::Middle => row.h(px(ROW_HEIGHT + ROW_GAP)),
+    };
+    row.child(outline)
+}
+
 /// A tab as it is carried under the pointer: its row, lifted off the list.
 fn carried(tab: &TabFace, fold: Fold, window: &mut Window, cx: &mut App) -> AnyElement {
     let colors = cx.theme().colors();
@@ -687,6 +719,15 @@ fn tab_row(
         window,
         cx,
     );
+    // A tab shown beside the active one is in view too, if not the one the
+    // keys are in.
+    let beside = motion::follow(
+        tab.key("tab-beside"),
+        if tab.beside { 1. } else { 0. },
+        Timing::FAST,
+        window,
+        cx,
+    );
     let (hovered, on_hover) = motion::hover(tab.key("tab-hover"), window, cx);
     let leading = tab.icon(GLYPH, window, cx);
 
@@ -727,8 +768,9 @@ fn tab_row(
 
     row(tab.key("tab"), leading, tab.title.clone(), fold)
         .font_weight(FontWeight::MEDIUM)
-        .bg(faded(colors.hover_2, active))
-        .text_color(mix(colors.ink_2, colors.ink, active))
+        .bg(mix(faded(colors.hover, beside), colors.hover_2, active))
+        .text_color(mix(colors.ink_2, colors.ink, active.max(beside)))
+        .map(|row| in_split(row, tab.split, cx))
         // Pressed, the row darkens, as fndn's rows do.
         .active(|row| row.bg(colors.hover_2))
         .on_hover(on_hover)

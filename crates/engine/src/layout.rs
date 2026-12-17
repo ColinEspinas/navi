@@ -1,9 +1,10 @@
 //! Where each page's window should be, worked out from what the application
 //! asked for.
 //!
-//! Two pages can be in view at once in each window of the application: the
-//! visible one, which fills the page area, and one shown above it, in an
-//! area of its own. Every other page is hidden.
+//! Several pages can be in view at once in each window of the application:
+//! the visible ones, side by side, each at a place of the page area that
+//! has its own area, and one shown above them, in an area of its own. Every
+//! other page is hidden.
 
 use crate::{Corners, Overlay, PageId, Rect};
 
@@ -37,13 +38,13 @@ impl Placement {
     }
 }
 
-/// Which of the two pages in view a window is: their windows are stacked in
+/// Which of the pages in view a window is: their windows are stacked in
 /// that order wherever they overlap.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Level {
-    /// The visible page, under the other one when there is one.
+    /// A visible page, under the other one when there is one.
     Beneath,
-    /// The page shown above the visible one.
+    /// The page shown above the visible ones.
     Above,
 }
 
@@ -51,11 +52,16 @@ pub enum Level {
 /// them together.
 #[derive(Clone, Debug, Default)]
 pub struct Arrangement {
-    pub shown: Option<PageId>,
-    pub area: Option<Rect>,
+    /// The visible pages, at their places of the page area from the left:
+    /// `None` where the application shows something of its own.
+    pub shown: Vec<Option<PageId>>,
+    /// Where each place of the page area is, once the application said:
+    /// the page at a place goes in its area. A place keeps its area
+    /// whichever page is shown there.
+    pub areas: Vec<Option<Rect>>,
     pub overlays: Vec<Overlay>,
     pub inert: bool,
-    /// The page shown above the visible one.
+    /// The page shown above the visible ones.
     pub above: Option<PageId>,
     /// Where that page goes, and how far its corners are rounded.
     pub above_area: Option<(Rect, Corners)>,
@@ -63,7 +69,7 @@ pub struct Arrangement {
 
 impl Arrangement {
     /// Where `page` goes. A page is shown only once the application has said
-    /// both which page it is, the visible one or the one above it, and
+    /// both which page it is, a visible one or the one above them, and
     /// where that one goes.
     pub fn placement_of(&self, page: PageId) -> Placement {
         let (area, corners, level) = if self.above == Some(page) {
@@ -71,8 +77,8 @@ impl Arrangement {
                 Some((area, corners)) => (area, corners, Level::Above),
                 None => return Placement::Hidden,
             }
-        } else if self.shown == Some(page) {
-            match self.area {
+        } else if let Some(place) = self.shown.iter().position(|shown| *shown == Some(page)) {
+            match self.areas.get(place).copied().flatten() {
                 Some(area) => (area, Corners::default(), Level::Beneath),
                 None => return Placement::Hidden,
             }
@@ -90,11 +96,38 @@ impl Arrangement {
                 .iter()
                 .filter_map(|overlay| cutout(overlay, &area))
                 .collect(),
-            // The page under another is looked at, not used: a press on it
-            // is the application's to hear, also before the page above has
-            // been given its place.
+            // The pages under another are looked at, not used: a press on
+            // them is the application's to hear, also before the page above
+            // has been given its place.
             inert: self.inert || (level == Level::Beneath && self.above.is_some()),
             level,
+        }
+    }
+
+    /// Sets where the place of the page area at `place` is, counted from
+    /// the left. With `None` the page there is not seen until it is given
+    /// one.
+    pub fn set_area(&mut self, place: usize, area: Option<Rect>) {
+        if self.areas.len() <= place {
+            self.areas.resize(place + 1, None);
+        }
+        self.areas[place] = area;
+    }
+
+    /// Whether `page` is one of the visible ones.
+    pub fn shows(&self, page: PageId) -> bool {
+        self.shown.contains(&Some(page))
+    }
+
+    /// The page of `page` is gone: no place shows it any more.
+    pub fn forget(&mut self, page: PageId) {
+        for shown in &mut self.shown {
+            if *shown == Some(page) {
+                *shown = None;
+            }
+        }
+        if self.above == Some(page) {
+            self.above = None;
         }
     }
 }
@@ -145,8 +178,8 @@ mod tests {
 
     fn arrangement() -> Arrangement {
         Arrangement {
-            shown: Some(PageId(1)),
-            area: Some(AREA),
+            shown: vec![Some(PageId(1))],
+            areas: vec![Some(AREA)],
             ..Default::default()
         }
     }
@@ -178,7 +211,7 @@ mod tests {
     #[test]
     fn a_page_stays_hidden_until_its_area_is_known() {
         let arrangement = Arrangement {
-            shown: Some(PageId(1)),
+            shown: vec![Some(PageId(1))],
             ..Default::default()
         };
         assert_eq!(arrangement.placement_of(PageId(1)), Placement::Hidden);
@@ -187,7 +220,7 @@ mod tests {
     #[test]
     fn a_page_with_no_room_is_hidden() {
         let mut arrangement = arrangement();
-        arrangement.area = Some(Rect { width: 0, ..AREA });
+        arrangement.set_area(0, Some(Rect { width: 0, ..AREA }));
         assert_eq!(arrangement.placement_of(PageId(1)), Placement::Hidden);
     }
 
@@ -319,7 +352,7 @@ mod tests {
     #[test]
     fn a_page_can_be_shown_above_no_other() {
         let mut arrangement = stacked();
-        arrangement.shown = None;
+        arrangement.shown.clear();
         assert!(arrangement.placement_of(PageId(2)).is_above());
         assert_eq!(arrangement.placement_of(PageId(1)), Placement::Hidden);
     }
@@ -352,5 +385,110 @@ mod tests {
         let mut arrangement = stacked();
         arrangement.above_area = Some((Rect { height: 0, ..CARD }, ROUNDED));
         assert_eq!(arrangement.placement_of(PageId(2)), Placement::Hidden);
+    }
+
+    /// The left half of `AREA`, and the right half past a gutter.
+    const LEFT: Rect = Rect {
+        x: 300,
+        y: 40,
+        width: 446,
+        height: 700,
+    };
+    const RIGHT: Rect = Rect {
+        x: 754,
+        y: 40,
+        width: 446,
+        height: 700,
+    };
+
+    /// Pages 1 and 2 side by side.
+    fn split() -> Arrangement {
+        Arrangement {
+            shown: vec![Some(PageId(1)), Some(PageId(2))],
+            areas: vec![Some(LEFT), Some(RIGHT)],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn pages_side_by_side_each_go_in_the_area_of_their_place() {
+        let arrangement = split();
+        for (page, area) in [(PageId(1), LEFT), (PageId(2), RIGHT)] {
+            assert!(matches!(
+                arrangement.placement_of(page),
+                Placement::Shown {
+                    area: shown,
+                    inert: false,
+                    level: Level::Beneath,
+                    ..
+                } if shown == area
+            ));
+        }
+        assert!(arrangement.shows(PageId(2)) && !arrangement.shows(PageId(3)));
+        assert_eq!(arrangement.placement_of(PageId(3)), Placement::Hidden);
+    }
+
+    #[test]
+    fn a_place_keeps_its_area_whichever_page_is_shown_there() {
+        let mut arrangement = split();
+        arrangement.shown = vec![Some(PageId(3)), Some(PageId(2))];
+        assert!(matches!(
+            arrangement.placement_of(PageId(3)),
+            Placement::Shown { area: LEFT, .. }
+        ));
+        assert_eq!(arrangement.placement_of(PageId(1)), Placement::Hidden);
+    }
+
+    #[test]
+    fn a_place_with_no_area_or_no_page_shows_nothing_and_leaves_the_others() {
+        let mut arrangement = split();
+        arrangement.set_area(1, None);
+        assert_eq!(arrangement.placement_of(PageId(2)), Placement::Hidden);
+        assert!(matches!(
+            arrangement.placement_of(PageId(1)),
+            Placement::Shown { area: LEFT, .. }
+        ));
+        // The shell shows something of its own on the left.
+        let mut arrangement = split();
+        arrangement.shown[0] = None;
+        assert_eq!(arrangement.placement_of(PageId(1)), Placement::Hidden);
+        assert!(matches!(
+            arrangement.placement_of(PageId(2)),
+            Placement::Shown { area: RIGHT, .. }
+        ));
+    }
+
+    #[test]
+    fn an_area_set_past_the_places_known_makes_room_for_it() {
+        let mut arrangement = Arrangement::default();
+        arrangement.set_area(1, Some(RIGHT));
+        assert_eq!(arrangement.areas, [None, Some(RIGHT)]);
+    }
+
+    #[test]
+    fn a_page_above_one_side_leaves_every_page_beneath_to_the_application() {
+        let mut arrangement = split();
+        arrangement.above = Some(PageId(3));
+        arrangement.above_area = Some((CARD, ROUNDED));
+        for page in [PageId(1), PageId(2)] {
+            assert!(matches!(
+                arrangement.placement_of(page),
+                Placement::Shown {
+                    inert: true,
+                    level: Level::Beneath,
+                    ..
+                }
+            ));
+        }
+        assert!(arrangement.placement_of(PageId(3)).is_above());
+    }
+
+    #[test]
+    fn a_page_gone_is_forgotten_at_its_place_and_above() {
+        let mut arrangement = split();
+        arrangement.above = Some(PageId(2));
+        arrangement.forget(PageId(2));
+        assert_eq!(arrangement.shown, [Some(PageId(1)), None]);
+        assert_eq!(arrangement.above, None);
     }
 }

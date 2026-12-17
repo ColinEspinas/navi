@@ -29,6 +29,14 @@ pub fn groups(session: &Session, tab: &Tab) -> Vec<Vec<Item>> {
     // one.
     let sleeps =
         tab.has_page() && (session.active_id() != Some(tab.id()) || session.tabs().len() > 1);
+    // A tab of a split leaves it. Another is shown beside the active tab,
+    // and the active tab beside a new one.
+    let split = match session.active_id() {
+        _ if session.split_of(tab.id()).is_some() => Item::new("Unsplit view", Action::Unsplit),
+        Some(active) if active == tab.id() => Item::new("Split with new tab", Action::SplitWith),
+        active => Item::new("Open in split view", Action::SplitWith)
+            .enabled(active.is_some_and(|active| session.can_split(active, tab.id()))),
+    };
     let mut groups = vec![
         vec![
             // A tab that sleeps has nothing loaded to load again.
@@ -43,6 +51,7 @@ pub fn groups(session: &Session, tab: &Tab) -> Vec<Vec<Item>> {
                 },
             )
             .enabled(page),
+            split,
         ],
         vec![
             Item::new("Put to sleep", Action::SleepTab).enabled(sleeps),
@@ -114,7 +123,8 @@ mod tests {
                     row("Reload", true),
                     row("Duplicate", true),
                     row("Pin", true),
-                    row("Copy address", true)
+                    row("Copy address", true),
+                    row("Open in split view", true)
                 ],
                 vec![
                     row("Put to sleep", true),
@@ -146,7 +156,8 @@ mod tests {
                 row("Reload", false),
                 row("Duplicate", true),
                 row("Pin", true),
-                row("Copy address", true)
+                row("Copy address", true),
+                row("Open in split view", true)
             ]
         );
         // Nor anything to put to sleep.
@@ -189,7 +200,8 @@ mod tests {
                 row("Reload", false),
                 row("Duplicate", false),
                 row("Pin", true),
-                row("Copy address", false)
+                row("Copy address", false),
+                row("Open in split view", true)
             ]
         );
         // It has nothing to give back by sleeping.
@@ -267,6 +279,44 @@ mod tests {
         assert_eq!(
             shown(&session, tabs[0])[1],
             [row("Move to Home", true), row("Move to Play", true)]
+        );
+    }
+
+    #[test]
+    fn a_tab_is_split_with_the_active_one_and_the_active_one_with_a_new_tab() {
+        let (mut session, tabs) = session_of(&["a", "b", "c"]);
+        let split_item = |session: &Session, tab: TabId| shown(session, tab)[0][4].clone();
+        assert_eq!(
+            split_item(&session, tabs[2]),
+            row("Split with new tab", true)
+        );
+        assert_eq!(
+            split_item(&session, tabs[0]),
+            row("Open in split view", true)
+        );
+        let tab = session.tab(tabs[0]).expect("a tab of the session");
+        assert_eq!(groups(&session, tab)[0][4].action, Action::SplitWith);
+        // A pinned tab is split with pinned tabs alone.
+        session.pin(tabs[0]);
+        assert_eq!(
+            split_item(&session, tabs[0]),
+            row("Open in split view", false)
+        );
+    }
+
+    #[test]
+    fn a_tab_of_a_split_leaves_it_and_the_others_wait_for_it_to_end() {
+        let (mut session, tabs) = session_of(&["a", "b", "c"]);
+        session.split(tabs[2], tabs[1]);
+        for tab in [tabs[1], tabs[2]] {
+            assert_eq!(shown(&session, tab)[0][4], row("Unsplit view", true));
+        }
+        let tab = session.tab(tabs[1]).expect("a tab of the session");
+        assert_eq!(groups(&session, tab)[0][4].action, Action::Unsplit);
+        // The active tab is in a split already.
+        assert_eq!(
+            shown(&session, tabs[0])[0][4],
+            row("Open in split view", false)
         );
     }
 }

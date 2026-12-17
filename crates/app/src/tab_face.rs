@@ -39,15 +39,41 @@ pub struct TabFace {
     /// opened would come over it; and it still hears the menu's button,
     /// see [`crate::context_menu::asked_under`].
     pub under_menu: bool,
+    /// Where the tab stands in its split, if it is in one: the tabs of a
+    /// split are listed together, and drawn as one.
+    pub split: Option<SplitEnd>,
+    /// The tab is in the page area beside the active one.
+    pub beside: bool,
+}
+
+/// Where a tab stands among the tabs of its split, in the list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SplitEnd {
+    First,
+    Middle,
+    Last,
 }
 
 impl TabFace {
     /// The faces of the session's tabs, in their order.
     pub fn all(session: &Session, icons: &HashMap<String, Arc<Image>>) -> Vec<Self> {
+        let shown = session.shown_tabs();
         session
             .tabs()
             .iter()
-            .map(|tab| Self::of(tab, session.active_id(), icons))
+            .map(|tab| {
+                let mut face = Self::of(tab, session.active_id(), icons);
+                face.split = session.split_of(tab.id()).map(|split| {
+                    let tabs: Vec<TabId> = split.tabs().collect();
+                    match tabs.iter().position(|in_split| *in_split == tab.id()) {
+                        Some(0) => SplitEnd::First,
+                        Some(at) if at + 1 == tabs.len() => SplitEnd::Last,
+                        _ => SplitEnd::Middle,
+                    }
+                });
+                face.beside = !face.active && shown.contains(&tab.id());
+                face
+            })
             .collect()
     }
 
@@ -74,6 +100,8 @@ impl TabFace {
             loading: tab.is_loading(),
             asleep: !tab.is_awake(),
             under_menu: false,
+            split: None,
+            beside: false,
         }
     }
 

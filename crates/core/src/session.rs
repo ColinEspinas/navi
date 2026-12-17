@@ -18,12 +18,18 @@
 //! that space. Showing a space wakes its active tab alone: the others stay
 //! as they are, asleep or awake. A session has one space at least, and a
 //! private one has never more.
+//!
+//! Tabs of a space can be shown side by side, in a split: see [`split`].
+//! The active tab is then the one of them the user works in.
+
+mod split;
 
 use crate::{
     BuiltIn, address,
     space::{self, SpaceColor, SpaceIcon},
 };
 use serde::{Deserialize, Serialize};
+pub use split::{Split, SplitSnapshot};
 use std::sync::{
     Arc,
     atomic::{AtomicU64, Ordering},
@@ -300,6 +306,9 @@ pub struct Space {
     /// The tab in view while the space is shown. It is kept while the space
     /// is not, and woken only when it is shown again.
     active: Option<TabId>,
+    /// The tabs of the space shown side by side. A tab is in one at most,
+    /// and the tabs of each follow each other in the list.
+    splits: Vec<Split>,
 }
 
 impl Space {
@@ -311,6 +320,7 @@ impl Space {
             color,
             tabs: Vec::new(),
             active: None,
+            splits: Vec::new(),
         }
     }
 
@@ -337,6 +347,11 @@ impl Space {
 
     pub fn active_id(&self) -> Option<TabId> {
         self.active
+    }
+
+    /// The tabs of the space shown side by side, each set of them once.
+    pub fn splits(&self) -> &[Split] {
+        &self.splits
     }
 
     /// How many tabs are pinned: they are the first ones.
@@ -380,6 +395,10 @@ pub struct SpaceSnapshot {
     /// The position of the space's active tab in `tabs`.
     #[serde(default)]
     pub active: Option<usize>,
+    /// The tabs shown side by side. A session saved before there were
+    /// splits has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub splits: Vec<SplitSnapshot>,
 }
 
 impl SpaceSnapshot {
@@ -391,6 +410,7 @@ impl SpaceSnapshot {
             color: None,
             tabs,
             active,
+            splits: Vec::new(),
         }
     }
 }
@@ -543,6 +563,7 @@ impl Session {
             };
             let id = session.make_space(name, saved.icon, saved.color);
             let at = session.spaces.len() - 1;
+            let saved_tabs = saved.tabs.len();
             // The pinned tabs come first, whatever order the file has them
             // in.
             let (pinned, others): (Vec<_>, Vec<_>) = saved
@@ -552,12 +573,16 @@ impl Session {
                 .filter(|(_, tab)| tab.pinned || !pinned_only)
                 .partition(|(_, tab)| tab.pinned);
             let mut active = None;
+            // Each tab brought back, by its position in the file.
+            let mut brought = vec![None; saved_tabs];
             for (saved_at, tab) in pinned.into_iter().chain(others) {
                 let tab = session.bring_back(at, tab);
+                brought[saved_at] = Some(tab);
                 if saved.active == Some(saved_at) {
                     active = Some(tab);
                 }
             }
+            session.bring_back_splits(at, &saved.splits, &brought);
             if !pinned_only {
                 let space = &mut session.spaces[at];
                 space.active = active.or_else(|| space.tabs.last().map(|tab| tab.id));
@@ -613,6 +638,7 @@ impl Session {
                 active: space
                     .active
                     .and_then(|id| kept.iter().position(|tab| tab.id == id)),
+                splits: split::saved(&space.splits, &kept),
             }
         });
         SessionSnapshot {
@@ -789,6 +815,7 @@ impl Session {
             .place_opened_by(over)
             .unwrap_or((shown, self.spaces[shown].tabs.len()));
         self.spaces[space].tabs.insert(position, tab);
+        self.keep_splits_together(space);
         self.activate(id);
         true
     }
@@ -796,17 +823,24 @@ impl Session {
     /// Closes a tab. When it was the active one of its space, the tab that
     /// takes its place in the list becomes active, or the one before it
     /// when it was last: woken if the space is shown, and when it is shown
-    /// next otherwise. The peek over it goes with it. Closing a peek leaves
-    /// its tab as it is, and nothing of the peek to reopen.
+    /// next otherwise. A tab shown beside it in a split takes its place
+    /// first: the split ends. The peek over it goes with it. Closing a peek
+    /// leaves its tab as it is, and nothing of the peek to reopen.
     pub fn close(&mut self, id: TabId) {
         self.peeks
             .retain(|peek| peek.tab.id != id && peek.over != id);
         let Some((space, position)) = self.locate(id) else {
             return;
         };
+        let beside = self.taking_over_from(id);
+        self.leave_split(id);
         let tab = self.spaces[space].tabs.remove(position);
         self.keep_closed(tab, position, self.spaces[space].id);
-        self.find_successor(space, id, position);
+        match beside {
+            Some(beside) if self.spaces[space].id == self.shown => self.activate(beside),
+            Some(beside) => self.spaces[space].active = Some(beside),
+            None => self.find_successor(space, id, position),
+        }
     }
 
     /// Keeps what it takes to reopen a tab that was closed at `position` of
@@ -870,6 +904,8 @@ impl Session {
             tab.title = closed.title;
             tab.pinned = closed.pinned;
         }
+        // Brought back among its kind, it may have landed in a split.
+        self.keep_splits_together(space);
         self.activate(id);
         Some(id)
     }
@@ -877,8 +913,23 @@ impl Session {
     /// Pins a tab: it goes after the tabs of its space that are pinned
     /// already. The active tab stays the active one. A tab that is pinned
     /// stays where it is, and so does a private tab, which is not kept and
-    /// so not pinned.
+    /// so not pinned. The tabs of a split are pinned together, or none of
+    /// them when one is private.
     pub fn pin(&mut self, id: TabId) {
+        let together = self.split_tabs_of(id);
+        let pinnable = together
+            .iter()
+            .all(|tab| self.tab(*tab).is_some_and(|tab| !tab.private));
+        if !pinnable {
+            return;
+        }
+        // In their order: each goes after the one before.
+        for tab in together {
+            self.pin_one(tab);
+        }
+    }
+
+    fn pin_one(&mut self, id: TabId) {
         let Some((space, from)) = self.locate(id) else {
             return;
         };
@@ -894,8 +945,15 @@ impl Session {
 
     /// Unpins a tab: it goes before the tabs of its space that are not
     /// pinned. The active tab stays the active one. A tab that is not pinned
-    /// stays where it is.
+    /// stays where it is. The tabs of a split are unpinned together.
     pub fn unpin(&mut self, id: TabId) {
+        // The last first: each goes before the one after.
+        for tab in self.split_tabs_of(id).into_iter().rev() {
+            self.unpin_one(tab);
+        }
+    }
+
+    fn unpin_one(&mut self, id: TabId) {
         let Some((space, from)) = self.locate(id) else {
             return;
         };
@@ -941,17 +999,20 @@ impl Session {
     /// Makes a tab the active one, waking it if it was asleep. A tab of
     /// another space is gone to there: that space is shown. A peek comes
     /// into view with the tab it is over: that tab is made the active one.
+    /// A tab of a split comes into view with the others of it, which wake
+    /// too.
     pub fn activate(&mut self, id: TabId) {
         let id = self.peeked_from(id).unwrap_or(id);
-        let Some((space, position)) = self.locate(id) else {
+        let Some((space, _)) = self.locate(id) else {
             return;
         };
-        let space = &mut self.spaces[space];
-        let tab = &mut space.tabs[position];
-        if !tab.awake {
-            tab.awake = true;
-            tab.loading = tab.built_in().is_none();
+        for shown in self.split_tabs_of(id) {
+            if let Some(tab) = self.tab_mut(shown).filter(|tab| !tab.awake) {
+                tab.awake = true;
+                tab.loading = tab.built_in().is_none();
+            }
         }
+        let space = &mut self.spaces[space];
         space.active = Some(id);
         self.shown = space.id;
     }
@@ -1001,19 +1062,33 @@ impl Session {
     /// not pinned no earlier than the first place after them, and past the
     /// last place is the last place. The other tabs keep their order, and
     /// the active tab stays the active one.
+    ///
+    /// The tabs of a split move together, the one named landing at
+    /// `position` where there is room. No tab lands between them: one that
+    /// would goes after them.
     pub fn move_to(&mut self, id: TabId, position: usize) {
-        let Some((space, from)) = self.locate(id) else {
+        let Some((at, _)) = self.locate(id) else {
             return;
         };
-        let space = &mut self.spaces[space];
-        let tab = space.tabs.remove(from);
+        let together = self.split_tabs_of(id);
+        let along = together.iter().position(|tab| *tab == id).unwrap_or(0);
+        let space = &mut self.spaces[at];
+        let moved: Vec<Tab> = together
+            .iter()
+            .filter_map(|tab| Some(space.tabs.remove(space.position(*tab)?)))
+            .collect();
+        let Some(pinned_kind) = moved.first().map(|tab| tab.pinned) else {
+            return;
+        };
         let pinned = space.pinned_count();
-        let (first, last) = if tab.pinned {
+        let (first, last) = if pinned_kind {
             (0, pinned)
         } else {
             (pinned, space.tabs.len())
         };
-        space.tabs.insert(position.clamp(first, last), tab);
+        let start = position.saturating_sub(along).clamp(first, last);
+        space.tabs.splice(start..start, moved);
+        self.keep_splits_together(at);
     }
 
     /// Records that a tab was sent to a new address, before its page says so.
@@ -1116,8 +1191,14 @@ impl Session {
     /// after the tabs it opened already, and after the pinned tabs when it
     /// is one of them. `None` when `opener` is not among the tabs.
     fn place_opened_by(&self, opener: TabId) -> Option<(usize, usize)> {
-        let (space, position) = self.locate(opener)?;
+        let (space, _) = self.locate(opener)?;
         let tabs = &self.spaces[space];
+        // Next to it is after the split it is in, when it is in one.
+        let position = self
+            .split_tabs_of(opener)
+            .into_iter()
+            .filter_map(|tab| tabs.position(tab))
+            .max()?;
         let next = (position + 1).max(tabs.pinned_count());
         let opened_already = tabs.tabs[next..]
             .iter()
@@ -1147,6 +1228,8 @@ impl Session {
         let mut tab = Tab::new(id, url, opener, awake);
         tab.private = self.private;
         self.spaces[space].tabs.insert(position, tab);
+        // A tab never opens between two of a split: it goes after them.
+        self.keep_splits_together(space);
         id
     }
 
@@ -1304,7 +1387,8 @@ impl Session {
     /// keeps its page, its peek, and whether it is pinned. When it was the
     /// active tab of the space it leaves, another takes its place as it
     /// would if it were closed. In a space that has no active tab, it is the
-    /// active one. The space shown stays the one shown.
+    /// active one. The space shown stays the one shown. A tab of a split
+    /// leaves it: the split ends.
     pub fn move_to_space(&mut self, id: TabId, to: SpaceId) {
         let (Some((from, position)), Some(to)) = (self.locate(id), self.space_index(to)) else {
             return;
@@ -1312,6 +1396,7 @@ impl Session {
         if from == to {
             return;
         }
+        self.leave_split(id);
         let mut tab = self.spaces[from].tabs.remove(position);
         // What opened it is in the space it left.
         tab.opener = None;

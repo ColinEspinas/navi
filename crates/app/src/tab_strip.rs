@@ -34,7 +34,7 @@ use crate::{
     shell::{Intent, IntentHandler},
     space_bar::{self, Spaces},
     tab_drag::{self, Group, Slots, TabDrag},
-    tab_face::{SITE_ICON, TOOL, TabFace, tool},
+    tab_face::{SITE_ICON, SplitEnd, TOOL, TabFace, tool},
 };
 use browser_core::{Command, Keymap, TabId};
 use fndn::{
@@ -432,6 +432,44 @@ fn landing_place(width: f32, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+/// A tab of a split, at `end` of it, in a slot of `slot` with the gap after
+/// it: the tabs of a split are drawn as one, a hairline around them all and
+/// no corner between them. Each but the last reaches over the gap after it,
+/// to the next.
+fn in_split(
+    face: gpui::Stateful<Div>,
+    end: Option<SplitEnd>,
+    slot: f32,
+    cx: &App,
+) -> gpui::Stateful<Div> {
+    let Some(end) = end else {
+        return face;
+    };
+    let radius = px(tokens::RADIUS_CHIP);
+    let outline = div()
+        .absolute()
+        .inset_0()
+        .border_color(cx.theme().colors().line)
+        .border_t_1()
+        .border_b_1();
+    let (face, outline) = match end {
+        SplitEnd::First => (
+            face.rounded_r(px(0.)),
+            outline.border_l_1().rounded_l(radius),
+        ),
+        SplitEnd::Middle => (face.rounded(px(0.)), outline),
+        SplitEnd::Last => (
+            face.rounded_l(px(0.)),
+            outline.border_r_1().rounded_r(radius),
+        ),
+    };
+    let face = match end {
+        SplitEnd::Last => face,
+        SplitEnd::First | SplitEnd::Middle => face.w(px(slot)).mr(px(0.)),
+    };
+    face.child(outline)
+}
+
 /// One tab of the strip, in the room its presence gives it.
 fn strip_tab(
     tab: Present<TabFace>,
@@ -451,6 +489,15 @@ fn strip_tab(
     let active = motion::follow(
         tab.key("strip-tab-active"),
         if tab.active { 1. } else { 0. },
+        Timing::BASE,
+        window,
+        cx,
+    );
+    // A tab shown beside the active one is in view too, if not the one the
+    // keys are in.
+    let beside = motion::follow(
+        tab.key("strip-tab-beside"),
+        if tab.beside { 1. } else { 0. },
         Timing::BASE,
         window,
         cx,
@@ -507,8 +554,15 @@ fn strip_tab(
         .w(px(width * presence))
         .mr(px(GAP * presence))
         .opacity(presence)
+        .rounded(px(tokens::RADIUS_CHIP))
+        .bg(faded(colors.hover, beside * (1. - active)))
+        .map(|face| in_split(face, tab.split, (width + GAP) * presence, cx))
         // Hover is a colour, as on every single-choice strip.
-        .text_color(mix(colors.ink_2, colors.ink, active.max(hovered)))
+        .text_color(mix(
+            colors.ink_2,
+            colors.ink,
+            active.max(hovered).max(beside),
+        ))
         .cursor_pointer()
         .on_hover(on_hover)
         .when(titled && !leaving, |tab| tab.child(close))
