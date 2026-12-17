@@ -1276,14 +1276,15 @@ impl Shell {
         }
     }
 
-    /// The tab that is on a built-in page, if one is.
     /// Shows a built-in page that is open once: in its tab if it has one.
     /// A tab that went nowhere yet becomes it, rather than being left behind.
+    /// A private tab does not: the settings and the history are the
+    /// browser's own, kept as any tab is.
     fn show(&mut self, page: BuiltIn) {
         let blank = self
             .session
             .active()
-            .filter(|tab| tab.built_in() == Some(BuiltIn::NewTab))
+            .filter(|tab| tab.built_in() == Some(BuiltIn::NewTab) && !tab.is_private())
             .map(|tab| tab.id());
         match (self.tab_on(page), blank) {
             (Some(tab), _) => self.session.activate(tab),
@@ -1301,6 +1302,8 @@ impl Shell {
         self.visits_revision += 1;
     }
 
+    /// The tab that is on a built-in page, if one is. A private tab is not
+    /// counted: a new tab does not land in it.
     fn tab_on(&self, page: BuiltIn) -> Option<TabId> {
         self.session
             .tabs()
