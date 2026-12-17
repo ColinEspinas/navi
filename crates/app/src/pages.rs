@@ -8,7 +8,10 @@ use browser_core::{
     Session, TabId,
     pages::{self, LivePages, PageOp},
 };
-use engine::{Engine, HostWindow, Overlay, PageId, PageLook, Rect, Zoom};
+use engine::{
+    Engine, HostWindow, Overlay, PageId, PageLook, PermissionAnswer, PermissionRequestId, Rect,
+    Zoom,
+};
 use gpui::{Bounds, Pixels};
 use std::{
     collections::{HashMap, HashSet},
@@ -214,6 +217,11 @@ impl Pages {
         if self.has_page(tab) {
             self.engine.stop_finding(page_of(tab));
         }
+    }
+
+    /// Answers a page that asked for permission.
+    pub fn answer_permission(&self, request: PermissionRequestId, answer: PermissionAnswer) {
+        self.engine.answer_permission(request, answer);
     }
 
     /// Where the shell has something of its own over the page that wants the

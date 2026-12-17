@@ -46,7 +46,7 @@ use browser_core::{
 };
 use engine::{
     DownloadEnd, DownloadEvent, DownloadId, Engine, FetchError, FetchId, HostWindow, PageEvent,
-    PageId, Zoom,
+    PageId, PermissionAnswer, Zoom,
 };
 use fndn::{
     ActiveTheme as _,
@@ -666,6 +666,15 @@ impl Shell {
                 }
                 return;
             }
+            // The prompt that asks the user is to come. Until it is there
+            // nothing is granted: the page is refused this time, and nothing
+            // is kept of it.
+            PageEvent::PermissionRequested { request, .. } => {
+                self.pages
+                    .answer_permission(request, PermissionAnswer::NotNow);
+                return;
+            }
+            PageEvent::PermissionWithdrawn(_) => return,
             PageEvent::KeyPressed(press) => {
                 self.by_keyboard = true;
                 if let Some(command) = self.keymap.command_for(&keys::chord_of_press(&press)) {

@@ -248,6 +248,45 @@ pub enum ResourceKind {
 /// its WebSocket connections do not.
 pub type RequestFilter = Arc<dyn Fn(&ResourceRequest) -> bool + Send + Sync>;
 
+/// Names one time a page asked for permission. The engine chooses the ids
+/// and never reuses one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct PermissionRequestId(u64);
+
+/// Something a page may do only when the user allows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Permission {
+    Camera,
+    Microphone,
+    /// Knowing where the user is.
+    Location,
+    Notifications,
+    /// Reading what the user copied, without them pasting it.
+    Clipboard,
+    /// Recording the screen, or the sound the computer plays.
+    ScreenCapture,
+    /// Something else, in the words that tell it to the user after "wants
+    /// to": `control your MIDI devices`.
+    Other(&'static str),
+}
+
+/// What a page that asked for permission is answered.
+///
+/// For some of what pages ask, though not for the camera, the microphone or
+/// the screen, Chromium keeps `Allow` and `Refuse` in the profile for who
+/// asked. It then answers the same by itself the next times, and the
+/// application is not told.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PermissionAnswer {
+    /// The page may do all it asked for.
+    Allow,
+    /// The page may not: the user said no.
+    Refuse,
+    /// The page may not this time, and the user decided nothing: it may ask
+    /// again.
+    NotNow,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum PageEvent {
     Title(String),
@@ -287,6 +326,24 @@ pub enum PageEvent {
         url: String,
         background: bool,
     },
+    /// The page asks for permission to do something, and waits for
+    /// [`Engine::answer_permission`]: nothing is granted meanwhile. A page
+    /// may ask for several things at once, and is answered once for all of
+    /// them.
+    PermissionRequested {
+        request: PermissionRequestId,
+        /// Who asks, as an origin such as `https://example.org/`. A frame
+        /// inside the page may be named and not the page. Empty when the
+        /// engine does not know.
+        origin: String,
+        /// What is asked for: at least one thing, and none of them twice.
+        permissions: Vec<Permission>,
+    },
+    /// A request for permission is over before it was answered, because the
+    /// page went elsewhere or took it back: the page got nothing, and an
+    /// answer would do nothing now. Not sent for a request the application
+    /// answered, nor for those of a page it closes.
+    PermissionWithdrawn(PermissionRequestId),
 }
 
 /// Whether pages are told the user prefers light or dark: what a site reads
@@ -489,6 +546,16 @@ impl Engine {
     /// Ends the search of a page: nothing stays marked in it.
     pub fn stop_finding(&self, page: PageId) {
         backend::ask(backend::Op::StopFinding(page));
+    }
+
+    /// Answers a page that asked for permission in
+    /// [`PageEvent::PermissionRequested`]. A request is answered once, for
+    /// all it asked for. One that is never answered ends as refused, with
+    /// nothing kept of it: when its page goes elsewhere or is closed, and
+    /// when the engine shuts down. Answering a request that is over does
+    /// nothing.
+    pub fn answer_permission(&self, request: PermissionRequestId, answer: PermissionAnswer) {
+        backend::ask(backend::Op::AnswerPermission(request, answer));
     }
 
     /// Fetches what is at `url` and reports it as [`Event::Fetched`]. The

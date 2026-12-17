@@ -8,8 +8,9 @@
 
 use crate::{
     ColorScheme, Config, DownloadEnd, DownloadEvent, DownloadId, Event, FetchError, FetchId,
-    HostWindow, KeyPress, Overlay, PageEvent, PageId, PageLook, Rect, RequestFilter, ResourceKind,
-    ResourceRequest, StartError, Zoom, background, keys,
+    HostWindow, KeyPress, Overlay, PageEvent, PageId, PageLook, Permission, PermissionAnswer,
+    PermissionRequestId, Rect, RequestFilter, ResourceKind, ResourceRequest, StartError, Zoom,
+    background, keys,
     layout::{Arrangement, Placement},
     win32,
 };
@@ -54,6 +55,7 @@ pub enum Op {
         fresh: bool,
     },
     Zoom(PageId, Zoom),
+    AnswerPermission(PermissionRequestId, PermissionAnswer),
     Find {
         page: PageId,
         text: String,
@@ -130,6 +132,10 @@ struct State {
     unused_keys: HashSet<KeyPress>,
     /// The page the application gave the keyboard to.
     keyboard: Option<PageId>,
+    /// What pages asked permission for and the application has not answered.
+    permissions: HashMap<PermissionRequestId, PendingPermission>,
+    /// The id of the last request for permission.
+    last_permission: u64,
     /// The browsers CEF has created and not yet destroyed.
     live_browsers: usize,
     /// The windows of browsers that are done closing, to destroy at the next
@@ -238,6 +244,7 @@ pub fn stop() {
         )
     });
     let Some(browsers) = browsers else { return };
+    refuse_permissions(|_| true);
     for browser in browsers {
         if let Some(host) = browser.host() {
             host.close_browser(1);
@@ -374,6 +381,7 @@ fn carry_out(op: Op) {
         Op::TakeUnusedKeys(keys) => state(|state| state.unused_keys = keys.into_iter().collect()),
         Op::Open { page, host, url } => open(page, host, &url),
         Op::Close(page) => {
+            refuse_permissions(|pending| pending.page == page);
             let browser = state(|state| {
                 if state.arrangement.shown == Some(page) {
                     state.arrangement.shown = None;
@@ -498,6 +506,12 @@ fn carry_out(op: Op) {
                     Zoom::Out => ZoomCommand::OUT,
                     Zoom::Reset => ZoomCommand::RESET,
                 });
+            }
+        }
+        Op::AnswerPermission(request, answer) => {
+            // Gone when the request was over before the answer came.
+            if let Some(pending) = state(|state| state.permissions.remove(&request)) {
+                pending.reply.give(answer);
             }
         }
         Op::Fetch { id, url } => fetch(id, &url),
@@ -897,6 +911,10 @@ wrap_client! {
             Some(PageLoad::new(self.page))
         }
 
+        fn permission_handler(&self) -> Option<PermissionHandler> {
+            Some(PagePermissions::new(self.page))
+        }
+
         fn request_handler(&self) -> Option<RequestHandler> {
             Some(PageRequests::new(self.page, self.loads.clone()))
         }
@@ -1152,7 +1170,7 @@ wrap_life_span_handler! {
 
         fn on_before_close(&self, browser: Option<&mut Browser>) {
             let page = self.page;
-            state(|state| {
+            let gone = state(|state| {
                 state.live_browsers = state.live_browsers.saturating_sub(1);
                 // The entry is still there when the window was destroyed from
                 // outside, with the host window. A page reopened under the
@@ -1166,7 +1184,11 @@ wrap_life_span_handler! {
                 if same_browser {
                     state.pages.remove(&page);
                 }
+                same_browser
             });
+            if gone {
+                refuse_permissions(|pending| pending.page == page);
+            }
         }
     }
 }
@@ -1300,6 +1322,368 @@ wrap_load_handler! {
                 can_go_back: can_go_back != 0,
                 can_go_forward: can_go_forward != 0,
             });
+        }
+
+        /// Another document takes the page's place: what the one before
+        /// asked permission for is over. CEF says so itself, except for
+        /// the camera, the microphone and the screen.
+        fn on_load_start(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            _transition_type: TransitionType,
+        ) {
+            if frame.is_some_and(|frame| frame.is_main() != 0) {
+                let page = self.page;
+                let over = refuse_permissions(|pending| {
+                    pending.page == page && matches!(pending.reply, PermissionReply::Media { .. })
+                });
+                for request in over {
+                    send_page(page, PageEvent::PermissionWithdrawn(request));
+                }
+            }
+        }
+    }
+}
+
+/// A page's request for permission, waiting for the application's answer.
+struct PendingPermission {
+    page: PageId,
+    reply: PermissionReply,
+}
+
+/// How CEF takes the answer. It asks in two ways: in one for the camera, the
+/// microphone and the screen, in the other for everything else.
+enum PermissionReply {
+    Media {
+        callback: MediaAccessCallback,
+        /// What was asked for, as CEF said it.
+        asked: u32,
+    },
+    Prompt {
+        callback: PermissionPromptCallback,
+        /// CEF's own name for the request, by which it says when it is over.
+        prompt: u64,
+    },
+}
+
+impl PermissionReply {
+    /// Gives CEF the answer. CEF may call the handlers back from in here,
+    /// so this is not for inside `state`.
+    fn give(self, answer: PermissionAnswer) {
+        match self {
+            PermissionReply::Media { callback, asked } => match media_grant(asked, answer) {
+                Some(granted) => callback.cont(granted),
+                None => callback.cancel(),
+            },
+            PermissionReply::Prompt { callback, .. } => callback.cont(prompt_result(answer)),
+        }
+    }
+}
+
+/// What CEF is to grant of the media a page asked for: all of it, since CEF
+/// takes no less, or `None` to grant nothing.
+fn media_grant(asked: u32, answer: PermissionAnswer) -> Option<u32> {
+    (answer == PermissionAnswer::Allow).then_some(asked)
+}
+
+/// An answer as CEF's prompts take it. A page is always told something:
+/// what CEF calls ignoring could leave it waiting.
+fn prompt_result(answer: PermissionAnswer) -> PermissionRequestResult {
+    match answer {
+        PermissionAnswer::Allow => PermissionRequestResult::ACCEPT,
+        PermissionAnswer::Refuse => PermissionRequestResult::DENY,
+        PermissionAnswer::NotNow => PermissionRequestResult::DISMISS,
+    }
+}
+
+/// What a bit of CEF's that has no name here is told as. It is granted with
+/// the rest of what a page asks, so the user must hear of it.
+const UNNAMED_PERMISSION: &str = "do something this browser has no name for";
+
+/// What a page asks for when it asks for media, from CEF's bits.
+fn media_permissions(asked: u32) -> Vec<Permission> {
+    use MediaAccessPermissionTypes as Media;
+    permissions_in(
+        asked,
+        [
+            (Media::DEVICE_VIDEO_CAPTURE.get_raw(), Permission::Camera),
+            (
+                Media::DEVICE_AUDIO_CAPTURE.get_raw(),
+                Permission::Microphone,
+            ),
+            (
+                Media::DESKTOP_VIDEO_CAPTURE.get_raw(),
+                Permission::ScreenCapture,
+            ),
+            (
+                Media::DESKTOP_AUDIO_CAPTURE.get_raw(),
+                Permission::ScreenCapture,
+            ),
+        ],
+    )
+}
+
+/// What a page asks for in a prompt, from CEF's bits.
+fn prompt_permissions(asked: u32) -> Vec<Permission> {
+    use Permission::Other;
+    use PermissionRequestTypes as Prompt;
+    permissions_in(
+        asked,
+        [
+            (Prompt::CAMERA_STREAM.get_raw(), Permission::Camera),
+            (Prompt::MIC_STREAM.get_raw(), Permission::Microphone),
+            (Prompt::GEOLOCATION.get_raw(), Permission::Location),
+            (Prompt::NOTIFICATIONS.get_raw(), Permission::Notifications),
+            (Prompt::CLIPBOARD.get_raw(), Permission::Clipboard),
+            (
+                Prompt::CAMERA_PAN_TILT_ZOOM.get_raw(),
+                Other("move and zoom your camera"),
+            ),
+            (
+                Prompt::CAPTURED_SURFACE_CONTROL.get_raw(),
+                Other("scroll and zoom what you share with it"),
+            ),
+            (
+                Prompt::FILE_SYSTEM_ACCESS.get_raw(),
+                Other("read and change files on this computer"),
+            ),
+            (
+                Prompt::LOCAL_FONTS.get_raw(),
+                Other("see the fonts installed on this computer"),
+            ),
+            (
+                Prompt::DISK_QUOTA.get_raw(),
+                Other("keep large amounts of data on this computer"),
+            ),
+            (
+                Prompt::MULTIPLE_DOWNLOADS.get_raw(),
+                Other("download several files"),
+            ),
+            (
+                Prompt::LOCAL_NETWORK.get_raw(),
+                Other("reach the devices on your network"),
+            ),
+            (
+                Prompt::LOCAL_NETWORK_ACCESS_DEPRECATED.get_raw(),
+                Other("reach the devices on your network"),
+            ),
+            (
+                Prompt::LOOPBACK_NETWORK.get_raw(),
+                Other("reach the programs on this computer"),
+            ),
+            (
+                Prompt::MIDI_SYSEX.get_raw(),
+                Other("control your MIDI devices"),
+            ),
+            (
+                Prompt::SENSORS.get_raw(),
+                Other("read the motion sensors of this computer"),
+            ),
+            (
+                Prompt::IDLE_DETECTION.get_raw(),
+                Other("know when you are at this computer"),
+            ),
+            (
+                Prompt::KEYBOARD_LOCK.get_raw(),
+                Other("receive every key you press, the system's too"),
+            ),
+            (
+                Prompt::POINTER_LOCK.get_raw(),
+                Other("hide the mouse pointer and keep it"),
+            ),
+            (
+                Prompt::WINDOW_MANAGEMENT.get_raw(),
+                Other("place windows on all your screens"),
+            ),
+            (
+                Prompt::STORAGE_ACCESS.get_raw(),
+                Other("use its cookies inside another site"),
+            ),
+            (
+                Prompt::TOP_LEVEL_STORAGE_ACCESS.get_raw(),
+                Other("let a site it shows use that site's cookies"),
+            ),
+            (
+                Prompt::IDENTITY_PROVIDER.get_raw(),
+                Other("sign you in with an account of another site"),
+            ),
+            (
+                Prompt::PROTECTED_MEDIA_IDENTIFIER.get_raw(),
+                Other("identify this computer to play protected content"),
+            ),
+            (
+                Prompt::REGISTER_PROTOCOL_HANDLER.get_raw(),
+                Other("open a kind of link from now on"),
+            ),
+            (
+                Prompt::WEB_APP_INSTALLATION.get_raw(),
+                Other("install an application"),
+            ),
+            (
+                Prompt::AR_SESSION.get_raw(),
+                Other("start an augmented reality session"),
+            ),
+            (
+                Prompt::VR_SESSION.get_raw(),
+                Other("start a virtual reality session"),
+            ),
+            (
+                Prompt::HAND_TRACKING.get_raw(),
+                Other("follow the movements of your hands"),
+            ),
+        ],
+    )
+}
+
+/// The permissions whose bit is among `asked`, in the order of `names` and
+/// each once. A bit that `names` does not know is told too.
+fn permissions_in(
+    asked: u32,
+    names: impl IntoIterator<Item = (i32, Permission)>,
+) -> Vec<Permission> {
+    let mut unnamed = asked;
+    let mut permissions = Vec::new();
+    for (bit, permission) in names {
+        let bit = bit.cast_unsigned();
+        unnamed &= !bit;
+        if asked & bit != 0 && !permissions.contains(&permission) {
+            permissions.push(permission);
+        }
+    }
+    if unnamed != 0 {
+        permissions.push(Permission::Other(UNNAMED_PERMISSION));
+    }
+    permissions
+}
+
+/// Tells the application that a page asks for permission, and keeps how to
+/// answer until it does. A page that cannot be asked about is refused at
+/// once: one the application closed, or one that asks for nothing.
+fn ask_permission(
+    page: PageId,
+    origin: Option<&CefString>,
+    permissions: Vec<Permission>,
+    reply: PermissionReply,
+) {
+    let asked = state(|state| {
+        if permissions.is_empty() || state.stopped || !state.pages.contains_key(&page) {
+            return Err(reply);
+        }
+        state.last_permission += 1;
+        let request = PermissionRequestId(state.last_permission);
+        state
+            .permissions
+            .insert(request, PendingPermission { page, reply });
+        Ok(request)
+    });
+    match asked {
+        Ok(request) => {
+            let origin = origin.map(CefString::to_string).unwrap_or_default();
+            log::debug!("{page:?} asks for {permissions:?} as {origin:?}: {request:?}");
+            send_page(
+                page,
+                PageEvent::PermissionRequested {
+                    request,
+                    origin,
+                    permissions,
+                },
+            );
+        }
+        Err(reply) => reply.give(PermissionAnswer::NotNow),
+    }
+}
+
+/// Ends the requests for permission that `over` picks among those not
+/// answered yet: their pages are refused, with nothing kept of it. Says
+/// which requests they were.
+fn refuse_permissions(over: impl Fn(&PendingPermission) -> bool) -> Vec<PermissionRequestId> {
+    let ended: Vec<(PermissionRequestId, PendingPermission)> = state(|state| {
+        state
+            .permissions
+            .extract_if(|_, pending| over(pending))
+            .collect()
+    });
+    ended
+        .into_iter()
+        .map(|(request, pending)| {
+            pending.reply.give(PermissionAnswer::NotNow);
+            request
+        })
+        .collect()
+}
+
+// Nothing is granted to a page here: the application is asked, and CEF is
+// not left to decide by itself what the engine can answer.
+wrap_permission_handler! {
+    struct PagePermissions {
+        page: PageId,
+    }
+
+    impl PermissionHandler {
+        /// A page asks for the camera, the microphone or the screen.
+        fn on_request_media_access_permission(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            requesting_origin: Option<&CefString>,
+            requested_permissions: u32,
+            callback: Option<&mut MediaAccessCallback>,
+        ) -> c_int {
+            // Without a way to answer, the page is left to CEF, which grants
+            // nothing by itself to pages made as the engine makes them.
+            let Some(callback) = callback.cloned() else { return 0 };
+            ask_permission(
+                self.page,
+                requesting_origin,
+                media_permissions(requested_permissions),
+                PermissionReply::Media { callback, asked: requested_permissions },
+            );
+            1
+        }
+
+        /// A page asks for anything else.
+        fn on_show_permission_prompt(
+            &self,
+            _browser: Option<&mut Browser>,
+            prompt_id: u64,
+            requesting_origin: Option<&CefString>,
+            requested_permissions: u32,
+            callback: Option<&mut PermissionPromptCallback>,
+        ) -> c_int {
+            let Some(callback) = callback.cloned() else { return 0 };
+            ask_permission(
+                self.page,
+                requesting_origin,
+                prompt_permissions(requested_permissions),
+                PermissionReply::Prompt { callback, prompt: prompt_id },
+            );
+            1
+        }
+
+        /// CEF is done with a prompt: it was answered, or the page went
+        /// elsewhere before it was. Only the second is news.
+        fn on_dismiss_permission_prompt(
+            &self,
+            _browser: Option<&mut Browser>,
+            prompt_id: u64,
+            _result: PermissionRequestResult,
+        ) {
+            let page = self.page;
+            let over: Vec<(PermissionRequestId, PendingPermission)> = state(|state| {
+                state
+                    .permissions
+                    .extract_if(|_, pending| {
+                        pending.page == page
+                            && matches!(pending.reply, PermissionReply::Prompt { prompt, .. } if prompt == prompt_id)
+                    })
+                    .collect()
+            });
+            // CEF has answered the page itself: there is nothing to give it.
+            for (request, _unanswered) in over {
+                log::debug!("{page:?} no longer waits for {request:?}");
+                send_page(page, PageEvent::PermissionWithdrawn(request));
+            }
         }
     }
 }
@@ -1440,6 +1824,126 @@ mod tests {
         assert_eq!(found(0, 0), (0, 0));
         // The place marked is one of those found.
         assert_eq!(found(2, 5), (2, 2));
+    }
+
+    #[test]
+    fn media_is_asked_for_as_the_camera_the_microphone_or_the_screen() {
+        use MediaAccessPermissionTypes as Media;
+        let bit = |kind: Media| kind.get_raw().cast_unsigned();
+        assert_eq!(
+            media_permissions(bit(Media::DEVICE_VIDEO_CAPTURE)),
+            [Permission::Camera]
+        );
+        assert_eq!(
+            media_permissions(bit(Media::DEVICE_AUDIO_CAPTURE)),
+            [Permission::Microphone]
+        );
+        // A call asks for both at once.
+        assert_eq!(
+            media_permissions(bit(Media::DEVICE_AUDIO_CAPTURE) | bit(Media::DEVICE_VIDEO_CAPTURE)),
+            [Permission::Camera, Permission::Microphone]
+        );
+        // The screen and the sound of the computer are one thing to ask.
+        assert_eq!(
+            media_permissions(
+                bit(Media::DESKTOP_VIDEO_CAPTURE) | bit(Media::DESKTOP_AUDIO_CAPTURE)
+            ),
+            [Permission::ScreenCapture]
+        );
+        assert_eq!(
+            media_permissions(bit(Media::DESKTOP_AUDIO_CAPTURE)),
+            [Permission::ScreenCapture]
+        );
+    }
+
+    #[test]
+    fn what_a_prompt_asks_for_is_named_in_one_order() {
+        use PermissionRequestTypes as Prompt;
+        let bit = |kind: Prompt| kind.get_raw().cast_unsigned();
+        let all_named = bit(Prompt::NOTIFICATIONS)
+            | bit(Prompt::CLIPBOARD)
+            | bit(Prompt::GEOLOCATION)
+            | bit(Prompt::MIC_STREAM)
+            | bit(Prompt::CAMERA_STREAM);
+        assert_eq!(
+            prompt_permissions(all_named),
+            [
+                Permission::Camera,
+                Permission::Microphone,
+                Permission::Location,
+                Permission::Notifications,
+                Permission::Clipboard,
+            ]
+        );
+        assert_eq!(
+            prompt_permissions(bit(Prompt::GEOLOCATION)),
+            [Permission::Location]
+        );
+    }
+
+    #[test]
+    fn what_has_no_name_of_its_own_is_asked_for_in_words() {
+        use PermissionRequestTypes as Prompt;
+        let bit = |kind: Prompt| kind.get_raw().cast_unsigned();
+        assert_eq!(
+            prompt_permissions(bit(Prompt::MIDI_SYSEX) | bit(Prompt::NOTIFICATIONS)),
+            [
+                Permission::Notifications,
+                Permission::Other("control your MIDI devices")
+            ]
+        );
+        // Two of CEF's bits for the same thing are told once.
+        assert_eq!(
+            prompt_permissions(
+                bit(Prompt::LOCAL_NETWORK) | bit(Prompt::LOCAL_NETWORK_ACCESS_DEPRECATED)
+            ),
+            [Permission::Other("reach the devices on your network")]
+        );
+    }
+
+    #[test]
+    fn a_bit_without_a_name_here_is_still_told() {
+        assert_eq!(
+            prompt_permissions(1 << 31),
+            [Permission::Other(UNNAMED_PERMISSION)]
+        );
+        let camera = MediaAccessPermissionTypes::DEVICE_VIDEO_CAPTURE
+            .get_raw()
+            .cast_unsigned();
+        assert_eq!(
+            media_permissions(camera | 1 << 8),
+            [Permission::Camera, Permission::Other(UNNAMED_PERMISSION)]
+        );
+    }
+
+    #[test]
+    fn a_page_that_asks_for_nothing_is_said_to_ask_for_nothing() {
+        assert!(media_permissions(0).is_empty());
+        assert!(prompt_permissions(0).is_empty());
+    }
+
+    #[test]
+    fn media_is_granted_whole_or_not_at_all() {
+        assert_eq!(media_grant(0b11, PermissionAnswer::Allow), Some(0b11));
+        assert_eq!(media_grant(0b11, PermissionAnswer::Refuse), None);
+        assert_eq!(media_grant(0b11, PermissionAnswer::NotNow), None);
+    }
+
+    #[test]
+    fn only_allowing_has_a_prompt_accepted() {
+        assert_eq!(
+            prompt_result(PermissionAnswer::Allow),
+            PermissionRequestResult::ACCEPT
+        );
+        assert_eq!(
+            prompt_result(PermissionAnswer::Refuse),
+            PermissionRequestResult::DENY
+        );
+        // Refused without the user having decided.
+        assert_eq!(
+            prompt_result(PermissionAnswer::NotNow),
+            PermissionRequestResult::DISMISS
+        );
     }
 
     #[test]

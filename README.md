@@ -60,6 +60,10 @@ prompts, full-screen video, changing the keymap, Linux and macOS. The list of
 downloads is kept while the browser runs, not between runs, and a download
 under way ends when the browser is closed.
 
+Until the permission prompts are there, a page that asks for the camera, the
+microphone, the screen, the user's location, notifications or the clipboard
+is refused: nothing is granted that the user did not allow.
+
 ## Building
 
 Requirements: Rust (the toolchain is pinned in `rust-toolchain.toml`), Visual
@@ -91,7 +95,7 @@ Five crates, each a small interface over what it hides:
 
 | Crate | What it is | Knows about |
 | --- | --- | --- |
-| `crates/core` (`browser-core`) | The browser's own logic: the session, what typed text means, the keymap, the history, suggestions, the settings. | Nothing but itself. No UI toolkit, no engine: all of it is tested without a window. |
+| `crates/core` (`browser-core`) | The browser's own logic: the session, what typed text means, the keymap, the history, suggestions, the settings, the permissions decided for each site. | Nothing but itself. No UI toolkit, no engine: all of it is tested without a window. |
 | `crates/fndn` | The [fndn](https://github.com/ColinEspinas/fndn-ui) design system for GPUI. Tokens and icons are generated from fndn's spec files at build time. | GPUI. |
 | `crates/engine` | The web engine: pages, where they go in the window, what happens in them, and which of their requests may leave. | Chromium (through CEF) and Win32. Nothing outside this crate knows Chromium. |
 | `crates/blocker` | Whether a request is for an ad, a tracker or an annoyance, what of them to hide in a page, the filter lists that say so, kept on disk, and the count of what was refused. | Brave's `adblock` engine. No UI toolkit, no web engine, no network. |
