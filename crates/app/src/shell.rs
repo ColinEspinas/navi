@@ -295,7 +295,7 @@ pub struct Shell {
     notice: Option<PageNotice>,
     /// The tab whose page the blocker's panel is open for.
     blocking_panel: Option<TabId>,
-    /// The files kept from pages since the browser started.
+    /// The files kept from pages, in this run and in the ones before.
     downloads: Downloads,
     /// The tab each download under way was asked for in.
     downloading: HashMap<DownloadId, TabId>,
@@ -444,6 +444,7 @@ impl Shell {
             true
         });
 
+        let downloads = profile.load_downloads();
         let mut shell = Self {
             session: if settings.restore_tabs {
                 profile.load_session()
@@ -474,7 +475,7 @@ impl Shell {
             by_keyboard: false,
             notice: None,
             blocking_panel: None,
-            downloads: Downloads::new(),
+            downloads,
             downloading: HashMap::new(),
             downloads_open: false,
             full_screen: None,
@@ -680,8 +681,7 @@ impl Shell {
             }
             Intent::ClearDownloads => {
                 self.downloads.clear();
-                // An empty list has no panel to show.
-                self.downloads_open &= !self.downloads.is_empty();
+                self.downloads_forgotten();
             }
             Intent::ForgetBlockingCounts => {
                 self.blocking
@@ -775,6 +775,9 @@ impl Shell {
                 shell.tell(tab, text, cx);
             }
         };
+        // What is kept of the list changes as a download begins and as it
+        // ends, not as it comes along.
+        let kept_changes = !matches!(event, DownloadEvent::Received { .. });
         match event {
             DownloadEvent::Asked {
                 page,
@@ -853,7 +856,18 @@ impl Shell {
                 }
             }
         }
+        if kept_changes {
+            self.profile.save_downloads(&self.downloads);
+        }
         cx.notify();
+    }
+
+    /// Downloads were forgotten: the profile is written, so that they do
+    /// not come back.
+    fn downloads_forgotten(&mut self) {
+        self.profile.save_downloads(&self.downloads);
+        // An empty list has no panel to show.
+        self.downloads_open &= !self.downloads.is_empty();
     }
 
     /// The browser was started, or started again while it runs, with these

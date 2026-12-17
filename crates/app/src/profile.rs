@@ -2,7 +2,10 @@
 //! in one directory of their machine.
 
 use anyhow::{Context as _, Result};
-use browser_core::{History, Permissions, Session, Settings, session::SessionSnapshot, store};
+use browser_core::{
+    Downloads, History, Permissions, Session, Settings, downloads::DownloadsSnapshot,
+    session::SessionSnapshot, store,
+};
 use std::path::{Path, PathBuf};
 
 /// The product has no name yet: this is the directory it keeps its data in.
@@ -88,6 +91,18 @@ impl Profile {
 
     pub fn save_permissions(&self, permissions: &Permissions) {
         self.save("permissions.json", permissions);
+    }
+
+    /// The downloads as they were left, or none. One the browser closed on
+    /// comes back as one that did not finish.
+    pub fn load_downloads(&self) -> Downloads {
+        self.load::<DownloadsSnapshot>("downloads.json")
+            .map(Downloads::restore)
+            .unwrap_or_default()
+    }
+
+    pub fn save_downloads(&self, downloads: &Downloads) {
+        self.save("downloads.json", &downloads.snapshot());
     }
 
     pub fn load_settings(&self) -> Settings {
