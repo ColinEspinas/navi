@@ -168,6 +168,10 @@ _Avoid_: allowlisted site, whitelisted site, trusted site
 What a category is on a site where the user told the blocker not to refuse it, while it stays blocked elsewhere.
 _Avoid_: allowed, unblocked, exception
 
+**Permission**:
+Something a page may do only when the user allows it for its site: use the camera or the microphone, know where the user is, show notifications, read the clipboard, record the screen. The user is asked when a page wants one, and what they decide, allowed or refused, holds for the site until they have it forgotten.
+_Avoid_: grant, consent, site setting, content setting
+
 ### What it runs on and keeps
 
 **Engine**:
