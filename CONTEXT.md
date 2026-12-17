@@ -220,6 +220,22 @@ _Avoid_: permission dialog, permission popup, permission bubble
 What asks the user for a name and a password, over a corner of the **Page**, when a server will not answer the page before they say who they are. It names who asks, has the keys when it comes, and goes with the page. What is given to it is kept nowhere.
 _Avoid_: login dialog, auth dialog, credentials popup, password prompt
 
+**Saved login**:
+A name and a password the user had the browser keep for the origin of a **Page**: the scheme, host and port it saw, never what a page says it is. It is offered under the login fields of pages of that origin, and filled only when the user chooses it. Those kept for other hosts of the same **Site** are offered apart, and never filled by themselves. They are kept in the **Profile**, encrypted under a key the system keeps for the user's account.
+_Avoid_: credential, password entry, autofill entry, vault item
+
+**Password prompt**:
+What offers, over a corner of the **Page** the user just signed in to, to save the password, or to update the one saved under the same name. The user may say never for that site. A **Private tab** never offers.
+_Avoid_: save password bubble, password infobar
+
+**Login list**:
+The list of **Saved logins** the browser opens under the login field the user went into, to fill the form with the one they choose.
+_Avoid_: autofill dropdown, suggestions popup
+
+**Password source**:
+Somewhere the logins offered on a page come from: the browser's own store of **Saved logins**, or a password manager the user turned on in the settings, read through its command-line tool. The user unlocks a manager themselves; the browser never knows its master password.
+_Avoid_: password provider, vault, integration
+
 **Dialog**:
 What a **Page** says to the user or asks them through the browser, waiting for the answer before anything else in it goes on: a notice to read, a question answered yes or no, a line of text to give, or whether to leave it while what was done in it may be lost.
 _Avoid_: alert, popup, modal, message box
