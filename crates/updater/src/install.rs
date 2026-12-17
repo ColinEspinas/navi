@@ -25,6 +25,7 @@ use std::{
     io,
     path::{Path, PathBuf},
     process::Command,
+    thread,
     time::{Duration, Instant},
 };
 
@@ -480,11 +481,30 @@ impl Updates {
     /// started with [`Install::start`]. `None` when no version is ready, or
     /// when the one that was could not be installed: then `install` is as
     /// it was, and the version is noted as failed.
-    pub fn install(&self, install: &Install, running: Version) -> Option<Version> {
+    pub fn install(
+        &self,
+        install: &Install,
+        running: Version,
+        patience: Duration,
+    ) -> Option<Version> {
         let version = self.ready(running)?;
-        let result = install
-            .exchanges(&self.unpacked(version))
-            .and_then(|exchanges| exchange(&exchanges, &install.previous()));
+        // A browser that has just quit lets go of its files a moment after
+        // it lets go of the profile: the processes it started end after it.
+        // An exchange that fails puts everything back, so it is tried again
+        // while a file is held, for as long as `patience` allows.
+        let until = Instant::now() + patience;
+        let result = loop {
+            let result = install
+                .exchanges(&self.unpacked(version))
+                .and_then(|exchanges| exchange(&exchanges, &install.previous()));
+            match result {
+                Err(error) if is_held(&error) && Instant::now() < until => {
+                    log::debug!("a file of the installed version is still held: {error}");
+                    thread::sleep(HELD_PAUSE);
+                }
+                result => break result,
+            }
+        };
         // Ready no more, whichever way it went.
         let _ = fs::remove_file(self.folder.join(READY));
         let _ = fs::remove_dir_all(self.unpacked(version));
@@ -501,6 +521,21 @@ impl Updates {
             }
         }
     }
+}
+
+/// How long an install waits before it tries again a file that is held.
+const HELD_PAUSE: Duration = Duration::from_millis(250);
+
+/// Whether `error` says a file is held by a program, which may let go of
+/// it: on Windows, a file a running program has open cannot be moved.
+fn is_held(error: &io::Error) -> bool {
+    // Windows' "sharing violation" and "lock violation".
+    const SHARING: i32 = 32;
+    const LOCK: i32 = 33;
+    matches!(
+        error.kind(),
+        io::ErrorKind::PermissionDenied | io::ErrorKind::ResourceBusy
+    ) || matches!(error.raw_os_error(), Some(SHARING | LOCK))
 }
 
 /// The one folder in `folder`, when nothing else is in it.
@@ -667,6 +702,36 @@ mod tests {
         Install::of(Layout::Folder, &place.join("navi.exe")).expect("an install")
     }
 
+    /// A program that is ending still has a file of the installed version
+    /// open: the install waits for it to let go.
+    #[cfg(windows)]
+    #[test]
+    fn an_install_waits_for_a_file_that_is_held_to_be_let_go() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+
+        let folder = tempfile::tempdir().expect("folder");
+        let updates = updates(folder.path());
+        let install = installed(folder.path());
+        let digest = archive_of(&updates, NEW, &[("navi.exe", "new program")]);
+        updates.unpack(NEW, &digest).expect("it unpacks");
+        // Open and shared with nobody, as a running program has its own.
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(install.place.join("navi.exe"))
+            .expect("held");
+        let letting_go = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(600));
+            drop(held);
+        });
+        assert_eq!(
+            updates.install(&install, OLD, Duration::from_secs(10)),
+            Some(NEW)
+        );
+        letting_go.join().expect("let go");
+        assert_eq!(read(&install.place.join("navi.exe")), "new program");
+    }
+
     #[test]
     fn a_version_is_unpacked_checked_and_put_in_the_place_of_the_one_installed() {
         let folder = tempfile::tempdir().expect("folder");
@@ -689,7 +754,7 @@ mod tests {
         assert!(!updates.folder.join("0.2.0.zip").exists());
         assert_eq!(read(&install.place.join("navi.exe")), "old program");
 
-        assert_eq!(updates.install(&install, OLD), Some(NEW));
+        assert_eq!(updates.install(&install, OLD, Duration::ZERO), Some(NEW));
         assert_eq!(read(&install.place.join("navi.exe")), "new program");
         assert_eq!(read(&install.place.join("libcef.dll")), "new engine");
         assert_eq!(read(&install.place.join("locales/en.pak")), "new words");
@@ -698,7 +763,7 @@ mod tests {
         assert_eq!(read(&install.place.join("gone-in-the-new.dll")), "old only");
         // Nothing is ready any more, and what was set aside goes.
         assert_eq!(updates.ready(OLD), None);
-        assert_eq!(updates.install(&install, OLD), None);
+        assert_eq!(updates.install(&install, OLD, Duration::ZERO), None);
         assert_eq!(install.set_aside().len(), 1);
         install.tidy();
         assert!(install.set_aside().is_empty());
@@ -777,7 +842,7 @@ mod tests {
             layout: Layout::Folder,
             place: folder.path().join("nowhere"),
         };
-        assert_eq!(updates.install(&nowhere, OLD), None);
+        assert_eq!(updates.install(&nowhere, OLD, Duration::ZERO), None);
         let (version, reason) = updates.failed().expect("it is noted");
         assert_eq!(version, NEW);
         assert!(!reason.is_empty());

@@ -44,6 +44,7 @@ mod tab_face;
 mod tab_menu;
 mod tab_strip;
 mod top_bar;
+mod update_button;
 mod updating;
 mod window_controls;
 
@@ -132,16 +133,15 @@ fn hold_profile(
     let ready = install.is_ok() && updates.ready(running).is_some();
     // A browser started by one that is quitting waits for it to be gone
     // before anything of it runs, a version to install or not.
-    let alone = (ready || Lock::after_quit()).then(|| {
-        let wait = if Lock::after_quit() {
-            QUIT_WAIT
-        } else {
-            Duration::ZERO
-        };
-        Lock::alone(profile.directory(), wait)
-    });
+    // It waits as long again for the files the one quitting had open.
+    let wait = if Lock::after_quit() {
+        QUIT_WAIT
+    } else {
+        Duration::ZERO
+    };
+    let alone = (ready || Lock::after_quit()).then(|| Lock::alone(profile.directory(), wait));
     if let (Some(Some(_)), Ok(install)) = (&alone, install)
-        && updates.install(install, running).is_some()
+        && updates.install(install, running, wait).is_some()
     {
         // Let go before the new version wants it.
         drop(alone);
