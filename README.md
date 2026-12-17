@@ -104,8 +104,21 @@ Windows only for now. What works today:
   link: open it in a new tab, download it, copy its address. On an image:
   open it, save it, copy its address. On selected text: copy it, or search
   for it. In a field: cut, copy, paste, select all. Elsewhere: back, forward,
-  reload, print. Always: inspect what was pointed at in the developer tools. The
-  arrows move in it, Enter takes an action and Escape closes it.
+  reload, print. Always: inspect what was pointed at in the developer tools.
+- The menus are drawn by the browser, and keep the ways of the system all
+  the same. One opens as the button comes up on Windows, and as it goes
+  down elsewhere. The menu key or `Shift+F10` asks for the menu of where
+  the user is in a page or in a text field: it is there at once, its first
+  action under the highlight. In a menu the arrows move, Home and End go to
+  the first and the last action, a letter goes to the next action that
+  starts with it, Enter or Space takes the action and Escape closes the
+  menu. A menu closes when the window is no longer the one in front, or is
+  made another size.
+- The browser's own text fields (the command bar, the find bar, the search
+  of the history, what a prompt asks to be typed) have the menu of a field
+  in a page: cut, copy, paste, select all. The field keeps the keys while
+  its menu is open, and gets none of them: a key that is not the menu's
+  closes the menu.
 - A tab's menu: the other button on a tab, in the sidebar or in the strip,
   opens the same kind of menu for that tab, which need not be the one in
   view: reload it, duplicate it, pin or unpin it, copy its address, close
@@ -176,6 +189,9 @@ Windows only for now. What works today:
   same, so those with a dark version show it.
 
 Not built yet: mods, changing the keymap, a password store, Linux and macOS.
+On macOS the menus are to be the system's own, as its users expect of every
+application; on Windows and Linux they stay the browser's, as they are in
+the browsers of those systems.
 A download under way ends when the browser is closed: the list names it as
 not finished at the next start, and there is no way yet to take it up again.
 

@@ -10,7 +10,7 @@ use crate::{
     navigation::shortcut,
 };
 use browser_core::{Command, Keymap};
-use engine::{Edit, Pointed};
+use engine::{Edit, Editable, Pointed};
 
 /// The most of a selected text that the menu repeats.
 const QUOTED: usize = 24;
@@ -52,23 +52,8 @@ pub fn groups(pointed: &Pointed, here: Here, keymap: &Keymap) -> Vec<Vec<Item>> 
             ),
         ]);
     }
-    // The keys of these are the page's own, not the keymap's: every page
-    // has them.
     if let Some(field) = pointed.field {
-        groups.push(vec![
-            Item::new("Cut", Action::Edit(Edit::Cut))
-                .keys(Some("Ctrl+X"))
-                .enabled(field.can_cut),
-            Item::new("Copy", Action::Edit(Edit::Copy))
-                .keys(Some("Ctrl+C"))
-                .enabled(field.can_copy),
-            Item::new("Paste", Action::Edit(Edit::Paste))
-                .keys(Some("Ctrl+V"))
-                .enabled(field.can_paste),
-            Item::new("Select all", Action::Edit(Edit::SelectAll))
-                .keys(Some("Ctrl+A"))
-                .enabled(field.can_select_all),
-        ]);
+        groups.push(edits(field));
     } else if let Some(selection) = pointed.selection.as_deref().map(one_line) {
         groups.push(vec![
             Item::new("Copy", Action::Edit(Edit::Copy)).keys(Some("Ctrl+C")),
@@ -91,6 +76,27 @@ pub fn groups(pointed: &Pointed, here: Here, keymap: &Keymap) -> Vec<Vec<Item>> 
     }
     groups.push(vec![Item::new("Inspect", Action::Inspect(pointed.at))]);
     groups
+}
+
+/// What can be done to the text of a field the user writes in: one in a
+/// page, or one of the browser's own, which has the same menu.
+///
+/// The keys of these are not the keymap's: every field has them.
+pub fn edits(field: Editable) -> Vec<Item> {
+    vec![
+        Item::new("Cut", Action::Edit(Edit::Cut))
+            .keys(Some("Ctrl+X"))
+            .enabled(field.can_cut),
+        Item::new("Copy", Action::Edit(Edit::Copy))
+            .keys(Some("Ctrl+C"))
+            .enabled(field.can_copy),
+        Item::new("Paste", Action::Edit(Edit::Paste))
+            .keys(Some("Ctrl+V"))
+            .enabled(field.can_paste),
+        Item::new("Select all", Action::Edit(Edit::SelectAll))
+            .keys(Some("Ctrl+A"))
+            .enabled(field.can_select_all),
+    ]
 }
 
 /// A text on one line: its runs of blanks, line ends among them, are one

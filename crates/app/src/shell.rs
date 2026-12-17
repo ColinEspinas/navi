@@ -56,12 +56,12 @@ use browser_core::{
     suggest::{self, Sources, Suggestion},
 };
 use engine::{
-    Dialog, DialogAnswer, DialogRequestId, DownloadEnd, DownloadEvent, DownloadId, Engine,
-    FetchError, FetchId, HostWindow, Leaving, LoadFailure, PageEvent, PageId, Permission,
+    Dialog, DialogAnswer, DialogRequestId, DownloadEnd, DownloadEvent, DownloadId, Edit, Editable,
+    Engine, FetchError, FetchId, HostWindow, Leaving, LoadFailure, PageEvent, PageId, Permission,
     PermissionAnswer, PermissionRequestId, Pointed, SignInRequestId, Stoppage, Zoom,
 };
 use fndn::{
-    ActiveTheme as _,
+    ActiveTheme as _, TextEdit, TextField, TextFieldMenu,
     motion::{self, Timing},
     tokens,
 };
@@ -226,7 +226,7 @@ pub type IntentHandler = Rc<dyn Fn(Intent, &mut Window, &mut App)>;
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Keyboard {
     Bar,
-    /// The menu of this tab's page.
+    /// The menu of this tab, or of its page.
     Menu(TabId),
     /// The permission prompt over this tab's page.
     Prompt(TabId),
@@ -243,12 +243,7 @@ enum Keyboard {
 /// A context menu, open where the user asked for it.
 #[derive(Clone)]
 struct Menu {
-    /// The tab it is about: the one whose page was pointed at, or the one
-    /// pointed at among the tabs.
-    tab: TabId,
-    /// It is about a place in the tab's page, and goes when that page is
-    /// no longer the one in view.
-    of_page: bool,
+    about: About,
     /// Where in the window.
     at: Point<Pixels>,
     groups: Vec<Vec<context_menu::Item>>,
@@ -256,10 +251,36 @@ struct Menu {
     highlighted: Option<usize>,
 }
 
+/// What a menu is about.
+#[derive(Clone)]
+enum About {
+    /// A tab, pointed at among the tabs.
+    Tab(TabId),
+    /// A place in this tab's page. The menu goes when that page is no
+    /// longer the one in view.
+    Page(TabId),
+    /// A text field of the browser's own. The field keeps the keys, so that
+    /// nothing changes for what holds it: the shell hears them first, and
+    /// has the menu's go to the menu.
+    Field(Entity<TextField>),
+}
+
 /// How near the window's edges a menu may come.
 const MENU_MARGIN: f32 = 8.;
 
 impl Menu {
+    /// The tab the menu is about, or whose page it is about.
+    fn tab(&self) -> Option<TabId> {
+        match self.about {
+            About::Tab(tab) | About::Page(tab) => Some(tab),
+            About::Field(_) => None,
+        }
+    }
+
+    fn is_of_field(&self) -> bool {
+        matches!(self.about, About::Field(_))
+    }
+
     fn item(&self, action: usize) -> Option<&context_menu::Item> {
         self.groups.iter().flatten().nth(action)
     }
@@ -463,6 +484,24 @@ impl Shell {
         // The system went light or dark: the settings say whether to follow.
         cx.observe_window_appearance(window, |shell, window, cx| {
             shell.apply_appearance(window, cx);
+        })
+        .detach();
+        // The text fields of the browser's own ask the shell for their menu.
+        let shell = cx.weak_entity();
+        fndn::on_text_field_menu(cx, move |asked, window, cx| {
+            let _ = shell.update(cx, |shell, cx| {
+                shell.open_field_menu(asked, cx);
+                shell.settle(window, cx);
+            });
+        });
+        // While such a menu is open, no key is the field's: none moves its
+        // caret or changes its text behind the menu.
+        let shell = cx.weak_entity();
+        cx.intercept_keystrokes(move |_, _, cx| {
+            let held = shell.read_with(cx, |shell, _| shell.field_menu_takes_keys());
+            if held.unwrap_or(false) {
+                cx.stop_propagation();
+            }
         })
         .detach();
         let shell = cx.weak_entity();
@@ -805,10 +844,25 @@ impl Shell {
             Intent::ChooseInMenu(action) => {
                 let chosen = self.menu.take().and_then(|menu| {
                     let item = menu.item(action).filter(|item| item.enabled)?;
-                    Some((menu.tab, item.action.clone()))
+                    let action = item.action.clone();
+                    Some((menu.about, action))
                 });
-                if let Some((tab, action)) = chosen {
-                    return self.take(tab, action, window, cx);
+                match chosen {
+                    Some((About::Tab(tab) | About::Page(tab), action)) => {
+                        return self.take(tab, action, window, cx);
+                    }
+                    // A field's menu offers what is done to its text, and
+                    // no more.
+                    Some((About::Field(field), Action::Edit(edit))) => {
+                        let edit = match edit {
+                            Edit::Cut => TextEdit::Cut,
+                            Edit::Copy => TextEdit::Copy,
+                            Edit::Paste => TextEdit::Paste,
+                            Edit::SelectAll => TextEdit::SelectAll,
+                        };
+                        field.update(cx, |field, cx| field.edit(edit, window, cx));
+                    }
+                    Some((About::Field(_), _)) | None => {}
                 }
             }
             Intent::DismissMenu => self.menu = None,
@@ -1469,13 +1523,15 @@ impl Shell {
         }
         // A menu goes with what it is about, and closes for the command
         // bar.
-        if let Some(menu) = &self.menu
-            && (self.bar.is_some()
-                || self.session.tab(menu.tab).is_none()
-                // A page that is not shown, another being in view or this one
-                // having stopped working, has no place to have a menu at.
-                || (menu.of_page && shown != Some(menu.tab)))
-        {
+        let gone = self.menu.as_ref().is_some_and(|menu| match menu.about {
+            About::Tab(tab) => self.bar.is_some() || self.session.tab(tab).is_none(),
+            // A page that is not shown, another being in view or this one
+            // having stopped working, has no place to have a menu at.
+            About::Page(tab) => self.bar.is_some() || shown != Some(tab),
+            // The command bar's own field has a menu as any other has.
+            About::Field(_) => false,
+        });
+        if gone {
             self.menu = None;
         }
         // The keys leave the prompt with its question, and for the command
@@ -1735,8 +1791,7 @@ impl Shell {
         let groups = page_menu::groups(&pointed, here, &self.keymap);
         let highlighted = with_keys.then(|| context_menu::first(&groups)).flatten();
         self.menu = Some(Menu {
-            tab,
-            of_page: true,
+            about: About::Page(tab),
             at: self.pages.in_window(pointed.at),
             groups,
             highlighted,
@@ -1754,12 +1809,41 @@ impl Shell {
         };
         self.by_keyboard = false;
         self.menu = Some(Menu {
-            tab,
-            of_page: false,
+            about: About::Tab(tab),
             at,
             groups,
             highlighted: None,
         });
+    }
+
+    /// Opens the menu of a text field of the browser's own: what can be
+    /// done to its text, as in the menu of a field in a page.
+    fn open_field_menu(&mut self, asked: TextFieldMenu, cx: &App) {
+        let field = asked.field.read(cx);
+        let groups = vec![page_menu::edits(Editable {
+            can_cut: field.can(TextEdit::Cut, cx),
+            can_copy: field.can(TextEdit::Copy, cx),
+            can_paste: field.can(TextEdit::Paste, cx),
+            can_select_all: field.can(TextEdit::SelectAll, cx),
+        })];
+        self.by_keyboard = asked.with_keys;
+        let highlighted = asked
+            .with_keys
+            .then(|| context_menu::first(&groups))
+            .flatten();
+        self.menu = Some(Menu {
+            about: About::Field(asked.field),
+            at: asked.at,
+            groups,
+            highlighted,
+        });
+    }
+
+    /// Whether a key goes no further than the menu of a text field: the
+    /// field has the keys, and none of them is the field's while its menu
+    /// is open.
+    fn field_menu_takes_keys(&self) -> bool {
+        self.menu.as_ref().is_some_and(Menu::is_of_field)
     }
 
     /// Takes an action of a menu about `tab`.
@@ -1805,8 +1889,9 @@ impl Shell {
     }
 
     fn keyboard_owner(&self) -> Keyboard {
-        if let (None, Some(menu)) = (self.bar, &self.menu) {
-            return Keyboard::Menu(menu.tab);
+        // The menu of a text field leaves the keys where they are.
+        if let (None, Some(tab)) = (self.bar, self.menu.as_ref().and_then(Menu::tab)) {
+            return Keyboard::Menu(tab);
         }
         if let (None, Some(request)) = (self.bar, self.typing) {
             return Keyboard::Waited(request);
@@ -2165,6 +2250,9 @@ impl Shell {
         self.by_keyboard = window.last_input_was_keyboard();
         match event {
             CommandBarEvent::Edited => return self.offer_suggestions(cx),
+            // A press beside the bar while its field's menu is open is on
+            // the menu, which is not drawn inside the bar.
+            CommandBarEvent::Dismissed if self.field_menu_takes_keys() => return,
             CommandBarEvent::Dismissed => {}
             CommandBarEvent::Chosen(Suggestion::SwitchToTab { tab, .. }) => {
                 self.session.activate(*tab)
@@ -2207,6 +2295,28 @@ impl Shell {
             cx.stop_propagation();
             self.by_keyboard = true;
             cx.notify();
+            return;
+        }
+        // The menu of a text field has no keys of its own: they are the
+        // field's, and heard here on their way to it.
+        let Some(menu) = self.menu.as_ref().filter(|menu| menu.is_of_field()) else {
+            return;
+        };
+        let items: Vec<&context_menu::Item> = menu.groups.iter().flatten().collect();
+        match context_menu::keyed(event, &items, menu.highlighted) {
+            Some(intent) => {
+                cx.stop_propagation();
+                self.by_keyboard = true;
+                if let Some(intent) = intent {
+                    self.handle(intent, window, cx);
+                }
+            }
+            // Any other key closes the menu, and does what it does.
+            None => {
+                self.by_keyboard = true;
+                self.menu = None;
+                cx.notify();
+            }
         }
     }
 
@@ -2632,7 +2742,7 @@ impl Render for Shell {
                             menu.groups.clone(),
                             self.menu.as_ref().and_then(|menu| menu.highlighted),
                             menu_open,
-                            self.menu_focus.clone(),
+                            (!menu.is_of_field()).then(|| self.menu_focus.clone()),
                             on_menu_intent,
                         );
                         // While it is open nothing else is under the pointer:

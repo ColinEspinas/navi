@@ -2,9 +2,10 @@
 //! where the pointer is.
 //!
 //! What a menu offers is its caller's to say, as groups of [`Item`]s: see
-//! [`crate::page_menu`] for a place in a page and [`crate::tab_menu`] for
-//! a tab. The menu itself is fndn's, and decides nothing: it tells the shell
-//! which action was pointed at or chosen, as an [`Intent`].
+//! [`crate::page_menu`] for a place in a page or a text field of the
+//! browser's own, and [`crate::tab_menu`] for a tab. The menu itself is
+//! fndn's, and decides nothing: it tells the shell which action was pointed
+//! at or chosen, as an [`Intent`].
 //!
 //! While it is open the keys are the menu's: the arrows move over the
 //! actions that can be taken, Home and End go to the first and the last of
@@ -26,9 +27,8 @@ use gpui::{
 };
 
 /// Whether a menu is asked for as the pointer's other button goes down,
-/// rather than as it comes up. Each system has its way, which its users'
-/// hands know: Windows asks on the way up, the others on the way down.
-pub const ASKED_ON_PRESS: bool = !cfg!(target_os = "windows");
+/// rather than as it comes up: the way of the system, which fndn knows.
+pub const ASKED_ON_PRESS: bool = MenuPanel::ASKED_ON_PRESS;
 
 /// What an action of a menu does. Those of a tab's menu are done to that
 /// tab, those of a page's to the page it was asked in.
@@ -146,23 +146,48 @@ fn letter_of(event: &KeyDownEvent) -> Option<char> {
     }
 }
 
+/// What a key means to an open menu whose highlight is on `highlighted`.
+/// `None` for a key that is not the menu's. A key of the menu may have
+/// nothing to do: Enter with the highlight nowhere, a letter no action
+/// starts with.
+pub fn keyed(
+    event: &KeyDownEvent,
+    items: &[&Item],
+    highlighted: Option<usize>,
+) -> Option<Option<Intent>> {
+    let intent = match event.keystroke.key.as_str() {
+        "down" => Intent::PointInMenu(step(items, highlighted, true)),
+        "up" => Intent::PointInMenu(step(items, highlighted, false)),
+        "home" => Intent::PointInMenu(step(items, None, true)),
+        "end" => Intent::PointInMenu(step(items, None, false)),
+        "enter" | "space" => return Some(highlighted.map(Intent::ChooseInMenu)),
+        "escape" => Intent::DismissMenu,
+        _ => {
+            let to = typed(items, highlighted, letter_of(event)?);
+            return Some(to.map(|to| Intent::PointInMenu(Some(to))));
+        }
+    };
+    Some(Some(intent))
+}
+
 #[derive(IntoElement)]
 pub struct ContextMenu {
     groups: Vec<Vec<Item>>,
     highlighted: Option<usize>,
     /// The menu is open: one that is leaving takes neither keys nor presses.
     open: bool,
-    focus: FocusHandle,
+    focus: Option<FocusHandle>,
     on_intent: IntentHandler,
 }
 
 impl ContextMenu {
-    /// `focus` is what has the keys while the menu is open.
+    /// `focus` is what has the keys while the menu is open. Without one the
+    /// menu takes no keys: whoever has them asks [`keyed`] what they mean.
     pub fn new(
         groups: Vec<Vec<Item>>,
         highlighted: Option<usize>,
         open: bool,
-        focus: FocusHandle,
+        focus: Option<FocusHandle>,
         on_intent: IntentHandler,
     ) -> Self {
         Self {
@@ -192,26 +217,14 @@ impl RenderOnce for ContextMenu {
             let highlighted = self.highlighted;
             move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
                 let items: Vec<&Item> = items.iter().collect();
-                let intent = match event.keystroke.key.as_str() {
-                    "down" => Intent::PointInMenu(step(&items, highlighted, true)),
-                    "up" => Intent::PointInMenu(step(&items, highlighted, false)),
-                    "home" => Intent::PointInMenu(step(&items, None, true)),
-                    "end" => Intent::PointInMenu(step(&items, None, false)),
-                    "enter" | "space" => match highlighted {
-                        Some(action) => Intent::ChooseInMenu(action),
-                        None => return,
-                    },
-                    "escape" => Intent::DismissMenu,
-                    _ => match letter_of(event).map(|letter| typed(&items, highlighted, letter)) {
-                        // A letter no action starts with moves nothing, and
-                        // goes no further: the keys are the menu's.
-                        Some(None) => return cx.stop_propagation(),
-                        Some(to) => Intent::PointInMenu(to),
-                        None => return,
-                    },
+                let Some(intent) = keyed(event, &items, highlighted) else {
+                    return;
                 };
+                // A key of the menu goes no further, whatever it did.
                 cx.stop_propagation();
-                tell(intent, window, cx);
+                if let Some(intent) = intent {
+                    tell(intent, window, cx);
+                }
             }
         };
 
@@ -234,8 +247,9 @@ impl RenderOnce for ContextMenu {
         let dismiss = intent(&self.on_intent);
         div()
             .id("context-menu")
-            .track_focus(&self.focus)
-            .on_key_down(on_key)
+            .when_some(self.focus, |menu, focus| {
+                menu.track_focus(&focus).on_key_down(on_key)
+            })
             // The highlight leaves with the pointer.
             .on_hover(move |hovered, window, cx| {
                 if !*hovered {
@@ -383,6 +397,34 @@ mod tests {
         assert_eq!(step(&items, Some(1), false), Some(3));
         let none = [item(false)];
         assert_eq!(step(&none.iter().collect::<Vec<_>>(), None, true), None);
+    }
+
+    #[test]
+    fn the_keys_of_a_menu_are_told_from_the_others() {
+        let key = |name: &'static str| KeyDownEvent {
+            keystroke: gpui::Keystroke::parse(name).expect("a key"),
+            is_held: false,
+            prefer_character_input: false,
+        };
+        let item = |label: &'static str| Item::new(label, Action::CloseTab);
+        let items = [item("Reload"), item("Close")];
+        let items: Vec<&Item> = items.iter().collect();
+        let keyed = |name: &'static str, highlighted| keyed(&key(name), &items, highlighted);
+        assert_eq!(
+            keyed("down", None),
+            Some(Some(Intent::PointInMenu(Some(0))))
+        );
+        assert_eq!(keyed("end", None), Some(Some(Intent::PointInMenu(Some(1)))));
+        assert_eq!(keyed("c", None), Some(Some(Intent::PointInMenu(Some(1)))));
+        assert_eq!(keyed("enter", Some(1)), Some(Some(Intent::ChooseInMenu(1))));
+        assert_eq!(keyed("escape", None), Some(Some(Intent::DismissMenu)));
+        // The menu's, with nothing to do: Enter on no action, a letter that
+        // starts none.
+        assert_eq!(keyed("enter", None), Some(None));
+        assert_eq!(keyed("x", None), Some(None));
+        // Not the menu's: an arrow that means nothing in it, a chord.
+        assert_eq!(keyed("left", None), None);
+        assert_eq!(keyed("ctrl-c", None), None);
     }
 
     #[test]
