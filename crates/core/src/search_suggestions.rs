@@ -7,10 +7,11 @@
 //! there, and the shell only asks it for a user who turned this on.
 
 use crate::{
-    address::{self, Destination, SearchEngine},
+    address::{self, Destination, Search, SearchEngine},
     suggest::Suggestion,
 };
 use serde_json::Value;
+use std::sync::Arc;
 
 /// The longest text an engine is asked about, and the longest search taken
 /// from its answer. A longer text was pasted more likely than typed, and is
@@ -23,13 +24,13 @@ const SEARCHES: usize = 5;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Question {
     query: String,
-    engine: &'static SearchEngine,
+    engine: Arc<SearchEngine>,
     url: String,
 }
 
 impl Question {
-    /// The question that `typed` makes for `search`, the engine a plain
-    /// search goes to. `None` when nothing may be sent:
+    /// The question that `typed` makes for the engine a plain search goes
+    /// to in `search`. `None` when nothing may be sent:
     ///
     /// - nothing is typed, or blanks only;
     /// - the text is an address: where the user goes is not the engine's to
@@ -41,7 +42,7 @@ impl Question {
     ///   would make of it;
     /// - the text is longer than an engine completes;
     /// - the engine is not known to suggest anything.
-    pub fn of(typed: &str, search: &'static SearchEngine) -> Option<Self> {
+    pub fn of(typed: &str, search: &Search) -> Option<Self> {
         let typed = typed.trim();
         if typed.chars().count() > LENGTH {
             return None;
@@ -65,8 +66,8 @@ impl Question {
     }
 
     /// The engine that is asked.
-    pub fn engine(&self) -> &'static SearchEngine {
-        self.engine
+    pub fn engine(&self) -> &Arc<SearchEngine> {
+        &self.engine
     }
 
     /// Whether `row`, suggested for an earlier text, still completes this
@@ -112,7 +113,7 @@ impl Question {
             .map(|query| {
                 Suggestion::Go(Destination::Search {
                     query,
-                    engine: self.engine,
+                    engine: self.engine.clone(),
                 })
             })
             .collect()
@@ -135,14 +136,19 @@ fn suggested(answer: &[u8]) -> Option<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::address::DEFAULT_SEARCH;
 
-    fn question(typed: &str) -> Option<Question> {
-        Question::of(typed, DEFAULT_SEARCH)
+    /// The engines the browser comes with, a plain search going to the one
+    /// with this bang.
+    fn search(chosen: &str) -> Search {
+        crate::mods::Mods::shipped().search(chosen)
     }
 
-    fn engine(bang: &str) -> &'static SearchEngine {
-        address::search_engine(bang).expect("a known engine")
+    fn question(typed: &str) -> Option<Question> {
+        Question::of(typed, &search("ddg"))
+    }
+
+    fn engine(bang: &str) -> Arc<SearchEngine> {
+        search(bang).chosen().clone()
     }
 
     /// The searches an answer to `typed` suggests.
@@ -153,7 +159,7 @@ mod tests {
             .into_iter()
             .map(|row| match row {
                 Suggestion::Go(Destination::Search { query, engine }) => {
-                    assert_eq!(engine, DEFAULT_SEARCH);
+                    assert_eq!(engine, super::tests::engine("ddg"));
                     query
                 }
                 other => panic!("{other:?} is not a search"),
@@ -167,8 +173,8 @@ mod tests {
             question(" rust book ").map(|question| question.url().to_string()),
             Some("https://duckduckgo.com/ac/?q=rust+book&type=list".into())
         );
-        let asked = Question::of("café", engine("g")).expect("text that may be sent");
-        assert_eq!(asked.engine(), engine("g"));
+        let asked = Question::of("café", &search("g")).expect("text that may be sent");
+        assert_eq!(*asked.engine(), engine("g"));
         assert_eq!(
             asked.url(),
             "https://www.google.com/complete/search?client=firefox&ie=utf-8&oe=utf-8&q=caf%C3%A9"
@@ -239,13 +245,13 @@ mod tests {
     #[test]
     fn an_engine_that_suggests_nothing_is_not_asked() {
         for bang in ["gh", "yt", "mdn", "crates", "npm"] {
-            assert_eq!(Question::of("rust", engine(bang)), None, "{bang}");
+            assert_eq!(Question::of("rust", &search(bang)), None, "{bang}");
         }
     }
 
     #[test]
     fn an_answer_suggests_searches_on_the_engine_asked() {
-        let asked = Question::of("ru", engine("w")).expect("text that may be sent");
+        let asked = Question::of("ru", &search("w")).expect("text that may be sent");
         assert_eq!(
             asked.answered(br#"["ru", ["Rust", "Ruby"]]"#),
             [
@@ -284,18 +290,18 @@ mod tests {
     #[test]
     fn a_search_suggested_earlier_may_still_complete_what_is_typed() {
         let asked = question("rust lan").expect("text that may be sent");
-        let search = |query: &str, engine| {
+        let row = |query: &str, bang: &str| {
             Suggestion::Go(Destination::Search {
                 query: query.into(),
-                engine,
+                engine: engine(bang),
             })
         };
-        assert!(asked.is_completed_by(&search("Rust Language", DEFAULT_SEARCH)));
-        assert!(!asked.is_completed_by(&search("rust labs", DEFAULT_SEARCH)));
+        assert!(asked.is_completed_by(&row("Rust Language", "ddg")));
+        assert!(!asked.is_completed_by(&row("rust labs", "ddg")));
         // What is typed has its own row.
-        assert!(!asked.is_completed_by(&search("rust lan", DEFAULT_SEARCH)));
+        assert!(!asked.is_completed_by(&row("rust lan", "ddg")));
         // Another engine's searches are not this one's.
-        assert!(!asked.is_completed_by(&search("rust language", engine("g"))));
+        assert!(!asked.is_completed_by(&row("rust language", "g")));
     }
 
     #[test]

@@ -45,6 +45,28 @@ impl Chord {
         chord
     }
 
+    /// Reads a chord as a mod writes one for every keyboard: as
+    /// `ctrl-shift-t` is read, with `primary` for the key that gives
+    /// commands at `keyboard`, Command on a Mac and Control elsewhere.
+    pub fn read_for(text: &str, keyboard: Keyboard) -> Result<Self, ParseChordError> {
+        let primary = match keyboard {
+            Keyboard::Mac => "cmd",
+            Keyboard::Pc => "ctrl",
+        };
+        // The key itself is last: only what comes before it is looked at.
+        let mut words: Vec<&str> = text.split('-').collect();
+        let held = words.len().saturating_sub(1);
+        for word in &mut words[..held] {
+            if *word == "primary" {
+                *word = primary;
+            }
+        }
+        words
+            .join("-")
+            .parse()
+            .map_err(|_| ParseChordError(text.to_string()))
+    }
+
     /// The chord as shown to someone at `keyboard`, its keys joined by `+`:
     /// `Ctrl+Shift+T`, or `⇧+⌘+T` on a Mac, where the keys that are held
     /// are shown by their signs and in the order its menus have them.
@@ -342,6 +364,25 @@ impl Keymap {
         self.commands.insert(chord, command);
     }
 
+    /// Changes what `chord` does, as a mod asks: it runs `command`, or
+    /// nothing at all for `None`. Given a command, it is the chord shown
+    /// next to it from now on, before the ones that ran it already.
+    ///
+    /// A chord that was the page's first stays so; any other is taken
+    /// before a page sees it.
+    pub fn rebind(&mut self, chord: Chord, command: Option<Command>) {
+        self.bindings.retain(|(bound, _)| *bound != chord);
+        match command {
+            Some(command) => {
+                self.bindings.insert(0, (chord.clone(), command));
+                self.commands.insert(chord, command);
+            }
+            None => {
+                self.commands.remove(&chord);
+            }
+        }
+    }
+
     pub fn command_for(&self, chord: &Chord) -> Option<Command> {
         self.commands.get(chord).copied()
     }
@@ -399,6 +440,60 @@ mod tests {
     fn the_minus_key_can_be_bound() {
         assert_eq!(chord("ctrl--"), Chord::new("-", true, false, false));
         assert_eq!(chord("-"), Chord::new("-", false, false, false));
+    }
+
+    #[test]
+    fn a_mod_writes_one_chord_for_every_keyboard() {
+        let read = |text: &str, keyboard| Chord::read_for(text, keyboard);
+        assert_eq!(
+            read("primary-shift-y", Keyboard::Pc),
+            Ok(chord("ctrl-shift-y"))
+        );
+        assert_eq!(
+            read("primary-shift-y", Keyboard::Mac),
+            Ok(chord("cmd-shift-y"))
+        );
+        assert_eq!(
+            read("shift-primary--", Keyboard::Mac),
+            Ok(chord("cmd-shift--"))
+        );
+        // Anything else is read as it always is.
+        assert_eq!(read("f5", Keyboard::Mac), Ok(chord("f5")));
+        assert_eq!(read("-", Keyboard::Pc), Ok(chord("-")));
+        assert_eq!(
+            read("ctrl-alt-left", Keyboard::Pc),
+            Ok(chord("ctrl-alt-left"))
+        );
+        // The key that gives commands is held once.
+        assert!(read("primary-ctrl-y", Keyboard::Pc).is_err());
+        assert!(read("hyper-y", Keyboard::Pc).is_err());
+    }
+
+    #[test]
+    fn a_chord_can_be_given_another_command_or_none() {
+        let mut keymap = Keymap::standard_for(Keyboard::Pc);
+        keymap.rebind(chord("ctrl-shift-y"), Some(Command::ShowHistory));
+        assert_eq!(
+            keymap.command_for(&chord("ctrl-shift-y")),
+            Some(Command::ShowHistory)
+        );
+        assert_eq!(
+            keymap.chord_for(Command::ShowHistory),
+            Some(&chord("ctrl-shift-y"))
+        );
+        assert!(
+            keymap
+                .reserved()
+                .any(|reserved| *reserved == chord("ctrl-shift-y"))
+        );
+
+        keymap.rebind(chord("ctrl-t"), None);
+        assert_eq!(keymap.command_for(&chord("ctrl-t")), None);
+        assert!(!keymap.chords().any(|bound| *bound == chord("ctrl-t")));
+
+        // A chord that is the page's first stays so under another command.
+        keymap.rebind(chord("ctrl-f"), Some(Command::ShowDownloads));
+        assert!(keymap.page_first().any(|first| *first == chord("ctrl-f")));
     }
 
     #[test]

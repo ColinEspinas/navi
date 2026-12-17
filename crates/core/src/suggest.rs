@@ -2,7 +2,7 @@
 
 use crate::{
     BuiltIn, Command, History, Session, TabId,
-    address::{self, Destination, SearchEngine},
+    address::{self, Destination, Search},
     history::Timestamp,
 };
 
@@ -17,8 +17,9 @@ const COMMAND_QUERY_LENGTH: usize = 2;
 pub struct Sources<'a> {
     pub session: &'a Session,
     pub history: &'a History,
-    /// The engine a search without a bang goes to.
-    pub search: &'static SearchEngine,
+    /// The sites that can be searched, and the one a search without a bang
+    /// goes to.
+    pub search: &'a Search,
     pub now: Timestamp,
 }
 
@@ -155,7 +156,7 @@ mod tests {
         let sources = Sources {
             session,
             history,
-            search: address::DEFAULT_SEARCH,
+            search: &crate::mods::Mods::shipped().search("ddg"),
             now,
         };
         super::suggestions(input, &sources, limit)
@@ -257,18 +258,18 @@ mod tests {
 
     #[test]
     fn a_plain_search_goes_to_the_engine_of_the_sources() {
-        let wikipedia = address::search_engine("w").expect("a known engine");
+        let wikipedia = crate::mods::Mods::shipped().search("w");
         let sources = Sources {
             session: &Session::new(),
             history: &History::new(),
-            search: wikipedia,
+            search: &wikipedia,
             now: NOW,
         };
         assert_eq!(
             super::suggestions("rust book", &sources, 8),
             [Suggestion::Go(Destination::Search {
                 query: "rust book".into(),
-                engine: wikipedia
+                engine: wikipedia.chosen().clone()
             })]
         );
     }

@@ -24,9 +24,10 @@ use crate::{
 use blocker::Ledger;
 use browser_core::{
     Command, Keymap, Permissions, Settings,
-    address::{SEARCH_ENGINES, SearchEngine},
+    address::{Search, SearchEngine},
     blocking::{Category, Region, SiteRule},
     calendar::Clock,
+    mods::{Mod, Mods, Origin},
     settings::{Appearance, Languages, Layout, Motion},
 };
 use choices::{Choices, window_picture};
@@ -56,14 +57,16 @@ pub enum Section {
     General,
     Appearance,
     Privacy,
+    Mods,
     Shortcuts,
 }
 
 impl Section {
-    const ALL: [Section; 4] = [
+    const ALL: [Section; 5] = [
         Section::General,
         Section::Appearance,
         Section::Privacy,
+        Section::Mods,
         Section::Shortcuts,
     ];
 
@@ -72,6 +75,7 @@ impl Section {
             Section::General => "General",
             Section::Appearance => "Appearance",
             Section::Privacy => "Privacy",
+            Section::Mods => "Mods",
             Section::Shortcuts => "Shortcuts",
         }
     }
@@ -134,6 +138,10 @@ pub struct SettingsPage {
     /// time, and is found as it was left.
     section: Section,
     settings: Settings,
+    /// The sites the mods have the command bar search.
+    search: Search,
+    /// Every mod, the shipped ones first.
+    mods: Vec<Mod>,
     pages_remembered: usize,
     /// How many downloads that have ended are in the list.
     downloads_remembered: usize,
@@ -161,7 +169,7 @@ impl SettingsPage {
     pub fn new(
         section: Section,
         settings: &Settings,
-        pages_remembered: usize,
+        mods: &Mods,
         blocking: BlockingReport,
         permissions: &Permissions,
         keymap: &Keymap,
@@ -170,7 +178,9 @@ impl SettingsPage {
         Self {
             section,
             settings: settings.clone(),
-            pages_remembered,
+            search: mods.search(settings.search()),
+            mods: mods.list().to_vec(),
+            pages_remembered: 0,
             downloads_remembered: 0,
             blocking,
             decided: permissions
@@ -196,6 +206,12 @@ impl SettingsPage {
         }
     }
 
+    /// Says how many pages the history remembers.
+    pub fn pages_remembered(mut self, pages: usize) -> Self {
+        self.pages_remembered = pages;
+        self
+    }
+
     /// Says how many downloads that have ended are in the list.
     pub fn downloads_remembered(mut self, downloads: usize) -> Self {
         self.downloads_remembered = downloads;
@@ -219,23 +235,33 @@ impl SettingsPage {
     fn general(&self) -> Vec<AnyElement> {
         let reopen = self.change(|settings, on| settings.restore_tabs = on == 1);
         let suggest = self.change(|settings, on| settings.search_suggestions = on == 1);
-        let engine = self.settings.search_engine();
-        let engines = SEARCH_ENGINES
+        let engine = self.search.chosen().clone();
+        let offered = self.search.engines().to_vec();
+        let (settings, on_intent) = (self.settings.clone(), self.on_intent.clone());
+        let engines = offered
             .iter()
             .fold(
                 Select::new(
                     "search-engine",
-                    SEARCH_ENGINES
+                    offered
                         .iter()
-                        .position(|candidate| candidate == engine)
+                        .position(|candidate| *candidate == engine)
                         .unwrap_or(0),
                     px(SELECT_WIDTH),
                 ),
-                |select, engine| select.option(engine.name),
+                |select, engine| select.option(engine.name.clone()),
             )
-            .on_change(
-                self.change(|settings, choice| settings.set_search_engine(&SEARCH_ENGINES[choice])),
-            );
+            .on_change({
+                let offered = offered.clone();
+                move |choice, window, cx| {
+                    let Some(chosen) = offered.get(choice) else {
+                        return;
+                    };
+                    let mut changed = settings.clone();
+                    changed.set_search_engine(chosen);
+                    on_intent(Intent::ChangeSettings(changed), window, cx);
+                }
+            });
         let languages = Languages::ALL
             .iter()
             .fold(
@@ -272,7 +298,7 @@ impl SettingsPage {
                     ),
                     SettingRow::new(
                         "Search suggestions",
-                        suggestions_hint(engine),
+                        suggestions_hint(&engine),
                         Switch::new("search-suggestions", self.settings.search_suggestions)
                             .on_change(move |on, window, cx| suggest(usize::from(on), window, cx)),
                     ),
@@ -766,13 +792,94 @@ impl SettingsPage {
         cards
     }
 
+    /// The mods: the user's, with the folder they are in, then the ones
+    /// the browser comes with. Each is turned on or off here, and says what
+    /// it adds, and what is wrong with its file when something is.
+    fn mods(&self) -> Vec<AnyElement> {
+        let row = |place: usize, one: &Mod| {
+            let (settings, on_intent) = (self.settings.clone(), self.on_intent.clone());
+            let id = one.id().to_string();
+            let switch =
+                Switch::new(("mod-on", place), one.is_on()).on_change(move |on, window, cx| {
+                    let mut changed = settings.clone();
+                    changed.set_mod_on(&id, on);
+                    on_intent(Intent::ChangeSettings(changed), window, cx);
+                });
+            let control = match one.origin() {
+                Origin::User => switch.into_any_element(),
+                // One the browser comes with is changed in a copy of it.
+                Origin::Shipped => {
+                    let (id, on_intent) = (one.id().to_string(), self.on_intent.clone());
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(tokens::SPACE_3))
+                        .child(
+                            Button::new(("copy-mod", place))
+                                .label("Copy to change")
+                                .size(ButtonSize::Sm)
+                                .shape(Shape::Rounded)
+                                .on_click(move |_, window, cx| {
+                                    on_intent(Intent::CopyShippedMod(id.clone()), window, cx)
+                                }),
+                        )
+                        .child(switch)
+                        .into_any_element()
+                }
+            };
+            SettingRow::new(one.name().to_string(), mod_hint(one), control).problem(
+                one.problem()
+                    .map(|problem| format!("Its mod.json is not followed: {problem}")),
+            )
+        };
+        let rows_of = |origin: Origin| -> Vec<SettingRow> {
+            self.mods
+                .iter()
+                .enumerate()
+                .filter(|(_, one)| one.origin() == origin)
+                .map(|(place, one)| row(place, one))
+                .collect()
+        };
+
+        let mut yours = rows_of(Origin::User);
+        let none_yet = yours.is_empty();
+        let on_intent = self.on_intent.clone();
+        yours.push(SettingRow::new(
+            "Mods folder",
+            "Each mod is a folder here with a mod.json in it. What you change is followed when \
+             you come back to the browser.",
+            Button::new("open-mods-folder")
+                .label("Open folder")
+                .size(ButtonSize::Sm)
+                .shape(Shape::Rounded)
+                .on_click(move |_, window, cx| on_intent(Intent::OpenModsFolder, window, cx)),
+        ));
+        vec![
+            card(
+                Card::new().title("Your mods").description(if none_yet {
+                    "None yet. A mod adds search engines, tracking parameters to take out of \
+                     links, or keys."
+                } else {
+                    "What you added to the browser, or changed about it."
+                }),
+                yours,
+            ),
+            card(
+                Card::new()
+                    .title("Shipped with Navi")
+                    .description("Part of the browser, and written as any mod is."),
+                rows_of(Origin::Shipped),
+            ),
+        ]
+    }
+
     fn shortcuts(&self, cx: &App) -> Vec<AnyElement> {
         let line = cx.theme().colors().line_soft;
         let last = self.shortcuts.len().saturating_sub(1);
         vec![
             Card::new()
                 .title("Keyboard shortcuts")
-                .description("They cannot be changed yet.")
+                .description("A mod can give a key to a command, or take one away.")
                 .children(self.shortcuts.iter().enumerate().map(|(index, shortcut)| {
                     div()
                         .flex()
@@ -806,6 +913,7 @@ impl RenderOnce for SettingsPage {
             Section::General => self.general(),
             Section::Appearance => self.appearance(cx),
             Section::Privacy => self.privacy(window, cx),
+            Section::Mods => self.mods(),
             Section::Shortcuts => self.shortcuts(cx),
         };
         let tabs = Section::ALL
@@ -857,7 +965,7 @@ impl RenderOnce for SettingsPage {
 /// What turning the search suggestions on does, with `engine` the one
 /// chosen: what is sent to it and when, said before anything is.
 fn suggestions_hint(engine: &SearchEngine) -> String {
-    let name = engine.name;
+    let name = &engine.name;
     if engine.suggests() {
         format!(
             "Sends what you type in the command bar to {name} as you type it, to list the \
@@ -866,6 +974,44 @@ fn suggestions_hint(engine: &SearchEngine) -> String {
     } else {
         format!("{name} has no suggestions to give: nothing is sent to it.")
     }
+}
+
+/// What a mod is and adds, in the words under its name.
+fn mod_hint(one: &Mod) -> String {
+    let adds = one.adds();
+    let counted = |count: usize, one: &str, many: &str| match count {
+        0 => None,
+        1 => Some(format!("1 {one}")),
+        count => Some(format!("{count} {many}")),
+    };
+    let parts: Vec<String> = [
+        counted(adds.search().len(), "search engine", "search engines"),
+        counted(
+            adds.tracking().len(),
+            "tracking parameter",
+            "tracking parameters",
+        ),
+        counted(adds.keys(), "key", "keys"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let added = match parts.as_slice() {
+        [] => "Adds nothing.".to_string(),
+        [one] => format!("Adds {one}."),
+        [first @ .., last] => format!("Adds {} and {last}.", first.join(", ")),
+    };
+    let mut hint = String::new();
+    if !one.description().is_empty() {
+        hint.push_str(one.description());
+        hint.push(' ');
+    }
+    hint.push_str(&added);
+    // A copy of a shipped mod: the user sees which one it replaced.
+    if one.origin() == Origin::User && Mods::shipped_manifest(one.id()).is_some() {
+        hint.push_str(" It stands in place of the one shipped with Navi.");
+    }
+    hint
 }
 
 /// What the choice of languages is between, naming the languages the

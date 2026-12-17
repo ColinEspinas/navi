@@ -28,6 +28,7 @@ mod pages;
 mod peek_card;
 mod permission_prompt;
 mod profile;
+mod profile_mods;
 mod quitting;
 mod search_suggestions;
 mod setting_row;
@@ -46,7 +47,6 @@ mod top_bar;
 mod window_controls;
 
 use blocking::Guard;
-use browser_core::tracking;
 use engine::{Config, Engine, Event, HostWindow, StartError};
 use futures::{
     FutureExt as _, StreamExt as _,
@@ -58,11 +58,11 @@ use gpui::{
     WeakEntity, WindowBackgroundAppearance, WindowBounds, WindowOptions, px, size,
 };
 use profile::Profile;
-use shell::Shell;
+use profile_mods::ProfileMods;
+use shell::{Opened, Shell};
 use std::{
     process::ExitCode,
     rc::Rc,
-    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -103,6 +103,9 @@ fn start(profile: Profile, cx: &mut App) -> anyhow::Result<()> {
     // The engine asks the guard from its first request on, and for each
     // document it shows.
     let guard = Guard::new(&settings, Guard::ledger_in(&profile.blocker_directory()));
+    // The mods say which tracking parameters links lose, from the first
+    // page on.
+    let mods = ProfileMods::open(profile.mods_directory(), settings.mods_off());
     let (sender, events) = mpsc::unbounded();
     let engine = match Engine::start(
         Config {
@@ -110,7 +113,7 @@ fn start(profile: Profile, cx: &mut App) -> anyhow::Result<()> {
             look: appearance::page_look(&settings, cx),
             request_filter: Some(guard.filter()),
             hider: Some(guard.hider()),
-            address_cleaner: Some(Arc::new(tracking::clean)),
+            address_cleaner: Some(mods.cleaner()),
             block_third_party_cookies: settings.block_third_party_cookies,
             languages: system::languages(settings.languages),
         },
@@ -145,8 +148,13 @@ fn start(profile: Profile, cx: &mut App) -> anyhow::Result<()> {
     cx.open_window(options, move |window, cx| {
         let host = HostWindow::of(window).expect("the window has a handle of its system");
         system::keep_out_of_menu_mode(window);
-        let shell =
-            cx.new(|cx| Shell::new(engine.clone(), host, profile, settings, guard, window, cx));
+        let opened = Opened {
+            profile,
+            settings,
+            mods,
+            guard,
+        };
+        let shell = cx.new(|cx| Shell::new(engine.clone(), host, opened, window, cx));
         // What the browser was started with: a link another program gives
         // to open, for instance. Switches are the engine's.
         let arguments: Vec<String> = std::env::args()

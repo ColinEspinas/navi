@@ -40,6 +40,7 @@ use crate::{
     peek_card::{self, PeekCard, Peeked},
     permission_prompt::{self, Asked, Choice, PermissionPrompt},
     profile::Profile,
+    profile_mods::ProfileMods,
     quitting::{Closed, Quitting},
     search_suggestions::{self, SearchSuggestions},
     settings_page::{BlockingReport, Section, SettingsPage},
@@ -55,7 +56,8 @@ use crate::{
 };
 use browser_core::{
     BuiltIn, Command, Downloads, History, Keymap, Permissions, Placement, Session, Settings, Tab,
-    TabId, address,
+    TabId,
+    address::{self, Search},
     calendar::Clock,
     downloads::DownloadState,
     permissions::{self, Decision},
@@ -198,6 +200,11 @@ pub enum Intent {
     ForgetBlockingCounts,
     /// Show another section of the settings.
     ShowSettingsSection(Section),
+    /// Show the folder the user's mods are in, in the system's file manager.
+    OpenModsFolder,
+    /// Put a copy of the shipped mod with this id among the user's, to be
+    /// changed, and show it.
+    CopyShippedMod(String),
     /// The pointer was pressed outside the panel of the downloads.
     DismissDownloads,
     /// Stop receiving this file.
@@ -273,6 +280,15 @@ enum About {
     Field(Entity<TextField>),
 }
 
+/// The keys shown next to the commands of the command bar: for each
+/// command that has one, the first chord that runs it.
+fn shortcuts_of(keymap: &Keymap) -> HashMap<Command, SharedString> {
+    Command::LISTED
+        .iter()
+        .filter_map(|command| Some((*command, keymap.chord_for(*command)?.to_string().into())))
+        .collect()
+}
+
 /// How near the window's edges a menu may come.
 const MENU_MARGIN: f32 = 8.;
 
@@ -299,6 +315,11 @@ pub struct Shell {
     session: Session,
     history: History,
     keymap: Keymap,
+    /// The mods of the profile, the browser's own among them.
+    mods: ProfileMods,
+    /// The sites the mods have the command bar search, a plain search
+    /// going to the one the settings choose.
+    search: Search,
     settings: Settings,
     pages: Pages,
     profile: Profile,
@@ -412,24 +433,36 @@ pub struct Shell {
     history_unsaved: bool,
 }
 
+/// What the browser read of the profile before it started its engine, and
+/// the shell goes on with.
+pub struct Opened {
+    pub profile: Profile,
+    pub settings: Settings,
+    pub mods: ProfileMods,
+    /// What keeps ads and trackers out of pages.
+    pub guard: Arc<Guard>,
+}
+
 impl Shell {
     pub fn new(
         engine: Rc<Engine>,
         host: HostWindow,
-        profile: Profile,
-        settings: Settings,
-        guard: Arc<Guard>,
+        opened: Opened,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let keymap = Keymap::standard();
+        let Opened {
+            profile,
+            settings,
+            mods,
+            guard,
+        } = opened;
+        let keymap = mods.mods().keymap(browser_core::Keyboard::here());
         engine.reserve_keys(keymap.reserved().map(keys::press_of_chord));
         engine.take_unused_keys(keymap.page_first().map(keys::press_of_chord));
+        let search = mods.mods().search(settings.search());
 
-        let shortcuts = Command::LISTED
-            .iter()
-            .filter_map(|command| Some((*command, keymap.chord_for(*command)?.to_string().into())))
-            .collect();
+        let shortcuts = shortcuts_of(&keymap);
         let command_bar = cx.new(|cx| CommandBar::new(shortcuts, window, cx));
         cx.subscribe_in(&command_bar, window, Self::bar_event)
             .detach();
@@ -491,6 +524,9 @@ impl Shell {
         cx.observe_window_activation(window, |shell, window, cx| {
             if window.is_window_active() {
                 shell.give_keyboard(window, cx);
+                // A mod edited in another program is followed once the
+                // user is back.
+                shell.reload_mods(cx);
             } else if shell.menu.take().is_some() {
                 // A menu does not wait for a user who went to another
                 // window: none of the system's does.
@@ -543,6 +579,8 @@ impl Shell {
             history: profile.load_history(),
             permissions: profile.load_permissions(),
             keymap,
+            mods,
+            search,
             settings,
             pages: Pages::new(engine.clone(), host),
             engine,
@@ -848,7 +886,22 @@ impl Shell {
                 self.with_page(|pages, tab| pages.reload(tab, false));
             }
             Intent::DismissBlockingPanel => self.blocking_panel = None,
-            Intent::ShowSettingsSection(section) => self.settings_section = section,
+            Intent::ShowSettingsSection(section) => {
+                self.settings_section = section;
+                // Whoever looks at the mods sees them as their files are.
+                self.reload_mods(cx);
+            }
+            Intent::OpenModsFolder => match self.mods.folder() {
+                Ok(folder) => cx.open_with_system(folder),
+                Err(error) => log::error!("the folder of the mods could not be made: {error}"),
+            },
+            Intent::CopyShippedMod(id) => match self.mods.copy_shipped(&id) {
+                Ok(copy) => {
+                    self.reload_mods(cx);
+                    cx.open_with_system(&copy);
+                }
+                Err(error) => log::error!("the mod {id} could not be copied: {error}"),
+            },
             Intent::DismissDownloads => self.downloads_open = false,
             // The list says it stopped when the engine does.
             Intent::CancelDownload(download) => self.engine.cancel_download(DownloadId(download)),
@@ -960,12 +1013,36 @@ impl Shell {
             self.engine
                 .check_spelling_in(crate::system::languages(settings.languages).spelled);
         }
+        let mods_changed = self.settings.mods_off() != settings.mods_off();
         self.settings = settings;
         self.profile.save_settings(&self.settings);
+        self.search = self.mods.mods().search(self.settings.search());
+        if mods_changed {
+            self.reload_mods(cx);
+        }
         self.apply_appearance(window, cx);
         let settings = &self.settings;
         self.blocking
             .update(cx, |blocking, cx| blocking.follow(settings, cx));
+    }
+
+    /// Reads the mods again, and follows them if anything changed: a file
+    /// edited, a mod added or taken away, one turned on or off.
+    fn reload_mods(&mut self, cx: &mut Context<Self>) {
+        if !self.mods.reload(self.settings.mods_off()) {
+            return;
+        }
+        log::info!("the mods changed: following them");
+        self.search = self.mods.mods().search(self.settings.search());
+        self.keymap = self.mods.mods().keymap(browser_core::Keyboard::here());
+        self.engine
+            .reserve_keys(self.keymap.reserved().map(keys::press_of_chord));
+        self.engine
+            .take_unused_keys(self.keymap.page_first().map(keys::press_of_chord));
+        let shortcuts = shortcuts_of(&self.keymap);
+        self.command_bar
+            .update(cx, |bar, _| bar.set_shortcuts(shortcuts));
+        cx.notify();
     }
 
     /// Takes in what the engine fetched for the browser itself.
@@ -2134,7 +2211,7 @@ impl Shell {
                 self.tell(tab, told, cx);
             }
             Action::Search(text) => {
-                let url = self.settings.search_engine().url_for(&text);
+                let url = self.search.chosen().url_for(&text);
                 self.session.open(url, Placement::OpenedBy(tab), true);
             }
             Action::Edit(edit) => self.pages.edit(tab, edit),
@@ -2357,7 +2434,7 @@ impl Shell {
                 let sources = Sources {
                     session: &self.session,
                     history: &self.history,
-                    search: self.settings.search_engine(),
+                    search: &self.search,
                     now: now(),
                 };
                 let rows = suggest::suggestions(&text, &sources, SUGGESTIONS);
@@ -2388,9 +2465,7 @@ impl Shell {
     fn ask_search_engine(&mut self, text: &str, cx: &mut Context<Self>) {
         let private = self.session.active().is_some_and(|tab| tab.is_private());
         let question = (self.settings.search_suggestions && !private)
-            .then(|| {
-                browser_core::search_suggestions::Question::of(text, self.settings.search_engine())
-            })
+            .then(|| browser_core::search_suggestions::Question::of(text, &self.search))
             .flatten();
         let Some(pause) = self.search_suggestions.typed(question) else {
             return;
@@ -3002,12 +3077,13 @@ impl Render for Shell {
                 SettingsPage::new(
                     self.settings_section,
                     &self.settings,
-                    self.history.len(),
+                    self.mods.mods(),
                     BlockingReport::of(self.blocking.read(cx), &clock()),
                     &self.permissions,
                     &self.keymap,
                     on_intent.clone(),
                 )
+                .pages_remembered(self.history.len())
                 .downloads_remembered(self.downloads.ended())
                 .into_any_element(),
             ),

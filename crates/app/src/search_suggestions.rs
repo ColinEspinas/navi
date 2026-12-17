@@ -129,7 +129,7 @@ impl SearchSuggestions {
         else {
             return &[];
         };
-        let engine = asking.question.engine().name;
+        let engine = asking.question.engine().name.clone();
         let rows = match result {
             Ok(answer) => {
                 let rows = asking.question.answered(&answer);
@@ -171,10 +171,18 @@ impl SearchSuggestions {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use browser_core::address::{DEFAULT_SEARCH, Destination};
+    use browser_core::{
+        address::{Destination, Search},
+        mods::Mods,
+    };
+
+    /// The engines the browser comes with, as it starts.
+    fn shipped() -> Search {
+        Mods::shipped().search("ddg")
+    }
 
     fn question(typed: &str) -> Option<Question> {
-        Some(Question::of(typed, DEFAULT_SEARCH).expect("text that may be sent"))
+        Some(Question::of(typed, &shipped()).expect("text that may be sent"))
     }
 
     fn answer(searches: &[&str]) -> Result<Vec<u8>, FetchError> {
@@ -185,7 +193,7 @@ mod tests {
     fn search(query: &str) -> Suggestion {
         Suggestion::Go(Destination::Search {
             query: query.into(),
-            engine: DEFAULT_SEARCH,
+            engine: shipped().chosen().clone(),
         })
     }
 

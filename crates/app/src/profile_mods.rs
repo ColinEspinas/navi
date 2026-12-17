@@ -1,0 +1,274 @@
+//! The mods of a profile: the folder the user's are in, and what is in
+//! force now.
+//!
+//! [`browser_core::mods`] says what a manifest means; this reads the
+//! manifests from the folder, `mods` in the profile, where each mod is a
+//! folder of its own with a `mod.json`. The folder is read when the browser
+//! starts and whenever the shell asks again, which it does when its window
+//! comes back to the front: a mod edited in another program is followed as
+//! soon as the user returns.
+//!
+//! A manifest that cannot be followed is told to its author where they
+//! are looking: in a file `mod.error` beside it, gone once it is mended.
+
+use browser_core::{
+    mods::{MANIFEST, Mods, Origin, Source},
+    tracking::Tracking,
+};
+use engine::AddressCleaner;
+use std::{
+    collections::BTreeSet,
+    fs, io,
+    path::{Path, PathBuf},
+    sync::{Arc, PoisonError, RwLock},
+};
+
+/// The file a mod's problem is written in, beside its manifest.
+const PROBLEM: &str = "mod.error";
+/// The longest manifest that is read. One that is longer is no manifest.
+const MANIFEST_LENGTH: u64 = 1024 * 1024;
+
+pub struct ProfileMods {
+    folder: PathBuf,
+    mods: Mods,
+    /// What the engine's cleaner follows, on the threads it is asked on.
+    tracking: Arc<RwLock<Tracking>>,
+}
+
+impl ProfileMods {
+    /// Reads the mods in `folder`, which need not exist. Those named in
+    /// `off` are turned off.
+    pub fn open(folder: PathBuf, off: &BTreeSet<String>) -> Self {
+        let mods = Mods::shipped().read(sources_in(&folder), off);
+        report(&folder, &mods);
+        let tracking = Arc::new(RwLock::new(mods.tracking()));
+        Self {
+            folder,
+            mods,
+            tracking,
+        }
+    }
+
+    /// The mods as they are now.
+    pub fn mods(&self) -> &Mods {
+        &self.mods
+    }
+
+    /// Reads the folder again. Whether anything changed.
+    pub fn reload(&mut self, off: &BTreeSet<String>) -> bool {
+        let mods = self.mods.read(sources_in(&self.folder), off);
+        if mods == self.mods {
+            return false;
+        }
+        report(&self.folder, &mods);
+        *self
+            .tracking
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = mods.tracking();
+        self.mods = mods;
+        true
+    }
+
+    /// What the engine asks for the address to go to in place of one that
+    /// carries tracking parameters. It follows the mods as they change.
+    pub fn cleaner(&self) -> AddressCleaner {
+        let tracking = self.tracking.clone();
+        Arc::new(move |address, from| {
+            tracking
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clean(address, from)
+        })
+    }
+
+    /// The folder the user's mods are in, made if it was not there: it is
+    /// asked for to be shown.
+    pub fn folder(&self) -> io::Result<&Path> {
+        fs::create_dir_all(&self.folder)?;
+        Ok(&self.folder)
+    }
+
+    /// Puts a copy of the shipped mod `id` among the user's, where it
+    /// stands in the shipped one's place and can be changed. The manifest
+    /// of one that is there already is left as it is. Gives the folder of
+    /// the copy.
+    pub fn copy_shipped(&self, id: &str) -> io::Result<PathBuf> {
+        let manifest = Mods::shipped_manifest(id)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no such shipped mod"))?;
+        let folder = self.folder.join(id);
+        fs::create_dir_all(&folder)?;
+        let path = folder.join(MANIFEST);
+        if !path.exists() {
+            fs::write(path, manifest)?;
+        }
+        Ok(folder)
+    }
+}
+
+/// The manifests in `folder`: one for each folder in it that has one.
+fn sources_in(folder: &Path) -> Vec<Source> {
+    let Ok(entries) = fs::read_dir(folder) else {
+        // No folder yet: no mod of the user's.
+        return Vec::new();
+    };
+    entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let id = entry.file_name().into_string().ok()?;
+            let path = entry.path().join(MANIFEST);
+            let length = fs::metadata(&path).ok()?.len();
+            if length > MANIFEST_LENGTH {
+                log::warn!("the manifest of mod {id} is too long to be one: left out");
+                return None;
+            }
+            match fs::read(&path) {
+                // Text that is not UTF-8 is read as far as it can be: the
+                // mod then says what is wrong with it.
+                Ok(bytes) => Some(Source {
+                    id,
+                    manifest: String::from_utf8_lossy(&bytes).into_owned(),
+                }),
+                Err(error) => {
+                    log::warn!("the manifest of mod {id} could not be read: {error}");
+                    None
+                }
+            }
+        })
+        .collect()
+}
+
+/// Writes beside each of the user's manifests what is wrong with it, and
+/// takes that away from beside one that reads well.
+fn report(folder: &Path, mods: &Mods) {
+    for one in mods
+        .list()
+        .iter()
+        .filter(|one| one.origin() == Origin::User)
+    {
+        let path = folder.join(one.id()).join(PROBLEM);
+        match one.problem() {
+            Some(problem) => {
+                log::warn!("mod {}: {problem}", one.id());
+                let said = format!("{problem}\n");
+                // Written again only when it says something new.
+                if fs::read_to_string(&path).ok().as_deref() != Some(&said)
+                    && let Err(error) = fs::write(&path, said)
+                {
+                    log::warn!("{} could not be written: {error}", path.display());
+                }
+            }
+            None => {
+                if path.exists()
+                    && let Err(error) = fs::remove_file(&path)
+                {
+                    log::warn!("{} could not be removed: {error}", path.display());
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const KAGI: &str = r#"{
+        "name": "Kagi",
+        "search": [{ "name": "Kagi", "bang": "k", "url": "https://kagi.com/search?q=%s" }],
+        "tracking": ["ref_src"]
+    }"#;
+
+    fn write(folder: &Path, id: &str, manifest: &str) {
+        let mod_folder = folder.join(id);
+        fs::create_dir_all(&mod_folder).expect("a folder to write in");
+        fs::write(mod_folder.join(MANIFEST), manifest).expect("a manifest written");
+    }
+
+    fn none_off() -> BTreeSet<String> {
+        BTreeSet::new()
+    }
+
+    #[test]
+    fn a_profile_without_the_folder_has_the_shipped_mods() {
+        let profile = tempfile::tempdir().expect("a folder");
+        let mods = ProfileMods::open(profile.path().join("mods"), &none_off());
+        assert_eq!(mods.mods(), &Mods::shipped());
+        // Nothing was made by reading.
+        assert!(!profile.path().join("mods").exists());
+    }
+
+    #[test]
+    fn a_folder_with_a_manifest_is_a_mod_and_any_other_is_not() {
+        let folder = tempfile::tempdir().expect("a folder");
+        write(folder.path(), "kagi", KAGI);
+        fs::create_dir_all(folder.path().join("notes")).expect("a folder");
+        fs::write(folder.path().join("readme.txt"), "not a mod").expect("a file");
+
+        let mods = ProfileMods::open(folder.path().to_path_buf(), &none_off());
+        let ids: Vec<_> = mods.mods().list().iter().map(|one| one.id()).collect();
+        assert_eq!(ids, ["search-engines", "clean-links", "kagi"]);
+        assert_eq!(mods.mods().search("k").chosen().name, "Kagi");
+    }
+
+    #[test]
+    fn a_mod_edited_is_followed_when_the_folder_is_read_again() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let mut mods = ProfileMods::open(folder.path().to_path_buf(), &none_off());
+        let clean = mods.cleaner();
+        let link = "https://a.example/?ref_src=x";
+        assert_eq!(clean(link, ""), None);
+        assert!(!mods.reload(&none_off()));
+
+        write(folder.path(), "kagi", KAGI);
+        assert!(mods.reload(&none_off()));
+        // The cleaner the engine was given follows.
+        assert_eq!(clean(link, "").as_deref(), Some("https://a.example/"));
+
+        // Turned off, it adds nothing more.
+        let off = BTreeSet::from(["kagi".to_string()]);
+        assert!(mods.reload(&off));
+        assert_eq!(clean(link, ""), None);
+    }
+
+    #[test]
+    fn what_is_wrong_with_a_manifest_is_written_beside_it_until_it_is_mended() {
+        let folder = tempfile::tempdir().expect("a folder");
+        write(folder.path(), "kagi", KAGI);
+        let mut mods = ProfileMods::open(folder.path().to_path_buf(), &none_off());
+        let problem = folder.path().join("kagi").join(PROBLEM);
+        assert!(!problem.exists());
+
+        write(folder.path(), "kagi", r#"{ "name": "Kagi", "serach": [] }"#);
+        assert!(mods.reload(&none_off()));
+        let said = fs::read_to_string(&problem).expect("the problem written");
+        assert!(said.contains("serach"), "{said}");
+        // The mod goes on as it last read well.
+        assert_eq!(mods.mods().search("k").chosen().name, "Kagi");
+
+        write(folder.path(), "kagi", KAGI);
+        assert!(mods.reload(&none_off()));
+        assert!(!problem.exists());
+    }
+
+    #[test]
+    fn a_shipped_mod_is_copied_to_be_changed() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let mut mods = ProfileMods::open(folder.path().join("mods"), &none_off());
+        let copy = mods.copy_shipped("search-engines").expect("a copy");
+        assert_eq!(copy, folder.path().join("mods").join("search-engines"));
+        assert!(mods.reload(&none_off()));
+        let copied = &mods.mods().list()[0];
+        assert_eq!(copied.id(), "search-engines");
+        assert_eq!(copied.origin(), Origin::User);
+        assert_eq!(copied.problem(), None);
+        assert_eq!(mods.mods().search("ddg").engines().len(), 8);
+
+        // Copied again, what the user changed stays.
+        fs::write(copy.join(MANIFEST), r#"{ "name": "Mine" }"#).expect("a manifest written");
+        mods.copy_shipped("search-engines").expect("a copy");
+        assert!(mods.reload(&none_off()));
+        assert_eq!(mods.mods().list()[0].name(), "Mine");
+
+        assert!(mods.copy_shipped("kagi").is_err());
+    }
+}

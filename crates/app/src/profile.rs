@@ -57,6 +57,12 @@ impl Profile {
         self.directory.join("blocker")
     }
 
+    /// Where the user's mods are, each in a folder of its own. It is there
+    /// once the user has one.
+    pub fn mods_directory(&self) -> PathBuf {
+        self.directory.join("mods")
+    }
+
     /// Where the files kept from pages go: the user's Downloads folder. A
     /// profile for trying things out keeps them to itself, and so does one
     /// on a system that names no such folder.

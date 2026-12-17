@@ -1,0 +1,51 @@
+{
+  "name": "Search engines",
+  "description": "The sites the command bar searches, each with the bang that names it.",
+  "version": "1.0.0",
+  "author": "Navi",
+  "search": [
+    {
+      "name": "DuckDuckGo",
+      "bang": "ddg",
+      "url": "https://duckduckgo.com/?q=%s",
+      "suggestions": "https://duckduckgo.com/ac/?q=%s&type=list"
+    },
+    {
+      "name": "Google",
+      "bang": "g",
+      "url": "https://www.google.com/search?q=%s",
+      "suggestions": "https://www.google.com/complete/search?client=firefox&ie=utf-8&oe=utf-8&q=%s"
+    },
+    {
+      "name": "Wikipedia",
+      "bang": "w",
+      "url": "https://en.wikipedia.org/wiki/Special:Search?search=%s",
+      "suggestions": "https://en.wikipedia.org/w/api.php?action=opensearch&format=json&namespace=0&limit=10&search=%s"
+    },
+    {
+      "name": "GitHub",
+      "bang": "gh",
+      "url": "https://github.com/search?q=%s"
+    },
+    {
+      "name": "YouTube",
+      "bang": "yt",
+      "url": "https://www.youtube.com/results?search_query=%s"
+    },
+    {
+      "name": "MDN",
+      "bang": "mdn",
+      "url": "https://developer.mozilla.org/search?q=%s"
+    },
+    {
+      "name": "crates.io",
+      "bang": "crates",
+      "url": "https://crates.io/search?q=%s"
+    },
+    {
+      "name": "npm",
+      "bang": "npm",
+      "url": "https://www.npmjs.com/search?q=%s"
+    }
+  ]
+}

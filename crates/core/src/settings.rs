@@ -46,6 +46,8 @@ pub struct Settings {
     /// Which languages sites are told the user reads, and spelling is
     /// checked in.
     pub languages: Languages,
+    /// The mods that are turned off, by id.
+    mods_off: BTreeSet<String>,
 }
 
 impl Default for Settings {
@@ -53,7 +55,8 @@ impl Default for Settings {
         Self {
             appearance: Appearance::default(),
             motion: Motion::default(),
-            search: address::DEFAULT_SEARCH.bang.to_string(),
+            search: "ddg".to_string(),
+            mods_off: BTreeSet::new(),
             search_suggestions: false,
             layout: Layout::default(),
             address_on_top: false,
@@ -96,14 +99,29 @@ impl Settings {
         }
     }
 
-    /// The engine a plain search goes to. The default one when the saved
-    /// choice names an engine this version does not know.
-    pub fn search_engine(&self) -> &'static SearchEngine {
-        address::search_engine(&self.search).unwrap_or(address::DEFAULT_SEARCH)
+    /// The bang of the engine a plain search goes to. The mods say which
+    /// engines there are: one that is gone leaves the search to the first.
+    pub fn search(&self) -> &str {
+        &self.search
     }
 
     pub fn set_search_engine(&mut self, engine: &SearchEngine) {
-        self.search = engine.bang.to_string();
+        self.search = engine.bang.clone();
+    }
+
+    /// The mods the user turned off, by id.
+    pub fn mods_off(&self) -> &BTreeSet<String> {
+        &self.mods_off
+    }
+
+    /// Turns the mod with this id on or off. It is on until the user says
+    /// otherwise.
+    pub fn set_mod_on(&mut self, id: &str, on: bool) {
+        if on {
+            self.mods_off.remove(id);
+        } else {
+            self.mods_off.insert(id.to_string());
+        }
     }
 
     /// What the blocker keeps out where it is at work, whether or not it is
@@ -460,7 +478,7 @@ mod tests {
             search_suggestions: true,
             ..Settings::default()
         };
-        settings.set_search_engine(address::search_engine("w").expect("a known engine"));
+        settings.set_search_engine(crate::mods::Mods::shipped().search("w").chosen());
         let saved = serde_json::to_string(&settings).expect("settings that save");
         assert_eq!(
             serde_json::from_str::<Settings>(&saved).ok(),
@@ -554,9 +572,22 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_search_engine_falls_back_to_the_default() {
-        let settings: Settings =
-            serde_json::from_str(r#"{ "search": "gone" }"#).expect("settings that load");
-        assert_eq!(settings.search_engine(), address::DEFAULT_SEARCH);
+    fn a_plain_search_goes_to_duckduckgo_until_the_user_chooses() {
+        let search = crate::mods::Mods::shipped().search(Settings::default().search());
+        assert_eq!(search.chosen().name, "DuckDuckGo");
+    }
+
+    #[test]
+    fn a_mod_is_on_until_the_user_turns_it_off() {
+        let mut settings = Settings::default();
+        assert!(settings.mods_off().is_empty());
+        settings.set_mod_on("clean-links", false);
+        settings.set_mod_on("clean-links", false);
+        assert!(settings.mods_off().contains("clean-links"));
+        let saved = serde_json::to_string(&settings).expect("settings that save");
+        let loaded: Settings = serde_json::from_str(&saved).expect("settings that load");
+        assert!(loaded.mods_off().contains("clean-links"));
+        settings.set_mod_on("clean-links", true);
+        assert!(settings.mods_off().is_empty());
     }
 }

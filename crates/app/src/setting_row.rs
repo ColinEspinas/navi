@@ -13,6 +13,8 @@ pub struct SettingRow {
     /// What the setting does, in a sentence. A setting that its name says
     /// whole has none.
     hint: Option<SharedString>,
+    /// What is wrong with what the row is about, said under what it does.
+    problem: Option<SharedString>,
     control: AnyElement,
     /// A line parts the row from the next.
     divided: bool,
@@ -41,11 +43,19 @@ impl SettingRow {
         Self {
             title: title.into(),
             hint: None,
+            problem: None,
             control: control.into_any_element(),
             divided: false,
             tall: false,
             dense: false,
         }
+    }
+
+    /// Says what is wrong with what the row is about, as a field says its
+    /// error: under the words that say what it does, in red.
+    pub fn problem(mut self, problem: Option<impl Into<SharedString>>) -> Self {
+        self.problem = problem.map(Into::into);
+        self
     }
 
     pub fn tall(mut self) -> Self {
@@ -96,6 +106,14 @@ impl RenderOnce for SettingRow {
                                 .text_size(px(tokens::TEXT_SM))
                                 .text_color(colors.ink_2)
                                 .child(hint),
+                        )
+                    })
+                    .when_some(self.problem, |name, problem| {
+                        name.child(
+                            div()
+                                .text_size(px(tokens::TEXT_SM))
+                                .text_color(colors.red)
+                                .child(problem),
                         )
                     }),
             )

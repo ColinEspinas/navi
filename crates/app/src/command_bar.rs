@@ -73,6 +73,11 @@ impl Focusable for CommandBar {
 }
 
 impl CommandBar {
+    /// Says anew which keys run which commands: they changed.
+    pub fn set_shortcuts(&mut self, shortcuts: HashMap<Command, SharedString>) {
+        self.shortcuts = shortcuts;
+    }
+
     pub fn new(
         shortcuts: HashMap<Command, SharedString>,
         window: &mut Window,

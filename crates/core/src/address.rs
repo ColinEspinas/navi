@@ -1,5 +1,7 @@
 //! What the text typed in the command bar means: an address to load, or a search.
 
+use std::sync::Arc;
+
 /// Where typed text leads.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Destination {
@@ -8,7 +10,7 @@ pub enum Destination {
     /// The text is a search, run on `engine`.
     Search {
         query: String,
-        engine: &'static SearchEngine,
+        engine: Arc<SearchEngine>,
     },
 }
 
@@ -22,21 +24,83 @@ impl Destination {
 }
 
 /// A site that can be searched from the command bar.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SearchEngine {
-    pub name: &'static str,
-    /// Typed as `!bang` anywhere in the text to search this site.
-    pub bang: &'static str,
+    pub name: String,
+    /// Typed as `!bang` anywhere in the text to search this site. In lower
+    /// case.
+    pub bang: String,
     /// The search URL, with `%s` where the query goes.
-    template: &'static str,
+    template: String,
     /// Where the site is asked what it suggests for a query, with `%s` where
     /// the query goes. Only for a site that answers there as OpenSearch has
     /// suggestions written, and at an address of its own: what is typed
     /// goes to no other site than the one searched.
-    suggestions: Option<&'static str>,
+    suggestions: Option<String>,
 }
 
+/// The longest name and the longest bang an engine has.
+const ENGINE_NAME_LENGTH: usize = 40;
+const BANG_LENGTH: usize = 20;
+
 impl SearchEngine {
+    /// An engine as a mod describes it. Refused, with the reason, when it
+    /// could not be searched as described, or when it would be asked for
+    /// suggestions anywhere else than at the site searched: what is typed
+    /// goes to that site and to no other.
+    pub fn new(
+        name: &str,
+        bang: &str,
+        url: &str,
+        suggestions: Option<&str>,
+    ) -> Result<Self, String> {
+        let name = name.trim();
+        if name.is_empty() || name.chars().count() > ENGINE_NAME_LENGTH {
+            return Err(format!(
+                "its name has to be of 1 to {ENGINE_NAME_LENGTH} characters"
+            ));
+        }
+        let bang = bang.trim().to_lowercase();
+        let written = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | '.');
+        if bang.is_empty() || bang.chars().count() > BANG_LENGTH || !bang.chars().all(written) {
+            return Err(format!(
+                "its bang has to be of 1 to {BANG_LENGTH} letters, digits, `-`, `_` or `.`"
+            ));
+        }
+        let asked_at = |what: &str, url: &str, schemes: &[&str]| {
+            if !schemes.iter().any(|scheme| url.starts_with(scheme)) {
+                return Err(format!(
+                    "its {what} has to start with {}",
+                    schemes.join(" or ")
+                ));
+            }
+            if url.contains(char::is_whitespace) {
+                return Err(format!("its {what} has a blank in it"));
+            }
+            if url.matches("%s").count() != 1 {
+                return Err(format!(
+                    "its {what} has to have %s once, where the query goes"
+                ));
+            }
+            Ok(())
+        };
+        asked_at("url", url, &["https://", "http://"])?;
+        if let Some(suggestions) = suggestions {
+            asked_at("suggestions", suggestions, &["https://"])?;
+            if site_of(suggestions) != site_of(url) {
+                return Err(
+                    "its suggestions are asked at another site than the one searched".into(),
+                );
+            }
+        }
+        Ok(Self {
+            name: name.to_string(),
+            bang,
+            template: url.to_string(),
+            suggestions: suggestions.map(str::to_string),
+        })
+    }
+
     pub fn url_for(&self, query: &str) -> String {
         self.template.replace("%s", &encode_query(query))
     }
@@ -50,104 +114,85 @@ impl SearchEngine {
     /// `None` for a site that is not known to suggest anything.
     pub fn suggestions_url_for(&self, query: &str) -> Option<String> {
         self.suggestions
+            .as_ref()
             .map(|template| template.replace("%s", &encode_query(query)))
     }
 }
 
-/// The engine a plain search goes to until the user chooses another.
-pub const DEFAULT_SEARCH: &SearchEngine = &SEARCH_ENGINES[0];
-
-/// Bangs are resolved here, on the user's machine: the text is only ever sent
-/// to the site it names.
-pub const SEARCH_ENGINES: &[SearchEngine] = &[
-    SearchEngine {
-        name: "DuckDuckGo",
-        bang: "ddg",
-        template: "https://duckduckgo.com/?q=%s",
-        suggestions: Some("https://duckduckgo.com/ac/?q=%s&type=list"),
-    },
-    SearchEngine {
-        name: "Google",
-        bang: "g",
-        template: "https://www.google.com/search?q=%s",
-        // Asked as Firefox asks: the answer is the list alone, in UTF-8.
-        suggestions: Some(
-            "https://www.google.com/complete/search?client=firefox&ie=utf-8&oe=utf-8&q=%s",
-        ),
-    },
-    SearchEngine {
-        name: "Wikipedia",
-        bang: "w",
-        template: "https://en.wikipedia.org/wiki/Special:Search?search=%s",
-        // The titles of its pages: a search for one goes to the page.
-        suggestions: Some(
-            "https://en.wikipedia.org/w/api.php?action=opensearch&format=json&namespace=0&limit=10&search=%s",
-        ),
-    },
-    SearchEngine {
-        name: "GitHub",
-        bang: "gh",
-        template: "https://github.com/search?q=%s",
-        suggestions: None,
-    },
-    SearchEngine {
-        name: "YouTube",
-        bang: "yt",
-        template: "https://www.youtube.com/results?search_query=%s",
-        // YouTube suggests from an address of Google's, not from its own.
-        suggestions: None,
-    },
-    SearchEngine {
-        name: "MDN",
-        bang: "mdn",
-        template: "https://developer.mozilla.org/search?q=%s",
-        suggestions: None,
-    },
-    SearchEngine {
-        name: "crates.io",
-        bang: "crates",
-        template: "https://crates.io/search?q=%s",
-        suggestions: None,
-    },
-    SearchEngine {
-        name: "npm",
-        bang: "npm",
-        template: "https://www.npmjs.com/search?q=%s",
-        suggestions: None,
-    },
-];
-
-/// The engine with this bang, whatever its case.
-pub fn search_engine(bang: &str) -> Option<&'static SearchEngine> {
-    SEARCH_ENGINES
-        .iter()
-        .find(|engine| engine.bang.eq_ignore_ascii_case(bang))
+/// The sites that can be searched from the command bar, and the one a
+/// search goes to when the text names none.
+///
+/// Bangs are resolved here, on the user's machine: the text is only ever
+/// sent to the site it names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Search {
+    /// Never empty.
+    engines: Vec<Arc<SearchEngine>>,
+    chosen: Arc<SearchEngine>,
 }
 
-/// Reads typed text. A search without a bang goes to `search`. `None` when
-/// there is nothing to act on.
-pub fn resolve(input: &str, search: &'static SearchEngine) -> Option<Destination> {
+impl Search {
+    /// The engines mods give, a plain search going to the one whose bang
+    /// is `chosen`: to the first of them when none has it. With no engine
+    /// at all, the one the browser cannot be left without is searched.
+    pub fn new(mut engines: Vec<Arc<SearchEngine>>, chosen: &str) -> Self {
+        if engines.is_empty() {
+            engines.push(Arc::new(SearchEngine {
+                name: "DuckDuckGo".into(),
+                bang: "ddg".into(),
+                template: "https://duckduckgo.com/?q=%s".into(),
+                suggestions: None,
+            }));
+        }
+        let chosen = engines
+            .iter()
+            .find(|engine| engine.bang.eq_ignore_ascii_case(chosen))
+            .unwrap_or(&engines[0])
+            .clone();
+        Self { engines, chosen }
+    }
+
+    /// Every engine, in the order they are offered.
+    pub fn engines(&self) -> &[Arc<SearchEngine>] {
+        &self.engines
+    }
+
+    /// The engine a search without a bang goes to.
+    pub fn chosen(&self) -> &Arc<SearchEngine> {
+        &self.chosen
+    }
+
+    /// The engine with this bang, whatever its case.
+    pub fn with_bang(&self, bang: &str) -> Option<&Arc<SearchEngine>> {
+        let bang = bang.to_lowercase();
+        self.engines.iter().find(|engine| engine.bang == bang)
+    }
+}
+
+/// Reads typed text. A search without a bang goes to the engine `search`
+/// has chosen. `None` when there is nothing to act on.
+pub fn resolve(input: &str, search: &Search) -> Option<Destination> {
     let input = input.trim();
     if input.is_empty() {
         return None;
     }
-    if let Some(search) = bang_search(input) {
-        return Some(search);
+    if let Some(named) = bang_search(input, search) {
+        return Some(named);
     }
     if let Some(url) = as_address(input) {
         return Some(Destination::Address(url));
     }
     Some(Destination::Search {
         query: input.to_string(),
-        engine: search,
+        engine: search.chosen().clone(),
     })
 }
 
 /// A `!bang` word names the site to search; the rest of the text is the query.
-fn bang_search(input: &str) -> Option<Destination> {
+fn bang_search(input: &str, search: &Search) -> Option<Destination> {
     let (engine, bang_word) = input.split_whitespace().find_map(|word| {
-        let engine = search_engine(word.strip_prefix('!')?)?;
-        Some((engine, word))
+        let engine = search.with_bang(word.strip_prefix('!')?)?;
+        Some((engine.clone(), word))
     })?;
     let query = input
         .split_whitespace()
@@ -487,23 +532,67 @@ mod tests {
 
     #[test]
     fn a_plain_search_goes_to_the_engine_given() {
-        let wikipedia = search_engine("W").expect("a known engine");
+        let wikipedia = shipped("W");
         assert_eq!(
-            super::resolve("rust book", wikipedia),
+            super::resolve("rust book", &wikipedia),
             Some(Destination::Search {
                 query: "rust book".into(),
-                engine: wikipedia
+                engine: wikipedia.chosen().clone()
             })
         );
+        assert_eq!(wikipedia.chosen().name, "Wikipedia");
         // A bang still wins over it.
         assert_eq!(
-            super::resolve("!gh rust", wikipedia).map(|destination| destination.url()),
+            super::resolve("!gh rust", &wikipedia).map(|destination| destination.url()),
             Some("https://github.com/search?q=rust".into())
         );
     }
 
+    /// The engines the browser comes with, a plain search going to the one
+    /// with this bang.
+    fn shipped(chosen: &str) -> Search {
+        crate::mods::Mods::shipped().search(chosen)
+    }
+
     fn resolve(input: &str) -> Option<Destination> {
-        super::resolve(input, DEFAULT_SEARCH)
+        super::resolve(input, &shipped("ddg"))
+    }
+
+    #[test]
+    fn a_search_goes_to_the_first_engine_when_the_one_chosen_is_gone() {
+        assert_eq!(shipped("nope").chosen().name, "DuckDuckGo");
+        // And to one the browser cannot be left without when no mod gives
+        // any.
+        let none = Search::new(Vec::new(), "g");
+        assert_eq!(none.engines().len(), 1);
+        assert_eq!(
+            super::resolve("rust", &none).map(|destination| destination.url()),
+            Some("https://duckduckgo.com/?q=rust".into())
+        );
+    }
+
+    #[test]
+    fn an_engine_that_could_not_be_searched_as_described_is_refused() {
+        let new = |bang, url, suggestions| SearchEngine::new("Site", bang, url, suggestions);
+        assert!(new("s", "https://site.example/?q=%s", None).is_ok());
+        assert_eq!(
+            new(" S ", "https://site.example/?q=%s", None).map(|engine| engine.bang),
+            Ok("s".into())
+        );
+        assert!(new("", "https://site.example/?q=%s", None).is_err());
+        assert!(new("two words", "https://site.example/?q=%s", None).is_err());
+        assert!(new("!s", "https://site.example/?q=%s", None).is_err());
+        assert!(new("s", "https://site.example/", None).is_err());
+        assert!(new("s", "https://site.example/?q=%s&again=%s", None).is_err());
+        assert!(new("s", "javascript:alert(%s)", None).is_err());
+        assert!(new("s", "https://site.example/?q=%s more", None).is_err());
+        assert!(SearchEngine::new("", "s", "https://site.example/?q=%s", None).is_err());
+        // Suggestions: asked safely, and at the site searched.
+        let url = "https://site.example/?q=%s";
+        assert!(new("s", url, Some("https://www.site.example/suggest?q=%s")).is_ok());
+        assert!(new("s", url, Some("http://site.example/suggest?q=%s")).is_err());
+        assert!(new("s", url, Some("https://other.example/suggest?q=%s")).is_err());
+        assert!(new("s", url, Some("https://site.example/suggest")).is_err());
     }
 
     #[test]
@@ -590,9 +679,9 @@ mod tests {
         }
     }
 
-    fn search(input: &str) -> Option<(String, &'static str)> {
+    fn search(input: &str) -> Option<(String, String)> {
         match resolve(input)? {
-            Destination::Search { query, engine } => Some((query, engine.name)),
+            Destination::Search { query, engine } => Some((query, engine.name.clone())),
             Destination::Address(_) => None,
         }
     }
@@ -655,9 +744,9 @@ mod tests {
     fn words_are_searched() {
         assert_eq!(
             search("rust borrow checker"),
-            Some(("rust borrow checker".into(), "DuckDuckGo"))
+            Some(("rust borrow checker".into(), "DuckDuckGo".into()))
         );
-        assert_eq!(search("gpui"), Some(("gpui".into(), "DuckDuckGo")));
+        assert_eq!(search("gpui"), Some(("gpui".into(), "DuckDuckGo".into())));
     }
 
     #[test]
@@ -671,21 +760,21 @@ mod tests {
 
     #[test]
     fn a_bang_searches_the_site_it_names() {
-        assert_eq!(search("!w rust"), Some(("rust".into(), "Wikipedia")));
+        assert_eq!(search("!w rust"), Some(("rust".into(), "Wikipedia".into())));
         assert_eq!(
             search("tokio select !gh"),
-            Some(("tokio select".into(), "GitHub"))
+            Some(("tokio select".into(), "GitHub".into()))
         );
-        assert_eq!(search("!G cats"), Some(("cats".into(), "Google")));
+        assert_eq!(search("!G cats"), Some(("cats".into(), "Google".into())));
     }
 
     #[test]
     fn an_unknown_or_lone_bang_is_plain_text() {
         assert_eq!(
             search("!nope cats"),
-            Some(("!nope cats".into(), "DuckDuckGo"))
+            Some(("!nope cats".into(), "DuckDuckGo".into()))
         );
-        assert_eq!(search("!w"), Some(("!w".into(), "DuckDuckGo")));
+        assert_eq!(search("!w"), Some(("!w".into(), "DuckDuckGo".into())));
     }
 
     #[test]
@@ -702,7 +791,8 @@ mod tests {
     #[test]
     fn a_site_that_suggests_is_asked_at_an_address_of_its_own() {
         let asked = |bang: &str, query: &str| {
-            search_engine(bang)
+            shipped("ddg")
+                .with_bang(bang)
                 .expect("a known engine")
                 .suggestions_url_for(query)
         };
@@ -725,14 +815,16 @@ mod tests {
         for bang in ["gh", "yt", "mdn", "crates", "npm"] {
             assert_eq!(asked(bang, "rust"), None, "{bang}");
         }
-        let suggesting: Vec<_> = SEARCH_ENGINES
+        let search = shipped("ddg");
+        let suggesting: Vec<_> = search
+            .engines()
             .iter()
             .filter(|engine| engine.suggests())
-            .map(|engine| engine.bang)
+            .map(|engine| engine.bang.as_str())
             .collect();
         assert_eq!(suggesting, ["ddg", "g", "w"]);
         // What is typed goes to the site searched and to no other.
-        for engine in SEARCH_ENGINES {
+        for engine in search.engines() {
             if let Some(asked) = engine.suggestions_url_for("rust") {
                 assert_eq!(
                     site_of(&asked),

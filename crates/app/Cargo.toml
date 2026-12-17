@@ -30,6 +30,9 @@ log.workspace = true
 raw-window-handle.workspace = true
 serde.workspace = true
 
+[dev-dependencies]
+tempfile.workspace = true
+
 [target.'cfg(windows)'.dependencies]
 # The workspace's patched copy: see the root Cargo.toml.
 gpui_renderer_d3d11 = "=0.3.0"
