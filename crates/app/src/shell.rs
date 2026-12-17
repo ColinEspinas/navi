@@ -52,6 +52,7 @@ use crate::{
     tab_menu,
     tab_strip::TabStrip,
     top_bar::TopBar,
+    updating::{Readied, Updating},
     window_controls::{self, window_controls},
 };
 use browser_core::{
@@ -200,6 +201,10 @@ pub enum Intent {
     ForgetBlockingCounts,
     /// Show another section of the settings.
     ShowSettingsSection(Section),
+    /// Look for a new version of the browser now.
+    CheckForUpdates,
+    /// Quit, and start again on the version of the browser that is ready.
+    RestartToUpdate,
     /// Show the folder the user's mods are in, in the system's file manager.
     OpenModsFolder,
     /// Put a copy of the shipped mod with this id among the user's, to be
@@ -340,6 +345,11 @@ pub struct Shell {
     find_at_once: bool,
     history_page: Entity<HistoryPage>,
     blocking: Entity<Blocking>,
+    /// Keeps the browser up to date.
+    updating: Entity<Updating>,
+    /// The user asked to quit and start again on the version that is
+    /// ready.
+    restart_to_update: bool,
     /// Counts the changes to what the history page shows: the history and
     /// the icons of its sites.
     visits_revision: u64,
@@ -436,6 +446,10 @@ pub struct Opened {
     pub mods: ProfileMods,
     /// What keeps ads and trackers out of pages.
     pub guard: Arc<Guard>,
+    /// The versions of the browser fetched for this profile.
+    pub updates: updater::Updates,
+    /// The browser as it is installed, or why it cannot update itself.
+    pub install: Result<updater::Install, updater::NotUpdatable>,
 }
 
 impl Shell {
@@ -451,6 +465,8 @@ impl Shell {
             settings,
             mods,
             guard,
+            updates,
+            install,
         } = opened;
         let keymap = mods.mods().keymap(browser_core::Keyboard::here());
         engine.reserve_keys(keymap.reserved().map(keys::press_of_chord));
@@ -492,6 +508,27 @@ impl Shell {
         });
         // What the settings say of blocking changes as lists arrive.
         cx.observe(&blocking, |_, _, cx| cx.notify()).detach();
+        let updating = cx.new(|cx| {
+            Updating::new(
+                engine.clone(),
+                updates,
+                install,
+                settings.update_by_itself,
+                cx,
+            )
+        });
+        // What the settings say of updates changes as a version comes.
+        cx.observe(&updating, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&updating, |shell, _, Readied(version), cx| {
+            if let Some(tab) = shell.session.in_view().map(Tab::id) {
+                shell.tell(
+                    tab,
+                    format!("Navi {version} is ready: it comes with the next start"),
+                    cx,
+                );
+            }
+        })
+        .detach();
         let history_page = cx.new(|cx| HistoryPage::new(clock(), window, cx));
         cx.subscribe_in(
             &history_page,
@@ -589,6 +626,8 @@ impl Shell {
             find_at_once: false,
             history_page,
             blocking,
+            updating,
+            restart_to_update: false,
             visits_revision: 0,
             bar: None,
             search_suggestions: SearchSuggestions::default(),
@@ -877,6 +916,11 @@ impl Shell {
                 self.with_page(|pages, tab| pages.reload(tab, false));
             }
             Intent::DismissBlockingPanel => self.blocking_panel = None,
+            Intent::CheckForUpdates => self.updating.update(cx, |updating, cx| updating.check(cx)),
+            Intent::RestartToUpdate => {
+                self.restart_to_update = true;
+                return self.quit_asked(window, cx);
+            }
             Intent::ShowSettingsSection(section) => {
                 self.settings_section = section;
                 // Whoever looks at the mods sees them as their files are.
@@ -1004,6 +1048,11 @@ impl Shell {
             self.engine
                 .check_spelling_in(crate::system::languages(settings.languages).spelled);
         }
+        if self.settings.update_by_itself != settings.update_by_itself {
+            let on = settings.update_by_itself;
+            self.updating
+                .update(cx, |updating, cx| updating.set_on(on, cx));
+        }
         let mods_changed = self.settings.mods_off() != settings.mods_off();
         self.settings = settings;
         self.profile.save_settings(&self.settings);
@@ -1036,6 +1085,23 @@ impl Shell {
         cx.notify();
     }
 
+    /// Takes in how far a file fetched for the browser itself is.
+    pub fn saving(&mut self, fetch: FetchId, saved: u64, cx: &mut Context<Self>) {
+        self.updating
+            .update(cx, |updating, cx| updating.saving(fetch, saved, cx));
+    }
+
+    /// Takes in a file fetched for the browser itself, whole or not.
+    pub fn saved(
+        &mut self,
+        fetch: FetchId,
+        result: Result<u64, FetchError>,
+        cx: &mut Context<Self>,
+    ) {
+        self.updating
+            .update(cx, |updating, cx| updating.saved(fetch, result, cx));
+    }
+
     /// Takes in what the engine fetched for the browser itself.
     pub fn fetched(
         &mut self,
@@ -1043,6 +1109,11 @@ impl Shell {
         result: Result<Vec<u8>, FetchError>,
         cx: &mut Context<Self>,
     ) {
+        if Updating::asked(fetch) {
+            return self
+                .updating
+                .update(cx, |updating, cx| updating.fetched(fetch, result, cx));
+        }
         if SearchSuggestions::asked(fetch) {
             // What the search engine suggests for the text in the command
             // bar comes after the rows that are there.
@@ -1830,9 +1901,19 @@ impl Shell {
                 return false;
             }
         }
+        self.ending(cx);
+        true
+    }
+
+    /// The browser ends: what it has is kept, and the browser that takes
+    /// its place is started, when the user asked to restart on a version
+    /// that is ready.
+    fn ending(&mut self, cx: &mut Context<Self>) {
         self.save();
         self.blocking.read(cx).save();
-        true
+        if std::mem::take(&mut self.restart_to_update) {
+            self.updating.read(cx).start_after_quit();
+        }
     }
 
     /// The user asked to quit, from the system's menu: the window closes as
@@ -1856,8 +1937,7 @@ impl Shell {
 
     /// Closes the browser: every page asked has closed.
     fn quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.save();
-        self.blocking.read(cx).save();
+        self.ending(cx);
         window.remove_window();
     }
 
@@ -1865,6 +1945,8 @@ impl Shell {
     /// close. If the browser was closing, it stays: see [`Quitting`].
     fn stayed(&mut self, tab: TabId) {
         self.quitting.stayed(tab);
+        // Staying, the user is not restarting either.
+        self.restart_to_update = false;
         // The page in view may have closed for a browser that stays: its
         // tab wakes, as it would when gone to.
         if let Some(active) = self.session.active_id() {
@@ -3071,6 +3153,7 @@ impl Render for Shell {
                     on_intent.clone(),
                 )
                 .pages_remembered(self.history.len())
+                .updates(self.updating.read(cx).status().clone())
                 .downloads_remembered(self.downloads.ended())
                 .into_any_element(),
             ),

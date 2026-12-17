@@ -44,6 +44,7 @@ mod tab_face;
 mod tab_menu;
 mod tab_strip;
 mod top_bar;
+mod updating;
 mod window_controls;
 
 use blocking::Guard;
@@ -65,6 +66,7 @@ use std::{
     rc::Rc,
     time::{Duration, Instant},
 };
+use updater::{Install, Lock, NotUpdatable, QUIT_WAIT, Updates, Version};
 
 /// The engine is given the chance to work at least this often, whether or not
 /// it asked: it does not ask for everything it needs.
@@ -83,12 +85,19 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let updates = Updates::new(profile.updates_directory());
+    let install = Install::here();
+    // Held for as long as the browser runs.
+    let _lock = match hold_profile(&profile, &updates, &install) {
+        Held::Running(lock) => lock,
+        Held::HandedOver => return ExitCode::SUCCESS,
+    };
     gpui_platform::application()
         .with_assets(fndn::Assets)
         .run(move |cx| {
             fndn::init(cx);
             app_menu::install(cx);
-            if let Err(error) = start(profile, cx) {
+            if let Err(error) = start(profile, Updating { updates, install }, cx) {
                 log::error!("the browser could not start: {error:#}");
                 cx.quit();
             }
@@ -96,7 +105,67 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn start(profile: Profile, cx: &mut App) -> anyhow::Result<()> {
+/// What this start of the browser came to.
+enum Held {
+    /// It runs, holding its profile with the others that run on it, if it
+    /// could.
+    Running(Option<Lock>),
+    /// It installed a version and started it: it is to end now.
+    HandedOver,
+}
+
+/// Holds the profile for this browser. First, when a version fetched
+/// earlier is ready and no browser runs on the profile, that version takes
+/// the place of the one installed, and is started in place of this one.
+fn hold_profile(
+    profile: &Profile,
+    updates: &Updates,
+    install: &Result<Install, NotUpdatable>,
+) -> Held {
+    let running = Version::current();
+    let ready = install.is_ok() && updates.ready(running).is_some();
+    // A browser started by one that is quitting waits for it to be gone
+    // before anything of it runs, a version to install or not.
+    let alone = (ready || Lock::after_quit()).then(|| {
+        let wait = if Lock::after_quit() {
+            QUIT_WAIT
+        } else {
+            Duration::ZERO
+        };
+        Lock::alone(profile.directory(), wait)
+    });
+    if let (Some(Some(_)), Ok(install)) = (&alone, install)
+        && updates.install(install, running).is_some()
+    {
+        // Let go before the new version wants it.
+        drop(alone);
+        match install.start(false) {
+            Ok(()) => return Held::HandedOver,
+            Err(error) => log::error!("the new version could not be started: {error}"),
+        }
+        return Held::Running(Lock::shared(profile.directory()).ok());
+    }
+    if let Ok(install) = install {
+        install.tidy();
+    }
+    updates.sweep(running);
+    let lock = match alone.flatten() {
+        Some(alone) => alone.share(),
+        None => Lock::shared(profile.directory()),
+    };
+    if let Err(error) = &lock {
+        log::warn!("the profile could not be held: {error}");
+    }
+    Held::Running(lock.ok())
+}
+
+/// What keeps the browser up to date, as `main` found it.
+struct Updating {
+    updates: Updates,
+    install: Result<Install, NotUpdatable>,
+}
+
+fn start(profile: Profile, updating: Updating, cx: &mut App) -> anyhow::Result<()> {
     let settings = profile.load_settings();
     appearance::apply(&settings, cx.window_appearance(), cx);
 
@@ -157,6 +226,8 @@ fn start(profile: Profile, cx: &mut App) -> anyhow::Result<()> {
             settings,
             mods,
             guard,
+            updates: updating.updates,
+            install: updating.install,
         };
         let shell = cx.new(|cx| Shell::new(engine.clone(), host, opened, window, cx));
         // What the browser was started with: a link another program gives
@@ -236,6 +307,18 @@ async fn drive_engine(
                         shell.update(cx, |shell, cx| shell.launched(&arguments, window, cx))
                     });
                     if !matches!(delivered, Ok(Ok(()))) {
+                        break;
+                    }
+                }
+                Some(Event::Saving(fetch, saved)) => {
+                    let delivered = shell.update(cx, |shell, cx| shell.saving(fetch, saved, cx));
+                    if delivered.is_err() {
+                        break;
+                    }
+                }
+                Some(Event::Saved(fetch, result)) => {
+                    let delivered = shell.update(cx, |shell, cx| shell.saved(fetch, result, cx));
+                    if delivered.is_err() {
                         break;
                     }
                 }

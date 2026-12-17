@@ -63,6 +63,17 @@ impl Profile {
         self.directory.join("mods")
     }
 
+    /// The folder of the profile.
+    pub fn directory(&self) -> &Path {
+        &self.directory
+    }
+
+    /// Where the versions of the browser fetched to update it are kept
+    /// until they are installed.
+    pub fn updates_directory(&self) -> PathBuf {
+        self.directory.join("updates")
+    }
+
     /// Where the files kept from pages go: the user's Downloads folder. A
     /// profile for trying things out keeps them to itself, and so does one
     /// on a system that names no such folder.

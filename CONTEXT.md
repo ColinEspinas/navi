@@ -251,3 +251,13 @@ _Avoid_: built-in mod, default mod, core mod, system mod
 **Site mod**:
 A mod that changes how a particular site looks or behaves.
 _Avoid_: userscript, userstyle, boost
+
+### Keeping it current
+
+**Release**:
+A version of the browser as it is published, with a package for each system and a manifest that says so, signed by Navi.
+_Avoid_: build (a build is made from any change; a release is one that is published)
+
+**Update**:
+A release that is newer than the browser installed, taking its place. It is installed when the browser starts, never while it runs, and never touches the profile or the user's mods.
+_Avoid_: upgrade, patch

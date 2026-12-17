@@ -29,6 +29,7 @@ gpui_platform.workspace = true
 log.workspace = true
 raw-window-handle.workspace = true
 serde.workspace = true
+updater.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

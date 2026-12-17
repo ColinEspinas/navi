@@ -6,6 +6,7 @@ members = [
     "crates/core",
     "crates/engine",
     "crates/fndn",
+    "crates/updater",
 ]
 
 [workspace.package]
@@ -19,6 +20,7 @@ blocker = { path = "crates/blocker" }
 browser-core = { path = "crates/core" }
 engine = { path = "crates/engine" }
 fndn = { path = "crates/fndn" }
+updater = { path = "crates/updater" }
 
 anyhow = "1"
 dirs = "6"

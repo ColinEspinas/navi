@@ -48,6 +48,9 @@ pub struct Settings {
     pub languages: Languages,
     /// The mods that are turned off, by id.
     mods_off: BTreeSet<String>,
+    /// Whether the browser looks for its new versions, fetches them and
+    /// installs them as it starts.
+    pub update_by_itself: bool,
 }
 
 impl Default for Settings {
@@ -68,6 +71,7 @@ impl Default for Settings {
             let_through: BTreeMap::new(),
             block_third_party_cookies: true,
             languages: Languages::default(),
+            update_by_itself: true,
         }
     }
 }

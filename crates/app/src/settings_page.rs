@@ -20,6 +20,7 @@ use crate::{
     history_page, page_area,
     setting_row::SettingRow,
     shell::{Intent, IntentHandler},
+    updating::Status as UpdateStatus,
 };
 use blocker::Ledger;
 use browser_core::{
@@ -145,6 +146,8 @@ pub struct SettingsPage {
     pages_remembered: usize,
     /// How many downloads that have ended are in the list.
     downloads_remembered: usize,
+    /// Where keeping the browser up to date is.
+    updates: UpdateStatus,
     blocking: BlockingReport,
     /// The sites the user decided permissions for, in the order of the
     /// alphabet.
@@ -182,6 +185,7 @@ impl SettingsPage {
             mods: mods.list().to_vec(),
             pages_remembered: 0,
             downloads_remembered: 0,
+            updates: UpdateStatus::NotChecked,
             blocking,
             decided: permissions
                 .sites()
@@ -212,6 +216,12 @@ impl SettingsPage {
         self
     }
 
+    /// Says where keeping the browser up to date is.
+    pub fn updates(mut self, status: UpdateStatus) -> Self {
+        self.updates = status;
+        self
+    }
+
     /// Says how many downloads that have ended are in the list.
     pub fn downloads_remembered(mut self, downloads: usize) -> Self {
         self.downloads_remembered = downloads;
@@ -235,6 +245,7 @@ impl SettingsPage {
     fn general(&self) -> Vec<AnyElement> {
         let reopen = self.change(|settings, on| settings.restore_tabs = on == 1);
         let suggest = self.change(|settings, on| settings.search_suggestions = on == 1);
+        let update = self.change(|settings, on| settings.update_by_itself = on == 1);
         let engine = self.search.chosen().clone();
         let offered = self.search.engines().to_vec();
         let (settings, on_intent) = (self.settings.clone(), self.on_intent.clone());
@@ -304,6 +315,7 @@ impl SettingsPage {
                     ),
                 ],
             ),
+            self.updates_card(update),
             card(
                 Card::new()
                     .title("Languages")
@@ -319,6 +331,49 @@ impl SettingsPage {
                 )],
             ),
         ]
+    }
+
+    /// The version that runs, and how it is kept up to date.
+    fn updates_card(&self, update: impl Fn(usize, &mut Window, &mut App) + 'static) -> AnyElement {
+        let status = &self.updates;
+        let on_intent = self.on_intent.clone();
+        let action = match status {
+            UpdateStatus::Ready(_) => Some(
+                Button::new("restart-to-update")
+                    .label("Restart now")
+                    .variant(ButtonVariant::Primary)
+                    .size(ButtonSize::Sm)
+                    .shape(Shape::Rounded)
+                    .on_click(move |_, window, cx| on_intent(Intent::RestartToUpdate, window, cx)),
+            ),
+            status if status.may_check() => Some(
+                Button::new("check-for-updates")
+                    .label("Check now")
+                    .size(ButtonSize::Sm)
+                    .shape(Shape::Rounded)
+                    .on_click(move |_, window, cx| on_intent(Intent::CheckForUpdates, window, cx)),
+            ),
+            _ => None,
+        };
+        let mut rows = vec![
+            SettingRow::new(
+                format!("Navi {}", updater::Version::current()),
+                status.says(),
+                div().children(action),
+            )
+            .problem(status.problem()),
+        ];
+        if !matches!(status, UpdateStatus::Unavailable(_)) {
+            rows.push(SettingRow::new(
+                "Update by itself",
+                "Look for a new version a few times a day, fetch it, and install it when Navi \
+                 starts again. Navi asks GitHub, where it is published, and tells it nothing \
+                 about you. Your profile and your mods are never touched.",
+                Switch::new("update-by-itself", self.settings.update_by_itself)
+                    .on_change(move |on, window, cx| update(usize::from(on), window, cx)),
+            ));
+        }
+        card(Card::new().title("Updates"), rows)
     }
 
     fn appearance(&self, cx: &App) -> Vec<AnyElement> {
