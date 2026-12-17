@@ -289,6 +289,71 @@ pub fn site_of(url: &str) -> &str {
     host.strip_prefix("www.").unwrap_or(host)
 }
 
+/// Schemes never handed to the system: they reach into the system itself,
+/// or into a program that was not made to be given links by any page.
+/// Chromium refuses most of them too.
+const NEVER_HANDED_OVER: &[&str] = &[
+    "afp",
+    "disk",
+    "disks",
+    "hcp",
+    "ie.http",
+    "mk",
+    "ms-cxh",
+    "ms-cxh-full",
+    "ms-help",
+    "ms-msdt",
+    "ms-officecmd",
+    "nntp",
+    "res",
+    "search",
+    "search-ms",
+    "shell",
+    "vbscript",
+    "vnd.ms.radio",
+];
+
+/// Schemes of what the browser shows or runs itself: never another
+/// program's.
+const THE_BROWSERS_OWN: &[&str] = &[
+    "http",
+    "https",
+    "file",
+    "about",
+    "data",
+    "blob",
+    "javascript",
+    "view-source",
+    "chrome",
+];
+
+/// The longest app link handed to the system.
+const APP_LINK_LENGTH: usize = 2048;
+
+/// The scheme of an app link that may be handed to the system, once the
+/// user agreed: `mailto` for `mailto:someone@example.org`. `None` for an
+/// address that is never handed over: one the browser shows itself, one
+/// whose scheme reaches into the system, and one that is not plainly an
+/// address. A single letter before the colon is a drive, not a scheme.
+pub fn app_link_scheme(url: &str) -> Option<&str> {
+    let (scheme, _) = url.split_once(':')?;
+    let mut letters = scheme.chars();
+    let plain = scheme.len() >= 2
+        && letters
+            .next()
+            .is_some_and(|first| first.is_ascii_alphabetic())
+        && letters.all(|letter| letter.is_ascii_alphanumeric() || "+-.".contains(letter));
+    let whole = url.len() <= APP_LINK_LENGTH
+        && !url
+            .chars()
+            .any(|letter| letter.is_control() || letter.is_whitespace());
+    let refused = NEVER_HANDED_OVER
+        .iter()
+        .chain(THE_BROWSERS_OWN)
+        .any(|refused| scheme.eq_ignore_ascii_case(refused));
+    (plain && whole && !refused).then_some(scheme)
+}
+
 /// A URL as shown to the user: without the scheme of a web page, without
 /// `www.` and without a trailing slash.
 pub fn display(url: &str) -> &str {
@@ -303,6 +368,66 @@ pub fn display(url: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_app_link_is_handed_over_by_its_scheme() {
+        assert_eq!(
+            app_link_scheme("mailto:someone@example.org"),
+            Some("mailto")
+        );
+        assert_eq!(app_link_scheme("tel:+33123456789"), Some("tel"));
+        assert_eq!(
+            app_link_scheme("zoommtg://zoom.us/join?confno=1&pwd=a%20b"),
+            Some("zoommtg")
+        );
+        assert_eq!(app_link_scheme("web+thing:what"), Some("web+thing"));
+        // The scheme alone opens the program with nothing to show.
+        assert_eq!(app_link_scheme("calculator:"), Some("calculator"));
+    }
+
+    #[test]
+    fn what_the_browser_shows_itself_is_not_handed_over() {
+        for url in [
+            "https://example.org",
+            "FILE:///C:/Windows/notepad.exe",
+            "javascript:alert(1)",
+            "data:text/html,hello",
+            "about:blank",
+        ] {
+            assert_eq!(app_link_scheme(url), None, "{url}");
+        }
+    }
+
+    #[test]
+    fn a_scheme_that_reaches_into_the_system_is_not_handed_over() {
+        for url in [
+            "ms-msdt:/id",
+            "search-ms:query=x&crumb=location:host",
+            "SHELL:startup",
+            "vbscript:msgbox(1)",
+        ] {
+            assert_eq!(app_link_scheme(url), None, "{url}");
+        }
+    }
+
+    #[test]
+    fn what_is_not_plainly_an_address_is_not_handed_over() {
+        for url in [
+            "",
+            "no scheme here",
+            "C:\\Windows\\notepad.exe",
+            "c:/Windows/notepad.exe",
+            ":nothing",
+            "1abc:what",
+            "bad scheme:what",
+            "mailto:someone@example.org\nsecond-line",
+            "mailto:some one@example.org",
+        ] {
+            assert_eq!(app_link_scheme(url), None, "{url:?}");
+        }
+        let long = format!("mailto:{}", "a".repeat(APP_LINK_LENGTH));
+        assert_eq!(app_link_scheme(&long), None);
+    }
 
     #[test]
     fn a_plain_search_goes_to_the_engine_given() {
