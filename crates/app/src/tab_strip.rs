@@ -210,7 +210,10 @@ impl RenderOnce for TabStrip {
                     .w(px(width))
                     .h(px(HEIGHT))
                     .rounded(px(tokens::RADIUS_CHIP))
-                    .bg(colors.field)
+                    // The strip lies on the window's chrome, where a field's
+                    // fill does not show: the pill takes the fill of the
+                    // current item, as the sidebar's active tab does.
+                    .bg(colors.hover_2)
             }))
             .children(
                 placed

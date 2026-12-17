@@ -105,7 +105,7 @@ impl Table {
 }
 
 /// One cell, sized and ruled as its column is.
-fn cell(column: &Column, last_column: bool, ruled_below: bool, cx: &App) -> gpui::Div {
+fn cell(column: &Column, ruled_after: bool, ruled_below: bool, cx: &App) -> gpui::Div {
     let line = cx.theme().colors().line;
     div()
         .flex()
@@ -114,7 +114,7 @@ fn cell(column: &Column, last_column: bool, ruled_below: bool, cx: &App) -> gpui
         .h_full()
         .border_color(line)
         .when(ruled_below, |cell| cell.border_b_1())
-        .when(!last_column, |cell| cell.border_r_1())
+        .when(ruled_after, |cell| cell.border_r_1())
         .map(|cell| match column.width {
             Some(width) => cell.flex_none().w(width),
             None => cell.flex_1(),
@@ -133,7 +133,11 @@ impl RenderOnce for Table {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.theme().colors();
         let columns: Rc<[Column]> = self.columns.into();
-        let last_column = columns.len().saturating_sub(1);
+        // A rule stands between two columns of data. The column of actions
+        // is the end of the row and not a column to read: none before it.
+        let ruled_after: Rc<[bool]> = (0..columns.len())
+            .map(|index| columns.get(index + 1).is_some_and(|next| !next.actions))
+            .collect();
         let has_actions = columns.iter().any(|column| column.actions);
 
         let header = div()
@@ -143,12 +147,13 @@ impl RenderOnce for Table {
             .text_size(px(tokens::TEXT_DENSE))
             .text_color(colors.ink_2)
             .children(columns.iter().enumerate().map(|(index, column)| {
-                cell(column, index == last_column, true, cx).child(column.label.clone())
+                cell(column, ruled_after[index], true, cx).child(column.label.clone())
             }));
 
         let row_count = self.row_count;
         let body = self.rows.map(|build| {
             let columns = columns.clone();
+            let ruled_after = ruled_after.clone();
             uniform_list(self.id.clone(), row_count, move |range, window, cx| {
                 let first = range.start;
                 let hover = cx.theme().colors().hover;
@@ -175,7 +180,7 @@ impl RenderOnce for Table {
                             .when(!ruled_below, |row| row.rounded_b(px(tokens::RADIUS_CARD)))
                             .children(cells.into_iter().zip(columns.iter()).enumerate().map(
                                 |(index, (content, column))| {
-                                    let cell = cell(column, index == last_column, ruled_below, cx);
+                                    let cell = cell(column, ruled_after[index], ruled_below, cx);
                                     if column.actions {
                                         cell.child(
                                             div().flex_none().opacity(actions_shown).child(content),
