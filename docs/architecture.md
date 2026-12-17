@@ -12,7 +12,8 @@ Five crates, each a small interface over what it hides:
 | `crates/fndn` | The [fndn](https://github.com/ColinEspinas/fndn-ui) design system for GPUI. Tokens and icons are generated from fndn's spec files at build time. | GPUI. |
 | `crates/engine` | The web engine: pages, where they go in the window, what happens in them, which of their requests may leave, and what their documents are kept from displaying. | Chromium (through CEF) and Win32. Nothing outside this crate knows Chromium. |
 | `crates/blocker` | Whether a request is for an ad, a tracker or an annoyance, what of them to hide in a page, the filter lists that say so, kept on disk, and the count of what was refused. | Brave's `adblock` engine. No UI toolkit, no web engine, no network. |
-| `crates/app` (`browser`) | The shell: the window, the sidebar, the top bar and its tab strip, the command bar, the built-in pages, and the loop that keeps the engine working. | The four crates above. |
+| `crates/updater` | Updates: the signed manifest of a release, the package checked against its digest, and the exchange of the installed version for it at start, all of it or none. Holds the profile while the browser runs. | Neither the engine nor the network: the application fetches. |
+| `crates/app` (`browser`) | The shell: the window, the sidebar, the top bar and its tab strip, the command bar, the built-in pages, and the loop that keeps the engine working. | The five crates above. |
 
 A few rules hold the design together:
 

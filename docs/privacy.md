@@ -63,6 +63,15 @@ What is not covered, and what it costs:
   this machine and bare IP addresses; a link or a typed `http://` is followed
   as it is, without a warning. Chromium's Safe Browsing is left as CEF has
   it.
+- Updates: a few times a day, and first half a minute after it starts, the
+  browser fetches the manifest of the latest release from GitHub, where
+  Navi is published, and its signature, then the package when it is newer.
+  GitHub sees the address the requests come from, as for any download, and
+  nothing else is sent: no identifier, no version, no settings. The
+  requests are the browser's own, with no cookies, and go through the proxy
+  the system is set to. **Settings → General → Updates** turns it off; a
+  build made by hand, or one whose installer sets `NAVI_NO_UPDATE`, never
+  asks.
 - Sites are told the languages listed in the system, which tells them a
   little of who reads: the settings can have every site told English
   instead. Either way a page's scripts are told the same as its server.

@@ -148,11 +148,12 @@ applications.
 
 ## Status
 
-Early. There is no installer and no update mechanism. Each change is built
-for Windows and macOS by the [build workflow](.github/workflows/build.yml),
-whose runs keep the result to download: a folder to unzip on Windows
-(`Navi-windows-x64`), a disk image on macOS (`Navi-macos-arm64`, for Apple
-silicon). Neither is signed by a known developer. On macOS the system
+Early. Releases are on the [releases page](https://github.com/ColinEspinas/navi/releases):
+a folder to unzip on Windows, a disk image on macOS (Apple silicon). Once
+installed, Navi updates itself: it fetches each new release, checks its
+signature, and installs it when it starts again. Each change is also built
+by the [build workflow](.github/workflows/build.yml), whose runs keep the
+result to download. Neither is signed by a known developer. On macOS the system
 refuses such a download until it is told the application may run, once it
 has been dragged to the Applications folder:
 
@@ -219,7 +220,7 @@ Two environment variables help while developing:
 
 ## How it is put together
 
-Five crates, each a small interface over what it hides:
+Six crates, each a small interface over what it hides:
 
 | Crate | What it is |
 | --- | --- |
@@ -227,6 +228,7 @@ Five crates, each a small interface over what it hides:
 | `crates/fndn` | The fndn design system for GPUI. Tokens and icons are generated from fndn's spec files at build time. |
 | `crates/engine` | The web engine: pages, where they go in the window, what happens in them, and which of their requests may leave. Nothing outside this crate knows Chromium. |
 | `crates/blocker` | Whether a request is for an ad, a tracker or an annoyance, what to hide in a page, the filter lists and the counts. No UI, no engine, no network. |
+| `crates/updater` | Updates: the signed manifest of a release, and putting the version it has in the place of the one installed, all of it or none. No engine and no network. |
 | `crates/app` | The shell: the window, the sidebar, the bars, the command bar, the built-in pages, and the loop that keeps the engine working. |
 
 A few rules hold it together:

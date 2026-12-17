@@ -280,6 +280,21 @@ version see the [README](../README.md); for how it is built, see
   Started while it already runs on the same profile, it starts nothing new:
   the window that is there comes forward and opens what was given.
 
+## Updates
+
+- An installed browser looks for a new version half a minute after it
+  starts and every six hours, fetches it, and installs it the next time it
+  starts, before anything of it runs. **Settings → General → Updates** says
+  where it is, with **Check now** and, once a version is ready, **Restart
+  now**; a notice says when one is ready.
+- A version is followed only from a manifest signed with Navi's key, and
+  installed only when its package has the digest the manifest names. When
+  it cannot be installed, the one there is put back as it was, the reason
+  is shown in the settings, and that version is not fetched again.
+- The profile, the mods and the settings are never touched. A build made
+  by hand, an application still in its disk image, or one in a folder it
+  may not write to says so and does not update.
+
 ## Not built yet
 
 Not built yet: mods that change a site, the sidebar, the layout or the

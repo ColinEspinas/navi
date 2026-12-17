@@ -1,7 +1,8 @@
 # Builds Navi for each system it runs on, runs the tests there, and keeps the
 # result of each run as a download: a folder to unzip on Windows, a disk
-# image on macOS. A tag that names a version (v0.1.0) also publishes the two
-# as a release, where they are downloaded without signing in.
+# image on macOS. A tag that names a version (v0.1.0), the one Cargo.toml
+# has, also publishes a release: the packages, downloaded without signing
+# in, and the signed manifest the browsers already installed update from.
 name: Build
 
 on:
@@ -28,6 +29,10 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Check the version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: sh scripts/check-version.sh "$GITHUB_REF_NAME"
       # CEF's wrapper is built with cmake, which the runner has, and ninja.
       - name: Install ninja
         run: choco install ninja --no-progress -y
@@ -59,6 +64,9 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+      - name: Check the version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: sh scripts/check-version.sh "$GITHUB_REF_NAME"
       - name: Install ninja
         run: brew install ninja
       - name: Install the Rust toolchain
@@ -92,10 +100,16 @@ jobs:
           path: smoke
       - name: Make the disk image
         run: sh scripts/package-macos.sh
+      # What an installed Navi updates from: the application alone, packed
+      # by the system's own tool, which keeps its links and marks.
+      - name: Pack the application for updates
+        run: ditto -c -k --keepParent dist/Navi.app dist/Navi-macos-arm64.zip
       - uses: actions/upload-artifact@v4
         with:
           name: Navi-macos-arm64
-          path: dist/Navi-macos-arm64.dmg
+          path: |
+            dist/Navi-macos-arm64.dmg
+            dist/Navi-macos-arm64.zip
           if-no-files-found: error
 
   release:
@@ -114,15 +128,28 @@ jobs:
         with:
           name: Navi-macos-arm64
           path: .
+      - uses: actions/checkout@v4
+        with:
+          path: source
       - name: Pack the Windows folder
         run: zip -qr Navi-windows-x64.zip Navi
-      # Marked as a pre-release: nothing here is signed by a known developer.
+      # The manifest is signed with the key whose public half the browser
+      # has built in: a release signed with another is refused by it.
+      - name: Write the manifest
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: sh source/scripts/release-manifest.sh "$GITHUB_REF_NAME" "$GITHUB_REPOSITORY" .
+      # A full release, so that it is the latest one: the browsers ask for
+      # the manifest of the latest. The programs are not signed by a known
+      # developer: the release notes say how to open them the first time.
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: >
           gh release create "$GITHUB_REF_NAME"
-          Navi-macos-arm64.dmg Navi-windows-x64.zip
+          Navi-macos-arm64.dmg Navi-macos-arm64.zip Navi-windows-x64.zip
+          navi-release.json navi-release.json.sig
           --repo "$GITHUB_REPOSITORY"
           --title "Navi $GITHUB_REF_NAME"
-          --prerelease --generate-notes
+          --notes-file source/docs/release-notes.md
+          --generate-notes

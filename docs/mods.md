@@ -157,6 +157,14 @@ shipped one is back.
 A copy does not follow later versions of the shipped mod. To add to a
 shipped mod rather than replace it, write a mod of your own beside it.
 
+## Mods and updates
+
+An update replaces the program, and the shipped mods with it: they are
+whole again with each version, whatever the version before had. Your mods
+folder is in your profile, which no update writes to: a mod of yours, a
+copy of a shipped one included, stays as you left it. Herdr keeps its own
+mods and yours apart the same way.
+
 ## Turning a mod off
 
 Every mod has a switch in **Settings → Mods**, the shipped ones included. A
