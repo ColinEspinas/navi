@@ -264,7 +264,7 @@ mod tests {
         let script = script(stylesheet, "", false);
         let arguments = script
             .strip_prefix(&format!("({SCRIPT})("))
-            .and_then(|rest| rest.strip_suffix(", null)"))
+            .and_then(|rest| rest.strip_suffix(", null, \"\")"))
             .expect("the function, then what it is called with");
         assert_eq!(value(arguments), Value::from(stylesheet));
     }
@@ -277,7 +277,7 @@ mod tests {
         let script = script(stylesheet, "", false);
         let arguments = script
             .strip_prefix(&format!("({SCRIPT})("))
-            .and_then(|rest| rest.strip_suffix(", null)"))
+            .and_then(|rest| rest.strip_suffix(", null, \"\")"))
             .expect("the function, then what it is called with");
         // One JSON string, which says the stylesheet again to the letter.
         assert_eq!(value(arguments), Value::from(stylesheet));
@@ -293,7 +293,7 @@ mod tests {
         let script = script("", "", true);
         let limits = script
             .strip_prefix(&format!("({SCRIPT})(\"\", "))
-            .and_then(|rest| rest.strip_suffix(')'))
+            .and_then(|rest| rest.strip_suffix(", \"\")"))
             .expect("the function, then what it is called with");
         assert_eq!(
             value(limits),
@@ -304,6 +304,17 @@ mod tests {
                 "inAll": NAMES_IN_ALL,
             })
         );
+    }
+
+    #[test]
+    fn styles_come_last_and_stay_a_text() {
+        let styles = "body { background: red }\n'); alert(1); ('</script>";
+        let script = script("", styles, false);
+        let arguments = script
+            .strip_prefix(&format!("({SCRIPT})(\"\", null, "))
+            .and_then(|rest| rest.strip_suffix(')'))
+            .expect("the function, then what it is called with");
+        assert_eq!(value(arguments), Value::from(styles));
     }
 
     #[test]
