@@ -31,7 +31,7 @@ It runs on **Windows** and, newly, on **macOS**; Linux is planned.
 
 | | |
 | --- | --- |
-| ![The command bar over a page, listing a search and two open tabs](docs/images/command-bar.png) | ![The command palette listing commands with their keys](docs/images/command-palette.png) |
+| ![The command bar over a page, listing a search and an open tab](docs/images/command-bar.png) | ![The command palette listing commands with their keys](docs/images/command-palette.png) |
 | **The command bar** finds open tabs, visited pages and searches as you type. | **The command palette** (`Ctrl+Shift+P`) lists every command with its keys. |
 | ![The blocker's panel under the address field](docs/images/blocker.png) | ![The settings, on the theme and the layouts](docs/images/settings.png) |
 | **The blocker** says what it refused on the page, and has switches for the site. | **Settings** are a tab like any other. |
