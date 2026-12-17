@@ -777,12 +777,19 @@ fn carry_out(op: Op) {
             refuse_permissions(|pending| pending.page == page);
             cancel_sign_ins(|pending| pending.page == page);
             end_dialogs(|pending| pending.page == page);
-            let browser = state(|state| {
+            let (browser, was_shown) = state(|state| {
+                let mut was_shown = false;
                 for arrangement in state.arrangements.values_mut() {
-                    arrangement.forget(page);
+                    was_shown |= arrangement.forget(page);
                 }
-                state.pages.remove(&page).and_then(|page| page.browser)
+                let browser = state.pages.remove(&page).and_then(|page| page.browser);
+                (browser, was_shown)
             });
+            // The pages left are placed without it: a peek that closes
+            // gives the mouse back to the page it was over.
+            if was_shown {
+                lay_out();
+            }
             leave_private_storage();
             if let Some(host) = browser.and_then(|browser| browser.host()) {
                 // The tools of a page that is gone have nothing to show.

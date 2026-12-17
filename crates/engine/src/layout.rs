@@ -119,16 +119,23 @@ impl Arrangement {
         self.shown.contains(&Some(page))
     }
 
-    /// The page of `page` is gone: no place shows it any more.
-    pub fn forget(&mut self, page: PageId) {
+    /// The page of `page` is gone: no place shows it any more. Says whether
+    /// one did: the others are then to be placed again. The one that was
+    /// beneath it, above all, is no longer inert.
+    #[must_use]
+    pub fn forget(&mut self, page: PageId) -> bool {
+        let mut shown_it = false;
         for shown in &mut self.shown {
             if *shown == Some(page) {
                 *shown = None;
+                shown_it = true;
             }
         }
         if self.above == Some(page) {
             self.above = None;
+            shown_it = true;
         }
+        shown_it
     }
 }
 
@@ -487,8 +494,24 @@ mod tests {
     fn a_page_gone_is_forgotten_at_its_place_and_above() {
         let mut arrangement = split();
         arrangement.above = Some(PageId(2));
-        arrangement.forget(PageId(2));
+        assert!(arrangement.forget(PageId(2)));
         assert_eq!(arrangement.shown, [Some(PageId(1)), None]);
         assert_eq!(arrangement.above, None);
+        // A page that was nowhere in view changes nothing.
+        assert!(!arrangement.forget(PageId(7)));
+    }
+
+    #[test]
+    fn the_page_beneath_a_peek_that_closes_takes_the_mouse_back() {
+        let mut arrangement = stacked();
+        assert!(matches!(
+            arrangement.placement_of(PageId(1)),
+            Placement::Shown { inert: true, .. }
+        ));
+        assert!(arrangement.forget(PageId(2)));
+        assert!(matches!(
+            arrangement.placement_of(PageId(1)),
+            Placement::Shown { inert: false, .. }
+        ));
     }
 }
