@@ -42,7 +42,12 @@ Windows only for now. What works today:
   name that takes no other file's place. A button beside the address shows
   how far the files have come, and its list (`Ctrl+J`) says the size and the
   time left of each, stops one, or shows one in its folder. A tab opened for
-  a file alone closes by itself.
+  a file alone closes by itself. The list is kept between runs, in
+  `downloads.json` in the profile: the last hundred downloads, with where
+  their files are and how they ended, and nothing of where they came from.
+  One the browser was closed on comes back as not finished, and one whose
+  file was moved or deleted says so. A download is taken out of the list on
+  its own, or all of them at once, there or in the settings; the files stay.
 - Permissions: a page that wants the camera, the microphone, the screen, the
   user's location, notifications or the clipboard has the user asked, in a
   prompt over the page's corner that does not stop them from going on with
@@ -103,8 +108,8 @@ Windows only for now. What works today:
   is told for a moment over the page's corner.
 - Settings (`Ctrl+,`), sorted in tabs: startup and search engine; theme,
   motion and layout; the blocker, the cookies, the permissions, the history
-  and clearing it; the keyboard shortcuts. They are kept in `settings.json`
-  in the profile.
+  and clearing it, the list of downloads and forgetting it; the keyboard
+  shortcuts. They are kept in `settings.json` in the profile.
 - The usual keys while a page has the keyboard: close, reopen, next and
   previous tab, tab by number, back, forward, reload, zoom, print, developer
   tools. A page that has its own use for `Ctrl+P` or the keys that find
@@ -120,8 +125,8 @@ Windows only for now. What works today:
   same, so those with a dark version show it.
 
 Not built yet: mods, changing the keymap, a password store, Linux and macOS.
-The list of downloads is kept while the browser runs, not between runs, and a
-download under way ends when the browser is closed.
+A download under way ends when the browser is closed: the list names it as
+not finished at the next start, and there is no way yet to take it up again.
 
 Nothing is done yet against a site recognising the browser by what it can
 read of the machine (fonts, canvas, screen, graphics card). There is no mode
@@ -158,7 +163,7 @@ Five crates, each a small interface over what it hides:
 
 | Crate | What it is | Knows about |
 | --- | --- | --- |
-| `crates/core` (`browser-core`) | The browser's own logic: the session, what typed text means, the keymap, the history, suggestions, the settings, the permissions decided for each site. | Nothing but itself. No UI toolkit, no engine: all of it is tested without a window. |
+| `crates/core` (`browser-core`) | The browser's own logic: the session, what typed text means, the keymap, the history, suggestions, the settings, the permissions decided for each site, the list of downloads. | Nothing but itself. No UI toolkit, no engine: all of it is tested without a window. |
 | `crates/fndn` | The [fndn](https://github.com/ColinEspinas/fndn-ui) design system for GPUI. Tokens and icons are generated from fndn's spec files at build time. | GPUI. |
 | `crates/engine` | The web engine: pages, where they go in the window, what happens in them, which of their requests may leave, and what their documents are kept from displaying. | Chromium (through CEF) and Win32. Nothing outside this crate knows Chromium. |
 | `crates/blocker` | Whether a request is for an ad, a tracker or an annoyance, what of them to hide in a page, the filter lists that say so, kept on disk, and the count of what was refused. | Brave's `adblock` engine. No UI toolkit, no web engine, no network. |
