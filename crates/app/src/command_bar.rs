@@ -32,8 +32,11 @@ pub const FIELD_ICON: f32 = 14.;
 pub const FIELD_GAP: f32 = 8.;
 /// The corners of the bar, those of fndn's command palette: the window's.
 pub const RADIUS: f32 = tokens::RADIUS_WINDOW;
-/// How many rows show at once. With more, the list scrolls.
-const ROWS_IN_VIEW: f32 = 9.;
+/// A row: one line, the middle of fndn's option scale, as in its search.
+const ROW_HEIGHT: f32 = OptionRow::HEIGHT_MD;
+/// The most the list takes, its padding with it, as fndn's search list.
+/// With more rows, it scrolls, and the row cut at its foot says so.
+const LIST_HEIGHT: f32 = 268.;
 
 /// What the bar is listing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -216,6 +219,7 @@ impl CommandBar {
             }
         };
         OptionRow::new(("suggestion", index), text)
+            .height(ROW_HEIGHT)
             .leading(Icon::new(icon).size(px(14.)))
             .description(description)
             // A command shows its chord.
@@ -232,9 +236,9 @@ impl Render for CommandBar {
         // pointer send it.
         let bar = cx.weak_entity();
         let rows = (0..self.rows.len()).fold(
-            GlideList::new("suggestions", px(OptionRow::HEIGHT))
+            GlideList::new("suggestions", px(ROW_HEIGHT))
                 .radius(px(OptionRow::RADIUS))
-                .max_height(px(OptionRow::HEIGHT * ROWS_IN_VIEW))
+                .max_height(px(LIST_HEIGHT - 2. * tokens::SPACE_1))
                 .highlighted(Some(self.highlighted))
                 .on_point(move |row, _, cx| {
                     // The bar outlives the rows it drew.
