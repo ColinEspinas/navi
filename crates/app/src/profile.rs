@@ -63,6 +63,12 @@ impl Profile {
         self.directory.join("mods")
     }
 
+    /// Whether it is a profile named for trying things out, not the
+    /// user's own.
+    pub fn is_for_trying(&self) -> bool {
+        self.for_trying
+    }
+
     /// The folder of the profile.
     pub fn directory(&self) -> &Path {
         &self.directory

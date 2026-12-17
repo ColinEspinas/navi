@@ -110,6 +110,9 @@ pub enum NotUpdatable {
     ReadOnly,
     /// Whoever installed it updates it: see [`NO_UPDATE`].
     Managed,
+    /// It runs on a profile made for trying things out, which does not
+    /// change the program it runs.
+    Trying,
 }
 
 impl NotUpdatable {
@@ -123,6 +126,9 @@ impl NotUpdatable {
             }
             NotUpdatable::ReadOnly => "Navi may not write to the folder it is in.",
             NotUpdatable::Managed => "Navi is updated by what installed it.",
+            NotUpdatable::Trying => {
+                "Navi runs on a profile for trying things: it is not updated from it."
+            }
         }
     }
 }

@@ -217,6 +217,33 @@ if kill -0 "$second" 2>/dev/null; then
 fi
 kill "$second" 2>/dev/null
 
+# Once more on a profile with a mod that restyles a site, served here: the
+# page is to come out magenta.
+styled="$(mktemp -d)"
+site="$(mktemp -d)"
+mkdir -p "$styled/mods/trial-styles"
+cat > "$styled/mods/trial-styles/mod.json" <<'MOD'
+{ "name": "Trial styles", "styles": { "127.0.0.1": "page.css" } }
+MOD
+printf 'body { background: rgb(255, 0, 170) !important; }\n' > "$styled/mods/trial-styles/page.css"
+printf '<!doctype html><title>Styled</title><body style="background:#fff"><h1>A page a mod restyles</h1>\n' > "$site/index.html"
+(cd "$site" && python3 -m http.server 8795 --bind 127.0.0.1 > /dev/null 2>&1) &
+server=$!
+sleep 2
+BROWSER_PROFILE="$styled" BROWSER_LOG=debug "$program" "http://127.0.0.1:8795/" > "$out/navi-styled.log" 2>&1 &
+third=$!
+sleep 15
+if kill -0 "$third" 2>/dev/null; then
+    events 'set frontmost of (first process whose unix id is '"$third"') to true'
+    sleep 1
+    shot 17-site-restyled
+    grep -m1 "adds [1-9][0-9]* bytes of styles" "$out/navi-styled.log" | cut -c1-200 \
+        || echo "the page took no styles from the mod"
+    events 'keystroke "q" using command down'
+    sleep 5
+fi
+kill "$third" "$server" 2>/dev/null
+
 find "$profile" -maxdepth 2 -name '*.log' -exec cp {} "$out/" \; 2>/dev/null
 find "$profile" -maxdepth 1 -name '*.json' -exec cp {} "$out/" \; 2>/dev/null
 echo "--- the application's log, without what it says of each preference"

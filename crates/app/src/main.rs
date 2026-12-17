@@ -86,7 +86,12 @@ fn main() -> ExitCode {
         }
     };
     let updates = Updates::new(profile.updates_directory());
-    let install = Install::here();
+    // A profile for trying things does not change the program it runs.
+    let install = if profile.is_for_trying() {
+        Err(NotUpdatable::Trying)
+    } else {
+        Install::here()
+    };
     // Held for as long as the browser runs.
     let _lock = match hold_profile(&profile, &updates, &install) {
         Held::Running(lock) => lock,
