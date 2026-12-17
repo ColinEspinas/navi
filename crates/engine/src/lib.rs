@@ -440,6 +440,18 @@ pub enum PermissionAnswer {
     NotNow,
 }
 
+/// How a page stopped working, as far as the engine is told.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Stoppage {
+    /// Something went wrong in the page, or in the engine as it ran it.
+    Failed,
+    /// The page needed more memory than there was for it.
+    OutOfMemory,
+    /// The page was ended from outside it: by the user in the system's task
+    /// manager, by another program, or by the system as its session ends.
+    ClosedFromOutside,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum PageEvent {
     Title(String),
@@ -510,6 +522,31 @@ pub enum PageEvent {
     /// answer would do nothing now. Not sent for a request the application
     /// answered, nor for those of a page it closes.
     PermissionWithdrawn(PermissionRequestId),
+    /// The page stopped working: what ran it is gone, though the application
+    /// did not close the page. Nothing runs in it and nothing is drawn where
+    /// it was. Told once each time it happens.
+    ///
+    /// The page is still the application's, to close as any other: it keeps
+    /// its id, its place and where it can go back and forward to. What it
+    /// was doing is over:
+    ///
+    /// * It is not loading, which [`PageEvent::Load`] says too when it was,
+    ///   before this or after.
+    /// * What it asked permission for and was not answered is refused, with
+    ///   nothing kept of it: each request is told as
+    ///   [`PageEvent::PermissionWithdrawn`], before this.
+    /// * If it had the whole screen it gave it back, told as
+    ///   [`PageEvent::FullScreen`].
+    /// * Nothing more is found in it, and its document is asked nothing
+    ///   more about what to hide ([`MoreHiding`] is dropped).
+    /// * The downloads it began are not its own work and go on.
+    ///
+    /// It works again when it loads a document: reloaded, sent to an
+    /// address, or back or forward. It then says that it loads, as any page
+    /// does, and that [`PageEvent::Load`] is the only word of its return. A
+    /// load that brings no document, a download for one, leaves it working
+    /// and blank.
+    StoppedWorking(Stoppage),
 }
 
 /// Whether pages are told the user prefers light or dark: what a site reads
@@ -717,6 +754,10 @@ impl Engine {
     }
 
     /// Reloads a page; `fresh` fetches everything again instead of using the cache.
+    ///
+    /// This is what brings back a page that stopped working (see
+    /// [`PageEvent::StoppedWorking`]). One that stopped before it showed any
+    /// document has none to load again: it is sent where it was last sent.
     pub fn reload(&self, page: PageId, fresh: bool) {
         backend::ask(backend::Op::Reload { page, fresh });
     }

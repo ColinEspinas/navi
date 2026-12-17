@@ -46,13 +46,13 @@ use browser_core::{
     calendar::Clock,
     downloads::DownloadState,
     permissions::{self, Decision},
-    session::PageUpdate,
+    session::{self, PageUpdate},
     settings::{Side, Top},
     suggest::{self, Sources, Suggestion},
 };
 use engine::{
     DownloadEnd, DownloadEvent, DownloadId, Engine, FetchError, FetchId, HostWindow, PageEvent,
-    PageId, Permission, PermissionAnswer, PermissionRequestId, Pointed, Zoom,
+    PageId, Permission, PermissionAnswer, PermissionRequestId, Pointed, Stoppage, Zoom,
 };
 use fndn::{
     ActiveTheme as _,
@@ -894,6 +894,15 @@ impl Shell {
                 self.by_keyboard = false;
                 self.session
                     .open(url, Placement::OpenedBy(tab), !background);
+            }
+            PageEvent::StoppedWorking(stoppage) => {
+                let stoppage = match stoppage {
+                    Stoppage::Failed => session::Stoppage::Failed,
+                    Stoppage::OutOfMemory => session::Stoppage::OutOfMemory,
+                    Stoppage::ClosedFromOutside => session::Stoppage::ClosedFromOutside,
+                };
+                self.session
+                    .update(tab, PageUpdate::StoppedWorking(stoppage));
             }
         }
         self.settle(window, cx);

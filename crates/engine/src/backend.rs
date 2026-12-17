@@ -10,7 +10,8 @@ use crate::{
     ColorScheme, Config, Document, DownloadEnd, DownloadEvent, DownloadId, Edit, Editable, Event,
     FetchError, FetchId, Hider, Hiding, HostWindow, KeyPress, MoreHiding, Overlay, PageEvent,
     PageId, PageLook, Permission, PermissionAnswer, PermissionRequestId, Pointed, Rect,
-    RequestFilter, ResourceKind, ResourceRequest, StartError, Zoom, background, hiding, keys,
+    RequestFilter, ResourceKind, ResourceRequest, StartError, Stoppage, Zoom, background, hiding,
+    keys,
     layout::{Arrangement, Placement},
     privacy, win32,
 };
@@ -109,6 +110,14 @@ struct Page {
     placed: Option<Placement>,
     /// An address asked for before the browser existed.
     pending_url: Option<String>,
+    /// Where the application last sent the page: what it is loaded with
+    /// again when it stopped working with no document to reload.
+    sent_to: String,
+    /// A document has taken its place in the page: Chromium has one to
+    /// load again.
+    has_document: bool,
+    /// The page stopped working, and no document has taken its place since.
+    stopped: bool,
     /// Where the page last said its icon is. A page may name the same icon
     /// many times over; it is fetched once.
     icon_url: Option<String>,
@@ -488,14 +497,19 @@ fn carry_out(op: Op) {
             state(|state| state.keyboard = None);
             win32::focus(host);
         }
-        Op::Navigate(page, url) => match browser_of(page) {
-            Some(browser) => load(&browser, &url),
-            None => state(|state| {
-                if let Some(page) = state.pages.get_mut(&page) {
-                    page.pending_url = Some(url);
+        Op::Navigate(page, url) => {
+            let browser = state(|state| {
+                let page = state.pages.get_mut(&page)?;
+                page.sent_to.clone_from(&url);
+                if page.browser.is_none() {
+                    page.pending_url = Some(url.clone());
                 }
-            }),
-        },
+                page.browser.clone()
+            });
+            if let Some(browser) = browser {
+                load(&browser, &url);
+            }
+        }
         Op::GoBack(page) => {
             if let Some(browser) = browser_of(page) {
                 browser.go_back();
@@ -517,12 +531,20 @@ fn carry_out(op: Op) {
             }
         }
         Op::Reload { page, fresh } => {
-            if let Some(browser) = browser_of(page) {
-                if fresh {
-                    browser.reload_ignore_cache();
-                } else {
-                    browser.reload();
-                }
+            let found = state(|state| {
+                let page = state.pages.get(&page)?;
+                // Chromium reloads the document a page last showed, and
+                // does nothing for a page that never showed one. A page
+                // that stopped working that early is sent where it was
+                // going instead.
+                let lost = page.stopped && !page.has_document;
+                Some((page.browser.clone()?, lost.then(|| page.sent_to.clone())))
+            });
+            match found {
+                Some((browser, Some(url))) => load(&browser, &url),
+                Some((browser, None)) if fresh => browser.reload_ignore_cache(),
+                Some((browser, None)) => browser.reload(),
+                None => {}
             }
         }
         Op::Find {
@@ -643,6 +665,9 @@ fn open(page: PageId, host: HostWindow, url: &str) {
                 browser: None,
                 placed: None,
                 pending_url: None,
+                sent_to: url.to_string(),
+                has_document: false,
+                stopped: false,
                 icon_url: None,
                 background: None,
                 answers: None,
@@ -1730,6 +1755,13 @@ wrap_load_handler! {
             let main = frame.is_main() != 0;
             let page = self.page;
             if main {
+                // A page that had stopped working works again from here.
+                state(|state| {
+                    if let Some(entry) = state.pages.get_mut(&page) {
+                        entry.has_document = true;
+                        entry.stopped = false;
+                    }
+                });
                 let over = refuse_permissions(|pending| {
                     pending.page == page && matches!(pending.reply, PermissionReply::Media { .. })
                 });
@@ -2323,6 +2355,67 @@ wrap_request_handler! {
             }
             1
         }
+
+        /// The process that ran the page is gone, and the page was not
+        /// being closed: it crashed, ran out of memory or was killed. CEF
+        /// keeps the browser, with nothing in it, until it is sent
+        /// somewhere: see `PageEvent::StoppedWorking` for what becomes of
+        /// the page here.
+        fn on_render_process_terminated(
+            &self,
+            browser: Option<&mut Browser>,
+            status: TerminationStatus,
+            error_code: c_int,
+            error_string: Option<&CefString>,
+        ) {
+            let page = self.page;
+            // A browser the application closed says nothing more, also when
+            // its page was opened again since, with another browser.
+            let ours = state(|state| {
+                let Some(entry) = state.pages.get_mut(&page) else {
+                    return false;
+                };
+                let ours = match (&entry.browser, &browser) {
+                    (Some(known), Some(gone)) => known.identifier() == gone.identifier(),
+                    _ => false,
+                };
+                if ours {
+                    entry.stopped = true;
+                }
+                ours
+            });
+            if !ours {
+                return;
+            }
+            log::warn!(
+                "{page:?} stopped working: {status:?}, code {error_code} ({})",
+                error_string.map(CefString::to_string).unwrap_or_default()
+            );
+            // Its document is gone, and what it was asked with it. Dropped
+            // here, out of the state.
+            drop(forget_naming(page));
+            // Chromium may leave what the page asked permission for waiting
+            // on a page that will never use the answer.
+            for request in refuse_permissions(|pending| pending.page == page) {
+                send_page(page, PageEvent::PermissionWithdrawn(request));
+            }
+            send_page(page, PageEvent::StoppedWorking(stoppage(status)));
+        }
+    }
+}
+
+/// How a page stopped working, from what CEF says became of its process.
+/// CEF tells more apart than a user would: a process that could not start
+/// or that the system would not run did not work either.
+fn stoppage(status: TerminationStatus) -> Stoppage {
+    match status {
+        // The second is Chromium ending the process itself, so that the
+        // whole browser does not run out.
+        TerminationStatus::PROCESS_OOM | TerminationStatus::EVICTED_FOR_MEMORY => {
+            Stoppage::OutOfMemory
+        }
+        TerminationStatus::PROCESS_WAS_KILLED => Stoppage::ClosedFromOutside,
+        _ => Stoppage::Failed,
     }
 }
 
@@ -2398,6 +2491,22 @@ mod tests {
         assert_eq!(found(0, 0), (0, 0));
         // The place marked is one of those found.
         assert_eq!(found(2, 5), (2, 2));
+    }
+
+    #[test]
+    fn a_page_stops_for_one_of_three_reasons() {
+        use TerminationStatus as Status;
+        assert_eq!(stoppage(Status::PROCESS_CRASHED), Stoppage::Failed);
+        assert_eq!(stoppage(Status::ABNORMAL_TERMINATION), Stoppage::Failed);
+        // It never ran, or the system would not let it.
+        assert_eq!(stoppage(Status::LAUNCH_FAILED), Stoppage::Failed);
+        assert_eq!(stoppage(Status::INTEGRITY_FAILURE), Stoppage::Failed);
+        assert_eq!(stoppage(Status::PROCESS_OOM), Stoppage::OutOfMemory);
+        assert_eq!(stoppage(Status::EVICTED_FOR_MEMORY), Stoppage::OutOfMemory);
+        assert_eq!(
+            stoppage(Status::PROCESS_WAS_KILLED),
+            Stoppage::ClosedFromOutside
+        );
     }
 
     #[test]
