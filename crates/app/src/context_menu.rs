@@ -70,6 +70,11 @@ pub enum Action {
     CloseTab,
     /// Closes every tab but this one and the pinned ones.
     CloseOtherTabs,
+    /// Shows the tab beside the active one, in a split, and moves to it.
+    /// On the active tab itself, it is shown beside a new tab.
+    SplitWith,
+    /// Ends the split the tab is in.
+    Unsplit,
     /// Moves the tab to this space, after the tabs of its kind there.
     MoveToSpace(SpaceId),
 }

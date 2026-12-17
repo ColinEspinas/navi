@@ -31,6 +31,7 @@
 //! [`sleeping`].
 
 mod sleeping;
+mod split;
 
 use crate::{
     address_field::{AddressField, BlockerHere, Shown},
@@ -242,6 +243,9 @@ pub enum Intent {
     Close(TabId),
     /// Move this tab to this position among the tabs, counted from 0.
     MoveTab(TabId, usize),
+    /// Share the page area between the tabs of the split this tab is in
+    /// this way, from the left.
+    ResizeSplit(TabId, Vec<f32>),
     /// Go to this address, in the active tab.
     Go(String),
     /// Make these the settings.
@@ -492,6 +496,8 @@ pub struct Shell {
     /// The tab that was active when the window was last drawn. A peek is
     /// there or not at once with the tab it is over.
     peek_under: Option<TabId>,
+    /// The tabs in the page area as they were last drawn, and how they move.
+    split_view: split::SplitView,
     /// The section of the settings last on show: the settings are found as
     /// they were left.
     settings_section: Section,
@@ -715,6 +721,7 @@ impl Shell {
             peek_settled: false,
             peek_leaving: None,
             peek_under: None,
+            split_view: split::SplitView::default(),
             settings_section: Section::default(),
             window_title: String::new(),
             save_scheduled: false,
@@ -908,6 +915,16 @@ impl Shell {
                 }
                 self.bar = None;
             }
+            Command::SplitView => {
+                self.bar = None;
+                return self.split_with_new_tab(window, cx);
+            }
+            Command::UnsplitView => {
+                if let Some(tab) = active {
+                    self.session.unsplit(tab);
+                }
+                self.bar = None;
+            }
             Command::SelectTab(position) => self.session.activate_position(usize::from(position)),
             Command::SelectLastTab => self.session.activate_last(),
             Command::ToggleSidebar => self.sidebar_folded = !self.sidebar_folded,
@@ -986,6 +1003,7 @@ impl Shell {
             Intent::Activate(tab) => self.session.activate(tab),
             Intent::Close(tab) => self.close_tab(tab),
             Intent::MoveTab(tab, position) => self.session.move_to(tab, position),
+            Intent::ResizeSplit(tab, shares) => self.session.resize_split(tab, &shares),
             Intent::Go(url) => self.go(&url),
             Intent::ChangeSettings(settings) => self.change_settings(settings, cx),
             Intent::ChangeBlockingHere(settings) => {
@@ -1417,6 +1435,7 @@ impl Shell {
                 if self.session.peek_over(tab).is_some() {
                     self.keyboard = None;
                 }
+                self.focus_side(tab);
             }
             PageEvent::MenuAsked { pointed, with_keys } => {
                 self.open_menu(tab, pointed, with_keys, cx);
@@ -2592,6 +2611,10 @@ impl Shell {
             Action::SleepTab => self.put_tab_to_sleep(tab, cx),
             Action::CloseTab => self.close_tab(tab),
             Action::MoveToSpace(space) => self.session.move_to_space(tab, space),
+            Action::SplitWith => return self.split_with(tab, window, cx),
+            Action::Unsplit => {
+                self.session.unsplit(tab);
+            }
             Action::CloseOtherTabs => {
                 // The pinned tabs are kept: each is closed on its own.
                 let others: Vec<TabId> = self
@@ -3298,10 +3321,35 @@ impl Render for Shell {
                 });
             }
         });
-        let on_area: AreaHandler = Rc::new(move |bounds, window, cx| {
-            let scale = window.scale_factor();
-            let _ = shell.update(cx, |shell, _| shell.pages.set_area(bounds, scale));
-        });
+        // Each pane of the page area tells where the page at its place goes,
+        // once it is in its place. One that closes has no page to tell of.
+        let on_area_at = |place: Option<usize>| -> AreaHandler {
+            let shell = shell.clone();
+            Rc::new(move |bounds, window, cx| {
+                let scale = window.scale_factor();
+                let _ = shell.update(cx, |shell, _| {
+                    if let Some(place) = place
+                        && shell.split_view.is_settled()
+                    {
+                        shell.pages.set_area(place, Some(bounds), scale)
+                    }
+                });
+            })
+        };
+        let shown = self.shown_with_shares();
+        let layout = self.split_view.lay_out(shown.clone(), window, cx);
+        // A page that took the whole screen has all of the window: the
+        // shell shows nothing around it, nor the pages beside it.
+        let whole = self.screen_given
+            || (self.full_screen.is_some() && self.full_screen == self.session.in_view_id());
+        let active_id = self.session.active_id();
+        let drawn = move |pane: &split::Pane| !whole || Some(pane.tab) == active_id;
+        // The engine's pages at places with no pane in its place are kept
+        // out of sight: under a pane on its way, or where nothing is drawn.
+        for place in layout.places_unseen(shown.len(), drawn) {
+            self.pages.set_area(place, None, 1.);
+        }
+        self.pages.keep_places(shown.len());
 
         let active = self.session.active();
         // The peek over the active tab is what the user is on: what is
@@ -3320,7 +3368,10 @@ impl Render for Shell {
                 showing: notice.showing,
             });
         // The history page shows the history as it is now.
-        if active.and_then(Tab::built_in) == Some(BuiltIn::History) {
+        let history_shown = shown.iter().any(|(tab, _)| {
+            self.session.tab(*tab).and_then(Tab::built_in) == Some(BuiltIn::History)
+        });
+        if history_shown {
             let history_page = self.history_page.clone();
             self.browser.update(cx, |browser, cx| {
                 history_page.update(cx, |page, cx| {
@@ -3457,11 +3508,15 @@ impl Render for Shell {
                 whole: peek_whole,
             }
         });
-        let content = match active.map(|tab| (tab, tab.built_in())) {
+        // What stands in the place of a tab: the active one's, or one shown
+        // beside it.
+        let content_of = |tab: Option<&Tab>, notice: Option<Notice>, under_peek: bool| match tab
+            .map(|tab| (tab, tab.built_in()))
+        {
             // Nothing is drawn over the page under a peek but its dimming:
             // the shell draws over every page, and what it drew here would
             // lie over the peek's too.
-            Some((tab, None)) if peek.is_some() => Content::Page {
+            Some((tab, None)) if under_peek => Content::Page {
                 tab: tab.id(),
                 view: self.pages.view(tab.id()),
                 // The peek has the mouse and the keys.
@@ -3473,9 +3528,7 @@ impl Render for Shell {
                 asking: None,
                 waited: None,
             },
-            Some((tab, None)) => {
-                site_content(tab, notice.take(), !self.pages.has_started(tab.id()))
-            }
+            Some((tab, None)) => site_content(tab, notice, !self.pages.has_started(tab.id())),
             Some((_, Some(BuiltIn::Settings))) => Content::BuiltIn(
                 SettingsPage::new(
                     self.settings_section,
@@ -3628,28 +3681,67 @@ impl Render for Shell {
 
         // The page keeps a gutter on the sides the sidebar is not on.
         let gutter = || div().flex_none().w(px(GUTTER)).h_full().bg(colors.canvas);
-        // A page that took the whole screen has all of the window: the
-        // shell shows nothing around it.
-        let whole = self.screen_given
-            || (self.full_screen.is_some() && self.full_screen == in_view.map(|tab| tab.id()));
-        let page = PageArea::new(content, on_area)
-            .whole(whole)
-            .into_any_element();
-        // The card of a peek lies over the page it was opened from, and so
-        // does what is left of its dimming once the peek is gone.
-        let page = if peeked.is_some() || peek_shown > 0. {
-            let card = PeekCard::new(peeked, peek_shown, keymap, on_intent.clone());
-            div()
-                .relative()
-                .flex()
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .child(page)
-                .child(card.rounded(!whole))
-                .into_any_element()
+        let mut peeked = peeked;
+        let panes = layout
+            .panes
+            .iter()
+            .filter(|pane| drawn(pane))
+            .map(|pane| {
+                let focused = Some(pane.tab) == active_id;
+                let tab = self.session.tab(pane.tab).filter(|_| pane.place.is_some());
+                let content = match tab {
+                    Some(tab) if focused => content_of(Some(tab), notice.take(), peek.is_some()),
+                    Some(tab) => content_of(Some(tab), None, false),
+                    // A pane that closes is a frame: its tab is out of view.
+                    None => Content::Page {
+                        tab: pane.tab,
+                        view: None,
+                        inert: true,
+                        pending: true,
+                        progress: None,
+                        notice: None,
+                        floating: None,
+                        asking: None,
+                        waited: None,
+                    },
+                };
+                let page = PageArea::new(content, on_area_at(pane.place))
+                    .whole(whole)
+                    .moving(!layout.settled)
+                    .into_any_element();
+                // The card of a peek lies over the page it was opened from,
+                // and so does what is left of its dimming once the peek is
+                // gone.
+                let page = if focused && (peeked.is_some() || peek_shown > 0.) {
+                    let card = PeekCard::new(peeked.take(), peek_shown, keymap, on_intent.clone());
+                    div()
+                        .relative()
+                        .flex()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .child(page)
+                        .child(card.rounded(!whole))
+                        .into_any_element()
+                } else {
+                    page
+                };
+                (pane.tab, page, focused)
+            })
+            .collect();
+        let page = if active.is_some() {
+            split::Row {
+                panes,
+                layout,
+                catch_presses: peek.is_some(),
+                dragging: self.split_view.is_dragging(),
+                shell: shell.clone(),
+                on_intent: on_intent.clone(),
+            }
+            .render(window, cx)
         } else {
-            page
+            // With no tab, the page area shows where a new one would start.
+            PageArea::new(content_of(None, None, false), on_area_at(Some(0))).into_any_element()
         };
         let layout = if whole {
             div().flex().size_full().child(page)

@@ -55,7 +55,9 @@ pub enum Op {
         storage: Storage,
     },
     Close(PageId),
-    Show(PageId),
+    /// The pages to make the visible ones of a window, at their places
+    /// from the left.
+    Show(HostWindow, Vec<Option<PageId>>),
     HideAll(HostWindow),
     /// The page to show above the visible one of its window.
     ShowAbove(PageId),
@@ -378,6 +380,8 @@ struct State {
     unused_keys: HashSet<KeyPress>,
     /// The page the application gave the keyboard to.
     keyboard: Option<PageId>,
+    /// The page that had the keyboard last, whoever gave it.
+    focused_last: Option<PageId>,
     /// What pages asked permission for and the application has not answered.
     permissions: HashMap<PermissionRequestId, PendingPermission>,
     /// The id of the last request for permission.
@@ -587,12 +591,17 @@ pub fn stop() {
     shutdown();
 }
 
-/// Puts the visible page of `host` in `area`, now. Moving a window needs
-/// nothing from CEF's own loop, so this does not wait for the pump.
-pub fn set_area(host: HostWindow, area: Rect) {
+/// Puts the visible page at `place` of the page area of `host` in `area`,
+/// now. Moving a window needs nothing from CEF's own loop, so this does not
+/// wait for the pump.
+pub fn set_area(host: HostWindow, place: usize, area: Option<Rect>) {
     let stopped = state(|state| {
         if !state.stopped {
-            state.arrangements.entry(host).or_default().area = Some(area);
+            state
+                .arrangements
+                .entry(host)
+                .or_default()
+                .set_area(place, area);
         }
         state.stopped
     });
@@ -667,12 +676,20 @@ pub fn pump() {
 /// changing it: the mouse wheel does too, in the page. So it is looked at
 /// after each round of work.
 fn report_zoom() {
-    // With two pages in view, the one above is the one the user is in.
+    // Each page in view may be zoomed with the wheel, the one above as the
+    // ones beside each other.
     let in_view: Vec<PageId> = state(|state| {
         state
             .arrangements
             .values()
-            .filter_map(|arrangement| arrangement.above.or(arrangement.shown))
+            .flat_map(|arrangement| {
+                arrangement
+                    .shown
+                    .iter()
+                    .flatten()
+                    .chain(&arrangement.above)
+                    .copied()
+            })
             .collect()
     });
     for page in in_view {
@@ -758,12 +775,7 @@ fn carry_out(op: Op) {
             end_dialogs(|pending| pending.page == page);
             let browser = state(|state| {
                 for arrangement in state.arrangements.values_mut() {
-                    if arrangement.shown == Some(page) {
-                        arrangement.shown = None;
-                    }
-                    if arrangement.above == Some(page) {
-                        arrangement.above = None;
-                    }
+                    arrangement.forget(page);
                 }
                 state.pages.remove(&page).and_then(|page| page.browser)
             });
@@ -774,21 +786,35 @@ fn carry_out(op: Op) {
                 host.close_browser(1);
             }
         }
-        Op::Show(page) => {
-            state(|state| {
-                let Some(entry) = state.pages.get_mut(&page) else {
-                    return;
-                };
-                // Its zoom may have changed while it was out of sight, with
-                // another page of its site: that is not news.
-                entry.zoom = None;
-                let host = entry.host;
-                state.arrangements.entry(host).or_default().shown = Some(page);
+        Op::Show(host, shown) => {
+            let coming = state(|state| {
+                let arrangement = state.arrangements.entry(host).or_default();
+                let coming: Vec<PageId> = shown
+                    .iter()
+                    .flatten()
+                    .filter(|page| !arrangement.shows(**page))
+                    .copied()
+                    .collect();
+                // A page that is gone shows nowhere.
+                arrangement.shown = shown
+                    .into_iter()
+                    .map(|page| page.filter(|page| state.pages.contains_key(page)))
+                    .collect();
+                for page in &coming {
+                    // Its zoom may have changed while it was out of sight,
+                    // with another page of its site: that is not news.
+                    if let Some(entry) = state.pages.get_mut(page) {
+                        entry.zoom = None;
+                    }
+                }
+                coming
             });
             lay_out();
-            // It may have changed its colours while it was out of sight.
-            if let Some(browser) = browser_of(page) {
-                ask_background(&browser);
+            // They may have changed their colours while out of sight.
+            for page in coming {
+                if let Some(browser) = browser_of(page) {
+                    ask_background(&browser);
+                }
             }
         }
         Op::SetLook(look) => {
@@ -805,7 +831,7 @@ fn carry_out(op: Op) {
             }
         }
         Op::HideAll(host) => {
-            state(|state| state.arrangements.entry(host).or_default().shown = None);
+            state(|state| state.arrangements.entry(host).or_default().shown.clear());
             lay_out();
         }
         Op::ShowAbove(page) => {
@@ -1722,8 +1748,10 @@ fn lay_out() {
             .filter(|(_, arrangement)| {
                 arrangement
                     .shown
-                    .and_then(|shown| pages.get(&shown))
-                    .is_some_and(|page| page.browser.is_none())
+                    .iter()
+                    .flatten()
+                    .filter_map(|shown| pages.get(shown))
+                    .any(|page| page.browser.is_none())
             })
             .map(|(host, _)| *host)
             .collect();
@@ -2035,11 +2063,34 @@ wrap_focus_handler! {
 
     impl FocusHandler {
         /// The page has the keyboard. That is news when the application
-        /// did not give it: the user pressed in the page.
+        /// did not give it: the user pressed in the page. Not when the
+        /// application is about to give the keyboard somewhere. Nor when
+        /// the system gave it back to the page that had it last, as it does
+        /// once pages are no longer inert, while the application gave it to
+        /// another page: that page has it again.
         fn on_got_focus(&self, _browser: Option<&mut Browser>) {
             let page = self.page;
-            let by_itself =
-                state(|state| state.pages.contains_key(&page) && state.keyboard != Some(page));
+            let (by_itself, give_back) = state(|state| {
+                let came_back = state.focused_last == Some(page);
+                state.focused_last = Some(page);
+                let given = state
+                    .queue
+                    .iter()
+                    .any(|op| matches!(op, Op::FocusPage(_) | Op::FocusHost(_)));
+                if !state.pages.contains_key(&page) || state.keyboard == Some(page) || given {
+                    return (false, None);
+                }
+                match state.keyboard {
+                    Some(keyboard) if came_back => (false, Some(keyboard)),
+                    _ => (true, None),
+                }
+            });
+            if let Some(host) = give_back
+                .and_then(browser_of)
+                .and_then(|browser| browser.host())
+            {
+                host.set_focus(1);
+            }
             if by_itself {
                 log::debug!("{page:?} took the keyboard");
                 send_page(page, PageEvent::TookKeyboard);

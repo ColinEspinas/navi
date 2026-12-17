@@ -303,6 +303,9 @@ impl Shell {
         if self.pages.is_downloading(tab) {
             return self.tell_of_sleep("Kept awake: it downloads", cx);
         }
+        // A tab beside the one in view would be seen as it sleeps: it
+        // leaves its split first.
+        self.session.unsplit(tab);
         if self.session.active_id() == Some(tab) {
             let tabs = self.session.tabs();
             let at = tabs.iter().position(|candidate| candidate.id() == tab);

@@ -1217,30 +1217,35 @@ impl Engine {
         backend::ask(backend::Op::KeepPrivateStorage(kept));
     }
 
-    /// Makes `page` the visible one of its window. The others of that window
-    /// are hidden and stop drawing, but for the one shown above it: see
+    /// Makes `pages` the visible ones of `host`, side by side: each is at
+    /// its place of the page area, counted from the left, and goes in the
+    /// area of that place (see [`Engine::set_page_area`]). `None` is a
+    /// place where the application shows something of its own. One page
+    /// alone is at the first place. The other pages of that window are
+    /// hidden and stop drawing, but for the one shown above them: see
     /// [`Engine::show_page_above`].
-    pub fn show_page(&self, page: PageId) {
-        backend::ask(backend::Op::Show(page));
+    pub fn show_pages(&self, host: HostWindow, pages: Vec<Option<PageId>>) {
+        backend::ask(backend::Op::Show(host, pages));
     }
 
-    /// Hides the visible page of `host`: for when the application shows
-    /// something of its own where the page was. A page shown above it is not
-    /// hidden with it: see [`Engine::hide_page_above`].
+    /// Hides the visible pages of `host`: for when the application shows
+    /// something of its own where they were. A page shown above them is not
+    /// hidden with them: see [`Engine::hide_page_above`].
     pub fn hide_pages(&self, host: HostWindow) {
         backend::ask(backend::Op::HideAll(host));
     }
 
-    /// Shows `page` above the visible one of its window, which stays in view
-    /// under it: two pages are then in view at once. One page at a time is
-    /// shown this way in a window: it takes the place of the one that was.
+    /// Shows `page` above the visible ones of its window, which stay in view
+    /// under it. One page at a time is shown this way in a window: it takes
+    /// the place of the one that was.
     ///
     /// The page is seen once it is told where it goes, with
     /// [`Engine::set_area_above`]. From this call on, and until
-    /// [`Engine::hide_page_above`], the mouse over the visible page goes to
-    /// the host window, as for an inert page: the page under another is
-    /// looked at, and what a press on it means is the application's to say.
-    /// The keyboard goes where the application gives it, as ever.
+    /// [`Engine::hide_page_above`], the mouse over the visible pages goes
+    /// to the host window, as for inert pages: a page under another, or
+    /// beside it, is looked at, and what a press on it means is the
+    /// application's to say. The keyboard goes where the application gives
+    /// it, as ever.
     pub fn show_page_above(&self, page: PageId) {
         backend::ask(backend::Op::ShowAbove(page));
     }
@@ -1251,13 +1256,16 @@ impl Engine {
         backend::ask(backend::Op::HideAbove(host));
     }
 
-    /// Where the visible page of `host` goes in that window.
+    /// Where the place of the page area of `host` at `place`, counted from
+    /// the left, is in that window: the visible page at that place goes
+    /// there, whichever it is. With `None` the page there has no place and
+    /// is not seen until it is given one.
     ///
     /// Unlike the other methods, this one acts at once: the application calls
     /// it while it draws a frame, and the page must be in its new place when
     /// that frame is shown, or the two are seen apart for a moment.
-    pub fn set_page_area(&self, host: HostWindow, area: Rect) {
-        backend::set_area(host, area);
+    pub fn set_page_area(&self, host: HostWindow, place: usize, area: Option<Rect>) {
+        backend::set_area(host, place, area);
     }
 
     /// Where the page shown above the visible one of `host` goes in that

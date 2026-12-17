@@ -32,6 +32,12 @@ pub enum Command {
     /// gone to first, or the one before when it is the last. A page that
     /// would lose what was done in it stays awake.
     PutTabToSleep,
+    /// Shows the active tab side by side with a new tab, whose command bar
+    /// opens: the two make a split. A tab of a split is split no further.
+    SplitView,
+    /// Ends the split the active tab is in: it is shown alone again, and
+    /// the other tabs stay where they are.
+    UnsplitView,
     /// Activates the tab at this position, counted from 1.
     SelectTab(u8),
     SelectLastTab,
@@ -122,6 +128,8 @@ impl Command {
         Command::DuplicateTab,
         Command::TogglePinned,
         Command::PutTabToSleep,
+        Command::SplitView,
+        Command::UnsplitView,
         Command::NextSpace,
         Command::PreviousSpace,
         Command::NewSpace,
@@ -173,6 +181,8 @@ impl Command {
             Command::DuplicateTab => "Duplicate tab",
             Command::TogglePinned => "Pin or unpin tab",
             Command::PutTabToSleep => "Put tab to sleep",
+            Command::SplitView => "Split view",
+            Command::UnsplitView => "Unsplit view",
             Command::SelectTab(_) => "Go to tab",
             Command::SelectLastTab => "Go to last tab",
             Command::EditAddress => "Edit address",

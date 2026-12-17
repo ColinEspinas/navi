@@ -126,6 +126,9 @@ pub struct PageArea {
     whole: bool,
     /// The area is inside a card, whose bottom corners have this radius.
     card: Option<f32>,
+    /// The area is on its way to another place and size: the page is not in
+    /// it, and it is filled meanwhile.
+    moving: bool,
     on_area: AreaHandler,
 }
 
@@ -136,6 +139,7 @@ impl PageArea {
             content,
             whole: false,
             card: None,
+            moving: false,
             on_area,
         }
     }
@@ -153,6 +157,14 @@ impl PageArea {
     /// its corners are the screen's.
     pub fn whole(mut self, whole: bool) -> Self {
         self.whole = whole;
+        self
+    }
+
+    /// The area moves, as a split opens or closes: the engine cannot fade
+    /// its page or move it smoothly, so the page is put in once the area is
+    /// in its place, and the area is filled at once until then.
+    pub fn moving(mut self, moving: bool) -> Self {
+        self.moving = moving;
         self
     }
 }
@@ -176,11 +188,12 @@ impl RenderOnce for PageArea {
             } => {
                 let on_area = self.on_area;
                 let key = |name: &'static str| ElementId::NamedInteger(name.into(), tab.as_u64());
-                // The cover lifts off the page when the page is there.
+                // The cover lifts off the page when the page is there. It is
+                // there at once when the area moves: the page is not.
                 let cover = motion::follow(
                     key("page-cover"),
-                    if pending { 1. } else { 0. },
-                    Timing::BASE,
+                    if pending || self.moving { 1. } else { 0. },
+                    Timing::BASE.unless(self.moving),
                     window,
                     cx,
                 );
