@@ -57,6 +57,12 @@ const DISABLED_FEATURES: &[&str] = &[
     // components/attribution_reporting/features.cc).
     "BrowsingTopics",
     "ConversionMeasurement",
+    // Looking for screens and speakers to cast to. Chromium asks the local
+    // network who is there, unasked, and on macOS that has the system ask
+    // the user to let the browser find devices on their network
+    // (chrome/browser/media/router/media_router_feature.cc).
+    "MediaRouter",
+    "DialMediaRouteProvider",
 ];
 
 /// A value for a preference.

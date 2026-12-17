@@ -13,7 +13,9 @@ function that cleans an address.
   Control (`Sec-GPC: 1` on every request, `navigator.globalPrivacyControl`
   true), and a cache and connections kept apart by the site of the page that
   asked. Off: the Reporting API and Network Error Logging, and what Chromium
-  158 has left of the advertising APIs of the Privacy Sandbox. Preferences:
+  158 has left of the advertising APIs of the Privacy Sandbox, and the
+  search for screens and speakers to cast to, which asks the local network
+  who is there without being asked to. Preferences:
   third-party cookies refused, WebRTC limited to the route the page itself
   takes, no prediction (no DNS lookup, connection, fetch or rendering ahead
   of the user), and sites that declare one owner kept apart. Chromium's own
@@ -52,6 +54,7 @@ What is not covered, and what it costs:
 - WebRTC still works, by one route only: two machines on the same network
   may be connected through a server where they could have been directly.
 - Pages may open a little later, with no connection made ahead.
+- A page cannot be cast to a screen or a speaker of the network.
 - A page's address typed without `https://` is taken as HTTPS, except for
   this machine and bare IP addresses; a link or a typed `http://` is followed
   as it is, without a warning. Chromium's Safe Browsing is left as CEF has
