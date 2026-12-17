@@ -42,7 +42,7 @@ use browser_core::{
     address,
     calendar::Clock,
     downloads::DownloadState,
-    permissions::Decision,
+    permissions::{self, Decision},
     session::PageUpdate,
     settings::{Side, Top},
     suggest::{self, Sources, Suggestion},
@@ -136,6 +136,10 @@ pub enum Intent {
     ForgetVisited(String),
     /// The user answered a page that asked for permission.
     AnswerPermission(PermissionRequestId, PermissionAnswer),
+    /// Forget what was decided about the permissions of this site.
+    ForgetPermissions(String),
+    /// Forget what was decided about the permissions of every site.
+    ForgetAllPermissions,
     ClearHistory,
 }
 
@@ -516,6 +520,15 @@ impl Shell {
                     .update(cx, |blocking, cx| blocking.forget_counts(cx));
             }
             Intent::AnswerPermission(request, answer) => self.answer_permission(request, answer),
+            Intent::ForgetPermissions(site) => {
+                self.permissions.forget_site(&site);
+                self.permissions_forgotten(&[site]);
+            }
+            Intent::ForgetAllPermissions => {
+                let sites: Vec<String> = self.permissions.sites().map(str::to_string).collect();
+                self.permissions.forget_all();
+                self.permissions_forgotten(&sites);
+            }
             Intent::ForgetVisited(url) => {
                 self.history.forget(&url);
                 self.history_changed();
@@ -1161,6 +1174,15 @@ impl Shell {
         self.pages.answer_permission(request, answer);
     }
 
+    /// What the user decided for `sites` was forgotten: the profile is
+    /// written, and the engine forgets too. It keeps some answers by itself,
+    /// origin by origin, and would go on giving them without asking.
+    fn permissions_forgotten(&mut self, sites: &[String]) {
+        self.profile.save_permissions(&self.permissions);
+        self.engine
+            .forget_permissions(sites.iter().flat_map(|site| permissions::origins_of(site)));
+    }
+
     /// Closes the find bar and leaves nothing marked in the page. `at_once`
     /// when the page it was over is no longer the one in view.
     fn close_find(&mut self, at_once: bool) {
@@ -1360,6 +1382,7 @@ impl Render for Shell {
                     &self.settings,
                     self.history.len(),
                     BlockingReport::of(self.blocking.read(cx), &clock()),
+                    &self.permissions,
                     &self.keymap,
                     on_intent.clone(),
                 )

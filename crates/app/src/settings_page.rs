@@ -23,7 +23,7 @@ use crate::{
 };
 use blocker::Ledger;
 use browser_core::{
-    Command, Keymap, Settings,
+    Command, Keymap, Permissions, Settings,
     address::SEARCH_ENGINES,
     blocking::{Category, Region, SiteRule},
     calendar::Clock,
@@ -136,8 +136,18 @@ pub struct SettingsPage {
     settings: Settings,
     pages_remembered: usize,
     blocking: BlockingReport,
+    /// The sites the user decided permissions for, in the order of the
+    /// alphabet.
+    decided: Vec<Decided>,
     shortcuts: Vec<Shortcut>,
     on_intent: IntentHandler,
+}
+
+/// What the user decided about the permissions of one site.
+struct Decided {
+    site: SharedString,
+    /// Each permission with its decision, in one line.
+    decisions: SharedString,
 }
 
 struct Shortcut {
@@ -151,6 +161,7 @@ impl SettingsPage {
         settings: &Settings,
         pages_remembered: usize,
         blocking: BlockingReport,
+        permissions: &Permissions,
         keymap: &Keymap,
         on_intent: IntentHandler,
     ) -> Self {
@@ -159,6 +170,13 @@ impl SettingsPage {
             settings: settings.clone(),
             pages_remembered,
             blocking,
+            decided: permissions
+                .sites()
+                .map(|site| Decided {
+                    site: site.to_string().into(),
+                    decisions: permissions.summary(site).into(),
+                })
+                .collect(),
             shortcuts: Command::LISTED
                 .iter()
                 .map(|command| Shortcut {
@@ -525,6 +543,51 @@ impl SettingsPage {
         .into_any_element()
     }
 
+    /// The card of the permissions: what the user decided for each site,
+    /// and the buttons that have it forgotten.
+    fn permissions(&self) -> AnyElement {
+        let card_of =
+            |description: &'static str| Card::new().title("Permissions").description(description);
+        // As the card of what was refused: with nothing to list, its header
+        // says so.
+        if self.decided.is_empty() {
+            return card_of("No site was allowed or refused anything yet.").into_any_element();
+        }
+        let mut rows: Vec<SettingRow> = self
+            .decided
+            .iter()
+            .enumerate()
+            .map(|(place, decided)| {
+                let (site, on_intent) = (decided.site.to_string(), self.on_intent.clone());
+                SettingRow::new(
+                    decided.site.clone(),
+                    decided.decisions.clone(),
+                    Button::new(("forget-permissions", place))
+                        .label("Forget")
+                        .size(ButtonSize::Sm)
+                        .shape(Shape::Rounded)
+                        .on_click(move |_, window, cx| {
+                            on_intent(Intent::ForgetPermissions(site.clone()), window, cx)
+                        }),
+                )
+            })
+            .collect();
+        let on_intent = self.on_intent.clone();
+        rows.push(SettingRow::new(
+            "Forget all decisions",
+            "Every site asks again for what it wants. Nothing else changes.",
+            Button::new("forget-all-permissions")
+                .label("Forget all")
+                .size(ButtonSize::Sm)
+                .shape(Shape::Rounded)
+                .on_click(move |_, window, cx| on_intent(Intent::ForgetAllPermissions, window, cx)),
+        ));
+        card(
+            card_of("What you allowed sites, and what you refused them."),
+            rows,
+        )
+    }
+
     fn privacy(&self, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
         let remembered = self.pages_remembered;
         let confirming = window.use_keyed_state("confirming-clear-history", cx, |_, _| false);
@@ -562,6 +625,7 @@ impl SettingsPage {
             });
         let mut cards = self.blocking();
         cards.extend([
+            self.permissions(),
             card(
                 Card::new()
                     .title("History")

@@ -47,15 +47,17 @@ Windows only for now. What works today:
   prompt over the page's corner that does not stop them from going on with
   the page. Allowed or refused, the answer is kept for the site, in
   `permissions.json` in the profile; "Not now" refuses this once. Nothing is
-  granted that the user did not allow.
+  granted that the user did not allow. The settings list the sites with what
+  was decided for each, and forget it for one site or for all of them: the
+  site then asks again.
 - Full screen: a page that asks for the whole screen, as a video does, gets
   it: the window fills the screen and shows the page alone. Escape gives it
   back, and so does going to another tab.
 - `Ctrl+Shift+C` copies the address of the page. That, and a page's new zoom,
   is told for a moment over the page's corner.
 - Settings (`Ctrl+,`), sorted in tabs: startup and search engine; theme,
-  motion and layout; the blocker, the history and clearing it; the keyboard
-  shortcuts. They are kept in `settings.json` in the profile.
+  motion and layout; the blocker, the permissions, the history and clearing
+  it; the keyboard shortcuts. They are kept in `settings.json` in the profile.
 - The usual keys while a page has the keyboard: close, reopen, next and
   previous tab, tab by number, back, forward, reload, zoom, developer tools.
   While a page loads, the button that reloads stops it instead.
@@ -67,9 +69,8 @@ Windows only for now. What works today:
 Not built yet: mods, hiding the empty places ads leave in a page, changing the
 keymap, Linux and macOS. The list of downloads is kept
 while the browser runs, not between runs, and a download under way ends when
-the browser is closed. What was decided about a site's permissions cannot be
-seen or forgotten in the settings yet, and the prompt is answered with the
-pointer only.
+the browser is closed. The permission prompt is answered with the pointer
+only.
 
 ## Building
 
