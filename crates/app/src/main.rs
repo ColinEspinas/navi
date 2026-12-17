@@ -83,7 +83,8 @@ fn start(profile: Profile, cx: &mut App) -> anyhow::Result<()> {
     let settings = profile.load_settings();
     appearance::apply(&settings, cx.window_appearance(), cx);
 
-    // The engine asks the guard from its first request on.
+    // The engine asks the guard from its first request on, and for each
+    // document it shows.
     let guard = Guard::new(&settings, Guard::ledger_in(&profile.blocker_directory()));
     let (sender, events) = mpsc::unbounded();
     let engine = Rc::new(Engine::start(
@@ -91,7 +92,7 @@ fn start(profile: Profile, cx: &mut App) -> anyhow::Result<()> {
             profile_dir: profile.engine_directory(),
             look: appearance::page_look(&settings, cx),
             request_filter: Some(guard.filter()),
-            hider: None,
+            hider: Some(guard.hider()),
         },
         sender,
     )?);

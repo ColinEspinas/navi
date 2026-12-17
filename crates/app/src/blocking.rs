@@ -3,21 +3,25 @@
 //! Two sides take part, and each has its half here:
 //!
 //! * The engine asks, on its own threads and before each request a page
-//!   makes, whether the request may leave. The [`Guard`] answers, as the
-//!   user's settings have it for the page, and counts what it refuses. It is
-//!   all the engine knows of blocking.
+//!   makes, whether the request may leave. It also asks, as each document
+//!   takes its place, what the document is not to display. The [`Guard`]
+//!   answers both, as the user's settings have it for the page, and counts
+//!   what it refuses. It is all the engine knows of blocking.
 //! * [`Blocking`] keeps the guard supplied. It reads the filter lists kept in
 //!   the profile when the browser starts, fetches through the engine those
 //!   that are due, and makes a blocker of them away from the main thread. It
 //!   also keeps the count of what was refused in the profile.
 //!
 //! Until a blocker is ready, which on the very first start means until the
-//! lists have arrived, nothing is refused.
+//! lists have arrived, nothing is refused and nothing is hidden.
 
 use crate::system;
-use blocker::{Blocker, FilterList, Ledger, Library, Refusal, Selection, Tally};
+use blocker::{Blocker, Categories, FilterList, Ledger, Library, Refusal, Selection, Tally};
 use browser_core::Settings;
-use engine::{Engine, FetchError, FetchId, PageId, RequestFilter, ResourceKind, ResourceRequest};
+use engine::{
+    Document, Engine, FetchError, FetchId, Hider, Hiding, MoreHiding, PageId, RequestFilter,
+    ResourceKind, ResourceRequest,
+};
 use gpui::{Context, Task};
 use std::{
     collections::HashMap,
@@ -42,7 +46,8 @@ const SAVE_COUNT_EVERY: Duration = Duration::from_secs(60);
 
 const LEDGER: &str = "ledger.json";
 
-/// What the engine asks before a page makes a request.
+/// What the engine asks before a page makes a request, and as a document
+/// takes its place in one.
 pub struct Guard {
     settings: RwLock<Arc<Settings>>,
     blocker: RwLock<Option<Arc<Blocker>>>,
@@ -99,6 +104,12 @@ impl Guard {
         Arc::new(move |request| guard.allows(request))
     }
 
+    /// The guard as the engine asks it what a document is not to display.
+    pub fn hider(self: &Arc<Self>) -> Hider {
+        let guard = self.clone();
+        Arc::new(move |document| guard.hides(document))
+    }
+
     /// How many requests were refused since the browser started.
     pub fn refused(&self) -> u64 {
         self.refused.load(Ordering::Relaxed)
@@ -140,20 +151,14 @@ impl Guard {
     }
 
     fn allows(&self, request: &ResourceRequest) -> bool {
-        // A lock is poisoned only if a thread panicked while it changed what
-        // is behind it. Then nothing is refused: better an ad than no page.
-        let Some(settings) = self.settings.read().ok().map(|settings| settings.clone()) else {
+        let Some(settings) = self.settings() else {
             return true;
         };
         if !settings.blocking {
             return true;
         }
         self.see(request);
-        let wanted = settings.blocked_on(&request.page_url);
-        if wanted.is_empty() {
-            return true;
-        }
-        let Some(blocker) = self.blocker.read().ok().and_then(|blocker| blocker.clone()) else {
+        let Some((wanted, blocker)) = self.at_work_on(&settings, &request.page_url) else {
             return true;
         };
         let refusal = blocker.blocks(
@@ -171,6 +176,46 @@ impl Guard {
             }
             None => true,
         }
+    }
+
+    /// What the lists say to hide in a document, where the blocker is at
+    /// work for the page the document is shown in.
+    fn hides(&self, document: &Document) -> Option<Hiding> {
+        let settings = self.settings()?;
+        let (wanted, blocker) = self.at_work_on(&settings, &document.page_url)?;
+        // The user's choices are those for the page in the tab; the rules,
+        // those for the document's own address, which in a frame is often
+        // another site's.
+        let mut hidden = blocker.hides(&document.url, wanted);
+        let stylesheet = hidden.stylesheet();
+        let more = hidden.wants_names().then(|| -> MoreHiding {
+            Box::new(move |classes, ids| blocker.hides_named(&mut hidden, classes, ids))
+        });
+        (!stylesheet.is_empty() || more.is_some()).then_some(Hiding { stylesheet, more })
+    }
+
+    /// The settings followed now. `None` when their lock is poisoned, which
+    /// it is only if a thread panicked while it changed them. Then nothing
+    /// is refused nor hidden: better an ad than no page.
+    fn settings(&self) -> Option<Arc<Settings>> {
+        self.settings.read().ok().map(|settings| settings.clone())
+    }
+
+    /// What the blocker keeps out of the page at `page_url`, and the
+    /// blocker that says what that is. `None` where it is not at work:
+    /// blocking is off, the site is exempt or has everything let through,
+    /// or there is no blocker yet.
+    fn at_work_on(
+        &self,
+        settings: &Settings,
+        page_url: &str,
+    ) -> Option<(Categories, Arc<Blocker>)> {
+        let wanted = settings.blocked_on(page_url);
+        if wanted.is_empty() {
+            return None;
+        }
+        let blocker = self.blocker.read().ok()?.clone()?;
+        Some((wanted, blocker))
     }
 
     /// Starts the count of a page over when the request is the first seen of
@@ -535,6 +580,49 @@ mod tests {
         request("https://eu.stats.example/collect", page_url)
     }
 
+    const HIDING_ADS: &str = "\
+[Adblock Plus 2.0]
+news.example##.sponsored
+frames.example##.frame-advert
+##.advert
+";
+    const HIDING_ANNOYANCES: &str = "[Adblock Plus 2.0]\nnews.example##.cookie-notice\n";
+
+    /// A guard whose lists name parts of pages to hide.
+    fn hiding_guard(settings: &Settings) -> Arc<Guard> {
+        let guard = Guard::new(settings, Ledger::default());
+        guard.give(Arc::new(Blocker::following([
+            (Category::Ads, HIDING_ADS.to_string()),
+            (Category::Annoyances, HIDING_ANNOYANCES.to_string()),
+        ])));
+        guard
+    }
+
+    /// Settings that have the annoyances kept out too.
+    fn with_annoyances() -> Settings {
+        let mut settings = Settings::default();
+        settings.set_blocked(Category::Annoyances, true);
+        settings
+    }
+
+    /// The page's own document at `url`.
+    fn document(url: &str) -> Document {
+        frame(url, url)
+    }
+
+    /// A document at `url` in a frame of the page at `page_url`.
+    fn frame(url: &str, page_url: &str) -> Document {
+        Document {
+            page: PageId(1),
+            url: url.to_string(),
+            page_url: page_url.to_string(),
+        }
+    }
+
+    fn names(names: &[&str]) -> Vec<String> {
+        names.iter().map(ToString::to_string).collect()
+    }
+
     #[test]
     fn what_the_lists_name_is_refused_and_counted() {
         let guard = guard(&Settings::default());
@@ -598,6 +686,133 @@ mod tests {
         settings.set_blocked(Category::Ads, false);
         guard.follow(&settings);
         assert!(guard.allows(&ad_on("https://other.example/")));
+    }
+
+    #[test]
+    fn what_the_lists_name_in_a_page_is_hidden_in_its_document() {
+        let guard = hiding_guard(&with_annoyances());
+        let hider = guard.hider();
+        let hiding = hider(&document("https://news.example/today")).expect("something to hide");
+        assert_eq!(
+            hiding.stylesheet,
+            "\
+.cookie-notice { display: none !important; }
+.sponsored { display: none !important; }
+"
+        );
+        // Elsewhere only the rules for all sites apply, and those wait for
+        // the names the document has.
+        let elsewhere = hider(&document("https://other.example/")).expect("names to hear of");
+        assert_eq!(elsewhere.stylesheet, "");
+        assert!(elsewhere.more.is_some());
+    }
+
+    #[test]
+    fn the_names_a_document_has_lead_to_more_rules_once() {
+        let guard = hiding_guard(&Settings::default());
+        let hiding = guard
+            .hides(&document("https://news.example/today"))
+            .expect("something to hide");
+        let mut more = hiding.more.expect("names to hear of");
+        assert_eq!(
+            more(&names(&["article", "advert"]), &names(&["main"])),
+            ".advert { display: none !important; }\n"
+        );
+        assert_eq!(more(&names(&["advert", "sponsored"]), &[]), "");
+    }
+
+    #[test]
+    fn nothing_is_hidden_before_there_is_a_blocker() {
+        let guard = Guard::new(&Settings::default(), Ledger::default());
+        assert!(guard.hides(&document("https://news.example/")).is_none());
+    }
+
+    #[test]
+    fn nothing_is_hidden_when_the_user_turned_blocking_off() {
+        let mut settings = Settings::default();
+        let guard = hiding_guard(&settings);
+        assert!(guard.hides(&document("https://news.example/")).is_some());
+        settings.blocking = false;
+        guard.follow(&settings);
+        assert!(guard.hides(&document("https://news.example/")).is_none());
+    }
+
+    #[test]
+    fn nothing_is_hidden_on_an_exempt_site_nor_in_its_frames() {
+        let mut settings = Settings::default();
+        settings.set_exempt("https://www.news.example/front", true);
+        let guard = hiding_guard(&settings);
+        assert!(
+            guard
+                .hides(&document("https://news.example/today"))
+                .is_none()
+        );
+        assert!(
+            guard
+                .hides(&frame(
+                    "https://frames.example/box",
+                    "https://news.example/"
+                ))
+                .is_none()
+        );
+        assert!(guard.hides(&document("https://other.example/")).is_some());
+        // The same frame in a page of another site.
+        assert!(
+            guard
+                .hides(&frame("https://news.example/box", "https://other.example/"))
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn a_category_let_through_on_a_site_hides_nothing_there() {
+        let mut settings = with_annoyances();
+        settings.set_let_through("https://news.example/", Category::Ads, true);
+        let guard = hiding_guard(&settings);
+        let hiding = guard
+            .hides(&document("https://news.example/today"))
+            .expect("the annoyances are still hidden");
+        assert_eq!(
+            hiding.stylesheet,
+            ".cookie-notice { display: none !important; }\n"
+        );
+        // The ads' rules for all sites are not followed there either.
+        let mut more = hiding.more.expect("names to hear of");
+        assert_eq!(more(&names(&["advert"]), &[]), "");
+
+        settings.set_let_through("https://news.example/", Category::Annoyances, true);
+        settings.set_let_through("https://news.example/", Category::Trackers, true);
+        guard.follow(&settings);
+        assert!(
+            guard
+                .hides(&document("https://news.example/today"))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_frame_is_hidden_in_by_its_own_address() {
+        let guard = hiding_guard(&Settings::default());
+        let hiding = guard
+            .hides(&frame(
+                "https://frames.example/box",
+                "https://news.example/today",
+            ))
+            .expect("something to hide");
+        assert_eq!(
+            hiding.stylesheet,
+            ".frame-advert { display: none !important; }\n"
+        );
+    }
+
+    #[test]
+    fn nothing_is_hidden_in_a_document_without_an_address_to_go_by() {
+        let guard = hiding_guard(&Settings::default());
+        assert!(
+            guard
+                .hides(&frame("about:blank", "https://news.example/"))
+                .is_none()
+        );
     }
 
     #[test]

@@ -28,9 +28,7 @@ impl Category {
         match self {
             Category::Ads => "Banners, video ads and the scripts that place them.",
             Category::Trackers => "Analytics and the scripts that follow you from site to site.",
-            Category::Annoyances => {
-                "Cookie notices, newsletter prompts and social buttons that pages load from elsewhere."
-            }
+            Category::Annoyances => "Cookie notices, newsletter prompts and social buttons.",
         }
     }
 
