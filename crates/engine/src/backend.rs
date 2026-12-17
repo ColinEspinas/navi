@@ -996,13 +996,23 @@ fn carry_out(op: Op) {
 }
 
 fn open(page: PageId, host: HostWindow, url: &str, storage: Storage) {
+    // A page told which colour scheme the user prefers is told once it is
+    // created, and its first document must not come before: a site that
+    // reads the preference once, as it starts, would keep the system's.
+    // Such a page is created on no address and given its own then.
+    let told_scheme = state(|state| state.look.scheme != ColorScheme::System);
+    let (first_url, pending_url) = if told_scheme {
+        ("", Some(url.to_string()))
+    } else {
+        (url, None)
+    };
     state(|state| {
         state.pages.insert(
             page,
             Page {
                 browser: None,
                 placed: None,
-                pending_url: None,
+                pending_url,
                 sent_to: url.to_string(),
                 has_document: false,
                 stopped: false,
@@ -1051,7 +1061,7 @@ fn open(page: PageId, host: HostWindow, url: &str, storage: Storage) {
     browser_host_create_browser(
         Some(&window),
         Some(&mut client),
-        Some(&CefString::from(url)),
+        Some(&CefString::from(first_url)),
         Some(&settings),
         None,
         context.as_mut(),
