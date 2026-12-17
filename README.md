@@ -53,6 +53,15 @@ Windows only for now. What works today:
   gives it and Escape puts the question off. The settings list the sites
   with what was decided for each, and forget it for one site or for all of
   them: the site then asks again.
+- Signing in: a site that will not answer before the user says who they are
+  (HTTP authentication), or a proxy on the way to it, has them asked for a
+  name and a password, in a prompt over the same corner of the page. The
+  header names who asks. The password is hidden as it is typed, and a line
+  under it warns when it would be sent without encryption. The keys are in
+  the prompt when it comes: Tab goes from the name to the password and on
+  to the buttons, Enter signs in, Escape gives nothing, and `Alt+Shift+A`
+  hands the keys to the page and back. Nothing given is kept between runs:
+  there is no password store, and the site asks again after a restart.
 - Sites are told less than Chromium tells them when left as it comes. Every
   request says the user does not want their data sold or shared (Global
   Privacy Control). Third-party cookies are refused; a switch in the settings
@@ -101,9 +110,9 @@ Windows only for now. What works today:
 - Light and dark, following the system or the settings. Sites are told the
   same, so those with a dark version show it.
 
-Not built yet: mods, changing the keymap, Linux and macOS. The list of
-downloads is kept while the browser runs, not between runs, and a download
-under way ends when the browser is closed.
+Not built yet: mods, changing the keymap, a password store, Linux and macOS.
+The list of downloads is kept while the browser runs, not between runs, and a
+download under way ends when the browser is closed.
 
 Nothing is done yet against a site recognising the browser by what it can
 read of the machine (fonts, canvas, screen, graphics card). There is no mode

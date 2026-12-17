@@ -188,6 +188,10 @@ _Avoid_: grant, consent, site setting, content setting
 What asks the user, over a corner of the **Page** that wants a **Permission**, whether to allow it, refuse it, or put the answer off. It leaves the page usable, and goes with the page.
 _Avoid_: permission dialog, permission popup, permission bubble
 
+**Sign-in prompt**:
+What asks the user for a name and a password, over a corner of the **Page**, when a server will not answer the page before they say who they are. It names who asks, has the keys when it comes, and goes with the page. What is given to it is kept nowhere.
+_Avoid_: login dialog, auth dialog, credentials popup, password prompt
+
 ### What it runs on and keeps
 
 **Engine**:
