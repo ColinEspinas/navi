@@ -1,11 +1,10 @@
-# Browser
+# Navi
 
 A small desktop web browser, driven from the keyboard, private by default and
 built to be extended with mods. It is Chromium under a native interface
 written in Rust: no Electron, no web page drawing the window.
 
-The product has no name yet. It runs on **Windows** today; macOS and Linux are
-planned.
+It runs on **Windows** and, newly, on **macOS**; Linux is planned.
 
 ![The browser's window: tabs in a sidebar, two of them pinned, and a page](docs/images/window.png)
 
@@ -101,7 +100,10 @@ The short version. Every behaviour is described in
 
 ## Keys
 
-The ones used most. The settings list all of them.
+The ones used most, as a Windows keyboard has them. The settings list all of
+them. On a Mac they are given with `⌘` where another browser there would:
+`⌘T`, `⌘L`, `⌘W`, `⌘⇧T`, `⌘F`, `⌘[` and `⌘]` for back and forward, `⌘,`
+for the settings, and `⌃Tab` from tab to tab.
 
 | Keys | What they do |
 | --- | --- |
@@ -134,13 +136,21 @@ applications.
 
 ## Status
 
-Early. There is no installer and no update
-mechanism: it is built from source.
+Early. There is no installer and no update mechanism. Each change is built
+for Windows and macOS by the [build workflow](.github/workflows/build.yml),
+whose runs keep the result to download: a folder to unzip on Windows
+(`Navi-windows-x64`), an application on macOS (`Navi-macos-arm64`, for Apple
+silicon). Neither is signed by a known developer. On macOS the system
+refuses such a download until it is told the application may run:
+
+```sh
+xattr -dr com.apple.quarantine Navi.app
+```
 
 | | |
 | --- | --- |
 | Windows | Works. |
-| macOS | Not started. Chromium and the interface toolkit both run there; the engine's window handling has to be written for it. Context menus will be the system's own. |
+| macOS | New, on Apple silicon: it starts, shows pages and takes the keyboard, and has been used little. Its menus are still drawn by the browser, where they will be the system's own. |
 | Linux | Not started. Pages will have to be drawn off screen there, as Wayland does not let one program's window sit inside another's. |
 
 Not built yet:
@@ -166,6 +176,20 @@ mise exec -- cargo run -p browser
 
 The first build downloads the Chromium Embedded Framework (about 1 GB) into
 `.cef/`, where it survives `cargo clean`.
+
+On macOS the requirements are Rust, Xcode's command line tools, CMake and
+Ninja. Chromium runs there only from an application bundle, so the program
+is not started with `cargo run`: build, then make `dist/Navi.app` and open
+it.
+
+```sh
+mise exec -- cargo build --release
+scripts/bundle-macos.sh
+open dist/Navi.app
+```
+
+On Windows `scripts/package-windows.ps1` gathers the program and the engine's
+files into `dist/Navi`.
 
 ```sh
 mise exec -- cargo test --workspace
