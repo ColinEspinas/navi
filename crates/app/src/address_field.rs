@@ -116,7 +116,7 @@ impl AddressField {
                     IconName::Globe
                 },
                 match shown {
-                    Shown::Site => address::site_of(url),
+                    Shown::Site => address::site_shown(url),
                     Shown::Address => address::display(url),
                 },
             ),

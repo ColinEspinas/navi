@@ -366,6 +366,22 @@ pub fn site_of(url: &str) -> &str {
     host.strip_prefix("www.").unwrap_or(host)
 }
 
+/// What says whose page a URL is, to show in a field: its site, or for a
+/// file, which has none, the file's name; for anything else without a
+/// host (`about:blank`), the URL itself.
+pub fn site_shown(url: &str) -> &str {
+    match site_of(url) {
+        "" => {
+            let path = url.split(['?', '#']).next().unwrap_or(url);
+            match path.rsplit('/').next() {
+                Some(name) if !name.is_empty() && url.starts_with("file:") => name,
+                _ => url,
+            }
+        }
+        site => site,
+    }
+}
+
 /// Schemes never handed to the system: they reach into the system itself,
 /// or into a program that was not made to be given links by any page.
 /// Chromium refuses most of them too.
@@ -469,6 +485,18 @@ pub fn display(url: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_is_shown_by_its_name_where_a_site_would_be() {
+        assert_eq!(site_shown("https://www.example.org/a?b"), "example.org");
+        assert_eq!(
+            site_shown("file:///C:/Users/me/notes.html#top"),
+            "notes.html"
+        );
+        // A folder has no name of its own at its end: all of it shows.
+        assert_eq!(site_shown("file:///C:/Users/"), "file:///C:/Users/");
+        assert_eq!(site_shown("about:blank"), "about:blank");
+    }
 
     #[test]
     fn an_app_link_is_handed_over_by_its_scheme() {
