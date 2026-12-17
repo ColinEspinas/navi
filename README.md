@@ -76,6 +76,11 @@ Windows only for now. What works today:
   opens the same kind of menu for that tab, which need not be the one in
   view: reload it, duplicate it, copy its address, close it, or close every
   other tab.
+- A page that stops working, because it crashed, ran out of memory or was
+  ended from outside the browser, says so where it was, with a button that
+  reloads it (`Ctrl+R` does the same). Its tab stays, and so do the others:
+  each page runs apart from the browser. Going to another address brings the
+  tab back too. What was typed in the page is lost.
 - `Ctrl+Shift+C` copies the address of the page. That, and a page's new zoom,
   is told for a moment over the page's corner.
 - Settings (`Ctrl+,`), sorted in tabs: startup and search engine; theme,

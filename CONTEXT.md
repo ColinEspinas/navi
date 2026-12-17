@@ -67,6 +67,10 @@ _Avoid_: discarded tab, suspended tab, unloaded tab
 The one tab whose page is shown. There is none when no tab is open.
 _Avoid_: current tab, selected tab, focused tab
 
+**Stopped page**:
+A page that no longer works though its tab is open: something went wrong in it, it ran out of memory, or it was ended from outside the browser. It shows nothing until it loads again; the page area says what happened in its place.
+_Avoid_: crashed tab, sad tab, dead page
+
 **Built-in page**:
 A page the shell draws itself instead of the engine: the new tab page, the settings, the history page. A tab can be on one as on any address.
 _Avoid_: internal page, about page, special page
