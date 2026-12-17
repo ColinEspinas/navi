@@ -80,6 +80,31 @@ impl Slots {
         within_reach(f32::from(aside), f32::from(breadth))
             .then(|| landing_in(&self.groups, from, f32::from(along)))
     }
+
+    /// Whether the tab at `from`, carried with its corner at `corner`, is
+    /// away from its own place.
+    fn away(&self, corner: Point<Pixels>, from: usize) -> bool {
+        let list = self.scroll.bounds();
+        let scrolled = self.scroll.offset();
+        let along = match self.axis {
+            Axis::Vertical => corner.y - list.top() - scrolled.y,
+            Axis::Horizontal => corner.x - list.left() - scrolled.x,
+        };
+        away_in(&self.groups, from, f32::from(along))
+    }
+}
+
+/// Whether a tab carried `along` its list is away from its own place at
+/// `from`: its middle is no longer over it. A tab at the end of its group
+/// lands where it was however far past the end it is carried, and was
+/// carried all the same.
+fn away_in(groups: &[Group], from: usize, along: f32) -> bool {
+    let Some((index, first)) = group_of(groups, from) else {
+        return false;
+    };
+    let group = groups[index];
+    let own = group.first + (from - first) as f32 * group.pitch;
+    (along - own).abs() > group.pitch / 2.
 }
 
 /// Whether a pointer `aside` from the near side of a list `breadth` wide is
@@ -277,8 +302,9 @@ impl TabDrag {
             let carried = kept.held.as_mut().and_then(|held| {
                 // A tab that closed while it was carried lands nowhere.
                 let from = tabs.iter().position(|tab| *tab == held.tab)?;
-                let to = slots.landing(pointer - held.grip, pointer, from);
-                held.strayed |= to != Some(from);
+                let corner = pointer - held.grip;
+                let to = slots.landing(corner, pointer, from);
+                held.strayed |= to != Some(from) || slots.away(corner, from);
                 Some(Carried {
                     tab: held.tab,
                     from,
@@ -514,6 +540,20 @@ mod tests {
         // The first pinned row, over the second.
         assert_eq!(landing_in(&COLUMN, 0, 49.), 0);
         assert_eq!(landing_in(&COLUMN, 0, 50.), 1);
+    }
+
+    #[test]
+    fn a_tab_carried_past_the_end_of_its_group_is_away_from_its_place() {
+        // The last pinned row lands where it was, and was carried all the
+        // same: letting it go there is no click.
+        assert_eq!(landing_in(&COLUMN, 1, 173.), 1);
+        assert!(away_in(&COLUMN, 1, 173.));
+        assert!(away_in(&COLUMN, 1, 83.));
+        assert!(away_in(&COLUMN, 2, 20.));
+        // A hand that shook on the press carried it nowhere.
+        assert!(!away_in(&COLUMN, 1, 66.));
+        assert!(!away_in(&COLUMN, 1, 80.));
+        assert!(!away_in(&COLUMN, 1, 52.));
     }
 
     #[test]
