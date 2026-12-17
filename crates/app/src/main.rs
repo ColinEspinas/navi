@@ -209,6 +209,7 @@ fn start(
             hider: Some(guard.hider()),
             address_cleaner: Some(mods.cleaner()),
             styler: Some(mods.styler()),
+            scripter: Some(mods.scripter()),
             block_third_party_cookies: settings.block_third_party_cookies,
             languages: system::languages(settings.languages),
         },

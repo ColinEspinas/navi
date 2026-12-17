@@ -11,7 +11,7 @@ use crate::{
     DownloadEvent, DownloadId, Edit, Editable, Event, FetchError, FetchId, Hider, Hiding,
     HostWindow, KeyPress, Leaving, LoadFailure, MoreHiding, Overlay, PageEvent, PageId, PageLook,
     Permission, PermissionAnswer, PermissionRequestId, Pointed, Rect, RequestFilter, ResourceKind,
-    ResourceRequest, SignInRequestId, StartError, Stoppage, Storage, Styler, Zoom,
+    ResourceRequest, Scripter, SignInRequestId, StartError, Stoppage, Storage, Styler, Zoom,
     app_link::is_app_link,
     background, hiding, keys, languages,
     layout::{Arrangement, Placement},
@@ -401,6 +401,7 @@ static FILTER: OnceLock<RequestFilter> = OnceLock::new();
 /// What says what documents are not to display.
 static HIDER: OnceLock<Hider> = OnceLock::new();
 static STYLER: OnceLock<Styler> = OnceLock::new();
+static SCRIPTER: OnceLock<Scripter> = OnceLock::new();
 
 /// Where events go. Global because CEF asks for pump work from any thread.
 static EVENTS: OnceLock<UnboundedSender<Event>> = OnceLock::new();
@@ -440,6 +441,9 @@ pub fn start(config: &Config, events: UnboundedSender<Event>) -> Result<(), Star
     }
     if let Some(styler) = &config.styler {
         let _ = STYLER.set(styler.clone());
+    }
+    if let Some(scripter) = &config.scripter {
+        let _ = SCRIPTER.set(scripter.clone());
     }
     privacy::configure(config);
     languages::configure(&config.languages.spelled);
@@ -1391,6 +1395,52 @@ fn hide_in(page: PageId, browser: &Browser, frame: &Frame, main: bool) {
     ));
 }
 
+/// Runs the scripts the user adds to the document just taking its place
+/// in `page`, as `Scripter` says. They are run as soon as the document is
+/// there, and each waits for it to be read.
+fn run_scripts_in(page: PageId, frame: &Frame) {
+    let Some(scripter) = SCRIPTER.get() else {
+        return;
+    };
+    let url = CefString::from(&frame.url()).to_string();
+    if !hiding::is_for(&url) {
+        return;
+    }
+    let document = Document {
+        page,
+        page_url: url.clone(),
+        url,
+    };
+    for script in scripter(&document) {
+        log::debug!("{page:?} runs {} in {}", script.name, document.url);
+        let source = waiting_for_the_document(&script.source);
+        frame.execute_java_script(
+            Some(&CefString::from(source.as_str())),
+            Some(&CefString::from(
+                format!("{SCRIPT_SCHEME}://{}", script.name).as_str(),
+            )),
+            1,
+        );
+    }
+}
+
+/// The scheme of the address a script the user adds is known by in the
+/// page's developer tools.
+const SCRIPT_SCHEME: &str = "navi-mod";
+
+/// `script`, made to run once the document it is run in is read, in a
+/// function of its own: what it declares is its own, and it may `await`.
+/// It starts on the first line, as its author wrote it, so that the lines
+/// its errors give are those of its file.
+fn waiting_for_the_document(script: &str) -> String {
+    format!(
+        "(() => {{ const run = async () => {{ {script}\n}}; \
+         if (document.readyState === 'loading') \
+         document.addEventListener('DOMContentLoaded', run, {{ once: true }}); \
+         else run(); }})();"
+    )
+}
+
 /// A page's document answered what it was asked about its names. The first
 /// answer gives its watcher. Those after tell names: the application says
 /// what they lead to, and the document is given that and asked for the
@@ -2263,6 +2313,9 @@ wrap_load_handler! {
             }
             if let Some(browser) = browser {
                 hide_in(page, browser, frame, main);
+            }
+            if main {
+                run_scripts_in(page, frame);
             }
         }
 

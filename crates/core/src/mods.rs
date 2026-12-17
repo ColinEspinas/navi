@@ -21,7 +21,7 @@ use crate::{
     Command,
     address::{Search, SearchEngine},
     keymap::{Chord, Keyboard, Keymap},
-    site_styles::{self, SiteStyles},
+    site_additions::{self, SiteAdditions, SiteScript},
     tracking::{self, Tracking},
 };
 use serde::Deserialize;
@@ -67,7 +67,7 @@ pub struct Source {
     /// What its `mod.json` holds.
     pub manifest: String,
     /// The other files of its folder that a manifest may name, by name:
-    /// its stylesheets.
+    /// its stylesheets and scripts.
     pub files: BTreeMap<String, String>,
 }
 
@@ -83,12 +83,51 @@ impl Source {
 }
 
 /// Whether a file of a mod's folder is one a manifest may name: a
-/// stylesheet, by its extension.
+/// stylesheet or a script, by its extension.
 pub fn names_file(name: &str) -> bool {
-    name.len() > STYLESHEET.len() && name.ends_with(STYLESHEET)
+    [Addition::Styles, Addition::Scripts]
+        .iter()
+        .any(|addition| addition.names(name))
 }
 
-const STYLESHEET: &str = ".css";
+/// A kind of file a mod adds to the pages of the sites it names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Addition {
+    Styles,
+    Scripts,
+}
+
+impl Addition {
+    /// The extension of the files of this kind.
+    fn extension(self) -> &'static str {
+        match self {
+            Self::Styles => ".css",
+            Self::Scripts => ".js",
+        }
+    }
+
+    /// Whether `file` is one of this kind, by its extension.
+    fn names(self, file: &str) -> bool {
+        let extension = self.extension();
+        file.len() > extension.len() && file.ends_with(extension)
+    }
+
+    /// The name of the manifest's field of this kind.
+    fn field(self) -> &'static str {
+        match self {
+            Self::Styles => "styles",
+            Self::Scripts => "scripts",
+        }
+    }
+
+    /// What a file of this kind is called.
+    fn file(self) -> &'static str {
+        match self {
+            Self::Styles => "stylesheet",
+            Self::Scripts => "script",
+        }
+    }
+}
 
 /// One mod, as the browser has it now.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -155,12 +194,19 @@ pub struct Contributions {
     keys: Vec<(String, Option<Command>)>,
     /// A site, and the CSS its pages take.
     styles: Vec<(String, Arc<str>)>,
+    /// A site, and the script run in its pages, named by its file.
+    scripts: Vec<(String, SiteScript)>,
 }
 
 impl Contributions {
     /// The sites it restyles.
     pub fn styled_sites(&self) -> impl Iterator<Item = &str> {
         self.styles.iter().map(|(site, _)| site.as_str())
+    }
+
+    /// The sites it runs a script in.
+    pub fn scripted_sites(&self) -> impl Iterator<Item = &str> {
+        self.scripts.iter().map(|(site, _)| site.as_str())
     }
 
     /// The sites it has the command bar search.
@@ -184,6 +230,7 @@ impl Contributions {
             && self.tracking.is_empty()
             && self.keys.is_empty()
             && self.styles.is_empty()
+            && self.scripts.is_empty()
     }
 }
 
@@ -304,8 +351,25 @@ impl Mods {
     }
 
     /// What the mods add to the looks of sites.
-    pub fn site_styles(&self) -> SiteStyles {
-        SiteStyles::of(self.in_force().flat_map(|adds| &adds.styles))
+    pub fn site_styles(&self) -> SiteAdditions {
+        SiteAdditions::of(self.in_force().flat_map(|adds| adds.styles.iter().cloned()))
+    }
+
+    /// The scripts the mods run in the pages of sites, each named by its
+    /// mod's folder and its file.
+    pub fn site_scripts(&self) -> SiteAdditions<SiteScript> {
+        SiteAdditions::of(self.mods.iter().filter(|one| one.on).flat_map(|one| {
+            one.adds.scripts.iter().map(|(site, script)| {
+                let name = format!("{}/{}", one.id, script.name);
+                (
+                    site.clone(),
+                    SiteScript {
+                        name,
+                        ..script.clone()
+                    },
+                )
+            })
+        }))
     }
 
     /// The tracking parameters taken out of links.
@@ -362,6 +426,9 @@ struct Manifest {
     /// A site, and the stylesheet of the mod's folder its pages take.
     #[serde(default)]
     styles: BTreeMap<String, String>,
+    /// A site, and the script of the mod's folder run in its pages.
+    #[serde(default)]
+    scripts: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -434,21 +501,14 @@ fn read(
         keys.push((chord, command));
     }
 
-    let mut styles = Vec::new();
-    for (site, file) in manifest.styles {
-        if let Some(problem) = site_styles::problem_with(&site) {
-            return Err(format!("styles for {site:?}: {problem}"));
-        }
-        if !names_file(&file) {
-            return Err(format!(
-                "styles for {site:?}: {file:?} is not a stylesheet: name a .css file of the mod's folder"
-            ));
-        }
-        let css = files.get(&file).ok_or_else(|| {
-            format!("styles for {site:?}: there is no {file:?} in the mod's folder")
-        })?;
-        styles.push((site, Arc::from(css.as_str())));
-    }
+    let styles = additions(Addition::Styles, manifest.styles, files)?
+        .into_iter()
+        .map(|(site, _, text)| (site, text))
+        .collect();
+    let scripts = additions(Addition::Scripts, manifest.scripts, files)?
+        .into_iter()
+        .map(|(site, name, text)| (site, SiteScript { name, text }))
+        .collect();
 
     Ok((
         About {
@@ -462,8 +522,39 @@ fn read(
             tracking: manifest.tracking,
             keys,
             styles,
+            scripts,
         },
     ))
+}
+
+/// The additions of one kind a manifest gives the sites it names, as
+/// `named` names the files of the mod's folder they are in: each site,
+/// with the file and what it holds.
+fn additions(
+    addition: Addition,
+    named: BTreeMap<String, String>,
+    files: &BTreeMap<String, String>,
+) -> Result<Vec<(String, String, Arc<str>)>, String> {
+    let field = addition.field();
+    named
+        .into_iter()
+        .map(|(site, file)| {
+            if let Some(problem) = site_additions::problem_with(&site) {
+                return Err(format!("{field} for {site:?}: {problem}"));
+            }
+            if !addition.names(&file) {
+                return Err(format!(
+                    "{field} for {site:?}: {file:?} is not a {}: name a {} file of the mod's folder",
+                    addition.file(),
+                    addition.extension(),
+                ));
+            }
+            let text = files.get(&file).ok_or_else(|| {
+                format!("{field} for {site:?}: there is no {file:?} in the mod's folder")
+            })?;
+            Ok((site, file, Arc::from(text.as_str())))
+        })
+        .collect()
 }
 
 /// The command a manifest names: as the commands are written everywhere a
@@ -509,15 +600,13 @@ mod tests {
             &BTreeSet::new(),
         );
         let styles = mods.site_styles();
+        let for_url = |url| styles.for_url(url).concat();
         assert_eq!(
-            styles.for_url("https://gist.github.com/"),
+            for_url("https://gist.github.com/"),
             ".header { display: none }"
         );
-        assert_eq!(
-            styles.for_url("https://example.org/"),
-            "body { font: 16px serif }"
-        );
-        assert_eq!(styles.for_url("https://example.com/"), "");
+        assert_eq!(for_url("https://example.org/"), "body { font: 16px serif }");
+        assert_eq!(for_url("https://example.com/"), "");
         let calmer = mods
             .list()
             .iter()
@@ -560,6 +649,53 @@ mod tests {
         let address = read_with(r#"{ "https://github.com": "a.css" }"#, &[("a.css", "")])
             .expect_err("an address");
         assert!(address.contains("without a scheme"), "{address}");
+    }
+
+    #[test]
+    fn a_mod_runs_scripts_of_its_folder_in_the_sites_it_names() {
+        let manifest = r#"{
+            "name": "Quieter",
+            "scripts": { "youtube.com": "quiet.js" }
+        }"#;
+        let mods = Mods::shipped().read(
+            vec![with_files(
+                "quieter",
+                manifest,
+                &[("quiet.js", "document.title = 'quiet'")],
+            )],
+            &BTreeSet::new(),
+        );
+        let scripts = mods.site_scripts();
+        assert_eq!(
+            scripts.for_url("https://www.youtube.com/watch"),
+            [SiteScript {
+                name: "quieter/quiet.js".into(),
+                text: Arc::from("document.title = 'quiet'"),
+            }]
+        );
+        assert!(scripts.for_url("https://example.org/").is_empty());
+        assert!(mods.site_styles().is_empty());
+        let quieter = mods
+            .list()
+            .iter()
+            .find(|one| one.id() == "quieter")
+            .expect("listed");
+        assert_eq!(quieter.adds().scripted_sites().count(), 1);
+
+        let read_with = |scripts: &str, files: &[(&str, &str)]| {
+            let manifest = format!(r#"{{ "name": "Scripts", "scripts": {scripts} }}"#);
+            let files = files
+                .iter()
+                .map(|(name, text)| (name.to_string(), text.to_string()))
+                .collect();
+            read(&manifest, &files).map(|_| ())
+        };
+        let stylesheet =
+            read_with(r#"{ "github.com": "a.css" }"#, &[("a.css", "")]).expect_err("a stylesheet");
+        assert!(stylesheet.contains("not a script"), "{stylesheet}");
+        let missing = read_with(r#"{ "github.com": "a.js" }"#, &[]).expect_err("no file");
+        assert!(missing.contains("scripts for"), "{missing}");
+        assert!(names_file("a.js") && names_file("a.css") && !names_file(".js"));
     }
 
     fn with(sources: Vec<Source>) -> Mods {

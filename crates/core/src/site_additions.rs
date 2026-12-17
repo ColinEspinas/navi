@@ -1,5 +1,6 @@
-//! Styles the user's mods give sites: CSS a page takes in addition to its
-//! own, for the sites a mod names.
+//! What the user's mods add to the pages of the sites they name: styles,
+//! CSS a page takes in addition to its own, and scripts, run in a page
+//! beside its own.
 //!
 //! A mod names a site by its host. The host stands for itself and for every
 //! host under it: `github.com` is also `gist.github.com`, and
@@ -10,7 +11,7 @@ use std::sync::Arc;
 /// The longest host read, in characters, as the name system allows.
 const HOST_LENGTH: usize = 253;
 
-/// What is wrong with `host` as the name of a site a mod styles, if
+/// What is wrong with `host` as the name of a site a mod adds to, if
 /// anything.
 pub fn problem_with(host: &str) -> Option<String> {
     if host.is_empty() {
@@ -57,41 +58,54 @@ fn stands_for(site: &str, host: &str) -> bool {
             .is_some_and(|before| before.ends_with('.'))
 }
 
-/// The styles of all the mods in force, in their order.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct SiteStyles {
-    /// A site, and the CSS for it.
-    styles: Vec<(String, Arc<str>)>,
+/// A script a mod runs in the pages of a site.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SiteScript {
+    /// Where it comes from, as the page's console tells it: the mod's
+    /// folder and the file, as `quieter/quiet.js`.
+    pub name: String,
+    pub text: Arc<str>,
 }
 
-impl SiteStyles {
-    /// The styles of `sites`, a later one after an earlier one.
-    pub fn of<'a>(sites: impl IntoIterator<Item = &'a (String, Arc<str>)>) -> Self {
+/// One kind of addition of all the mods in force, in their order: the CSS
+/// of their styles, or their scripts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SiteAdditions<A = Arc<str>> {
+    /// A site, and what is added to its pages.
+    additions: Vec<(String, A)>,
+}
+
+impl<A> Default for SiteAdditions<A> {
+    fn default() -> Self {
         Self {
-            styles: sites.into_iter().cloned().collect(),
+            additions: Vec::new(),
+        }
+    }
+}
+
+impl<A: Clone> SiteAdditions<A> {
+    /// The additions of `sites`, a later one after an earlier one.
+    pub fn of(sites: impl IntoIterator<Item = (String, A)>) -> Self {
+        Self {
+            additions: sites.into_iter().collect(),
         }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.styles.is_empty()
+        self.additions.is_empty()
     }
 
-    /// The CSS for the document at `url`: that of every site that stands
-    /// for its host, in order. Empty when none does.
-    pub fn for_url(&self, url: &str) -> String {
+    /// What the document at `url` takes: the addition of every site that
+    /// stands for its host, in order. None when no site does.
+    pub fn for_url(&self, url: &str) -> Vec<A> {
         let Some(host) = host_of(url) else {
-            return String::new();
+            return Vec::new();
         };
-        let mut css = String::new();
-        for (site, style) in &self.styles {
-            if stands_for(site, &host) {
-                if !css.is_empty() {
-                    css.push('\n');
-                }
-                css.push_str(style);
-            }
-        }
-        css
+        self.additions
+            .iter()
+            .filter(|(site, _)| stands_for(site, &host))
+            .map(|(_, addition)| addition.clone())
+            .collect()
     }
 }
 
@@ -99,36 +113,41 @@ impl SiteStyles {
 mod tests {
     use super::*;
 
-    fn styles(sites: &[(&str, &str)]) -> SiteStyles {
+    fn additions(sites: &[(&str, &str)]) -> SiteAdditions {
         let sites: Vec<(String, Arc<str>)> = sites
             .iter()
-            .map(|(site, css)| (site.to_string(), Arc::from(*css)))
+            .map(|(site, text)| (site.to_string(), Arc::from(*text)))
             .collect();
-        SiteStyles::of(&sites)
+        SiteAdditions::of(sites)
+    }
+
+    /// What the document at `url` takes, joined.
+    fn for_url(additions: &SiteAdditions, url: &str) -> String {
+        additions.for_url(url).join("|")
     }
 
     #[test]
     fn a_site_stands_for_itself_and_the_hosts_under_it() {
-        let styles = styles(&[("github.com", "a{}"), ("news.ycombinator.com", "b{}")]);
-        assert_eq!(styles.for_url("https://github.com/rust-lang"), "a{}");
-        assert_eq!(styles.for_url("https://gist.github.com/x"), "a{}");
-        assert_eq!(styles.for_url("https://GitHub.com./"), "a{}");
-        assert_eq!(styles.for_url("https://user@github.com:8443/"), "a{}");
-        assert_eq!(styles.for_url("https://notgithub.com/"), "");
-        assert_eq!(styles.for_url("https://github.com.evil.example/"), "");
-        assert_eq!(styles.for_url("https://news.ycombinator.com/item"), "b{}");
-        assert_eq!(styles.for_url("https://ycombinator.com/"), "");
-        assert_eq!(styles.for_url("about:blank"), "");
+        let styles = additions(&[("github.com", "a{}"), ("news.ycombinator.com", "b{}")]);
+        assert_eq!(for_url(&styles, "https://github.com/rust-lang"), "a{}");
+        assert_eq!(for_url(&styles, "https://gist.github.com/x"), "a{}");
+        assert_eq!(for_url(&styles, "https://GitHub.com./"), "a{}");
+        assert_eq!(for_url(&styles, "https://user@github.com:8443/"), "a{}");
+        assert_eq!(for_url(&styles, "https://notgithub.com/"), "");
+        assert_eq!(for_url(&styles, "https://github.com.evil.example/"), "");
+        assert_eq!(for_url(&styles, "https://news.ycombinator.com/item"), "b{}");
+        assert_eq!(for_url(&styles, "https://ycombinator.com/"), "");
+        assert_eq!(for_url(&styles, "about:blank"), "");
     }
 
     #[test]
-    fn the_styles_for_one_site_come_in_order() {
-        let styles = styles(&[("example.org", "first{}"), ("www.example.org", "second{}")]);
+    fn the_additions_for_one_site_come_in_order() {
+        let styles = additions(&[("example.org", "first{}"), ("www.example.org", "second{}")]);
         assert_eq!(
-            styles.for_url("https://www.example.org/"),
-            "first{}\nsecond{}"
+            for_url(&styles, "https://www.example.org/"),
+            "first{}|second{}"
         );
-        assert_eq!(styles.for_url("https://example.org/"), "first{}");
+        assert_eq!(for_url(&styles, "https://example.org/"), "first{}");
     }
 
     #[test]

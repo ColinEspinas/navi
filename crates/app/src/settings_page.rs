@@ -1100,6 +1100,11 @@ fn mod_hint(one: &Mod) -> String {
         ),
         counted(adds.keys(), "key", "keys"),
         counted(
+            adds.scripted_sites().count(),
+            "script for a site",
+            "scripts for sites",
+        ),
+        counted(
             adds.styled_sites().count(),
             "style for a site",
             "styles for sites",

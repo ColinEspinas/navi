@@ -1,7 +1,8 @@
 # Mods
 
 A mod changes the browser: it adds sites to search, names tracking parameters
-to take out of links, gives keys to commands. The browser's own features of
+to take out of links, gives keys to commands, restyles sites and runs scripts
+in them. The browser's own features of
 that kind are mods too, shipped inside the program and written exactly as
 yours are.
 
@@ -158,8 +159,35 @@ page that says `!important` wins over one of yours that does not: write
 
 A page takes the styles as it loads: a stylesheet you change is followed by
 the pages loaded after you come back to the browser, and a page already
-open has it once it is reloaded. A stylesheet longer than 256 KiB is not
+open has it once it is reloaded. A stylesheet longer than 1 MiB is not
 read, and the mod then says it is missing.
+
+### `scripts`: what sites do
+
+```json
+"scripts": {
+  "youtube.com": "quiet.js"
+}
+```
+
+Sites are named as for `styles`. Their pages run the script named, a `.js`
+file in the mod's folder, once the page is read: at `DOMContentLoaded`, or
+at once if that has passed. A script runs in the page's own world, beside
+the page's scripts, and can do what they can: read and change the page,
+call its functions, ask its site for more. It does not run in a frame of
+that site inside another site's page.
+
+The script is a function body of its own: what it declares stays in it, and
+it may `await`. It runs once for each page loaded. A site that changes its
+page without loading another, as many applications of the web do, does not
+run it again: watch the page for what you look for, with a
+`MutationObserver`.
+
+The page's developer tools (**Ctrl+Shift+I**, **Cmd+Option+I** on a Mac) show
+the script as `navi-mod://<your mod's folder>/<file>`, with its own lines:
+its errors, and what it logs, are found there. As for styles, a script you
+change runs in the pages loaded after you come back to the browser, and one
+longer than 1 MiB is not read.
 
 ## The shipped mods
 
@@ -200,3 +228,8 @@ manifests can do is bounded all the same: a search engine receives the
 searches you send it and no others, suggestions are asked at the searched
 site only and only when you turned them on, and a tracking entry can only
 take parameters out of links. The settings say under each mod what it adds.
+
+Styles and scripts are another matter. A script runs in the pages of the
+sites it names with everything those pages have: what you are signed in as,
+what you type in them. Run only scripts you have read, or that come from
+someone you trust as you would trust the sites themselves.

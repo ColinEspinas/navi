@@ -372,6 +372,27 @@ pub type Hider = Arc<dyn Fn(&Document) -> Option<Hiding> + Send + Sync>;
 /// what it was given.
 pub type Styler = Arc<dyn Fn(&Document) -> Option<String> + Send + Sync>;
 
+/// A script the user adds to a document.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PageScript {
+    /// Where the script comes from, in words its author knows it by: the
+    /// page's developer tools show it as the script's source, and its
+    /// errors as coming from there.
+    pub name: String,
+    pub source: Arc<str>,
+}
+
+/// Says which scripts the user adds to a document: none, for most.
+///
+/// Asked for the documents of the web that take their place in a page, and
+/// not for those of its frames: a script for a site runs in its pages, and
+/// not in a frame of it another site shows. Each script runs once the
+/// document is read, in the document's own world, as its own scripts do:
+/// it can do what they can. One that fails does not stop the others. A page
+/// that changes its document without loading another, as many applications
+/// of the web do, does not run them again.
+pub type Scripter = Arc<dyn Fn(&Document) -> Vec<PageScript> + Send + Sync>;
+
 /// What a document is not to display.
 pub struct Hiding {
     /// CSS rules that stop the document from displaying it, each with
@@ -883,6 +904,9 @@ pub struct Config {
     /// What says what the user adds to the looks of documents. Without
     /// one, nothing.
     pub styler: Option<Styler>,
+    /// What says which scripts the user adds to documents. Without one,
+    /// none.
+    pub scripter: Option<Scripter>,
     /// What may give a cleaner address for a tab to go to. Without one,
     /// every address is left as it is.
     pub address_cleaner: Option<AddressCleaner>,

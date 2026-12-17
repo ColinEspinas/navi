@@ -13,10 +13,10 @@
 
 use browser_core::{
     mods::{self, MANIFEST, Mods, Origin, Source},
-    site_styles::SiteStyles,
+    site_additions::{SiteAdditions, SiteScript},
     tracking::Tracking,
 };
-use engine::{AddressCleaner, Styler};
+use engine::{AddressCleaner, PageScript, Scripter, Styler};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,
@@ -28,10 +28,10 @@ use std::{
 const PROBLEM: &str = "mod.error";
 /// The longest manifest that is read. One that is longer is no manifest.
 const MANIFEST_LENGTH: u64 = 1024 * 1024;
-/// The longest stylesheet of a mod that is read.
-const STYLESHEET_LENGTH: u64 = 256 * 1024;
-/// The most stylesheets read from one mod's folder.
-const STYLESHEETS: usize = 64;
+/// The longest stylesheet or script of a mod that is read.
+const FILE_LENGTH: u64 = 1024 * 1024;
+/// The most stylesheets and scripts read from one mod's folder.
+const FILES: usize = 64;
 
 pub struct ProfileMods {
     folder: PathBuf,
@@ -39,7 +39,9 @@ pub struct ProfileMods {
     /// What the engine's cleaner follows, on the threads it is asked on.
     tracking: Arc<RwLock<Tracking>>,
     /// What the engine's styler follows.
-    styles: Arc<RwLock<SiteStyles>>,
+    styles: Arc<RwLock<SiteAdditions>>,
+    /// What the engine's scripter follows.
+    scripts: Arc<RwLock<SiteAdditions<SiteScript>>>,
 }
 
 impl ProfileMods {
@@ -50,11 +52,13 @@ impl ProfileMods {
         report(&folder, &mods);
         let tracking = Arc::new(RwLock::new(mods.tracking()));
         let styles = Arc::new(RwLock::new(mods.site_styles()));
+        let scripts = Arc::new(RwLock::new(mods.site_scripts()));
         Self {
             folder,
             mods,
             tracking,
             styles,
+            scripts,
         }
     }
 
@@ -75,6 +79,7 @@ impl ProfileMods {
             .write()
             .unwrap_or_else(PoisonError::into_inner) = mods.tracking();
         *self.styles.write().unwrap_or_else(PoisonError::into_inner) = mods.site_styles();
+        *self.scripts.write().unwrap_or_else(PoisonError::into_inner) = mods.site_scripts();
         self.mods = mods;
         true
     }
@@ -100,8 +105,28 @@ impl ProfileMods {
             let css = styles
                 .read()
                 .unwrap_or_else(PoisonError::into_inner)
-                .for_url(&document.url);
+                .for_url(&document.url)
+                .join("\n");
             (!css.is_empty()).then_some(css)
+        })
+    }
+
+    /// What the engine asks for the scripts a page's document runs from
+    /// the mods, for the sites they script. It follows the mods as they
+    /// change: a page loaded afterwards has the change.
+    pub fn scripter(&self) -> Scripter {
+        let scripts = self.scripts.clone();
+        Arc::new(move |document| {
+            scripts
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .for_url(&document.url)
+                .into_iter()
+                .map(|script| PageScript {
+                    name: script.name,
+                    source: script.text,
+                })
+                .collect()
         })
     }
 
@@ -144,14 +169,14 @@ fn files_in(folder: &Path, id: &str) -> BTreeMap<String, String> {
                 return None;
             }
             let length = entry.metadata().ok().filter(|meta| meta.is_file())?.len();
-            if length > STYLESHEET_LENGTH {
+            if length > FILE_LENGTH {
                 log::warn!("{name} of mod {id} is too long to be read: left out");
                 return None;
             }
             let text = fs::read(entry.path()).ok()?;
             Some((name, String::from_utf8_lossy(&text).into_owned()))
         })
-        .take(STYLESHEETS)
+        .take(FILES)
         .collect()
 }
 
