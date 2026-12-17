@@ -631,7 +631,7 @@ mod tests {
 
     #[test]
     fn the_keys_of_a_peek_are_the_page_s_first() {
-        let keymap = Keymap::standard();
+        let keymap = Keymap::standard_for(Keyboard::Pc);
         let close = chord("escape");
         let keep = chord("ctrl-o");
         assert_eq!(keymap.command_for(&close), Some(Command::ClosePeek));
@@ -644,7 +644,11 @@ mod tests {
             assert!(keymap.reserved().all(|reserved| reserved != chord));
         }
         assert_eq!(keymap.command_for(&chord("shift-escape")), None);
-        let shown = |command| keymap.chord_for(command).map(ToString::to_string);
+        let shown = |command| {
+            keymap
+                .chord_for(command)
+                .map(|chord| chord.shown(Keyboard::Pc))
+        };
         assert_eq!(shown(Command::ClosePeek).as_deref(), Some("Esc"));
         assert_eq!(shown(Command::KeepPeek).as_deref(), Some("Ctrl+O"));
     }
@@ -674,8 +678,11 @@ mod tests {
             .chord_for(Command::Back)
             .map(|chord| chord.shown(Keyboard::Pc));
         assert_eq!(back.as_deref(), Some("Alt+←"));
-        assert_eq!(chord("ctrl-shift-tab").to_string(), "Ctrl+Shift+Tab");
-        assert_eq!(chord("f12").to_string(), "F12");
-        assert_eq!(chord("ctrl-pagedown").to_string(), "Ctrl+Page Down");
+        assert_eq!(
+            chord("ctrl-shift-tab").shown(Keyboard::Pc),
+            "Ctrl+Shift+Tab"
+        );
+        assert_eq!(chord("f12").shown(Keyboard::Pc), "F12");
+        assert_eq!(chord("ctrl-pagedown").shown(Keyboard::Pc), "Ctrl+Page Down");
     }
 }
