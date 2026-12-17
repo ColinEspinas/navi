@@ -18,7 +18,7 @@ app="$root/dist/Navi.app"
 name="Navi"
 # Names the application to the system. Changing it makes it another
 # application as far as macOS is concerned: its permissions are asked again.
-identifier="com.github.colinespinas.navi"
+identifier="com.colinespinas.navi"
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)"
 
 for program in navi navi-helper; do
