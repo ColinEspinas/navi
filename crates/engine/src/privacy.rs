@@ -65,6 +65,18 @@ const DISABLED_FEATURES: &[&str] = &[
     "DialMediaRouteProvider",
 ];
 
+/// Features turned off on macOS only.
+const DISABLED_ON_MACOS: &[&str] = &[
+    // Chromium's own DNS client, which asks the network's name server
+    // itself where the system would be asked to. That server is most often
+    // the router, a machine of the local network, and macOS lets a program
+    // talk to one only once the user allowed it to "find devices on local
+    // networks": a question out of nowhere at the first page. The system's
+    // resolver gives the same answers and needs no such leave
+    // (chrome/common/chrome_features.cc).
+    "AsyncDns",
+];
+
 /// A value for a preference.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Setting<'a> {
@@ -122,9 +134,14 @@ pub fn configure(config: &Config) {
 /// were named before, by CEF, by the engine or by the user, are kept: CEF
 /// turns some off that crash it otherwise.
 pub fn add_to_command_line(command_line: &CommandLine) {
+    let disabled: Vec<&str> = if cfg!(target_os = "macos") {
+        [DISABLED_FEATURES, DISABLED_ON_MACOS].concat()
+    } else {
+        DISABLED_FEATURES.to_vec()
+    };
     for (switch, features) in [
         ("enable-features", ENABLED_FEATURES),
-        ("disable-features", DISABLED_FEATURES),
+        ("disable-features", disabled.as_slice()),
     ] {
         let name = CefString::from(switch);
         let already = CefString::from(&command_line.switch_value(Some(&name))).to_string();
