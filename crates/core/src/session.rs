@@ -31,6 +31,7 @@ pub struct Tab {
     title: String,
     opener: Option<TabId>,
     pinned: bool,
+    private: bool,
     awake: bool,
     loading: bool,
     progress: f32,
@@ -96,6 +97,12 @@ impl Tab {
 
     /// Whether the user pinned the tab, to keep it: it stands before the
     /// tabs that are not pinned, and comes back at every start.
+    /// A private tab leaves nothing behind: the session does not keep it,
+    /// nor bring it back once closed, and it is never pinned.
+    pub fn is_private(&self) -> bool {
+        self.private
+    }
+
     pub fn is_pinned(&self) -> bool {
         self.pinned
     }
@@ -277,13 +284,21 @@ impl Session {
             tabs: self
                 .tabs
                 .iter()
+                .filter(|tab| !tab.private)
                 .map(|tab| TabSnapshot {
                     url: tab.url.clone(),
                     title: tab.title.clone(),
                     pinned: tab.pinned,
                 })
                 .collect(),
-            active: self.active.and_then(|id| self.position(id)),
+            // Its position among the tabs that are saved. With a private
+            // tab active, none is: the session comes back on its last tab.
+            active: self.active.and_then(|id| {
+                self.tabs
+                    .iter()
+                    .filter(|tab| !tab.private)
+                    .position(|tab| tab.id == id)
+            }),
         }
     }
 
@@ -307,7 +322,26 @@ impl Session {
         !self.closed.is_empty()
     }
 
-    /// Opens a tab on `url`. A tab that is not activated loads in the background.
+    /// Opens a private tab on `url`, as [`Session::open`] opens any other.
+    pub fn open_private(
+        &mut self,
+        url: impl Into<String>,
+        placement: Placement,
+        activate: bool,
+    ) -> TabId {
+        let id = self.open(url, placement, false);
+        if let Some(tab) = self.tab_mut(id) {
+            tab.private = true;
+        }
+        if activate {
+            self.activate(id);
+        }
+        id
+    }
+
+    /// Opens a tab on `url`. A tab that is not activated loads in the
+    /// background. What a private tab opens is private too: nothing leaves
+    /// it for the tabs that are kept.
     pub fn open(&mut self, url: impl Into<String>, placement: Placement, activate: bool) -> TabId {
         let (position, opener) = match placement {
             Placement::End => (self.tabs.len(), None),
@@ -325,7 +359,13 @@ impl Session {
                 None => (self.tabs.len(), None),
             },
         };
+        let private = opener
+            .and_then(|opener| self.tab(opener))
+            .is_some_and(|opener| opener.private);
         let id = self.insert(position, url.into(), opener, true);
+        if let Some(tab) = self.tab_mut(id) {
+            tab.private = private;
+        }
         if activate {
             self.activate(id);
         }
@@ -339,12 +379,15 @@ impl Session {
             return;
         };
         let tab = self.tabs.remove(position);
-        self.closed.push(ClosedTab {
-            url: tab.url,
-            title: tab.title,
-            position,
-            pinned: tab.pinned,
-        });
+        // A private tab is gone for good: nothing is kept to reopen it by.
+        if !tab.private {
+            self.closed.push(ClosedTab {
+                url: tab.url,
+                title: tab.title,
+                position,
+                pinned: tab.pinned,
+            });
+        }
         if self.closed.len() > CLOSED_TABS_KEPT {
             self.closed.remove(0);
         }
@@ -384,9 +427,9 @@ impl Session {
 
     /// Pins a tab: it goes after the tabs that are pinned already. The
     /// active tab stays the active one. A tab that is pinned stays where it
-    /// is.
+    /// is, and so does a private tab, which is not kept and so not pinned.
     pub fn pin(&mut self, id: TabId) {
-        let unpinned = |tab: &Tab| tab.id == id && !tab.pinned;
+        let unpinned = |tab: &Tab| tab.id == id && !tab.pinned && !tab.private;
         let Some(from) = self.tabs.iter().position(unpinned) else {
             return;
         };
@@ -598,6 +641,7 @@ impl Session {
                 title: String::new(),
                 opener,
                 pinned: false,
+                private: false,
                 awake,
                 loading: awake && BuiltIn::of(&url).is_none(),
                 url,
@@ -631,6 +675,76 @@ mod tests {
             .map(|url| session.open(*url, Placement::End, true))
             .collect();
         (session, ids)
+    }
+
+    #[test]
+    fn a_private_tab_is_not_saved_with_the_session() {
+        let (mut session, _) = session_of(&["https://a.example", "https://b.example"]);
+        session.open_private("https://secret.example", Placement::End, false);
+        session.open("https://c.example", Placement::End, true);
+        let saved = session.snapshot();
+        let saved_urls: Vec<&str> = saved.tabs.iter().map(|tab| tab.url.as_str()).collect();
+        assert_eq!(
+            saved_urls,
+            [
+                "https://a.example",
+                "https://b.example",
+                "https://c.example"
+            ]
+        );
+        // The active tab is told by its place among the tabs that are saved.
+        assert_eq!(saved.active, Some(2));
+    }
+
+    #[test]
+    fn a_session_saved_on_a_private_tab_comes_back_on_its_last_tab() {
+        let (mut session, _) = session_of(&["https://a.example", "https://b.example"]);
+        session.open_private("https://secret.example", Placement::End, true);
+        let saved = session.snapshot();
+        assert_eq!(saved.active, None);
+        let restored = Session::restore(saved);
+        assert_eq!(urls(&restored), ["https://a.example", "https://b.example"]);
+        assert_eq!(active_url(&restored), Some("https://b.example"));
+    }
+
+    #[test]
+    fn a_closed_private_tab_is_not_brought_back() {
+        let (mut session, ids) = session_of(&["https://a.example", "https://b.example"]);
+        let private = session.open_private("https://secret.example", Placement::End, true);
+        session.close(ids[1]);
+        session.close(private);
+        assert_eq!(active_url(&session), Some("https://a.example"));
+        // What comes back is the tab closed before it.
+        session.reopen_closed();
+        assert_eq!(urls(&session), ["https://a.example", "https://b.example"]);
+        assert!(!session.can_reopen());
+    }
+
+    #[test]
+    fn what_a_private_tab_opens_is_private() {
+        let (mut session, ids) = session_of(&["https://a.example"]);
+        let private = session.open_private("https://secret.example", Placement::End, true);
+        let opened = session.open("https://more.example", Placement::OpenedBy(private), false);
+        let beside = session.open("https://plain.example", Placement::OpenedBy(ids[0]), false);
+        let alone = session.open("https://other.example", Placement::End, false);
+        let private_of = |id| session.tab(id).is_some_and(Tab::is_private);
+        assert!(private_of(private));
+        assert!(private_of(opened));
+        assert!(!private_of(beside));
+        assert!(!private_of(alone));
+        assert!(!private_of(ids[0]));
+    }
+
+    #[test]
+    fn a_private_tab_is_not_pinned() {
+        let (mut session, _) = session_of(&["https://a.example"]);
+        let private = session.open_private("https://secret.example", Placement::End, true);
+        session.pin(private);
+        assert!(!session.tab(private).is_some_and(Tab::is_pinned));
+        assert_eq!(
+            urls(&session),
+            ["https://a.example", "https://secret.example"]
+        );
     }
 
     #[test]
