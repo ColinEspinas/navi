@@ -12,7 +12,7 @@ use crate::{
     PageId, PageLook, Permission, PermissionAnswer, PermissionRequestId, Pointed, Rect,
     RequestFilter, ResourceKind, ResourceRequest, StartError, Zoom, background, hiding, keys,
     layout::{Arrangement, Placement},
-    win32,
+    privacy, win32,
 };
 use cef::{args::Args, *};
 use futures::channel::mpsc::UnboundedSender;
@@ -74,6 +74,7 @@ pub enum Op {
     },
     SaveDownload(DownloadId, PathBuf),
     CancelDownload(DownloadId),
+    BlockThirdPartyCookies(bool),
 }
 
 /// A download between the moment a page asks for it and its end.
@@ -221,6 +222,7 @@ pub fn start(config: &Config, events: UnboundedSender<Event>) -> Result<(), Star
     if let Some(hider) = &config.hider {
         let _ = HIDER.set(hider.clone());
     }
+    privacy::configure(config);
     let args = Args::new();
     let mut app = EngineApp::new();
     let path = |path: &std::path::Path| CefString::from(path.to_string_lossy().as_ref());
@@ -564,6 +566,7 @@ fn carry_out(op: Op) {
             }
         }
         Op::ForgetPermissions(origins) => forget_permissions(&origins),
+        Op::BlockThirdPartyCookies(block) => privacy::block_third_party_cookies(block),
         Op::Fetch { id, url } => fetch(id, &url),
         Op::SaveDownload(id, path) => {
             let place = state(|state| state.downloads.get_mut(&id)?.place.take());
@@ -1117,6 +1120,7 @@ wrap_app! {
                     Some(&CefString::from("enable-features")),
                     Some(&CefString::from("OverlayScrollbar")),
                 );
+                privacy::add_to_command_line(command_line);
             }
         }
     }
@@ -1127,6 +1131,7 @@ wrap_browser_process_handler! {
 
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
+            privacy::set_preferences();
             state(|state| state.ready = true);
             wake_now();
         }

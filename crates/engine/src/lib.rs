@@ -30,6 +30,28 @@
 //!   [`Hider`]. The engine asks it on the application's thread, while it
 //!   works in [`Engine::pump`].
 //!
+//! # What sites are not told
+//!
+//! The engine starts Chromium with less said about the user than Chromium
+//! says when left as it comes, and the application has nothing to do for it:
+//!
+//! * every request says the user does not want to be sold or shared
+//!   (`Sec-GPC: 1`, Global Privacy Control), and scripts read the same;
+//! * a site that is only a part of another site's page is kept from its
+//!   cookies, unless [`Config::block_third_party_cookies`] says otherwise;
+//! * WebRTC names no address of the local network;
+//! * nothing is looked up, connected to or fetched ahead of the user;
+//! * the reports a site may ask the browser to send it in the background,
+//!   and the pings of links, are not sent;
+//! * what remains of Chromium's advertising APIs is off, and sites that
+//!   declare one owner are still kept apart;
+//! * Chromium's own traffic to its maker is off: updates of its parts,
+//!   sync, measurements.
+//!
+//! None of this makes one browser look like another: what a page can read
+//! of the machine to recognise it (fonts, canvas, screen) is as Chromium
+//! gives it.
+//!
 //! Only Windows is supported so far.
 
 #[cfg(not(windows))]
@@ -40,6 +62,7 @@ mod background;
 mod hiding;
 mod keys;
 mod layout;
+mod privacy;
 mod win32;
 
 use futures::channel::mpsc::UnboundedSender;
@@ -502,6 +525,9 @@ pub struct Config {
     /// What says what documents are not to display. Without one, nothing is
     /// hidden in them.
     pub hider: Option<Hider>,
+    /// Whether the engine starts with third-party cookies refused. See
+    /// [`Engine::block_third_party_cookies`].
+    pub block_third_party_cookies: bool,
 }
 
 /// Why the engine did not start.
@@ -718,6 +744,19 @@ impl Engine {
         backend::ask(backend::Op::ForgetPermissions(
             origins.into_iter().collect(),
         ));
+    }
+
+    /// Refuses third-party cookies, or gives them back: those of a site
+    /// that is only a part of another site's page, as a frame, an image or
+    /// a script in it. Refused, such a site cannot tell that it is the same
+    /// user it saw in the pages of other sites; some sites need them, to
+    /// keep the user signed in to what they embed. It holds for the pages
+    /// already open too, from their next request.
+    ///
+    /// A site keeps the cookies it marked as kept apart for each site it is
+    /// part of, and a page may still ask the user to let it have its own.
+    pub fn block_third_party_cookies(&self, block: bool) {
+        backend::ask(backend::Op::BlockThirdPartyCookies(block));
     }
 
     /// Fetches what is at `url` and reports it as [`Event::Fetched`]. The

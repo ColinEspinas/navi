@@ -94,6 +94,7 @@ fn start(profile: Profile, cx: &mut App) -> anyhow::Result<()> {
             look: appearance::page_look(&settings, cx),
             request_filter: Some(guard.filter()),
             hider: Some(guard.hider()),
+            block_third_party_cookies: settings.block_third_party_cookies,
         },
         sender,
     ) {
