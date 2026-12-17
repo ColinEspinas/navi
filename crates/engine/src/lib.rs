@@ -1071,7 +1071,7 @@ pub fn run_subprocess() -> Option<i32> {
 /// nothing else: see `src/bin/navi-helper.rs`.
 pub fn run_helper() -> std::process::ExitCode {
     #[cfg(target_os = "macos")]
-    if let Err(error) = mac::load_framework(true) {
+    if let Err(error) = mac::start_sandbox().and_then(|()| mac::load_framework(true)) {
         eprintln!("{error}");
         return std::process::ExitCode::FAILURE;
     }

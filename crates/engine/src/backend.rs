@@ -503,11 +503,11 @@ pub fn start(config: &Config, events: UnboundedSender<Event>) -> Result<(), Star
     let path = |path: &std::path::Path| CefString::from(path.to_string_lossy().as_ref());
     let background = opaque(config.look.background);
     let settings = Settings {
-        // The helper processes run in Chromium's sandbox where the process
-        // was started by the sandbox's launcher: on Windows, as the
-        // application ships. Run otherwise, as in development, they are
-        // not sandboxed.
-        no_sandbox: c_int::from(sandbox_info().is_null()),
+        // The helper processes run in Chromium's sandbox. On Windows only
+        // where the process was started by the sandbox's launcher, as the
+        // application ships: run otherwise, as in development, they are
+        // not sandboxed. On macOS always: each helper starts it itself.
+        no_sandbox: c_int::from(!cfg!(target_os = "macos") && sandbox_info().is_null()),
         external_message_pump: 1,
         root_cache_path: path(&config.profile_dir),
         // Without a cache path of its own, CEF keeps cookies and site data in
