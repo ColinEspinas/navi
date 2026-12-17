@@ -1,0 +1,19 @@
+[package]
+name = "mod-views"
+description = "The views mods add to the browser's interface: their scripts, run in QuickJS, and the trees they describe"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+log.workspace = true
+# QuickJS (QuickJS-NG), which runs the scripts. Nothing more is taken than
+# what a view needs: no module loader (the one module a script imports is
+# put in place before it), no macros, no async.
+rquickjs = { version = "=0.15.0", default-features = false, features = ["std"] }
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

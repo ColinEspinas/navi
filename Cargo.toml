@@ -6,6 +6,7 @@ members = [
     "crates/core",
     "crates/engine",
     "crates/fndn",
+    "crates/mod-views",
     "crates/updater",
     "crates/windows-dll",
 ]
@@ -21,6 +22,7 @@ blocker = { path = "crates/blocker" }
 browser-core = { path = "crates/core" }
 engine = { path = "crates/engine" }
 fndn = { path = "crates/fndn" }
+mod-views = { path = "crates/mod-views" }
 updater = { path = "crates/updater" }
 
 anyhow = "1"
