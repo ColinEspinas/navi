@@ -134,7 +134,6 @@ impl Render for FindBar {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors();
         let shadows = cx.theme().shadows();
-        let nowhere = self.found.is_some_and(|found| found.total == 0);
         let none = self.found.is_none_or(|found| found.total == 0);
         let step = |forward: bool| {
             cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
@@ -182,7 +181,9 @@ impl Render for FindBar {
                     .flex_none()
                     .mr(px(tokens::SPACE_1))
                     .text_size(px(tokens::TEXT_XS))
-                    .text_color(if nowhere { colors.ink_3 } else { colors.ink_2 })
+                    // Text read for meaning, as much when it says that
+                    // nothing was found.
+                    .text_color(colors.ink_2)
                     .child(found.said())
             }))
             .child(
