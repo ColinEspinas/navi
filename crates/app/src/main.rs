@@ -37,6 +37,7 @@ mod sidebar;
 mod sign_in_prompt;
 mod stopped_page;
 mod system;
+mod system_menu;
 mod tab_drag;
 mod tab_face;
 mod tab_menu;

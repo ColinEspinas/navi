@@ -27,12 +27,12 @@ gpui.workspace = true
 sys-locale = "0.3"
 gpui_platform.workspace = true
 log.workspace = true
+raw-window-handle.workspace = true
 serde.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 # The workspace's patched copy: see the root Cargo.toml.
 gpui_renderer_d3d11 = "=0.3.0"
-raw-window-handle.workspace = true
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_System_Time",
@@ -44,7 +44,9 @@ windows-sys = { version = "0.61", features = [
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = [
     "std",
+    "NSGeometry",
     "NSString",
+    "objc2-core-foundation",
 ] }
 
 [lints]

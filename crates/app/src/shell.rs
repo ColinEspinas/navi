@@ -46,7 +46,7 @@ use crate::{
     sidebar::Sidebar,
     sign_in_prompt::{self, SignInPrompt, SignInPromptEvent},
     stopped_page::StoppedPage,
-    system, tab_drag,
+    system, system_menu, tab_drag,
     tab_face::TabFace,
     tab_menu,
     tab_strip::TabStrip,
@@ -365,6 +365,9 @@ pub struct Shell {
     menu: Option<Menu>,
     /// The menu last shown, kept while it leaves.
     menu_last: Option<Menu>,
+    /// The system shows the menu that is open, where it has menus of its
+    /// own: the shell draws none and waits for what is chosen in it.
+    menu_with_system: bool,
     /// What has the keys while the menu is open.
     menu_focus: FocusHandle,
     /// What has the keys while they are in the prompt.
@@ -574,6 +577,7 @@ impl Shell {
             asking_settled: false,
             menu: None,
             menu_last: None,
+            menu_with_system: false,
             menu_focus: cx.focus_handle(),
             prompt_focus,
             answering: None,
@@ -2027,6 +2031,48 @@ impl Shell {
         });
     }
 
+    /// Has the system show the menu that is open, where it has menus of its
+    /// own. What the user chooses in it, or that they chose nothing, comes
+    /// back as from the menu the shell draws.
+    fn hand_menu_to_system(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.menu_with_system {
+            return;
+        }
+        let Some(menu) = &self.menu else {
+            return;
+        };
+        let groups = menu
+            .groups
+            .iter()
+            .map(|group| {
+                group
+                    .iter()
+                    .map(|item| system_menu::Entry {
+                        label: item.label.to_string(),
+                        enabled: item.enabled,
+                    })
+                    .collect()
+            })
+            .collect();
+        let Some(chosen) = system_menu::pop_up(window, menu.at, groups) else {
+            return;
+        };
+        self.menu_with_system = true;
+        cx.spawn_in(window, async move |shell, cx| {
+            let chosen = chosen.await.ok().flatten();
+            // Fails only when the browser is closing.
+            let _ = shell.update_in(cx, |shell, window, cx| {
+                shell.menu_with_system = false;
+                let intent = match chosen {
+                    Some(line) => Intent::ChooseInMenu(line),
+                    None => Intent::DismissMenu,
+                };
+                shell.handle(intent, window, cx);
+            });
+        })
+        .detach();
+    }
+
     /// Opens the menu of a tab, where the user pointed at it.
     fn open_tab_menu(&mut self, tab: TabId, at: Point<Pixels>) {
         let Some(groups) = self
@@ -2668,7 +2714,11 @@ impl Render for Shell {
 
         // A context menu comes as a popup does and leaves faster, and at
         // once when a key closed it.
-        let menu_open = self.menu.is_some();
+        if self.menu.is_some() && system_menu::available() {
+            self.hand_menu_to_system(window, cx);
+        }
+        // What the system shows is not drawn here.
+        let menu_open = self.menu.is_some() && !self.menu_with_system;
         if menu_open {
             self.menu_last = self.menu.clone();
         }
