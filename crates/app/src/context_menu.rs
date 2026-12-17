@@ -15,9 +15,9 @@ use browser_core::Command;
 use engine::Edit;
 use fndn::{MenuItem, MenuPanel};
 use gpui::{
-    App, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
-    RenderOnce, SharedString, StatefulInteractiveElement as _, Window, div,
-    prelude::FluentBuilder as _,
+    App, DispatchPhase, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent,
+    MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, RenderOnce, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, prelude::FluentBuilder as _,
 };
 
 /// What an action of a menu does. Those of a tab's menu are done to that
@@ -188,6 +188,26 @@ impl RenderOnce for ContextMenu {
                 menu.on_mouse_down_out(move |_, window, cx| {
                     dismiss(Intent::DismissMenu, window, cx)
                 })
+                // A press of the menu's button on the menu is the menu's,
+                // not that of what lies under it: see [`asked_under`].
+                // Heard as that is, and first, the menu being drawn last.
+                .child(
+                    canvas(
+                        |_, _, _| (),
+                        |bounds, _, window, _| {
+                            window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
+                                if phase == DispatchPhase::Bubble
+                                    && event.button == MouseButton::Right
+                                    && bounds.contains(&event.position)
+                                {
+                                    cx.stop_propagation();
+                                }
+                            });
+                        },
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
             })
             .child(
                 panel
@@ -199,6 +219,43 @@ impl RenderOnce for ContextMenu {
                     }),
             )
     }
+}
+
+/// Has a place that has a menu of its own hear the menu's button while a
+/// menu is open, to be laid over that place by what draws it.
+///
+/// An open menu keeps what is under it from the pointer, so that nothing
+/// lights up behind it, and a press beside it closes it. A press of the
+/// menu's button on another place that has a menu is more than that: it
+/// asks for that menu, and gets it in one press, as menus do everywhere.
+/// `on_ask` is told where the press was. Nothing when no menu is open:
+/// the place then hears the press itself.
+pub fn asked_under(
+    open: bool,
+    on_ask: impl Fn(Point<Pixels>, &mut Window, &mut App) + 'static,
+) -> Option<impl IntoElement> {
+    open.then(|| {
+        canvas(
+            |_, _, _| (),
+            move |bounds, _, window, _| {
+                // No more of the place than is seen: a row scrolled out of
+                // its list is not under the pointer.
+                let seen = bounds.intersect(&window.content_mask().bounds);
+                window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                    // After the menu heard of a press beside it, and closed.
+                    if phase == DispatchPhase::Bubble
+                        && event.button == MouseButton::Right
+                        && seen.contains(&event.position)
+                    {
+                        window.prevent_default();
+                        on_ask(event.position, window, cx);
+                    }
+                });
+            },
+        )
+        .absolute()
+        .inset_0()
+    })
 }
 
 #[cfg(test)]

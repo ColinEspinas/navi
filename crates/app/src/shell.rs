@@ -2220,7 +2220,7 @@ impl Render for Shell {
         let frame = self.settings.frame();
         let mut faces = TabFace::all(&self.session, &self.icons);
         for face in &mut faces {
-            face.hinted = !menu_open;
+            face.under_menu = menu_open;
         }
         let blocker = active.filter(|tab| tab.has_page()).map(|tab| {
             let refused = self

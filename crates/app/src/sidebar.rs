@@ -18,6 +18,7 @@
 
 use crate::{
     address_field::AddressField,
+    context_menu,
     downloads_panel::DownloadsButton,
     navigation::{self, NavButtons, shortcut},
     shell::{Intent, IntentHandler},
@@ -513,7 +514,8 @@ fn tab_row(
     };
     let title = tab.title.clone();
     // While a tab is carried nothing tells a title.
-    let hinted = tab.hinted && !drag.is_on();
+    let under_menu = tab.under_menu;
+    let hinted = !under_menu && !drag.is_on();
     // The row is dragged by all of it but its close button.
     let grip = drag.grip(
         tab.key("tab-grip"),
@@ -559,12 +561,20 @@ fn tab_row(
                 move |_, window, cx| on_intent(Intent::Close(id), window, cx)
             })
             // The other button asks for the tab's menu, where the pointer is.
-            .on_mouse_down(MouseButton::Right, move |event, window, cx| {
-                // The menu takes the keys: the press gives them to nothing
-                // that lies under the tab.
-                window.prevent_default();
-                on_intent(Intent::OpenTabMenu(id, event.position), window, cx)
+            .on_mouse_down(MouseButton::Right, {
+                let on_intent = on_intent.clone();
+                move |event, window, cx| {
+                    // The menu takes the keys: the press gives them to
+                    // nothing that lies under the tab.
+                    window.prevent_default();
+                    on_intent(Intent::OpenTabMenu(id, event.position), window, cx)
+                }
             })
+            // With a menu open, the same press moves the menu here.
+            .children(context_menu::asked_under(
+                under_menu,
+                move |at, window, cx| on_intent(Intent::OpenTabMenu(id, at), window, cx),
+            ))
             .child(grip)
         })
         .into_any_element()
