@@ -1942,7 +1942,7 @@ impl Shell {
         let highlighted = with_keys.then(|| context_menu::first(&groups)).flatten();
         self.menu = Some(Menu {
             about: About::Page(tab),
-            at: self.pages.in_window(pointed.at),
+            at: self.pages.in_window(tab, pointed.at),
             groups,
             highlighted,
         });

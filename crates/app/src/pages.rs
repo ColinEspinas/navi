@@ -2,12 +2,14 @@
 //!
 //! The session says what tabs there are; this module makes the engine agree:
 //! a page for each tab that is to have one, the active one visible, in the
-//! part of the window the shell gives it.
+//! part of the window the shell gives it. The page of a peek is shown above
+//! that one, in a place of its own.
 
 use browser_core::{
     Session, TabId,
     pages::{self, LivePages, PageOp},
 };
+use engine::Corners;
 use engine::{
     Credentials, DialogAnswer, DialogRequestId, Edit, Engine, HostWindow, Overlay, PageId,
     PageLook, PermissionAnswer, PermissionRequestId, Rect, SignInRequestId, Storage, Zoom,
@@ -38,6 +40,11 @@ pub struct Pages {
     area: Option<Rect>,
     /// Where the visible page starts in the window.
     origin: Point<Pixels>,
+    /// Where the page shown above the visible one goes, once the shell has
+    /// said.
+    above: Option<(Rect, Corners)>,
+    /// Where that page starts in the window.
+    above_origin: Point<Pixels>,
     /// Where the shell has something over the page that wants the pointer,
     /// for each thing it may have there.
     overlays: [Option<Overlay>; Over::COUNT],
@@ -78,6 +85,8 @@ impl Pages {
             views: HashMap::new(),
             area: None,
             origin: Point::default(),
+            above: None,
+            above_origin: Point::default(),
             overlays: [None; Over::COUNT],
             inert: false,
         }
@@ -113,6 +122,13 @@ impl Pages {
                 }
                 PageOp::Show { tab } => self.engine.show_page(page_of(*tab)),
                 PageOp::HideAll => self.engine.hide_pages(),
+                PageOp::ShowAbove { tab } => {
+                    // Not where the last one was: it is seen once the shell
+                    // has drawn what it goes in, and said where.
+                    self.place_above(None, 1.);
+                    self.engine.show_page_above(page_of(*tab));
+                }
+                PageOp::HideAbove => self.engine.hide_page_above(),
             }
             self.live.apply(&op);
         }
@@ -198,10 +214,43 @@ impl Pages {
         }
     }
 
-    /// Where a place of the visible page is in the window: `at` is counted
+    /// Where the page shown above the visible one goes: `bounds` in the
+    /// window, at the window's scale, its two bottom corners rounded by
+    /// `radius`. With `None` it is not seen: the shell is not ready for it.
+    pub fn place_above(&mut self, place: Option<(Bounds<Pixels>, Pixels)>, scale: f32) {
+        let device = |length: Pixels| (f32::from(length) * scale).round() as i32;
+        let above = place.map(|(bounds, radius)| {
+            let area = Rect {
+                x: device(bounds.origin.x),
+                y: device(bounds.origin.y),
+                width: device(bounds.size.width),
+                height: device(bounds.size.height),
+            };
+            let corners = Corners {
+                bottom_left: device(radius),
+                bottom_right: device(radius),
+                ..Corners::default()
+            };
+            (area, corners)
+        });
+        if let Some((bounds, _)) = place {
+            self.above_origin = bounds.origin;
+        }
+        if self.above != above {
+            self.above = above;
+            self.engine.set_area_above(above);
+        }
+    }
+
+    /// Where a place of the page of `tab` is in the window: `at` is counted
     /// from the page's top left corner, as the engine tells places.
-    pub fn in_window(&self, at: (i32, i32)) -> Point<Pixels> {
-        self.origin + gpui::point(gpui::px(at.0 as f32), gpui::px(at.1 as f32))
+    pub fn in_window(&self, tab: TabId, at: (i32, i32)) -> Point<Pixels> {
+        let origin = if self.live.above == Some(tab) {
+            self.above_origin
+        } else {
+            self.origin
+        };
+        origin + gpui::point(gpui::px(at.0 as f32), gpui::px(at.1 as f32))
     }
 
     /// While inert, pages leave the mouse to the shell: for when the shell

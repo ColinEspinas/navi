@@ -3,6 +3,12 @@
 //! A tab can be pinned: the user keeps it. The pinned tabs come first, in an
 //! order of their own, and every place a tab is given here is one among its
 //! own kind: no tab that is not pinned stands before a pinned one.
+//!
+//! A tab can have a peek over it: a page the user looks at without leaving
+//! the tab. A peek is held as a tab is, with an id, an address and a title
+//! of its own, and what its page reports is taken in the same way, but it
+//! is not one of the tabs: it has no place in the list, is not saved, and
+//! goes with the tab it is over. Kept, it becomes a tab like another.
 
 use crate::{BuiltIn, address};
 use serde::{Deserialize, Serialize};
@@ -73,6 +79,26 @@ pub enum LoadFailure {
 }
 
 impl Tab {
+    /// A tab that has been nowhere but `url` yet. Awake, it loads at once,
+    /// unless what it is on is a built-in page, which is there at once.
+    fn new(id: TabId, url: String, opener: Option<TabId>, awake: bool) -> Self {
+        Self {
+            id,
+            title: String::new(),
+            opener,
+            pinned: false,
+            private: false,
+            awake,
+            loading: awake && BuiltIn::of(&url).is_none(),
+            url,
+            progress: 0.,
+            can_go_back: false,
+            can_go_forward: false,
+            stopped: None,
+            failed: None,
+        }
+    }
+
     pub fn id(&self) -> TabId {
         self.id
     }
@@ -194,6 +220,13 @@ pub enum PageUpdate {
     },
 }
 
+/// A peek: the page it shows, held as a tab is, and the tab it is over.
+#[derive(Clone, Debug)]
+struct Peek {
+    over: TabId,
+    tab: Tab,
+}
+
 #[derive(Clone, Debug)]
 struct ClosedTab {
     url: String,
@@ -223,6 +256,8 @@ pub struct TabSnapshot {
 #[derive(Clone, Debug, Default)]
 pub struct Session {
     tabs: Vec<Tab>,
+    /// The peeks, one at most over each tab, and none over another peek.
+    peeks: Vec<Peek>,
     active: Option<TabId>,
     closed: Vec<ClosedTab>,
     last_id: u64,
@@ -306,8 +341,47 @@ impl Session {
         &self.tabs
     }
 
+    /// The tab named `id`, or the peek: a peek is told from a tab by
+    /// [`Session::peeked_from`].
     pub fn tab(&self, id: TabId) -> Option<&Tab> {
-        self.tabs.iter().find(|tab| tab.id == id)
+        self.tabs
+            .iter()
+            .chain(self.peeks())
+            .find(|tab| tab.id == id)
+    }
+
+    /// The peeks, over whichever tab they are.
+    pub fn peeks(&self) -> impl Iterator<Item = &Tab> {
+        self.peeks.iter().map(|peek| &peek.tab)
+    }
+
+    /// The peek over a tab, when it has one.
+    pub fn peek_over(&self, tab: TabId) -> Option<&Tab> {
+        self.peeks
+            .iter()
+            .find(|peek| peek.over == tab)
+            .map(|peek| &peek.tab)
+    }
+
+    /// The tab the peek named `id` is over. `None` for a tab, which is how
+    /// the two are told apart.
+    pub fn peeked_from(&self, id: TabId) -> Option<TabId> {
+        self.peeks
+            .iter()
+            .find(|peek| peek.tab.id == id)
+            .map(|peek| peek.over)
+    }
+
+    /// What the user is on: the peek over the active tab when it has one,
+    /// and the active tab otherwise. It is what a command about the page
+    /// is run on.
+    pub fn in_view(&self) -> Option<&Tab> {
+        let active = self.active()?;
+        Some(self.peek_over(active.id).unwrap_or(active))
+    }
+
+    pub fn in_view_id(&self) -> Option<TabId> {
+        self.in_view().map(|tab| tab.id)
     }
 
     pub fn active(&self) -> Option<&Tab> {
@@ -341,23 +415,18 @@ impl Session {
 
     /// Opens a tab on `url`. A tab that is not activated loads in the
     /// background. What a private tab opens is private too: nothing leaves
-    /// it for the tabs that are kept.
+    /// it for the tabs that are kept. What a peek opens is opened by the
+    /// tab the peek is over.
     pub fn open(&mut self, url: impl Into<String>, placement: Placement, activate: bool) -> TabId {
         let (position, opener) = match placement {
             Placement::End => (self.tabs.len(), None),
-            Placement::OpenedBy(opener) => match self.position(opener) {
-                Some(opener_position) => {
-                    // After the pinned tabs, when it is one of them that
-                    // opens the tab.
-                    let next = (opener_position + 1).max(self.pinned_count());
-                    let opened_already = self.tabs[next..]
-                        .iter()
-                        .take_while(|tab| tab.opener == Some(opener))
-                        .count();
-                    (next + opened_already, Some(opener))
+            Placement::OpenedBy(opener) => {
+                let opener = self.peeked_from(opener).unwrap_or(opener);
+                match self.place_opened_by(opener) {
+                    Some(position) => (position, Some(opener)),
+                    None => (self.tabs.len(), None),
                 }
-                None => (self.tabs.len(), None),
-            },
+            }
         };
         let private = opener
             .and_then(|opener| self.tab(opener))
@@ -372,9 +441,56 @@ impl Session {
         id
     }
 
+    /// Opens a peek on `url` over the tab `from`, and tells its id. A tab
+    /// has one peek at a time: when it has one already, that peek is sent
+    /// to `url`, and so it is when `from` is the peek itself, as a link
+    /// followed in it asks. The peek is private when its tab is.
+    ///
+    /// `None` when there is nothing to peek over or at: `from` is gone, or
+    /// its tab has no page of a site, or `url` is a built-in page, which is
+    /// a tab's to show.
+    pub fn peek(&mut self, from: TabId, url: impl Into<String>) -> Option<TabId> {
+        let url = url.into();
+        let over = self.peeked_from(from).unwrap_or(from);
+        let under = self.tabs.iter().find(|tab| tab.id == over)?;
+        if !under.has_page() || BuiltIn::of(&url).is_some() {
+            return None;
+        }
+        let private = under.private;
+        if let Some(peek) = self.peek_over(over).map(|peek| peek.id) {
+            self.navigate(peek, url);
+            return Some(peek);
+        }
+        self.last_id += 1;
+        let id = TabId(self.last_id);
+        let mut tab = Tab::new(id, url, Some(over), true);
+        tab.private = private;
+        self.peeks.push(Peek { over, tab });
+        Some(id)
+    }
+
+    /// Keeps a peek: it becomes a tab of its own, next to the tab it was
+    /// over as a tab that one opened, and the active one. It keeps its id,
+    /// and so its page, and is private when the tab it was over is. `false`
+    /// when `id` names no peek.
+    pub fn keep(&mut self, id: TabId) -> bool {
+        let Some(at) = self.peeks.iter().position(|peek| peek.tab.id == id) else {
+            return false;
+        };
+        let Peek { over, tab } = self.peeks.remove(at);
+        let position = self.place_opened_by(over).unwrap_or(self.tabs.len());
+        self.tabs.insert(position, tab);
+        self.activate(id);
+        true
+    }
+
     /// Closes a tab. When it was the active one, the tab that takes its place
     /// in the list becomes active, or the one before it when it was last.
+    /// The peek over it goes with it. Closing a peek leaves its tab as it
+    /// is, and nothing of the peek to reopen.
     pub fn close(&mut self, id: TabId) {
+        self.peeks
+            .retain(|peek| peek.tab.id != id && peek.over != id);
         let Some(position) = self.position(id) else {
             return;
         };
@@ -461,8 +577,11 @@ impl Session {
 
     /// Puts a tab to sleep: it keeps its address and its title, and no
     /// page, as a tab that came back with the session and was not gone to
-    /// yet. It wakes when it is activated, the active tab too.
+    /// yet. It wakes when it is activated, the active tab too. A peek over
+    /// it stays, to be found there when the tab is gone to. A peek has no
+    /// sleep of its own: put to sleep, it is closed.
     pub fn put_to_sleep(&mut self, id: TabId) {
+        self.peeks.retain(|peek| peek.tab.id != id);
         if let Some(tab) = self.tab_mut(id) {
             tab.awake = false;
             tab.loading = false;
@@ -474,8 +593,10 @@ impl Session {
         }
     }
 
-    /// Makes a tab the active one, waking it if it was asleep.
+    /// Makes a tab the active one, waking it if it was asleep. A peek comes
+    /// into view with the tab it is over: that tab is made the active one.
     pub fn activate(&mut self, id: TabId) {
+        let id = self.peeked_from(id).unwrap_or(id);
         let Some(tab) = self.tab_mut(id) else {
             return;
         };
@@ -548,10 +669,18 @@ impl Session {
     ///
     /// Whether the tab loads is left to its page to say, when it has one:
     /// the engine may make nothing of an address.
+    ///
+    /// A built-in page is a tab's to show, with nothing over it: a peek sent
+    /// to one is kept as a tab first, and a tab sent to one loses its peek.
     pub fn navigate(&mut self, id: TabId, url: impl Into<String>) {
+        let url = url.into();
+        if BuiltIn::of(&url).is_some() {
+            self.keep(id);
+            self.peeks.retain(|peek| peek.over != id);
+        }
         if let Some(tab) = self.tab_mut(id) {
             let had_page = tab.has_page();
-            tab.url = url.into();
+            tab.url = url;
             tab.title.clear();
             tab.progress = 0.;
             // What could not be loaded is behind it.
@@ -636,8 +765,23 @@ impl Session {
         self.tabs.iter().take_while(|tab| tab.pinned).count()
     }
 
+    /// Where a tab that `opener` opens goes: next to it, after the tabs it
+    /// opened already, and after the pinned tabs when it is one of them.
+    /// `None` when `opener` is not among the tabs.
+    fn place_opened_by(&self, opener: TabId) -> Option<usize> {
+        let next = (self.position(opener)? + 1).max(self.pinned_count());
+        let opened_already = self.tabs[next..]
+            .iter()
+            .take_while(|tab| tab.opener == Some(opener))
+            .count();
+        Some(next + opened_already)
+    }
+
     fn tab_mut(&mut self, id: TabId) -> Option<&mut Tab> {
-        self.tabs.iter_mut().find(|tab| tab.id == id)
+        self.tabs
+            .iter_mut()
+            .chain(self.peeks.iter_mut().map(|peek| &mut peek.tab))
+            .find(|tab| tab.id == id)
     }
 
     fn insert(
@@ -649,24 +793,7 @@ impl Session {
     ) -> TabId {
         self.last_id += 1;
         let id = TabId(self.last_id);
-        self.tabs.insert(
-            position,
-            Tab {
-                id,
-                title: String::new(),
-                opener,
-                pinned: false,
-                private: false,
-                awake,
-                loading: awake && BuiltIn::of(&url).is_none(),
-                url,
-                progress: 0.,
-                can_go_back: false,
-                can_go_forward: false,
-                stopped: None,
-                failed: None,
-            },
-        );
+        self.tabs.insert(position, Tab::new(id, url, opener, awake));
         id
     }
 }
@@ -1520,5 +1647,298 @@ mod tests {
                 .tabs()
                 .is_empty()
         );
+    }
+    #[test]
+    fn a_peek_is_over_its_tab_and_not_among_the_tabs() {
+        let (mut session, ids) = session_of(&["https://a.example", "https://b.example"]);
+        let peek = session
+            .peek(ids[1], "https://c.example")
+            .expect("a page can be peeked from");
+        assert_eq!(urls(&session), ["https://a.example", "https://b.example"]);
+        assert_eq!(session.position(peek), None);
+        assert_eq!(session.peeked_from(peek), Some(ids[1]));
+        assert_eq!(session.peeked_from(ids[1]), None);
+        assert_eq!(session.peek_over(ids[1]).map(Tab::id), Some(peek));
+        assert_eq!(session.peek_over(ids[0]), None);
+        // It is held as a tab is: awake, loading, with a page to be made.
+        let held = session.tab(peek).expect("the peek is held");
+        assert_eq!(held.url(), "https://c.example");
+        assert!(held.has_page() && held.is_loading() && !held.is_pinned());
+        // The tab it is over stays the active one.
+        assert_eq!(session.active_id(), Some(ids[1]));
+    }
+
+    #[test]
+    fn the_peek_over_the_active_tab_is_what_is_in_view() {
+        let (mut session, ids) = session_of(&["https://a.example", "https://b.example"]);
+        assert_eq!(session.in_view_id(), Some(ids[1]));
+        let peek = session.peek(ids[1], "https://c.example");
+        assert!(peek.is_some());
+        assert_eq!(session.in_view_id(), peek);
+        // A peek stays with its tab: another tab is in view as it is, and
+        // the peek is found again when its tab is gone back to.
+        session.activate(ids[0]);
+        assert_eq!(session.in_view_id(), Some(ids[0]));
+        assert_eq!(session.peek_over(ids[1]).map(Tab::id), peek);
+        session.activate(ids[1]);
+        assert_eq!(session.in_view_id(), peek);
+        // With no tab active, nothing is in view.
+        assert_eq!(Session::new().in_view(), None);
+    }
+
+    #[test]
+    fn a_tab_has_one_peek_at_a_time() {
+        let (mut session, ids) = session_of(&["https://a.example"]);
+        let peek = session.peek(ids[0], "https://b.example");
+        // Asked for again, from the tab or from the peek itself, the peek
+        // that is there goes to the address.
+        assert_eq!(session.peek(ids[0], "https://c.example"), peek);
+        assert_eq!(session.in_view().map(Tab::url), Some("https://c.example"));
+        let from_peek = peek.and_then(|peek| session.peek(peek, "https://d.example"));
+        assert_eq!(from_peek, peek);
+        assert_eq!(session.in_view().map(Tab::url), Some("https://d.example"));
+        assert_eq!(session.peeks().count(), 1);
+    }
+
+    #[test]
+    fn nothing_is_peeked_over_or_at_a_built_in_page() {
+        let (mut session, ids) = session_of(&["about:settings", "https://a.example"]);
+        assert_eq!(session.peek(ids[0], "https://b.example"), None);
+        assert_eq!(session.peek(ids[1], "about:history"), None);
+        // Nor over a tab that is gone, or one that is asleep.
+        session.put_to_sleep(ids[1]);
+        assert_eq!(session.peek(ids[1], "https://b.example"), None);
+        session.close(ids[1]);
+        assert_eq!(session.peek(ids[1], "https://b.example"), None);
+        assert_eq!(session.peeks().count(), 0);
+    }
+
+    #[test]
+    fn a_peek_is_private_when_its_tab_is() {
+        let (mut session, ids) = session_of(&["https://a.example"]);
+        let private = session.open_private("https://secret.example", Placement::End, true);
+        let peek = session
+            .peek(private, "https://more.example")
+            .expect("a private page can be peeked from");
+        assert!(session.tab(peek).is_some_and(Tab::is_private));
+        // Kept, it is a private tab.
+        assert!(session.keep(peek));
+        assert!(session.tab(peek).is_some_and(Tab::is_private));
+        assert!(
+            session
+                .snapshot()
+                .tabs
+                .iter()
+                .all(|tab| tab.url != "https://more.example")
+        );
+        // Over a tab that is kept, it is not.
+        let plain = session
+            .peek(ids[0], "https://plain.example")
+            .expect("a page can be peeked from");
+        assert!(session.tab(plain).is_some_and(|tab| !tab.is_private()));
+    }
+
+    #[test]
+    fn a_peek_is_not_saved_with_the_session_nor_reopened_once_closed() {
+        let (mut session, ids) = session_of(&["https://a.example", "https://b.example"]);
+        let peek = session
+            .peek(ids[1], "https://c.example")
+            .expect("a page can be peeked from");
+        let saved = session.snapshot();
+        let saved_urls: Vec<&str> = saved.tabs.iter().map(|tab| tab.url.as_str()).collect();
+        assert_eq!(saved_urls, ["https://a.example", "https://b.example"]);
+        assert_eq!(saved.active, Some(1));
+        let restored = Session::restore(saved);
+        assert_eq!(restored.peeks().count(), 0);
+        assert_eq!(restored.in_view().map(Tab::url), Some("https://b.example"));
+
+        session.close(peek);
+        assert_eq!(session.tab(peek), None);
+        assert!(!session.can_reopen());
+    }
+
+    #[test]
+    fn closing_a_peek_leaves_its_tab_and_closing_the_tab_takes_its_peek() {
+        let (mut session, ids) = session_of(&["https://a.example", "https://b.example"]);
+        let peek = session
+            .peek(ids[1], "https://c.example")
+            .expect("a page can be peeked from");
+        session.close(peek);
+        assert_eq!(urls(&session), ["https://a.example", "https://b.example"]);
+        assert_eq!(session.in_view_id(), Some(ids[1]));
+        assert_eq!(session.peek_over(ids[1]), None);
+
+        let peek = session
+            .peek(ids[1], "https://c.example")
+            .expect("a page can be peeked from");
+        session.close(ids[1]);
+        assert_eq!(session.tab(peek), None);
+        assert_eq!(session.peeks().count(), 0);
+        assert_eq!(session.in_view_id(), Some(ids[0]));
+    }
+
+    #[test]
+    fn a_peek_that_is_kept_becomes_the_active_tab_next_to_the_one_it_was_over() {
+        let (mut session, ids) = session_of(&["a", "b", "c"]);
+        session.activate(ids[0]);
+        session.open("a1", Placement::OpenedBy(ids[0]), false);
+        let peek = session
+            .peek(ids[0], "peeked")
+            .expect("a page can be peeked from");
+        session.update(peek, PageUpdate::Title("Peeked".into()));
+        assert!(session.keep(peek));
+        // After what its tab opened already, as a tab that tab opened.
+        assert_eq!(urls(&session), ["a", "a1", "peeked", "b", "c"]);
+        assert_eq!(session.active_id(), Some(peek));
+        assert_eq!(session.in_view_id(), Some(peek));
+        // It is a tab like another: no peek any more, with what it had.
+        assert_eq!(session.peeked_from(peek), None);
+        assert_eq!(session.peek_over(ids[0]), None);
+        assert_eq!(session.tab(peek).map(Tab::title), Some("Peeked"));
+        assert_eq!(session.snapshot().tabs.len(), 5);
+        // What its tab opens next comes after it.
+        session.open("a2", Placement::OpenedBy(ids[0]), false);
+        assert_eq!(urls(&session), ["a", "a1", "peeked", "a2", "b", "c"]);
+        // Closed, it is reopened as any tab.
+        session.close(peek);
+        assert!(session.can_reopen());
+        // Only a peek is kept.
+        assert!(!session.keep(ids[1]));
+    }
+
+    #[test]
+    fn a_peek_kept_from_over_a_pinned_tab_is_not_pinned() {
+        let (mut session, ids) = session_of(&["a", "b", "c"]);
+        session.pin(ids[0]);
+        session.pin(ids[1]);
+        session.activate(ids[0]);
+        let peek = session
+            .peek(ids[0], "peeked")
+            .expect("a page can be peeked from");
+        assert!(session.keep(peek));
+        assert_eq!(urls(&session), ["a", "b", "peeked", "c"]);
+        assert!(session.tab(peek).is_some_and(|tab| !tab.is_pinned()));
+    }
+
+    #[test]
+    fn what_a_peek_opens_is_opened_by_the_tab_it_is_over() {
+        let (mut session, ids) = session_of(&["a", "b"]);
+        let private = session.open_private("secret", Placement::End, true);
+        session.activate(ids[0]);
+        let peek = session
+            .peek(ids[0], "peeked")
+            .expect("a page can be peeked from");
+        let opened = session.open("from-peek", Placement::OpenedBy(peek), false);
+        assert_eq!(urls(&session), ["a", "from-peek", "b", "secret"]);
+        assert!(session.tab(opened).is_some_and(|tab| !tab.is_private()));
+        // The peek is still what is in view: the tab opened behind it.
+        assert_eq!(session.in_view_id(), Some(peek));
+        // From a peek over a private tab, it is private.
+        let hidden = session
+            .peek(private, "more")
+            .expect("a page can be peeked from");
+        let opened = session.open("from-private", Placement::OpenedBy(hidden), false);
+        assert!(session.tab(opened).is_some_and(Tab::is_private));
+        assert_eq!(
+            urls(&session),
+            ["a", "from-peek", "b", "secret", "from-private"]
+        );
+    }
+
+    #[test]
+    fn what_the_page_of_a_peek_reports_is_the_peek_s_and_not_its_tab_s() {
+        let (mut session, ids) = session_of(&["https://a.example"]);
+        session.update(ids[0], PageUpdate::Title("A".into()));
+        let peek = session
+            .peek(ids[0], "https://b.example")
+            .expect("a page can be peeked from");
+        session.update(peek, PageUpdate::Title("B".into()));
+        session.update(peek, PageUpdate::Url("https://b.example/landed".into()));
+        session.update(
+            peek,
+            PageUpdate::Load {
+                loading: false,
+                can_go_back: true,
+                can_go_forward: false,
+            },
+        );
+        let under = session.tab(ids[0]).expect("the tab is there");
+        assert_eq!(
+            (under.title(), under.url(), under.can_go_back()),
+            ("A", "https://a.example", false)
+        );
+        let held = session.tab(peek).expect("the peek is held");
+        assert_eq!(
+            (held.title(), held.url(), held.can_go_back()),
+            ("B", "https://b.example/landed", true)
+        );
+        // A peek whose page fails says so of itself alone.
+        session.update(
+            peek,
+            PageUpdate::LoadFailed {
+                url: "https://b.example/landed".into(),
+                failure: LoadFailure::Refused,
+            },
+        );
+        assert!(
+            session
+                .tab(peek)
+                .is_some_and(|peek| !peek.has_working_page())
+        );
+        assert!(session.tab(ids[0]).is_some_and(Tab::has_working_page));
+    }
+
+    #[test]
+    fn a_built_in_page_is_a_tab_s_to_show_with_nothing_over_it() {
+        // A peek sent to one becomes a tab first.
+        let (mut session, ids) = session_of(&["https://a.example", "https://b.example"]);
+        session.activate(ids[0]);
+        let peek = session
+            .peek(ids[0], "https://c.example")
+            .expect("a page can be peeked from");
+        session.navigate(peek, "about:settings");
+        assert_eq!(
+            urls(&session),
+            ["https://a.example", "about:settings", "https://b.example"]
+        );
+        assert_eq!(session.active_id(), Some(peek));
+        assert_eq!(session.peeks().count(), 0);
+
+        // A tab sent to one loses its peek.
+        let peek = session
+            .peek(ids[1], "https://c.example")
+            .expect("a page can be peeked from");
+        session.navigate(ids[1], "about:history");
+        assert_eq!(session.tab(peek), None);
+        // Sent anywhere else, it keeps it.
+        let peek = session.peek(ids[0], "https://c.example");
+        session.navigate(ids[0], "https://a.example/next");
+        assert_eq!(session.peek_over(ids[0]).map(Tab::id), peek);
+    }
+
+    #[test]
+    fn a_peek_comes_into_view_with_its_tab() {
+        let (mut session, ids) = session_of(&["https://a.example", "https://b.example"]);
+        let peek = session
+            .peek(ids[1], "https://c.example")
+            .expect("a page can be peeked from");
+        session.activate(ids[0]);
+        session.activate(peek);
+        assert_eq!(session.active_id(), Some(ids[1]));
+        assert_eq!(session.in_view_id(), Some(peek));
+    }
+
+    #[test]
+    fn a_peek_stays_over_a_tab_put_to_sleep_and_has_no_sleep_of_its_own() {
+        let (mut session, ids) = session_of(&["https://a.example"]);
+        let peek = session
+            .peek(ids[0], "https://b.example")
+            .expect("a page can be peeked from");
+        session.put_to_sleep(ids[0]);
+        assert_eq!(session.peek_over(ids[0]).map(Tab::id), Some(peek));
+        assert!(session.tab(peek).is_some_and(Tab::has_page));
+        session.put_to_sleep(peek);
+        assert_eq!(session.tab(peek), None);
+        assert_eq!(urls(&session), ["https://a.example"]);
     }
 }
