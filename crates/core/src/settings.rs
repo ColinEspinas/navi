@@ -62,6 +62,12 @@ pub struct Settings {
     /// letters: `zoommtg` for every `zoommtg:` link.
     #[serde(deserialize_with = "kept_schemes")]
     app_links_always_opened: BTreeSet<String>,
+    /// Whether the browser offers to save a password the user signs in
+    /// with.
+    pub offer_saving_passwords: bool,
+    /// The password managers whose logins are offered with the browser's
+    /// own, through their command-line tools: none unless the user says.
+    pub password_managers: PasswordManagers,
 }
 
 impl Default for Settings {
@@ -86,8 +92,21 @@ impl Default for Settings {
             languages: Languages::default(),
             update_by_itself: true,
             app_links_always_opened: BTreeSet::new(),
+            offer_saving_passwords: true,
+            password_managers: PasswordManagers::default(),
         }
     }
+}
+
+/// The password managers the user had the browser read, through the tools
+/// they publish for the command line. See [`crate::passwords::cli`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct PasswordManagers {
+    /// Bitwarden, through `bw`.
+    pub bitwarden: bool,
+    /// 1Password, through `op`.
+    pub one_password: bool,
 }
 
 impl Settings {

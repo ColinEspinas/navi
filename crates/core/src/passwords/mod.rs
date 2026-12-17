@@ -16,6 +16,7 @@
 pub mod cli;
 pub mod exchange;
 pub mod origin;
+pub mod source;
 pub mod vault;
 
 use anyhow::{Context as _, Result, bail};

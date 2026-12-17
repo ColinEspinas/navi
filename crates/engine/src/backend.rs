@@ -9,14 +9,17 @@
 use crate::{
     ColorScheme, Config, Credentials, Dialog, DialogAnswer, DialogRequestId, Document, DownloadEnd,
     DownloadEvent, DownloadId, Edit, Editable, Event, FetchError, FetchId, Hider, Hiding,
-    HostWindow, KeyPress, Leaving, LoadFailure, MoreHiding, Overlay, PageEvent, PageId, PageLook,
-    Permission, PermissionAnswer, PermissionRequestId, Pointed, Rect, RequestFilter, ResourceKind,
-    ResourceRequest, Scripter, SignInRequestId, StartError, Stoppage, Storage, Styler, Zoom,
+    HostWindow, KeyPress, Leaving, LoadFailure, LoginFrame, MoreHiding, Overlay, PageEvent, PageId,
+    PageLook, Permission, PermissionAnswer, PermissionRequestId, Pointed, Rect, RequestFilter,
+    ResourceKind, ResourceRequest, Scripter, SignInRequestId, StartError, Stoppage, Storage,
+    Styler, Zoom,
     app_link::is_app_link,
     background, hiding, keys, languages,
     layout::{Arrangement, Placement},
+    login_forms,
     menu_keys::MenuKeys,
     platform, privacy,
+    renderer::RendererSide,
 };
 use cef::{args::Args, *};
 use futures::channel::mpsc::UnboundedSender;
@@ -92,6 +95,7 @@ pub enum Op {
     LearnWord(PageId, String),
     Print(PageId),
     Download(PageId, String),
+    FillLogin(PageId, LoginFrame, Credentials),
     Fetch {
         id: FetchId,
         url: String,
@@ -418,7 +422,7 @@ fn send(event: Event) {
     }
 }
 
-fn send_page(page: PageId, event: PageEvent) {
+pub(crate) fn send_page(page: PageId, event: PageEvent) {
     send(Event::Page(page, event));
 }
 
@@ -431,7 +435,14 @@ fn wake_now() {
 pub fn run_subprocess() -> Option<i32> {
     let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
     let args = Args::new();
-    let code = execute_process(Some(args.as_main_args()), None, std::ptr::null_mut());
+    // The renderers run the pages, and hear their login forms: see
+    // `RendererSide`.
+    let mut app = EngineApp::new();
+    let code = execute_process(
+        Some(args.as_main_args()),
+        Some(&mut app),
+        std::ptr::null_mut(),
+    );
     (code >= 0).then_some(code)
 }
 
@@ -695,7 +706,7 @@ fn destroy_doomed_windows() {
     }
 }
 
-fn browser_of(page: PageId) -> Option<Browser> {
+pub(crate) fn browser_of(page: PageId) -> Option<Browser> {
     state(|state| state.pages.get(&page)?.browser.clone())
 }
 
@@ -1019,6 +1030,7 @@ fn carry_out(op: Op) {
                 host.start_download(Some(&CefString::from(url.as_str())));
             }
         }
+        Op::FillLogin(page, at, login) => login_forms::fill(page, &at, login),
     }
 }
 
@@ -1652,6 +1664,10 @@ wrap_app! {
             Some(EngineProcessHandler::new())
         }
 
+        fn render_process_handler(&self) -> Option<RenderProcessHandler> {
+            Some(RendererSide::new())
+        }
+
         fn on_before_command_line_processing(
             &self,
             process_type: Option<&CefString>,
@@ -1767,6 +1783,26 @@ wrap_client! {
 
         fn context_menu_handler(&self) -> Option<ContextMenuHandler> {
             Some(PageMenus::new(self.page))
+        }
+
+        /// A frame of the page tells something of its login forms. CEF
+        /// gives the frame the message came from: see `logins` for why
+        /// that is the frame's word and no other's.
+        fn on_process_message_received(
+            &self,
+            browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            _source_process: ProcessId,
+            message: Option<&mut ProcessMessage>,
+        ) -> c_int {
+            let Some(message) = message else { return 0 };
+            let heard = login_forms::heard(
+                self.page,
+                browser.map(|browser| &*browser),
+                frame.map(|frame| &*frame),
+                message,
+            );
+            c_int::from(heard)
         }
     }
 }
@@ -2148,6 +2184,7 @@ wrap_life_span_handler! {
             });
             if gone {
                 platform::page_gone(page);
+                login_forms::forget(page);
                 leave_private_storage();
                 refuse_permissions(|pending| pending.page == page);
                 cancel_sign_ins(|pending| pending.page == page);
@@ -2433,6 +2470,7 @@ wrap_load_handler! {
 /// it asked permission for, except for the camera, the microphone and the
 /// screen.
 fn leave_document(page: PageId) {
+    login_forms::forget(page);
     let over = refuse_permissions(|pending| {
         pending.page == page && matches!(pending.reply, PermissionReply::Media { .. })
     });

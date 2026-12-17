@@ -82,6 +82,12 @@ pub enum Command {
     /// Makes a tab of the peek over the active tab, next to it, and goes
     /// to it.
     KeepPeek,
+    /// Fills the login form the user was last in, in the page in view,
+    /// with a login saved for its origin: the list of them opens under the
+    /// field, to choose from.
+    FillPassword,
+    /// Shows the saved logins, in the settings.
+    ShowPasswords,
 }
 
 impl Command {
@@ -124,6 +130,8 @@ impl Command {
         Command::ClosePeek,
         Command::ShowHistory,
         Command::ShowDownloads,
+        Command::FillPassword,
+        Command::ShowPasswords,
         Command::OpenSettings,
         Command::ShowCommands,
     ];
@@ -171,6 +179,8 @@ impl Command {
             Command::GoToPrompt => "Answer what this page asks",
             Command::ClosePeek => "Close peek",
             Command::KeepPeek => "Open peek in a new tab",
+            Command::FillPassword => "Fill password",
+            Command::ShowPasswords => "Passwords",
         }
     }
 }

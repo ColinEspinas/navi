@@ -57,10 +57,12 @@ pub enum Over {
     FindBar,
     PermissionPrompt,
     SignInPrompt,
+    PasswordPrompt,
+    LoginList,
 }
 
 impl Over {
-    const COUNT: usize = 3;
+    const COUNT: usize = 5;
 }
 
 /// The tab a page of the engine belongs to.

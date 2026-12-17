@@ -68,10 +68,13 @@ mod hiding;
 mod keys;
 mod languages;
 mod layout;
+mod login_forms;
+mod logins;
 #[cfg(target_os = "macos")]
 mod mac;
 mod menu_keys;
 mod privacy;
+mod renderer;
 #[cfg(windows)]
 mod win32;
 
@@ -519,6 +522,30 @@ impl fmt::Debug for Credentials {
     }
 }
 
+/// Names a frame of a page: the page's own document, or one inside it.
+/// The engine chooses the names. A frame that goes to another document may
+/// keep its name or not: what is asked of it checks where it is.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct FrameId(String);
+
+/// What a field of a login form asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoginField {
+    Username,
+    Password,
+}
+
+/// Where a page is signed in to, as the engine saw it: the frame, and the
+/// origin of the document in it, which the engine read from what the
+/// browser knows of that frame and never from what the page says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoginFrame {
+    pub frame: FrameId,
+    /// As the web writes origins: `https://example.com`,
+    /// `http://localhost:8080`.
+    pub origin: String,
+}
+
 /// What the user pointed at in a page when they asked for its menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pointed {
@@ -868,6 +895,28 @@ pub enum PageEvent {
         /// or where a link or a server sent it on from there.
         url: String,
         failure: LoadFailure,
+    },
+    /// The user went into a field of a login form, in the page or in a
+    /// frame of it, with a press or a key: not a field the page focused by
+    /// itself. Told for the documents of the web alone. See
+    /// [`Engine::fill_login`] for what may follow.
+    LoginFieldEntered {
+        at: LoginFrame,
+        field: LoginField,
+        /// Where the field is: across and down from the top left corner of
+        /// the page, in the units [`Pointed::at`] is in.
+        bounds: Rect,
+    },
+    /// The field told by [`PageEvent::LoginFieldEntered`] is no longer
+    /// where it was, or the user left it.
+    LoginFieldLeft,
+    /// The user signed in to a page, or to a frame of it, with a name and a
+    /// password: they sent a form with a password, or the form went once
+    /// they pressed to send it. What was given is in `login`; nothing of it
+    /// is kept by the engine.
+    SignedIn {
+        at: LoginFrame,
+        login: Credentials,
     },
 }
 
@@ -1387,6 +1436,19 @@ impl Engine {
     /// told with [`Event::Download`].
     pub fn download(&self, page: PageId, url: &str) {
         backend::ask(backend::Op::Download(page, url.to_string()));
+    }
+
+    /// Fills the login form the user was last in, in the frame `at`
+    /// names, with `login`: its name field and its password field, as if
+    /// typed, so that the page's scripts hear it. Nothing is filled when
+    /// the document of that frame is no longer of `at`'s origin, which is
+    /// checked by the browser and again in the frame, nor in a frame of
+    /// another page.
+    ///
+    /// To be asked only for what the user chose: the engine fills nothing
+    /// by itself.
+    pub fn fill_login(&self, page: PageId, at: &LoginFrame, login: Credentials) {
+        backend::ask(backend::Op::FillLogin(page, at.clone(), login));
     }
 }
 
