@@ -943,6 +943,9 @@ impl Shell {
             .filter_map(|argument| address::of_launch(argument))
         {
             self.session.open(url, Placement::End, true);
+            // The command bar was open to go somewhere, and this is
+            // somewhere: it is not left over the page that comes.
+            self.bar = None;
         }
         window.activate_window();
         self.settle(window, cx);
