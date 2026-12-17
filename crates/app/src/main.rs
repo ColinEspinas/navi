@@ -33,7 +33,7 @@ mod top_bar;
 mod window_controls;
 
 use blocking::Guard;
-use engine::{Config, Engine, Event, HostWindow};
+use engine::{Config, Engine, Event, HostWindow, StartError};
 use futures::{
     FutureExt as _, StreamExt as _,
     channel::mpsc::{self, UnboundedReceiver},
@@ -88,7 +88,7 @@ fn start(profile: Profile, cx: &mut App) -> anyhow::Result<()> {
     // document it shows.
     let guard = Guard::new(&settings, Guard::ledger_in(&profile.blocker_directory()));
     let (sender, events) = mpsc::unbounded();
-    let engine = Rc::new(Engine::start(
+    let engine = match Engine::start(
         Config {
             profile_dir: profile.engine_directory(),
             look: appearance::page_look(&settings, cx),
@@ -96,7 +96,16 @@ fn start(profile: Profile, cx: &mut App) -> anyhow::Result<()> {
             hider: Some(guard.hider()),
         },
         sender,
-    )?);
+    ) {
+        Ok(engine) => Rc::new(engine),
+        // The browser that runs took what this one was started with.
+        Err(StartError::AlreadyRunning) => {
+            log::info!("the browser already runs: it took this start");
+            cx.quit();
+            return Ok(());
+        }
+        Err(error) => return Err(error.into()),
+    };
 
     let options = WindowOptions {
         titlebar: Some(TitlebarOptions {
@@ -119,6 +128,13 @@ fn start(profile: Profile, cx: &mut App) -> anyhow::Result<()> {
         let host = HostWindow::of(window).expect("a window on Windows has a Win32 handle");
         let shell =
             cx.new(|cx| Shell::new(engine.clone(), host, profile, settings, guard, window, cx));
+        // What the browser was started with: a link another program gives
+        // to open, for instance. Switches are the engine's.
+        let arguments: Vec<String> = std::env::args()
+            .skip(1)
+            .filter(|argument| !argument.starts_with("--"))
+            .collect();
+        shell.update(cx, |shell, cx| shell.launched(&arguments, window, cx));
         cx.spawn({
             let shell = shell.downgrade();
             let window = window.window_handle();
@@ -166,6 +182,14 @@ async fn drive_engine(
                         shell.update(cx, |shell, cx| {
                             shell.download_event(download, event, window, cx);
                         })
+                    });
+                    if !matches!(delivered, Ok(Ok(()))) {
+                        break;
+                    }
+                }
+                Some(Event::Launched { arguments }) => {
+                    let delivered = window.update(cx, |_, window, cx| {
+                        shell.update(cx, |shell, cx| shell.launched(&arguments, window, cx))
                     });
                     if !matches!(delivered, Ok(Ok(()))) {
                         break;

@@ -128,6 +128,44 @@ fn bang_search(input: &str) -> Option<Destination> {
     Some(Destination::Search { query, engine })
 }
 
+/// What the browser was started with, read as the address to open: the URL
+/// of a page or of a file, or the full path of a file. `None` for anything
+/// else. Another program chose these words, not the user: nothing is
+/// searched for, and nothing runs as a script.
+pub fn of_launch(argument: &str) -> Option<String> {
+    let argument = argument.trim();
+    let lower = argument.to_ascii_lowercase();
+    if ["http://", "https://", "file://"]
+        .iter()
+        .any(|scheme| lower.starts_with(scheme) && lower.len() > scheme.len())
+    {
+        return (!argument.contains(char::is_whitespace)).then(|| argument.to_string());
+    }
+    // A full path, as Windows writes it (`C:\…`, `C:/…`) or as the others
+    // do (`/…`).
+    let bytes = argument.as_bytes();
+    let from_drive = bytes.len() > 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/');
+    let from_root = bytes.len() > 1 && bytes[0] == b'/' && bytes[1] != b'/';
+    if !from_drive && !from_root {
+        return None;
+    }
+    let mut url = String::from(if from_drive { "file:///" } else { "file://" });
+    for byte in argument.bytes() {
+        match byte {
+            b'\\' if from_drive => url.push('/'),
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' => url.push(byte as char),
+            b'-' | b'_' | b'.' | b'~' | b'/' | b':' | b'(' | b')' | b',' | b'+' | b'@' => {
+                url.push(byte as char);
+            }
+            _ => url.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    Some(url)
+}
+
 /// Schemes that are addresses without `//` after the colon.
 const OPAQUE_SCHEMES: &[&str] = &["about", "data", "view-source", "blob", "javascript"];
 
@@ -258,6 +296,44 @@ mod tests {
 
     fn resolve(input: &str) -> Option<Destination> {
         super::resolve(input, DEFAULT_SEARCH)
+    }
+
+    #[test]
+    fn a_launch_opens_pages_and_files_and_nothing_else() {
+        let of = super::of_launch;
+        assert_eq!(
+            of("https://example.org/a?b=c"),
+            Some("https://example.org/a?b=c".into())
+        );
+        assert_eq!(
+            of(" HTTP://example.org "),
+            Some("HTTP://example.org".into())
+        );
+        assert_eq!(
+            of("file:///C:/a/b.html"),
+            Some("file:///C:/a/b.html".into())
+        );
+        assert_eq!(
+            of("C:\\Users\\someone\\My page #1.html"),
+            Some("file:///C:/Users/someone/My%20page%20%231.html".into())
+        );
+        assert_eq!(
+            of("D:/été.html"),
+            Some("file:///D:/%C3%A9t%C3%A9.html".into())
+        );
+        assert_eq!(
+            of("/home/someone/a b.html"),
+            Some("file:///home/someone/a%20b.html".into())
+        );
+        // Not typed by the user: neither searched for nor run.
+        assert_eq!(of("javascript:alert(1)"), None);
+        assert_eq!(of("data:text/html,<p>"), None);
+        assert_eq!(of("example.org"), None);
+        assert_eq!(of("some words"), None);
+        assert_eq!(of("https://"), None);
+        assert_eq!(of("https://example.org/a b"), None);
+        assert_eq!(of("//host/share"), None);
+        assert_eq!(of(""), None);
     }
 
     fn address(input: &str) -> Option<String> {

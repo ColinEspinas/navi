@@ -71,6 +71,10 @@ Windows only for now. What works today:
 - The usual keys while a page has the keyboard: close, reopen, next and
   previous tab, tab by number, back, forward, reload, zoom, developer tools.
   While a page loads, the button that reloads stops it instead.
+- Started with the address of a page or the path of a file, as another
+  program does to have a link opened, the browser opens it in a new tab.
+  Started while it already runs on the same profile, it starts nothing new:
+  the window that is there comes forward and opens what was given.
 - The session is restored on start; only the active tab is loaded, the others
   stay asleep until used.
 - Light and dark, following the system or the settings. Sites are told the

@@ -212,7 +212,7 @@ pub fn run_subprocess() -> Option<i32> {
 }
 
 pub fn start(config: &Config, events: UnboundedSender<Event>) -> Result<(), StartError> {
-    EVENTS.set(events).map_err(|_| StartError)?;
+    EVENTS.set(events).map_err(|_| StartError::Failed)?;
     if let Some(filter) = &config.request_filter {
         // Set once: the engine starts once in the life of a process.
         let _ = FILTER.set(filter.clone());
@@ -246,7 +246,13 @@ pub fn start(config: &Config, events: UnboundedSender<Event>) -> Result<(), Star
         std::ptr::null_mut(),
     );
     if started != 1 {
-        return Err(StartError);
+        let handed_over = get_exit_code()
+            == sys::cef_resultcode_t::CEF_RESULT_CODE_NORMAL_EXIT_PROCESS_NOTIFIED as i32;
+        return Err(if handed_over {
+            StartError::AlreadyRunning
+        } else {
+            StartError::Failed
+        });
     }
     state(|state| state.look = config.look);
     Ok(())
@@ -1112,6 +1118,24 @@ wrap_browser_process_handler! {
         fn on_context_initialized(&self) {
             state(|state| state.ready = true);
             wake_now();
+        }
+
+        /// The browser is started again on the profile this one runs on.
+        /// Left to itself, CEF opens a window of its own for it, with
+        /// Chromium's interface: the start is taken here and told instead.
+        fn on_already_running_app_relaunch(
+            &self,
+            command_line: Option<&mut CommandLine>,
+            _current_directory: Option<&CefString>,
+        ) -> std::os::raw::c_int {
+            let mut arguments = CefStringList::new();
+            if let Some(command_line) = command_line {
+                command_line.arguments(Some(&mut arguments));
+            }
+            let arguments: Vec<String> = arguments.into_iter().collect();
+            log::debug!("started again, with {arguments:?}");
+            send(Event::Launched { arguments });
+            1
         }
 
         fn on_schedule_message_pump_work(&self, delay_ms: i64) {

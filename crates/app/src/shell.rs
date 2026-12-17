@@ -749,6 +749,20 @@ impl Shell {
         cx.notify();
     }
 
+    /// The browser was started, or started again while it runs, with these
+    /// arguments: the addresses among them open in tabs of their own, and
+    /// the window comes forward.
+    pub fn launched(&mut self, arguments: &[String], window: &mut Window, cx: &mut Context<Self>) {
+        for url in arguments
+            .iter()
+            .filter_map(|argument| address::of_launch(argument))
+        {
+            self.session.open(url, Placement::End, true);
+        }
+        window.activate_window();
+        self.settle(window, cx);
+    }
+
     /// Takes in what a page reports.
     pub fn page_event(
         &mut self,

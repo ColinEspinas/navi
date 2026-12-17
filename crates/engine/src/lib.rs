@@ -118,6 +118,11 @@ pub enum Event {
     Fetched(FetchId, Result<Vec<u8>, FetchError>),
     /// Something happened to a file a page gives to keep.
     Download(DownloadId, DownloadEvent),
+    /// The browser was started again on the same profile while it runs.
+    /// Nothing new started: this is the one that runs. `arguments` is what
+    /// that start was given besides its switches, as another program gives
+    /// the address of a link to open.
+    Launched { arguments: Vec<String> },
 }
 
 impl fmt::Debug for Event {
@@ -132,6 +137,10 @@ impl fmt::Debug for Event {
                 .field(&result.as_ref().map(Vec::len))
                 .finish(),
             Event::Download(id, event) => f.debug_tuple("Download").field(id).field(event).finish(),
+            Event::Launched { arguments } => f
+                .debug_struct("Launched")
+                .field("arguments", arguments)
+                .finish(),
         }
     }
 }
@@ -495,12 +504,22 @@ pub struct Config {
     pub hider: Option<Hider>,
 }
 
-#[derive(Debug)]
-pub struct StartError;
+/// Why the engine did not start.
+#[derive(Debug, PartialEq, Eq)]
+pub enum StartError {
+    /// A browser already runs on this profile. It was given what this one
+    /// was started with, as [`Event::Launched`] tells it: there is nothing
+    /// left for this process to do, and nothing went wrong.
+    AlreadyRunning,
+    Failed,
+}
 
 impl fmt::Display for StartError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("the web engine could not start")
+        f.write_str(match self {
+            StartError::AlreadyRunning => "the browser already runs on this profile",
+            StartError::Failed => "the web engine could not start",
+        })
     }
 }
 
