@@ -40,6 +40,14 @@ function that cleans an address.
   Watched working: with Cloudflare chosen, Cloudflare's own check page
   (1.1.1.1/help) says the browser uses DNS over HTTPS; with nothing chosen,
   it says it does not.
+  An address that starts with `http:` is tried over HTTPS first, and
+  over HTTP when HTTPS fails: Chromium's HTTPS upgrade. Its HTTPS-First
+  "balanced" mode, which Chromium 158 turns on by itself, is turned off: it
+  would show Chrome's warning page where HTTPS fails, which pages here
+  cannot show, and every site without HTTPS, and the sign-in pages of
+  hotel and airport networks, would end as refused. Watched working:
+  info.cern.ch, http.badssl.com and neverssl.com load over HTTP;
+  example.com, asked for over HTTP, loads over HTTPS.
   Preferences:
   nothing typed in forms kept to be offered again, nor addresses or cards
   (the browser offers its own saved logins), third-party cookies refused, WebRTC limited to the route the page itself

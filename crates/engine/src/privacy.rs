@@ -46,6 +46,14 @@ const ENABLED_FEATURES: &[&str] = &[
 
 /// Features turned off.
 const DISABLED_FEATURES: &[&str] = &[
+    // HTTPS-First "balanced" mode, which Chromium 158 turns on by itself.
+    // It tries an address that starts with http: over HTTPS, as the upgrade
+    // Chromium also does, but when that fails it means to show Chrome's
+    // warning page in place of the page, which the pages of this engine
+    // cannot show: the load ends as refused (ERR_BLOCKED_BY_CLIENT), and no
+    // site without HTTPS can be visited. Without it, the upgrade that is
+    // left falls back to HTTP by itself when HTTPS fails.
+    "HttpsFirstBalancedModeAutoEnable",
     // Reports a site asks the browser to send it later, in the background:
     // about errors reaching it, and about what its pages did
     // (services/network/network_context.cc).
