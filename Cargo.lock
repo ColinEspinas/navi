@@ -616,6 +616,8 @@ dependencies = [
  "gpui_platform",
  "gpui_renderer_d3d11",
  "log",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
  "raw-window-handle",
  "serde",
  "sys-locale",

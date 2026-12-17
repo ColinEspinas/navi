@@ -55,7 +55,21 @@ pub fn prefers_reduced_motion() -> bool {
     answered != 0 && animations == 0
 }
 
-#[cfg(not(windows))]
+/// Whether the user asked their system to show fewer animations.
+#[cfg(target_os = "macos")]
+pub fn prefers_reduced_motion() -> bool {
+    use objc2::{class, msg_send, runtime::AnyObject};
+
+    // "Reduce motion" in the system's accessibility settings.
+    // SAFETY: the workspace is an object of the system's that is always
+    // there, and it answers this with a boolean.
+    unsafe {
+        let workspace: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
+        !workspace.is_null() && msg_send![workspace, accessibilityDisplayShouldReduceMotion]
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn prefers_reduced_motion() -> bool {
     false
 }
@@ -165,7 +179,40 @@ pub fn program_for(scheme: &str) -> Program {
     }
 }
 
-#[cfg(not(windows))]
+/// The program that opens the app links of `scheme`, as `mailto`.
+#[cfg(target_os = "macos")]
+pub fn program_for(scheme: &str) -> Program {
+    use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
+    use objc2_foundation::NSString;
+
+    let address = NSString::from_str(&format!("{scheme}:"));
+    // SAFETY: each object is asked what its class answers, with arguments
+    // of the classes it takes, and a missing one is told by a null answer.
+    unsafe {
+        let link: *mut AnyObject = msg_send![class!(NSURL), URLWithString: &*address];
+        let workspace: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
+        if link.is_null() || workspace.is_null() {
+            return Program::Unnamed;
+        }
+        let program: *mut AnyObject = msg_send![workspace, URLForApplicationToOpenURL: link];
+        if program.is_null() {
+            return Program::Missing;
+        }
+        let path: Option<Retained<NSString>> = msg_send![program, path];
+        let files: *mut AnyObject = msg_send![class!(NSFileManager), defaultManager];
+        let name: Option<Retained<NSString>> = match path {
+            Some(path) if !files.is_null() => msg_send![files, displayNameAtPath: &*path],
+            _ => None,
+        };
+        // The Finder may show the name with what says it is an application.
+        match name.map(|name| name.to_string().trim().trim_end_matches(".app").to_string()) {
+            Some(name) if !name.is_empty() => Program::Named(name),
+            _ => Program::Unnamed,
+        }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn program_for(_scheme: &str) -> Program {
     Program::Unnamed
 }
@@ -208,16 +255,31 @@ pub fn utc_offset() -> i32 {
     -behind * 60
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub fn utc_offset() -> i32 {
+    use objc2::{class, msg_send, runtime::AnyObject};
+
+    // SAFETY: the user's time zone is an object of the system's, and it
+    // answers this with a whole number.
+    unsafe {
+        let zone: *mut AnyObject = msg_send![class!(NSTimeZone), localTimeZone];
+        if zone.is_null() {
+            return 0;
+        }
+        let ahead: isize = msg_send![zone, secondsFromGMT];
+        i32::try_from(ahead).unwrap_or(0)
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn utc_offset() -> i32 {
     0
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
 
-    #[cfg(windows)]
     #[test]
     fn a_scheme_nothing_was_made_for_has_no_program() {
         assert_eq!(program_for("navi-no-such-scheme-9f3a"), Program::Missing);
