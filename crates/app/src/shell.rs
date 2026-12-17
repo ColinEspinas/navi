@@ -220,6 +220,8 @@ pub enum Intent {
     /// Load the page in view, whose site's certificate is not trusted, all
     /// the same.
     TrustAnyway,
+    /// Offer Navi to the system as its browser.
+    MakeDefaultBrowser,
     /// Show the folder the user's mods are in, in the system's file manager.
     OpenModsFolder,
     /// Put a copy of the shipped mod with this id among the user's, to be
@@ -369,6 +371,10 @@ pub struct Shell {
     /// trusted, as the engine has them, until the browser quits: the
     /// address field says so of their pages.
     trusted_anyway: HashSet<String>,
+    /// Whether Navi is the system's browser, as last asked: when the
+    /// browser started and each time its window came back to the front,
+    /// which it does after the system asked the user.
+    is_default_browser: Option<bool>,
     /// What the user is asked before the browser closes on downloads that
     /// have not ended: `Asking` while the question is up, `Agreed` once
     /// they said to quit all the same.
@@ -580,8 +586,10 @@ impl Shell {
             if window.is_window_active() {
                 shell.give_keyboard(window, cx);
                 // A mod edited in another program is followed once the
-                // user is back.
+                // user is back, and so is the browser they chose in the
+                // system's settings.
                 shell.reload_mods(cx);
+                shell.is_default_browser = crate::default_browser::is_default();
             } else if shell.menu.take().is_some() {
                 // A menu does not wait for a user who went to another
                 // window: none of the system's does.
@@ -652,6 +660,7 @@ impl Shell {
             updating,
             restart_to_update: false,
             trusted_anyway: HashSet::new(),
+            is_default_browser: crate::default_browser::is_default(),
             downloads_at_quit: DownloadsAtQuit::NotAsked,
             visits_revision: 0,
             bar: None,
@@ -945,6 +954,11 @@ impl Shell {
             Intent::RestartToUpdate => {
                 self.restart_to_update = true;
                 return self.quit_asked(window, cx);
+            }
+            Intent::MakeDefaultBrowser => {
+                if let Err(error) = crate::default_browser::make_default() {
+                    log::error!("{error}");
+                }
             }
             Intent::TrustAnyway => {
                 if let Some(tab) = self.session.in_view()
@@ -3258,6 +3272,7 @@ impl Render for Shell {
                 )
                 .pages_remembered(self.history.len())
                 .updates(self.updating.read(cx).status().clone())
+                .default_browser(self.is_default_browser)
                 .downloads_remembered(self.downloads.ended())
                 .into_any_element(),
             ),

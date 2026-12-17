@@ -287,6 +287,13 @@ version see the [README](../README.md); for how it is built, see
   program does to have a link opened, the browser opens it in a new tab.
   Started while it already runs on the same profile, it starts nothing new:
   the window that is there comes forward and opens what was given.
+- On macOS the system gives links to the running browser the same way,
+  whether they start it or come while it runs.
+- Settings → General → Startup says whether Navi is the default browser,
+  and offers to make it so. On macOS the system then asks the user. On
+  Windows Navi lists itself among the browsers, for its user alone (it opens
+  `http` and `https` links and `.htm`, `.html` and `.xhtml` files), and
+  opens the system's settings at its page, where the user chooses it.
 
 ## Updates
 

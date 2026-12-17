@@ -13,6 +13,7 @@ mod blocking_figures;
 mod blocking_panel;
 mod command_bar;
 mod context_menu;
+mod default_browser;
 mod dialog_prompt;
 mod downloads_panel;
 mod failed_page;
@@ -99,16 +100,22 @@ fn main() -> ExitCode {
         Held::Running(lock) => lock,
         Held::HandedOver => return ExitCode::SUCCESS,
     };
-    gpui_platform::application()
-        .with_assets(fndn::Assets)
-        .run(move |cx| {
-            fndn::init(cx);
-            app_menu::install(cx);
-            if let Err(error) = start(profile, Updating { updates, install }, cx) {
-                log::error!("the browser could not start: {error:#}");
-                cx.quit();
-            }
-        });
+    // The addresses the system gives the browser to open, on macOS: a link
+    // another program opened, at the start and while it runs. They wait for
+    // the window, which takes them as it takes what it was started with.
+    let (give, given) = mpsc::unbounded::<Vec<String>>();
+    let application = gpui_platform::application().with_assets(fndn::Assets);
+    application.on_open_urls(move |urls| {
+        let _ = give.unbounded_send(urls);
+    });
+    application.run(move |cx| {
+        fndn::init(cx);
+        app_menu::install(cx);
+        if let Err(error) = start(profile, Updating { updates, install }, given, cx) {
+            log::error!("the browser could not start: {error:#}");
+            cx.quit();
+        }
+    });
     ExitCode::SUCCESS
 }
 
@@ -171,7 +178,12 @@ struct Updating {
     install: Result<Install, NotUpdatable>,
 }
 
-fn start(profile: Profile, updating: Updating, cx: &mut App) -> anyhow::Result<()> {
+fn start(
+    profile: Profile,
+    updating: Updating,
+    mut given: UnboundedReceiver<Vec<String>>,
+    cx: &mut App,
+) -> anyhow::Result<()> {
     let settings = profile.load_settings();
     appearance::apply(&settings, cx.window_appearance(), cx);
 
@@ -244,6 +256,21 @@ fn start(profile: Profile, updating: Updating, cx: &mut App) -> anyhow::Result<(
             .filter(|argument| !argument.starts_with("--"))
             .collect();
         shell.update(cx, |shell, cx| shell.launched(&arguments, window, cx));
+        cx.spawn({
+            let shell = shell.downgrade();
+            let window = window.window_handle();
+            async move |cx| {
+                while let Some(urls) = given.next().await {
+                    let taken = window.update(cx, |_, window, cx| {
+                        shell.update(cx, |shell, cx| shell.launched(&urls, window, cx))
+                    });
+                    if !matches!(taken, Ok(Ok(()))) {
+                        break;
+                    }
+                }
+            }
+        })
+        .detach();
         cx.spawn({
             let shell = shell.downgrade();
             let window = window.window_handle();

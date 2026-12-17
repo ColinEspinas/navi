@@ -148,6 +148,8 @@ pub struct SettingsPage {
     downloads_remembered: usize,
     /// Where keeping the browser up to date is.
     updates: UpdateStatus,
+    /// Whether Navi is the system's browser; `None` where it cannot be told.
+    default_browser: Option<bool>,
     blocking: BlockingReport,
     /// The sites the user decided permissions for, in the order of the
     /// alphabet.
@@ -186,6 +188,7 @@ impl SettingsPage {
             pages_remembered: 0,
             downloads_remembered: 0,
             updates: UpdateStatus::NotChecked,
+            default_browser: None,
             blocking,
             decided: permissions
                 .sites()
@@ -217,6 +220,11 @@ impl SettingsPage {
     }
 
     /// Says where keeping the browser up to date is.
+    pub fn default_browser(mut self, is_default: Option<bool>) -> Self {
+        self.default_browser = is_default;
+        self
+    }
+
     pub fn updates(mut self, status: UpdateStatus) -> Self {
         self.updates = status;
         self
@@ -287,12 +295,15 @@ impl SettingsPage {
         vec![
             card(
                 Card::new().title("Startup"),
-                vec![SettingRow::new(
+                [SettingRow::new(
                     "Reopen tabs",
                     "Start with the tabs that were open last time. Pinned tabs come back either way.",
                     Switch::new("restore-tabs", self.settings.restore_tabs)
                         .on_change(move |on, window, cx| reopen(usize::from(on), window, cx)),
-                )],
+                )]
+                .into_iter()
+                .chain(self.default_browser_row())
+                .collect(),
             ),
             card(
                 Card::new()
@@ -331,6 +342,40 @@ impl SettingsPage {
                 )],
             ),
         ]
+    }
+
+    /// Whether links from other programs open in Navi, and a way to have
+    /// them do. Nothing where the system cannot be asked.
+    fn default_browser_row(&self) -> Option<SettingRow> {
+        let is_default = self.default_browser?;
+        let on_intent = self.on_intent.clone();
+        let (hint, action) = if is_default {
+            ("Links you open in other programs open in Navi.", None)
+        } else {
+            (
+                if cfg!(windows) {
+                    "Links you open in other programs open in another browser. Make default opens \
+                     the system's settings, where you choose Navi."
+                } else {
+                    "Links you open in other programs open in another browser. The system asks \
+                     before it changes."
+                },
+                Some(
+                    Button::new("make-default-browser")
+                        .label("Make default")
+                        .size(ButtonSize::Sm)
+                        .shape(Shape::Rounded)
+                        .on_click(move |_, window, cx| {
+                            on_intent(Intent::MakeDefaultBrowser, window, cx)
+                        }),
+                ),
+            )
+        };
+        Some(SettingRow::new(
+            "Default browser",
+            hint,
+            div().children(action),
+        ))
     }
 
     /// The version that runs, and how it is kept up to date.

@@ -36,11 +36,45 @@ fi
 # The Info.plist of the application, or of one of its helpers.
 #   plist <file> <executable> <identifier> <helper: yes|no>
 plist() {
-    helper_keys=""
+    role_keys=""
     if [ "$4" = "yes" ]; then
         # A helper has no icon in the Dock and no menu bar.
-        helper_keys="    <key>LSUIElement</key>
+        role_keys="    <key>LSUIElement</key>
     <string>1</string>"
+    else
+        # The application is a browser: the system offers it for web links
+        # and for pages saved as files, and lists it among the browsers in
+        # its settings.
+        role_keys="    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>Web site URL</string>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>http</string>
+                <string>https</string>
+            </array>
+        </dict>
+    </array>
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>Web page</string>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+            <key>LSHandlerRank</key>
+            <string>Alternate</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>public.html</string>
+                <string>public.xhtml</string>
+            </array>
+        </dict>
+    </array>"
     fi
     cat > "$1" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -84,7 +118,7 @@ plist() {
     <string>A site you allowed asks where you are.</string>
     <key>NSBluetoothAlwaysUsageDescription</key>
     <string>A site you allowed asks to use Bluetooth devices.</string>
-$helper_keys
+$role_keys
 </dict>
 </plist>
 EOF

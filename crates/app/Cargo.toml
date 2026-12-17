@@ -39,17 +39,22 @@ tempfile.workspace = true
 gpui_renderer_d3d11 = "=0.3.0"
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
+    "Win32_System_Registry",
     "Win32_System_Time",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = [
     "std",
     "NSGeometry",
+    "NSError",
     "NSString",
+    "NSURL",
+    "block2",
     "objc2-core-foundation",
 ] }
 

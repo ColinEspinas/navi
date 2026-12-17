@@ -91,6 +91,7 @@ The short version. Every behaviour is described in
   under the name of the site that speaks.
 - A page with unsaved work asks before its tab, or the browser, closes.
 - Quitting while a file downloads asks first.
+- Navi can be made the default browser from Settings.
 - A link for another program (`mailto:`, a meeting, an editor) is never
   opened without asking.
 
