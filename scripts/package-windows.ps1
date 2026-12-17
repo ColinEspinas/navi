@@ -1,8 +1,12 @@
 # Gathers what Navi needs to run on Windows into one folder: the program and
-# the files of the Chromium engine it loads. The program comes from the
-# build; the engine's files from the CEF download the build was made
-# against, which is where they are whatever the build kept beside the
-# program.
+# the files of the Chromium engine it loads. The browser comes from the
+# build, as navi.dll; the engine's files from the CEF download the build was
+# made against, which is where they are whatever the build kept beside it.
+#
+# The program, navi.exe, is CEF's sandbox launcher, bootstrap.exe, renamed:
+# it loads the library named after itself and runs it in each of the
+# browser's processes, the only way for them to run in Chromium's sandbox.
+# It is given Navi's name and version, which Windows shows for it.
 #
 #   scripts/package-windows.ps1 [-From target/release] [-To dist/Navi] [-Cef .cef]
 param(
@@ -14,12 +18,16 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-$program = Join-Path $From "navi.exe"
-if (-not (Test-Path $program)) { throw "missing ${program}: build first" }
+$browser = Join-Path $From "navi.dll"
+if (-not (Test-Path $browser)) { throw "missing ${browser}: build first" }
 $library = Get-ChildItem -Path $Cef -Recurse -Depth 3 -Filter "libcef.dll" -ErrorAction SilentlyContinue |
     Select-Object -First 1
 if (-not $library) { throw "no libcef.dll under ${Cef}: the build downloads it" }
 $engine = $library.DirectoryName
+$launcher = Join-Path $engine "bootstrap.exe"
+if (-not (Test-Path $launcher)) { throw "missing from ${engine}: bootstrap.exe" }
+$version = (Select-String -Path "Cargo.toml" -Pattern '^version = "(.*)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+if (-not $version) { throw "no version in Cargo.toml" }
 
 # What Chromium loads at run time. Anything missing here is a broken package,
 # so each one must be found.
@@ -46,7 +54,10 @@ $optional = @("dxil.dll", "libEGL.dll", "libGLESv2.dll")
 if (Test-Path $To) { Remove-Item -Recurse -Force $To }
 New-Item -ItemType Directory -Force $To | Out-Null
 
-Copy-Item $program $To
+$program = Join-Path $To "navi.exe"
+Copy-Item $launcher $program
+Copy-Item $browser $To
+& (Join-Path $PSScriptRoot "name-windows-program.ps1") -Program $program -Name "Navi" -Version $version
 foreach ($file in $files) {
     $source = Join-Path $engine $file
     if (Test-Path $source) {

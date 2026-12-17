@@ -1,0 +1,20 @@
+[package]
+name = "windows-dll"
+description = "The browser as the library Chromium's sandbox launcher runs on Windows"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Loaded by the launcher, which is named after the product, as navi.dll.
+[lib]
+name = "navi"
+path = "src/lib.rs"
+crate-type = ["cdylib"]
+
+[target.'cfg(windows)'.dependencies]
+browser = { path = "../app" }
+engine.workspace = true
+
+[lints]
+workspace = true

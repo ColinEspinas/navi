@@ -446,17 +446,31 @@ fn wake_now() {
     });
 }
 
+/// What Chromium's sandbox launcher gave the process, if it was started by
+/// one: see [`crate::use_sandbox`].
+static SANDBOX_INFO: std::sync::atomic::AtomicPtr<std::ffi::c_void> =
+    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+
+#[cfg(windows)]
+pub fn use_sandbox(info: *mut std::ffi::c_void) {
+    SANDBOX_INFO.store(info, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// What the sandbox needs from the process, for Chromium: none where the
+/// process was not started by the sandbox's launcher.
+fn sandbox_info() -> *mut u8 {
+    SANDBOX_INFO
+        .load(std::sync::atomic::Ordering::Relaxed)
+        .cast()
+}
+
 pub fn run_subprocess() -> Option<i32> {
     let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
     let args = Args::new();
     // The renderers run the pages, and hear their login forms: see
     // `RendererSide`.
     let mut app = EngineApp::new();
-    let code = execute_process(
-        Some(args.as_main_args()),
-        Some(&mut app),
-        std::ptr::null_mut(),
-    );
+    let code = execute_process(Some(args.as_main_args()), Some(&mut app), sandbox_info());
     (code >= 0).then_some(code)
 }
 
@@ -489,9 +503,11 @@ pub fn start(config: &Config, events: UnboundedSender<Event>) -> Result<(), Star
     let path = |path: &std::path::Path| CefString::from(path.to_string_lossy().as_ref());
     let background = opaque(config.look.background);
     let settings = Settings {
-        // The sandbox needs CEF's bootstrap executable on Windows, which the
-        // application does not ship yet.
-        no_sandbox: 1,
+        // The helper processes run in Chromium's sandbox where the process
+        // was started by the sandbox's launcher: on Windows, as the
+        // application ships. Run otherwise, as in development, they are
+        // not sandboxed.
+        no_sandbox: c_int::from(sandbox_info().is_null()),
         external_message_pump: 1,
         root_cache_path: path(&config.profile_dir),
         // Without a cache path of its own, CEF keeps cookies and site data in
@@ -508,7 +524,7 @@ pub fn start(config: &Config, events: UnboundedSender<Event>) -> Result<(), Star
         Some(args.as_main_args()),
         Some(&settings),
         Some(&mut app),
-        std::ptr::null_mut(),
+        sandbox_info(),
     );
     if started != 1 {
         let handed_over = get_exit_code()

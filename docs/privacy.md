@@ -4,6 +4,17 @@ What the browser keeps sites from learning, what that rests on, what was
 watched working, and what it leaves out. The blocker is described in
 [architecture.md](architecture.md#blocking).
 
+Pages run in Chromium's sandbox on Windows, as Navi ships there: the
+processes that run pages, and the one that draws them, are kept by the
+system from the files, the other programs and the network of the user, so
+that a page that takes one over through a fault of Chromium holds only that
+process. For that, the program, `navi.exe`, is CEF's sandbox launcher, and
+the browser is a library it runs (`crates/windows-dll`): a program of our
+own cannot start sandboxed processes without being built as part of
+Chromium. Watched working: the pages run with the system's lowest integrity
+level, the drawing process with a low one, as in Chrome; logins saved and
+filled, WebGL and a video played.
+
 What Chromium does by itself is cut down in the engine, behind its interface:
 the shell only says whether third-party cookies are refused, and gives the
 function that cleans an address.
@@ -42,6 +53,10 @@ and the partitioned cache, which show only in what does not happen. With
 preference, whether Chromium knows it, took it, and what it holds afterwards.
 
 What is not covered, and what it costs:
+
+- On macOS, and in a build run by hand on Windows (`navi-app`), pages are
+  not sandboxed: only a Windows package made by `scripts/package-windows.ps1`
+  is. On macOS the helper processes are yet to start the sandbox.
 
 - Nothing makes the browser look like another to a page that reads the
   machine. Sites that ignore Global Privacy Control are not held to it, and
