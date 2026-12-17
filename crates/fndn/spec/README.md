@@ -21,5 +21,10 @@ cp ../fndn-ui/spec/tokens.json crates/fndn/spec/tokens.json
 icon, its name to the SVG markup inside a 256 by 256 view box. The icons are
 [Phosphor](https://phosphoricons.com) bold (MIT).
 
+One icon here is not in fndn yet: `detective`, which stands for a private
+tab. It is Phosphor's bold glyph of that name, as the others are, and goes
+when fndn has an icon for it: copying `iconPaths` over this file drops it,
+and the build then says where it was used.
+
 A token or an icon that is renamed or removed in fndn shows up here as a
 compile error where it was used, which is the point of generating the code.
