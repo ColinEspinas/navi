@@ -761,6 +761,51 @@ impl SettingsPage {
         )
     }
 
+    /// The card of the app links: the schemes the user has opened without
+    /// asking, and the buttons that have each asked about again.
+    fn app_links(&self) -> AnyElement {
+        let card_of = |description: &'static str| {
+            Card::new()
+                .title("Links for other programs")
+                .description(description)
+        };
+        // As the card of the permissions: with nothing to list, its header
+        // says so.
+        if self.settings.always_opened().next().is_none() {
+            return card_of("No kind of link opens its program without asking yet.")
+                .into_any_element();
+        }
+        // A scheme is named by its place among them: the settings tell
+        // them in the order they are shown.
+        let ask_again = Rc::new(self.change(|settings, place| {
+            let scheme = settings.always_opened().nth(place).map(str::to_string);
+            if let Some(scheme) = scheme {
+                settings.set_always_opens(&scheme, false);
+            }
+        }));
+        let rows = self
+            .settings
+            .always_opened()
+            .enumerate()
+            .map(|(place, scheme)| {
+                let ask_again = ask_again.clone();
+                SettingRow::new(
+                    format!("{scheme} links"),
+                    "Opened without asking. Forget this to be asked again.",
+                    Button::new(("ask-for-app-links", place))
+                        .label("Forget")
+                        .size(ButtonSize::Sm)
+                        .shape(Shape::Rounded)
+                        .on_click(move |_, window, cx| ask_again(place, window, cx)),
+                )
+            })
+            .collect();
+        card(
+            card_of("The kinds of links that open their program without asking."),
+            rows,
+        )
+    }
+
     /// The card of the downloads: how many are remembered, and the button
     /// that has them forgotten, as the panel of the downloads does.
     fn downloads(&self) -> AnyElement {
@@ -854,6 +899,7 @@ impl SettingsPage {
         cards.extend([
             self.cookies(),
             self.permissions(),
+            self.app_links(),
             card(
                 Card::new()
                     .title("History")

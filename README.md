@@ -93,7 +93,8 @@ The short version. Every behaviour is described in
 - Quitting while a file downloads asks first.
 - Navi can be made the default browser from Settings.
 - A link for another program (`mailto:`, a meeting, an editor) is never
-  opened without asking.
+  opened without asking, unless the user chose to always open links of its
+  kind.
 
 **Mods**
 - A mod is a folder with a `mod.json` in the profile. It adds sites to

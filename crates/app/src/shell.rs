@@ -1633,17 +1633,30 @@ impl Shell {
                 self.waiting.retain(|waiting| {
                     waiting.tab != tab || !matches!(waiting.request, Waited::AppLink(_))
                 });
-                let site = address::site_of(&url).to_string();
                 match system::program_for(scheme) {
                     // Asking would promise what cannot be done.
                     system::Program::Missing => {
                         self.tell(tab, format!("No program opens {scheme} links"), cx);
                     }
-                    system::Program::Named(name) => {
-                        self.app_link_followed(tab, site, Some(name), link, window, cx);
+                    // The user agreed to every link of this scheme already.
+                    _ if self.settings.always_opens(scheme) => {
+                        log::info!("a {scheme} link is handed to the system without asking");
+                        cx.open_url(&link);
                     }
-                    system::Program::Unnamed => {
-                        self.app_link_followed(tab, site, None, link, window, cx);
+                    program => {
+                        let asked = dialog_prompt::Asked {
+                            site: address::site_of(&url).to_string(),
+                            question: Question::AppLink {
+                                scheme: scheme.to_string(),
+                                program: match program {
+                                    system::Program::Named(name) => Some(name),
+                                    system::Program::Unnamed | system::Program::Missing => None,
+                                },
+                            },
+                            message: link,
+                            again: false,
+                        };
+                        self.app_link_followed(tab, asked, window, cx);
                     }
                 }
             }
@@ -2299,7 +2312,12 @@ impl Shell {
         let prompt = cx.new(|cx| DialogPrompt::new(asked, shortcut, window, cx));
         cx.subscribe_in(&prompt, window, move |shell, _, event, window, cx| {
             let told = match event {
-                DialogPromptEvent::Answered { answer, silence } => {
+                // The choice the page's own questions offer is to stop it
+                // from asking.
+                DialogPromptEvent::Answered {
+                    answer,
+                    chosen: silence,
+                } => {
                     if *silence {
                         shell.patience.silence(tab);
                     }
@@ -2322,33 +2340,40 @@ impl Shell {
         });
     }
 
-    /// The page of a tab followed an app link: the user is asked whether
-    /// another program is to open it, in the prompt a page's own questions
-    /// come in. Agreed to, the link is handed to the system, which knows the
-    /// program for it.
+    /// The page of a tab followed an app link: the user is asked, as
+    /// `asked` has it, whether another program is to open it, in the prompt
+    /// a page's own questions come in. Agreed to, the link is handed to the
+    /// system, which knows the program for it, and the user may have every
+    /// link of its scheme opened without asking from then on. A refusal is
+    /// never kept.
     fn app_link_followed(
         &mut self,
         tab: TabId,
-        site: String,
-        program: Option<String>,
-        link: String,
+        asked: dialog_prompt::Asked,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.last_app_link += 1;
         let request = Waited::AppLink(self.last_app_link);
-        let asked = dialog_prompt::Asked {
-            site,
-            question: Question::AppLink { program },
-            message: link.clone(),
-            again: false,
-        };
+        let link = asked.message.clone();
+        let scheme = asked.app_link_scheme().map(str::to_string);
         let shortcut = crate::navigation::shortcut(&self.keymap, Command::GoToPrompt);
         let prompt = cx.new(|cx| DialogPrompt::new(asked, shortcut, window, cx));
         cx.subscribe_in(&prompt, window, move |shell, _, event, window, cx| {
             let told = match event {
-                DialogPromptEvent::Answered { answer, .. } => {
+                // The choice an app link offers is to open its scheme
+                // without asking.
+                DialogPromptEvent::Answered {
+                    answer,
+                    chosen: always,
+                } => {
                     if matches!(answer, DialogAnswer::Accept { .. }) {
+                        if let Some(scheme) = scheme.as_deref().filter(|_| *always) {
+                            log::info!("{scheme} links are opened without asking from now on");
+                            let mut settings = shell.settings.clone();
+                            settings.set_always_opens(scheme, true);
+                            shell.change_settings(settings, window, cx);
+                        }
                         log::info!("an app link is handed to the system");
                         cx.open_url(&link);
                     }

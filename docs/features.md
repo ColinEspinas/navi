@@ -198,10 +198,13 @@ version see the [README](../README.md); for how it is built, see
 - A link for another program (`mailto:`, a call, a meeting, an editor) is
   never opened behind the user's back. The browser asks first, in the same
   prompt, naming the program the system has for it and showing the link;
-  with no program for it, it says so. A page that goes to such a link by
-  itself is asked about once, until it is loaded anew. Some schemes are
-  never handed to the system, as those that reach into Windows itself. The
-  program is named on Windows only so far.
+  with no program for it, it says so. The prompt offers to always open
+  links of that kind (every `zoommtg:` link, say): ticked when the link is
+  opened, those links open without asking from then on, until the choice is
+  forgotten in the settings, under Privacy. A refusal is never remembered.
+  A page that goes to such a link by itself is heard once, until it is
+  loaded anew. Some schemes are never handed to the system, as those that
+  reach into Windows itself. The program is named on Windows only so far.
 
 ## Downloads
 
