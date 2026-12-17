@@ -123,10 +123,7 @@ pub(super) fn section(
     vec![
         Group::new()
             .title("Keyboard shortcuts")
-            .description(
-                "Click the keys of a command to give it others. A mod can change them too; \
-                 what is changed here has the last word.",
-            )
+            .description("Click a shortcut to change it. Yours override the ones mods set.")
             .children(rows)
             .children(reset_all.map(|button| {
                 div()
@@ -218,7 +215,7 @@ impl Row {
                 .size(ButtonSize::Xs)
                 .shape(Shape::Rounded)
                 .muted()
-                .tooltip("Back to the keys it came with", None::<SharedString>)
+                .tooltip("Reset", None::<SharedString>)
                 .on_click(move |_, window, cx| {
                     shared.change(
                         |keys, base| {

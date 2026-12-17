@@ -3,8 +3,8 @@
 
 use fndn::{ActiveTheme as _, CardBody, tokens};
 use gpui::{
-    AnyElement, App, FontWeight, IntoElement, ParentElement as _, RenderOnce, SharedString,
-    Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, IntoElement, ParentElement as _, RenderOnce, SharedString, Styled as _,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 
 #[derive(IntoElement)]
@@ -99,16 +99,17 @@ impl RenderOnce for SettingRow {
                     .flex_1()
                     .min_w(px(if self.dense { 96. } else { 200. }))
                     .gap(px(2.))
-                    .child(
-                        div()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(colors.ink)
-                            .child(self.title),
-                    )
+                    // As fndn's settings recipe has them: the name in the
+                    // body's weight, what it does a size smaller.
+                    .child(div().text_color(colors.ink).child(self.title))
                     .when_some(self.hint, |name, hint| {
                         name.child(
                             div()
-                                .text_size(px(tokens::TEXT_XS))
+                                .text_size(px(if self.dense {
+                                    tokens::TEXT_XS
+                                } else {
+                                    tokens::TEXT_SM
+                                }))
                                 .text_color(colors.ink_2)
                                 .child(hint),
                         )

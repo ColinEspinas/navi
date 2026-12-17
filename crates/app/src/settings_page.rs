@@ -1,8 +1,8 @@
 //! The settings page: what the user can choose about the browser.
 //!
-//! It follows fndn's settings screen: the page's title, a strip of tabs that
-//! sorts the settings by what they are about, and under it cards whose rows
-//! each name a setting, say what it does and end with its control. What is
+//! It follows fndn's settings recipe: a list of sections beside a column of
+//! cards on the darker canvas, whose rows each name a setting, say in a line
+//! what it does and end with its control. What is
 //! easier shown than named, the theme and the layout, is chosen from small
 //! pictures of the window.
 //!
@@ -22,11 +22,12 @@ use crate::{
     blocking::{Blocking, Status},
     blocking_figures::{Days, Hosts, Legend, Shares, Total},
     blocking_panel::kept_out,
-    history_page, page_area,
+    history_page,
     passwords::Passwords,
     profile_mods::{self, StoppedViews},
     setting_row::SettingRow,
     shell::{Forgetting, Intent, IntentHandler},
+    sidebar,
     updating::Status as UpdateStatus,
 };
 use blocker::Ledger;
@@ -42,19 +43,29 @@ use browser_core::{
 };
 use choices::{Choices, window_picture};
 use fndn::{
-    ActiveTheme as _, AlertDialog, Button, ButtonSize, ButtonVariant, CardBody, InputGroup, Mode,
-    PageHeader, SegmentedControl, Select, Shape, Switch, Tabs, TextField, tokens,
+    ActiveTheme as _, AlertDialog, Button, ButtonSize, ButtonVariant, CardBody, GlideList, Icon,
+    IconName, InputGroup, Mode, SegmentedControl, Select, Shape, Switch, TextField, tokens,
 };
 use gpui::{
     AnyElement, App, ClickEvent, Entity, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, div, px,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 use group::Group;
 use passwords::PasswordsSettings;
 use std::rc::Rc;
 
 const SELECT_WIDTH: f32 = 176.;
+/// The list of sections, as wide as the sidebar's rows need for their names.
+const SECTIONS_WIDTH: f32 = 184.;
+/// The column of cards, a little narrower than fndn's 720px settings page:
+/// the list of sections stands beside it.
+const COLUMN_WIDTH: f32 = 640.;
+/// The room above the page's title.
+const TOP: f32 = 32.;
+const TITLE_HEIGHT: f32 = 28.;
+/// Between the list of sections and the cards.
+const GUTTER: f32 = 2. * tokens::SPACE_4;
 /// How many days the count of refusals is drawn for.
 const DAYS_DRAWN: usize = 30;
 /// How many of those refused most are named.
@@ -89,6 +100,17 @@ impl Section {
             Section::Passwords => "Passwords",
             Section::Mods => "Mods",
             Section::Shortcuts => "Shortcuts",
+        }
+    }
+
+    fn icon(self) -> IconName {
+        match self {
+            Section::General => IconName::SlidersHorizontal,
+            Section::Appearance => IconName::Palette,
+            Section::Privacy => IconName::EyeSlash,
+            Section::Passwords => IconName::Lock,
+            Section::Mods => IconName::Package,
+            Section::Shortcuts => IconName::Command,
         }
     }
 }
@@ -132,13 +154,13 @@ impl BlockingReport {
         };
         match (self.status, &self.fetched) {
             (Status::Off, _) => "Off.".into(),
-            (Status::Preparing, _) => "Getting the filter lists…".into(),
+            (Status::Preparing, _) => "Downloading filter lists…".into(),
             (Status::Following { .. }, Some(fetched)) => {
-                format!("Following {lists}, fetched {fetched}.").into()
+                format!("Using {lists}, updated {fetched}.").into()
             }
-            (Status::Following { .. }, None) => format!("Following {lists}.").into(),
+            (Status::Following { .. }, None) => format!("Using {lists}.").into(),
             (Status::Unavailable, _) => {
-                "The filter lists could not be fetched. Nothing is blocked.".into()
+                "Couldn't download the filter lists. Nothing is blocked.".into()
             }
         }
     }
@@ -340,7 +362,7 @@ impl SettingsPage {
                 Group::new().title("Startup"),
                 [SettingRow::new(
                     "Reopen tabs",
-                    "Start with the tabs that were open last time. Pinned tabs come back either way.",
+                    "Open last session's tabs on start. Pinned tabs always come back.",
                     Switch::new("restore-tabs", self.settings.restore_tabs)
                         .on_change(move |on, window, cx| reopen(usize::from(on), window, cx)),
                 )]
@@ -352,21 +374,18 @@ impl SettingsPage {
                 Group::new().title("Tabs"),
                 vec![SettingRow::new(
                     "Put tabs to sleep",
-                    "A tab you have not looked at for this long gives back the memory its page \
-                     holds, and loads again when you go to it. A tab that plays sound, films, \
-                     downloads or holds what you typed stays awake.",
+                    "Unload tabs you haven't used for this long. Tabs playing sound, \
+                     downloading or holding typed text stay loaded.",
                     sleep,
                 )],
             ),
             card(
-                Group::new()
-                    .title("Search")
-                    .description("From the command bar."),
+                Group::new().title("Search"),
                 vec![
                     SettingRow::new(
                         "Search engine",
                         format!(
-                            "Where a search goes. A bang sends one search elsewhere: !{} for {}.",
+                            "Bangs search another site once, like !{} for {}.",
                             engine.bang, engine.name
                         ),
                         engines,
@@ -381,11 +400,9 @@ impl SettingsPage {
             ),
             self.updates_card(update),
             card(
-                Group::new()
-                    .title("Languages")
-                    .description("What sites are told you read."),
+                Group::new().title("Language"),
                 vec![SettingRow::new(
-                    "Languages",
+                    "Preferred languages",
                     languages_hint(
                         &Languages::System
                             .of(&crate::system::language_tags())
@@ -403,16 +420,10 @@ impl SettingsPage {
         let is_default = self.default_browser?;
         let on_intent = self.on_intent.clone();
         let (hint, action) = if is_default {
-            ("Links you open in other programs open in Navi.", None)
+            ("Links from other apps open in Navi.", None)
         } else {
             (
-                if cfg!(windows) {
-                    "Links you open in other programs open in another browser. Make default opens \
-                     the system's settings, where you choose Navi."
-                } else {
-                    "Links you open in other programs open in another browser. The system asks \
-                     before it changes."
-                },
+                "Links from other apps open in another browser.",
                 Some(
                     Button::new("make-default-browser")
                         .label("Make default")
@@ -463,10 +474,9 @@ impl SettingsPage {
         ];
         if !matches!(status, UpdateStatus::Unavailable(_)) {
             rows.push(SettingRow::new(
-                "Update by itself",
-                "Look for a new version a few times a day, fetch it, and install it when Navi \
-                 starts again. Navi asks GitHub, where it is published, and tells it nothing \
-                 about you. Your profile and your mods are never touched.",
+                "Automatic updates",
+                "Download updates and install them on the next start. Navi only asks GitHub \
+                 for the version.",
                 Switch::new("update-by-itself", self.settings.update_by_itself)
                     .on_change(move |on, window, cx| update(usize::from(on), window, cx)),
             ));
@@ -525,58 +535,36 @@ impl SettingsPage {
             )
             .shape(Shape::Rounded)
             .on_change(self.change(|settings, choice| settings.motion = Motion::ALL[choice]));
-        let mut appearance_rows = vec![
-            SettingRow::new(
-                "Theme",
-                "Light, dark, or as your system is. Sites that have both follow.",
-                theme,
-            )
-            .tall(),
-        ];
+        let mut appearance_rows =
+            vec![SettingRow::new("Theme", "Sites with a dark mode follow it.", theme).tall()];
         // Only mods give themes: without one, there is nothing to choose.
         if !self.themes.is_empty() {
             appearance_rows.push(SettingRow::new(
                 "Colors",
-                "The browser's own, or those of a theme one of your mods gives.",
+                "Navi's colors, or a theme from your mods.",
                 self.colors(),
             ));
         }
         appearance_rows.push(SettingRow::new(
             "Motion",
-            "Reduced keeps fades and drops what travels across the screen.",
+            "Reduced keeps fades and removes movement.",
             motion,
         ));
-        let mut window_rows = vec![
-            SettingRow::new(
-                "Layout",
-                "Where the tabs are: listed in a sidebar, or along the top of the window.",
-                layouts,
-            )
-            .tall(),
-        ];
+        let mut window_rows =
+            vec![SettingRow::new("Layout", "Tabs in a sidebar or along the top.", layouts).tall()];
         // Without a sidebar the address is at the top already.
         if layout.has_sidebar() {
             let toggle = self.change(|settings, on| settings.address_on_top = on == 1);
             window_rows.push(SettingRow::new(
                 "Address bar at the top",
-                "Gives the address a bar of its own over the page. The sidebar keeps the tabs.",
+                "Show the address above the page. Tabs stay in the sidebar.",
                 Switch::new("address-on-top", self.settings.address_on_top)
                     .on_change(move |on, window, cx| toggle(usize::from(on), window, cx)),
             ));
         }
         vec![
-            card(
-                Group::new()
-                    .title("Appearance")
-                    .description("How the browser looks, and the sites in it."),
-                appearance_rows,
-            ),
-            card(
-                Group::new()
-                    .title("Window")
-                    .description("What stands around the page."),
-                window_rows,
-            ),
+            card(Group::new().title("Appearance"), appearance_rows),
+            card(Group::new().title("Window"), window_rows),
         ]
     }
 
@@ -614,9 +602,9 @@ impl SettingsPage {
     fn blocking(&self) -> Vec<AnyElement> {
         let toggle = self.change(|settings, on| settings.blocking = on == 1);
         let mut rows = vec![SettingRow::new(
-            "Block on every site",
-            "Requests the filter lists name are refused before they leave your computer. \
-             The eye in the address field has switches for the site you are on.",
+            "Block ads and trackers",
+            "Blocked requests never leave your computer. Change it per site from the eye in \
+             the address bar.",
             Switch::new("blocking", self.settings.blocking)
                 .on_change(move |on, window, cx| toggle(usize::from(on), window, cx)),
         )];
@@ -659,9 +647,8 @@ impl SettingsPage {
                         choice.checked_sub(1).map(|place| Region::ALL[place]);
                 }));
             rows.push(SettingRow::new(
-                "Another language",
-                "The lists of ads are made for sites in English. One more can be followed \
-                 for the sites of another language.",
+                "Regional list",
+                "Adds a filter list for sites in another language.",
                 regions,
             ));
         }
@@ -693,11 +680,11 @@ impl SettingsPage {
                 .map(|(place, (site, rule))| {
                     let block_again = block_again.clone();
                     let does = match rule {
-                        SiteRule::Exempt => "Nothing is blocked on this site.".to_string(),
+                        SiteRule::Exempt => "Nothing blocked.".to_string(),
                         SiteRule::LetsThrough(these) => {
                             let names: Vec<&str> =
                                 these.iter().map(|category| category.label()).collect();
-                            format!("Let through on this site: {}.", names.join(", "))
+                            format!("Allowed: {}.", names.join(", "))
                         }
                     };
                     SettingRow::new(
@@ -713,8 +700,8 @@ impl SettingsPage {
                 .collect();
             cards.push(card(
                 Group::new()
-                    .title("Sites")
-                    .description("Where the blocker does otherwise than everywhere."),
+                    .title("Site exceptions")
+                    .description("Sites with their own blocker rules."),
                 rows,
             ));
         }
@@ -815,7 +802,7 @@ impl SettingsPage {
         // As the card of what was refused: with nothing to list, its header
         // says so.
         if self.decided.is_empty() {
-            return card_of("No site was allowed or refused anything yet.").into_any_element();
+            return card_of("No site has asked yet.").into_any_element();
         }
         let mut rows: Vec<SettingRow> = self
             .decided
@@ -838,8 +825,8 @@ impl SettingsPage {
             .collect();
         let on_intent = self.on_intent.clone();
         rows.push(SettingRow::new(
-            "Forget all decisions",
-            "Every site asks again for what it wants. Nothing else changes.",
+            "Reset all",
+            "Every site asks again.",
             Button::new("forget-all-permissions")
                 .label("Forget all")
                 .size(ButtonSize::Sm)
@@ -848,25 +835,18 @@ impl SettingsPage {
                     on_intent(Intent::AskToForget(Forgetting::Decisions), window, cx)
                 }),
         ));
-        card(
-            card_of("What you allowed sites, and what you refused them."),
-            rows,
-        )
+        card(card_of("What you allowed or blocked for each site."), rows)
     }
 
     /// The card of the app links: the schemes the user has opened without
     /// asking, and the buttons that have each asked about again.
     fn app_links(&self) -> AnyElement {
-        let card_of = |description: &'static str| {
-            Group::new()
-                .title("Links for other programs")
-                .description(description)
-        };
+        let card_of =
+            |description: &'static str| Group::new().title("App links").description(description);
         // As the card of the permissions: with nothing to list, its header
         // says so.
         if self.settings.always_opened().next().is_none() {
-            return card_of("No kind of link opens its program without asking yet.")
-                .into_any_element();
+            return card_of("Links ask before opening an app.").into_any_element();
         }
         // A scheme is named by its place among them: the settings tell
         // them in the order they are shown.
@@ -884,50 +864,40 @@ impl SettingsPage {
                 let ask_again = ask_again.clone();
                 SettingRow::new(
                     format!("{scheme} links"),
-                    "Opened without asking. Forget this to be asked again.",
+                    "Opens its app without asking.",
                     Button::new(("ask-for-app-links", place))
-                        .label("Forget")
+                        .label("Ask again")
                         .size(ButtonSize::Sm)
                         .shape(Shape::Rounded)
                         .on_click(move |_, window, cx| ask_again(place, window, cx)),
                 )
             })
             .collect();
-        card(
-            card_of("The kinds of links that open their program without asking."),
-            rows,
-        )
+        card(card_of("Links that open their app without asking."), rows)
     }
 
-    /// The card of the downloads: how many are remembered, and the button
+    /// The row of the downloads: how many are remembered, and the button
     /// that has them forgotten, as the panel of the downloads does.
-    fn downloads(&self) -> AnyElement {
+    fn downloads(&self) -> SettingRow {
         let remembered = self.downloads_remembered;
         let on_intent = self.on_intent.clone();
-        card(
-            Group::new()
-                .title("Downloads")
-                .description("Kept on this computer only."),
-            vec![SettingRow::new(
-                "List of downloads",
-                match remembered {
-                    0 => "No download is remembered yet.".to_string(),
-                    1 => "1 download is remembered. Forgetting it leaves its file where it is."
-                        .to_string(),
-                    downloads => format!(
-                        "{downloads} downloads are remembered. Forgetting them leaves their \
-                         files where they are."
-                    ),
-                },
-                Button::new("forget-downloads")
-                    .label("Forget all")
-                    .size(ButtonSize::Sm)
-                    .shape(Shape::Rounded)
-                    .disabled(remembered == 0)
-                    .on_click(move |_, window, cx| {
-                        on_intent(Intent::AskToForget(Forgetting::Downloads), window, cx)
-                    }),
-            )],
+        SettingRow::new(
+            "Downloads",
+            match remembered {
+                0 => "No downloads yet.".to_string(),
+                1 => "1 download in the list. Clearing it keeps the file.".to_string(),
+                downloads => {
+                    format!("{downloads} downloads in the list. Clearing it keeps the files.")
+                }
+            },
+            Button::new("forget-downloads")
+                .label("Clear list")
+                .size(ButtonSize::Sm)
+                .shape(Shape::Rounded)
+                .disabled(remembered == 0)
+                .on_click(move |_, window, cx| {
+                    on_intent(Intent::AskToForget(Forgetting::Downloads), window, cx)
+                }),
         )
     }
 
@@ -936,14 +906,11 @@ impl SettingsPage {
     fn cookies(&self) -> AnyElement {
         let toggle = self.change(|settings, on| settings.block_third_party_cookies = on == 1);
         card(
-            Group::new()
-                .title("Cookies")
-                .description("What a site keeps on this computer to know you again."),
+            Group::new().title("Cookies"),
             vec![SettingRow::new(
                 "Block third-party cookies",
-                "A site that is only a part of the page you are on, as a frame, an ad or a \
-                 button, is kept from its cookies, so it cannot follow you from site to site. \
-                 Turn this off when something inside a page cannot keep you signed in.",
+                "Stops embedded ads, frames and buttons from following you across sites. \
+                 Turn it off if a sign-in inside a page fails.",
                 Switch::new(
                     "block-third-party-cookies",
                     self.settings.block_third_party_cookies,
@@ -1009,32 +976,28 @@ impl SettingsPage {
                 }
             });
         let hint = match chosen.server() {
-            _ if picking && !other => "Type the address of the server below, then Use. \
-                                       Until then, sites are looked up as before."
-                .to_string(),
-            None => "Through the name servers of the network you are on, encrypted when they \
-                     can be. When they cannot, the network sees the names of the sites you visit."
+            _ if picking && !other => {
+                "Enter the server's address below, then select Use.".to_string()
+            }
+            None => "Uses your network's DNS, encrypted when it can be. When it can't, your \
+                     network sees the sites you visit."
                 .to_string(),
             Some(server) => {
-                let (name, subject) = match server {
-                    DnsServer::Other(_) => ("that server", "That server"),
-                    named => (named.label(), named.label()),
+                let name = match server {
+                    DnsServer::Other(_) => "That server",
+                    named => named.label(),
                 };
                 format!(
-                    "Always through {name}, encrypted: the network you are on can neither see \
-                     nor change the names of the sites you visit. {subject} sees them. When it \
-                     cannot be reached, pages do not load."
+                    "Hides the sites you visit from your network. {name} sees them. If it's \
+                     unreachable, pages don't load."
                 )
             }
         };
         let keep = self.change(|settings, on| settings.keep_to_https = on == 1);
         let mut rows = vec![
             SettingRow::new(
-                "Always use secure connections",
-                concat!(
-                    "A site that cannot be reached over HTTPS is not loaded until you choose to ",
-                    "go on to it. Devices on your own network load either way."
-                ),
+                "Always use HTTPS",
+                "Asks before loading a site without HTTPS. Devices on your network load anyway.",
                 Switch::new("keep-to-https", self.settings.keep_to_https)
                     .on_change(move |on, window, cx| keep(usize::from(on), window, cx)),
             ),
@@ -1067,7 +1030,7 @@ impl SettingsPage {
             rows.push(
                 SettingRow::new(
                     "Server address",
-                    "Its DNS-over-HTTPS address, as the server's own page gives it.",
+                    "The DNS-over-HTTPS address from the server's website.",
                     div()
                         .flex()
                         .items_center()
@@ -1089,12 +1052,7 @@ impl SettingsPage {
                 .tall(),
             );
         }
-        card(
-            Group::new()
-                .title("Connections")
-                .description("How Navi reaches the sites you visit."),
-            rows,
-        )
+        card(Group::new().title("Connections"), rows)
     }
 
     fn privacy(&self, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
@@ -1138,45 +1096,44 @@ impl SettingsPage {
             self.connections(window, cx),
             self.permissions(),
             self.app_links(),
+            // What the browser keeps of where you went, on this computer
+            // only. Clearing is the one red-edged button: the filled red is
+            // kept for the dialog, where it is decided.
             card(
                 Group::new()
-                    .title("History")
-                    .description("Kept on this computer only."),
-                vec![SettingRow::new(
-                    "Visited pages",
-                    match remembered {
-                        0 => "No page is remembered yet.".to_string(),
-                        1 => "1 page is remembered, to complete what you type.".to_string(),
-                        pages => {
-                            format!("{pages} pages are remembered, to complete what you type.")
-                        }
-                    },
-                    Button::new("show-history")
-                        .label("Show history")
-                        .size(ButtonSize::Sm)
-                        .shape(Shape::Rounded)
-                        .on_click(show_history),
-                )],
-            ),
-            self.downloads(),
-            // The zone says what it is by its title and its red-edged button.
-            // The filled red is kept for the dialog, where it is decided.
-            card(
-                Group::new().title("Danger zone").danger().child(dialog),
-                vec![SettingRow::new(
-                    "Clear history",
-                    "Forget every page you visited. Open tabs, cookies and site data stay.",
-                    Button::new("clear-history")
-                        .label("Clear history")
-                        .size(ButtonSize::Sm)
-                        .shape(Shape::Rounded)
-                        .variant(ButtonVariant::DangerOutline)
-                        .disabled(remembered == 0)
-                        .on_click({
-                            let open = confirm(true);
-                            move |_, _, cx| open(cx)
-                        }),
-                )],
+                    .title("Browsing data")
+                    .description("Kept on this computer only.")
+                    .child(dialog),
+                vec![
+                    SettingRow::new(
+                        "History",
+                        match remembered {
+                            0 => "No pages yet.".to_string(),
+                            1 => "1 page, used to complete addresses.".to_string(),
+                            pages => format!("{pages} pages, used to complete addresses."),
+                        },
+                        Button::new("show-history")
+                            .label("Show")
+                            .size(ButtonSize::Sm)
+                            .shape(Shape::Rounded)
+                            .on_click(show_history),
+                    ),
+                    self.downloads(),
+                    SettingRow::new(
+                        "Clear history",
+                        "Removes every visited page. Tabs, cookies and site data stay.",
+                        Button::new("clear-history")
+                            .label("Clear history")
+                            .size(ButtonSize::Sm)
+                            .shape(Shape::Rounded)
+                            .variant(ButtonVariant::DangerOutline)
+                            .disabled(remembered == 0)
+                            .on_click({
+                                let open = confirm(true);
+                                move |_, _, cx| open(cx)
+                            }),
+                    ),
+                ],
             ),
         ]);
         cards
@@ -1299,49 +1256,90 @@ impl RenderOnce for SettingsPage {
                 cx,
             ),
         };
-        let tabs = Section::ALL
-            .iter()
-            .fold(
-                Tabs::new("settings-tabs", position(&Section::ALL, section)),
-                |tabs, section| tabs.tab(section.label()),
-            )
-            .on_change(move |choice, window, cx| {
-                on_intent(
-                    Intent::ShowSettingsSection(Section::ALL[choice]),
-                    window,
-                    cx,
-                )
-            });
+        let colors = cx.theme().colors();
 
+        // The sections, as the sidebar lists tabs: the one shown filled.
+        let mut sections = GlideList::new("settings-sections", px(sidebar::ROW_HEIGHT))
+            .gap(px(sidebar::ROW_GAP))
+            .radius(px(sidebar::ROW_RADIUS));
+        for (place, shown) in Section::ALL.into_iter().enumerate() {
+            let on_intent = on_intent.clone();
+            let chosen = shown == section;
+            sections = sections.row(
+                ("settings-section", place),
+                div()
+                    .id(("settings-section-row", place))
+                    .flex()
+                    .items_center()
+                    .gap(px(tokens::SPACE_2))
+                    .h_full()
+                    .px(px(tokens::SPACE_2))
+                    .rounded(px(sidebar::ROW_RADIUS))
+                    .font_weight(FontWeight::MEDIUM)
+                    .when(chosen, |row| row.bg(colors.hover_2))
+                    .text_color(if chosen { colors.ink } else { colors.ink_2 })
+                    .child(Icon::new(shown.icon()).size(px(16.)).color(if chosen {
+                        colors.ink
+                    } else {
+                        colors.ink_3
+                    }))
+                    .child(shown.label())
+                    .on_click(move |_, window, cx| {
+                        on_intent(Intent::ShowSettingsSection(shown), window, cx)
+                    }),
+            );
+        }
+
+        // The section list stays where it is; the cards beside it scroll.
         div()
-            .id("settings-page")
             .flex()
-            .flex_col()
-            .items_center()
+            .justify_center()
             .size_full()
-            .overflow_y_scroll()
+            .bg(colors.page)
             .text_size(px(tokens::TEXT_MD))
             .child(
                 div()
                     .flex()
-                    .flex_col()
-                    .flex_none()
-                    .w(px(page_area::COLUMN_WIDTH))
+                    .gap(px(GUTTER))
+                    .w(px(SECTIONS_WIDTH + GUTTER + COLUMN_WIDTH))
                     .max_w_full()
+                    .h_full()
                     .px(px(tokens::SPACE_6))
-                    .py(px(32.))
-                    .gap(px(tokens::SPACE_4))
-                    .child(PageHeader::new("Settings"))
-                    .child(tabs)
                     .child(
-                        // Flat groups need more room between them than
-                        // cards did to read as apart.
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(tokens::SPACE_6 + tokens::SPACE_2))
-                            .pt(px(tokens::SPACE_2))
-                            .children(cards),
+                            .flex_none()
+                            .w(px(SECTIONS_WIDTH))
+                            .pt(px(TOP))
+                            .gap(px(tokens::SPACE_4))
+                            .child(
+                                div()
+                                    .h(px(TITLE_HEIGHT))
+                                    .text_size(px(tokens::TEXT_XL))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child("Settings"),
+                            )
+                            .child(sections),
+                    )
+                    .child(
+                        div()
+                            .id("settings-cards")
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .overflow_y_scroll()
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(tokens::SPACE_4))
+                                    // The first card stands level with the
+                                    // first section.
+                                    .pt(px(TOP + TITLE_HEIGHT + tokens::SPACE_4))
+                                    .pb(px(48.))
+                                    .children(cards),
+                            ),
                     ),
             )
     }
@@ -1353,12 +1351,11 @@ fn suggestions_hint(engine: &SearchEngine) -> String {
     let name = &engine.name;
     if engine.suggests() {
         format!(
-            "Sends what you type in the command bar to {name} as you type it, to list the \
-             searches it suggests. A search with a bang goes to the site the bang names instead. \
-             Addresses and private tabs are never sent."
+            "Sends what you type to {name}, or to a bang's site. Addresses and private tabs \
+             are never sent."
         )
     } else {
-        format!("{name} has no suggestions to give: nothing is sent to it.")
+        format!("{name} doesn't offer suggestions.")
     }
 }
 
@@ -1423,8 +1420,8 @@ fn mod_hint(one: &Mod) -> String {
 /// system lists, as `system` writes them.
 fn languages_hint(system: &[String]) -> String {
     format!(
-        "Sites get your system's languages ({}), and spelling follows them. With English only, \
-         sites learn less about you. Applies after a restart.",
+        "Sent to sites and used for spelling: {}. English only tells sites less about you. \
+         Applies after a restart.",
         system.join(", ")
     )
 }
