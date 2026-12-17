@@ -314,7 +314,7 @@ fn told(
     let timing = if notice.showing {
         Timing::TOOLTIP
     } else {
-        Timing::FAST
+        Timing::FAST_OUT
     };
     let shown = motion::follow_from(
         key,

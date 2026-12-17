@@ -83,7 +83,11 @@ impl RenderOnce for Select {
         let shown = motion::follow(
             part("shown"),
             if is_open { 1. } else { 0. },
-            if is_open { Timing::POPUP } else { Timing::FAST },
+            if is_open {
+                Timing::POPUP
+            } else {
+                Timing::FAST_OUT
+            },
             window,
             cx,
         );

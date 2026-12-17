@@ -130,7 +130,7 @@ impl RenderOnce for AlertDialog {
             if self.open {
                 Timing::SLOW
             } else {
-                Timing::FAST
+                Timing::FAST_OUT
             },
             window,
             cx,

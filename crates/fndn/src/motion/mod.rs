@@ -90,8 +90,12 @@ pub struct Timing {
 impl Timing {
     /// No motion: the change is there at once.
     pub const NONE: Timing = Timing::fade(Duration::ZERO, EASE);
-    /// Hover and colour feedback; every popup's exit.
+    /// Hover and colour feedback.
     pub const FAST: Timing = Timing::fade(tokens::DURATION_FAST, EASE);
+    /// What leaves: a popup, a dialog, a card over the page. It goes in the
+    /// time of `FAST` on the curve it came with, fndn's `fast-out`: most of
+    /// it is gone in the first frames, which is when it is watched.
+    pub const FAST_OUT: Timing = Timing::fade(tokens::DURATION_FAST, tokens::EASING_OUT_STRONG);
     /// Small state changes: colour, opacity.
     pub const BASE: Timing = Timing::fade(tokens::DURATION_BASE, EASE);
     /// Tooltips.

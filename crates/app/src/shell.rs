@@ -2773,7 +2773,7 @@ impl Render for Shell {
             if self.bar.is_some() {
                 Timing::POPUP
             } else {
-                Timing::FAST
+                Timing::FAST_OUT
             },
             window,
             cx,
@@ -2785,7 +2785,7 @@ impl Render for Shell {
             if menu_open {
                 Timing::POPUP
             } else {
-                Timing::FAST
+                Timing::FAST_OUT
             },
             window,
             cx,
@@ -2801,7 +2801,7 @@ impl Render for Shell {
             if finding {
                 Timing::POPUP
             } else {
-                Timing::FAST.unless(self.find_at_once)
+                Timing::FAST_OUT.unless(self.find_at_once)
             },
             window,
             cx,
@@ -2821,7 +2821,11 @@ impl Render for Shell {
             "permission-prompt-shown",
             0.,
             if asking { 1. } else { 0. },
-            if asking { Timing::POPUP } else { Timing::FAST },
+            if asking {
+                Timing::POPUP
+            } else {
+                Timing::FAST_OUT
+            },
             window,
             cx,
         );
@@ -2847,7 +2851,7 @@ impl Render for Shell {
             if is_waited {
                 Timing::POPUP
             } else {
-                Timing::FAST
+                Timing::FAST_OUT
             },
             window,
             cx,
@@ -2872,7 +2876,12 @@ impl Render for Shell {
             "peek-shown",
             0.,
             if peeking { 1. } else { 0. },
-            if peeking { Timing::SLOW } else { Timing::FAST }.unless(with_its_tab),
+            if peeking {
+                Timing::SLOW
+            } else {
+                Timing::FAST_OUT
+            }
+            .unless(with_its_tab),
             window,
             cx,
         );

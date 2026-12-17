@@ -108,7 +108,7 @@ Motion follows fndn's motion book, and all of it goes through `fndn::motion`:
 - A change is a transition, never a replayed animation. `motion::follow`
   gives a value that goes where it is sent from wherever it is, so a fold
   toggled twice turns around instead of jumping.
-- Timings are the named ones of the design system (`Timing::FAST`, `MOVE`,
+- Timings are the named ones of the design system (`Timing::FAST`, `FAST_OUT`, `MOVE`,
   `REVEAL`, `POPUP`, `SLOW`, `GLIDE`), taken from its tokens.
 - What a key does moves as what the pointer does: a shortcut folds the
   sidebar, brings a tab or opens a card with the same transition as a click.

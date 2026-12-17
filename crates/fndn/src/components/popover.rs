@@ -126,7 +126,7 @@ impl RenderOnce for Popover {
             if self.open {
                 Timing::POPUP
             } else {
-                Timing::FAST
+                Timing::FAST_OUT
             },
             window,
             cx,
