@@ -47,24 +47,86 @@ pub type KeyEventHandle<'event> = *mut u8;
 /// Where the framework is, from the folder of a program in the bundle.
 const FRAMEWORK: &str = "Chromium Embedded Framework.framework/Chromium Embedded Framework";
 
-/// Loads Chromium from the application's bundle. Nothing of CEF may be
-/// called before. `helper` says the program is one of the engine's helper
-/// processes, which sit deeper in the bundle than the application itself.
-///
-/// The framework stays loaded for the life of the process.
-pub fn load_framework(helper: bool) -> Result<(), String> {
+/// Where the library that starts Chromium's sandbox is, from the same.
+const SANDBOX: &str = "Chromium Embedded Framework.framework/Libraries/libcef_sandbox.dylib";
+
+/// The bundle's `Contents/Frameworks`, from the program that runs. `helper`
+/// says the program is one of the engine's helper processes, which sit
+/// deeper in the bundle than the application itself.
+fn frameworks(helper: bool) -> Result<PathBuf, String> {
     let program = std::env::current_exe()
         .and_then(|program| program.canonicalize())
         .map_err(|error| format!("the program does not know where it is: {error}"))?;
     let folder = program.parent().unwrap_or(&program);
     // The application is in `Contents/MacOS`, beside `Contents/Frameworks`.
     // A helper is in a bundle of its own inside `Contents/Frameworks`.
-    let frameworks: PathBuf = if helper {
+    Ok(if helper {
         folder.join("../../..")
     } else {
         folder.join("../Frameworks")
-    };
-    let framework = frameworks.join(FRAMEWORK);
+    })
+}
+
+unsafe extern "C" {
+    fn dlopen(path: *const std::ffi::c_char, mode: std::ffi::c_int) -> *mut c_void;
+    fn dlsym(handle: *mut c_void, symbol: *const std::ffi::c_char) -> *mut c_void;
+}
+
+/// `dlopen`'s mode that resolves every symbol as the library loads.
+const RTLD_NOW: std::ffi::c_int = 2;
+
+/// Puts this helper process in Chromium's sandbox, for what the process is
+/// to do: a page's process, the graphics', the network's. To be called first
+/// thing in a helper, before Chromium is loaded; the sandbox holds until
+/// the process ends. A process that cannot be sandboxed must not go on.
+pub fn start_sandbox() -> Result<(), String> {
+    let library = frameworks(true)?.join(SANDBOX);
+    let path = CString::new(library.as_os_str().as_bytes())
+        .map_err(|_| format!("{} is no path to load from", library.display()))?;
+    // SAFETY: the path is a string that ends with a zero; the library is
+    // CEF's, and it is never unloaded.
+    let handle = unsafe { dlopen(path.as_ptr(), RTLD_NOW) };
+    if handle.is_null() {
+        return Err(format!(
+            "Chromium's sandbox could not be loaded from {}",
+            library.display()
+        ));
+    }
+    // SAFETY: a symbol of the library just loaded, named by a string that
+    // ends with a zero.
+    let initialize = unsafe { dlsym(handle, c"cef_sandbox_initialize".as_ptr()) };
+    if initialize.is_null() {
+        return Err(format!(
+            "{} does not start the sandbox: no cef_sandbox_initialize",
+            library.display()
+        ));
+    }
+    // SAFETY: the function's type in CEF's `include/cef_sandbox_mac.h`.
+    let initialize: unsafe extern "C" fn(
+        std::ffi::c_int,
+        *mut *mut std::ffi::c_char,
+    ) -> *mut c_void = unsafe { std::mem::transmute(initialize) };
+    // The sandbox reads the process's arguments, and is given them for the
+    // life of the process.
+    let args = Box::leak(Box::new(cef::args::Args::new()));
+    let main = args.as_main_args();
+    // SAFETY: the arguments of this process, as C has them, kept alive.
+    let context = unsafe { initialize(main.argc, main.argv) };
+    if context.is_null() {
+        Err("Chromium's sandbox could not be started".to_owned())
+    } else {
+        // Its context is kept, never destroyed: the sandbox is for good.
+        Ok(())
+    }
+}
+
+/// Loads Chromium from the application's bundle. Nothing of CEF may be
+/// called before. `helper` says the program is one of the engine's helper
+/// processes, which sit deeper in the bundle than the application itself.
+///
+/// The framework stays loaded for the life of the process.
+pub fn load_framework(helper: bool) -> Result<(), String> {
+    let framework = frameworks(helper)?.join(FRAMEWORK);
     let path = CString::new(framework.as_os_str().as_bytes())
         .map_err(|_| format!("{} is no path to load from", framework.display()))?;
     // SAFETY: the pointer is to a string that ends with a zero and lives

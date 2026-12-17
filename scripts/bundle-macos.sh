@@ -21,7 +21,7 @@ name="Navi"
 identifier="com.colinespinas.navi"
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)"
 
-for program in navi navi-helper; do
+for program in navi-app navi-helper; do
     if [ ! -x "$target/$program" ]; then
         echo "missing $target/$program: build first, with cargo build --$profile" >&2
         exit 1
@@ -127,7 +127,7 @@ EOF
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks" "$app/Contents/Resources"
 
-cp "$target/navi" "$app/Contents/MacOS/$name"
+cp "$target/navi-app" "$app/Contents/MacOS/$name"
 plist "$app/Contents/Info.plist" "$name" "$identifier" no
 
 # Symbolic links inside the framework are kept as they are.

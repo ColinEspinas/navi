@@ -27,8 +27,9 @@ serde.workspace = true
 serde_json.workspace = true
 # The origin of a frame that tells of its login forms.
 url = "2"
-# Without the default `sandbox` feature: on Windows the sandbox needs CEF's
-# bootstrap executable, which this application does not ship yet.
+# Without the default `sandbox` feature, which only changes how CEF's
+# wrapper is built: on Windows the sandbox comes from CEF's launcher (see
+# crates/windows-dll), on macOS each helper starts it (see `mac::start_sandbox`).
 cef = { version = "158.1.1", default-features = false }
 
 [target.'cfg(windows)'.dependencies]

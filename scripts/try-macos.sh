@@ -102,6 +102,18 @@ sleep 12
 shot 01-started
 sleep 8
 
+# Whether each helper process runs in Chromium's sandbox, as the system
+# tells it (`sandbox_check`, with no operation: whether there is one).
+for helper in $(pgrep -f "Navi Helper"); do
+    kind="$(ps -o command= -p "$helper" | grep -o -- "--type=[a-z-]*" | head -1)"
+    boxed="$(python3 -c "import ctypes, sys; print(ctypes.CDLL(\"/usr/lib/libSystem.dylib\").sandbox_check(int(sys.argv[1]), None, 0))" "$helper" 2>/dev/null)"
+    case "$boxed" in
+        1) echo "helper $helper ${kind:-(no type)}: sandboxed" ;;
+        0) echo "helper $helper ${kind:-(no type)}: NOT SANDBOXED" ;;
+        *) echo "helper $helper ${kind:-(no type)}: could not tell" ;;
+    esac
+done
+
 if kill -0 "$started" 2>/dev/null; then
     settle
     sleep 1

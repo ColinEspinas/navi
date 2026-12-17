@@ -287,7 +287,10 @@ version see the [README](../README.md); for how it is built, see
 - Filling: when the user goes into the name or password field of a login
   form with a press or a key, the list of logins for its origin opens under
   the field; choosing one fills both fields as typing would, so the page's
-  scripts hear it. Nothing is filled without the user choosing. A frame of
+  scripts hear it. The field keeps the keyboard: Down and Up move through
+  the list, Enter fills with the login highlighted, Escape closes it; with
+  none highlighted, Enter is the page's. Nothing is filled without the user
+  choosing. A frame of
   another origin inside the page is filled only with the logins of its own
   origin. The command "Fill password" (`fill-password`) fills the field the
   user was last in with the one login there is, or opens the list.

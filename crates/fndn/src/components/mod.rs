@@ -14,6 +14,7 @@ pub mod input_group;
 pub mod kbd;
 pub mod menu;
 pub mod option_row;
+pub mod page_header;
 pub mod password_input;
 pub mod popover;
 pub mod progress;

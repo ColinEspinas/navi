@@ -75,6 +75,9 @@ The short version. Every behaviour is described in
   links, no local addresses through WebRTC, nothing fetched ahead of the
   user. [docs/privacy.md](docs/privacy.md) says what this rests on and what
   it does not cover.
+- Pages run in Chromium's sandbox, on Windows and on macOS: a page that
+  takes over the process it runs in through a fault of Chromium holds only
+  that process.
 
 **In a page**
 - Find in page, zoom, print, full screen (`F11`), view source (`Ctrl+U`).
@@ -207,7 +210,10 @@ scripts/package-macos.sh   # the disk image, to give to someone else
 ```
 
 On Windows `scripts/package-windows.ps1` gathers the program and the engine's
-files into `dist/Navi`.
+files into `dist/Navi`. Only that package runs pages in Chromium's sandbox:
+its `navi.exe` is CEF's sandbox launcher, which runs the browser from
+`navi.dll`. `cargo run` runs `navi-app`, the same browser without the
+sandbox, for development.
 
 ```sh
 mise exec -- cargo test --workspace
@@ -230,7 +236,7 @@ The profile is `%LOCALAPPDATA%\Navi\profile` on Windows and
 
 ## How it is put together
 
-Six crates, each a small interface over what it hides:
+Seven crates, each a small interface over what it hides:
 
 | Crate | What it is |
 | --- | --- |
@@ -239,7 +245,8 @@ Six crates, each a small interface over what it hides:
 | `crates/engine` | The web engine: pages, where they go in the window, what happens in them, and which of their requests may leave. Nothing outside this crate knows Chromium. |
 | `crates/blocker` | Whether a request is for an ad, a tracker or an annoyance, what to hide in a page, the filter lists and the counts. No UI, no engine, no network. |
 | `crates/updater` | Updates: the signed manifest of a release, and putting the version it has in the place of the one installed, all of it or none. No engine and no network. |
-| `crates/app` | The shell: the window, the sidebar, the bars, the command bar, the built-in pages, and the loop that keeps the engine working. |
+| `crates/app` | The shell: the window, the sidebar, the bars, the command bar, the built-in pages, and the loop that keeps the engine working. A library, run by `navi-app` or, on Windows, by Chromium's sandbox launcher. |
+| `crates/windows-dll` | The browser as `navi.dll`, the library Chromium's sandbox launcher runs on Windows. Nothing else. |
 
 A few rules hold it together:
 

@@ -12,8 +12,8 @@ use browser_core::{
 };
 use fndn::{
     ActiveTheme as _, AlertDialog, Button, ButtonSize, ButtonVariant, Column, EmptyState,
-    EmptyStateSize, Icon, IconName, InputGroup, Select, Shape, Table, TextField, TextFieldEvent,
-    tokens,
+    EmptyStateSize, Icon, IconName, InputGroup, PageHeader, Select, Shape, Table, TextField,
+    TextFieldEvent, tokens,
 };
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FontWeight, Image,
@@ -145,34 +145,19 @@ impl Render for HistoryPage {
         let page = cx.weak_entity();
         let remembered = self.history.len();
 
-        let header = div()
-            .flex()
-            .flex_none()
-            .items_start()
-            .gap(px(tokens::SPACE_4))
-            // The page's one title.
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(px(tokens::TEXT_XL))
-                    .line_height(px(28.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("History"),
-            )
-            .child(
-                Button::new("clear-history")
-                    .icon(IconName::Trash)
-                    .label("Clear history")
-                    .size(ButtonSize::Sm)
-                    .shape(Shape::Rounded)
-                    .variant(ButtonVariant::Secondary)
-                    .disabled(remembered == 0)
-                    .on_click(cx.listener(|page, _, _, cx| {
-                        page.confirming = true;
-                        cx.notify();
-                    })),
-            );
+        let header = PageHeader::new("History").action(
+            Button::new("clear-history")
+                .icon(IconName::Trash)
+                .label("Clear history")
+                .size(ButtonSize::Sm)
+                .shape(Shape::Rounded)
+                .variant(ButtonVariant::Secondary)
+                .disabled(remembered == 0)
+                .on_click(cx.listener(|page, _, _, cx| {
+                    page.confirming = true;
+                    cx.notify();
+                })),
+        );
 
         let period = Period::ALL
             .iter()

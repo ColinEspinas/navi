@@ -1604,6 +1604,9 @@ impl Shell {
             PageEvent::Capturing { video, audio } => self.capturing(tab, video || audio),
             PageEvent::Sound(sound) => self.sleep_heard(tab, sound, cx),
             PageEvent::KeyPressed(press) => {
+                if self.login_list_key(&press, window, cx) {
+                    return self.settle(window, cx);
+                }
                 let command = self.keymap(cx).command_for(&keys::chord_of_press(&press));
                 if let Some(command) = command {
                     return self.run(command, window, cx);

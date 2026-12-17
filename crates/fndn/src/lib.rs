@@ -67,6 +67,7 @@ pub use components::{
     kbd::{Kbd, KbdVariant},
     menu::{MenuItem, MenuPanel},
     option_row::OptionRow,
+    page_header::PageHeader,
     password_input::PasswordInput,
     popover::Popover,
     progress::{Progress, ProgressSize},

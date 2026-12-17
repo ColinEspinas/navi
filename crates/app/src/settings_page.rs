@@ -40,7 +40,7 @@ use browser_core::{
 use choices::{Choices, window_picture};
 use fndn::{
     ActiveTheme as _, AlertDialog, Button, ButtonSize, ButtonVariant, CardBody, Kbd, Mode,
-    SegmentedControl, Select, Shape, Switch, Tabs, tokens,
+    PageHeader, SegmentedControl, Select, Shape, Switch, Tabs, tokens,
 };
 use gpui::{
     AnyElement, App, ClickEvent, Entity, FontWeight, InteractiveElement as _, IntoElement,
@@ -1206,14 +1206,7 @@ impl RenderOnce for SettingsPage {
                     .px(px(tokens::SPACE_6))
                     .py(px(32.))
                     .gap(px(tokens::SPACE_4))
-                    // The page's one title.
-                    .child(
-                        div()
-                            .text_size(px(tokens::TEXT_XL))
-                            .line_height(px(28.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("Settings"),
-                    )
+                    .child(PageHeader::new("Settings"))
                     .child(tabs)
                     .child(
                         // Flat groups need more room between them than

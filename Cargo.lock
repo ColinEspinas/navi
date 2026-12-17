@@ -6306,6 +6306,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "windows-dll"
+version = "0.1.0"
+dependencies = [
+ "browser",
+ "engine",
+]
+
+[[package]]
 name = "windows-future"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

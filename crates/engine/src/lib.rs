@@ -1037,6 +1037,17 @@ impl std::error::Error for StartError {}
 /// process), runs it and returns its exit code: the caller must then exit
 /// without doing anything else. Returns `None` in the application's process.
 ///
+/// Runs the engine in Chromium's sandbox, with what Chromium's sandbox
+/// launcher gave the process: on Windows, the launcher (`bootstrap.exe`,
+/// shipped as the application's program) loads the application as a
+/// library and gives it this. To be called before anything else of the
+/// engine, in every process. Without it, the helper processes are not
+/// sandboxed.
+#[cfg(windows)]
+pub fn use_sandbox(info: *mut std::ffi::c_void) {
+    backend::use_sandbox(info);
+}
+
 /// To be called first thing in the application's program: on macOS it is
 /// also what loads Chromium, without which nothing of the engine works. The
 /// application's program is never a helper there, and when Chromium cannot
@@ -1060,7 +1071,7 @@ pub fn run_subprocess() -> Option<i32> {
 /// nothing else: see `src/bin/navi-helper.rs`.
 pub fn run_helper() -> std::process::ExitCode {
     #[cfg(target_os = "macos")]
-    if let Err(error) = mac::load_framework(true) {
+    if let Err(error) = mac::start_sandbox().and_then(|()| mac::load_framework(true)) {
         eprintln!("{error}");
         return std::process::ExitCode::FAILURE;
     }

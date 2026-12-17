@@ -4,6 +4,20 @@ What the browser keeps sites from learning, what that rests on, what was
 watched working, and what it leaves out. The blocker is described in
 [architecture.md](architecture.md#blocking).
 
+Pages run in Chromium's sandbox, as Navi ships: the
+processes that run pages, and the one that draws them, are kept by the
+system from the files, the other programs and the network of the user, so
+that a page that takes one over through a fault of Chromium holds only that
+process. On Windows the program, `navi.exe`, is CEF's sandbox launcher,
+and the browser is a library it runs (`crates/windows-dll`): a program of
+our own cannot start sandboxed processes without being built as part of
+Chromium. On macOS each helper process starts the sandbox itself, from the
+library CEF ships in its framework. Watched working: on Windows, the pages
+run with the system's lowest integrity level, the drawing process with a
+low one, as in Chrome, and logins were saved and filled, WebGL ran and a
+video played; on a Mac, the system says every helper process is sandboxed,
+and pages, a peek and a mod's styles worked.
+
 What Chromium does by itself is cut down in the engine, behind its interface:
 the shell only says whether third-party cookies are refused, and gives the
 function that cleans an address.
@@ -20,11 +34,14 @@ function that cleans an address.
   network's name server itself, most often the router, and macOS answers
   that with a question to the user about finding devices on local networks.
   Preferences:
-  third-party cookies refused, WebRTC limited to the route the page itself
+  nothing typed in forms kept to be offered again, nor addresses or cards
+  (the browser offers its own saved logins), third-party cookies refused, WebRTC limited to the route the page itself
   takes, no prediction (no DNS lookup, connection, fetch or rendering ahead
   of the user), and sites that declare one owner kept apart. Chromium's own
   traffic was already off: sync, updates of its parts, the pings of links,
-  the measurements it sends its maker.
+  the measurements it sends its maker. Chromium installs no extension,
+  not even one another program names for Chrome in the system's registry;
+  its own PDF viewer still works.
 - `browser_core::tracking` is the pure part of cleaning an address: the
   names of the tracking parameters, and `clean`, which gives the address
   without them and touches nothing else in it. The engine asks it, through
@@ -42,6 +59,9 @@ and the partitioned cache, which show only in what does not happen. With
 preference, whether Chromium knows it, took it, and what it holds afterwards.
 
 What is not covered, and what it costs:
+
+- In a build run by hand on Windows (`navi-app`), pages are not sandboxed:
+  only a package made by `scripts/package-windows.ps1` is.
 
 - Nothing makes the browser look like another to a page that reads the
   machine. Sites that ignore Global Privacy Control are not held to it, and
