@@ -34,6 +34,7 @@ use crate::{
     pages::{self, Over, Pages},
     permission_prompt::{self, Asked, Choice, PermissionPrompt},
     profile::Profile,
+    quitting::{Closed, Quitting},
     settings_page::{BlockingReport, Section, SettingsPage},
     sidebar::Sidebar,
     sign_in_prompt::{self, SignInPrompt, SignInPromptEvent},
@@ -375,6 +376,8 @@ pub struct Shell {
     patience: dialog_prompt::Patience,
     /// Which app links are put to the user.
     app_links: AppLinks,
+    /// The pages asked to close because the browser was asked to.
+    quitting: Quitting,
     /// The number of the last app link put to the user.
     last_app_link: u64,
     /// What the prompt the keys are in is for.
@@ -505,13 +508,11 @@ impl Shell {
         })
         .detach();
         let shell = cx.weak_entity();
-        window.on_window_should_close(cx, move |_, cx| {
+        window.on_window_should_close(cx, move |window, cx| {
             // Nothing is lost if the shell is already gone.
-            let _ = shell.update(cx, |shell, cx| {
-                shell.save();
-                shell.blocking.read(cx).save();
-            });
-            true
+            shell
+                .update(cx, |shell, cx| shell.asked_to_close(window, cx))
+                .unwrap_or(true)
         });
 
         let downloads = profile.load_downloads();
@@ -562,6 +563,7 @@ impl Shell {
             waiting_seen: None,
             patience: dialog_prompt::Patience::default(),
             app_links: AppLinks::default(),
+            quitting: Quitting::default(),
             last_app_link: 0,
             typing: None,
             settings_section: Section::default(),
@@ -1249,15 +1251,22 @@ impl Shell {
                 if heard == Heard::Silenced {
                     return self.pages.answer_dialog(request, DialogAnswer::Dismiss);
                 }
+                // A page closed with the browser says what is closing.
+                let closing = dialog == Dialog::Leaving(Leaving::Closing);
+                let question = if closing && self.quitting.waits_on(tab) {
+                    Question::Quitting
+                } else {
+                    Question::Page(dialog.clone())
+                };
                 let asked = dialog_prompt::Asked {
                     site: site.to_string(),
-                    question: Question::Page(dialog.clone()),
+                    question,
                     message,
                     again: heard == Heard::Again,
                 };
                 // A tab closed from where it was not in view comes into
                 // view to ask whether the user would rather stay.
-                if dialog == Dialog::Leaving(Leaving::Closing) {
+                if closing {
                     self.session.activate(tab);
                 }
                 self.dialog_asked(tab, request, asked, window, cx);
@@ -1304,8 +1313,16 @@ impl Shell {
                 }
             }
             // The page closed: the user agreed to it, or a script closed
-            // the page a script opened.
-            PageEvent::Closed => self.session.close(tab),
+            // the page a script opened. Closed because the browser is
+            // closing, it leaves its tab: see [`Quitting`].
+            PageEvent::Closed => match self.quitting.closed(tab) {
+                Closed::OnItsOwn => self.session.close(tab),
+                Closed::Kept => self.session.put_to_sleep(tab),
+                Closed::Last => {
+                    self.session.put_to_sleep(tab);
+                    return self.quit(window, cx);
+                }
+            },
             PageEvent::DialogWithdrawn(request) => {
                 self.waiting
                     .retain(|waiting| waiting.request != Waited::Dialog(request));
@@ -1590,6 +1607,74 @@ impl Shell {
         self.asking.iter().find(|asking| asking.tab == tab.id())
     }
 
+    /// The user asks for the window to be closed: whether it may close now.
+    /// It may not while a page is still to have its say: see [`Quitting`].
+    fn asked_to_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.quitting.is_waiting() {
+            // Asked again while a page has the user asked whether to stay:
+            // the question stands, and is theirs to answer.
+            let asked = self.waiting.iter().any(|waiting| {
+                matches!(waiting.request, Waited::Dialog(_)) && self.quitting.waits_on(waiting.tab)
+            });
+            if asked {
+                return false;
+            }
+            // Asked again with nothing to answer: a page is slow to close,
+            // and the user is not kept waiting on it.
+            log::info!("the browser closes without waiting on its pages any longer");
+        } else {
+            let with_pages: Vec<TabId> = self
+                .session
+                .tabs()
+                .iter()
+                .filter(|tab| tab.has_working_page())
+                .map(|tab| tab.id())
+                .collect();
+            // A page whose tab was being closed has the user asked already:
+            // their answer to that is waited on, and it is not asked twice.
+            let asked_already: HashSet<TabId> = self
+                .waiting
+                .iter()
+                .filter(|waiting| match &waiting.prompt {
+                    WaitedPrompt::Dialog(prompt) => prompt.read(cx).is_about_closing(),
+                    WaitedPrompt::SignIn(_) => false,
+                })
+                .map(|waiting| waiting.tab)
+                .collect();
+            let asked: Vec<TabId> = with_pages
+                .into_iter()
+                .filter(|tab| asked_already.contains(tab) || self.pages.close_if_agreed(*tab))
+                .collect();
+            if !asked.is_empty() {
+                log::info!("the browser closes once {} page(s) agreed", asked.len());
+                self.quitting.ask(asked);
+                self.settle(window, cx);
+                return false;
+            }
+        }
+        self.save();
+        self.blocking.read(cx).save();
+        true
+    }
+
+    /// Closes the browser: every page asked has closed.
+    fn quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.save();
+        self.blocking.read(cx).save();
+        window.remove_window();
+    }
+
+    /// The user would rather stay on the page of a tab that was about to
+    /// close. If the browser was closing, it stays: see [`Quitting`].
+    fn stayed(&mut self, tab: TabId) {
+        self.quitting.stayed(tab);
+        // The page in view may have closed for a browser that stays: its
+        // tab wakes, as it would when gone to.
+        if let Some(active) = self.session.active_id() {
+            self.session.activate(active);
+        }
+    }
+
     /// Closes a tab the user asked to close. A page that says that what
     /// was done in it may be lost has them asked first, and its tab stays
     /// until they agree: see [`Pages::close_if_agreed`].
@@ -1667,12 +1752,16 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let shortcut = crate::navigation::shortcut(&self.keymap, Command::GoToPrompt);
+        let closing = asked.is_about_closing();
         let prompt = cx.new(|cx| DialogPrompt::new(asked, shortcut, window, cx));
         cx.subscribe_in(&prompt, window, move |shell, _, event, window, cx| {
             let told = match event {
                 DialogPromptEvent::Answered { answer, silence } => {
                     if *silence {
                         shell.patience.silence(tab);
+                    }
+                    if closing && matches!(answer, DialogAnswer::Dismiss) {
+                        shell.stayed(tab);
                     }
                     let answer = answer.clone();
                     Told::Answered(Box::new(move |pages| pages.answer_dialog(request, answer)))

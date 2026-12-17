@@ -26,6 +26,7 @@ mod page_menu;
 mod pages;
 mod permission_prompt;
 mod profile;
+mod quitting;
 mod setting_row;
 mod settings_page;
 mod shell;

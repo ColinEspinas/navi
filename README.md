@@ -76,8 +76,10 @@ Windows only for now. What works today:
   let to choose the words of the question before it is left. What a page in
   another tab says waits until the user goes to it. A tab whose page has
   unsaved work asks before it closes too, and comes into view to ask; a
-  page that closes itself takes its tab with it. Quitting the browser does
-  not ask. A page that asks again can be stopped from asking, with a
+  page that closes itself takes its tab with it. Closing the browser asks
+  the same of every page: it goes once each has closed, and stays if the
+  user stays on one, with the tabs of the pages that closed for it kept,
+  to load again when gone to. A page that asks again can be stopped from asking, with a
   checkbox in its prompt: what it asks after that is answered for it, as
   not agreed to, until the tab loads a page anew.
 - A link for another program (`mailto:`, a call, a meeting, an editor) is

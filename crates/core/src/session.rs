@@ -459,6 +459,21 @@ impl Session {
             .filter(move |tab| tab.id != id && !tab.pinned)
     }
 
+    /// Puts a tab to sleep: it keeps its address and its title, and no
+    /// page, as a tab that came back with the session and was not gone to
+    /// yet. It wakes when it is activated, the active tab too.
+    pub fn put_to_sleep(&mut self, id: TabId) {
+        if let Some(tab) = self.tab_mut(id) {
+            tab.awake = false;
+            tab.loading = false;
+            tab.progress = 0.;
+            tab.can_go_back = false;
+            tab.can_go_forward = false;
+            tab.stopped = None;
+            tab.failed = None;
+        }
+    }
+
     /// Makes a tab the active one, waking it if it was asleep.
     pub fn activate(&mut self, id: TabId) {
         let Some(tab) = self.tab_mut(id) else {
@@ -705,6 +720,21 @@ mod tests {
         let restored = Session::restore(saved);
         assert_eq!(urls(&restored), ["https://a.example", "https://b.example"]);
         assert_eq!(active_url(&restored), Some("https://b.example"));
+    }
+
+    #[test]
+    fn a_tab_put_to_sleep_keeps_its_place_and_wakes_when_gone_to() {
+        let (mut session, ids) = session_of(&["https://a.example", "https://b.example"]);
+        session.put_to_sleep(ids[1]);
+        let tab = session.tab(ids[1]).expect("the tab is kept");
+        assert!(!tab.is_awake() && !tab.has_page() && !tab.is_loading());
+        assert_eq!(urls(&session), ["https://a.example", "https://b.example"]);
+        // The active tab stays the active one, asleep, and wakes when it is
+        // gone to again.
+        assert_eq!(session.active_id(), Some(ids[1]));
+        session.activate(ids[1]);
+        let tab = session.tab(ids[1]).expect("the tab is kept");
+        assert!(tab.is_awake() && tab.is_loading());
     }
 
     #[test]

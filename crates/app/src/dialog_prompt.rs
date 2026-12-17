@@ -58,6 +58,9 @@ fn cut(words: &str, shown: usize) -> String {
 pub enum Question {
     /// What the page says or asks through the browser, in its own words.
     Page(Dialog),
+    /// The browser is closing, and the page says that what was done in it
+    /// may be lost: whether it is to close all the same.
+    Quitting,
     /// The page followed an app link: whether it is to be opened in another
     /// program, named where the system names it. The message is the link.
     AppLink { program: Option<String> },
@@ -78,6 +81,15 @@ pub struct Asked {
 }
 
 impl Asked {
+    /// Whether the user is asked if a page that may lose what was done in
+    /// it is to close: its tab was closed, or the browser is closing.
+    pub fn is_about_closing(&self) -> bool {
+        matches!(
+            self.question,
+            Question::Quitting | Question::Page(Dialog::Leaving(Leaving::Closing))
+        )
+    }
+
     /// The header: who speaks comes first, as it is what the words are to
     /// be weighed by.
     fn title(&self) -> String {
@@ -87,6 +99,7 @@ impl Asked {
         };
         let dialog = match &self.question {
             Question::Page(dialog) => dialog,
+            Question::Quitting => return "Close the browser?".to_string(),
             Question::AppLink { program } => {
                 return match program {
                     Some(program) => format!("Open {}?", cut(program, PROGRAM_SHOWN)),
@@ -112,6 +125,7 @@ impl Asked {
             Question::Page(Dialog::Leaving(Leaving::Closing)) => {
                 "What you changed in its page may not be saved.".to_string()
             }
+            Question::Quitting => "What you changed in this page may not be saved.".to_string(),
             Question::Page(Dialog::Leaving(_)) => {
                 "What you changed in it may not be saved.".to_string()
             }
@@ -136,8 +150,10 @@ impl Asked {
     /// What the answers are called: the one that does not agree, where
     /// there is one, and the one that does.
     fn answers(&self) -> (Option<&'static str>, &'static str) {
-        let Question::Page(dialog) = &self.question else {
-            return (Some("Cancel"), "Open");
+        let dialog = match &self.question {
+            Question::Page(dialog) => dialog,
+            Question::Quitting => return (Some("Stay"), "Close"),
+            Question::AppLink { .. } => return (Some("Cancel"), "Open"),
         };
         match dialog {
             Dialog::Notice => (None, "OK"),
@@ -237,6 +253,11 @@ impl EventEmitter<DialogPromptEvent> for DialogPrompt {}
 
 impl DialogPrompt {
     /// `shortcut` names the keys that bring the keyboard to the prompt.
+    /// See [`Asked::is_about_closing`].
+    pub fn is_about_closing(&self) -> bool {
+        self.asked.is_about_closing()
+    }
+
     pub fn new(
         asked: Asked,
         shortcut: Option<SharedString>,
@@ -665,6 +686,20 @@ mod tests {
             closing.words(),
             "What you changed in its page may not be saved."
         );
+        assert!(closing.is_about_closing() && !reloading.is_about_closing());
+    }
+
+    #[test]
+    fn a_page_that_keeps_the_browser_from_closing_says_so() {
+        let mut quitting = asked("example.org", Dialog::Leaving(Leaving::Closing), "");
+        quitting.question = Question::Quitting;
+        assert_eq!(quitting.title(), "Close the browser?");
+        assert_eq!(
+            quitting.words(),
+            "What you changed in this page may not be saved."
+        );
+        assert_eq!(quitting.answers(), (Some("Stay"), "Close"));
+        assert!(quitting.is_about_closing());
     }
 
     #[test]
