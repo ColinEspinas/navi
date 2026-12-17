@@ -7,18 +7,28 @@
 //! which action was pointed at or chosen, as an [`Intent`].
 //!
 //! While it is open the keys are the menu's: the arrows move over the
-//! actions that can be taken, Enter or Space takes the one they are on, and
-//! Escape closes the menu.
+//! actions that can be taken, Home and End go to the first and the last of
+//! them, a letter to the next one that starts with it, Enter or Space takes
+//! the one they are on, and Escape closes the menu.
+//!
+//! The menu is drawn by the browser, as menus are in the browsers of the
+//! systems that have no one look for them. It keeps the ways of the system
+//! it runs on all the same: see [`ASKED_ON_PRESS`].
 
 use crate::shell::{Intent, IntentHandler};
 use browser_core::Command;
 use engine::Edit;
 use fndn::{MenuItem, MenuPanel};
 use gpui::{
-    App, DispatchPhase, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent,
-    MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, RenderOnce, SharedString,
+    App, DispatchPhase, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
+    MouseDownEvent, MouseUpEvent, ParentElement, Pixels, Point, RenderOnce, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, canvas, div, prelude::FluentBuilder as _,
 };
+
+/// Whether a menu is asked for as the pointer's other button goes down,
+/// rather than as it comes up. Each system has its way, which its users'
+/// hands know: Windows asks on the way up, the others on the way down.
+pub const ASKED_ON_PRESS: bool = !cfg!(target_os = "windows");
 
 /// What an action of a menu does. Those of a tab's menu are done to that
 /// tab, those of a page's to the page it was asked in.
@@ -100,6 +110,42 @@ pub fn step(items: &[&Item], from: Option<usize>, forward: bool) -> Option<usize
     order.into_iter().find(|at| items[*at].enabled)
 }
 
+/// The first action of a menu that can be taken, counted through its
+/// groups: where the highlight is when the menu was asked for with the keys.
+pub fn first(groups: &[Vec<Item>]) -> Option<usize> {
+    let items: Vec<&Item> = groups.iter().flatten().collect();
+    step(&items, None, true)
+}
+
+/// The action a letter typed in a menu goes to: the next one after `from`
+/// that can be taken and whose label starts with it, around the ends.
+/// `None` when no action does: the highlight stays where it is.
+pub fn typed(items: &[&Item], from: Option<usize>, letter: char) -> Option<usize> {
+    let count = items.len();
+    let after = from.map_or(0, |from| from + 1);
+    let starts = |item: &Item| {
+        let first = item.label.chars().next();
+        first.is_some_and(|first| first.to_lowercase().eq(letter.to_lowercase()))
+    };
+    (0..count)
+        .map(|by| (after + by) % count)
+        .find(|at| items[*at].enabled && starts(items[*at]))
+}
+
+/// The letter a key types into a menu, if it types one alone.
+fn letter_of(event: &KeyDownEvent) -> Option<char> {
+    let keystroke = &event.keystroke;
+    let modifiers = keystroke.modifiers;
+    if modifiers.control || modifiers.alt || modifiers.platform || modifiers.function {
+        return None;
+    }
+    let mut typed = keystroke.key.chars();
+    match (typed.next(), typed.next()) {
+        (Some(letter), None) if letter.is_alphanumeric() => Some(letter),
+        _ => None,
+    }
+}
+
 #[derive(IntoElement)]
 pub struct ContextMenu {
     groups: Vec<Vec<Item>>,
@@ -149,12 +195,20 @@ impl RenderOnce for ContextMenu {
                 let intent = match event.keystroke.key.as_str() {
                     "down" => Intent::PointInMenu(step(&items, highlighted, true)),
                     "up" => Intent::PointInMenu(step(&items, highlighted, false)),
+                    "home" => Intent::PointInMenu(step(&items, None, true)),
+                    "end" => Intent::PointInMenu(step(&items, None, false)),
                     "enter" | "space" => match highlighted {
                         Some(action) => Intent::ChooseInMenu(action),
                         None => return,
                     },
                     "escape" => Intent::DismissMenu,
-                    _ => return,
+                    _ => match letter_of(event).map(|letter| typed(&items, highlighted, letter)) {
+                        // A letter no action starts with moves nothing, and
+                        // goes no further: the keys are the menu's.
+                        Some(None) => return cx.stop_propagation(),
+                        Some(to) => Intent::PointInMenu(to),
+                        None => return,
+                    },
                 };
                 cx.stop_propagation();
                 tell(intent, window, cx);
@@ -192,14 +246,22 @@ impl RenderOnce for ContextMenu {
                 menu.on_mouse_down_out(move |_, window, cx| {
                     dismiss(Intent::DismissMenu, window, cx)
                 })
-                // A press of the menu's button on the menu is the menu's,
-                // not that of what lies under it: see [`asked_under`].
-                // Heard as that is, and first, the menu being drawn last.
+                // The menu's button on the menu is the menu's, not that of
+                // what lies under it: see [`asked_under`]. Heard as that
+                // is, and first, the menu being drawn last.
                 .child(
                     canvas(
                         |_, _, _| (),
                         |bounds, _, window, _| {
                             window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
+                                if phase == DispatchPhase::Bubble
+                                    && event.button == MouseButton::Right
+                                    && bounds.contains(&event.position)
+                                {
+                                    cx.stop_propagation();
+                                }
+                            });
+                            window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
                                 if phase == DispatchPhase::Bubble
                                     && event.button == MouseButton::Right
                                     && bounds.contains(&event.position)
@@ -225,16 +287,45 @@ impl RenderOnce for ContextMenu {
     }
 }
 
+/// Has `place` ask for its menu with the pointer's other button, at the
+/// moment the system's own places do: see [`ASKED_ON_PRESS`]. `on_ask` is
+/// told where the pointer was. `under_menu` says that a menu is open, which
+/// the place then asks through: see [`asked_under`].
+pub fn asking<E: InteractiveElement + ParentElement>(
+    place: E,
+    under_menu: bool,
+    on_ask: impl Fn(Point<Pixels>, &mut Window, &mut App) + Clone + 'static,
+) -> E {
+    let on_press = on_ask.clone();
+    let on_release = on_ask.clone();
+    let place = place.on_mouse_down(MouseButton::Right, move |event, window, cx| {
+        // The menu takes the keys: the press gives them to nothing that
+        // lies under the place.
+        window.prevent_default();
+        if ASKED_ON_PRESS {
+            on_press(event.position, window, cx);
+        }
+    });
+    let place = if ASKED_ON_PRESS {
+        place
+    } else {
+        place.on_mouse_up(MouseButton::Right, move |event, window, cx| {
+            on_release(event.position, window, cx)
+        })
+    };
+    place.children(asked_under(under_menu, on_ask))
+}
+
 /// Has a place that has a menu of its own hear the menu's button while a
 /// menu is open, to be laid over that place by what draws it.
 ///
 /// An open menu keeps what is under it from the pointer, so that nothing
-/// lights up behind it, and a press beside it closes it. A press of the
-/// menu's button on another place that has a menu is more than that: it
-/// asks for that menu, and gets it in one press, as menus do everywhere.
-/// `on_ask` is told where the press was. Nothing when no menu is open:
-/// the place then hears the press itself.
-pub fn asked_under(
+/// lights up behind it, and a press beside it closes it. The menu's button
+/// on another place that has a menu is more than that: it asks for that
+/// menu, and gets it in one press, as menus do everywhere. `on_ask` is
+/// told where the pointer was. Nothing when no menu is open: the place then
+/// hears the button itself.
+fn asked_under(
     open: bool,
     on_ask: impl Fn(Point<Pixels>, &mut Window, &mut App) + 'static,
 ) -> Option<impl IntoElement> {
@@ -245,16 +336,30 @@ pub fn asked_under(
                 // No more of the place than is seen: a row scrolled out of
                 // its list is not under the pointer.
                 let seen = bounds.intersect(&window.content_mask().bounds);
-                window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-                    // After the menu heard of a press beside it, and closed.
-                    if phase == DispatchPhase::Bubble
-                        && event.button == MouseButton::Right
-                        && seen.contains(&event.position)
-                    {
-                        window.prevent_default();
-                        on_ask(event.position, window, cx);
-                    }
-                });
+                // After the menu heard of a press beside it, and closed.
+                if ASKED_ON_PRESS {
+                    window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                        if phase == DispatchPhase::Bubble
+                            && event.button == MouseButton::Right
+                            && seen.contains(&event.position)
+                        {
+                            window.prevent_default();
+                            on_ask(event.position, window, cx);
+                        }
+                    });
+                } else {
+                    // The button comes up before the window is drawn without
+                    // the menu that its going down closed: the place itself
+                    // is still kept from the pointer.
+                    window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                        if phase == DispatchPhase::Bubble
+                            && event.button == MouseButton::Right
+                            && seen.contains(&event.position)
+                        {
+                            on_ask(event.position, window, cx);
+                        }
+                    });
+                }
             },
         )
         .absolute()
@@ -278,5 +383,37 @@ mod tests {
         assert_eq!(step(&items, Some(1), false), Some(3));
         let none = [item(false)];
         assert_eq!(step(&none.iter().collect::<Vec<_>>(), None, true), None);
+    }
+
+    #[test]
+    fn a_menu_asked_for_with_the_keys_starts_on_its_first_action_that_can_be_taken() {
+        let item = |enabled| Item::new("", Action::CloseTab).enabled(enabled);
+        assert_eq!(
+            first(&[vec![item(false)], vec![item(true), item(true)]]),
+            Some(1)
+        );
+        assert_eq!(first(&[vec![item(false)]]), None);
+    }
+
+    #[test]
+    fn a_letter_goes_to_the_next_action_that_starts_with_it() {
+        let item =
+            |label: &'static str, enabled| Item::new(label, Action::CloseTab).enabled(enabled);
+        let items = [
+            item("Reload", true),
+            item("Copy address", true),
+            item("Cut", false),
+            item("Close", true),
+            item("Close other tabs", true),
+        ];
+        let items: Vec<&Item> = items.iter().collect();
+        // In either case, and past what cannot be taken.
+        assert_eq!(typed(&items, None, 'c'), Some(1));
+        assert_eq!(typed(&items, Some(1), 'C'), Some(3));
+        assert_eq!(typed(&items, Some(3), 'c'), Some(4));
+        // Around the end, and back to the one it is on when it is the only one.
+        assert_eq!(typed(&items, Some(4), 'c'), Some(1));
+        assert_eq!(typed(&items, Some(0), 'r'), Some(0));
+        assert_eq!(typed(&items, Some(0), 'x'), None);
     }
 }

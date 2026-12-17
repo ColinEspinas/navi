@@ -15,6 +15,7 @@ use crate::{
     app_link::is_app_link,
     background, hiding, keys,
     layout::{Arrangement, Placement},
+    menu_keys::MenuKeys,
     privacy, win32,
 };
 use cef::{args::Args, *};
@@ -28,7 +29,7 @@ use std::{
         Arc, OnceLock,
         atomic::{AtomicU32, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// One request of the application, waiting for the next pump.
@@ -144,6 +145,8 @@ struct Page {
     closing: bool,
     /// Where the page keeps what sites store.
     storage: Storage,
+    /// What the page's keys said about asking for its menu.
+    menu_keys: MenuKeys,
 }
 
 /// A load of a page that failed, for as long as Chromium's own document about
@@ -828,6 +831,7 @@ fn open(page: PageId, host: HostWindow, url: &str, storage: Storage) {
                 naming: None,
                 closing: false,
                 storage,
+                menu_keys: MenuKeys::default(),
             },
         )
     });
@@ -1483,8 +1487,15 @@ wrap_context_menu_handler! {
             }
             let Some(params) = params else { return };
             let pointed = pointed(params);
-            log::debug!("{:?} is asked for its menu: {pointed:?}", self.page);
-            send_page(self.page, PageEvent::MenuAsked(pointed));
+            let with_keys = state(|state| {
+                let page = state.pages.get_mut(&self.page);
+                page.is_some_and(|page| page.menu_keys.asked(Instant::now()))
+            });
+            log::debug!(
+                "{:?} is asked for its menu (with the keys: {with_keys}): {pointed:?}",
+                self.page
+            );
+            send_page(self.page, PageEvent::MenuAsked { pointed, with_keys });
         }
     }
 }
@@ -3260,9 +3271,29 @@ wrap_keyboard_handler! {
             _os_event: Option<&mut sys::MSG>,
             _is_keyboard_shortcut: Option<&mut c_int>,
         ) -> c_int {
-            let Some(event) = event.filter(|event| event.type_ == KeyEventType::RAWKEYDOWN) else {
-                return 0;
-            };
+            let Some(event) = event else { return 0 };
+            // What the keys say about the page's menu, should one be asked
+            // for next.
+            let key = event.windows_key_code;
+            match event.type_ {
+                KeyEventType::RAWKEYDOWN => {
+                    let shift = keys::has_shift(event.modifiers);
+                    state(|state| {
+                        if let Some(page) = state.pages.get_mut(&self.page) {
+                            page.menu_keys.pressed(key, shift);
+                        }
+                    });
+                }
+                KeyEventType::KEYUP => {
+                    state(|state| {
+                        if let Some(page) = state.pages.get_mut(&self.page) {
+                            page.menu_keys.released(key, Instant::now());
+                        }
+                    });
+                    return 0;
+                }
+                _ => return 0,
+            }
             let Some(press) = keys::key_press(event.windows_key_code, event.modifiers) else {
                 return 0;
             };

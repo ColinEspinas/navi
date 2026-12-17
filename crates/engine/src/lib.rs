@@ -64,6 +64,7 @@ mod background;
 mod hiding;
 mod keys;
 mod layout;
+mod menu_keys;
 mod privacy;
 mod win32;
 
@@ -595,9 +596,13 @@ pub enum PageEvent {
         total: u32,
     },
     /// The user asked for the menu of what they point at in the page, with
-    /// the other button of the pointer or the menu key. The engine shows no
+    /// the other button of the pointer or, `with_keys`, from the keyboard:
+    /// the place is then where they are in the page. The engine shows no
     /// menu of its own: what to offer is the application's.
-    MenuAsked(Pointed),
+    MenuAsked {
+        pointed: Pointed,
+        with_keys: bool,
+    },
     /// The page has the keyboard and the application did not give it: the
     /// user pressed in the page while something else had the keys.
     TookKeyboard,

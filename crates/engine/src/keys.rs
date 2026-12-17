@@ -18,6 +18,11 @@ pub fn key_press(virtual_key: i32, modifiers: u32) -> Option<KeyPress> {
     })
 }
 
+/// Whether Shift is held, by the flags of a key event of the engine.
+pub fn has_shift(modifiers: u32) -> bool {
+    modifiers & SHIFT_DOWN != 0
+}
+
 /// Escape pressed alone.
 pub fn escape() -> KeyPress {
     KeyPress {

@@ -445,6 +445,18 @@ impl Shell {
         cx.observe_window_activation(window, |shell, window, cx| {
             if window.is_window_active() {
                 shell.give_keyboard(window, cx);
+            } else if shell.menu.take().is_some() {
+                // A menu does not wait for a user who went to another
+                // window: none of the system's does.
+                cx.notify();
+            }
+        })
+        .detach();
+        // Nor does it stay where it was asked for while the window is made
+        // another size under it.
+        cx.observe_window_bounds(window, |shell, _, cx| {
+            if shell.menu.take().is_some() {
+                cx.notify();
             }
         })
         .detach();
@@ -1111,7 +1123,9 @@ impl Shell {
                 self.answering = None;
                 self.typing = None;
             }
-            PageEvent::MenuAsked(pointed) => self.open_menu(tab, pointed),
+            PageEvent::MenuAsked { pointed, with_keys } => {
+                self.open_menu(tab, pointed, with_keys);
+            }
             PageEvent::FullScreen(taken) => {
                 if !taken {
                     if self.full_screen == Some(tab) {
@@ -1705,7 +1719,10 @@ impl Shell {
     }
 
     /// Opens the menu of a tab's page, for what the user pointed at in it.
-    fn open_menu(&mut self, tab: TabId, pointed: Pointed) {
+    /// Asked for `with_keys`, it is there at once with its first action
+    /// under the highlight, as a menu of the system is: the next key takes
+    /// it or moves on.
+    fn open_menu(&mut self, tab: TabId, pointed: Pointed, with_keys: bool) {
         let Some(shown) = self.session.active().filter(|shown| shown.id() == tab) else {
             return;
         };
@@ -1713,14 +1730,16 @@ impl Shell {
             can_go_back: shown.can_go_back(),
             can_go_forward: shown.can_go_forward(),
         };
-        // Asked for with the pointer: it comes as a popup does.
-        self.by_keyboard = false;
+        // Asked for with the pointer, it comes as a popup does.
+        self.by_keyboard = with_keys;
+        let groups = page_menu::groups(&pointed, here, &self.keymap);
+        let highlighted = with_keys.then(|| context_menu::first(&groups)).flatten();
         self.menu = Some(Menu {
             tab,
             of_page: true,
             at: self.pages.in_window(pointed.at),
-            groups: page_menu::groups(&pointed, here, &self.keymap),
-            highlighted: None,
+            groups,
+            highlighted,
         });
     }
 

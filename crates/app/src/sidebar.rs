@@ -669,21 +669,13 @@ fn tab_row(
                 let on_intent = on_intent.clone();
                 move |_, window, cx| on_intent(Intent::Close(id), window, cx)
             })
-            // The other button asks for the tab's menu, where the pointer is.
-            .on_mouse_down(MouseButton::Right, {
-                let on_intent = on_intent.clone();
-                move |event, window, cx| {
-                    // The menu takes the keys: the press gives them to
-                    // nothing that lies under the tab.
-                    window.prevent_default();
-                    on_intent(Intent::OpenTabMenu(id, event.position), window, cx)
-                }
+            // The other button asks for the tab's menu, where the pointer
+            // is. With a menu open, it moves the menu here.
+            .map(|row| {
+                context_menu::asking(row, under_menu, move |at, window, cx| {
+                    on_intent(Intent::OpenTabMenu(id, at), window, cx)
+                })
             })
-            // With a menu open, the same press moves the menu here.
-            .children(context_menu::asked_under(
-                under_menu,
-                move |at, window, cx| on_intent(Intent::OpenTabMenu(id, at), window, cx),
-            ))
             .child(grip)
         })
         .into_any_element()
