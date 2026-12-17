@@ -285,8 +285,16 @@ A change to the browser made by its user or shared by someone else: to its looks
 _Avoid_: extension, plugin, add-on
 
 **Shipped mod**:
-A mod the browser comes with. It is part of the program: the user turns it off, or changes it in a copy of their own that stands in its place.
+A mod the browser comes with. It is part of the program: the user turns it off, or changes it in a copy of their own that stands in its place. One that shows itself, as a **Mod view** does, is off until the user turns it on.
 _Avoid_: built-in mod, default mod, core mod, system mod
+
+**View**:
+A part of the shell a mod draws: its script says what the view shows, with parts the browser draws as its own (rows, text, buttons, switches), and what it does when they are used. A view reaches only what the browser lends it.
+_Avoid_: widget, panel, component
+
+**Mod view**:
+The **View** a mod adds to the **Sidebar**, under the tabs. Each window runs its own, reading that window's tabs; the views of one mod share what it keeps. A layout without a sidebar shows none, nor does the **Rail**.
+_Avoid_: sidebar widget, block, applet
 
 **Site mod**:
 A mod that changes how a particular site looks or behaves.
