@@ -7,7 +7,7 @@
 use crate::shell::{Intent, IntentHandler};
 use browser_core::{Command, History, Keymap, address, history::Timestamp};
 use fndn::{
-    ActiveTheme as _, Icon, IconName, Kbd, Tooltip,
+    ActiveTheme as _, EmptyState, EmptyStateSize, Icon, IconName, Kbd, Tooltip,
     motion::{self, mix},
     tokens,
 };
@@ -34,6 +34,9 @@ const SITE_ICON: f32 = 20.;
 
 #[derive(IntoElement)]
 pub struct NewTabPage {
+    /// The tab is a private one: it says what that means, and shows nothing
+    /// of where the user has been.
+    private: bool,
     sites: Vec<Site>,
     edit_address: Option<SharedString>,
     on_intent: IntentHandler,
@@ -56,6 +59,7 @@ impl NewTabPage {
         on_intent: IntentHandler,
     ) -> Self {
         Self {
+            private: false,
             sites: history
                 .top_sites(now, SITES)
                 .into_iter()
@@ -73,6 +77,20 @@ impl NewTabPage {
                     }
                 })
                 .collect(),
+            edit_address: keymap
+                .chord_for(Command::EditAddress)
+                .map(|chord| chord.to_string().into()),
+            on_intent,
+        }
+    }
+}
+
+impl NewTabPage {
+    /// The page a private tab starts on.
+    pub fn private(keymap: &Keymap, on_intent: IntentHandler) -> Self {
+        Self {
+            private: true,
+            sites: Vec::new(),
             edit_address: keymap
                 .chord_for(Command::EditAddress)
                 .map(|chord| chord.to_string().into()),
@@ -116,7 +134,17 @@ impl RenderOnce for NewTabPage {
                 move |_, window, cx| on_intent(Intent::Run(Command::EditAddress), window, cx)
             });
 
-        let sites = if self.sites.is_empty() {
+        let sites = if self.private {
+            div().flex().justify_center().child(
+                EmptyState::new("This tab is private")
+                    .size(EmptyStateSize::Block)
+                    .icon(IconName::Detective)
+                    .hint(
+                        "Nothing of it is kept: no history, and what sites store is gone when \
+                         the last private tab closes. What you download stays.",
+                    ),
+            )
+        } else if self.sites.is_empty() {
             div()
                 .flex()
                 .justify_center()

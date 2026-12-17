@@ -572,6 +572,23 @@ impl Shell {
                 }
                 return self.open_bar(Listing::Places, window, cx);
             }
+            Command::NewPrivateTab => {
+                // As a new tab: one that went nowhere yet is used again.
+                let waiting = self
+                    .session
+                    .tabs()
+                    .iter()
+                    .find(|tab| tab.is_private() && tab.built_in() == Some(BuiltIn::NewTab))
+                    .map(|tab| tab.id());
+                match waiting {
+                    Some(tab) => self.session.activate(tab),
+                    None => {
+                        self.session
+                            .open_private(BuiltIn::NewTab.url(), Placement::End, true);
+                    }
+                }
+                return self.open_bar(Listing::Places, window, cx);
+            }
             Command::EditAddress => return self.open_bar(Listing::Places, window, cx),
             Command::FindInPage => {
                 // A page that stopped working has nothing to look in.
@@ -986,6 +1003,7 @@ impl Shell {
         let tab = pages::tab_of(page);
         // The last words of a page whose tab was closed, or went to a
         // built-in page, are not heard.
+        let private = self.session.tab(tab).is_some_and(|tab| tab.is_private());
         let Some(url) = self
             .session
             .tab(tab)
@@ -1023,13 +1041,18 @@ impl Shell {
         }
         match event {
             PageEvent::Title(title) => {
-                self.history.record_title(&url, &title);
-                self.history_changed();
+                // Where a private tab goes is not written down.
+                if !private {
+                    self.history.record_title(&url, &title);
+                    self.history_changed();
+                }
                 self.session.update(tab, PageUpdate::Title(title));
             }
             PageEvent::Url(new_url) => {
-                self.history.record_visit(&new_url, now());
-                self.history_changed();
+                if !private {
+                    self.history.record_visit(&new_url, now());
+                    self.history_changed();
+                }
                 self.session.update(tab, PageUpdate::Url(new_url));
             }
             PageEvent::Load {
@@ -1047,6 +1070,9 @@ impl Shell {
             PageEvent::Progress(progress) => {
                 self.session.update(tab, PageUpdate::Progress(progress))
             }
+            // The icons are shown wherever their site is named: that of a
+            // site seen in a private tab alone would tell of it.
+            PageEvent::Icon(_) if private => {}
             PageEvent::Icon(png) => self.remember_icon(address::site_of(&url), png, cx),
             PageEvent::Background(background) => self.pages.remember_background(tab, background),
             PageEvent::Zoomed(zoom) => self.tell_zoom(tab, zoom, cx),
@@ -1279,7 +1305,7 @@ impl Shell {
         self.session
             .tabs()
             .iter()
-            .find(|tab| tab.built_in() == Some(page))
+            .find(|tab| tab.built_in() == Some(page) && !tab.is_private())
             .map(|tab| tab.id())
     }
 
@@ -1962,7 +1988,10 @@ impl Shell {
             .iter()
             .map(|permission| permission_prompt::kept(*permission))
             .collect();
-        let named = named.filter(|_| !address::site_of(&origin).is_empty());
+        // In a private tab nothing decided before holds, and nothing is
+        // kept of what is decided there.
+        let private = self.session.tab(tab).is_some_and(|tab| tab.is_private());
+        let named = named.filter(|_| !private && !address::site_of(&origin).is_empty());
         let decided = named.as_ref().and_then(|named| {
             self.permissions
                 .decision_for(&origin, named.iter().copied())
@@ -2373,6 +2402,9 @@ impl Render for Shell {
                 Content::BuiltIn(self.history_page.clone().into_any_element())
             }
             // With no tab open, the window shows where a new one would start.
+            Some((tab, Some(BuiltIn::NewTab), _)) if tab.is_private() => Content::BuiltIn(
+                NewTabPage::private(&self.keymap, on_intent.clone()).into_any_element(),
+            ),
             Some((_, Some(BuiltIn::NewTab), _)) | None => Content::BuiltIn(
                 NewTabPage::new(
                     &self.history,

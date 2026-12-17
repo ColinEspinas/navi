@@ -59,6 +59,8 @@ pub enum Shown {
 #[derive(IntoElement)]
 pub struct AddressField {
     glyph: IconName,
+    /// The tab in view is a private one.
+    private: bool,
     text: SharedString,
     blocker: Option<BlockerHere>,
     shortcut: Option<SharedString>,
@@ -106,6 +108,7 @@ impl AddressField {
         };
         Self {
             glyph,
+            private: tab.is_some_and(|tab| tab.is_private()),
             text: text.to_string().into(),
             blocker,
             shortcut: shortcut(keymap, Command::EditAddress),
@@ -130,6 +133,7 @@ impl RenderOnce for AddressField {
         let colors = cx.theme().colors();
         let Self {
             glyph,
+            private,
             text,
             blocker,
             shortcut,
@@ -251,6 +255,22 @@ impl RenderOnce for AddressField {
                         .truncate()
                         .opacity(copy)
                         .child(text),
+                )
+            })
+            // The mark of a private tab, for the layouts that show no list
+            // of tabs to tell it by.
+            .when(private && copy > 0., |address| {
+                address.child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(4.))
+                        .opacity(copy)
+                        .text_size(px(tokens::TEXT_XS))
+                        .text_color(colors.ink_3)
+                        .child(Icon::new(IconName::Detective).size(px(14.)))
+                        .child("Private"),
                 )
             });
         let pill = div()

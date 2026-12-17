@@ -12,10 +12,11 @@ use browser_core::{Session, Tab};
 pub fn groups(session: &Session, tab: &Tab) -> Vec<Vec<Item>> {
     // A built-in page is shown once and has no address to give.
     let page = tab.built_in().is_none();
+    // A private tab is not kept, so there is nothing to pin.
     let pin = if tab.is_pinned() {
         Item::new("Unpin", Action::UnpinTab)
     } else {
-        Item::new("Pin", Action::PinTab)
+        Item::new("Pin", Action::PinTab).enabled(!tab.is_private())
     };
     // The pinned tabs stay when the others are closed: beside them alone, a
     // tab has no other to close.
@@ -140,6 +141,13 @@ mod tests {
                 row("Copy address", false)
             ]
         );
+    }
+
+    #[test]
+    fn a_private_tab_is_not_offered_to_be_pinned() {
+        let (mut session, _) = session_of(&["https://example.org/"]);
+        let private = session.open_private("https://example.com/", Placement::End, true);
+        assert_eq!(shown(&session, private)[0][2], row("Pin", false));
     }
 
     #[test]

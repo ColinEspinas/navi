@@ -52,8 +52,14 @@ impl TabFace {
         Self {
             id: tab.id(),
             title: tab.title().to_string().into(),
-            icon: icons.get(address::site_of(tab.url())).cloned(),
+            // A private tab is told apart at a glance, wherever it is in
+            // the list and however little of it shows.
+            icon: icons
+                .get(address::site_of(tab.url()))
+                .filter(|_| !tab.is_private())
+                .cloned(),
             glyph: match tab.built_in() {
+                _ if tab.is_private() => IconName::Detective,
                 Some(BuiltIn::NewTab) => IconName::AppWindow,
                 Some(BuiltIn::Settings) => IconName::Gear,
                 Some(BuiltIn::History) => IconName::ClockCounterClockwise,

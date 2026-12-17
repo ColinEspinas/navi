@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 pub enum Command {
     /// Opens the command bar to choose what a new tab shows.
     NewTab,
+    /// As `NewTab`, for a private tab: one that leaves nothing behind.
+    NewPrivateTab,
     CloseTab,
     ReopenClosedTab,
     NextTab,
@@ -69,6 +71,7 @@ impl Command {
     /// position in the tab list, which are only useful from a key.
     pub const LISTED: &[Command] = &[
         Command::NewTab,
+        Command::NewPrivateTab,
         Command::CloseTab,
         Command::ReopenClosedTab,
         Command::NextTab,
@@ -105,6 +108,7 @@ impl Command {
     pub fn label(self) -> &'static str {
         match self {
             Command::NewTab => "New tab",
+            Command::NewPrivateTab => "New private tab",
             Command::CloseTab => "Close tab",
             Command::ReopenClosedTab => "Reopen closed tab",
             Command::NextTab => "Next tab",

@@ -67,6 +67,10 @@ _Avoid_: discarded tab, suspended tab, unloaded tab
 The one tab whose page is shown. There is none when no tab is open, nor when the browser started with its pinned tabs alone and the user has not gone to one yet.
 _Avoid_: current tab, selected tab, focused tab
 
+**Private tab**:
+A tab that leaves nothing behind: its visits are not in the **History**, the **Session** does not keep it, and what sites store for it is kept apart from the other tabs' and gone when the last private tab closes. What it opens is private too. It is never a **Pinned tab**.
+_Avoid_: incognito tab, private window, guest
+
 **Pinned tab**:
 A tab the user chose to keep at hand. The pinned tabs come before the others in the list, stay open when the other tabs are closed together, and come back each time the browser starts, whether or not the rest of the session does.
 _Avoid_: favourite, bookmark, sticky tab

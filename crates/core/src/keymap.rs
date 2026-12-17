@@ -125,6 +125,7 @@ impl Keymap {
         let mut keymap = Self::default();
         let bindings = [
             ("ctrl-t", Command::NewTab),
+            ("ctrl-shift-n", Command::NewPrivateTab),
             ("ctrl-w", Command::CloseTab),
             ("ctrl-f4", Command::CloseTab),
             ("ctrl-shift-t", Command::ReopenClosedTab),
@@ -300,6 +301,14 @@ mod tests {
             .chord_for(Command::MoveTabLater)
             .map(ToString::to_string);
         assert_eq!(shown.as_deref(), Some("Ctrl+Shift+Page Down"));
+    }
+
+    #[test]
+    fn a_private_tab_has_a_chord_no_page_takes() {
+        let keymap = Keymap::standard();
+        let private = chord("ctrl-shift-n");
+        assert_eq!(keymap.command_for(&private), Some(Command::NewPrivateTab));
+        assert!(keymap.page_first().all(|chord| *chord != private));
     }
 
     #[test]

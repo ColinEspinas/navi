@@ -124,6 +124,17 @@ Windows only for now. What works today:
   other tabs leaves it open. A tab is moved among those of its kind only,
   and a new tab opens after the pinned ones. The pinned tabs come back at
   every start, for a user who starts without their other tabs too.
+- Private tabs: `Ctrl+Shift+N` opens a tab that leaves nothing behind.
+  Where it goes is not added to the history, the session does not keep it,
+  it is not reopened once closed, and what it decides about permissions is
+  not kept. What sites store for it (cookies, their storage, the cache) is
+  in memory only, apart from the other tabs', shared by the private tabs
+  open at one time and gone when the last of them closes. What a private
+  tab opens is private too. Sites are told and refused the same as
+  everywhere. A private tab wears a mark in place of its site's icon, and
+  the address field says "Private". What is downloaded stays, and stays
+  listed. It does not hide the user from the sites they visit, nor from
+  their network.
 - A page that stops working, because it crashed, ran out of memory or was
   ended from outside the browser, says so where it was, with a button that
   reloads it (`Ctrl+R` does the same). Its tab stays, and so do the others:
