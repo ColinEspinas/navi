@@ -352,9 +352,11 @@ version see the [README](../README.md); for how it is built, see
   time left of each, stops one, or shows one in its folder. A tab opened for
   a file alone closes by itself. The list is kept between runs, in
   `downloads.json` in the profile: the last hundred downloads, with where
-  their files are and how they ended, and nothing of where they came from.
-  One the browser was closed on comes back as not finished, and one whose
-  file was moved or deleted says so. A download is taken out of the list on
+  their files are and how they ended. Where one came from is kept only while
+  it is needed: for one that ended without its file, and never for a private
+  tab's. One the browser was closed on comes back as not finished, and one
+  whose file was moved or deleted says so. One that did not finish, failed or
+  was stopped can be downloaded again, from the start, in its place. A download is taken out of the list on
   its own, or all of them at once, there or in the settings; the files stay.
 
 ## When a page fails

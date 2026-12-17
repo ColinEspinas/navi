@@ -46,6 +46,8 @@ struct Row {
     progress: Option<f32>,
     /// Its file is where it was saved, to be shown there.
     has_file: bool,
+    /// It ended without its file, and can be fetched again.
+    again: bool,
 }
 
 impl Row {
@@ -57,6 +59,7 @@ impl Row {
             state: download.state(),
             progress: download.progress(),
             has_file: download.has_file(),
+            again: download.again().is_some(),
         }
     }
 
@@ -194,6 +197,14 @@ impl RenderOnce for DownloadsButton {
                         .tooltip("Show in folder", None::<SharedString>)
                         .on_click(send(Intent::RevealDownload, row.id))
                 });
+                let again = row.again.then(|| {
+                    tool(
+                        ("download-again", row.id as usize),
+                        IconName::ArrowClockwise,
+                    )
+                    .tooltip("Download again", None::<SharedString>)
+                    .on_click(send(Intent::DownloadAgain, row.id))
+                });
                 // One button, in one place: it stops the download, then has
                 // it forgotten.
                 let dismiss = tool(("dismiss-download", row.id as usize), IconName::X);
@@ -256,6 +267,7 @@ impl RenderOnce for DownloadsButton {
                             .gap(px(GAP))
                             .w(px(2. * TOOL + GAP))
                             .children(reveal)
+                            .children(again)
                             .child(dismiss),
                     )
             }));

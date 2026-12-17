@@ -674,6 +674,7 @@ impl Browser {
         &mut self,
         download: engine::DownloadId,
         name: &str,
+        from: Option<String>,
         cx: &mut Context<Self>,
     ) -> Begun {
         let going = self
@@ -689,6 +690,9 @@ impl Browser {
         let path = self.downloads.place(&directory, name, |path| path.exists());
         self.engine.save_download(download, &path);
         self.downloads.begin(download.0, path);
+        if let Some(url) = from {
+            self.downloads.fetched_from(download.0, url);
+        }
         self.profile.save_downloads(&self.downloads);
         cx.notify();
         let begun = self.downloads.iter().next().map(|begun| begun.name());
@@ -1044,7 +1048,9 @@ pub fn download_event(
     }
     browser.update(cx, |browser, cx| match event {
         engine::DownloadEvent::Asked { name, .. } => {
-            browser.download_asked(download, &name, cx);
+            // No window holds its page: whether it was private is not
+            // known, and where it came from is not kept.
+            browser.download_asked(download, &name, None, cx);
         }
         engine::DownloadEvent::Received {
             bytes,

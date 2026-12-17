@@ -283,6 +283,8 @@ pub enum Intent {
     CancelDownload(browser_core::downloads::DownloadId),
     /// Show this file where it is, in the system's file manager.
     RevealDownload(browser_core::downloads::DownloadId),
+    /// Fetches again a download that ended without its file.
+    DownloadAgain(browser_core::downloads::DownloadId),
     /// Forget this download, which has ended. Its file stays.
     ForgetDownload(browser_core::downloads::DownloadId),
     /// Forget the downloads that have ended.
@@ -1083,6 +1085,7 @@ impl Shell {
                     self.downloads_open = false;
                 }
             }
+            Intent::DownloadAgain(download) => self.download_again(download, window, cx),
             Intent::ForgetDownload(download) => {
                 self.browser.update(cx, |browser, cx| {
                     browser.forget_downloads(Some(download), cx)
@@ -1232,12 +1235,19 @@ impl Shell {
         match event {
             DownloadEvent::Asked {
                 page,
+                url,
                 name,
                 page_shows,
-                ..
             } => {
+                // Where a private tab's download came from is not kept.
+                let tab = pages::tab_of(page);
+                let from = self
+                    .session
+                    .tab(tab)
+                    .is_some_and(|tab| !tab.is_private())
+                    .then_some(url);
                 let begun = self.browser.update(cx, |browser, cx| {
-                    browser.download_asked(download, &name, cx)
+                    browser.download_asked(download, &name, from, cx)
                 });
                 let Begun::New(begun) = begun else {
                     return;
@@ -1246,7 +1256,6 @@ impl Shell {
                     tell(self, format!("Downloading {name}"), cx);
                 }
                 // The download is its page's: the page stays until it ends.
-                let tab = pages::tab_of(page);
                 self.pages.download_began(tab);
                 self.downloading.insert(download, tab);
                 if self.session.tab(tab).is_some() {
@@ -1290,6 +1299,47 @@ impl Shell {
     }
 
     /// Downloads were forgotten: an empty list has no panel to show.
+    /// Fetches again a download that ended without its file: it takes the
+    /// place of the one that did not finish. A page of the window that is
+    /// not private fetches it, the one shown first; without one, it is
+    /// opened in a tab, which closes when the download begins.
+    fn download_again(
+        &mut self,
+        download: browser_core::downloads::DownloadId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let browser = self.browser.read(cx);
+        let Some(url) = browser
+            .downloads()
+            .iter()
+            .find(|one| one.id() == download)
+            .and_then(|one| one.again())
+            .map(str::to_string)
+        else {
+            return;
+        };
+        self.browser.update(cx, |browser, cx| {
+            browser.forget_downloads(Some(download), cx)
+        });
+        let fetcher = self
+            .session
+            .in_view_id()
+            .into_iter()
+            .chain(self.session.tabs().iter().map(|tab| tab.id()))
+            .find(|&tab| {
+                self.pages.has_page(tab)
+                    && self.session.tab(tab).is_some_and(|tab| !tab.is_private())
+            });
+        match fetcher {
+            Some(tab) => self.pages.download(tab, &url),
+            None => {
+                self.session.open(url, Placement::End, false);
+                self.settle(window, cx);
+            }
+        }
+    }
+
     fn downloads_forgotten(&mut self, cx: &App) {
         self.downloads_open &= !self.browser.read(cx).downloads().is_empty();
     }

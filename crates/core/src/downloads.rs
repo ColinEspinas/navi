@@ -53,6 +53,9 @@ pub struct Download {
     state: DownloadState,
     /// Its file was not where it was saved, when last looked for.
     gone: bool,
+    /// Where it was fetched from, to fetch it again: never known of a
+    /// private tab's download.
+    url: Option<String>,
 }
 
 impl Download {
@@ -63,6 +66,17 @@ impl Download {
     /// Where the file is, or was to be.
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Where to fetch it again from: of a download that ended without its
+    /// file, when where it came from is known.
+    pub fn again(&self) -> Option<&str> {
+        match self.state {
+            DownloadState::Cancelled | DownloadState::Failed | DownloadState::Unfinished => {
+                self.url.as_deref()
+            }
+            DownloadState::Receiving | DownloadState::Saved => None,
+        }
     }
 
     /// The file's name, without its directory.
@@ -164,6 +178,10 @@ struct Kept {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     size: Option<u64>,
     state: DownloadState,
+    /// Where it came from, of one that ended without its file only: what
+    /// it is needed for, to fetch it again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    url: Option<String>,
 }
 
 /// The downloads the user made, newest first: those of this run, and those
@@ -198,6 +216,7 @@ impl Downloads {
                     ended => ended,
                 },
                 gone: false,
+                url: kept.url,
             })
             .collect();
         let mut downloads = Self { list };
@@ -218,6 +237,10 @@ impl Downloads {
                     path: download.path.clone(),
                     size: (download.state == DownloadState::Saved).then_some(download.received),
                     state: download.state,
+                    url: match download.state {
+                        DownloadState::Saved => None,
+                        _ => download.url.clone(),
+                    },
                 })
                 .collect(),
         }
@@ -269,9 +292,18 @@ impl Downloads {
                 per_second: 0,
                 state: DownloadState::Receiving,
                 gone: false,
+                url: None,
             },
         );
         self.forget_oldest();
+    }
+
+    /// Says where a download being received is fetched from, so that it
+    /// can be fetched again if it does not finish.
+    pub fn fetched_from(&mut self, id: DownloadId, url: String) {
+        if let Some(download) = self.receiving_mut(id) {
+            download.url = Some(url);
+        }
     }
 
     /// So many `bytes` of a download have arrived, `of` its whole size when
@@ -738,6 +770,31 @@ mod tests {
     }
 
     #[test]
+    fn a_download_that_did_not_finish_can_be_fetched_again() {
+        let again = |downloads: &Downloads| -> Vec<Option<String>> {
+            downloads
+                .iter()
+                .map(|download| download.again().map(str::to_string))
+                .collect()
+        };
+        let mut downloads = receiving(1, "big.iso");
+        downloads.fetched_from(1, "https://example.org/big.iso".into());
+        assert_eq!(again(&downloads), [None]);
+        assert_eq!(
+            again(&restarted(&downloads)),
+            [Some("https://example.org/big.iso".to_string())]
+        );
+        // Saved, where it came from is not needed, and not kept.
+        downloads.end(1, DownloadState::Saved);
+        assert_eq!(again(&downloads), [None]);
+        assert_eq!(downloads.snapshot().downloads[0].url, None);
+        // One of a private tab says nothing of where it came from.
+        let mut private = receiving(2, "secret.pdf");
+        private.end(2, DownloadState::Failed);
+        assert_eq!(again(&private), [None]);
+    }
+
+    #[test]
     fn a_download_the_browser_closed_on_comes_back_as_not_finished() {
         let mut downloads = receiving(1, "disk.iso");
         downloads.receive(1, MB, Some(900 * MB), MB);
@@ -843,6 +900,7 @@ mod tests {
             path: directory().join(name),
             size: Some(KB),
             state: DownloadState::Saved,
+            url: None,
         };
         let snapshot = DownloadsSnapshot {
             downloads: (0..DOWNLOADS_KEPT + 20)
