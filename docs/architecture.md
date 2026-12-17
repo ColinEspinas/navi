@@ -35,6 +35,15 @@ A few rules hold the design together:
 - **Views show and report.** The sidebar, the page area and the command bar
   are given what to show and say what the user asked for; they change nothing
   themselves.
+- **What can be a mod is one.** `browser_core::mods` reads manifests and says
+  what is in force: the search engines, the tracking parameters, the keymap.
+  The browser's own are manifests in `mods/`, compiled into the program and
+  read by the same code as the user's, so a feature that is a mod is one the
+  user can turn off, copy and change. The module reads no file: the shell's
+  `profile_mods` hands it the manifests of the profile's folder and reads
+  them again when the window comes back to the front. A manifest is followed
+  whole or not at all, and a mod whose file breaks goes on as it last read
+  well.
 
 ## Blocking
 

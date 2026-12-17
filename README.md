@@ -93,6 +93,18 @@ The short version. Every behaviour is described in
 - A link for another program (`mailto:`, a meeting, an editor) is never
   opened without asking.
 
+**Mods**
+- A mod is a folder with a `mod.json` in the profile. It adds sites to
+  search with their bangs, names tracking parameters to take out of links,
+  and gives keys to commands or takes them away.
+- The browser's own search engines and tracking parameters are mods too,
+  shipped in the program and written as anybody's: each can be turned off,
+  or copied and changed.
+- A mod is followed as soon as its file is saved and the browser is back in
+  front. One that cannot be followed goes on as it last worked, and says
+  what is wrong in the settings and in a file beside it.
+- How to write one: [docs/mods.md](docs/mods.md).
+
 **When something goes wrong**
 - A page that crashed says so where it was, with a button to reload it. The
   other tabs are not affected.
@@ -151,13 +163,14 @@ xattr -dr com.apple.quarantine /Applications/Navi.app
 | | |
 | --- | --- |
 | Windows | Works. |
-| macOS | New, on Apple silicon: it starts, shows pages and takes the keyboard, and has been used little. Its menus are still drawn by the browser, where they will be the system's own. |
+| macOS | New, on Apple silicon: it starts, shows pages and takes the keyboard, and has been used little. |
 | Linux | Not started. Pages will have to be drawn off screen there, as Wayland does not let one program's window sit inside another's. |
 
 Not built yet:
 
-- Mods, which the design is made for.
-- Changing the keymap from the settings.
+- Mods that restyle or script a site, add to the sidebar or change the
+  layout, and themes. What mods do today is in [docs/mods.md](docs/mods.md).
+- Changing the keymap from the settings: a mod does it for now.
 - A password store. Sign-in prompts ask again after a restart.
 - Going on to a site whose certificate is not trusted.
 - Taking up a download the browser was closed on.
@@ -239,6 +252,7 @@ More in the documents:
   motion, and how pages share the window with the interface.
 - [docs/privacy.md](docs/privacy.md): what sites are kept from learning, and
   what is not covered.
+- [docs/mods.md](docs/mods.md): how to write a mod.
 - [CONTEXT.md](CONTEXT.md): the vocabulary used in the code and the
   documents.
 

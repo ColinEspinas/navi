@@ -253,6 +253,26 @@ version see the [README](../README.md); for how it is built, see
   which says nothing of the user, and spelling checked in English. What
   sites are told changes at the next start, spelling at once.
 
+## Mods
+
+- A mod is a folder of the profile's `mods` folder with a `mod.json`. It
+  adds sites to search, each with its bang and, if the site has them at an
+  address of its own, its suggestions; names of tracking parameters to take
+  out of links; and keys, given to commands or taken from them.
+- The search engines and the tracking parameters the browser comes with are
+  shipped mods: part of the program, written as the user's are. **Copy to
+  change** puts a copy among the user's, which stands in the shipped one's
+  place from then on.
+- The Mods section of the settings lists the user's mods and the shipped
+  ones, each with what it adds and a switch. A mod that is off adds nothing.
+- The folder is read at the start, when the window comes back to the front
+  and when that section is shown: a mod edited elsewhere is followed without
+  a restart.
+- A manifest that cannot be followed changes nothing. Its mod goes on as it
+  last read well, the settings say what is wrong under its name, and so
+  does a `mod.error` beside the manifest until it is mended.
+- [mods.md](mods.md) is the guide for writing one.
+
 ## Starting the browser
 
 - Started with the address of a page or the path of a file, as another
@@ -262,9 +282,11 @@ version see the [README](../README.md); for how it is built, see
 
 ## Not built yet
 
-Not built yet: mods, changing the keymap, a password store, Linux and macOS.
-On macOS the menus are to be the system's own, as its users expect of every
-application; on Windows and Linux they stay the browser's, as they are in
+Not built yet: mods that change a site, the sidebar, the layout or the
+colours; changing the keymap from the settings, which a mod does for now; a
+password store; Linux.
+On macOS the menus are the system's own, as its users expect of every
+application; on Windows and Linux they are the browser's, as they are in
 the browsers of those systems.
 A download under way ends when the browser is closed: the list names it as
 not finished at the next start, and there is no way yet to take it up again.

@@ -244,6 +244,10 @@ _Avoid_: preferences, options, config
 A change to the browser made by its user or shared by someone else: to its looks, its layout, its keys or its behaviour.
 _Avoid_: extension, plugin, add-on
 
+**Shipped mod**:
+A mod the browser comes with. It is part of the program: the user turns it off, or changes it in a copy of their own that stands in its place.
+_Avoid_: built-in mod, default mod, core mod, system mod
+
 **Site mod**:
 A mod that changes how a particular site looks or behaves.
 _Avoid_: userscript, userstyle, boost
