@@ -75,6 +75,9 @@ The short version. Every behaviour is described in
   links, no local addresses through WebRTC, nothing fetched ahead of the
   user. [docs/privacy.md](docs/privacy.md) says what this rests on and what
   it does not cover.
+- Pages run in Chromium's sandbox, on Windows and on macOS: a page that
+  takes over the process it runs in through a fault of Chromium holds only
+  that process.
 
 **In a page**
 - Find in page, zoom, print, full screen (`F11`), view source (`Ctrl+U`).
