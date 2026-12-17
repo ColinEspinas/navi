@@ -37,8 +37,6 @@ const CORNER_SIDE: f32 = tokens::SPACE_2 + 16.;
 /// How far from the side the page starts at what floats there stands:
 /// no scroll bar is in the way.
 const CORNER_START: f32 = tokens::SPACE_2;
-/// How far what floats there rises as it comes, and sinks back as it goes.
-const FLOATING_RISE: f32 = 6.;
 /// The room what floats over the page's corner takes down from its top,
 /// with what separates it from a notice under it.
 const FLOATING_ROOM: f32 = find_bar::HEIGHT + tokens::SPACE_2;
@@ -105,7 +103,7 @@ impl Floating {
         if cx.theme().reduced_motion() {
             0.
         } else {
-            FLOATING_RISE * (1. - self.shown)
+            tokens::MOTION_ENTER_SHIFT * (1. - self.shown)
         }
     }
 }
