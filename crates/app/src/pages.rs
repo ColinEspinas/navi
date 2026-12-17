@@ -12,7 +12,7 @@ use browser_core::{
 use engine::Corners;
 use engine::{
     Credentials, DialogAnswer, DialogRequestId, Edit, Engine, HostWindow, Overlay, PageId,
-    PageLook, PermissionAnswer, PermissionRequestId, Rect, SignInRequestId, Storage, Zoom,
+    PermissionAnswer, PermissionRequestId, Rect, SignInRequestId, Storage, Zoom,
 };
 use gpui::{App, Bounds, Focusable as _, NativeView, Pixels, Point, Window};
 use std::{
@@ -121,14 +121,14 @@ impl Pages {
                     self.backgrounds.remove(tab);
                 }
                 PageOp::Show { tab } => self.engine.show_page(page_of(*tab)),
-                PageOp::HideAll => self.engine.hide_pages(),
+                PageOp::HideAll => self.engine.hide_pages(self.host),
                 PageOp::ShowAbove { tab } => {
                     // Not where the last one was: it is seen once the shell
                     // has drawn what it goes in, and said where.
                     self.place_above(None, 1.);
                     self.engine.show_page_above(page_of(*tab));
                 }
-                PageOp::HideAbove => self.engine.hide_page_above(),
+                PageOp::HideAbove => self.engine.hide_page_above(self.host),
             }
             self.live.apply(&op);
         }
@@ -198,6 +198,23 @@ impl Pages {
         }
     }
 
+    /// Whether the engine holds a page of `tab` for this window: open for a
+    /// tab, or kept for its downloads.
+    pub fn holds(&self, tab: TabId) -> bool {
+        self.live.open.contains(&tab) || self.outliving.contains(&tab)
+    }
+
+    /// Closes every page this window holds, as it closes: those kept for
+    /// their downloads stop them.
+    pub fn close_all(&mut self) {
+        for tab in self.live.open.iter().chain(&self.outliving) {
+            self.engine.close_page(page_of(*tab));
+        }
+        self.outliving.clear();
+        self.downloading.clear();
+        self.live = LivePages::default();
+    }
+
     /// Where the visible page goes: `bounds` in the window, at the window's scale.
     pub fn set_area(&mut self, bounds: Bounds<Pixels>, scale: f32) {
         self.origin = bounds.origin;
@@ -210,7 +227,7 @@ impl Pages {
         };
         if self.area != Some(area) {
             self.area = Some(area);
-            self.engine.set_page_area(area);
+            self.engine.set_page_area(self.host, area);
         }
     }
 
@@ -238,7 +255,7 @@ impl Pages {
         }
         if self.above != above {
             self.above = above;
-            self.engine.set_area_above(above);
+            self.engine.set_area_above(self.host, above);
         }
     }
 
@@ -258,7 +275,7 @@ impl Pages {
     pub fn set_inert(&mut self, inert: bool) {
         if self.inert != inert {
             self.inert = inert;
-            self.engine.set_pages_inert(inert);
+            self.engine.set_pages_inert(self.host, inert);
         }
     }
 
@@ -310,11 +327,6 @@ impl Pages {
     /// The colour a tab's page paints behind its content, if it names one.
     pub fn background(&self, tab: TabId) -> Option<[u8; 3]> {
         self.backgrounds.get(&tab).copied()
-    }
-
-    /// Changes how pages look where they have not decided for themselves.
-    pub fn set_look(&self, look: PageLook) {
-        self.engine.set_page_look(look);
     }
 
     /// Takes the keyboard back from the pages, for the shell.
@@ -426,7 +438,7 @@ impl Pages {
         if *place != overlay {
             *place = overlay;
             self.engine
-                .set_overlays(self.overlays.iter().flatten().copied().collect());
+                .set_overlays(self.host, self.overlays.iter().flatten().copied().collect());
         }
     }
 

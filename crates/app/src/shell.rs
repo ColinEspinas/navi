@@ -1,10 +1,16 @@
-//! The shell: the browser's window and everything in it but the pages.
+//! The shell: a window of the browser and everything in it but the pages.
 //!
-//! The shell holds what is true (the session, the history) and makes the rest
-//! follow. Everything the user can do arrives here in one of three forms: a
-//! [`Command`], run by a key or a button; an [`Intent`] from a view; an event
-//! from a page. Each changes the session, and [`Shell::settle`] then brings
-//! the pages, the keyboard and the saved profile in line with it.
+//! The shell holds what is true of its window (the session) and makes the
+//! rest follow. What all the windows share, the history and the settings
+//! among it, is the [`Browser`]'s: the shell holds it, and is drawn again
+//! when it changes. Everything the user can do arrives here in one of three
+//! forms: a [`Command`], run by a key or a button; an [`Intent`] from a view;
+//! an event from a page of the window. Each changes the session, and
+//! [`Shell::settle`] then brings the pages, the keyboard and the saved
+//! profile in line with it.
+//!
+//! A private window is a shell whose every tab is private: nothing of it is
+//! kept, and it closes with its last tab.
 //!
 //! A tab is on a site, whose page the engine draws, or on a built-in page
 //! (the new tab page, the settings), which the shell draws in the same place.
@@ -22,8 +28,8 @@ use crate::{
     address_field::{AddressField, BlockerHere, Shown},
     app_links::AppLinks,
     app_menu, appearance,
-    blocking::{Blocking, Guard},
     blocking_panel::{self, BlockingPanel},
+    browser::{self, Begun, Browser, BrowserEvent, Closing},
     command_bar::{CommandBar, CommandBarEvent, Listing},
     context_menu::{self, Action, ContextMenu},
     dialog_prompt::{self, DialogPrompt, DialogPromptEvent, Heard, Question},
@@ -40,8 +46,6 @@ use crate::{
     pages::{self, Over, Pages},
     peek_card::{self, PeekCard, Peeked},
     permission_prompt::{self, Asked, Choice, PermissionPrompt},
-    profile::Profile,
-    profile_mods::ProfileMods,
     quitting::{Closed, Quitting},
     search_suggestions::{self, SearchSuggestions},
     settings_page::{BlockingReport, Section, SettingsPage},
@@ -54,23 +58,21 @@ use crate::{
     tab_strip::TabStrip,
     top_bar::TopBar,
     update_button::UpdateButton,
-    updating::{Readied, Status as UpdateStatus, Updating},
+    updating::{Readied, Status as UpdateStatus},
     window_controls::{self, window_controls},
 };
 use browser_core::{
-    BuiltIn, Command, Downloads, History, Keymap, Permissions, Placement, Session, Settings, Tab,
-    TabId,
-    address::{self, Search},
+    BuiltIn, Command, Keymap, Placement, Session, Settings, Tab, TabId, address,
     calendar::Clock,
     downloads::DownloadState,
-    permissions::{self, Decision},
+    permissions::Decision,
     session::{self, PageUpdate},
     settings::{Side, Top},
     suggest::{self, Sources, Suggestion},
 };
 use engine::{
-    Dialog, DialogAnswer, DialogRequestId, DownloadEnd, DownloadEvent, DownloadId, Edit, Editable,
-    Engine, FetchError, FetchId, HostWindow, Leaving, LoadFailure, PageEvent, PageId, Permission,
+    Dialog, DialogAnswer, DialogRequestId, DownloadEvent, DownloadId, Edit, Editable, Engine,
+    FetchError, FetchId, HostWindow, Leaving, LoadFailure, PageEvent, PageId, Permission,
     PermissionAnswer, PermissionRequestId, Pointed, SignInRequestId, Stoppage, Zoom,
 };
 use fndn::{
@@ -81,19 +83,15 @@ use fndn::{
 use gpui::SharedString;
 use gpui::{
     AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Focusable as _,
-    Image, ImageFormat, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
-    Pixels, Point, Render, Styled as _, Window, anchored, deferred, div,
-    prelude::FluentBuilder as _, px,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Point, Render,
+    Styled as _, Window, WindowHandle, anchored, deferred, div, prelude::FluentBuilder as _, px,
 };
 use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
-    sync::Arc,
     time::Duration,
 };
 
-/// How many site icons are kept before those of closed sites are let go.
-const ICONS_KEPT: usize = 256;
 /// How many places to go the command bar offers.
 const SUGGESTIONS: usize = 7;
 /// How long changes wait before they are written to the profile, so that a
@@ -185,7 +183,7 @@ const GUTTER: f32 = 8.;
 const WINDOW_TITLE: &str = "Navi";
 
 /// Where the question about the downloads that have not ended stands, as
-/// the browser is asked to close.
+/// the window is asked to close.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DownloadsAtQuit {
     NotAsked,
@@ -365,22 +363,13 @@ impl Menu {
 }
 
 pub struct Shell {
+    /// What all the windows share.
+    browser: Entity<Browser>,
     engine: Rc<Engine>,
+    /// This window, as the browser knows it.
+    handle: WindowHandle<Shell>,
     session: Session,
-    history: History,
-    keymap: Keymap,
-    /// The mods of the profile, the browser's own among them.
-    mods: ProfileMods,
-    /// The sites the mods have the command bar search, a plain search
-    /// going to the one the settings choose.
-    search: Search,
-    settings: Settings,
     pages: Pages,
-    profile: Profile,
-    /// The icons of sites, as their pages reported them, by site. Kept by
-    /// site and not by tab: a page brought back by Back does not report its
-    /// icon again.
-    icons: HashMap<String, Arc<Image>>,
     command_bar: Entity<CommandBar>,
     find_bar: Entity<FindBar>,
     /// The tab whose page the find bar is open for.
@@ -393,33 +382,16 @@ pub struct Shell {
     /// The find bar goes at once: the page it was over is no longer in view.
     find_at_once: bool,
     history_page: Entity<HistoryPage>,
-    blocking: Entity<Blocking>,
-    /// Keeps the browser up to date.
-    updating: Entity<Updating>,
-    /// The user asked to quit and start again on the version that is
-    /// ready.
-    restart_to_update: bool,
-    /// The sites the user went on to though their certificate is not
-    /// trusted, as the engine has them, until the browser quits: the
-    /// address field says so of their pages.
-    trusted_anyway: HashSet<String>,
-    /// Whether Navi is the system's browser, as last asked: when the
-    /// browser started and each time its window came back to the front,
-    /// which it does after the system asked the user.
-    is_default_browser: Option<bool>,
     /// Links dragged over the window, while they are.
     links_over: Option<LinksOver>,
     /// How many drags of links there were: tells one from the next.
     link_drags: u64,
-    /// What the user is asked before the browser closes on downloads that
-    /// have not ended: `Asking` while the question is up, `Agreed` once
-    /// they said to quit all the same.
+    /// What the user is asked before the window closes on downloads that
+    /// have not ended, which would stop: `Asking` while the question is up,
+    /// `Agreed` once they said to close all the same.
     downloads_at_quit: DownloadsAtQuit,
     /// What the user is asked whether to forget, while the question is up.
     asking_to_forget: Option<Forgetting>,
-    /// Counts the changes to what the history page shows: the history and
-    /// the icons of its sites.
-    visits_revision: u64,
     /// What the command bar lists, while it is open.
     bar: Option<Listing>,
     /// What the search engine suggests for the text in the command bar, for
@@ -434,9 +406,8 @@ pub struct Shell {
     notice: Option<PageNotice>,
     /// The tab whose page the blocker's panel is open for.
     blocking_panel: Option<TabId>,
-    /// The files kept from pages, in this run and in the ones before.
-    downloads: Downloads,
-    /// The tab each download under way was asked for in.
+    /// The tab each download under way was asked for in, of the downloads
+    /// begun in this window.
     downloading: HashMap<DownloadId, TabId>,
     /// The panel of the downloads is open.
     downloads_open: bool,
@@ -448,8 +419,6 @@ pub struct Shell {
     /// The window was made to fill the screen for either, and goes back to
     /// what it was when the screen is given back.
     window_filled: bool,
-    /// What the user decided sites may do.
-    permissions: Permissions,
     /// What pages ask and the user has not answered, the oldest first.
     asking: Vec<Asking>,
     /// The prompt last shown and the tab it was over, kept while it leaves.
@@ -485,7 +454,7 @@ pub struct Shell {
     patience: dialog_prompt::Patience,
     /// Which app links are put to the user.
     app_links: AppLinks,
-    /// The pages asked to close because the browser was asked to.
+    /// The pages asked to close because the window was asked to.
     quitting: Quitting,
     /// The number of the last app link put to the user.
     last_app_link: u64,
@@ -502,45 +471,50 @@ pub struct Shell {
     settings_section: Section,
     window_title: String,
     save_scheduled: bool,
-    history_unsaved: bool,
-}
-
-/// What the browser read of the profile before it started its engine, and
-/// the shell goes on with.
-pub struct Opened {
-    pub profile: Profile,
-    pub settings: Settings,
-    pub mods: ProfileMods,
-    /// What keeps ads and trackers out of pages.
-    pub guard: Arc<Guard>,
-    /// The versions of the browser fetched for this profile.
-    pub updates: updater::Updates,
-    /// The browser as it is installed, or why it cannot update itself.
-    pub install: Result<updater::Install, updater::NotUpdatable>,
 }
 
 impl Shell {
+    /// The shell of a window just opened: the main window, whose tabs are
+    /// the session kept between runs, or a private one.
     pub fn new(
-        engine: Rc<Engine>,
+        browser: Entity<Browser>,
+        private: bool,
         host: HostWindow,
-        opened: Opened,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let Opened {
-            profile,
-            settings,
-            mods,
-            guard,
-            updates,
-            install,
-        } = opened;
-        let keymap = mods.mods().keymap(browser_core::Keyboard::here());
-        engine.reserve_keys(keymap.reserved().map(keys::press_of_chord));
-        engine.take_unused_keys(keymap.page_first().map(keys::press_of_chord));
-        let search = mods.mods().search(settings.search());
+        let handle = window
+            .window_handle()
+            .downcast::<Shell>()
+            .expect("the window is the shell's");
+        browser.update(cx, |browser, _| browser.window_opened(handle, private));
+        let shared = browser.read(cx);
+        let engine = shared.engine().clone();
+        let session = match private {
+            // A private window starts on a private tab of its own, ready to
+            // go somewhere.
+            true => {
+                let mut session = Session::private(shared.tab_ids());
+                session.open(BuiltIn::NewTab.url(), Placement::End, true);
+                session
+            }
+            false => shared
+                .profile()
+                .load_session(shared.settings().restore_tabs, shared.tab_ids()),
+        };
+        let shortcuts = shortcuts_of(shared.keymap());
+        // What all windows share is drawn again in each when it changes.
+        cx.observe(&browser, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&browser, |shell, browser, event, cx| match event {
+            BrowserEvent::KeymapChanged => {
+                let shortcuts = shortcuts_of(browser.read(cx).keymap());
+                shell
+                    .command_bar
+                    .update(cx, |bar, _| bar.set_shortcuts(shortcuts));
+            }
+        })
+        .detach();
 
-        let shortcuts = shortcuts_of(&keymap);
         let command_bar = cx.new(|cx| CommandBar::new(shortcuts, window, cx));
         cx.subscribe_in(&command_bar, window, Self::bar_event)
             .detach();
@@ -564,28 +538,7 @@ impl Shell {
         });
         cx.subscribe_in(&find_bar, window, Self::find_event)
             .detach();
-        let blocking = cx.new(|cx| {
-            Blocking::new(
-                guard,
-                &settings,
-                profile.blocker_directory(),
-                engine.clone(),
-                cx,
-            )
-        });
-        // What the settings say of blocking changes as lists arrive.
-        cx.observe(&blocking, |_, _, cx| cx.notify()).detach();
-        let updating = cx.new(|cx| {
-            Updating::new(
-                engine.clone(),
-                updates,
-                install,
-                settings.update_by_itself,
-                cx,
-            )
-        });
-        // What the settings say of updates changes as a version comes.
-        cx.observe(&updating, |_, _, cx| cx.notify()).detach();
+        let updating = browser.read(cx).updating().clone();
         cx.subscribe(&updating, |shell, _, Readied(version), cx| {
             if let Some(tab) = shell.session.in_view().map(Tab::id) {
                 shell.tell(
@@ -626,8 +579,11 @@ impl Shell {
                 // A mod edited in another program is followed once the
                 // user is back, and so is the browser they chose in the
                 // system's settings.
-                shell.reload_mods(cx);
-                shell.is_default_browser = crate::default_browser::is_default();
+                shell
+                    .browser
+                    .update(cx, |browser, cx| browser.user_is_back(cx));
+                // The window's backdrop is the one the system has.
+                shell.sync_backdrop(cx);
             } else if shell.menu.take().is_some() {
                 // A menu does not wait for a user who went to another
                 // window: none of the system's does.
@@ -644,22 +600,19 @@ impl Shell {
         })
         .detach();
         // The system went light or dark: the settings say whether to follow.
-        cx.observe_window_appearance(window, |shell, window, cx| {
-            shell.apply_appearance(window, cx);
+        cx.observe_window_appearance(window, |shell, _, cx| {
+            shell.apply_appearance(cx);
         })
         .detach();
-        // The text fields of the browser's own ask the shell for their menu.
+        // While the menu of a text field is open, no key is the field's:
+        // none moves its caret or changes its text behind the menu. The keys
+        // of another window are that window's.
         let shell = cx.weak_entity();
-        fndn::on_text_field_menu(cx, move |asked, window, cx| {
-            let _ = shell.update(cx, |shell, cx| {
-                shell.open_field_menu(asked, cx);
-                shell.settle(window, cx);
-            });
-        });
-        // While such a menu is open, no key is the field's: none moves its
-        // caret or changes its text behind the menu.
-        let shell = cx.weak_entity();
-        cx.intercept_keystrokes(move |_, _, cx| {
+        let this_window = handle.window_id();
+        cx.intercept_keystrokes(move |_, window, cx| {
+            if window.window_handle().window_id() != this_window {
+                return;
+            }
             let held = shell.read_with(cx, |shell, _| shell.field_menu_takes_keys());
             if held.unwrap_or(false) {
                 cx.stop_propagation();
@@ -674,19 +627,12 @@ impl Shell {
                 .unwrap_or(true)
         });
 
-        let downloads = profile.load_downloads();
         let mut shell = Self {
-            session: profile.load_session(settings.restore_tabs),
-            history: profile.load_history(),
-            permissions: profile.load_permissions(),
-            keymap,
-            mods,
-            search,
-            settings,
+            session,
             pages: Pages::new(engine.clone(), host),
             engine,
-            profile,
-            icons: HashMap::new(),
+            browser,
+            handle,
             command_bar,
             find_bar,
             find: None,
@@ -694,16 +640,10 @@ impl Shell {
             find_settled: false,
             find_at_once: false,
             history_page,
-            blocking,
-            updating,
-            restart_to_update: false,
-            trusted_anyway: HashSet::new(),
-            is_default_browser: crate::default_browser::is_default(),
             links_over: None,
             link_drags: 0,
             downloads_at_quit: DownloadsAtQuit::NotAsked,
             asking_to_forget: None,
-            visits_revision: 0,
             bar: None,
             search_suggestions: SearchSuggestions::default(),
             focus_handle: cx.focus_handle(),
@@ -712,7 +652,6 @@ impl Shell {
             carrying: false,
             notice: None,
             blocking_panel: None,
-            downloads,
             downloading: HashMap::new(),
             downloads_open: false,
             full_screen: None,
@@ -741,12 +680,11 @@ impl Shell {
             settings_section: Section::default(),
             window_title: String::new(),
             save_scheduled: false,
-            history_unsaved: false,
         };
-        shell.look_for_downloads(cx);
-        if shell.session.active().is_none() {
+        if shell.session.active().is_none() || shell.session.is_private() {
             // Nothing to come back to, or nothing but the pinned tabs of a
             // user who starts without the others: ready to go somewhere.
+            // So is a private window, which comes back to nothing.
             shell.open_bar(Listing::Places, window, cx);
         } else {
             shell.settle(window, cx);
@@ -816,6 +754,12 @@ impl Shell {
                     }
                 }
                 return self.open_bar(Listing::Places, window, cx);
+            }
+            Command::NewPrivateWindow => {
+                // Opened from outside this window: the new one is made
+                // while nothing else is.
+                let browser = self.browser.clone();
+                cx.defer(move |cx| browser::open_window(&browser, true, Vec::new(), cx));
             }
             Command::EditAddress => return self.open_bar(Listing::Places, window, cx),
             Command::FindInPage => {
@@ -947,9 +891,9 @@ impl Shell {
             Command::ToggleBlocking => {
                 let page = self.session.in_view().filter(|tab| tab.has_page());
                 if let Some(url) = page.map(|tab| tab.url().to_string()) {
-                    let mut settings = self.settings.clone();
+                    let mut settings = self.browser.read(cx).settings().clone();
                     settings.set_exempt(&url, !settings.exempts(&url));
-                    self.change_settings(settings, window, cx);
+                    self.change_settings(settings, cx);
                     // What the page already loaded stays as it is: it is
                     // loaded again, under the new rule.
                     self.with_page(|pages, tab| pages.reload(tab, false));
@@ -959,7 +903,8 @@ impl Shell {
             Command::ShowDownloads => {
                 self.downloads_open = !downloads_were_open;
                 if self.downloads_open {
-                    self.look_for_downloads(cx);
+                    self.browser
+                        .update(cx, |browser, cx| browser.look_for_downloads(cx));
                 }
                 self.bar = None;
             }
@@ -983,82 +928,75 @@ impl Shell {
             Intent::Close(tab) => self.close_tab(tab),
             Intent::MoveTab(tab, position) => self.session.move_to(tab, position),
             Intent::Go(url) => self.go(&url),
-            Intent::ChangeSettings(settings) => self.change_settings(settings, window, cx),
+            Intent::ChangeSettings(settings) => self.change_settings(settings, cx),
             Intent::ChangeBlockingHere(settings) => {
-                self.change_settings(settings, window, cx);
+                self.change_settings(settings, cx);
                 // What the page already loaded stays as it is: it is loaded
                 // again, under the new rule.
                 self.with_page(|pages, tab| pages.reload(tab, false));
             }
             Intent::DismissBlockingPanel => self.blocking_panel = None,
-            Intent::CheckForUpdates => self.updating.update(cx, |updating, cx| updating.check(cx)),
+            Intent::CheckForUpdates => self
+                .browser
+                .update(cx, |browser, cx| browser.check_for_updates(cx)),
             Intent::RestartToUpdate => {
-                self.restart_to_update = true;
-                return self.quit_asked(window, cx);
+                self.browser
+                    .update(cx, |browser, _| browser.restart_to_update());
+                // Every window closes, this one among them: not from
+                // inside it.
+                let browser = self.browser.clone();
+                cx.defer(move |cx| browser::quit(&browser, cx));
+                return;
             }
-            Intent::MakeDefaultBrowser => {
-                if let Err(error) = crate::default_browser::make_default() {
-                    log::error!("{error}");
-                }
-            }
+            Intent::MakeDefaultBrowser => self.browser.read(cx).make_default_browser(),
             Intent::TrustAnyway => {
                 if let Some(tab) = self.session.in_view()
                     && self.pages.has_page(tab.id())
                 {
                     let url = tab.url().to_string();
-                    self.trusted_anyway.insert(engine::trusted_site(&url));
+                    self.browser
+                        .update(cx, |browser, _| browser.trust_anyway(&url));
                     self.pages.trust_anyway(tab.id(), &url);
                 }
             }
             Intent::ShowSettingsSection(section) => {
                 self.settings_section = section;
                 // Whoever looks at the mods sees them as their files are.
-                self.reload_mods(cx);
+                self.browser
+                    .update(cx, |browser, cx| browser.reload_mods(cx));
             }
-            Intent::OpenModsFolder => match self.mods.folder() {
-                Ok(folder) => cx.open_with_system(folder),
-                Err(error) => log::error!("the folder of the mods could not be made: {error}"),
-            },
-            Intent::CopyShippedMod(id) => match self.mods.copy_shipped(&id) {
-                Ok(copy) => {
-                    self.reload_mods(cx);
-                    cx.open_with_system(&copy);
-                }
-                Err(error) => log::error!("the mod {id} could not be copied: {error}"),
-            },
+            Intent::OpenModsFolder => self.browser.read(cx).open_mods_folder(cx),
+            Intent::CopyShippedMod(id) => self
+                .browser
+                .update(cx, |browser, cx| browser.copy_shipped_mod(&id, cx)),
             Intent::DismissDownloads => self.downloads_open = false,
             // The list says it stopped when the engine does.
-            Intent::CancelDownload(download) => self.engine.cancel_download(DownloadId(download)),
+            Intent::CancelDownload(download) => self.browser.read(cx).cancel_download(download),
             Intent::RevealDownload(download) => {
-                let file = self
-                    .downloads
-                    .iter()
-                    .find(|one| one.id() == download && one.has_file())
-                    .map(|one| one.path().to_path_buf());
-                match file {
-                    // Gone since it was last looked for: its row says so,
-                    // in place of a file manager that opens on nothing.
-                    Some(file) if !file.exists() => self.look_for_downloads(cx),
-                    Some(file) => {
-                        cx.reveal_path(&file);
-                        self.downloads_open = false;
-                    }
-                    None => {}
+                let revealed = self
+                    .browser
+                    .update(cx, |browser, cx| browser.reveal_download(download, cx));
+                if revealed {
+                    self.downloads_open = false;
                 }
             }
             Intent::ForgetDownload(download) => {
-                self.downloads.forget(download);
-                self.downloads_forgotten();
+                self.browser.update(cx, |browser, cx| {
+                    browser.forget_downloads(Some(download), cx)
+                });
+                self.downloads_forgotten(cx);
             }
             Intent::ClearDownloads => {
-                self.downloads.clear();
-                self.downloads_forgotten();
+                self.browser
+                    .update(cx, |browser, cx| browser.forget_downloads(None, cx));
+                self.downloads_forgotten(cx);
             }
-            Intent::ForgetBlockingCounts => {
-                self.blocking
-                    .update(cx, |blocking, cx| blocking.forget_counts(cx));
+            Intent::ForgetBlockingCounts => self
+                .browser
+                .update(cx, |browser, cx| browser.forget_blocking_counts(cx)),
+            Intent::AnswerPermission(request, answer) => {
+                self.answer_permission(request, answer, cx)
             }
-            Intent::AnswerPermission(request, answer) => self.answer_permission(request, answer),
             Intent::OpenTabMenu(tab, at) => self.open_tab_menu(tab, at),
             Intent::PointInMenu(action) => {
                 if let Some(menu) = &mut self.menu {
@@ -1101,133 +1039,57 @@ impl Shell {
                     *chosen = choice;
                 }
             }
-            Intent::ForgetPermissions(site) => {
-                self.permissions.forget_site(&site);
-                self.permissions_forgotten(&[site]);
-            }
-            Intent::ForgetAllPermissions => {
-                let sites: Vec<String> = self.permissions.sites().map(str::to_string).collect();
-                self.permissions.forget_all();
-                self.permissions_forgotten(&sites);
-            }
-            Intent::ForgetVisited(url) => {
-                self.history.forget(&url);
-                self.history_changed();
-            }
-            Intent::ClearHistory => {
-                self.history.clear();
-                self.history_changed();
-            }
+            Intent::ForgetPermissions(site) => self.browser.update(cx, |browser, cx| {
+                browser.forget_permissions(Some(&site), cx)
+            }),
+            Intent::ForgetAllPermissions => self
+                .browser
+                .update(cx, |browser, cx| browser.forget_permissions(None, cx)),
+            Intent::ForgetVisited(url) => self
+                .browser
+                .update(cx, |browser, cx| browser.forget_visited(&url, cx)),
+            Intent::ClearHistory => self
+                .browser
+                .update(cx, |browser, cx| browser.clear_history(cx)),
             Intent::AskToForget(forgetting) => self.asking_to_forget = Some(forgetting),
         }
         self.settle(window, cx);
     }
 
-    /// Makes `settings` the settings: kept, saved and followed at once.
-    fn change_settings(&mut self, settings: Settings, window: &mut Window, cx: &mut Context<Self>) {
-        if self.settings == settings {
-            return;
-        }
-        if self.settings.block_third_party_cookies != settings.block_third_party_cookies {
-            self.engine
-                .block_third_party_cookies(settings.block_third_party_cookies);
-        }
-        if self.settings.languages != settings.languages {
-            // What sites are told holds until the next start: the engine
-            // takes it once.
-            self.engine
-                .check_spelling_in(crate::system::languages(settings.languages).spelled);
-        }
-        if self.settings.update_by_itself != settings.update_by_itself {
-            let on = settings.update_by_itself;
-            self.updating
-                .update(cx, |updating, cx| updating.set_on(on, cx));
-        }
-        let mods_changed = self.settings.mods_off() != settings.mods_off();
-        self.settings = settings;
-        self.profile.save_settings(&self.settings);
-        self.search = self.mods.mods().search(self.settings.search());
-        if mods_changed {
-            self.reload_mods(cx);
-        }
-        self.apply_appearance(window, cx);
-        let settings = &self.settings;
-        self.blocking
-            .update(cx, |blocking, cx| blocking.follow(settings, cx));
-    }
-
-    /// Reads the mods again, and follows them if anything changed: a file
-    /// edited, a mod added or taken away, one turned on or off.
-    fn reload_mods(&mut self, cx: &mut Context<Self>) {
-        if !self.mods.reload(self.settings.mods_off()) {
-            return;
-        }
-        log::info!("the mods changed: following them");
-        self.search = self.mods.mods().search(self.settings.search());
-        self.keymap = self.mods.mods().keymap(browser_core::Keyboard::here());
-        self.engine
-            .reserve_keys(self.keymap.reserved().map(keys::press_of_chord));
-        self.engine
-            .take_unused_keys(self.keymap.page_first().map(keys::press_of_chord));
-        let shortcuts = shortcuts_of(&self.keymap);
-        self.command_bar
-            .update(cx, |bar, _| bar.set_shortcuts(shortcuts));
-        // A theme in force may have changed, or come, or gone.
-        appearance::apply_colors(&self.settings, &self.mods.mods().themes(), cx);
-        self.pages
-            .set_look(appearance::page_look(&self.settings, cx));
+    /// Makes `settings` the settings: kept, saved and followed at once, in
+    /// every window.
+    fn change_settings(&mut self, settings: Settings, cx: &mut Context<Self>) {
+        self.browser
+            .update(cx, |browser, cx| browser.change_settings(settings, cx));
         self.sync_backdrop(cx);
-        cx.notify();
     }
 
-    /// Takes in how far a file fetched for the browser itself is.
-    pub fn saving(&mut self, fetch: FetchId, saved: u64, cx: &mut Context<Self>) {
-        self.updating
-            .update(cx, |updating, cx| updating.saving(fetch, saved, cx));
-    }
-
-    /// Takes in a file fetched for the browser itself, whole or not.
-    pub fn saved(
-        &mut self,
-        fetch: FetchId,
-        result: Result<u64, FetchError>,
-        cx: &mut Context<Self>,
-    ) {
-        self.updating
-            .update(cx, |updating, cx| updating.saved(fetch, result, cx));
-    }
-
-    /// Takes in what the engine fetched for the browser itself.
-    pub fn fetched(
+    /// Takes in what the search engine suggests for the text in the command
+    /// bar, when this window asked for it in `fetch`: it comes after the
+    /// rows that are there.
+    pub fn search_suggested(
         &mut self,
         fetch: FetchId,
         result: Result<Vec<u8>, FetchError>,
         cx: &mut Context<Self>,
     ) {
-        if Updating::asked(fetch) {
-            return self
-                .updating
-                .update(cx, |updating, cx| updating.fetched(fetch, result, cx));
+        // They take the place of what an earlier answer left there, even
+        // when the engine suggests nothing.
+        self.search_suggestions.fetched(fetch, result);
+        if self.bar == Some(Listing::Places) {
+            let rows = self.search_suggestions.rows().to_vec();
+            self.command_bar
+                .update(cx, |bar, cx| bar.offer_after(rows, cx));
         }
-        if SearchSuggestions::asked(fetch) {
-            // What the search engine suggests for the text in the command
-            // bar comes after the rows that are there.
-            // They take the place of what an earlier answer left there,
-            // even when the engine suggests nothing.
-            self.search_suggestions.fetched(fetch, result);
-            if self.bar == Some(Listing::Places) {
-                let rows = self.search_suggestions.rows().to_vec();
-                self.command_bar
-                    .update(cx, |bar, cx| bar.offer_after(rows, cx));
-            }
-            return;
-        }
-        // The blocker's filter lists.
-        self.blocking
-            .update(cx, |blocking, cx| blocking.fetched(fetch, result, cx));
     }
 
-    /// Takes in what the engine tells of a file a page gives to keep.
+    /// Whether a download of this window's pages is under way as `download`.
+    pub fn is_downloading(&self, download: DownloadId) -> bool {
+        self.downloading.contains_key(&download)
+    }
+
+    /// Takes in what the engine tells of a file a page of this window gives
+    /// to keep.
     pub fn download_event(
         &mut self,
         download: DownloadId,
@@ -1241,9 +1103,6 @@ impl Shell {
                 shell.tell(tab, text, cx);
             }
         };
-        // What is kept of the list changes as a download begins and as it
-        // ends, not as it comes along.
-        let kept_changes = !matches!(event, DownloadEvent::Received { .. });
         match event {
             DownloadEvent::Asked {
                 page,
@@ -1251,24 +1110,12 @@ impl Shell {
                 page_shows,
                 ..
             } => {
-                // The engine asks again for a download it takes up after a
-                // break: the file goes on where it was going.
-                let going = self
-                    .downloads
-                    .receiving()
-                    .find(|one| one.id() == download.0)
-                    .map(|one| one.path().to_path_buf());
-                if let Some(path) = going {
-                    self.engine.save_download(download, path);
+                let begun = self.browser.update(cx, |browser, cx| {
+                    browser.download_asked(download, &name, cx)
+                });
+                let Begun::New(begun) = begun else {
                     return;
-                }
-                let directory = self.profile.downloads_directory();
-                let path = self
-                    .downloads
-                    .place(&directory, &name, |path| path.exists());
-                self.engine.save_download(download, &path);
-                self.downloads.begin(download.0, path);
-                let begun = self.downloads.iter().next().map(|begun| begun.name());
+                };
                 if let Some(name) = begun {
                     tell(self, format!("Downloading {name}"), cx);
                 }
@@ -1297,71 +1144,28 @@ impl Shell {
                 bytes,
                 of,
                 per_second,
-            } => self.downloads.receive(download.0, bytes, of, per_second),
+            } => self.browser.update(cx, |browser, cx| {
+                browser.download_received(download.0, bytes, of, per_second, cx)
+            }),
             DownloadEvent::Ended(end) => {
                 if let Some(tab) = self.downloading.remove(&download) {
                     self.pages.download_ended(tab);
                 }
-                let state = match end {
-                    DownloadEnd::Saved => DownloadState::Saved,
-                    DownloadEnd::Cancelled => DownloadState::Cancelled,
-                    DownloadEnd::Failed => DownloadState::Failed,
-                };
-                let said = self.downloads.end(download.0, state).and_then(|ended| {
-                    match state {
-                        DownloadState::Saved => Some(format!("{} downloaded", ended.name())),
-                        DownloadState::Failed => {
-                            Some(format!("{} could not be downloaded", ended.name()))
-                        }
-                        // The user stopped it: they know.
-                        _ => None,
-                    }
+                let state = browser::download_state(end);
+                let said = self.browser.update(cx, |browser, cx| {
+                    browser.download_ended(download.0, state, cx)
                 });
                 if let Some(said) = said {
                     tell(self, said, cx);
                 }
             }
         }
-        if kept_changes {
-            self.profile.save_downloads(&self.downloads);
-        }
         cx.notify();
     }
 
-    /// Looks whether the files of the saved downloads are still where they
-    /// were saved, so that the list says which are gone. Not on the
-    /// window's thread: a disk that does not answer is not waited for.
-    fn look_for_downloads(&mut self, cx: &mut Context<Self>) {
-        let files: Vec<std::path::PathBuf> = self
-            .downloads
-            .iter()
-            .filter(|download| download.state() == DownloadState::Saved)
-            .map(|download| download.path().to_path_buf())
-            .collect();
-        if files.is_empty() {
-            return;
-        }
-        let looked = cx.background_executor().spawn(async move {
-            let gone: HashSet<_> = files.into_iter().filter(|file| !file.exists()).collect();
-            gone
-        });
-        cx.spawn(async move |shell, cx| {
-            let gone = looked.await;
-            // Fails only when the browser is closing.
-            let _ = shell.update(cx, |shell, cx| {
-                shell.downloads.look(|file| !gone.contains(file));
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    /// Downloads were forgotten: the profile is written, so that they do
-    /// not come back.
-    fn downloads_forgotten(&mut self) {
-        self.profile.save_downloads(&self.downloads);
-        // An empty list has no panel to show.
-        self.downloads_open &= !self.downloads.is_empty();
+    /// Downloads were forgotten: an empty list has no panel to show.
+    fn downloads_forgotten(&mut self, cx: &App) {
+        self.downloads_open &= !self.browser.read(cx).downloads().is_empty();
     }
 
     /// The browser was started, or started again while it runs, with these
@@ -1415,7 +1219,14 @@ impl Shell {
         cx.notify();
     }
 
-    /// Takes in what a page reports.
+    /// Whether the page of `tab` is this window's: the tab is one of its
+    /// tabs or peeks, or the page outlives it in this window, for what it
+    /// downloads.
+    pub fn has_page_of(&self, tab: TabId) -> bool {
+        self.session.tab(tab).is_some() || self.pages.holds(tab)
+    }
+
+    /// Takes in what a page of this window reports.
     pub fn page_event(
         &mut self,
         page: PageId,
@@ -1466,15 +1277,15 @@ impl Shell {
             PageEvent::Title(title) => {
                 // Where a private tab goes is not written down.
                 if !private {
-                    self.history.record_title(&url, &title);
-                    self.history_changed();
+                    self.browser
+                        .update(cx, |browser, cx| browser.record_title(&url, &title, cx));
                 }
                 self.session.update(tab, PageUpdate::Title(title));
             }
             PageEvent::Url(new_url) => {
                 if !private {
-                    self.history.record_visit(&new_url, now());
-                    self.history_changed();
+                    self.browser
+                        .update(cx, |browser, cx| browser.record_visit(&new_url, now(), cx));
                 }
                 self.session.update(tab, PageUpdate::Url(new_url));
             }
@@ -1496,7 +1307,20 @@ impl Shell {
             // The icons are shown wherever their site is named: that of a
             // site seen in a private tab alone would tell of it.
             PageEvent::Icon(_) if private => {}
-            PageEvent::Icon(png) => self.remember_icon(address::site_of(&url), png, cx),
+            PageEvent::Icon(png) => {
+                // When too many are kept, those of the sites of this
+                // window's tabs stay.
+                let open: HashSet<&str> = self
+                    .session
+                    .tabs()
+                    .iter()
+                    .map(|tab| address::site_of(tab.url()))
+                    .collect();
+                self.browser.update(cx, |browser, cx| {
+                    browser.remember_icon(address::site_of(&url), png, open, cx);
+                    cx.notify();
+                });
+            }
             PageEvent::Background(background) => self.pages.remember_background(tab, background),
             PageEvent::Zoomed(zoom) => self.tell_zoom(tab, zoom, cx),
             PageEvent::Found { current, total } => {
@@ -1510,7 +1334,7 @@ impl Shell {
                 request,
                 origin,
                 permissions,
-            } => self.permission_requested(tab, &url, request, origin, permissions),
+            } => self.permission_requested(tab, &url, request, origin, permissions, cx),
             // The user pressed in the page: the keys are no longer in the
             // prompt.
             PageEvent::TookKeyboard => {
@@ -1523,7 +1347,7 @@ impl Shell {
                 }
             }
             PageEvent::MenuAsked { pointed, with_keys } => {
-                self.open_menu(tab, pointed, with_keys);
+                self.open_menu(tab, pointed, with_keys, cx);
             }
             PageEvent::FullScreen(taken) => {
                 if !taken {
@@ -1644,7 +1468,7 @@ impl Shell {
                         self.tell(tab, format!("No program opens {scheme} links"), cx);
                     }
                     // The user agreed to every link of this scheme already.
-                    _ if self.settings.always_opens(scheme) => {
+                    _ if self.browser.read(cx).settings().always_opens(scheme) => {
                         log::info!("a {scheme} link is handed to the system without asking");
                         cx.open_url(&link);
                     }
@@ -1681,7 +1505,8 @@ impl Shell {
                     .retain(|waiting| waiting.request != Waited::Dialog(request));
             }
             PageEvent::KeyPressed(press) => {
-                if let Some(command) = self.keymap.command_for(&keys::chord_of_press(&press)) {
+                let command = self.keymap(cx).command_for(&keys::chord_of_press(&press));
+                if let Some(command) = command {
                     return self.run(command, window, cx);
                 }
             }
@@ -1725,12 +1550,21 @@ impl Shell {
         self.settle(window, cx);
     }
 
-    /// Writes the session and the history to the profile.
-    pub fn save(&mut self) {
-        self.profile.save_session(&self.session);
-        if std::mem::take(&mut self.history_unsaved) {
-            self.profile.save_history(&self.history);
-        }
+    /// Writes the session and the history to the profile. The session of a
+    /// private window is kept nowhere.
+    fn save(&mut self, cx: &mut Context<Self>) {
+        let session = (!self.session.is_private()).then_some(&self.session);
+        self.browser.update(cx, |browser, _| {
+            if let Some(session) = session {
+                browser.profile().save_session(session);
+            }
+            browser.save();
+        });
+    }
+
+    /// The keys of the browser, which all its windows share.
+    fn keymap<'a>(&self, cx: &'a App) -> &'a Keymap {
+        self.browser.read(cx).keymap()
     }
 
     /// Opens a tab on the address `tab` is on, next to it, and goes to it.
@@ -1744,13 +1578,15 @@ impl Shell {
 
     /// Shows a built-in page that is open once: in its tab if it has one.
     /// A tab that went nowhere yet becomes it, rather than being left behind.
-    /// A private tab does not: the settings and the history are the
-    /// browser's own, kept as any tab is.
+    /// A private tab does not, among tabs that are kept: the settings and
+    /// the history are the browser's own, kept as any tab is. In a private
+    /// window, where every tab is private, it does.
     fn show(&mut self, page: BuiltIn) {
+        let private = self.session.is_private();
         let blank = self
             .session
             .active()
-            .filter(|tab| tab.built_in() == Some(BuiltIn::NewTab) && !tab.is_private())
+            .filter(|tab| tab.built_in() == Some(BuiltIn::NewTab) && tab.is_private() == private)
             .map(|tab| tab.id());
         match (self.tab_on(page), blank) {
             (Some(tab), _) => self.session.activate(tab),
@@ -1762,32 +1598,23 @@ impl Shell {
         self.bar = None;
     }
 
-    /// The history is not what was saved, nor what its page shows.
-    fn history_changed(&mut self) {
-        self.history_unsaved = true;
-        self.visits_revision += 1;
-    }
-
     /// The tab that is on a built-in page, if one is. A private tab is not
-    /// counted: a new tab does not land in it.
+    /// counted among tabs that are kept: a new tab does not land in it. In a
+    /// private window every tab is private, and counted.
     fn tab_on(&self, page: BuiltIn) -> Option<TabId> {
+        let private = self.session.is_private();
         self.session
             .tabs()
             .iter()
-            .find(|tab| tab.built_in() == Some(page) && !tab.is_private())
+            .find(|tab| tab.built_in() == Some(page) && tab.is_private() == private)
             .map(|tab| tab.id())
     }
 
-    /// Makes the shell and the pages look as the settings ask.
-    fn apply_appearance(&self, window: &Window, cx: &mut App) {
-        appearance::apply(
-            &self.settings,
-            &self.mods.mods().themes(),
-            window.appearance(),
-            cx,
-        );
-        self.pages
-            .set_look(appearance::page_look(&self.settings, cx));
+    /// Makes the shell and the pages look as the settings ask, the system
+    /// having gone light or dark.
+    fn apply_appearance(&self, cx: &mut Context<Self>) {
+        self.browser
+            .update(cx, |browser, cx| browser.apply_appearance(cx));
         self.sync_backdrop(cx);
     }
 
@@ -1841,20 +1668,23 @@ impl Shell {
     fn settle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Said before the pages are made: what a private tab's page is
         // refused is not written down.
-        self.blocking.read(cx).keep_private(
-            self.session
-                .tabs()
-                .iter()
-                .chain(self.session.peeks())
-                .filter(|tab| tab.is_private())
-                .map(|tab| pages::page_of(tab.id()))
-                .collect(),
-        );
+        let private = self
+            .session
+            .tabs()
+            .iter()
+            .chain(self.session.peeks())
+            .filter(|tab| tab.is_private())
+            .map(|tab| pages::page_of(tab.id()))
+            .collect();
+        let this_window = self.handle.window_id();
+        self.browser.update(cx, |browser, cx| {
+            browser.keep_private(this_window, private, cx);
+        });
         let closed = self.pages.sync(&self.session);
         self.pages.attach_views(window, cx);
         let mut last_closed = false;
         for page in closed {
-            self.blocking.read(cx).forget_page(page);
+            self.browser.read(cx).forget_page(page, cx);
             self.patience.forget(pages::tab_of(page));
             self.app_links.forget(pages::tab_of(page));
             // A page the browser waits on to close has closed, whoever
@@ -1864,6 +1694,15 @@ impl Shell {
         }
         if last_closed {
             return self.quit(window, cx);
+        }
+        // A private window closes with its last tab, as its close button
+        // would: the user is asked first about the downloads it would stop.
+        if self.session.is_private()
+            && self.session.tabs().is_empty()
+            && self.downloads_at_quit == DownloadsAtQuit::NotAsked
+            && self.close_asked(window, cx) == Closing::Closed
+        {
+            return window.remove_window();
         }
         // The blocker's panel is for the page in view: it goes with it, and
         // when the command bar comes.
@@ -1980,9 +1819,15 @@ impl Shell {
             .session
             .active()
             .map_or(WINDOW_TITLE, |tab| tab.title());
+        // The system lists a private window as such among the others.
+        let title = if self.session.is_private() {
+            format!("{title} — Private")
+        } else {
+            title.to_string()
+        };
         if self.window_title != title {
-            self.window_title = title.to_string();
-            window.set_window_title(title);
+            window.set_window_title(&title);
+            self.window_title = title;
         }
 
         self.schedule_save(cx);
@@ -2001,17 +1846,50 @@ impl Shell {
         self.asking.iter().find(|asking| asking.tab == tab.id())
     }
 
+    /// Whether closing this window ends the browser: it is the last one, or
+    /// the user asked the browser to quit.
+    fn closing_ends_browser(&self, cx: &App) -> bool {
+        let browser = self.browser.read(cx);
+        browser.is_quitting() || browser.is_last_window(self.handle)
+    }
+
+    /// The names of the downloads that closing this window would stop: all
+    /// of them when the browser ends with it, else those of its own pages.
+    fn downloads_stopped_by_closing(&self, cx: &App) -> Vec<String> {
+        let browser = self.browser.read(cx);
+        let ends_browser = self.closing_ends_browser(cx);
+        browser
+            .downloads()
+            .receiving()
+            .filter(|download| {
+                ends_browser
+                    || self
+                        .downloading
+                        .contains_key(&engine::DownloadId(download.id()))
+            })
+            .map(|download| download.name())
+            .collect()
+    }
+
     /// The user asks for the window to be closed: whether it may close now.
     /// It may not while a page is still to have its say: see [`Quitting`].
     fn asked_to_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        // A download that has not ended stops with the browser, and does not
-        // pick up where it was: the user says whether that is what they want.
-        if self.downloads.receiving().next().is_some()
-            && self.downloads_at_quit != DownloadsAtQuit::Agreed
-        {
+        self.close_asked(window, cx) == Closing::Closed
+    }
+
+    /// The user asks for the window to be closed, or for the browser to
+    /// quit: closes it now, unless the user or its pages are asked first.
+    fn close_asked(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Closing {
+        // A download that has not ended stops with the page it came from,
+        // and does not pick up where it was: the user says whether that is
+        // what they want.
+        let agreed = self.downloads_at_quit == DownloadsAtQuit::Agreed
+            || self.browser.read(cx).downloads_agreed();
+        if !agreed && !self.downloads_stopped_by_closing(cx).is_empty() {
             self.downloads_at_quit = DownloadsAtQuit::Asking;
+            window.activate_window();
             cx.notify();
-            return false;
+            return Closing::AskingAboutDownloads;
         }
         if self.quitting.is_waiting() {
             // Asked again while a page has the user asked whether to stay:
@@ -2020,7 +1898,7 @@ impl Shell {
                 matches!(waiting.request, Waited::Dialog(_)) && self.quitting.waits_on(waiting.tab)
             });
             if asked {
-                return false;
+                return Closing::WaitingOnPages;
             }
             // Asked again with nothing to answer: a page is slow to close,
             // and the user is not kept waiting on it.
@@ -2054,31 +1932,42 @@ impl Shell {
                 log::info!("the browser closes once {} page(s) agreed", asked.len());
                 self.quitting.ask(asked);
                 self.settle(window, cx);
-                return false;
+                return Closing::WaitingOnPages;
             }
         }
-        self.ending(cx);
-        true
+        self.closing(window, cx);
+        Closing::Closed
     }
 
-    /// The browser ends: what it has is kept, and the browser that takes
-    /// its place is started, when the user asked to restart on a version
-    /// that is ready.
-    fn ending(&mut self, cx: &mut Context<Self>) {
-        self.save();
-        self.blocking.read(cx).save();
-        if std::mem::take(&mut self.restart_to_update) {
-            self.updating.read(cx).start_after_quit();
+    /// The window closes: what it has is kept, the session of the main
+    /// window only. The pages of another window close with it, and its
+    /// downloads stop: the engine says nothing of them once their page is
+    /// gone. The browser ends with its last window.
+    fn closing(&mut self, window: &Window, cx: &mut Context<Self>) {
+        crate::link_drop::forget_window(window);
+        self.save(cx);
+        if !self.closing_ends_browser(cx) {
+            for download in std::mem::take(&mut self.downloading).into_keys() {
+                self.engine.cancel_download(download);
+                self.browser.update(cx, |browser, cx| {
+                    browser.download_ended(download.0, DownloadState::Cancelled, cx)
+                });
+            }
+            self.pages.close_all();
         }
+        let handle = self.handle;
+        self.browser
+            .update(cx, |browser, cx| browser.window_closing(handle, cx));
     }
 
-    /// The user asked to quit, from the system's menu: the window closes as
-    /// when its own button is pressed, pages that would lose something
-    /// asked first.
-    pub fn quit_asked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.asked_to_close(window, cx) {
+    /// The user asked the browser to quit: the window closes as when its
+    /// own button is pressed, pages that would lose something asked first.
+    pub fn quit_asked(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Closing {
+        let closing = self.close_asked(window, cx);
+        if closing == Closing::Closed {
             window.remove_window();
         }
+        closing
     }
 
     /// Undoes or redoes in the page that has the keyboard, for the system's
@@ -2091,26 +1980,31 @@ impl Shell {
         }
     }
 
-    /// Closes the browser: every page asked has closed.
+    /// Closes the window: every page asked has closed.
     fn quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.ending(cx);
+        self.closing(window, cx);
         window.remove_window();
     }
 
-    /// The question asked before the browser closes on downloads that have
-    /// not ended.
+    /// The question asked before the window closes on downloads that have
+    /// not ended: before the browser quits, when it ends with the window.
     fn downloads_at_quit_dialog(&self, cx: &mut Context<Self>) -> AlertDialog {
-        let receiving: Vec<String> = self
-            .downloads
-            .receiving()
-            .map(|download| download.name())
-            .collect();
+        let receiving = self.downloads_stopped_by_closing(cx);
+        let (title, action, stops) = if self.closing_ends_browser(cx) {
+            ("Quit while downloading?", "Quit", "Quitting")
+        } else {
+            (
+                "Close window while downloading?",
+                "Close window",
+                "Closing the window",
+            )
+        };
         let description = match receiving.as_slice() {
             [one] => format!(
-                "“{one}” is still downloading. Quitting stops it, and it will not pick up where it left off."
+                "“{one}” is still downloading. {stops} stops it, and it will not pick up where it left off."
             ),
             many => format!(
-                "{} files are still downloading. Quitting stops them, and they will not pick up where they left off.",
+                "{} files are still downloading. {stops} stops them, and they will not pick up where they left off.",
                 many.len()
             ),
         };
@@ -2129,9 +2023,9 @@ impl Shell {
             "downloads-at-quit",
             self.downloads_at_quit == DownloadsAtQuit::Asking,
         )
-        .title("Quit while downloading?")
+        .title(title)
         .description(description)
-        .action("Quit")
+        .action(action)
         .danger()
         .on_cancel(answer(false))
         .on_action(answer(true))
@@ -2145,13 +2039,28 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if quit {
-            self.downloads_at_quit = DownloadsAtQuit::Agreed;
-            self.quit_asked(window, cx);
-        } else {
+        if !quit {
             self.downloads_at_quit = DownloadsAtQuit::NotAsked;
             // Staying, the user is not restarting either.
-            self.restart_to_update = false;
+            self.browser.update(cx, |browser, _| browser.stay());
+            // A private window that stays has a tab to show: it was closing
+            // with its last one.
+            if self.session.is_private() && self.session.tabs().is_empty() {
+                self.session
+                    .open(BuiltIn::NewTab.url(), Placement::End, true);
+                self.settle(window, cx);
+            }
+        } else if self.browser.read(cx).is_quitting() {
+            // The answer is for every window: each goes on closing, this one
+            // among them, from outside of it.
+            self.downloads_at_quit = DownloadsAtQuit::NotAsked;
+            self.browser
+                .update(cx, |browser, _| browser.agree_to_stop_downloads());
+            let browser = self.browser.clone();
+            cx.defer(move |cx| browser::quit(&browser, cx));
+        } else {
+            self.downloads_at_quit = DownloadsAtQuit::Agreed;
+            self.quit_asked(window, cx);
         }
         cx.notify();
     }
@@ -2220,11 +2129,11 @@ impl Shell {
 
     /// The user would rather stay on the page of a tab that was about to
     /// close. If the browser was closing, it stays: see [`Quitting`].
-    fn stayed(&mut self, tab: TabId) {
+    fn stayed(&mut self, tab: TabId, cx: &mut Context<Self>) {
         self.quitting.stayed(tab);
         // Staying, the user is not restarting either, and is asked about
         // their downloads again the next time.
-        self.restart_to_update = false;
+        self.browser.update(cx, |browser, _| browser.stay());
         self.downloads_at_quit = DownloadsAtQuit::NotAsked;
         // The page in view may have closed for a browser that stays: its
         // tab wakes, as it would when gone to.
@@ -2284,7 +2193,7 @@ impl Shell {
                 }
             });
         });
-        let shortcut = crate::navigation::shortcut(&self.keymap, Command::GoToPrompt);
+        let shortcut = crate::navigation::shortcut(self.keymap(cx), Command::GoToPrompt);
         let prompt = cx.new(|cx| SignInPrompt::new(asked, shortcut, on_bounds, window, cx));
         cx.subscribe_in(&prompt, window, move |shell, _, event, window, cx| {
             let told = match event {
@@ -2317,7 +2226,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let shortcut = crate::navigation::shortcut(&self.keymap, Command::GoToPrompt);
+        let shortcut = crate::navigation::shortcut(self.keymap(cx), Command::GoToPrompt);
         let closing = asked.is_about_closing();
         let prompt = cx.new(|cx| DialogPrompt::new(asked, shortcut, window, cx));
         cx.subscribe_in(&prompt, window, move |shell, _, event, window, cx| {
@@ -2332,7 +2241,7 @@ impl Shell {
                         shell.patience.silence(tab);
                     }
                     if closing && matches!(answer, DialogAnswer::Dismiss) {
-                        shell.stayed(tab);
+                        shell.stayed(tab, cx);
                     }
                     let answer = answer.clone();
                     Told::Answered(Box::new(move |pages| pages.answer_dialog(request, answer)))
@@ -2367,7 +2276,7 @@ impl Shell {
         let request = Waited::AppLink(self.last_app_link);
         let link = asked.message.clone();
         let scheme = asked.app_link_scheme().map(str::to_string);
-        let shortcut = crate::navigation::shortcut(&self.keymap, Command::GoToPrompt);
+        let shortcut = crate::navigation::shortcut(self.keymap(cx), Command::GoToPrompt);
         let prompt = cx.new(|cx| DialogPrompt::new(asked, shortcut, window, cx));
         cx.subscribe_in(&prompt, window, move |shell, _, event, window, cx| {
             let told = match event {
@@ -2380,9 +2289,9 @@ impl Shell {
                     if matches!(answer, DialogAnswer::Accept { .. }) {
                         if let Some(scheme) = scheme.as_deref().filter(|_| *always) {
                             log::info!("{scheme} links are opened without asking from now on");
-                            let mut settings = shell.settings.clone();
+                            let mut settings = shell.browser.read(cx).settings().clone();
                             settings.set_always_opens(scheme, true);
-                            shell.change_settings(settings, window, cx);
+                            shell.change_settings(settings, cx);
                         }
                         log::info!("an app link is handed to the system");
                         cx.open_url(&link);
@@ -2443,7 +2352,7 @@ impl Shell {
     /// Asked for `with_keys`, it is there at once with its first action
     /// under the highlight, as a menu of the system is: the next key takes
     /// it or moves on.
-    fn open_menu(&mut self, tab: TabId, pointed: Pointed, with_keys: bool) {
+    fn open_menu(&mut self, tab: TabId, pointed: Pointed, with_keys: bool, cx: &App) {
         let Some(shown) = self.session.in_view().filter(|shown| shown.id() == tab) else {
             return;
         };
@@ -2452,7 +2361,7 @@ impl Shell {
             can_go_forward: shown.can_go_forward(),
             in_peek: self.session.peeked_from(tab).is_some(),
         };
-        let groups = page_menu::groups(&pointed, here, &self.keymap);
+        let groups = page_menu::groups(&pointed, here, self.keymap(cx));
         let highlighted = with_keys.then(|| context_menu::first(&groups)).flatten();
         self.menu = Some(Menu {
             about: About::Page(tab),
@@ -2523,6 +2432,17 @@ impl Shell {
 
     /// Opens the menu of a text field of the browser's own: what can be
     /// done to its text, as in the menu of a field in a page.
+    /// A text field of the browser's own, in this window, asks for its menu.
+    pub fn field_menu_asked(
+        &mut self,
+        asked: TextFieldMenu,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_field_menu(asked, cx);
+        self.settle(window, cx);
+    }
+
     fn open_field_menu(&mut self, asked: TextFieldMenu, cx: &App) {
         let field = asked.field.read(cx);
         let groups = vec![page_menu::edits(Editable {
@@ -2563,7 +2483,7 @@ impl Shell {
                 self.tell(tab, told, cx);
             }
             Action::Search(text) => {
-                let url = self.search.chosen().url_for(&text);
+                let url = self.browser.read(cx).search().chosen().url_for(&text);
                 self.session.open(url, Placement::OpenedBy(tab), true);
             }
             Action::Edit(edit) => self.pages.edit(tab, edit),
@@ -2665,43 +2585,6 @@ impl Shell {
         self.keyboard = Some(owner);
     }
 
-    fn remember_icon(&mut self, site: &str, png: Vec<u8>, cx: &mut App) {
-        // Each tab of a site reports its icon. The same picture is kept as
-        // it is: replacing it would blink while the new one is decoded.
-        if self
-            .icons
-            .get(site)
-            .is_some_and(|known| known.bytes() == png)
-        {
-            return;
-        }
-        self.visits_revision += 1;
-        let icon = Arc::new(Image::from_bytes(ImageFormat::Png, png));
-        let mut dropped: Vec<Arc<Image>> = self
-            .icons
-            .insert(site.to_string(), icon)
-            .into_iter()
-            .collect();
-        if self.icons.len() > ICONS_KEPT {
-            // Keep those of the sites still open in a tab.
-            let open: HashSet<&str> = self
-                .session
-                .tabs()
-                .iter()
-                .map(|tab| address::site_of(tab.url()))
-                .collect();
-            let (kept, forgotten) = std::mem::take(&mut self.icons)
-                .into_iter()
-                .partition(|(site, _)| open.contains(site.as_str()));
-            self.icons = kept;
-            dropped.extend(HashMap::into_values(forgotten));
-        }
-        for icon in dropped {
-            // The toolkit keeps the decoded image until told to let go of it.
-            icon.remove_asset(cx);
-        }
-    }
-
     fn schedule_save(&mut self, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.save_scheduled, true) {
             return;
@@ -2709,9 +2592,9 @@ impl Shell {
         cx.spawn(async move |shell, cx| {
             cx.background_executor().timer(SAVE_DELAY).await;
             // The shell is gone when its window closed, which saves too.
-            let _ = shell.update(cx, |shell, _| {
+            let _ = shell.update(cx, |shell, cx| {
                 shell.save_scheduled = false;
-                shell.save();
+                shell.save(cx);
             });
         })
         .detach();
@@ -2783,10 +2666,11 @@ impl Shell {
         let mut suggested = Vec::new();
         let rows = match listing {
             Listing::Places => {
+                let shared = self.browser.read(cx);
                 let sources = Sources {
                     session: &self.session,
-                    history: &self.history,
-                    search: &self.search,
+                    history: shared.history(),
+                    search: shared.search(),
                     now: now(),
                 };
                 let rows = suggest::suggestions(&text, &sources, SUGGESTIONS);
@@ -2813,11 +2697,12 @@ impl Shell {
     /// the command bar among the places to go, once the user stopped typing
     /// for a moment. Only for a user who turned this on, and never from a
     /// private tab: what is typed there is sent nowhere before Enter. What
-    /// comes back is taken in by [`Shell::fetched`].
+    /// comes back is taken in by [`Shell::search_suggested`].
     fn ask_search_engine(&mut self, text: &str, cx: &mut Context<Self>) {
         let private = self.session.active().is_some_and(|tab| tab.is_private());
-        let question = (self.settings.search_suggestions && !private)
-            .then(|| browser_core::search_suggestions::Question::of(text, &self.search))
+        let shared = self.browser.read(cx);
+        let question = (shared.settings().search_suggestions && !private)
+            .then(|| browser_core::search_suggestions::Question::of(text, shared.search()))
             .flatten();
         let Some(pause) = self.search_suggestions.typed(question) else {
             return;
@@ -2888,7 +2773,7 @@ impl Shell {
         // Nothing on the screen says how to get the browser back: the user
         // is told, as when a page takes it.
         if let (true, Some(tab)) = (self.screen_given, self.session.in_view_id()) {
-            let keys = crate::navigation::shortcut(&self.keymap, Command::ToggleFullScreen);
+            let keys = crate::navigation::shortcut(self.keymap(cx), Command::ToggleFullScreen);
             self.tell_with_keys(tab, "Leave full screen", keys, cx);
         }
     }
@@ -2902,6 +2787,7 @@ impl Shell {
         request: PermissionRequestId,
         origin: String,
         permissions: Vec<Permission>,
+        cx: &App,
     ) {
         // A decision is kept when all that is asked has a name to keep it
         // under, and the engine knows who asks.
@@ -2914,7 +2800,8 @@ impl Shell {
         let private = self.session.tab(tab).is_some_and(|tab| tab.is_private());
         let named = named.filter(|_| !private && !address::site_of(&origin).is_empty());
         let decided = named.as_ref().and_then(|named| {
-            self.permissions
+            self.browser
+                .read(cx)
                 .decision_for(&origin, named.iter().copied())
         });
         match decided {
@@ -2947,7 +2834,12 @@ impl Shell {
 
     /// The user answered a prompt: the page is told, and what they decided
     /// is kept for the site, unless they put it off.
-    fn answer_permission(&mut self, request: PermissionRequestId, answer: PermissionAnswer) {
+    fn answer_permission(
+        &mut self,
+        request: PermissionRequestId,
+        answer: PermissionAnswer,
+        cx: &mut Context<Self>,
+    ) {
         // A prompt on its way out answers nothing.
         let Some(at) = self
             .asking
@@ -2963,24 +2855,16 @@ impl Shell {
             PermissionAnswer::NotNow => None,
         };
         if let Some(decision) = decision.filter(|_| asking.asked.kept) {
-            for permission in &asking.asked.permissions {
-                if let Some(permission) = permission_prompt::kept(*permission) {
-                    self.permissions
-                        .decide(&asking.origin, permission, decision);
-                }
-            }
-            self.profile.save_permissions(&self.permissions);
+            let kept = asking
+                .asked
+                .permissions
+                .iter()
+                .filter_map(|permission| permission_prompt::kept(*permission));
+            self.browser.update(cx, |browser, cx| {
+                browser.decide(&asking.origin, kept, decision, cx);
+            });
         }
         self.pages.answer_permission(request, answer);
-    }
-
-    /// What the user decided for `sites` was forgotten: the profile is
-    /// written, and the engine forgets too. It keeps some answers by itself,
-    /// origin by origin, and would go on giving them without asking.
-    fn permissions_forgotten(&mut self, sites: &[String]) {
-        self.profile.save_permissions(&self.permissions);
-        self.engine
-            .forget_permissions(sites.iter().flat_map(|site| permissions::origins_of(site)));
     }
 
     /// Closes the find bar and leaves nothing marked in the page. `at_once`
@@ -3101,7 +2985,7 @@ impl Shell {
 
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let command = keys::chord_of_keystroke(&event.keystroke)
-            .and_then(|chord| self.keymap.command_for(&chord));
+            .and_then(|chord| self.keymap(cx).command_for(&chord));
         if let Some(command) = command {
             cx.stop_propagation();
             self.run(command, window, cx);
@@ -3113,7 +2997,7 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors();
         // The lists of tabs say where they are as they are drawn.
-        crate::link_drop::forget_lists();
+        crate::link_drop::forget_lists(window);
 
         // The keys are kept from the page while a tab is carried, and go
         // back to it once the tab is let go. The drag is GPUI's, which has
@@ -3329,6 +3213,35 @@ impl Render for Shell {
                 keys: notice.keys.clone(),
                 showing: notice.showing,
             });
+        // The history page shows the history as it is now.
+        if active.and_then(Tab::built_in) == Some(BuiltIn::History) {
+            let history_page = self.history_page.clone();
+            self.browser.update(cx, |browser, cx| {
+                history_page.update(cx, |page, cx| {
+                    let (history, icons) = (browser.history(), browser.icons());
+                    page.show(history, icons, browser.visits_revision(), clock(), cx);
+                });
+            });
+        }
+        let frame = self.browser.read(cx).settings().frame();
+        // Where the system draws the window's buttons itself, they are at
+        // its top left corner: over a sidebar on the left, which keeps
+        // their room, and over the bar at the top for what of them the
+        // sidebar is not under, which is all of them without one.
+        let lights = window_controls::leading_room(window);
+        let lights_on_bar = match frame.sidebar {
+            Some(Side::Left) if lights > 0. => {
+                let sidebar = Sidebar::width_now(self.sidebar_folded, window, cx);
+                (lights - sidebar).max(0.)
+            }
+            Some(Side::Left) => 0.,
+            _ => lights,
+        };
+        let controls = window_controls(window, cx);
+        // What all the windows share, read for what is drawn of it.
+        let browser = self.browser.clone();
+        let shared = browser.read(cx);
+        let keymap = shared.keymap();
         // What stands where the page of a site is, a tab's or a peek's:
         // the page with what the shell has over it, or what the shell says
         // in its place. A page that could not be loaded, or that stopped
@@ -3336,7 +3249,7 @@ impl Render for Shell {
         // be.
         let site_content = |tab: &Tab, notice: Option<Notice>, pending: bool| {
             let message = {
-                let (keymap, on_intent) = (&self.keymap, on_intent.clone());
+                let on_intent = on_intent.clone();
                 if let Some(failure) = tab.load_failed() {
                     let failed = FailedPage::new(failure, tab.url(), keymap, on_intent);
                     Some(failed.into_any_element())
@@ -3380,10 +3293,7 @@ impl Render for Shell {
                                 .filter(|(request, _)| *request == asked.request)
                                 .map(|(_, choice)| choice),
                         )
-                        .shortcut(crate::navigation::shortcut(
-                            &self.keymap,
-                            Command::GoToPrompt,
-                        ))
+                        .shortcut(crate::navigation::shortcut(keymap, Command::GoToPrompt))
                         .into_any_element(),
                         shown: asking_shown,
                     }),
@@ -3405,7 +3315,7 @@ impl Render for Shell {
             let pending = !self.pages.has_started(peek.id()) || !self.peek_settled;
             let radius = if peek_whole { 0. } else { peek_card::RADIUS };
             Peeked {
-                face: TabFace::of(peek, None, &self.icons),
+                face: TabFace::of(peek, None, shared.icons()),
                 site: address::site_of(peek.url()).to_string().into(),
                 body: PageArea::new(
                     site_content(peek, notice.take(), pending),
@@ -3438,59 +3348,57 @@ impl Render for Shell {
             Some((_, Some(BuiltIn::Settings))) => Content::BuiltIn(
                 SettingsPage::new(
                     self.settings_section,
-                    &self.settings,
-                    self.mods.mods(),
-                    BlockingReport::of(self.blocking.read(cx), &clock()),
-                    &self.permissions,
-                    &self.keymap,
+                    shared.settings(),
+                    shared.mods().mods(),
+                    BlockingReport::of(shared.blocking().read(cx), &clock()),
+                    shared.permissions(),
+                    keymap,
                     on_intent.clone(),
                 )
-                .pages_remembered(self.history.len())
-                .updates(self.updating.read(cx).status().clone())
-                .default_browser(self.is_default_browser)
-                .downloads_remembered(self.downloads.ended())
+                .pages_remembered(shared.history().len())
+                .updates(shared.updating().read(cx).status().clone())
+                .default_browser(shared.is_default_browser())
+                .downloads_remembered(shared.downloads().ended())
                 .into_any_element(),
             ),
             Some((_, Some(BuiltIn::History))) => {
-                let (history, icons, revision) = (&self.history, &self.icons, self.visits_revision);
-                self.history_page.update(cx, |page, cx| {
-                    page.show(history, icons, revision, clock(), cx);
-                });
                 Content::BuiltIn(self.history_page.clone().into_any_element())
             }
-            // With no tab open, the window shows where a new one would start.
-            Some((tab, Some(BuiltIn::NewTab))) if tab.is_private() => Content::BuiltIn(
-                NewTabPage::private(&self.keymap, on_intent.clone()).into_any_element(),
-            ),
+            // With no tab open, the window shows where a new one would start:
+            // a private window, a private one.
+            Some((tab, Some(BuiltIn::NewTab))) if tab.is_private() => {
+                Content::BuiltIn(NewTabPage::private(keymap, on_intent.clone()).into_any_element())
+            }
+            None if self.session.is_private() => {
+                Content::BuiltIn(NewTabPage::private(keymap, on_intent.clone()).into_any_element())
+            }
             Some((_, Some(BuiltIn::NewTab))) | None => Content::BuiltIn(
                 NewTabPage::new(
-                    &self.history,
-                    &self.icons,
-                    &self.keymap,
+                    shared.history(),
+                    shared.icons(),
+                    keymap,
                     now(),
                     on_intent.clone(),
                 )
                 .into_any_element(),
             ),
         };
-
-        let frame = self.settings.frame();
-        let mut faces = TabFace::all(&self.session, &self.icons);
+        let mut faces = TabFace::all(&self.session, shared.icons());
         for face in &mut faces {
             face.under_menu = menu_open;
         }
         let blocker = in_view.filter(|tab| tab.has_page()).map(|tab| {
-            let refused = self
-                .blocking
+            let refused = shared
+                .blocking()
                 .read(cx)
                 .on_page(pages::page_of(tab.id()), tab.url());
             BlockerHere {
-                at_work: blocking_panel::at_work(&self.settings, tab.url()),
+                at_work: blocking_panel::at_work(shared.settings(), tab.url()),
                 refused: refused.counts().total(),
                 panel: BlockingPanel::new(
                     self.blocking_panel == Some(tab.id()),
                     tab.url(),
-                    &self.settings,
+                    shared.settings(),
                     refused,
                     on_intent.clone(),
                 ),
@@ -3499,7 +3407,7 @@ impl Render for Shell {
         // The address is in the sidebar or in the bar at the top, with the
         // buttons that go with it. They are those of the page in view, as
         // the commands they run are.
-        let navigation = NavButtons::new(in_view, &self.keymap, on_intent.clone());
+        let navigation = NavButtons::new(in_view, keymap, on_intent.clone());
         let field = AddressField::new(
             in_view,
             if frame.top == Top::Bare {
@@ -3509,46 +3417,28 @@ impl Render for Shell {
             },
             TopBar::field_height(frame.top),
             blocker,
-            &self.keymap,
+            keymap,
             on_intent.clone(),
         )
-        .trusted_anyway(in_view.is_some_and(|tab| {
-            tab.url().starts_with("https://")
-                && self
-                    .trusted_anyway
-                    .contains(&engine::trusted_site(tab.url()))
-        }));
+        .trusted_anyway(in_view.is_some_and(|tab| shared.is_trusted_anyway(tab.url())));
         // The downloads have their button once there is one, or when asked for.
-        let downloads = (!self.downloads.is_empty() || self.downloads_open).then(|| {
+        let downloads = (!shared.downloads().is_empty() || self.downloads_open).then(|| {
             DownloadsButton::new(
-                &self.downloads,
+                shared.downloads(),
                 self.downloads_open,
-                &self.keymap,
+                keymap,
                 on_intent.clone(),
             )
         });
         // A version that is ready has its button until the browser restarts.
-        let update = match self.updating.read(cx).status() {
+        let update = match shared.updating().read(cx).status() {
             UpdateStatus::Ready(version) => Some(UpdateButton::new(*version, on_intent.clone())),
             _ => None,
         };
         let tools = usize::from(downloads.is_some()) + usize::from(update.is_some());
-        // Where the system draws the window's buttons itself, they are at
-        // its top left corner: over a sidebar on the left, which keeps
-        // their room, and over the bar at the top for what of them the
-        // sidebar is not under, which is all of them without one.
-        let lights = window_controls::leading_room(window);
-        let lights_on_bar = match frame.sidebar {
-            Some(Side::Left) if lights > 0. => {
-                let sidebar = Sidebar::width_now(self.sidebar_folded, window, cx);
-                (lights - sidebar).max(0.)
-            }
-            Some(Side::Left) => 0.,
-            _ => lights,
-        };
-        let top_bar = TopBar::new(frame.top, window_controls(window, cx)).leading(lights_on_bar);
+        let top_bar = TopBar::new(frame.top, controls).leading(lights_on_bar);
         let sidebar = frame.sidebar.map(|side| {
-            Sidebar::new(faces.clone(), &self.keymap, on_intent.clone())
+            Sidebar::new(faces.clone(), keymap, on_intent.clone())
                 .links_over(self.links_over.clone())
                 .folded(self.sidebar_folded)
                 .lights(side == Side::Left && lights > 0.)
@@ -3580,7 +3470,7 @@ impl Render for Shell {
                                 tools,
                                 lights_on_bar,
                             ),
-                            &self.keymap,
+                            keymap,
                             on_intent.clone(),
                         )
                         .links_over(self.links_over.clone()),
@@ -3613,7 +3503,7 @@ impl Render for Shell {
         // The card of a peek lies over the page it was opened from, and so
         // does what is left of its dimming once the peek is gone.
         let page = if peeked.is_some() || peek_shown > 0. {
-            let card = PeekCard::new(peeked, peek_shown, &self.keymap, on_intent.clone());
+            let card = PeekCard::new(peeked, peek_shown, keymap, on_intent.clone());
             div()
                 .relative()
                 .flex()

@@ -1083,6 +1083,29 @@ mod tests {
     }
 
     #[test]
+    fn a_private_window_has_no_key_until_a_mod_gives_it_one() {
+        let chord = |text: &str| text.parse::<Chord>().expect("a chord");
+        for keyboard in [Keyboard::Pc, Keyboard::Mac] {
+            let standard = Keymap::standard_for(keyboard);
+            assert_eq!(standard.chord_for(Command::NewPrivateWindow), None);
+        }
+        let mods = with(vec![source(
+            "window",
+            r#"{ "name": "Window", "keys": { "primary-alt-shift-p": "new-private-window" } }"#,
+        )]);
+        assert_eq!(
+            mods.keymap(Keyboard::Pc)
+                .command_for(&chord("ctrl-alt-shift-p")),
+            Some(Command::NewPrivateWindow)
+        );
+        assert_eq!(
+            mods.keymap(Keyboard::Mac)
+                .command_for(&chord("cmd-alt-shift-p")),
+            Some(Command::NewPrivateWindow)
+        );
+    }
+
+    #[test]
     fn without_mods_of_the_user_the_keys_are_the_ones_the_browser_comes_with() {
         let standard = Keymap::standard_for(Keyboard::Pc);
         let keymap = Mods::shipped().keymap(Keyboard::Pc);

@@ -12,6 +12,10 @@
 
 use crate::{BuiltIn, address};
 use serde::{Deserialize, Serialize};
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
 
 /// How many closed tabs can be reopened.
 const CLOSED_TABS_KEPT: usize = 25;
@@ -27,6 +31,24 @@ impl TabId {
 
     pub fn from_u64(id: u64) -> Self {
         Self(id)
+    }
+}
+
+/// Where the ids of tabs come from. The engine knows a page by the id of
+/// its tab, whatever window the tab is in: the sessions of all the windows
+/// draw their ids from one source, and no two tabs of the browser, nor two
+/// peeks, are ever named alike. A clone draws from the same source.
+#[derive(Clone, Debug, Default)]
+pub struct TabIds(Arc<AtomicU64>);
+
+impl TabIds {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// An id no tab drawn from this source had before.
+    fn next(&self) -> TabId {
+        TabId(self.0.fetch_add(1, Ordering::Relaxed) + 1)
     }
 }
 
@@ -260,18 +282,52 @@ pub struct Session {
     peeks: Vec<Peek>,
     active: Option<TabId>,
     closed: Vec<ClosedTab>,
-    last_id: u64,
+    ids: TabIds,
+    /// Every tab of it is private: the session of a private window.
+    private: bool,
 }
 
 impl Session {
+    /// A session with no tab, which names its tabs alone: for a browser
+    /// with one window.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A session with no tab, whose tabs are named from `ids`, as those of
+    /// the other windows are.
+    pub fn drawing_from(ids: TabIds) -> Self {
+        Self {
+            ids,
+            ..Self::default()
+        }
+    }
+
+    /// The session of a private window: every tab it opens is private, so
+    /// that nothing of it is saved or reopened, and its tabs are named from
+    /// `ids`, as those of the other windows are.
+    pub fn private(ids: TabIds) -> Self {
+        Self {
+            private: true,
+            ..Self::drawing_from(ids)
+        }
+    }
+
+    /// Whether every tab of the session is private: see [`Session::private`].
+    pub fn is_private(&self) -> bool {
+        self.private
     }
 
     /// Brings back a saved session. Only the active tab is awake: the others
     /// load when the user goes to them.
     pub fn restore(snapshot: SessionSnapshot) -> Self {
-        let mut session = Self::new();
+        Self::restore_from(snapshot, TabIds::new())
+    }
+
+    /// Brings back a saved session as [`Session::restore`] does, naming its
+    /// tabs from `ids`.
+    pub fn restore_from(snapshot: SessionSnapshot, ids: TabIds) -> Self {
+        let mut session = Self::drawing_from(ids);
         // The pinned tabs come first, whatever order the file has them in.
         let (pinned, others): (Vec<_>, Vec<_>) = snapshot
             .tabs
@@ -297,7 +353,13 @@ impl Session {
     /// chose to keep. All of them are asleep and none is active: the browser
     /// starts as it does with no tab, ready to go somewhere.
     pub fn restore_pinned(snapshot: SessionSnapshot) -> Self {
-        let mut session = Self::new();
+        Self::restore_pinned_from(snapshot, TabIds::new())
+    }
+
+    /// Brings back the pinned tabs of a saved session as
+    /// [`Session::restore_pinned`] does, naming them from `ids`.
+    pub fn restore_pinned_from(snapshot: SessionSnapshot, ids: TabIds) -> Self {
+        let mut session = Self::drawing_from(ids);
         for tab in snapshot.tabs.into_iter().filter(|tab| tab.pinned) {
             session.bring_back(tab);
         }
@@ -416,7 +478,8 @@ impl Session {
     /// Opens a tab on `url`. A tab that is not activated loads in the
     /// background. What a private tab opens is private too: nothing leaves
     /// it for the tabs that are kept. What a peek opens is opened by the
-    /// tab the peek is over.
+    /// tab the peek is over. A private session opens nothing but private
+    /// tabs.
     pub fn open(&mut self, url: impl Into<String>, placement: Placement, activate: bool) -> TabId {
         let (position, opener) = match placement {
             Placement::End => (self.tabs.len(), None),
@@ -428,9 +491,10 @@ impl Session {
                 }
             }
         };
-        let private = opener
-            .and_then(|opener| self.tab(opener))
-            .is_some_and(|opener| opener.private);
+        let private = self.private
+            || opener
+                .and_then(|opener| self.tab(opener))
+                .is_some_and(|opener| opener.private);
         let id = self.insert(position, url.into(), opener, true);
         if let Some(tab) = self.tab_mut(id) {
             tab.private = private;
@@ -461,8 +525,7 @@ impl Session {
             self.navigate(peek, url);
             return Some(peek);
         }
-        self.last_id += 1;
-        let id = TabId(self.last_id);
+        let id = self.ids.next();
         let mut tab = Tab::new(id, url, Some(over), true);
         tab.private = private;
         self.peeks.push(Peek { over, tab });
@@ -791,9 +854,10 @@ impl Session {
         opener: Option<TabId>,
         awake: bool,
     ) -> TabId {
-        self.last_id += 1;
-        let id = TabId(self.last_id);
-        self.tabs.insert(position, Tab::new(id, url, opener, awake));
+        let id = self.ids.next();
+        let mut tab = Tab::new(id, url, opener, awake);
+        tab.private = self.private;
+        self.tabs.insert(position, tab);
         id
     }
 }
@@ -817,6 +881,76 @@ mod tests {
             .map(|url| session.open(*url, Placement::End, true))
             .collect();
         (session, ids)
+    }
+
+    #[test]
+    fn sessions_that_draw_from_one_source_never_name_two_tabs_alike() {
+        let ids = TabIds::new();
+        let snapshot = SessionSnapshot {
+            tabs: vec![TabSnapshot {
+                url: "https://kept.example".into(),
+                title: String::new(),
+                pinned: false,
+            }],
+            active: Some(0),
+        };
+        let mut first = Session::restore_from(snapshot, ids.clone());
+        let mut second = Session::drawing_from(ids.clone());
+        let mut named: Vec<TabId> = first.tabs().iter().map(Tab::id).collect();
+        named.push(first.open("https://a.example", Placement::End, true));
+        named.push(second.open("https://b.example", Placement::End, true));
+        named.extend(second.peek(named[2], "https://peek.example"));
+        named.push(first.open("https://c.example", Placement::End, true));
+        // A session that comes after the others still draws from the same
+        // source: one restored again, as a window that opens again.
+        let mut third = Session::restore_pinned_from(SessionSnapshot::default(), ids);
+        named.push(third.open("https://d.example", Placement::End, true));
+        let mut unique = named.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), named.len(), "{named:?}");
+        assert_eq!(named.len(), 6);
+    }
+
+    #[test]
+    fn a_private_session_keeps_nothing_of_any_tab() {
+        let mut session = Session::private(TabIds::new());
+        assert!(session.is_private());
+        let first = session.open("https://a.example", Placement::End, true);
+        let opened = session.open("https://b.example", Placement::OpenedBy(first), false);
+        let duplicate = session.open("https://a.example", Placement::OpenedBy(first), true);
+        let peek = session
+            .peek(first, "https://peek.example")
+            .expect("a peek over a tab with a page");
+        session.keep(peek);
+        let private_of = |id| session.tab(id).is_some_and(Tab::is_private);
+        for tab in [first, opened, duplicate, peek] {
+            assert!(private_of(tab), "{tab:?}");
+        }
+        // Nothing is saved, and nothing is pinned.
+        session.pin(first);
+        assert!(!session.tab(first).is_some_and(Tab::is_pinned));
+        assert_eq!(session.snapshot(), SessionSnapshot::default());
+        // Nor is a tab closed there brought back.
+        session.close(first);
+        assert!(!session.can_reopen());
+        assert_eq!(session.reopen_closed(), None);
+        // A session that is not private keeps its tabs as ever.
+        assert!(!Session::new().is_private());
+    }
+
+    #[test]
+    fn a_session_alone_names_its_tabs_from_its_own_source() {
+        let (mut session, ids) = session_of(&["https://a.example", "https://b.example"]);
+        session.close(ids[0]);
+        let reopened = session.reopen_closed().expect("a tab to reopen");
+        // An id is not given again, also for the tab of a closed one.
+        assert!(!ids.contains(&reopened));
+        // A copy of the session goes on from the same source.
+        let mut copy = session.clone();
+        let from_copy = copy.open("https://c.example", Placement::End, true);
+        let from_session = session.open("https://d.example", Placement::End, true);
+        assert_ne!(from_copy, from_session);
     }
 
     #[test]

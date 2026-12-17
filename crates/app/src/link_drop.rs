@@ -1,4 +1,4 @@
-//! Links dragged onto the window from elsewhere: from a page, or from
+//! Links dragged onto a window from elsewhere: from a page, or from
 //! another program. Dropped on the tabs, each opens in a new tab where it
 //! was let go.
 //!
@@ -12,13 +12,20 @@
 //! Whether they land, and where, is found as the system asks, from where
 //! the lists of tabs were last drawn ([`keep_list`]): the system answers the
 //! pointer at once, and on Windows the window is not drawn while a drag
-//! from one of its own pages lasts.
+//! from one of its own pages lasts. Each window has its own lists, and its
+//! own drags: they are kept by the window the system names.
 
 use crate::tab_drag::Slots;
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use gpui::{Pixels, Point, Window, point, px};
 use raw_window_handle::HasWindowHandle;
-use std::cell::RefCell;
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+};
+
+/// A window, as the system names it.
+type WindowKey = usize;
 
 /// What happens to links dragged over the window. Points are in the
 /// window, as its elements are placed.
@@ -44,10 +51,13 @@ pub struct LinksOver {
 }
 
 thread_local! {
-    /// Where what the system tells is passed on to.
-    static SENDER: RefCell<Option<UnboundedSender<LinkDrag>>> = const { RefCell::new(None) };
-    /// The lists of tabs drawn in the last frame.
-    static LISTS: RefCell<Vec<Slots>> = const { RefCell::new(Vec::new()) };
+    /// Where what the system tells of each window is passed on to.
+    static SENDERS: RefCell<HashMap<WindowKey, UnboundedSender<LinkDrag>>> =
+        RefCell::new(HashMap::new());
+    /// The lists of tabs drawn in the last frame of each window.
+    static LISTS: RefCell<HashMap<WindowKey, Vec<Slots>>> = RefCell::new(HashMap::new());
+    /// The window being drawn: the lists drawn are its.
+    static DRAWING: Cell<Option<WindowKey>> = const { Cell::new(None) };
 }
 
 /// Has the window take the links dragged over it, and tells what happens
@@ -56,36 +66,56 @@ thread_local! {
 pub fn listen(window: &Window) -> Option<UnboundedReceiver<LinkDrag>> {
     let handle = HasWindowHandle::window_handle(window).ok()?;
     let (sender, receiver) = mpsc::unbounded();
-    platform::listen(handle.as_raw())?;
-    SENDER.with_borrow_mut(|kept| *kept = Some(sender));
+    let key = platform::listen(handle.as_raw())?;
+    SENDERS.with_borrow_mut(|senders| senders.insert(key, sender));
     Some(receiver)
 }
 
-/// Forgets the lists of tabs drawn before: to be called as the window
-/// starts to draw, before its lists say where they are.
-pub fn forget_lists() {
-    LISTS.with_borrow_mut(Vec::clear);
+/// Forgets the lists of tabs the window drew before: to be called as the
+/// window starts to draw, before its lists say where they are.
+pub fn forget_lists(window: &Window) {
+    let key = HasWindowHandle::window_handle(window)
+        .ok()
+        .and_then(|handle| platform::key_of(handle.as_raw()));
+    DRAWING.set(key);
+    if let Some(key) = key {
+        LISTS.with_borrow_mut(|lists| lists.entry(key).or_default().clear());
+    }
 }
 
-/// Says where a list of tabs is, as it is drawn.
+/// Forgets all that is kept of the window: it closed.
+pub fn forget_window(window: &Window) {
+    let key = HasWindowHandle::window_handle(window)
+        .ok()
+        .and_then(|handle| platform::key_of(handle.as_raw()));
+    if let Some(key) = key {
+        LISTS.with_borrow_mut(|lists| lists.remove(&key));
+        SENDERS.with_borrow_mut(|senders| senders.remove(&key));
+    }
+}
+
+/// Says where a list of tabs is, as the window drawing it draws it.
 pub fn keep_list(slots: &Slots) {
-    LISTS.with_borrow_mut(|lists| lists.push(slots.clone()));
+    if let Some(key) = DRAWING.get() {
+        LISTS.with_borrow_mut(|lists| lists.entry(key).or_default().push(slots.clone()));
+    }
 }
 
-/// The position among the tabs that links let go at `pointer` open at.
-/// None where they would not land.
-fn landing(pointer: Point<Pixels>) -> Option<usize> {
+/// The position among the tabs of `window` that links let go at `pointer`
+/// open at. None where they would not land.
+fn landing(window: WindowKey, pointer: Point<Pixels>) -> Option<usize> {
     LISTS.with_borrow(|lists| {
         lists
+            .get(&window)?
             .iter()
             .find_map(|slots| slots.link_landing(pointer))
             .map(|landing| landing.position)
     })
 }
 
-fn tell(drag: LinkDrag) {
-    SENDER.with_borrow(|sender| {
-        if let Some(sender) = sender {
+fn tell(window: WindowKey, drag: LinkDrag) {
+    SENDERS.with_borrow(|senders| {
+        if let Some(sender) = senders.get(&window) {
             let _ = sender.unbounded_send(drag);
         }
     });
@@ -97,7 +127,7 @@ fn at(x: f32, y: f32) -> Point<Pixels> {
 
 #[cfg(windows)]
 mod platform {
-    use super::{LinkDrag, at, landing, tell};
+    use super::{LinkDrag, WindowKey, at, landing, tell};
     use raw_window_handle::RawWindowHandle;
     use std::{cell::Cell, ffi::c_void};
     use windows::{
@@ -125,11 +155,17 @@ mod platform {
         core::{Ref, Result, implement, w},
     };
 
-    pub fn listen(handle: RawWindowHandle) -> Option<()> {
+    /// The window `handle` names, as this module keeps it.
+    pub fn key_of(handle: RawWindowHandle) -> Option<WindowKey> {
         let RawWindowHandle::Win32(handle) = handle else {
             return None;
         };
-        let window = HWND(handle.hwnd.get() as *mut c_void);
+        Some(handle.hwnd.get() as WindowKey)
+    }
+
+    pub fn listen(handle: RawWindowHandle) -> Option<WindowKey> {
+        let key = key_of(handle)?;
+        let window = HWND(key as *mut c_void);
         // SAFETY: OLE was started by the toolkit on this thread, which owns
         // the window; the helper is optional.
         unsafe {
@@ -146,7 +182,7 @@ mod platform {
             match RegisterDragDrop(window, &target) {
                 Ok(()) => {
                     log::debug!("the window takes links dragged onto it");
-                    Some(())
+                    Some(key)
                 }
                 Err(error) => {
                     log::warn!("links dragged onto the window cannot be taken: {error}");
@@ -166,6 +202,11 @@ mod platform {
     }
 
     impl LinkTarget {
+        /// The window, as this module keeps it.
+        fn key(&self) -> WindowKey {
+            self.window.0 as WindowKey
+        }
+
         /// Where the pointer is in the window, as its elements are placed.
         fn in_window(&self, on_screen: &POINTL) -> gpui::Point<gpui::Pixels> {
             let mut point = POINT {
@@ -184,7 +225,7 @@ mod platform {
         /// What the system shows of links over `point`: a copy where they
         /// would land, nothing elsewhere.
         fn effect(&self, point: &POINTL) -> DROPEFFECT {
-            if self.links.get() && landing(self.in_window(point)).is_some() {
+            if self.links.get() && landing(self.key(), self.in_window(point)).is_some() {
                 DROPEFFECT_COPY
             } else {
                 DROPEFFECT_NONE
@@ -218,7 +259,7 @@ mod platform {
                 }
             }
             if self.links.get() {
-                tell(LinkDrag::Over(self.in_window(point)));
+                tell(self.key(), LinkDrag::Over(self.in_window(point)));
             }
             Ok(())
         }
@@ -230,7 +271,7 @@ mod platform {
             effect: *mut DROPEFFECT,
         ) -> Result<()> {
             if self.links.get() {
-                tell(LinkDrag::Over(self.in_window(point)));
+                tell(self.key(), LinkDrag::Over(self.in_window(point)));
             }
             // SAFETY: as above.
             unsafe { *effect = self.effect(point) };
@@ -255,7 +296,7 @@ mod platform {
                 }
             }
             if self.links.replace(false) {
-                tell(LinkDrag::Left);
+                tell(self.key(), LinkDrag::Left);
             }
             Ok(())
         }
@@ -268,7 +309,7 @@ mod platform {
             effect: *mut DROPEFFECT,
         ) -> Result<()> {
             let data = data.ok()?;
-            let position = landing(self.in_window(point)).filter(|_| self.links.get());
+            let position = landing(self.key(), self.in_window(point)).filter(|_| self.links.get());
             // SAFETY: as above.
             unsafe { *effect = self.effect(point) };
             if let Some(helper) = &self.helper {
@@ -285,9 +326,9 @@ mod platform {
                 let links = links_in(data);
                 match position {
                     Some(position) if !links.is_empty() => {
-                        tell(LinkDrag::Dropped { links, position })
+                        tell(self.key(), LinkDrag::Dropped { links, position })
                     }
-                    _ => tell(LinkDrag::Left),
+                    _ => tell(self.key(), LinkDrag::Left),
                 }
             }
             Ok(())
@@ -363,7 +404,7 @@ mod platform {
 
 #[cfg(target_os = "macos")]
 mod platform {
-    use super::{LinkDrag, at, landing, tell};
+    use super::{LinkDrag, WindowKey, at, landing, tell};
     use objc2::{
         class, ffi, msg_send,
         rc::Retained,
@@ -384,7 +425,26 @@ mod platform {
     const NONE: usize = 0;
     const COPY: usize = 1;
 
-    pub fn listen(handle: RawWindowHandle) -> Option<()> {
+    /// The window `handle` names, as this module keeps it: its NSWindow.
+    pub fn key_of(handle: RawWindowHandle) -> Option<WindowKey> {
+        let RawWindowHandle::AppKit(handle) = handle else {
+            return None;
+        };
+        // SAFETY: the view is the window's, live on this thread.
+        let window: *mut AnyObject = unsafe {
+            let view = handle.ns_view.as_ptr().cast::<AnyObject>();
+            msg_send![view, window]
+        };
+        (!window.is_null()).then_some(window as WindowKey)
+    }
+
+    /// The window a drag is told to, as this module keeps it.
+    fn key(window: &AnyObject) -> WindowKey {
+        std::ptr::from_ref(window) as WindowKey
+    }
+
+    pub fn listen(handle: RawWindowHandle) -> Option<WindowKey> {
+        let key = key_of(handle)?;
         let RawWindowHandle::AppKit(handle) = handle else {
             return None;
         };
@@ -416,7 +476,7 @@ mod platform {
             ]);
             let _: () = msg_send![window, registerForDraggedTypes: &*types];
         }
-        Some(())
+        Some(key)
     }
 
     /// Where a drag is in its window, as the window's elements are placed:
@@ -474,17 +534,17 @@ mod platform {
             return NONE;
         }
         let pointer = position(this, info);
-        tell(LinkDrag::Over(pointer));
-        if landing(pointer).is_some() {
+        tell(key(this), LinkDrag::Over(pointer));
+        if landing(key(this), pointer).is_some() {
             COPY
         } else {
             NONE
         }
     }
 
-    extern "C-unwind" fn dragging_exited(_: &AnyObject, _: Sel, _: *mut AnyObject) {
+    extern "C-unwind" fn dragging_exited(this: &AnyObject, _: Sel, _: *mut AnyObject) {
         if LINKS.replace(false) {
-            tell(LinkDrag::Left);
+            tell(key(this), LinkDrag::Left);
         }
     }
 
@@ -494,13 +554,13 @@ mod platform {
         } else {
             Vec::new()
         };
-        match landing(position(this, info)) {
+        match landing(key(this), position(this, info)) {
             Some(position) if !links.is_empty() => {
-                tell(LinkDrag::Dropped { links, position });
+                tell(key(this), LinkDrag::Dropped { links, position });
                 Bool::YES
             }
             _ => {
-                tell(LinkDrag::Left);
+                tell(key(this), LinkDrag::Left);
                 Bool::NO
             }
         }
@@ -509,7 +569,13 @@ mod platform {
 
 #[cfg(not(any(windows, target_os = "macos")))]
 mod platform {
-    pub fn listen(_: raw_window_handle::RawWindowHandle) -> Option<()> {
+    use super::WindowKey;
+
+    pub fn key_of(_: raw_window_handle::RawWindowHandle) -> Option<WindowKey> {
+        None
+    }
+
+    pub fn listen(_: raw_window_handle::RawWindowHandle) -> Option<WindowKey> {
         None
     }
 }

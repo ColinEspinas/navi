@@ -15,7 +15,10 @@
 
 use browser_core::{search_suggestions::Question, suggest::Suggestion};
 use engine::{FetchError, FetchId};
-use std::time::Duration;
+use std::{
+    sync::atomic::{AtomicU64, Ordering},
+    time::Duration,
+};
 
 /// How long the user has stopped typing for before the engine is asked.
 pub const PAUSE: Duration = Duration::from_millis(150);
@@ -23,6 +26,11 @@ pub const PAUSE: Duration = Duration::from_millis(150);
 /// The fetches made here are numbered from this on. The blocker numbers the
 /// fetches of its lists from one: the two never meet.
 const FIRST_FETCH: u64 = 1 << 63;
+
+/// How many fetches were made, by the command bars of every window: each
+/// fetch has a number no other window's has, so the answer to it is told to
+/// them all and taken by the one that asked.
+static FETCHES: AtomicU64 = AtomicU64::new(0);
 
 /// One wait for the user to stop typing, to hand back when it is over.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,8 +43,6 @@ pub struct SearchSuggestions {
     asking: Option<Asking>,
     /// How many pauses were begun.
     pauses: u64,
-    /// How many fetches were made.
-    fetches: u64,
 }
 
 struct Asking {
@@ -106,8 +112,7 @@ impl SearchSuggestions {
         let asking = self.asking.as_mut().filter(
             |asking| matches!(asking.progress, Progress::Pausing(waited) if waited == pause),
         )?;
-        self.fetches += 1;
-        let fetch = FetchId(FIRST_FETCH + self.fetches);
+        let fetch = FetchId(FIRST_FETCH + FETCHES.fetch_add(1, Ordering::Relaxed) + 1);
         asking.progress = Progress::Fetching(fetch);
         Some((fetch, &asking.question))
     }

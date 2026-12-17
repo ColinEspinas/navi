@@ -292,6 +292,7 @@ fn command_icon(command: Command) -> IconName {
     match command {
         Command::NewTab => IconName::Plus,
         Command::NewPrivateTab => IconName::Detective,
+        Command::NewPrivateWindow => IconName::AppWindow,
         Command::CloseTab => IconName::X,
         Command::ReopenClosedTab => IconName::ArrowCounterClockwise,
         Command::NextTab => IconName::CaretRight,

@@ -10,6 +10,9 @@ pub enum Command {
     NewTab,
     /// As `NewTab`, for a private tab: one that leaves nothing behind.
     NewPrivateTab,
+    /// Opens a private window: another window of the browser, whose every
+    /// tab is private and which closes with its last tab.
+    NewPrivateWindow,
     CloseTab,
     ReopenClosedTab,
     NextTab,
@@ -87,6 +90,7 @@ impl Command {
     pub const LISTED: &[Command] = &[
         Command::NewTab,
         Command::NewPrivateTab,
+        Command::NewPrivateWindow,
         Command::CloseTab,
         Command::ReopenClosedTab,
         Command::NextTab,
@@ -129,6 +133,7 @@ impl Command {
         match self {
             Command::NewTab => "New tab",
             Command::NewPrivateTab => "New private tab",
+            Command::NewPrivateWindow => "New private window",
             Command::CloseTab => "Close tab",
             Command::ReopenClosedTab => "Reopen closed tab",
             Command::NextTab => "Next tab",
