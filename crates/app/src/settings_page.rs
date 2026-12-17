@@ -24,7 +24,7 @@ use crate::{
 use blocker::Ledger;
 use browser_core::{
     Command, Keymap, Permissions, Settings,
-    address::SEARCH_ENGINES,
+    address::{SEARCH_ENGINES, SearchEngine},
     blocking::{Category, Region, SiteRule},
     calendar::Clock,
     settings::{Appearance, Layout, Motion},
@@ -218,6 +218,7 @@ impl SettingsPage {
 
     fn general(&self) -> Vec<AnyElement> {
         let reopen = self.change(|settings, on| settings.restore_tabs = on == 1);
+        let suggest = self.change(|settings, on| settings.search_suggestions = on == 1);
         let engine = self.settings.search_engine();
         let engines = SEARCH_ENGINES
             .iter()
@@ -249,14 +250,22 @@ impl SettingsPage {
                 Card::new()
                     .title("Search")
                     .description("From the command bar."),
-                vec![SettingRow::new(
-                    "Search engine",
-                    format!(
-                        "Where a search goes. A bang sends one search elsewhere: !{} for {}.",
-                        engine.bang, engine.name
+                vec![
+                    SettingRow::new(
+                        "Search engine",
+                        format!(
+                            "Where a search goes. A bang sends one search elsewhere: !{} for {}.",
+                            engine.bang, engine.name
+                        ),
+                        engines,
                     ),
-                    engines,
-                )],
+                    SettingRow::new(
+                        "Search suggestions",
+                        suggestions_hint(engine),
+                        Switch::new("search-suggestions", self.settings.search_suggestions)
+                            .on_change(move |on, window, cx| suggest(usize::from(on), window, cx)),
+                    ),
+                ],
             ),
         ]
     }
@@ -817,6 +826,25 @@ impl RenderOnce for SettingsPage {
                     .child(tabs)
                     .children(cards),
             )
+    }
+}
+
+/// What turning the search suggestions on does, with `engine` the one
+/// chosen: what is sent to it and when, said before anything is.
+fn suggestions_hint(engine: &SearchEngine) -> String {
+    let name = engine.name;
+    if engine.suggests() {
+        format!(
+            "Lists the searches {name} suggests for what you type. When on, what you type in \
+             the command bar is sent to {name} while you type it, before you press Enter. \
+             Addresses, searches with a bang and what you type in a private tab are never sent."
+        )
+    } else {
+        format!(
+            "{name} has no suggestions to give: nothing is sent to it. With an engine that \
+             has some, what you type in the command bar is sent to it while you type it, \
+             before you press Enter."
+        )
     }
 }
 

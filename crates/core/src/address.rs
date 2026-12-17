@@ -41,6 +41,11 @@ impl SearchEngine {
         self.template.replace("%s", &encode_query(query))
     }
 
+    /// Whether the site is known to suggest searches for what is typed.
+    pub fn suggests(&self) -> bool {
+        self.suggestions.is_some()
+    }
+
     /// The address the site is asked at for what it suggests for `query`.
     /// `None` for a site that is not known to suggest anything.
     pub fn suggestions_url_for(&self, query: &str) -> Option<String> {
@@ -720,6 +725,12 @@ mod tests {
         for bang in ["gh", "yt", "mdn", "crates", "npm"] {
             assert_eq!(asked(bang, "rust"), None, "{bang}");
         }
+        let suggesting: Vec<_> = SEARCH_ENGINES
+            .iter()
+            .filter(|engine| engine.suggests())
+            .map(|engine| engine.bang)
+            .collect();
+        assert_eq!(suggesting, ["ddg", "g", "w"]);
         // What is typed goes to the site searched and to no other.
         for engine in SEARCH_ENGINES {
             if let Some(asked) = engine.suggestions_url_for("rust") {
