@@ -172,6 +172,10 @@ _Avoid_: allowed, unblocked, exception
 A name and a value in an address, after its `?`, that the page does not need in order to be shown and that say which click or which person arrives, such as `fbclid` or `utm_source`. The browser takes the ones it knows out of the address a tab is sent to from another site.
 _Avoid_: tracker, query string, UTM, campaign parameter
 
+**Third-party cookie**:
+A cookie of a site that is only a part of the page of another site: a frame, an image, a script in it. With it, that site knows the user again in the pages of every site it is part of. They are refused unless the user says otherwise.
+_Avoid_: cross-site cookie, tracking cookie
+
 **Permission**:
 Something a page may do only when the user allows it for its site: use the camera or the microphone, know where the user is, show notifications, read the clipboard, record the screen. The user is asked when a page wants one, and what they decide, allowed or refused, holds for the site until they have it forgotten.
 _Avoid_: grant, consent, site setting, content setting

@@ -34,6 +34,10 @@ pub struct Settings {
     exempt_sites: BTreeSet<String>,
     /// What the blocker lets through on some sites, by site.
     let_through: BTreeMap<String, BTreeSet<Category>>,
+    /// Whether a site is kept from its cookies while it is only a part of
+    /// another site's page: a frame, an image, a script. Some sites need
+    /// them there, to keep the user signed in to what they embed.
+    pub block_third_party_cookies: bool,
 }
 
 impl Default for Settings {
@@ -50,6 +54,7 @@ impl Default for Settings {
             blocking_region: None,
             exempt_sites: BTreeSet::new(),
             let_through: BTreeMap::new(),
+            block_third_party_cookies: true,
         }
     }
 }
@@ -371,6 +376,10 @@ mod tests {
             serde_json::from_str(r#"{ "layout": "sidebar-right" }"#).expect("settings that load");
         assert_eq!(settings.layout, Layout::SidebarRight);
         assert!(!settings.address_on_top);
+        assert!(
+            settings.block_third_party_cookies,
+            "third-party cookies are refused unless the user says otherwise"
+        );
     }
 
     #[test]
@@ -379,6 +388,7 @@ mod tests {
             motion: Motion::Reduced,
             layout: Layout::SidebarRight,
             restore_tabs: false,
+            block_third_party_cookies: false,
             ..Settings::default()
         };
         settings.set_search_engine(address::search_engine("w").expect("a known engine"));
