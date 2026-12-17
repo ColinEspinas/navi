@@ -16,7 +16,7 @@ use crate::{
     background, hiding, keys, languages,
     layout::{Arrangement, Placement},
     menu_keys::MenuKeys,
-    privacy, win32,
+    platform, privacy,
 };
 use cef::{args::Args, *};
 use futures::channel::mpsc::UnboundedSender;
@@ -341,6 +341,8 @@ pub fn start(config: &Config, events: UnboundedSender<Event>) -> Result<(), Star
     }
     privacy::configure(config);
     languages::configure(&config.languages.spelled);
+    #[cfg(target_os = "macos")]
+    platform::prepare_application();
     let args = Args::new();
     let mut app = EngineApp::new();
     let path = |path: &std::path::Path| CefString::from(path.to_string_lossy().as_ref());
@@ -531,7 +533,7 @@ fn site_of(url: &str) -> &str {
 /// lets CEF destroy the browsers themselves.
 fn destroy_doomed_windows() {
     for window in state(|state| std::mem::take(&mut state.doomed_windows)) {
-        win32::destroy(window as _);
+        platform::destroy(window as _);
     }
 }
 
@@ -615,7 +617,7 @@ fn carry_out(op: Op) {
         }
         Op::FocusHost(host) => {
             state(|state| state.keyboard = None);
-            win32::focus(host);
+            platform::focus(host);
         }
         Op::Navigate(page, url) => {
             let browser = state(|state| {
@@ -742,6 +744,7 @@ fn carry_out(op: Op) {
                 // lose. It is closed as soon as it is made.
                 Some(None) => {
                     state(|state| state.pages.remove(&page));
+                    platform::page_gone(page);
                     leave_private_storage();
                     send_page(page, PageEvent::Closed);
                 }
@@ -781,8 +784,7 @@ fn carry_out(op: Op) {
         }
         Op::OpenDevTools(page, at) => {
             if let Some(host) = browser_of(page).and_then(|browser| browser.host()) {
-                let window = WindowInfo::default()
-                    .set_as_popup(sys::HWND(std::ptr::null_mut()), "Developer tools");
+                let window = platform::tools_window();
                 let at = at.map(|(x, y)| Point { x, y });
                 host.show_dev_tools(
                     Some(&window),
@@ -851,20 +853,7 @@ fn open(page: PageId, host: HostWindow, url: &str, storage: Storage) {
             },
         )
     });
-    let window = WindowInfo {
-        runtime_style: RuntimeStyle::ALLOY,
-        ..Default::default()
-    }
-    .set_as_child(
-        sys::HWND(win32::host_handle(host).cast()),
-        &cef::Rect::default(),
-    );
-    // Created hidden: the page is shown once it is laid out, so that a page
-    // opened in the background never flashes over the visible one.
-    let window = WindowInfo {
-        style: window.style & !win32::VISIBLE_STYLE,
-        ..window
-    };
+    let window = platform::page_window(host, page);
     let mut client = PageClient::new(page, Arc::new(AtomicU32::new(0)));
     // A document that names no background is drawn on the web's own: white,
     // or what Chromium picks for one that says it is dark. Any other colour
@@ -885,6 +874,7 @@ fn open(page: PageId, host: HostWindow, url: &str, storage: Storage) {
                     "{page:?} is not opened: there is nowhere apart to keep what it stores"
                 );
                 state(|state| state.pages.remove(&page));
+                platform::page_gone(page);
                 return send_page(page, PageEvent::Closed);
             }
             context
@@ -1309,11 +1299,11 @@ fn lay_out() {
     });
     for (browser, placement) in moved {
         let Some(host) = browser.host() else { continue };
-        let window = host.window_handle().0;
+        let window = platform::window_of(&host);
         if window.is_null() {
             continue;
         }
-        win32::place(window.cast(), &placement);
+        platform::place(window, &placement);
         // A hidden page stops drawing and slows its timers down.
         host.was_hidden(c_int::from(placement == Placement::Hidden));
     }
@@ -1809,7 +1799,7 @@ wrap_life_span_handler! {
             if let Some(host) = &host {
                 host.close_dev_tools();
             }
-            let window = host.map(|host| host.window_handle().0 as isize);
+            let window = host.map(|host| platform::window_of(&host) as isize);
             if let Some(window) = window.filter(|window| *window != 0) {
                 state(|state| state.doomed_windows.push(window));
                 wake_now();
@@ -1836,6 +1826,7 @@ wrap_life_span_handler! {
                 same_browser
             });
             if gone {
+                platform::page_gone(page);
                 leave_private_storage();
                 refuse_permissions(|pending| pending.page == page);
                 cancel_sign_ins(|pending| pending.page == page);
@@ -2373,16 +2364,22 @@ fn prompt_permissions(asked: u32) -> Vec<Permission> {
     )
 }
 
+/// One of CEF's flags as the bit it is. The bindings give a flag the type
+/// its system's compiler gives a C enumeration, signed or not.
+fn flag<Raw: TryInto<u32>>(raw: Raw) -> u32 {
+    raw.try_into().unwrap_or(0)
+}
+
 /// The permissions whose bit is among `asked`, in the order of `names` and
 /// each once. A bit that `names` does not know is told too.
-fn permissions_in(
+fn permissions_in<Raw: TryInto<u32>>(
     asked: u32,
-    names: impl IntoIterator<Item = (i32, Permission)>,
+    names: impl IntoIterator<Item = (Raw, Permission)>,
 ) -> Vec<Permission> {
     let mut unnamed = asked;
     let mut permissions = Vec::new();
     for (bit, permission) in names {
-        let bit = bit.cast_unsigned();
+        let bit = flag(bit);
         unnamed &= !bit;
         if asked & bit != 0 && !permissions.contains(&permission) {
             permissions.push(permission);
@@ -2830,7 +2827,7 @@ const PROMPT_ANSWERS: [(PermissionRequestTypes, Option<ContentSettingTypes>); 29
 fn kept_settings(asked: u32) -> Vec<ContentSettingTypes> {
     let mut settings = Vec::new();
     for (prompt, setting) in PROMPT_ANSWERS {
-        if asked & prompt.get_raw().cast_unsigned() != 0
+        if asked & flag(prompt.get_raw()) != 0
             && let Some(setting) = setting
             && !settings.contains(&setting)
         {
@@ -3299,7 +3296,7 @@ wrap_keyboard_handler! {
             &self,
             browser: Option<&mut Browser>,
             event: Option<&KeyEvent>,
-            _os_event: Option<&mut sys::MSG>,
+            _os_event: platform::KeyEventHandle<'_>,
             _is_keyboard_shortcut: Option<&mut c_int>,
         ) -> c_int {
             let Some(event) = event else { return 0 };
@@ -3350,7 +3347,7 @@ wrap_keyboard_handler! {
             &self,
             _browser: Option<&mut Browser>,
             event: Option<&KeyEvent>,
-            _os_event: Option<&mut sys::MSG>,
+            _os_event: platform::KeyEventHandle<'_>,
         ) -> c_int {
             let Some(event) = event.filter(|event| event.type_ == KeyEventType::RAWKEYDOWN) else {
                 return 0;
@@ -3506,7 +3503,7 @@ mod tests {
     #[test]
     fn media_is_asked_for_as_the_camera_the_microphone_or_the_screen() {
         use MediaAccessPermissionTypes as Media;
-        let bit = |kind: Media| kind.get_raw().cast_unsigned();
+        let bit = |kind: Media| flag(kind.get_raw());
         assert_eq!(
             media_permissions(bit(Media::DEVICE_VIDEO_CAPTURE)),
             [Permission::Camera]
@@ -3536,7 +3533,7 @@ mod tests {
     #[test]
     fn what_a_prompt_asks_for_is_named_in_one_order() {
         use PermissionRequestTypes as Prompt;
-        let bit = |kind: Prompt| kind.get_raw().cast_unsigned();
+        let bit = |kind: Prompt| flag(kind.get_raw());
         let all_named = bit(Prompt::NOTIFICATIONS)
             | bit(Prompt::CLIPBOARD)
             | bit(Prompt::GEOLOCATION)
@@ -3561,7 +3558,7 @@ mod tests {
     #[test]
     fn what_has_no_name_of_its_own_is_asked_for_in_words() {
         use PermissionRequestTypes as Prompt;
-        let bit = |kind: Prompt| kind.get_raw().cast_unsigned();
+        let bit = |kind: Prompt| flag(kind.get_raw());
         assert_eq!(
             prompt_permissions(bit(Prompt::MIDI_SYSEX) | bit(Prompt::NOTIFICATIONS)),
             [
@@ -3584,9 +3581,7 @@ mod tests {
             prompt_permissions(1 << 31),
             [Permission::Other(UNNAMED_PERMISSION)]
         );
-        let camera = MediaAccessPermissionTypes::DEVICE_VIDEO_CAPTURE
-            .get_raw()
-            .cast_unsigned();
+        let camera = flag(MediaAccessPermissionTypes::DEVICE_VIDEO_CAPTURE.get_raw());
         assert_eq!(
             media_permissions(camera | 1 << 8),
             [Permission::Camera, Permission::Other(UNNAMED_PERMISSION)]
@@ -3627,7 +3622,7 @@ mod tests {
     fn an_answer_is_forgotten_where_chromium_keeps_it() {
         use ContentSettingTypes as Setting;
         use PermissionRequestTypes as Prompt;
-        let bit = |kind: Prompt| kind.get_raw().cast_unsigned();
+        let bit = |kind: Prompt| flag(kind.get_raw());
         assert_eq!(
             kept_settings(bit(Prompt::GEOLOCATION)),
             [Setting::GEOLOCATION]
@@ -3659,7 +3654,7 @@ mod tests {
     fn what_a_setting_of_one_origin_does_not_keep_is_left_alone() {
         use ContentSettingTypes as Setting;
         use PermissionRequestTypes as Prompt;
-        let bit = |kind: Prompt| kind.get_raw().cast_unsigned();
+        let bit = |kind: Prompt| flag(kind.get_raw());
         assert!(
             kept_settings(
                 bit(Prompt::STORAGE_ACCESS)
@@ -3701,7 +3696,7 @@ mod tests {
             let named = prompt_permissions(bit) != [Permission::Other(UNNAMED_PERMISSION)];
             let placed = PROMPT_ANSWERS
                 .iter()
-                .filter(|(prompt, _)| prompt.get_raw().cast_unsigned() == bit)
+                .filter(|(prompt, _)| flag(prompt.get_raw()) == bit)
                 .count();
             assert_eq!(placed, usize::from(named), "bit {bit:#x}");
         }

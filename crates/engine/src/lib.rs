@@ -53,10 +53,12 @@
 //! of the machine to recognise it (fonts, canvas, screen) is as Chromium
 //! gives it.
 //!
-//! Only Windows is supported so far.
+//! Windows and macOS are supported so far. What differs between them is
+//! kept in one module for each, with the same functions: how a page's window
+//! is made, placed and destroyed.
 
-#[cfg(not(windows))]
-compile_error!("the engine only supports Windows so far");
+#[cfg(not(any(windows, target_os = "macos")))]
+compile_error!("the engine supports Windows and macOS so far");
 
 mod app_link;
 mod backend;
@@ -65,9 +67,17 @@ mod hiding;
 mod keys;
 mod languages;
 mod layout;
+#[cfg(target_os = "macos")]
+mod mac;
 mod menu_keys;
 mod privacy;
+#[cfg(windows)]
 mod win32;
+
+#[cfg(target_os = "macos")]
+use mac as platform;
+#[cfg(windows)]
+use win32 as platform;
 
 use futures::channel::mpsc::UnboundedSender;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -123,7 +133,10 @@ impl HostWindow {
     /// `None` when the window is not one this engine can put pages in.
     pub fn of(window: &impl HasWindowHandle) -> Option<Self> {
         match window.window_handle().ok()?.as_raw() {
+            #[cfg(windows)]
             RawWindowHandle::Win32(handle) => Some(Self(handle.hwnd.get())),
+            #[cfg(target_os = "macos")]
+            RawWindowHandle::AppKit(handle) => Some(Self(handle.ns_view.as_ptr() as isize)),
             _ => None,
         }
     }
@@ -863,8 +876,39 @@ impl std::error::Error for StartError {}
 /// When this process is one of the engine's own (a renderer, the GPU
 /// process), runs it and returns its exit code: the caller must then exit
 /// without doing anything else. Returns `None` in the application's process.
+///
+/// To be called first thing in the application's program: on macOS it is
+/// also what loads Chromium, without which nothing of the engine works. The
+/// application's program is never a helper there, and when Chromium cannot
+/// be loaded this says why and returns the code to exit with.
 pub fn run_subprocess() -> Option<i32> {
+    #[cfg(target_os = "macos")]
+    {
+        match mac::load_framework(false) {
+            Ok(()) => None,
+            Err(error) => {
+                eprintln!("{error}");
+                Some(1)
+            }
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
     backend::run_subprocess()
+}
+
+/// Runs one of the engine's helper processes, in the program that is
+/// nothing else: see `src/bin/navi-helper.rs`.
+pub fn run_helper() -> std::process::ExitCode {
+    #[cfg(target_os = "macos")]
+    if let Err(error) = mac::load_framework(true) {
+        eprintln!("{error}");
+        return std::process::ExitCode::FAILURE;
+    }
+    match backend::run_subprocess() {
+        Some(code) => std::process::ExitCode::from(u8::try_from(code).unwrap_or(1)),
+        // Started by hand: it is no process of the engine.
+        None => std::process::ExitCode::FAILURE,
+    }
 }
 
 /// The running engine.
@@ -924,6 +968,7 @@ impl Engine {
     /// Creates a page in `host` and loads `url` in it. The page stays hidden
     /// until it is shown. `storage` says where it keeps what sites store.
     pub fn open_page(&self, page: PageId, host: HostWindow, url: &str, storage: Storage) {
+        platform::page_opening(page);
         backend::ask(backend::Op::Open {
             page,
             host,
@@ -933,6 +978,15 @@ impl Engine {
     }
 
     /// Destroys a page.
+    /// The view a page is drawn in, where the application is the one to
+    /// put it in its window: on macOS, where it is an `NSView`. It is there
+    /// from [`Engine::open_page`] until the page has closed, and a page
+    /// opened again under the same name has another. `None` where the engine
+    /// places its pages in the host window by itself.
+    pub fn page_view(&self, page: PageId) -> Option<std::ptr::NonNull<std::ffi::c_void>> {
+        platform::page_view(page)
+    }
+
     pub fn close_page(&self, page: PageId) {
         backend::ask(backend::Op::Close(page));
     }

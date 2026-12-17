@@ -1,0 +1,328 @@
+//! The AppKit side of the engine: the view a page is drawn in, and what
+//! Chromium needs of the application to run inside it.
+//!
+//! On macOS a page is not placed by the engine. Its browser is made inside
+//! a view the engine owns, the page's *holder*, and the application is
+//! handed that view ([`crate::Engine::page_view`]) to put in its window
+//! through its UI toolkit: where the page shows, what is drawn in front of
+//! it and when it has the keyboard are then the toolkit's to see to.
+//!
+//! Chromium is not linked into the program here either: it is a framework
+//! in the application's bundle, loaded when the program starts, and its
+//! helper processes are programs of their own in that bundle.
+//!
+//! Everything here runs on the main thread.
+
+use crate::{HostWindow, PageId, layout::Placement};
+use cef::{BrowserHost, ImplBrowserHost, RuntimeStyle, WindowInfo};
+use objc2::{
+    class,
+    encode::{Encode, Encoding},
+    ffi, msg_send,
+    rc::Retained,
+    runtime::{AnyClass, AnyObject, AnyProtocol, Bool, ClassBuilder, Imp, Sel},
+    sel,
+};
+use objc2_foundation::{NSRect, NSSize};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    ffi::{CString, c_void},
+    os::unix::ffi::OsStrExt as _,
+    path::PathBuf,
+    ptr::NonNull,
+    sync::{
+        OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+// The classes named here are AppKit's.
+#[link(name = "AppKit", kind = "framework")]
+unsafe extern "C" {}
+
+/// What CEF hands over with a key: the system's own event for it.
+pub type KeyEventHandle<'event> = *mut u8;
+
+/// Where the framework is, from the folder of a program in the bundle.
+const FRAMEWORK: &str = "Chromium Embedded Framework.framework/Chromium Embedded Framework";
+
+/// Loads Chromium from the application's bundle. Nothing of CEF may be
+/// called before. `helper` says the program is one of the engine's helper
+/// processes, which sit deeper in the bundle than the application itself.
+///
+/// The framework stays loaded for the life of the process.
+pub fn load_framework(helper: bool) -> Result<(), String> {
+    let program = std::env::current_exe()
+        .and_then(|program| program.canonicalize())
+        .map_err(|error| format!("the program does not know where it is: {error}"))?;
+    let folder = program.parent().unwrap_or(&program);
+    // The application is in `Contents/MacOS`, beside `Contents/Frameworks`.
+    // A helper is in a bundle of its own inside `Contents/Frameworks`.
+    let frameworks: PathBuf = if helper {
+        folder.join("../../..")
+    } else {
+        folder.join("../Frameworks")
+    };
+    let framework = frameworks.join(FRAMEWORK);
+    let path = CString::new(framework.as_os_str().as_bytes())
+        .map_err(|_| format!("{} is no path to load from", framework.display()))?;
+    // SAFETY: the pointer is to a string that ends with a zero and lives
+    // until the call returns.
+    let loaded = cef::load_library(Some(unsafe { &*path.as_ptr() })) == 1;
+    if loaded {
+        Ok(())
+    } else {
+        Err(format!(
+            "Chromium could not be loaded from {}: the program must be started from its \
+             application bundle",
+            framework.display()
+        ))
+    }
+}
+
+/// Whether the application is in the middle of handling an event. Chromium
+/// asks, to tell an event loop it runs inside another from the outermost.
+static HANDLING_EVENT: AtomicBool = AtomicBool::new(false);
+
+/// What the application's class did with an event before the engine put
+/// itself in front of it.
+static SEND_EVENT: OnceLock<Imp> = OnceLock::new();
+
+/// Makes the application object one Chromium can run in.
+///
+/// Chromium requires of `NSApp` that it says whether it is handling an
+/// event (`CefAppProtocol`). The application object is the UI toolkit's,
+/// which knows nothing of that, so its class is taught it here: two methods
+/// are added and `sendEvent:` is wrapped to keep the answer. Call once the
+/// application object exists and the framework is loaded, before CEF starts.
+pub fn prepare_application() {
+    if SEND_EVENT.get().is_some() {
+        return;
+    }
+    // SAFETY: the application object is live, its class is registered, the
+    // functions given have the signatures their selectors and type strings
+    // say, and the main thread is the only one that sends it events.
+    unsafe {
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        let Some(app) = app.as_ref() else { return };
+        let class = std::ptr::from_ref(app.class()).cast_mut();
+
+        let send_event = sel!(sendEvent:);
+        let Some(method) = app.class().instance_method(send_event) else {
+            return;
+        };
+        if SEND_EVENT.set(method.implementation()).is_err() {
+            return;
+        }
+        let wrapped: extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject) = send_event_wrapped;
+        // Replaces the class's own method, or overrides the one it inherits.
+        ffi::class_replaceMethod(
+            class,
+            send_event,
+            std::mem::transmute::<extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject), Imp>(
+                wrapped,
+            ),
+            c"v@:@".as_ptr(),
+        );
+
+        let bool_encoding = match Bool::ENCODING {
+            Encoding::Bool => "B",
+            _ => "c",
+        };
+        let is_handling: extern "C-unwind" fn(&AnyObject, Sel) -> Bool = is_handling_send_event;
+        let types = CString::new(format!("{bool_encoding}@:")).unwrap_or_default();
+        ffi::class_addMethod(
+            class,
+            sel!(isHandlingSendEvent),
+            std::mem::transmute::<extern "C-unwind" fn(&AnyObject, Sel) -> Bool, Imp>(is_handling),
+            types.as_ptr(),
+        );
+        let set_handling: extern "C-unwind" fn(&AnyObject, Sel, Bool) = set_handling_send_event;
+        let types = CString::new(format!("v@:{bool_encoding}")).unwrap_or_default();
+        ffi::class_addMethod(
+            class,
+            sel!(setHandlingSendEvent:),
+            std::mem::transmute::<extern "C-unwind" fn(&AnyObject, Sel, Bool), Imp>(set_handling),
+            types.as_ptr(),
+        );
+
+        // The protocols exist once the framework is loaded.
+        for name in [c"CrAppProtocol", c"CrAppControlProtocol", c"CefAppProtocol"] {
+            if let Some(protocol) = AnyProtocol::get(name) {
+                ffi::class_addProtocol(class, protocol);
+            }
+        }
+    }
+}
+
+extern "C-unwind" fn send_event_wrapped(this: &AnyObject, selector: Sel, event: *mut AnyObject) {
+    let Some(original) = SEND_EVENT.get() else {
+        return;
+    };
+    let before = HANDLING_EVENT.swap(true, Ordering::Relaxed);
+    // SAFETY: `original` is what the class answered `sendEvent:` with, which
+    // has this signature, and it is called as the class would have been.
+    unsafe {
+        let original: extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject) =
+            std::mem::transmute::<Imp, _>(*original);
+        original(this, selector, event);
+    }
+    HANDLING_EVENT.store(before, Ordering::Relaxed);
+}
+
+extern "C-unwind" fn is_handling_send_event(_: &AnyObject, _: Sel) -> Bool {
+    Bool::new(HANDLING_EVENT.load(Ordering::Relaxed))
+}
+
+extern "C-unwind" fn set_handling_send_event(_: &AnyObject, _: Sel, handling: Bool) {
+    HANDLING_EVENT.store(handling.as_bool(), Ordering::Relaxed);
+}
+
+thread_local! {
+    /// The holder of each page that is open or opening.
+    static HOLDERS: RefCell<HashMap<PageId, Retained<AnyObject>>> = RefCell::default();
+}
+
+/// The class of a page's holder: a view that keeps what is put in it as
+/// large as itself. The toolkit sizes the holder; the browser's own view,
+/// which Chromium adds to it, follows.
+fn holder_class() -> &'static AnyClass {
+    static CLASS: OnceLock<&'static AnyClass> = OnceLock::new();
+    CLASS.get_or_init(|| {
+        let name = c"NaviPageHolder";
+        let Some(mut class) = ClassBuilder::new(name, class!(NSView)) else {
+            // Registered already, by another copy of the engine in the process.
+            return AnyClass::get(name).unwrap_or(class!(NSView));
+        };
+        // SAFETY: the functions have the signatures of their selectors.
+        unsafe {
+            class.add_method(
+                sel!(resizeSubviewsWithOldSize:),
+                holder_resized as extern "C" fn(_, _, _),
+            );
+            class.add_method(
+                sel!(didAddSubview:),
+                holder_filled as extern "C" fn(_, _, _),
+            );
+        }
+        class.register()
+    })
+}
+
+extern "C" fn holder_resized(this: &AnyObject, _: Sel, _before: NSSize) {
+    fill(this);
+}
+
+extern "C" fn holder_filled(this: &AnyObject, _: Sel, _subview: *mut AnyObject) {
+    fill(this);
+}
+
+/// Gives every view inside `holder` the whole of it.
+fn fill(holder: &AnyObject) {
+    // SAFETY: `holder` is a live view, and its subviews are views.
+    unsafe {
+        let bounds: NSRect = msg_send![holder, bounds];
+        let inside: *mut AnyObject = msg_send![holder, subviews];
+        let Some(inside) = inside.as_ref() else {
+            return;
+        };
+        let count: usize = msg_send![inside, count];
+        for index in 0..count {
+            let view: *mut AnyObject = msg_send![inside, objectAtIndex: index];
+            let _: () = msg_send![view, setFrame: bounds];
+        }
+    }
+}
+
+/// Makes the holder of a page that is about to open, in place of the one a
+/// page of the same name had before.
+pub fn page_opening(page: PageId) {
+    // SAFETY: `new` on a view class gives a view, or nothing.
+    let holder: Option<Retained<AnyObject>> = unsafe { msg_send![holder_class(), new] };
+    HOLDERS.with_borrow_mut(|holders| match holder {
+        Some(holder) => {
+            holders.insert(page, holder);
+        }
+        None => {
+            holders.remove(&page);
+        }
+    });
+}
+
+/// The holder of a page, for the application to put in its window. `None`
+/// for a page that is not open.
+pub fn page_view(page: PageId) -> Option<NonNull<c_void>> {
+    HOLDERS.with_borrow(|holders| {
+        let holder = holders.get(&page)?;
+        NonNull::new(Retained::as_ptr(holder).cast_mut().cast())
+    })
+}
+
+/// Lets go of the holder of a page that is gone.
+pub fn page_gone(page: PageId) {
+    HOLDERS.with_borrow_mut(|holders| holders.remove(&page));
+}
+
+/// What CEF is told to make a page's browser in: its holder, all of it.
+pub fn page_window(_host: HostWindow, page: PageId) -> WindowInfo {
+    let window = WindowInfo {
+        runtime_style: RuntimeStyle::ALLOY,
+        ..Default::default()
+    };
+    let Some(holder) = page_view(page) else {
+        return window;
+    };
+    // SAFETY: the holder is a live view.
+    let bounds: NSRect = unsafe { msg_send![holder.as_ptr().cast::<AnyObject>(), bounds] };
+    window.set_as_child(
+        holder.as_ptr(),
+        &cef::Rect {
+            x: 0,
+            y: 0,
+            width: bounds.size.width as i32,
+            height: bounds.size.height as i32,
+        },
+    )
+}
+
+/// What CEF is told to show a page's developer tools in: a window of their
+/// own, which CEF makes.
+pub fn tools_window() -> WindowInfo {
+    WindowInfo {
+        window_name: cef::CefString::from("Developer tools"),
+        bounds: cef::Rect {
+            x: 0,
+            y: 0,
+            width: 1100,
+            height: 760,
+        },
+        ..Default::default()
+    }
+}
+
+/// The view of a browser: null when it has none.
+pub fn window_of(host: &BrowserHost) -> *mut c_void {
+    host.window_handle()
+}
+
+/// The toolkit places a page's holder, and the browser's view fills it:
+/// nothing is left to do here.
+pub fn place(_window: *mut c_void, _placement: &Placement) {}
+
+/// Takes a browser's view out of its holder, which is what lets CEF destroy
+/// the browser: the view tells it so as it goes.
+pub fn destroy(window: *mut c_void) {
+    // SAFETY: `window` is the view CEF made for a browser that is closing,
+    // which stays alive until it is taken out of its holder here.
+    unsafe {
+        if let Some(view) = window.cast::<AnyObject>().as_ref() {
+            let _: () = msg_send![view, removeFromSuperview];
+        }
+    }
+}
+
+/// The application takes the keyboard back by focusing something of its own
+/// in its toolkit, which then moves it from the page's view: nothing is
+/// left to do here.
+pub fn focus(_host: HostWindow) {}
