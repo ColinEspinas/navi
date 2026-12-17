@@ -3832,6 +3832,12 @@ impl Render for Shell {
                                 .child(
                                     anchored()
                                         .position(menu.at)
+                                        // It hangs from the pointer, and comes
+                                        // from it as a popover from its trigger.
+                                        .offset(Point::new(
+                                            px(0.),
+                                            -motion::popup_shift(menu_shown, cx),
+                                        ))
                                         .snap_to_window_with_margin(px(MENU_MARGIN))
                                         .child(div().opacity(menu_shown).child(panel)),
                                 ),
