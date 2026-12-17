@@ -3,6 +3,7 @@
 //! Settings are kept in the profile. A setting missing from the saved file
 //! takes its default, so a file written by an older version still loads.
 
+use crate::dns::SecureDns;
 use crate::sleep::SleepAfter;
 use crate::{
     address::{self, SearchEngine},
@@ -50,6 +51,8 @@ pub struct Settings {
     /// another site's page: a frame, an image, a script. Some sites need
     /// them there, to keep the user signed in to what they embed.
     pub block_third_party_cookies: bool,
+    /// Where the names of sites are looked up.
+    pub secure_dns: SecureDns,
     /// Which languages sites are told the user reads, and spelling is
     /// checked in.
     pub languages: Languages,
@@ -89,6 +92,7 @@ impl Default for Settings {
             exempt_sites: BTreeSet::new(),
             let_through: BTreeMap::new(),
             block_third_party_cookies: true,
+            secure_dns: SecureDns::default(),
             languages: Languages::default(),
             update_by_itself: true,
             app_links_always_opened: BTreeSet::new(),

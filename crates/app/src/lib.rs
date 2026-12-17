@@ -218,6 +218,7 @@ fn start(
             styler: Some(mods.styler()),
             scripter: Some(mods.scripter()),
             block_third_party_cookies: settings.block_third_party_cookies,
+            name_lookup: browser::name_lookup(&settings.secure_dns),
             languages: system::languages(settings.languages),
         },
         sender,

@@ -111,6 +111,7 @@ pub enum Op {
     SaveDownload(DownloadId, PathBuf),
     CancelDownload(DownloadId),
     BlockThirdPartyCookies(bool),
+    LookUpNames(crate::NameLookup),
     CheckSpellingIn(Vec<String>),
 }
 
@@ -992,6 +993,7 @@ fn carry_out(op: Op) {
             leave_private_storage();
         }
         Op::BlockThirdPartyCookies(block) => privacy::block_third_party_cookies(block),
+        Op::LookUpNames(lookup) => privacy::look_up_names(&lookup),
         Op::CheckSpellingIn(spelled) => languages::check_spelling_in(&spelled),
         Op::Fetch { id, url, into } => fetch(id, &url, into),
         Op::SaveDownload(id, path) => {

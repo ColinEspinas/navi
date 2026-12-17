@@ -972,6 +972,18 @@ pub struct PageLook {
     pub background: [u8; 3],
 }
 
+/// Where the engine looks up the names of sites.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum NameLookup {
+    /// Through the system's name servers, over HTTPS when they are known
+    /// to answer over it: Chromium's own default.
+    #[default]
+    Automatic,
+    /// Always over HTTPS, from the server at this URI template (RFC 8484).
+    /// A name it cannot be asked for is not looked up another way.
+    Encrypted(String),
+}
+
 pub struct Config {
     /// Where the engine keeps the user's cookies, cache and site data.
     pub profile_dir: PathBuf,
@@ -994,6 +1006,9 @@ pub struct Config {
     /// Whether the engine starts with third-party cookies refused. See
     /// [`Engine::block_third_party_cookies`].
     pub block_third_party_cookies: bool,
+    /// Where the engine starts looking up names. See
+    /// [`Engine::look_up_names`].
+    pub name_lookup: NameLookup,
     /// The languages the user reads and writes. What sites are told holds
     /// until the engine is started again; what spelling is checked in can
     /// be changed with [`Engine::check_spelling_in`].
@@ -1417,6 +1432,13 @@ impl Engine {
     /// part of, and a page may still ask the user to let it have its own.
     pub fn block_third_party_cookies(&self, block: bool) {
         backend::ask(backend::Op::BlockThirdPartyCookies(block));
+    }
+
+    /// Has names looked up as `lookup` says, from the next one looked up,
+    /// for the pages already open too. Chromium keeps it with what it
+    /// keeps for every profile.
+    pub fn look_up_names(&self, lookup: NameLookup) {
+        backend::ask(backend::Op::LookUpNames(lookup));
     }
 
     /// Has spelling checked in these languages, written as

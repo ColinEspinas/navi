@@ -16,12 +16,12 @@
 //! a feature: they are to be read again when the engine moves to another
 //! version. What a preference became is logged, at the debug level.
 
-use crate::{AddressCleaner, Config};
+use crate::{AddressCleaner, Config, NameLookup};
 use cef::*;
 use std::{
     os::raw::c_int,
     sync::{
-        OnceLock,
+        Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -127,6 +127,16 @@ static CLEANER: OnceLock<AddressCleaner> = OnceLock::new();
 /// Whether the cookies of other sites are refused when the engine starts.
 static BLOCK_THIRD_PARTY_COOKIES: AtomicBool = AtomicBool::new(true);
 
+/// Where names are looked up when the engine starts.
+static NAME_LOOKUP: Mutex<NameLookup> = Mutex::new(NameLookup::Automatic);
+
+/// The preferences of DNS over HTTPS, which Chromium keeps for the whole
+/// browser and not for a profile: whether it is used, and the servers
+/// asked (chrome/common/pref_names.h). The modes are those of
+/// `SecureDnsConfig` (net/dns/public/secure_dns_mode.h).
+const DOH_MODE: &str = "dns_over_https.mode";
+const DOH_TEMPLATES: &str = "dns_over_https.templates";
+
 /// Takes from `config` what this module needs later, on other threads.
 /// Called once, before CEF starts.
 pub fn configure(config: &Config) {
@@ -135,6 +145,9 @@ pub fn configure(config: &Config) {
         let _ = CLEANER.set(cleaner.clone());
     }
     BLOCK_THIRD_PARTY_COOKIES.store(config.block_third_party_cookies, Ordering::Relaxed);
+    if let Ok(mut lookup) = NAME_LOOKUP.lock() {
+        *lookup = config.name_lookup.clone();
+    }
 }
 
 /// Adds the features to the command line Chromium starts with. Those that
@@ -184,6 +197,27 @@ pub fn set_preferences() {
         set_preference(name, *setting);
     }
     block_third_party_cookies(BLOCK_THIRD_PARTY_COOKIES.load(Ordering::Relaxed));
+    let lookup = NAME_LOOKUP
+        .lock()
+        .map(|lookup| lookup.clone())
+        .unwrap_or_default();
+    look_up_names(&lookup);
+}
+
+/// Has names looked up as `lookup` says. It holds at once, and Chromium
+/// keeps it. On the main thread.
+pub fn look_up_names(lookup: &NameLookup) {
+    let Some(global) = preference_manager_get_global() else {
+        log::debug!("names are looked up as before: CEF has no preferences yet");
+        return;
+    };
+    let (mode, templates) = match lookup {
+        NameLookup::Automatic => ("automatic", ""),
+        NameLookup::Encrypted(template) => ("secure", template.as_str()),
+    };
+    // The servers first: a secure mode with none would look nothing up.
+    set_in(&global, DOH_TEMPLATES, Setting::Text(templates));
+    set_in(&global, DOH_MODE, Setting::Text(mode));
 }
 
 /// Has Chromium refuse, or give back, the cookies of a site that is only a
@@ -202,6 +236,11 @@ pub(crate) fn set_preference(name: &str, setting: Setting) {
         log::debug!("preference {name} was not set: CEF has no context yet");
         return;
     };
+    set_in(&context, name, setting);
+}
+
+/// Sets one preference in what keeps it, and logs what Chromium made of it.
+fn set_in(context: &impl ImplPreferenceManager, name: &str, setting: Setting) {
     let Some(mut value) = value_create() else {
         log::debug!("preference {name} was not set: CEF gave no value to put in it");
         return;

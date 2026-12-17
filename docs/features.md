@@ -166,6 +166,14 @@ version see the [README](../README.md); for how it is built, see
   connected to or fetched ahead of the user, and the reports a site asks the
   browser to send it in the background are not sent. See [privacy.md](privacy.md)
   for what it rests on, what was watched working and what it leaves out.
+- Secure DNS, in the privacy settings. Left on Automatic, names are looked
+  up as Chromium does: through the network's name servers, over HTTPS when
+  they are known to answer over it. Chosen, one server is always asked, over
+  HTTPS: Cloudflare, Quad9, Mullvad, Google, or another whose address the
+  user types, which is checked before it is taken. The network can then
+  neither read nor change the names looked up; when the server cannot be
+  reached, pages do not load rather than fall back to the network's servers.
+  The choice holds at once, for the pages already open too.
 
 ## In a page
 
@@ -426,8 +434,7 @@ version see the [README](../README.md); for how it is built, see
 
 ## Not built yet
 
-Not built yet: mods that script a site, or change the sidebar, the layout or the
-colours; changing the keymap from the settings, which a mod does for now;
+Not built yet: mods that change the sidebar or the layout; changing the keymap from the settings, which a mod does for now;
 asking macOS that it is the user before a password is shown; Linux.
 On macOS the menus are the system's own, as its users expect of every
 application; on Windows and Linux they are the browser's, as they are in
@@ -437,4 +444,4 @@ not finished at the next start, and there is no way yet to take it up again.
 
 Nothing is done yet against a site recognising the browser by what it can
 read of the machine (fonts, canvas, screen, graphics card). There is no mode
-that keeps to HTTPS, and no choice of an encrypted DNS.
+that keeps to HTTPS.

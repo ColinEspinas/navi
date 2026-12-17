@@ -33,14 +33,15 @@ use browser_core::{
     address::{Search, SearchEngine},
     blocking::{Category, Region, SiteRule},
     calendar::Clock,
+    dns::{DnsServer, SecureDns},
     mods::{Mod, Mods, Origin},
     settings::{Appearance, Languages, Layout, Motion},
     sleep::SleepAfter,
 };
 use choices::{Choices, window_picture};
 use fndn::{
-    ActiveTheme as _, AlertDialog, Button, ButtonSize, ButtonVariant, CardBody, Kbd, Mode,
-    PageHeader, SegmentedControl, Select, Shape, Switch, Tabs, tokens,
+    ActiveTheme as _, AlertDialog, Button, ButtonSize, ButtonVariant, CardBody, InputGroup, Kbd,
+    Mode, PageHeader, SegmentedControl, Select, Shape, Switch, Tabs, TextField, tokens,
 };
 use gpui::{
     AnyElement, App, ClickEvent, Entity, FontWeight, InteractiveElement as _, IntoElement,
@@ -950,6 +951,137 @@ impl SettingsPage {
         )
     }
 
+    /// The card of where the names of sites are looked up: through the
+    /// network's name servers, or always through one server, over HTTPS.
+    /// A server the user names by its address is taken once it is one.
+    fn secure_dns(&self, window: &mut Window, cx: &mut App) -> AnyElement {
+        /// The place of "Another server" among the choices, after the
+        /// automatic one and the named servers.
+        const OTHER: usize = DnsServer::NAMED.len() + 1;
+        let chosen = self.settings.secure_dns.clone();
+        let picking_other = window.use_keyed_state("secure-dns-picking-other", cx, |_, _| false);
+        let problem = window.use_keyed_state("secure-dns-problem", cx, |_, _| None::<&'static str>);
+        let field = window.use_keyed_state("secure-dns-server", cx, {
+            let chosen = chosen.clone();
+            move |window, cx| {
+                let mut field =
+                    TextField::new(window, cx).placeholder("https://dns.example/dns-query");
+                if let Some(DnsServer::Other(template)) = chosen.server() {
+                    field.set_text(template.clone(), cx);
+                }
+                field
+            }
+        });
+        let other = matches!(chosen.server(), Some(DnsServer::Other(_)));
+        let picking = *picking_other.read(cx) || other;
+        let selected = match chosen.server() {
+            _ if picking => OTHER,
+            None => 0,
+            Some(server) => 1 + position(&DnsServer::NAMED, server.clone()),
+        };
+        let pick = self.change(|settings, choice| {
+            settings.secure_dns = match choice {
+                0 => SecureDns::Automatic,
+                named => SecureDns::Server(DnsServer::NAMED[named - 1].clone()),
+            }
+        });
+        let select = std::iter::once("Automatic")
+            .chain(DnsServer::NAMED.iter().map(DnsServer::label))
+            .chain(std::iter::once("Another server"))
+            .fold(
+                Select::new("secure-dns", selected, px(SELECT_WIDTH)),
+                |select, label| select.option(label.to_string()),
+            )
+            .on_change({
+                let picking_other = picking_other.clone();
+                move |choice, window, cx| {
+                    let to = choice == OTHER;
+                    picking_other.update(cx, |picking, cx| {
+                        *picking = to;
+                        cx.notify();
+                    });
+                    if !to {
+                        pick(choice, window, cx);
+                    }
+                }
+            });
+        let hint = match chosen.server() {
+            _ if picking && !other => "Type the address of the server below, then Use. \
+                                       Until then, sites are looked up as before."
+                .to_string(),
+            None => "Through the name servers of the network you are on, encrypted when they \
+                     can be. When they cannot, the network sees the names of the sites you visit."
+                .to_string(),
+            Some(server) => {
+                let (name, subject) = match server {
+                    DnsServer::Other(_) => ("that server", "That server"),
+                    named => (named.label(), named.label()),
+                };
+                format!(
+                    "Always through {name}, encrypted: the network you are on can neither see \
+                     nor change the names of the sites you visit. {subject} sees them. When it \
+                     cannot be reached, pages do not load."
+                )
+            }
+        };
+        let mut rows = vec![SettingRow::new("Look up sites", hint, select)];
+        if picking {
+            let settings = self.settings.clone();
+            let on_intent = self.on_intent.clone();
+            let use_it = {
+                let (field, problem) = (field.clone(), problem.clone());
+                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    let typed = field.read(cx).text().to_string();
+                    match DnsServer::other(&typed) {
+                        Ok(server) => {
+                            problem.update(cx, |problem, cx| {
+                                *problem = None;
+                                cx.notify();
+                            });
+                            let mut changed = settings.clone();
+                            changed.secure_dns = SecureDns::Server(server);
+                            on_intent(Intent::ChangeSettings(changed), window, cx);
+                        }
+                        Err(not) => problem.update(cx, |problem, cx| {
+                            *problem = Some(not.message());
+                            cx.notify();
+                        }),
+                    }
+                }
+            };
+            rows.push(
+                SettingRow::new(
+                    "Server address",
+                    "Its DNS-over-HTTPS address, as the server's own page gives it.",
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(tokens::SPACE_2))
+                        .child(
+                            div()
+                                .w(px(260.))
+                                .child(InputGroup::new("secure-dns-server", field.clone())),
+                        )
+                        .child(
+                            Button::new("secure-dns-use")
+                                .label("Use")
+                                .size(ButtonSize::Sm)
+                                .shape(Shape::Rounded)
+                                .on_click(use_it),
+                        ),
+                )
+                .problem(*problem.read(cx))
+                .tall(),
+            );
+        }
+        card(
+            Group::new()
+                .title("Secure DNS")
+                .description("Where the names of the sites you visit are looked up."),
+            rows,
+        )
+    }
+
     fn privacy(&self, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
         let remembered = self.pages_remembered;
         let confirming = window.use_keyed_state("confirming-clear-history", cx, |_, _| false);
@@ -988,6 +1120,7 @@ impl SettingsPage {
         let mut cards = self.blocking();
         cards.extend([
             self.cookies(),
+            self.secure_dns(window, cx),
             self.permissions(),
             self.app_links(),
             card(

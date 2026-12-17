@@ -75,6 +75,8 @@ The short version. Every behaviour is described in
   links, no local addresses through WebRTC, nothing fetched ahead of the
   user. [docs/privacy.md](docs/privacy.md) says what this rests on and what
   it does not cover.
+- Secure DNS: names of sites can always be looked up over HTTPS through
+  Cloudflare, Quad9, Mullvad, Google or a server of the user's choice.
 - Pages run in Chromium's sandbox, on Windows and on macOS: a page that
   takes over the process it runs in through a fault of Chromium holds only
   that process.
@@ -175,13 +177,12 @@ xattr -dr com.apple.quarantine /Applications/Navi.app
 
 Not built yet:
 
-- Mods that script a site, add to the sidebar or change the
-  layout, and themes. What mods do today is in [docs/mods.md](docs/mods.md).
+- Mods that add to the sidebar or change the layout. What mods do today is
+  in [docs/mods.md](docs/mods.md).
 - Changing the keymap from the settings: a mod does it for now.
-- A password store. Sign-in prompts ask again after a restart.
 - Taking up a download the browser was closed on.
 - Protection against a site recognising the machine by its fonts, canvas,
-  screen or graphics card; an HTTPS-only mode; a choice of encrypted DNS.
+  screen or graphics card; an HTTPS-only mode.
 
 ## Building
 

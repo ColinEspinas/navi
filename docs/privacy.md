@@ -33,6 +33,13 @@ function that cleans an address.
   the system and not by Chromium's own DNS client: that client talks to the
   network's name server itself, most often the router, and macOS answers
   that with a question to the user about finding devices on local networks.
+  Secure DNS is Chromium's DNS over HTTPS, set through the preferences it
+  keeps for the whole browser (`dns_over_https.mode` and `.templates`):
+  `automatic` unless the user chooses a server, then `secure` with that
+  server alone, so a name is never asked of the network's servers instead.
+  Watched working: with Cloudflare chosen, Cloudflare's own check page
+  (1.1.1.1/help) says the browser uses DNS over HTTPS; with nothing chosen,
+  it says it does not.
   Preferences:
   nothing typed in forms kept to be offered again, nor addresses or cards
   (the browser offers its own saved logins), third-party cookies refused, WebRTC limited to the route the page itself

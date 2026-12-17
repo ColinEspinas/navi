@@ -10,6 +10,7 @@ pub mod blocking;
 pub mod built_in;
 pub mod calendar;
 pub mod command;
+pub mod dns;
 pub mod downloads;
 pub mod history;
 pub mod keymap;

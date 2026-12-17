@@ -82,6 +82,14 @@ struct OpenWindow {
     private: bool,
 }
 
+/// Where the engine is to look up names, as the settings choose.
+pub fn name_lookup(chosen: &browser_core::dns::SecureDns) -> engine::NameLookup {
+    match chosen.server() {
+        None => engine::NameLookup::Automatic,
+        Some(server) => engine::NameLookup::Encrypted(server.template().to_string()),
+    }
+}
+
 pub struct Browser {
     engine: Rc<Engine>,
     profile: Profile,
@@ -317,6 +325,9 @@ impl Browser {
         if self.settings.block_third_party_cookies != settings.block_third_party_cookies {
             self.engine
                 .block_third_party_cookies(settings.block_third_party_cookies);
+        }
+        if self.settings.secure_dns != settings.secure_dns {
+            self.engine.look_up_names(name_lookup(&settings.secure_dns));
         }
         if self.settings.password_managers != settings.password_managers {
             let managers = settings.password_managers;
