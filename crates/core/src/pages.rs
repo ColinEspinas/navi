@@ -17,7 +17,7 @@ pub enum PageOp {
     Close { tab: TabId },
     /// Make this tab's page the visible one.
     Show { tab: TabId },
-    /// Make no page visible: the active tab has none.
+    /// Make no page visible: the active tab has none to show.
     HideAll,
 }
 
@@ -51,6 +51,8 @@ impl LivePages {
 
 /// The changes that bring `live` in line with `session`: a page for every
 /// tab that is to have one and for no other, the active tab's page visible.
+/// A page that stopped working is kept and not shown: it has nothing to
+/// show, and the shell says so in its place.
 ///
 /// Pages are closed before others are opened, so that memory is given back first.
 pub fn plan(session: &Session, live: &LivePages) -> Vec<PageOp> {
@@ -68,7 +70,10 @@ pub fn plan(session: &Session, live: &LivePages) -> Vec<PageOp> {
             });
         }
     }
-    let shown = session.active().filter(|tab| tab.has_page()).map(Tab::id);
+    let shown = session
+        .active()
+        .filter(|tab| tab.has_working_page())
+        .map(Tab::id);
     match shown {
         Some(tab) if live.shown != Some(tab) => ops.push(PageOp::Show { tab }),
         // A page closed above is hidden by its closing.
@@ -152,6 +157,50 @@ mod tests {
         session.navigate(tab, "about:settings");
         assert_eq!(sync(&session, &mut live), [PageOp::Close { tab }]);
         assert_eq!(live.shown, None);
+    }
+
+    #[test]
+    fn a_page_that_stopped_working_is_kept_out_of_sight_until_it_loads() {
+        use crate::session::{PageUpdate, Stoppage};
+
+        let mut session = Session::new();
+        let tab = session.open("https://a.example", Placement::End, true);
+        let mut live = LivePages::default();
+        sync(&session, &mut live);
+
+        session.update(tab, PageUpdate::StoppedWorking(Stoppage::Failed));
+        assert_eq!(sync(&session, &mut live), [PageOp::HideAll]);
+        assert!(live.open.contains(&tab));
+        assert_eq!(sync(&session, &mut live), []);
+
+        session.update(
+            tab,
+            PageUpdate::Load {
+                loading: true,
+                can_go_back: false,
+                can_go_forward: false,
+            },
+        );
+        assert_eq!(sync(&session, &mut live), [PageOp::Show { tab }]);
+    }
+
+    #[test]
+    fn a_page_that_stopped_working_out_of_sight_changes_nothing() {
+        use crate::session::{PageUpdate, Stoppage};
+
+        let mut session = Session::new();
+        let first = session.open("https://a.example", Placement::End, true);
+        let second = session.open("https://b.example", Placement::End, true);
+        let mut live = LivePages::default();
+        sync(&session, &mut live);
+
+        session.update(first, PageUpdate::StoppedWorking(Stoppage::Failed));
+        assert_eq!(sync(&session, &mut live), []);
+        assert_eq!(live.shown, Some(second));
+
+        // Gone to, it is not shown, and the page that was is hidden.
+        session.activate(first);
+        assert_eq!(sync(&session, &mut live), [PageOp::HideAll]);
     }
 
     #[test]

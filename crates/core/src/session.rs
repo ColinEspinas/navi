@@ -31,6 +31,18 @@ pub struct Tab {
     progress: f32,
     can_go_back: bool,
     can_go_forward: bool,
+    stopped: Option<Stoppage>,
+}
+
+/// How a tab's page stopped working.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Stoppage {
+    /// Something went wrong in it.
+    Failed,
+    /// It ran out of memory.
+    OutOfMemory,
+    /// It was closed from outside the browser.
+    ClosedFromOutside,
 }
 
 impl Tab {
@@ -60,6 +72,19 @@ impl Tab {
     /// what it shows is not drawn by the browser itself.
     pub fn has_page(&self) -> bool {
         self.awake && self.built_in().is_none()
+    }
+
+    /// How the tab's page stopped working, when it did and has not loaded
+    /// since. Such a page shows nothing and is not loading; the tab keeps
+    /// it, with its address and its title, and it works again when it loads.
+    pub fn stopped_working(&self) -> Option<Stoppage> {
+        self.stopped
+    }
+
+    /// Whether the tab has a page that works: the engine holds one for it,
+    /// which has not stopped working. Only such a page is shown.
+    pub fn has_working_page(&self) -> bool {
+        self.has_page() && self.stopped.is_none()
     }
 
     /// An awake tab has been used since the browser started: its page is
@@ -108,6 +133,8 @@ pub enum PageUpdate {
     },
     /// From 0 to 1.
     Progress(f32),
+    /// The page stopped working. It works again when it says that it loads.
+    StoppedWorking(Stoppage),
 }
 
 #[derive(Clone, Debug)]
@@ -316,11 +343,14 @@ impl Session {
             tab.progress = 0.;
             // A built-in page is there at once, and starts a tab over: the
             // engine's page, with what it could go back to, is let go.
-            tab.loading = tab.built_in().is_none();
-            if !tab.loading {
+            if tab.built_in().is_some() {
                 tab.can_go_back = false;
                 tab.can_go_forward = false;
+                tab.stopped = None;
             }
+            // A page that stopped working may make nothing of where it is
+            // sent: it loads when it says so.
+            tab.loading = tab.built_in().is_none() && tab.stopped.is_none();
         }
     }
 
@@ -341,6 +371,10 @@ impl Session {
                 can_go_back,
                 can_go_forward,
             } => {
+                // Nothing loads in a page that does not work.
+                if loading {
+                    tab.stopped = None;
+                }
                 tab.loading = loading;
                 tab.can_go_back = can_go_back;
                 tab.can_go_forward = can_go_forward;
@@ -349,6 +383,13 @@ impl Session {
                 }
             }
             PageUpdate::Progress(progress) => tab.progress = progress.clamp(0., 1.),
+            // Only a page stops working: a built-in page is none.
+            PageUpdate::StoppedWorking(stoppage) if tab.has_page() => {
+                tab.stopped = Some(stoppage);
+                tab.loading = false;
+                tab.progress = 0.;
+            }
+            PageUpdate::StoppedWorking(_) => {}
         }
     }
 
@@ -381,6 +422,7 @@ impl Session {
                 progress: 0.,
                 can_go_back: false,
                 can_go_forward: false,
+                stopped: None,
             },
         );
         id
@@ -602,6 +644,77 @@ mod tests {
         let tab = session.active().expect("a tab is active");
         assert!(!tab.is_loading() && tab.can_go_back() && !tab.can_go_forward());
         assert_eq!(tab.progress(), 1.);
+    }
+
+    fn loads(loading: bool) -> PageUpdate {
+        PageUpdate::Load {
+            loading,
+            can_go_back: false,
+            can_go_forward: false,
+        }
+    }
+
+    #[test]
+    fn a_page_that_stopped_working_says_how_and_is_not_loading() {
+        let (mut session, ids) = session_of(&["https://a.example"]);
+        session.update(ids[0], PageUpdate::Title("A".into()));
+        session.update(ids[0], PageUpdate::Progress(0.4));
+        session.update(ids[0], PageUpdate::StoppedWorking(Stoppage::OutOfMemory));
+        let tab = session.active().expect("a tab is active");
+        assert_eq!(tab.stopped_working(), Some(Stoppage::OutOfMemory));
+        assert!(!tab.is_loading());
+        assert_eq!(tab.progress(), 0.);
+        // The tab is still on its page, which the engine still holds.
+        assert!(tab.has_page() && !tab.has_working_page());
+        assert_eq!((tab.url(), tab.title()), ("https://a.example", "A"));
+
+        // That it was loading may be taken back after it stopped.
+        session.update(ids[0], loads(false));
+        let tab = session.active().expect("a tab is active");
+        assert_eq!(tab.stopped_working(), Some(Stoppage::OutOfMemory));
+    }
+
+    #[test]
+    fn a_page_that_stopped_working_works_again_when_it_loads() {
+        let (mut session, ids) = session_of(&["https://a.example"]);
+        session.update(ids[0], loads(false));
+        session.update(ids[0], PageUpdate::StoppedWorking(Stoppage::Failed));
+        session.update(ids[0], loads(true));
+        let tab = session.active().expect("a tab is active");
+        assert_eq!(tab.stopped_working(), None);
+        assert!(tab.is_loading() && tab.has_working_page());
+    }
+
+    #[test]
+    fn a_page_that_stopped_working_does_not_load_before_it_says_so() {
+        let (mut session, ids) = session_of(&["https://a.example"]);
+        session.update(ids[0], PageUpdate::StoppedWorking(Stoppage::Failed));
+        // It may make nothing of the address.
+        session.navigate(ids[0], "https://b.example");
+        let tab = session.active().expect("a tab is active");
+        assert_eq!(tab.url(), "https://b.example");
+        assert_eq!(tab.stopped_working(), Some(Stoppage::Failed));
+        assert!(!tab.is_loading());
+    }
+
+    #[test]
+    fn a_tab_sent_to_a_built_in_page_leaves_the_page_that_stopped_working() {
+        let (mut session, ids) = session_of(&["https://a.example"]);
+        session.update(
+            ids[0],
+            PageUpdate::StoppedWorking(Stoppage::ClosedFromOutside),
+        );
+        session.navigate(ids[0], "about:settings");
+        assert_eq!(session.active().and_then(Tab::stopped_working), None);
+
+        // A built-in page is no page of the engine's: it cannot stop.
+        session.update(ids[0], PageUpdate::StoppedWorking(Stoppage::Failed));
+        assert_eq!(session.active().and_then(Tab::stopped_working), None);
+
+        // The page the tab gets when it goes to a site again is another.
+        session.navigate(ids[0], "https://a.example");
+        let tab = session.active().expect("a tab is active");
+        assert!(tab.is_loading() && tab.has_working_page());
     }
 
     #[test]
