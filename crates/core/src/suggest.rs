@@ -230,6 +230,22 @@ mod tests {
     }
 
     #[test]
+    fn a_forgotten_page_is_no_longer_offered() {
+        let mut history = history(&["https://docs.example/guide", "https://docs.example/api"]);
+        history.forget("https://docs.example/guide");
+        let rows = suggestions("", &Session::new(), &history, NOW, 8);
+        assert_eq!(
+            rows,
+            [Suggestion::Visited {
+                title: String::new(),
+                url: "https://docs.example/api".into()
+            }]
+        );
+        let rows = suggestions("guide", &Session::new(), &history, NOW, 8);
+        assert_eq!(kinds(&rows), ["search"]);
+    }
+
+    #[test]
     fn there_are_never_more_rows_than_asked_for() {
         let urls: Vec<String> = (0..20)
             .map(|n| format!("https://docs.example/{n}"))

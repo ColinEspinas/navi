@@ -4,17 +4,22 @@
 //! Only the rows in view are built, so a table may hold thousands of them.
 //! It is as tall as its rows, up to the room its parent leaves it; past
 //! that, the rows scroll under the header.
+//!
+//! A table may end in a column of actions: what can be done to a row waits
+//! there, and shows on the row under the pointer.
 
-use crate::{ActiveTheme as _, Elevated as _, elevation, tokens};
+use crate::{ActiveTheme as _, Elevated as _, elevation, motion, tokens};
 use gpui::{
     AnyElement, App, ElementId, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, RenderOnce, SharedString, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px, uniform_list,
+    ParentElement as _, Pixels, RenderOnce, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px, uniform_list,
 };
 use std::{ops::Range, rc::Rc};
 
 const ROW_HEIGHT: f32 = 35.;
 const INSET: f32 = 12.;
+/// The width of the column of actions: an icon button and the room around it.
+const ACTIONS_WIDTH: f32 = 44.;
 
 /// A column: its label, and how its cells are laid out.
 #[derive(Clone)]
@@ -22,6 +27,7 @@ pub struct Column {
     label: SharedString,
     width: Option<Pixels>,
     numeric: bool,
+    actions: bool,
 }
 
 impl Column {
@@ -31,6 +37,19 @@ impl Column {
             label: label.into(),
             width: None,
             numeric: false,
+            actions: false,
+        }
+    }
+
+    /// The trailing column, for what can be done to a row: an icon button in
+    /// each cell, centred. It keeps its room, and shows while its row is
+    /// under the pointer.
+    pub fn actions() -> Self {
+        Self {
+            label: SharedString::default(),
+            width: Some(px(ACTIONS_WIDTH)),
+            numeric: false,
+            actions: true,
         }
     }
 
@@ -93,13 +112,19 @@ fn cell(column: &Column, last_column: bool, ruled_below: bool, cx: &App) -> gpui
         .items_center()
         .min_w_0()
         .h_full()
-        .px(px(INSET))
         .border_color(line)
         .when(ruled_below, |cell| cell.border_b_1())
         .when(!last_column, |cell| cell.border_r_1())
         .map(|cell| match column.width {
             Some(width) => cell.flex_none().w(width),
             None => cell.flex_1(),
+        })
+        .map(|cell| {
+            if column.actions {
+                cell.justify_center()
+            } else {
+                cell.px(px(INSET))
+            }
         })
         .when(column.numeric, |cell| cell.justify_end())
 }
@@ -109,6 +134,7 @@ impl RenderOnce for Table {
         let colors = cx.theme().colors();
         let columns: Rc<[Column]> = self.columns.into();
         let last_column = columns.len().saturating_sub(1);
+        let has_actions = columns.iter().any(|column| column.actions);
 
         let header = div()
             .flex()
@@ -130,21 +156,33 @@ impl RenderOnce for Table {
                     .into_iter()
                     .enumerate()
                     .map(|(offset, cells)| {
+                        let at = first + offset;
                         // The last row draws no rule: the card's edge ends it.
-                        let ruled_below = first + offset + 1 < row_count;
+                        let ruled_below = at + 1 < row_count;
+                        // A row's actions fade in under the pointer, as hover does.
+                        let pointed =
+                            has_actions.then(|| motion::hover(("row-hover", at), window, cx));
+                        let actions_shown = pointed.as_ref().map_or(0., |(amount, _)| *amount);
                         div()
-                            .id(("row", first + offset))
+                            .id(("row", at))
                             .flex()
                             .w_full()
                             .h(px(ROW_HEIGHT))
                             // Rows are data: their hover is at once, both ways.
                             .hover(|row| row.bg(hover))
+                            .when_some(pointed, |row, (_, on_hover)| row.on_hover(on_hover))
                             // The last row ends in the card's corners.
                             .when(!ruled_below, |row| row.rounded_b(px(tokens::RADIUS_CARD)))
                             .children(cells.into_iter().zip(columns.iter()).enumerate().map(
                                 |(index, (content, column))| {
-                                    cell(column, index == last_column, ruled_below, cx)
-                                        .child(content)
+                                    let cell = cell(column, index == last_column, ruled_below, cx);
+                                    if column.actions {
+                                        cell.child(
+                                            div().flex_none().opacity(actions_shown).child(content),
+                                        )
+                                    } else {
+                                        cell.child(content)
+                                    }
                                 },
                             ))
                     })

@@ -125,6 +125,12 @@ impl History {
         visited
     }
 
+    /// Forgets one page: its visits and its title. Visited again, it is
+    /// remembered as new.
+    pub fn forget(&mut self, url: &str) {
+        self.entries.retain(|entry| entry.url != url);
+    }
+
     /// Forgets every page.
     pub fn clear(&mut self) {
         self.entries.clear();
@@ -352,6 +358,59 @@ mod tests {
             ]
         );
         assert_eq!(urls(1), ["https://news.example/"]);
+    }
+
+    #[test]
+    fn a_forgotten_page_is_no_longer_listed_nor_found() {
+        let mut history = history(&[
+            ("https://docs.example/guide", "Guide", NOW - DAY),
+            ("https://news.example/", "News", NOW),
+            ("https://news.example/", "News", NOW),
+        ]);
+        history.forget("https://news.example/");
+        let clock = Clock {
+            now: NOW,
+            utc_offset: 0,
+        };
+        let guide = ["https://docs.example/guide"];
+        assert_eq!(urls(&history.visited("", Period::AllTime, &clock)), guide);
+        assert_eq!(urls(&history.matching("", NOW, 10)), guide);
+        assert!(history.matching("news", NOW, 10).is_empty());
+        assert_eq!(urls(&history.top_sites(NOW, 8)), guide);
+    }
+
+    #[test]
+    fn forgetting_a_page_keeps_the_others_of_its_site() {
+        let mut history = history(&[
+            ("https://docs.example/guide", "Guide", NOW),
+            ("https://docs.example/api", "Reference", NOW),
+        ]);
+        history.forget("https://docs.example/guide");
+        assert_eq!(
+            urls(&history.matching("docs", NOW, 10)),
+            ["https://docs.example/api"]
+        );
+    }
+
+    #[test]
+    fn a_forgotten_page_visited_again_is_remembered_as_new() {
+        let mut history = history(&[
+            ("https://example.com/", "Example", NOW - DAY),
+            ("https://example.com/", "Example", NOW - DAY),
+        ]);
+        history.forget("https://example.com/");
+        history.record_visit("https://example.com/", NOW);
+        let entry = history.matching("", NOW, 10)[0];
+        assert_eq!((entry.visits, entry.last_visit), (1, NOW));
+        assert!(entry.title.is_empty());
+    }
+
+    #[test]
+    fn forgetting_a_page_never_visited_changes_nothing() {
+        let mut history = history(&[("https://example.com/", "Example", NOW)]);
+        let before = history.clone();
+        history.forget("https://example.com/other");
+        assert_eq!(history, before);
     }
 
     #[test]

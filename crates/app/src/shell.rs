@@ -116,6 +116,8 @@ pub enum Intent {
     RevealDownload(browser_core::downloads::DownloadId),
     /// Forget the downloads that have ended.
     ClearDownloads,
+    /// Forget this visited page.
+    ForgetVisited(String),
     ClearHistory,
 }
 
@@ -244,6 +246,9 @@ impl Shell {
             window,
             |shell, _, event, window, cx| match event {
                 HistoryPageEvent::Open(url) => shell.handle(Intent::Go(url.clone()), window, cx),
+                HistoryPageEvent::Forget(url) => {
+                    shell.handle(Intent::ForgetVisited(url.clone()), window, cx)
+                }
                 HistoryPageEvent::Clear => shell.handle(Intent::ClearHistory, window, cx),
             },
         )
@@ -472,6 +477,10 @@ impl Shell {
             Intent::ForgetBlockingCounts => {
                 self.blocking
                     .update(cx, |blocking, cx| blocking.forget_counts(cx));
+            }
+            Intent::ForgetVisited(url) => {
+                self.history.forget(&url);
+                self.history_changed();
             }
             Intent::ClearHistory => {
                 self.history.clear();

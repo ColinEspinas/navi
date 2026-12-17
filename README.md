@@ -18,7 +18,8 @@ Windows only for now. What works today:
   with its chord.
 - A new tab page with the sites visited most.
 - A history page (`Ctrl+H`): the pages visited, the last first, searched by
-  word and narrowed to a period.
+  word and narrowed to a period. A page can be forgotten on its own, or all
+  of them at once.
 - Ads and trackers are blocked from the first start: requests that EasyList
   and EasyPrivacy name are refused before they leave the computer. Annoyances
   (cookie notices, newsletter prompts, social buttons) can be blocked too, and

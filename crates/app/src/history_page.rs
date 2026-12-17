@@ -1,5 +1,5 @@
 //! The history page: the pages the user visited, the last first, to find one
-//! again or to forget them.
+//! again, to forget one or to forget them all.
 //!
 //! The page holds what narrows the list (the words typed, the period) and a
 //! copy of the history as the shell last gave it. It changes nothing itself:
@@ -30,6 +30,8 @@ const SITE_ICON: f32 = 16.;
 pub enum HistoryPageEvent {
     /// Open this visited page.
     Open(String),
+    /// Forget this visited page.
+    Forget(String),
     /// Forget every page.
     Clear,
 }
@@ -218,6 +220,7 @@ impl Render for HistoryPage {
             Table::new("history-table")
                 .column(Column::new("Page"))
                 .column(Column::new("Visited").width(px(WHEN_WIDTH)).numeric())
+                .column(Column::actions())
                 .rows(rows.len(), move |range, _, cx| {
                     rows[range.clone()]
                         .iter()
@@ -296,6 +299,22 @@ impl Row {
                 .color(colors.ink_3)
                 .into_any_element(),
         };
+        // The quiet button that closes a tab in the sidebar, here to forget
+        // the row's page.
+        let forget = Button::new(("forget-page", index))
+            .icon(IconName::X)
+            .variant(ButtonVariant::Ghost)
+            .size(ButtonSize::Xs)
+            .shape(Shape::Rounded)
+            .muted()
+            .tooltip("Remove from history", None::<SharedString>)
+            .on_click({
+                let (page, url) = (page.clone(), self.url.clone());
+                move |_, _, cx| {
+                    page.update(cx, |_, cx| cx.emit(HistoryPageEvent::Forget(url.clone())))
+                        .ok();
+                }
+            });
         let url = self.url.clone();
         let visited = div()
             .flex()
@@ -331,7 +350,11 @@ impl Row {
             .font_weight(FontWeight::NORMAL)
             .text_color(colors.ink_2)
             .child(self.when.clone());
-        vec![visited.into_any_element(), when.into_any_element()]
+        vec![
+            visited.into_any_element(),
+            when.into_any_element(),
+            forget.into_any_element(),
+        ]
     }
 }
 
