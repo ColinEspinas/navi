@@ -5,8 +5,12 @@
 //! glyph, name, a thin bar while it is received and one line on where it is;
 //! at the end of a row what can be done with it, to stop it or to show it in
 //! its folder; and under the list the button that clears what has ended.
+//!
+//! The list is kept between runs, which fndn's is not, so a row that has
+//! ended has one button more: the one that has it forgotten alone.
 
 use crate::{
+    navigation::GAP,
     shell::{Intent, IntentHandler},
     tab_face::{TOOL, tool},
 };
@@ -42,6 +46,8 @@ struct Row {
     state: DownloadState,
     /// How far it has come, when that can be said.
     progress: Option<f32>,
+    /// Its file is where it was saved, to be shown there.
+    has_file: bool,
 }
 
 impl Row {
@@ -52,6 +58,7 @@ impl Row {
             status: download.status().into(),
             state: download.state(),
             progress: download.progress(),
+            has_file: download.has_file(),
         }
     }
 
@@ -178,20 +185,25 @@ impl RenderOnce for DownloadsButton {
             })
             .children(rows.into_iter().map(|row| {
                 let receiving = row.state == DownloadState::Receiving;
-                let action = match row.state {
-                    DownloadState::Receiving => Some(
-                        tool(("cancel-download", row.id as usize), IconName::X)
-                            .tooltip("Cancel download", None::<SharedString>)
-                            .on_click(send(Intent::CancelDownload, row.id)),
-                    ),
-                    DownloadState::Saved => Some(
-                        tool(("reveal-download", row.id as usize), IconName::FolderOpen)
-                            .tooltip("Show in folder", None::<SharedString>)
-                            .on_click(send(Intent::RevealDownload, row.id)),
-                    ),
-                    DownloadState::Cancelled
-                    | DownloadState::Failed
-                    | DownloadState::Unfinished => None,
+                // A file that is no longer there cannot be shown: its
+                // button is faint, and the line under its name says why.
+                let reveal = (row.state == DownloadState::Saved).then(|| {
+                    tool(("reveal-download", row.id as usize), IconName::FolderOpen)
+                        .disabled(!row.has_file)
+                        .tooltip("Show in folder", None::<SharedString>)
+                        .on_click(send(Intent::RevealDownload, row.id))
+                });
+                // One button, in one place: it stops the download, then has
+                // it forgotten.
+                let dismiss = tool(("dismiss-download", row.id as usize), IconName::X);
+                let dismiss = if receiving {
+                    dismiss
+                        .tooltip("Cancel download", None::<SharedString>)
+                        .on_click(send(Intent::CancelDownload, row.id))
+                } else {
+                    dismiss
+                        .tooltip("Remove from list", None::<SharedString>)
+                        .on_click(send(Intent::ForgetDownload, row.id))
                 };
                 div()
                     .flex()
@@ -211,10 +223,13 @@ impl RenderOnce for DownloadsButton {
                             .flex_1()
                             .min_w_0()
                             .gap(px(tokens::SPACE_1))
-                            // A file that did not arrive is named more quietly.
+                            // A file that did not arrive, or is no longer
+                            // there, is named more quietly.
                             .child(
                                 div()
-                                    .when(action.is_none(), |name| name.text_color(colors.ink_2))
+                                    .when(!receiving && !row.has_file, |name| {
+                                        name.text_color(colors.ink_2)
+                                    })
                                     .child(row.name),
                             )
                             .when(receiving, |about| {
@@ -230,9 +245,18 @@ impl RenderOnce for DownloadsButton {
                                     .child(row.status),
                             ),
                     )
-                    // The room of the button is kept where there is none:
+                    // The room of both buttons is kept where there is one:
                     // the names of a list end at one edge.
-                    .child(div().flex_none().size(px(TOOL)).children(action))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .justify_end()
+                            .gap(px(GAP))
+                            .w(px(2. * TOOL + GAP))
+                            .children(reveal)
+                            .child(dismiss),
+                    )
             }));
         let clear = any_ended.then(|| {
             let on_intent = on_intent.clone();

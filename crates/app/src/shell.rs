@@ -189,6 +189,8 @@ pub enum Intent {
     CancelDownload(browser_core::downloads::DownloadId),
     /// Show this file where it is, in the system's file manager.
     RevealDownload(browser_core::downloads::DownloadId),
+    /// Forget this download, which has ended. Its file stays.
+    ForgetDownload(browser_core::downloads::DownloadId),
     /// Forget the downloads that have ended.
     ClearDownloads,
     /// Forget this visited page.
@@ -499,6 +501,7 @@ impl Shell {
             save_scheduled: false,
             history_unsaved: false,
         };
+        shell.look_for_downloads(cx);
         if shell.session.tabs().is_empty() {
             // Nothing to come back to: ready to go somewhere.
             shell.open_bar(Listing::Places, window, cx);
@@ -638,6 +641,9 @@ impl Shell {
             }
             Command::ShowDownloads => {
                 self.downloads_open = !downloads_were_open;
+                if self.downloads_open {
+                    self.look_for_downloads(cx);
+                }
                 self.bar = None;
             }
             Command::ShowBlocking => {
@@ -674,10 +680,25 @@ impl Shell {
             // The list says it stopped when the engine does.
             Intent::CancelDownload(download) => self.engine.cancel_download(DownloadId(download)),
             Intent::RevealDownload(download) => {
-                if let Some(download) = self.downloads.iter().find(|one| one.id() == download) {
-                    cx.reveal_path(download.path());
+                let file = self
+                    .downloads
+                    .iter()
+                    .find(|one| one.id() == download && one.has_file())
+                    .map(|one| one.path().to_path_buf());
+                match file {
+                    // Gone since it was last looked for: its row says so,
+                    // in place of a file manager that opens on nothing.
+                    Some(file) if !file.exists() => self.look_for_downloads(cx),
+                    Some(file) => {
+                        cx.reveal_path(&file);
+                        self.downloads_open = false;
+                    }
+                    None => {}
                 }
-                self.downloads_open = false;
+            }
+            Intent::ForgetDownload(download) => {
+                self.downloads.forget(download);
+                self.downloads_forgotten();
             }
             Intent::ClearDownloads => {
                 self.downloads.clear();
@@ -860,6 +881,34 @@ impl Shell {
             self.profile.save_downloads(&self.downloads);
         }
         cx.notify();
+    }
+
+    /// Looks whether the files of the saved downloads are still where they
+    /// were saved, so that the list says which are gone. Not on the
+    /// window's thread: a disk that does not answer is not waited for.
+    fn look_for_downloads(&mut self, cx: &mut Context<Self>) {
+        let files: Vec<std::path::PathBuf> = self
+            .downloads
+            .iter()
+            .filter(|download| download.state() == DownloadState::Saved)
+            .map(|download| download.path().to_path_buf())
+            .collect();
+        if files.is_empty() {
+            return;
+        }
+        let looked = cx.background_executor().spawn(async move {
+            let gone: HashSet<_> = files.into_iter().filter(|file| !file.exists()).collect();
+            gone
+        });
+        cx.spawn(async move |shell, cx| {
+            let gone = looked.await;
+            // Fails only when the browser is closing.
+            let _ = shell.update(cx, |shell, cx| {
+                shell.downloads.look(|file| !gone.contains(file));
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Downloads were forgotten: the profile is written, so that they do
