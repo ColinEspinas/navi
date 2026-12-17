@@ -53,6 +53,16 @@ Windows only for now. What works today:
   gives it and Escape puts the question off. The settings list the sites
   with what was decided for each, and forget it for one site or for all of
   them: the site then asks again.
+- Sites are told less than Chromium tells them when left as it comes. Every
+  request says the user does not want their data sold or shared (Global
+  Privacy Control). Third-party cookies are refused; a switch in the settings
+  gives them back. What a link carries to say who followed it (`utm_source`,
+  `fbclid`, `gclid` and the like) is taken out of the address before the
+  page is asked for. WebRTC names no address of the local network, nothing is
+  connected to or fetched ahead of the user, and the reports a site asks the
+  browser to send it in the background are not sent. This was set from
+  Chromium's sources and not yet watched on screen: see [Privacy](#privacy)
+  for what it rests on and what it leaves out.
 - Full screen: a page that asks for the whole screen, as a video does, gets
   it: the window fills the screen and shows the page alone. Escape gives it
   back, and so does going to another tab.
@@ -66,8 +76,9 @@ Windows only for now. What works today:
 - `Ctrl+Shift+C` copies the address of the page. That, and a page's new zoom,
   is told for a moment over the page's corner.
 - Settings (`Ctrl+,`), sorted in tabs: startup and search engine; theme,
-  motion and layout; the blocker, the permissions, the history and clearing
-  it; the keyboard shortcuts. They are kept in `settings.json` in the profile.
+  motion and layout; the blocker, the cookies, the permissions, the history
+  and clearing it; the keyboard shortcuts. They are kept in `settings.json`
+  in the profile.
 - The usual keys while a page has the keyboard: close, reopen, next and
   previous tab, tab by number, back, forward, reload, zoom, print, developer
   tools. A page that has its own use for `Ctrl+P` or the keys that find
@@ -85,6 +96,10 @@ Windows only for now. What works today:
 Not built yet: mods, changing the keymap, Linux and macOS. The list of
 downloads is kept while the browser runs, not between runs, and a download
 under way ends when the browser is closed.
+
+Nothing is done yet against a site recognising the browser by what it can
+read of the machine (fonts, canvas, screen, graphics card). There is no mode
+that keeps to HTTPS, and no choice of an encrypted DNS.
 
 ## Building
 
@@ -195,6 +210,56 @@ tree; and a page that is open keeps what it had when the settings change,
 until it is loaded again. The stylesheet is the page's to see and to
 overrule: a rule of the page's own that insists on showing something can win
 over it.
+
+### Privacy
+
+What Chromium does by itself is cut down in the engine, behind its interface:
+the shell only says whether third-party cookies are refused, and gives the
+function that cleans an address.
+
+- `engine::privacy` starts Chromium with features turned on and off, and
+  sets preferences of the profile once it is there. On: Global Privacy
+  Control (`Sec-GPC: 1` on every request, `navigator.globalPrivacyControl`
+  true), and a cache and connections kept apart by the site of the page that
+  asked. Off: the Reporting API and Network Error Logging, and what Chromium
+  158 has left of the advertising APIs of the Privacy Sandbox. Preferences:
+  third-party cookies refused, WebRTC limited to the route the page itself
+  takes, no prediction (no DNS lookup, connection, fetch or rendering ahead
+  of the user), and sites that declare one owner kept apart. Chromium's own
+  traffic was already off: sync, updates of its parts, the pings of links,
+  the measurements it sends its maker.
+- `browser_core::tracking` is the pure part of cleaning an address: the
+  names of the tracking parameters, and `clean`, which gives the address
+  without them and touches nothing else in it. The engine asks it, through
+  `AddressCleaner`, each time the page in a tab is about to be fetched,
+  redirects included, and nothing leaves for the first address.
+
+Every name was read in the sources of Chromium 158 and of CEF, but the
+browser was not watched doing it for each: with `BROWSER_LOG=debug` the
+engine logs the features it asked for and, for each preference, whether
+Chromium knows it, took it, and what it holds afterwards.
+
+What is not covered, and what it costs:
+
+- Nothing makes the browser look like another to a page that reads the
+  machine. Sites that ignore Global Privacy Control are not held to it, and
+  it is turned on through a feature Chromium keeps for its tests: a later
+  Chromium may drop it, and then it must be done another way.
+- Tracking parameters are taken out where a tab goes, not from the requests
+  inside a page, not from a link that stays on its site, and not from an
+  address that is copied. Only parameters known by name on every site are
+  taken out: a few dozen, on purpose. A link to unsubscribe is left whole.
+- With third-party cookies refused, something embedded in a page (a login, a
+  comment box, a video of an account) may not know the user: the switch in
+  the settings is for that, and it is for all sites at once. A site still
+  keeps the cookies it marked as kept apart for each site it is part of.
+- WebRTC still works, by one route only: two machines on the same network
+  may be connected through a server where they could have been directly.
+- Pages may open a little later, with no connection made ahead.
+- A page's address typed without `https://` is taken as HTTPS, except for
+  this machine and bare IP addresses; a link or a typed `http://` is followed
+  as it is, without a warning. Chromium's Safe Browsing is left as CEF has
+  it.
 
 ### Motion
 
