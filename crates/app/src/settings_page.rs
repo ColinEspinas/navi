@@ -783,10 +783,10 @@ impl SettingsPage {
             ),
         )
         .child(SettingRow::new(
-            "Start counting over",
-            "Forget what was counted. Nothing else changes.",
+            "Reset stats",
+            "Clears the counts above. Nothing else changes.",
             Button::new("forget-blocking-counts")
-                .label("Start over")
+                .label("Reset")
                 .size(ButtonSize::Sm)
                 .shape(Shape::Rounded)
                 .on_click(forget),
@@ -828,7 +828,7 @@ impl SettingsPage {
             "Reset all",
             "Every site asks again.",
             Button::new("forget-all-permissions")
-                .label("Forget all")
+                .label("Reset all")
                 .size(ButtonSize::Sm)
                 .shape(Shape::Rounded)
                 .on_click(move |_, window, cx| {

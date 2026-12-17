@@ -187,7 +187,7 @@ impl RenderOnce for AddressField {
         let (button, panel) = match blocker {
             Some(here) => {
                 let said = if here.at_work {
-                    "Blocking ads and trackers"
+                    "Blocking on this site"
                 } else {
                     "Blocking off for this site"
                 };
