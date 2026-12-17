@@ -46,7 +46,15 @@ version see the [README](../README.md); for how it is built, see
   the address field says "Private". What is downloaded stays, and stays
   listed. It does not hide the user from the sites they visit, nor from
   their network.
-- A tab's menu: the other button on a tab, in the sidebar or in the strip,
+- Private windows: "New private window", in the command bar, opens another
+  window of the browser whose every tab is private, as a private tab is, and
+  marked so. Nothing of it is kept: the session it has is not saved, and it
+  is not reopened at the next start. It closes with its last tab, and there
+  may be as many as the user likes. What sites store for private tabs is
+  shared by those of every window, and gone when the last of them closes.
+  The window the browser starts with stays the one whose tabs are kept, and
+  the browser quits when its last window closes. A private window has no key
+  of its own: a mod can give `new-private-window` one.- A tab's menu: the other button on a tab, in the sidebar or in the strip,
   opens the same kind of menu for that tab, which need not be the one in
   view: reload it, duplicate it, pin or unpin it, copy its address, close
   it, or close every other tab that is not pinned. The tab in view is

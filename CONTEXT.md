@@ -10,6 +10,14 @@ A desktop web browser with a minimal interface, driven from the keyboard, that i
 The browser's own interface: everything in the window that is not a page.
 _Avoid_: chrome, UI, frontend
 
+**Main window**:
+The window the browser starts with, whose **Session** is kept and comes back at the next start. With it closed and another window open, the next link given to the browser opens a main window again.
+_Avoid_: first window, primary window
+
+**Private window**:
+Another window of the same browser, opened by the user, in which every tab is a **Private tab**. Nothing of it is kept, and it closes with its last tab. The browser quits when its last window closes, whichever it is.
+_Avoid_: incognito window, private mode, private browsing
+
 **Sidebar**:
 The column of the shell that lists the user's tabs and, unless the layout puts it at the top, shows where they are.
 _Avoid_: tab bar, panel, drawer
@@ -69,7 +77,7 @@ _Avoid_: current tab, selected tab, focused tab
 
 **Private tab**:
 A tab that leaves nothing behind: its visits are not in the **History**, the **Session** does not keep it, and what sites store for it is kept apart from the other tabs' and gone when the last private tab closes. What it opens is private too. It is never a **Pinned tab**.
-_Avoid_: incognito tab, private window, guest
+_Avoid_: incognito tab, guest
 
 **Peek**:
 A page shown in a card over the page of the active tab, which stays in view around it, dimmed. A link is opened in one to be looked at without leaving the tab. A peek is closed, or kept: kept, it becomes a tab next to the one it was over. A tab has one peek at a time. A peek is not a tab: it is not in the list, and the **Session** does not keep it. Over a **Private tab** it is private too.

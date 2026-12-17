@@ -491,7 +491,13 @@ impl Shell {
         let shared = browser.read(cx);
         let engine = shared.engine().clone();
         let session = match private {
-            true => Session::drawing_from(shared.tab_ids()),
+            // A private window starts on a private tab of its own, ready to
+            // go somewhere.
+            true => {
+                let mut session = Session::private(shared.tab_ids());
+                session.open(BuiltIn::NewTab.url(), Placement::End, true);
+                session
+            }
             false => shared
                 .profile()
                 .load_session(shared.settings().restore_tabs, shared.tab_ids()),
@@ -675,9 +681,10 @@ impl Shell {
             window_title: String::new(),
             save_scheduled: false,
         };
-        if shell.session.active().is_none() {
+        if shell.session.active().is_none() || shell.session.is_private() {
             // Nothing to come back to, or nothing but the pinned tabs of a
             // user who starts without the others: ready to go somewhere.
+            // So is a private window, which comes back to nothing.
             shell.open_bar(Listing::Places, window, cx);
         } else {
             shell.settle(window, cx);
@@ -747,6 +754,12 @@ impl Shell {
                     }
                 }
                 return self.open_bar(Listing::Places, window, cx);
+            }
+            Command::NewPrivateWindow => {
+                // Opened from outside this window: the new one is made
+                // while nothing else is.
+                let browser = self.browser.clone();
+                cx.defer(move |cx| browser::open_window(&browser, true, Vec::new(), cx));
             }
             Command::EditAddress => return self.open_bar(Listing::Places, window, cx),
             Command::FindInPage => {
@@ -1565,13 +1578,15 @@ impl Shell {
 
     /// Shows a built-in page that is open once: in its tab if it has one.
     /// A tab that went nowhere yet becomes it, rather than being left behind.
-    /// A private tab does not: the settings and the history are the
-    /// browser's own, kept as any tab is.
+    /// A private tab does not, among tabs that are kept: the settings and
+    /// the history are the browser's own, kept as any tab is. In a private
+    /// window, where every tab is private, it does.
     fn show(&mut self, page: BuiltIn) {
+        let private = self.session.is_private();
         let blank = self
             .session
             .active()
-            .filter(|tab| tab.built_in() == Some(BuiltIn::NewTab) && !tab.is_private())
+            .filter(|tab| tab.built_in() == Some(BuiltIn::NewTab) && tab.is_private() == private)
             .map(|tab| tab.id());
         match (self.tab_on(page), blank) {
             (Some(tab), _) => self.session.activate(tab),
@@ -1584,12 +1599,14 @@ impl Shell {
     }
 
     /// The tab that is on a built-in page, if one is. A private tab is not
-    /// counted: a new tab does not land in it.
+    /// counted among tabs that are kept: a new tab does not land in it. In a
+    /// private window every tab is private, and counted.
     fn tab_on(&self, page: BuiltIn) -> Option<TabId> {
+        let private = self.session.is_private();
         self.session
             .tabs()
             .iter()
-            .find(|tab| tab.built_in() == Some(page) && !tab.is_private())
+            .find(|tab| tab.built_in() == Some(page) && tab.is_private() == private)
             .map(|tab| tab.id())
     }
 
@@ -1677,6 +1694,15 @@ impl Shell {
         }
         if last_closed {
             return self.quit(window, cx);
+        }
+        // A private window closes with its last tab, as its close button
+        // would: the user is asked first about the downloads it would stop.
+        if self.session.is_private()
+            && self.session.tabs().is_empty()
+            && self.downloads_at_quit == DownloadsAtQuit::NotAsked
+            && self.close_asked(window, cx) == Closing::Closed
+        {
+            return window.remove_window();
         }
         // The blocker's panel is for the page in view: it goes with it, and
         // when the command bar comes.
@@ -1793,9 +1819,15 @@ impl Shell {
             .session
             .active()
             .map_or(WINDOW_TITLE, |tab| tab.title());
+        // The system lists a private window as such among the others.
+        let title = if self.session.is_private() {
+            format!("{title} — Private")
+        } else {
+            title.to_string()
+        };
         if self.window_title != title {
-            self.window_title = title.to_string();
-            window.set_window_title(title);
+            window.set_window_title(&title);
+            self.window_title = title;
         }
 
         self.schedule_save(cx);
@@ -2011,6 +2043,13 @@ impl Shell {
             self.downloads_at_quit = DownloadsAtQuit::NotAsked;
             // Staying, the user is not restarting either.
             self.browser.update(cx, |browser, _| browser.stay());
+            // A private window that stays has a tab to show: it was closing
+            // with its last one.
+            if self.session.is_private() && self.session.tabs().is_empty() {
+                self.session
+                    .open(BuiltIn::NewTab.url(), Placement::End, true);
+                self.settle(window, cx);
+            }
         } else if self.browser.read(cx).is_quitting() {
             // The answer is for every window: each goes on closing, this one
             // among them, from outside of it.
@@ -3325,8 +3364,12 @@ impl Render for Shell {
             Some((_, Some(BuiltIn::History))) => {
                 Content::BuiltIn(self.history_page.clone().into_any_element())
             }
-            // With no tab open, the window shows where a new one would start.
+            // With no tab open, the window shows where a new one would start:
+            // a private window, a private one.
             Some((tab, Some(BuiltIn::NewTab))) if tab.is_private() => {
+                Content::BuiltIn(NewTabPage::private(keymap, on_intent.clone()).into_any_element())
+            }
+            None if self.session.is_private() => {
                 Content::BuiltIn(NewTabPage::private(keymap, on_intent.clone()).into_any_element())
             }
             Some((_, Some(BuiltIn::NewTab))) | None => Content::BuiltIn(

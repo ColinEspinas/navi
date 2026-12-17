@@ -132,14 +132,15 @@ unless the mod gives them `null`.
 
 The commands:
 
-`new-tab`, `new-private-tab`, `close-tab`, `reopen-closed-tab`, `next-tab`,
-`previous-tab`, `move-tab-earlier`, `move-tab-later`, `duplicate-tab`,
-`toggle-pinned`, `edit-address`, `copy-address`, `print`, `find-in-page`,
-`find-next`, `find-previous`, `toggle-sidebar`, `toggle-full-screen`, `back`,
-`forward`, `reload`, `reload-fresh`, `stop`, `zoom-in`, `zoom-out`,
-`reset-zoom`, `open-dev-tools`, `view-source`, `toggle-blocking`,
-`show-blocking`, `go-to-prompt`, `keep-peek`, `close-peek`, `show-history`,
-`show-downloads`, `open-settings`, `show-commands`.
+`new-tab`, `new-private-tab`, `new-private-window`, `close-tab`,
+`reopen-closed-tab`, `next-tab`, `previous-tab`, `move-tab-earlier`,
+`move-tab-later`, `duplicate-tab`, `toggle-pinned`, `edit-address`,
+`copy-address`, `print`, `find-in-page`, `find-next`, `find-previous`,
+`toggle-sidebar`, `toggle-full-screen`, `back`, `forward`, `reload`,
+`reload-fresh`, `stop`, `zoom-in`, `zoom-out`, `reset-zoom`, `open-dev-tools`,
+`view-source`, `toggle-blocking`, `show-blocking`, `go-to-prompt`,
+`keep-peek`, `close-peek`, `show-history`, `show-downloads`, `open-settings`,
+`show-commands`.
 
 ### `styles`: how sites look
 
