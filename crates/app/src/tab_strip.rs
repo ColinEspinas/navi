@@ -7,13 +7,18 @@
 //! and one that closes gives it back. From the keyboard all of it is there
 //! at once.
 //!
-//! A tab is dragged to another place among the others, as
+//! The pinned tabs come first. They are narrow and show their icons only,
+//! with no close button: a pinned tab tells its title to the pointer that
+//! rests on it, as every tab does.
+//!
+//! A tab is dragged to another place among those of its kind, as
 //! [`tab_drag`](crate::tab_drag) has it: the others make room where it would
 //! land.
 //!
-//! The tabs share the room the strip is given: each is as wide as the
-//! others, up to a width a title reads well in. When they are too many for
-//! their titles they keep their icons only, and past that the strip scrolls.
+//! The tabs that are not pinned share the room the pinned ones leave: each
+//! is as wide as the others, up to a width a title reads well in. When they
+//! are too many for their titles they keep their icons only, and past that
+//! the strip scrolls, with the pinned tabs.
 //! It then keeps the active tab in sight: when another tab becomes active, the
 //! active tab is moved, or the room changes, it scrolls by the least that
 //! shows that tab whole. In between, the user scrolls it where they like.
@@ -54,6 +59,12 @@ const WIDEST: f32 = 220.;
 const NARROWEST: f32 = 36.;
 /// A tab narrower than this has no room for a title: it shows its icon.
 const TITLED_FROM: f32 = 72.;
+/// How wide a pinned tab is: what its icon needs, as the narrowest of the
+/// others.
+const PINNED: f32 = NARROWEST;
+// What shows a title, and a close button with it, is the width: a pinned
+// tab is to have neither.
+const _: () = assert!(PINNED < TITLED_FROM);
 
 #[derive(IntoElement)]
 pub struct TabStrip {
@@ -109,6 +120,30 @@ fn tab_width(room: f32, tabs: f32) -> f32 {
     (room / tabs - GAP).clamp(NARROWEST, WIDEST)
 }
 
+/// How wide each of the tabs that are not pinned is when the strip has
+/// `room`, of which the `pinned` tabs take theirs first. Both counts are of
+/// shares, as [`tab_width`] has them.
+fn shared_width(room: f32, pinned: f32, others: f32) -> f32 {
+    tab_width(room - pinned * (PINNED + GAP), others)
+}
+
+/// Where the tabs are for a drag when the others are `width` wide: the
+/// `pinned` ones from the start of the strip, then the `others`.
+fn groups(pinned: usize, others: usize, width: f32) -> Vec<Group> {
+    vec![
+        Group {
+            count: pinned,
+            first: 0.,
+            pitch: PINNED + GAP,
+        },
+        Group {
+            count: others,
+            first: pinned as f32 * (PINNED + GAP),
+            pitch: width + GAP,
+        },
+    ]
+}
+
 /// How far a list of tabs with `room` for them, scrolled by `scrolled`, is to
 /// be scrolled to show whole the tab that starts `left` from the first tab's
 /// start and is `width` long. It moves by the least that does: a tab that
@@ -147,6 +182,7 @@ impl RenderOnce for TabStrip {
         // The order the tabs are in, which a drag changes only when its tab
         // is let go.
         let order: Vec<TabId> = tabs.iter().map(|tab| tab.id).collect();
+        let pinned = tabs.iter().filter(|tab| tab.pinned).count();
         let mut tabs = motion::presence(
             "strip-tabs",
             tabs.into_iter().map(|tab| (tab.id, tab)).collect(),
@@ -158,8 +194,12 @@ impl RenderOnce for TabStrip {
         // The widths are worked out here, so that the pill knows where each
         // tab is without a frame to measure.
         let for_tabs = (f32::from(room) - TOOL - GAP).max(0.);
-        let shares: f32 = tabs.iter().map(|tab| tab.presence).sum();
-        let width = tab_width(for_tabs, shares);
+        let shares = |pinned: bool| -> f32 {
+            let of_kind = tabs.iter().filter(|tab| tab.item.pinned == pinned);
+            of_kind.map(|tab| tab.presence).sum()
+        };
+        let shared = shared_width(for_tabs, shares(true), shares(false));
+        let width_of = |tab: &TabFace| if tab.pinned { PINNED } else { shared };
         let settled = tabs.iter().all(|tab| tab.presence == 1.);
 
         // The pill glides when the user goes to another tab. When the tabs
@@ -177,16 +217,12 @@ impl RenderOnce for TabStrip {
             )
         };
 
-        // A tab that is dragged is drawn where it would land, and the
-        // others where that leaves them.
+        // A tab that is dragged is drawn where it would land among those of
+        // its kind, and the others where that leaves them.
         let slots = Slots {
             axis: Axis::Horizontal,
             scroll: scroll.clone(),
-            groups: vec![Group {
-                count: order.len(),
-                first: 0.,
-                pitch: width + GAP,
-            }],
+            groups: groups(pinned, order.len() - pinned, shared),
         };
         let drag = TabDrag::of("strip-drag", &order, &slots, instant, window, cx);
         drag.arrange(&mut tabs, |tab| (!tab.leaving).then_some(tab.item.id));
@@ -195,6 +231,7 @@ impl RenderOnce for TabStrip {
         let mut pill = None;
         let mut placed = Vec::with_capacity(tabs.len());
         for tab in tabs {
+            let width = width_of(&tab.item);
             let slot = (width + GAP) * tab.presence;
             // How far from its place the tab is, while a drag has the tabs
             // travel to theirs.
@@ -204,7 +241,7 @@ impl RenderOnce for TabStrip {
                 pill = Some((left, width * tab.presence, offset));
             }
             left += slot;
-            placed.push((tab, offset));
+            placed.push((tab, width, offset));
         }
         let all_tabs = left;
         let glide = if chosen && settled {
@@ -262,7 +299,7 @@ impl RenderOnce for TabStrip {
                     // current item, as the sidebar's active tab does.
                     .bg(colors.hover_2)
             }))
-            .children(placed.into_iter().map(|(tab, offset)| {
+            .children(placed.into_iter().map(|(tab, width, offset)| {
                 let tab = if drag.carries(tab.item.id) {
                     landing_place(width, cx)
                 } else {
@@ -293,7 +330,7 @@ impl RenderOnce for TabStrip {
 }
 
 /// What a tab of the strip shows of itself when it is `width` wide: its icon,
-/// and its title when there is room for one.
+/// and its title when there is room for one, which a pinned tab never has.
 fn face(tab: &TabFace, width: f32, window: &mut Window, cx: &mut App) -> Div {
     let icon = div()
         .flex_none()
@@ -480,6 +517,43 @@ mod tests {
         // Too many keep the least a tab needs: the strip scrolls.
         assert_eq!(tab_width(1000., 100.), NARROWEST);
         assert_eq!(tab_width(1000., 0.), WIDEST);
+    }
+
+    #[test]
+    fn the_other_tabs_share_the_room_the_pinned_ones_leave() {
+        // Two pinned tabs take 76 of the room, and ten others share the rest.
+        assert_eq!(shared_width(1096., 2., 10.), 100.);
+        assert_eq!(shared_width(1096., 0., 10.), tab_width(1096., 10.));
+        // With room to spare the others are as wide as ever.
+        assert_eq!(shared_width(1200., 2., 3.), WIDEST);
+        // Pinned tabs that take all the room leave the others the least a
+        // tab needs: the strip scrolls.
+        assert_eq!(shared_width(300., 10., 4.), NARROWEST);
+        // A pinned tab that arrives takes its room as it comes.
+        let width = shared_width(1096., 2.5, 10.);
+        assert!(width < 100. && width > 97.);
+    }
+
+    #[test]
+    fn a_drag_has_the_others_after_the_pinned_tabs() {
+        let groups = groups(2, 3, 120.);
+        assert_eq!(
+            groups,
+            [
+                Group {
+                    count: 2,
+                    first: 0.,
+                    pitch: 38.,
+                },
+                Group {
+                    count: 3,
+                    first: 76.,
+                    pitch: 122.,
+                },
+            ]
+        );
+        // Without pinned tabs the others start the strip.
+        assert_eq!(super::groups(0, 3, 120.)[1].first, 0.);
     }
 
     #[test]
