@@ -11,8 +11,9 @@ use browser_core::{
     calendar::{Clock, Period},
 };
 use fndn::{
-    ActiveTheme as _, AlertDialog, Button, ButtonSize, ButtonVariant, Column, Elevated as _, Icon,
-    IconName, InputGroup, Select, Shape, Table, TextField, TextFieldEvent, elevation, tokens,
+    ActiveTheme as _, AlertDialog, Button, ButtonSize, ButtonVariant, Column, EmptyState,
+    EmptyStateSize, Icon, IconName, InputGroup, Select, Shape, Table, TextField, TextFieldEvent,
+    tokens,
 };
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FontWeight, Image,
@@ -214,7 +215,12 @@ impl Render for HistoryPage {
             } else {
                 ("No pages match", "Try another word or another period.")
             };
-            nothing_to_show(title, hint, cx).into_any_element()
+            // What stands where the list would be: fndn's empty state.
+            EmptyState::new(title)
+                .hint(hint)
+                .icon(IconName::MagnifyingGlass)
+                .size(EmptyStateSize::Block)
+                .into_any_element()
         } else {
             let (rows, page) = (self.rows.clone(), page.clone());
             Table::new("history-table")
@@ -368,47 +374,4 @@ pub fn clearing_does(pages_remembered: usize) -> String {
         "{pages} forgotten on this computer. Open tabs, cookies and site data stay. This cannot \
          be undone."
     )
-}
-
-/// What stands where the list would be when it has nothing to show.
-fn nothing_to_show(title: &'static str, hint: &'static str, cx: &App) -> impl IntoElement {
-    let colors = cx.theme().colors();
-    div()
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap(px(tokens::SPACE_1))
-        .py(px(32.))
-        .px(px(tokens::SPACE_4))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(32.))
-                .mb(px(tokens::SPACE_2))
-                .rounded(px(tokens::RADIUS_CONTROL))
-                .bg(colors.hover)
-                .elevated(
-                    px(tokens::RADIUS_CONTROL),
-                    elevation(cx.theme().shadows().hairline),
-                )
-                .child(
-                    Icon::new(IconName::MagnifyingGlass)
-                        .size(px(16.))
-                        .color(colors.ink_2),
-                ),
-        )
-        .child(
-            div()
-                .text_size(px(tokens::TEXT_SM))
-                .font_weight(FontWeight::MEDIUM)
-                .child(title),
-        )
-        .child(
-            div()
-                .text_size(px(tokens::TEXT_XS))
-                .text_color(colors.ink_2)
-                .child(hint),
-        )
 }
