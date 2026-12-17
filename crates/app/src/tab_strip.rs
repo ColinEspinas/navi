@@ -102,12 +102,12 @@ fn tab_width(room: f32, tabs: f32) -> f32 {
     (room / tabs - GAP).clamp(NARROWEST, WIDEST)
 }
 
-/// How far a strip with `room` for its tabs, scrolled by `scrolled`, is to
+/// How far a list of tabs with `room` for them, scrolled by `scrolled`, is to
 /// be scrolled to show whole the tab that starts `left` from the first tab's
-/// start and is `width` wide. It moves by the least that does: a tab that
-/// shows whole leaves the strip where it is. A tab wider than the room shows
-/// its start.
-fn scroll_showing(left: f32, width: f32, room: f32, scrolled: f32) -> f32 {
+/// start and is `width` long. It moves by the least that does: a tab that
+/// shows whole leaves the list where it is. A tab longer than the room shows
+/// its start. The sidebar asks the same of its column of tabs.
+pub fn scroll_showing(left: f32, width: f32, room: f32, scrolled: f32) -> f32 {
     scrolled.max(left + width - room).min(left)
 }
 

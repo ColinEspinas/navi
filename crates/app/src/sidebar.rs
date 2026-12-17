@@ -8,6 +8,10 @@
 //! the rows narrow to squares. The page beside it follows its edge. The rows
 //! share one highlight that glides with the pointer; the active tab's row is
 //! filled. A tab that opens makes its room, and one that closes gives it back.
+//!
+//! With more tabs than fit, the list scrolls. When the user goes to another
+//! tab, or the room changes, it scrolls by the least that shows that tab
+//! whole. In between, the user scrolls it where they like.
 
 use crate::{
     address_field::AddressField,
@@ -15,8 +19,9 @@ use crate::{
     navigation::{self, NavButtons, shortcut},
     shell::{Intent, IntentHandler},
     tab_face::{TOOL, TabFace, tool},
+    tab_strip::scroll_showing,
 };
-use browser_core::{Command, Keymap};
+use browser_core::{Command, Keymap, TabId};
 use fndn::{
     ActiveTheme as _, Button, ButtonSize, ButtonVariant, GlideList, Icon, IconName, Kbd,
     KbdVariant, Shape, Tooltip,
@@ -25,8 +30,8 @@ use fndn::{
 };
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, FontWeight, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement as _, RenderOnce, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Window, WindowControlArea, div,
+    MouseButton, ParentElement as _, RenderOnce, ScrollHandle, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Window, WindowControlArea, div, point,
     prelude::FluentBuilder as _, px,
 };
 
@@ -62,6 +67,19 @@ pub struct Sidebar {
     toggle: Option<SharedString>,
     new_tab: Option<SharedString>,
     on_intent: IntentHandler,
+}
+
+/// What the list of tabs keeps from one frame to the next.
+#[derive(Default)]
+struct Kept {
+    /// The active tab, and the room the list had, when it was last drawn.
+    active: Option<TabId>,
+    room: f32,
+    /// How far the list is scrolled.
+    scroll: ScrollHandle,
+    /// The list is on its way to showing the active tab, or keeps it in
+    /// sight while tabs open and close around it.
+    revealing: bool,
 }
 
 /// How far the sidebar is between rail and open, as its parts follow it.
@@ -231,6 +249,68 @@ impl RenderOnce for Sidebar {
             window,
             cx,
         );
+        // Where the active tab's row is in the list, under the row that
+        // opens a tab: the rows have one height, so no frame is needed to
+        // measure them.
+        let pitch = ROW_HEIGHT + ROW_GAP;
+        let settled = tabs.iter().all(|tab| tab.presence == 1.);
+        let mut top = pitch;
+        let mut place = None;
+        for tab in &tabs {
+            if tab.item.active && !tab.leaving {
+                // The first tab brings the row over it along: the list is
+                // then at its start, where it reads as whole.
+                place = Some(if top == pitch {
+                    (0., pitch + ROW_HEIGHT * tab.presence)
+                } else {
+                    (top, ROW_HEIGHT * tab.presence)
+                });
+            }
+            top += pitch * tab.presence;
+        }
+        let active = tabs
+            .iter()
+            .find(|tab| tab.item.active && !tab.leaving)
+            .map(|tab| tab.item.id);
+
+        // The list scrolls to show the active tab when that tab or the room
+        // changes, and not otherwise: the user may have scrolled away from
+        // it. It glides there when the user chose the tab, and while tabs
+        // open or close it stays on the tab frame by frame.
+        let kept = window.use_keyed_state("sidebar-kept", cx, |_, _| Kept::default());
+        let (chosen, revealing, scroll) = {
+            let kept = kept.read(cx);
+            let another = kept.active != active;
+            let room = f32::from(kept.scroll.bounds().size.height);
+            (
+                another && kept.active.is_some(),
+                kept.revealing || another || kept.room != room,
+                kept.scroll.clone(),
+            )
+        };
+        // The room is known once the list was drawn: until then the tab
+        // waits to be shown.
+        let room = f32::from(scroll.bounds().size.height);
+        let scrolled = -f32::from(scroll.offset().y);
+        let showing = match place {
+            Some((top, height)) if revealing && room > 0. => {
+                scroll_showing(top, height, room, scrolled)
+            }
+            _ => scrolled,
+        };
+        let glide = if chosen && settled {
+            Timing::GLIDE.unless(instant)
+        } else {
+            Timing::NONE
+        };
+        let scrolled = motion::follow("sidebar-scroll", showing, glide, window, cx);
+        scroll.set_offset(point(px(0.), px(-scrolled)));
+        kept.update(cx, |kept, _| {
+            kept.active = active;
+            kept.room = room;
+            kept.revealing = revealing && (room <= 0. || scrolled != showing || !settled);
+        });
+
         let mut list = GlideList::new("tab-list", px(ROW_HEIGHT))
             .gap(px(ROW_GAP))
             .radius(px(tokens::RADIUS_CONTROL))
@@ -265,6 +345,7 @@ impl RenderOnce for Sidebar {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .track_scroll(&scroll)
                     .child(list),
             )
     }
