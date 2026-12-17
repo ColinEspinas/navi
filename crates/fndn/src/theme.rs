@@ -24,6 +24,7 @@ impl From<WindowAppearance> for Mode {
 pub struct Theme {
     mode: Mode,
     font_family: SharedString,
+    mono_family: SharedString,
     reduced_motion: bool,
     light: Colors,
     dark: Colors,
@@ -54,10 +55,11 @@ impl Colors {
 impl Global for Theme {}
 
 impl Theme {
-    pub(crate) fn new(mode: Mode, font_family: SharedString) -> Self {
+    pub(crate) fn new(mode: Mode, font_family: SharedString, mono_family: SharedString) -> Self {
         Self {
             mode,
             font_family,
+            mono_family,
             reduced_motion: false,
             light: Colors::of(Mode::Light),
             dark: Colors::of(Mode::Dark),
@@ -126,6 +128,12 @@ impl Theme {
     /// this platform knows it by.
     pub fn font_family(&self) -> SharedString {
         self.font_family.clone()
+    }
+
+    /// The family keys and code are set in: a monospaced one, or the
+    /// family of the rest where the system has none.
+    pub fn mono_family(&self) -> SharedString {
+        self.mono_family.clone()
     }
 
     pub fn colors(&self) -> &'static Palette {

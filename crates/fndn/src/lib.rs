@@ -87,7 +87,7 @@ pub use theme::{ActiveTheme, Mode, Theme, elevation};
 /// Prepares an application to use the design system: its fonts, its theme and
 /// the keys of its text fields.
 pub fn init(cx: &mut gpui::App) {
-    let font_family = assets::register_fonts(cx);
-    cx.set_global(Theme::new(Mode::Dark, font_family));
+    let families = assets::register_fonts(cx);
+    cx.set_global(Theme::new(Mode::Dark, families.sans, families.mono));
     components::text_field::bind_keys(cx);
 }

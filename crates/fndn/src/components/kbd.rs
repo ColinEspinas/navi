@@ -60,6 +60,7 @@ impl RenderOnce for Kbd {
                         .rounded(px(tokens::RADIUS_CHIP))
                         .bg(colors.surface)
                         .elevated(px(tokens::RADIUS_CHIP), elevation(shadows.btn))
+                        .font_family(cx.theme().mono_family())
                         .text_size(px(tokens::TEXT_2XS))
                         .text_color(colors.ink_2)
                         .child(SharedString::from(key.to_string()))

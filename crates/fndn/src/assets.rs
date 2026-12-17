@@ -29,11 +29,31 @@ const INTER_FAMILIES: [&str; 2] = [tokens::FONT_SANS, "Inter Variable Text"];
 /// What GPUI resolves to the platform's own interface font.
 const PLATFORM_FONT: &str = ".SystemUIFont";
 
-/// Loads the system's typeface and returns the family to set text in.
+/// The monospaced families keys are set in, the first one installed: fndn's
+/// own, then the systems' own, as fndn's stack falls back to them. None is
+/// shipped: a few keys do not earn a font of their own in the download.
+const MONO_FAMILIES: [&str; 7] = [
+    "JetBrains Mono",
+    "Cascadia Mono",
+    "Consolas",
+    "SF Mono",
+    "Menlo",
+    "DejaVu Sans Mono",
+    "Liberation Mono",
+];
+
+/// The families text is set in.
+pub(crate) struct Families {
+    pub sans: SharedString,
+    pub mono: SharedString,
+}
+
+/// Loads fndn's typeface and returns the families to set text in.
 ///
 /// Without the font the text falls back to the platform's own, which is
-/// usable: a failure here does not stop the application.
-pub(crate) fn register_fonts(cx: &App) -> SharedString {
+/// usable: a failure here does not stop the application. Without a
+/// monospaced family, keys are set as the rest.
+pub(crate) fn register_fonts(cx: &App) -> Families {
     if let Err(error) = cx.text_system().add_fonts(vec![Cow::Borrowed(INTER)]) {
         log::warn!("the Inter font could not be loaded: {error:#}");
     }
@@ -44,5 +64,10 @@ pub(crate) fn register_fonts(cx: &App) -> SharedString {
     if family.is_none() {
         log::warn!("the Inter font is not among the fonts loaded: using the platform's font");
     }
-    family.unwrap_or(PLATFORM_FONT).into()
+    let sans: SharedString = family.unwrap_or(PLATFORM_FONT).into();
+    let mono = MONO_FAMILIES
+        .into_iter()
+        .find(|family| known.iter().any(|name| name == family))
+        .map_or_else(|| sans.clone(), SharedString::from);
+    Families { sans, mono }
 }
