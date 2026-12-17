@@ -4,11 +4,13 @@
 //!
 //! [`SleepClock`] keeps when each awake tab was last seen and says which
 //! are due, and how long until the next one is, so that the browser looks
-//! when there is something to find rather than every so often. What keeps a
-//! tab awake however long it is unseen (it plays sound, it films, it is the
-//! one in view) is for the browser to say: the clock asks.
+//! when there is something to find rather than every so often. Which tabs it
+//! counts is [`may_sleep`]'s to say: the tab in view is not among them, and
+//! one the user leaves is counted from then. What else keeps a tab awake
+//! however long it is unseen (it plays sound, it films) is for the browser
+//! to say: the clock asks.
 
-use crate::session::TabId;
+use crate::session::{Session, Tab, TabId};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -56,6 +58,19 @@ impl SleepAfter {
     }
 }
 
+/// The tabs of a window that go to sleep when they go unseen: the awake
+/// tabs on a site, but the active one, which is seen all along. A built-in
+/// page holds nothing that sleep would give back. A peek is not a tab: it
+/// has no sleep of its own, and stays over its tab when that one sleeps.
+pub fn may_sleep(session: &Session) -> impl Iterator<Item = TabId> + '_ {
+    let active = session.active_id();
+    session
+        .tabs()
+        .iter()
+        .filter(move |tab| tab.has_page() && Some(tab.id()) != active)
+        .map(Tab::id)
+}
+
 /// When each awake tab was last seen.
 #[derive(Clone, Debug, Default)]
 pub struct SleepClock {
@@ -63,6 +78,29 @@ pub struct SleepClock {
 }
 
 impl SleepClock {
+    /// Counts `tabs` and no others: a tab not counted yet is from `now`,
+    /// as one the user just left, or that just woke or opened. The others
+    /// are forgotten.
+    pub fn follow(&mut self, tabs: impl IntoIterator<Item = TabId>, now: Instant) {
+        let mut followed: HashMap<TabId, Instant> = tabs
+            .into_iter()
+            .map(|tab| (tab, self.seen.get(&tab).copied().unwrap_or(now)))
+            .collect();
+        std::mem::swap(&mut self.seen, &mut followed);
+    }
+
+    /// Whether `tab` is counted.
+    pub fn counts(&self, tab: TabId) -> bool {
+        self.seen.contains_key(&tab)
+    }
+
+    /// Whether `tab` is counted and unseen for `after` or longer at `now`.
+    pub fn is_due(&self, tab: TabId, now: Instant, after: Duration) -> bool {
+        self.seen
+            .get(&tab)
+            .is_some_and(|seen| now.saturating_duration_since(*seen) >= after)
+    }
+
     /// The user saw `tab` at `at`: it is the one in view, or it was until
     /// then. A tab is counted from the last time it is told of.
     pub fn seen(&mut self, tab: TabId, at: Instant) {
@@ -157,6 +195,59 @@ mod tests {
         clock.seen(tab(2), start);
         let playing = |tab: TabId| tab.as_u64() == 2;
         assert_eq!(clock.due(start + HOUR, HOUR, playing), [tab(1)]);
+    }
+
+    #[test]
+    fn following_counts_new_tabs_from_now_keeps_the_others_and_forgets_the_rest() {
+        let start = Instant::now();
+        let mut clock = SleepClock::default();
+        clock.follow([tab(1), tab(2)], start);
+        clock.follow([tab(2), tab(3)], start + HOUR / 2);
+        assert!(!clock.counts(tab(1)));
+        // The tab counted already keeps its time; the new one is from then.
+        assert_eq!(clock.due(start + HOUR, HOUR, |_| false), [tab(2)]);
+        assert_eq!(clock.next_due(start + HOUR, HOUR), Some(HOUR / 2));
+    }
+
+    #[test]
+    fn the_tabs_that_may_sleep_are_the_awake_ones_on_a_site_but_the_active_one() {
+        use crate::{BuiltIn, Placement};
+        let mut session = Session::new();
+        let site = session.open("https://example.org/", Placement::End, true);
+        let settings = session.open(BuiltIn::Settings.url(), Placement::End, true);
+        let asleep = session.open("https://example.com/", Placement::End, true);
+        session.put_to_sleep(asleep);
+        let active = session.open("https://example.net/", Placement::End, true);
+        let peek = session.peek(site, "https://example.edu/").expect("a peek");
+        let may: Vec<TabId> = may_sleep(&session).collect();
+        assert_eq!(may, [site]);
+        assert!(
+            ![settings, asleep, active, peek]
+                .iter()
+                .any(|tab| may.contains(tab))
+        );
+
+        // Left, the active tab may sleep; the one gone to may not.
+        session.activate(site);
+        let may: Vec<TabId> = may_sleep(&session).collect();
+        assert_eq!(may, [active]);
+    }
+
+    #[test]
+    fn a_tab_left_is_counted_from_when_it_was_left() {
+        use crate::Placement;
+        let start = Instant::now();
+        let mut session = Session::new();
+        let first = session.open("https://example.org/", Placement::End, true);
+        let second = session.open("https://example.com/", Placement::End, false);
+        let mut clock = SleepClock::default();
+        clock.follow(may_sleep(&session), start);
+        // The first tab is in view for two hours, then left.
+        session.activate(second);
+        clock.follow(may_sleep(&session), start + 2 * HOUR);
+        let none = |_| false;
+        assert!(clock.due(start + 2 * HOUR, HOUR, none).is_empty());
+        assert_eq!(clock.due(start + 3 * HOUR, HOUR, none), [first]);
     }
 
     #[test]
