@@ -5,6 +5,7 @@ pub mod alert_dialog;
 pub mod button;
 pub mod card;
 pub mod collapsible;
+pub mod empty_state;
 pub mod glide_list;
 pub mod input_group;
 pub mod kbd;
