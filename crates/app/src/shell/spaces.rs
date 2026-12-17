@@ -98,14 +98,14 @@ impl Shell {
                 let (id, tabs) = (space.id(), space.tabs().len());
                 if self.session.spaces().len() <= 1 {
                     if let Some(tab) = self.session.in_view_id() {
-                        self.tell(tab, "A window keeps its last space", cx);
+                        self.tell(tab, "Can't delete the last space", cx);
                     }
                 } else if tabs == 0 {
                     self.session.delete_space(id);
                 } else {
                     let tabs = match tabs {
-                        1 => "Its tab closes with it.".to_string(),
-                        many => format!("Its {many} tabs close with it."),
+                        1 => "This closes its tab.".to_string(),
+                        many => format!("This closes its {many} tabs."),
                     };
                     self.spaces.deleting_words = (format!("Delete “{}”?", space.name()), tabs);
                     self.spaces.deleting = Some(id);

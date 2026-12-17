@@ -601,11 +601,7 @@ impl Shell {
         let updating = browser.read(cx).updating().clone();
         cx.subscribe(&updating, |shell, _, Readied(version), cx| {
             if let Some(tab) = shell.session.in_view().map(Tab::id) {
-                shell.tell(
-                    tab,
-                    format!("Navi {version} is ready: it comes with the next start"),
-                    cx,
-                );
+                shell.tell(tab, format!("Restart to update to Navi {version}"), cx);
             }
         })
         .detach();
@@ -1659,7 +1655,7 @@ impl Shell {
                 match system::program_for(scheme) {
                     // Asking would promise what cannot be done.
                     system::Program::Missing => {
-                        self.tell(tab, format!("No program opens {scheme} links"), cx);
+                        self.tell(tab, format!("No app can open {scheme} links"), cx);
                     }
                     // The user agreed to every link of this scheme already.
                     _ if self.browser.read(cx).settings().always_opens(scheme) => {
@@ -2034,7 +2030,7 @@ impl Shell {
             .map_or(WINDOW_TITLE, |tab| tab.title());
         // The system lists a private window as such among the others.
         let title = if self.session.is_private() {
-            format!("{title} — Private")
+            format!("{title} (Private)")
         } else {
             title.to_string()
         };
@@ -2216,10 +2212,10 @@ impl Shell {
         };
         let description = match receiving.as_slice() {
             [one] => format!(
-                "“{one}” is still downloading. {stops} stops it, and it will not pick up where it left off."
+                "“{one}” is still downloading. {stops} cancels it, and you will have to start it again."
             ),
             many => format!(
-                "{} files are still downloading. {stops} stops them, and they will not pick up where they left off.",
+                "{} files are still downloading. {stops} cancels them, and you will have to start them again.",
                 many.len()
             ),
         };
@@ -2287,23 +2283,21 @@ impl Shell {
         let (id, title, description, action) = match forgetting {
             Forgetting::Decisions => (
                 "forget-all-decisions",
-                "Forget all decisions?",
-                "What you allowed sites and what you refused them is forgotten. Each site asks \
-                 again the next time it wants something.",
-                "Forget decisions",
+                "Reset site permissions?",
+                "Every site asks again the next time it needs a permission.",
+                "Reset permissions",
             ),
             Forgetting::Downloads => (
                 "forget-all-downloads",
-                "Forget all downloads?",
-                "The downloads that have ended leave the list. Their files stay where they are.",
-                "Forget downloads",
+                "Clear download list?",
+                "Finished downloads leave the list. The files stay on your computer.",
+                "Clear list",
             ),
             Forgetting::BlockingCounts => (
                 "start-counting-over",
-                "Start counting over?",
-                "What the blocker refused so far is forgotten: the total, the last 30 days and \
-                 the sites refused most. Counting starts again now.",
-                "Start over",
+                "Reset blocking stats?",
+                "Clears the total, the last 30 days and the most blocked sites.",
+                "Reset stats",
             ),
         };
         let shell = cx.weak_entity();

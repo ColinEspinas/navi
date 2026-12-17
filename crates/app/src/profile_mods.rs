@@ -325,8 +325,8 @@ pub fn stopped_said(stopped: &StoppedViews, one: &mods::Mod, files: bool) -> Opt
             let problem = stopped.get(&(one.id().to_string(), place))?;
             let named = place.view_named();
             Some(match one.adds().view(place).filter(|_| files) {
-                Some(view) => format!("Its {named}, {}, stopped: {problem}", view.file),
-                None => format!("Its {named} stopped: {problem}"),
+                Some(view) => format!("The {named} ({}) stopped: {problem}", view.file),
+                None => format!("The {named} stopped: {problem}"),
             })
         })
         .collect();
@@ -511,7 +511,7 @@ mod tests {
         assert!(mods.view_stopped("kagi", sidebar, Some("line 3: Error: no".into())));
         assert!(!mods.view_stopped("kagi", sidebar, Some("line 3: Error: no".into())));
         let said = fs::read_to_string(&problem).expect("the problem written");
-        assert_eq!(said, "Its sidebar view stopped: line 3: Error: no\n");
+        assert_eq!(said, "The sidebar view stopped: line 3: Error: no\n");
         assert_eq!(mods.stopped_views().len(), 1);
         // Read again, the folder leaves it there.
         write(folder.path(), "kagi", &KAGI.replace("Kagi", "Kagi search"));

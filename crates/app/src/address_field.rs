@@ -187,9 +187,9 @@ impl RenderOnce for AddressField {
         let (button, panel) = match blocker {
             Some(here) => {
                 let said = if here.at_work {
-                    "The blocker is at work on this page"
+                    "Blocking ads and trackers"
                 } else {
-                    "The blocker leaves this page alone"
+                    "Blocking off for this site"
                 };
                 // Pressing outside the open panel closes it, and the button
                 // is outside it: what the panel was when the button was
