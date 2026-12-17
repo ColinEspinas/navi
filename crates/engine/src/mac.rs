@@ -182,6 +182,11 @@ extern "C-unwind" fn set_handling_send_event(_: &AnyObject, _: Sel, handling: Bo
 thread_local! {
     /// The holder of each page that is open or opening.
     static HOLDERS: RefCell<HashMap<PageId, Retained<AnyObject>>> = RefCell::default();
+    /// The holders of pages whose place another page of the same name
+    /// took while their browser was still closing. Each is kept until the
+    /// browser's view is out of it: freed with it, the view would be freed
+    /// before CEF is done with it.
+    static RETIRED: RefCell<Vec<Retained<AnyObject>>> = RefCell::default();
 }
 
 /// The class of a page's holder: a view that keeps what is put in it as
@@ -240,14 +245,42 @@ fn fill(holder: &AnyObject) {
 pub fn page_opening(page: PageId) {
     // SAFETY: `new` on a view class gives a view, or nothing.
     let holder: Option<Retained<AnyObject>> = unsafe { msg_send![holder_class(), new] };
-    HOLDERS.with_borrow_mut(|holders| match holder {
-        Some(holder) => {
-            holders.insert(page, holder);
-        }
-        None => {
-            holders.remove(&page);
-        }
+    let before = HOLDERS.with_borrow_mut(|holders| match holder {
+        Some(holder) => holders.insert(page, holder),
+        None => holders.remove(&page),
     });
+    if let Some(before) = before {
+        RETIRED.with_borrow_mut(|retired| retired.push(before));
+        release_emptied();
+    }
+}
+
+/// Lets go of the retired holders whose browser's view is out of them.
+fn release_emptied() {
+    let emptied: Vec<_> = RETIRED.with_borrow_mut(|retired| {
+        let (emptied, kept) = std::mem::take(retired)
+            .into_iter()
+            .partition(|holder| is_empty(holder));
+        *retired = kept;
+        emptied
+    });
+    // Dropped out of the borrow: a view's going can call back in.
+    drop(emptied);
+}
+
+/// Whether a view has no view inside it.
+fn is_empty(view: &AnyObject) -> bool {
+    // SAFETY: `view` is a live view; its subviews are an array.
+    unsafe {
+        let inside: *mut AnyObject = msg_send![view, subviews];
+        match inside.as_ref() {
+            Some(inside) => {
+                let count: usize = msg_send![inside, count];
+                count == 0
+            }
+            None => true,
+        }
+    }
 }
 
 /// The holder of a page, for the application to put in its window. `None`
@@ -261,7 +294,9 @@ pub fn page_view(page: PageId) -> Option<NonNull<c_void>> {
 
 /// Lets go of the holder of a page that is gone.
 pub fn page_gone(page: PageId) {
-    HOLDERS.with_borrow_mut(|holders| holders.remove(&page));
+    let gone = HOLDERS.with_borrow_mut(|holders| holders.remove(&page));
+    drop(gone);
+    release_emptied();
 }
 
 /// What CEF is told to make a page's browser in: its holder, all of it.
@@ -371,6 +406,7 @@ pub fn destroy(window: *mut c_void) {
             let _: () = msg_send![view, removeFromSuperview];
         }
     }
+    release_emptied();
 }
 
 /// The application takes the keyboard back by focusing something of its own
