@@ -1,6 +1,8 @@
 //! What stands in the page area in place of a page that could not be
 //! loaded: why, who was not reached, and the one thing to do about it here,
-//! which is to try again. The address that failed stays in the address
+//! which is to try again. For a site whose certificate is not trusted, the
+//! way on all the same is folded under Details: it is there for the user
+//! who knows why, and not in the way of the one who does not. The address that failed stays in the address
 //! field, where a mistake in it is corrected.
 //!
 //! It is made as what is said of a page that stopped working is (see
@@ -12,8 +14,18 @@ use crate::{
     shell::{Intent, IntentHandler},
 };
 use browser_core::{Command, Keymap, address, session::LoadFailure};
-use fndn::{Button, ButtonSize, ButtonVariant, EmptyState, EmptyStateSize, IconName, Kbd, Shape};
-use gpui::{App, IntoElement, RenderOnce, SharedString, Window, prelude::FluentBuilder as _};
+use fndn::{
+    ActiveTheme as _, Button, ButtonSize, ButtonVariant, Collapsible, EmptyState, EmptyStateSize,
+    IconName, Kbd, Shape, tokens,
+};
+use gpui::{
+    App, ElementId, IntoElement, ParentElement as _, RenderOnce, SharedString, Styled as _, Window,
+    div, prelude::FluentBuilder as _, px,
+};
+
+/// The width of the details under the message of an untrusted site: that
+/// of a line of the hint.
+const DETAILS_WIDTH: f32 = 360.;
 
 /// The most letters of an address the hint spells out: an address without a
 /// site may be as long as a document.
@@ -61,8 +73,8 @@ pub fn who(url: &str) -> String {
 
 /// What is said of a page that could not be loaded: what happened, then,
 /// naming `who` was not reached, what can be done. Nothing of what the
-/// engine calls the error is said, and no way is offered around a site that
-/// could not be trusted.
+/// engine calls the error is said, and the hint offers no way around a site
+/// that could not be trusted: see [`going_on`].
 pub fn words(failure: LoadFailure, who: &str) -> (&'static str, String) {
     match failure {
         LoadFailure::NoConnection => (
@@ -100,11 +112,53 @@ pub fn words(failure: LoadFailure, who: &str) -> (&'static str, String) {
     }
 }
 
+/// What the details of a site whose certificate is not trusted say of going
+/// on to `who` all the same.
+pub fn going_on(who: &str) -> String {
+    format!(
+        "Someone may be posing as {who} to read or change what you send. Go on only if you know \
+         why its certificate is not trusted, such as a device on your own network. Navi then \
+         trusts it until you quit."
+    )
+}
+
 impl RenderOnce for FailedPage {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = cx.theme().colors();
         let (title, hint) = words(self.failure, &self.who);
         let on_intent = self.on_intent;
-        EmptyState::new(title)
+        let details = (self.failure == LoadFailure::Untrusted).then(|| {
+            let on_intent = on_intent.clone();
+            div().w(px(DETAILS_WIDTH)).child(
+                Collapsible::new(
+                    ElementId::Name(format!("certificate-details-{}", self.who).into()),
+                    "Details",
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_start()
+                        .gap(px(tokens::SPACE_3))
+                        .pb(px(tokens::SPACE_3))
+                        .text_size(px(tokens::TEXT_XS))
+                        .text_color(colors.ink_2)
+                        .child(going_on(&self.who))
+                        .child(
+                            Button::new("trust-anyway")
+                                .label(format!("Continue to {}", self.who))
+                                .variant(ButtonVariant::DangerOutline)
+                                .size(ButtonSize::Sm)
+                                .shape(Shape::Rounded)
+                                .on_click(move |_, window, cx| {
+                                    on_intent(Intent::TrustAnyway, window, cx)
+                                }),
+                        ),
+                ),
+            )
+        });
+        let on_intent = on_intent.clone();
+        let message = EmptyState::new(title)
             .size(EmptyStateSize::Block)
             .icon(IconName::Globe)
             .hint(hint)
@@ -118,7 +172,13 @@ impl RenderOnce for FailedPage {
                         on_intent(Intent::Run(Command::Reload), window, cx)
                     }),
             )
-            .when_some(self.reload, |message, keys| message.action(Kbd::new(keys)))
+            .when_some(self.reload, |message, keys| message.action(Kbd::new(keys)));
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .child(message)
+            .children(details)
     }
 }
 

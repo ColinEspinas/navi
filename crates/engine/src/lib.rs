@@ -62,6 +62,7 @@ compile_error!("the engine supports Windows and macOS so far");
 
 mod app_link;
 mod backend;
+pub use backend::trusted_site;
 mod background;
 mod hiding;
 mod keys;
@@ -1168,6 +1169,16 @@ impl Engine {
     /// [`PageEvent::LoadFailed`]): the address that failed is loaded.
     pub fn reload(&self, page: PageId, fresh: bool) {
         backend::ask(backend::Op::Reload { page, fresh });
+    }
+
+    /// Has the page load again `url`, whose site's certificate is not
+    /// trusted, all the same: the user chose to go on. The site is trusted
+    /// anyway, at that port, until the browser quits.
+    pub fn trust_anyway(&self, page: PageId, url: &str) {
+        backend::ask(backend::Op::TrustAnyway {
+            page,
+            url: url.to_string(),
+        });
     }
 
     pub fn zoom(&self, page: PageId, zoom: Zoom) {

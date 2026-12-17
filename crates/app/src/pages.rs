@@ -364,6 +364,12 @@ impl Pages {
         self.engine.reload(page_of(tab), fresh);
     }
 
+    /// Has the page of `tab` load `url` again, going on though its
+    /// site's certificate is not trusted.
+    pub fn trust_anyway(&self, tab: TabId, url: &str) {
+        self.engine.trust_anyway(page_of(tab), url);
+    }
+
     pub fn zoom(&self, tab: TabId, zoom: Zoom) {
         self.engine.zoom(page_of(tab), zoom);
     }

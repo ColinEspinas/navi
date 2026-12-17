@@ -59,6 +59,9 @@ pub enum Shown {
 #[derive(IntoElement)]
 pub struct AddressField {
     glyph: IconName,
+    /// The page in view is of a site whose certificate is not trusted, and
+    /// the user went on to it all the same.
+    trusted_anyway: bool,
     /// The tab in view is a private one.
     private: bool,
     text: SharedString,
@@ -108,6 +111,7 @@ impl AddressField {
         };
         Self {
             glyph,
+            trusted_anyway: false,
             private: tab.is_some_and(|tab| tab.is_private()),
             text: text.to_string().into(),
             blocker,
@@ -117,6 +121,17 @@ impl AddressField {
             drift: 0.,
             on_intent,
         }
+    }
+
+    /// Says that the page in view is of a site whose certificate is not
+    /// trusted, which the user went on to all the same: in red, in place of
+    /// the lock.
+    pub fn trusted_anyway(mut self, trusted_anyway: bool) -> Self {
+        if trusted_anyway {
+            self.trusted_anyway = true;
+            self.glyph = IconName::WarningCircle;
+        }
+        self
     }
 
     /// Fades what is written in the field to `copy` and moves it `drift`
@@ -133,6 +148,7 @@ impl RenderOnce for AddressField {
         let colors = cx.theme().colors();
         let Self {
             glyph,
+            trusted_anyway,
             private,
             text,
             blocker,
@@ -243,6 +259,7 @@ impl RenderOnce for AddressField {
                     .items_center()
                     .justify_center()
                     .size(px(GLYPH_BOX))
+                    .when(trusted_anyway, |glyph| glyph.text_color(colors.red))
                     .child(Icon::new(glyph).size(px(GLYPH))),
             )
             .when(copy > 0., |address| {

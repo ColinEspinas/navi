@@ -217,6 +217,9 @@ pub enum Intent {
     CheckForUpdates,
     /// Quit, and start again on the version of the browser that is ready.
     RestartToUpdate,
+    /// Load the page in view, whose site's certificate is not trusted, all
+    /// the same.
+    TrustAnyway,
     /// Show the folder the user's mods are in, in the system's file manager.
     OpenModsFolder,
     /// Put a copy of the shipped mod with this id among the user's, to be
@@ -362,6 +365,10 @@ pub struct Shell {
     /// The user asked to quit and start again on the version that is
     /// ready.
     restart_to_update: bool,
+    /// The sites the user went on to though their certificate is not
+    /// trusted, as the engine has them, until the browser quits: the
+    /// address field says so of their pages.
+    trusted_anyway: HashSet<String>,
     /// What the user is asked before the browser closes on downloads that
     /// have not ended: `Asking` while the question is up, `Agreed` once
     /// they said to quit all the same.
@@ -644,6 +651,7 @@ impl Shell {
             blocking,
             updating,
             restart_to_update: false,
+            trusted_anyway: HashSet::new(),
             downloads_at_quit: DownloadsAtQuit::NotAsked,
             visits_revision: 0,
             bar: None,
@@ -937,6 +945,15 @@ impl Shell {
             Intent::RestartToUpdate => {
                 self.restart_to_update = true;
                 return self.quit_asked(window, cx);
+            }
+            Intent::TrustAnyway => {
+                if let Some(tab) = self.session.in_view()
+                    && self.pages.has_page(tab.id())
+                {
+                    let url = tab.url().to_string();
+                    self.trusted_anyway.insert(engine::trusted_site(&url));
+                    self.pages.trust_anyway(tab.id(), &url);
+                }
             }
             Intent::ShowSettingsSection(section) => {
                 self.settings_section = section;
@@ -3304,7 +3321,13 @@ impl Render for Shell {
             blocker,
             &self.keymap,
             on_intent.clone(),
-        );
+        )
+        .trusted_anyway(in_view.is_some_and(|tab| {
+            tab.url().starts_with("https://")
+                && self
+                    .trusted_anyway
+                    .contains(&engine::trusted_site(tab.url()))
+        }));
         // The downloads have their button once there is one, or when asked for.
         let downloads = (!self.downloads.is_empty() || self.downloads_open).then(|| {
             DownloadsButton::new(

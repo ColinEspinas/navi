@@ -222,8 +222,11 @@ version see the [README](../README.md); for how it is built, see
   the connection or took too long to answer, a certificate that is not
   trusted, an address that is not allowed. A button tries again (`Ctrl+R`
   does the same). The address stays in the address field, to be corrected
-  there, and nothing of it goes to the history. There is no going on to a
-  site whose certificate is not trusted.
+  there, and nothing of it goes to the history. For a site whose
+  certificate is not trusted, Details says what going on risks and has a
+  button to go on all the same: the site, at that port, is then trusted
+  until the browser quits, and the address field shows a red warning in
+  place of the lock.
 
 ## Menus and text fields
 

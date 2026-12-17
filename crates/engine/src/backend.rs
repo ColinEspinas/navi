@@ -64,6 +64,10 @@ pub enum Op {
         page: PageId,
         fresh: bool,
     },
+    TrustAnyway {
+        page: PageId,
+        url: String,
+    },
     Zoom(PageId, Zoom),
     AnswerPermission(PermissionRequestId, PermissionAnswer),
     ForgetPermissions(Vec<String>),
@@ -337,6 +341,9 @@ struct State {
     stopped: bool,
     queue: VecDeque<Op>,
     pages: HashMap<PageId, Page>,
+    /// The sites whose certificate the user chose to go on with, though it
+    /// is not trusted, until the browser quits: see [`trusted_site`].
+    trusted_anyway: HashSet<String>,
     fetches: HashMap<FetchId, Fetch>,
     downloads: HashMap<DownloadId, Download>,
     /// How pages look where they have not decided for themselves.
@@ -641,6 +648,20 @@ fn site_of(url: &str) -> &str {
     }
 }
 
+/// The site a certificate is trusted anyway for: the scheme, host and port
+/// of `url`, without what it carries to sign in with, in lower case. Going
+/// on at one port of a host says nothing of another.
+pub fn trusted_site(url: &str) -> String {
+    let site = site_of(url);
+    let site = match (site.find("://"), site.rfind('@')) {
+        (Some(scheme), Some(at)) if at > scheme => {
+            format!("{}{}", &site[..scheme + 3], &site[at + 1..])
+        }
+        _ => site.to_string(),
+    };
+    site.to_ascii_lowercase()
+}
+
 /// Destroys the windows of the browsers that finished closing, which is what
 /// lets CEF destroy the browsers themselves.
 fn destroy_doomed_windows() {
@@ -779,6 +800,12 @@ fn carry_out(op: Op) {
             if let Some(host) = browser_of(page).and_then(|browser| browser.host()) {
                 leave_full_screen(&host);
             }
+        }
+        Op::TrustAnyway { page, url } => {
+            let site = trusted_site(&url);
+            log::info!("{site} is trusted anyway, until the browser quits");
+            state(|state| state.trusted_anyway.insert(site));
+            carry_out(Op::Reload { page, fresh: false });
         }
         Op::Reload { page, fresh } => {
             let found = state(|state| {
@@ -3321,6 +3348,30 @@ wrap_request_handler! {
             }
             log::debug!("{:?} was refused {:?} {}", self.page, asked.kind, asked.url);
             Some(Refusal::new())
+        }
+
+        /// What answered for a page cannot be trusted: its certificate is
+        /// not in order. The load goes on only for a site the user chose to
+        /// trust anyway; otherwise it fails, and the application says why.
+        fn on_certificate_error(
+            &self,
+            _browser: Option<&mut Browser>,
+            cert_error: Errorcode,
+            request_url: Option<&CefString>,
+            _ssl_info: Option<&mut Sslinfo>,
+            callback: Option<&mut Callback>,
+        ) -> c_int {
+            let url = request_url.map(CefString::to_string).unwrap_or_default();
+            let site = trusted_site(&url);
+            let trusted = state(|state| state.trusted_anyway.contains(&site));
+            match callback {
+                Some(callback) if trusted => {
+                    log::warn!("{site} goes on despite its certificate: {cert_error:?}");
+                    callback.cont();
+                    1
+                }
+                _ => 0,
+            }
         }
 
         /// The page is about to be sent somewhere: by the user, the

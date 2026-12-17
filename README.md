@@ -174,7 +174,6 @@ Not built yet:
   layout, and themes. What mods do today is in [docs/mods.md](docs/mods.md).
 - Changing the keymap from the settings: a mod does it for now.
 - A password store. Sign-in prompts ask again after a restart.
-- Going on to a site whose certificate is not trusted.
 - Taking up a download the browser was closed on.
 - Protection against a site recognising the machine by its fonts, canvas,
   screen or graphics card; an HTTPS-only mode; a choice of encrypted DNS.
