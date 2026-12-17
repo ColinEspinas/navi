@@ -1393,6 +1393,8 @@ enum PermissionReply {
         callback: PermissionPromptCallback,
         /// CEF's own name for the request, by which it says when it is over.
         prompt: u64,
+        /// Who asked, as CEF named them.
+        origin: String,
     },
 }
 
@@ -1405,7 +1407,17 @@ impl PermissionReply {
                 Some(granted) => callback.cont(granted),
                 None => callback.cancel(),
             },
-            PermissionReply::Prompt { callback, .. } => callback.cont(prompt_result(answer)),
+            PermissionReply::Prompt {
+                callback, origin, ..
+            } => {
+                callback.cont(prompt_result(answer));
+                // Chromium counts the times a prompt was put off, and after
+                // a few refuses by itself for a week. Putting off decides
+                // nothing here: the count is not kept.
+                if answer == PermissionAnswer::NotNow {
+                    forgive(&origin);
+                }
+            }
         }
     }
 }
@@ -1755,14 +1767,30 @@ fn forget_permissions(origins: &[String]) {
                 ContentSettingValues::DEFAULT,
             );
         }
-        // No value takes the count away: Chromium removes it so itself.
-        context.set_website_setting(
-            Some(&origin),
-            Some(&origin),
-            ContentSettingTypes::PERMISSION_AUTOBLOCKER_DATA,
-            None,
-        );
     }
+    for origin in origins {
+        forgive(origin);
+    }
+}
+
+/// Takes away Chromium's count of the prompts `origin` had put off or left
+/// unanswered, by which it comes to refuse without asking.
+fn forgive(origin: &str) {
+    // Without an address CEF sets what holds for every origin.
+    if origin.is_empty() {
+        return;
+    }
+    let Some(context) = request_context_get_global_context() else {
+        return;
+    };
+    let origin = CefString::from(origin);
+    // No value takes the count away: Chromium removes it so itself.
+    context.set_website_setting(
+        Some(&origin),
+        Some(&origin),
+        ContentSettingTypes::PERMISSION_AUTOBLOCKER_DATA,
+        None,
+    );
 }
 
 // Nothing is granted to a page here: the application is asked, and CEF is
@@ -1808,7 +1836,13 @@ wrap_permission_handler! {
                 self.page,
                 requesting_origin,
                 prompt_permissions(requested_permissions),
-                PermissionReply::Prompt { callback, prompt: prompt_id },
+                PermissionReply::Prompt {
+                    callback,
+                    prompt: prompt_id,
+                    origin: requesting_origin
+                        .map(CefString::to_string)
+                        .unwrap_or_default(),
+                },
             );
             1
         }
@@ -1832,7 +1866,11 @@ wrap_permission_handler! {
                     .collect()
             });
             // CEF has answered the page itself: there is nothing to give it.
-            for (request, _unanswered) in over {
+            // It counts a prompt left unanswered as it does one put off.
+            for (request, unanswered) in over {
+                if let PermissionReply::Prompt { origin, .. } = &unanswered.reply {
+                    forgive(origin);
+                }
                 log::debug!("{page:?} no longer waits for {request:?}");
                 send_page(page, PageEvent::PermissionWithdrawn(request));
             }

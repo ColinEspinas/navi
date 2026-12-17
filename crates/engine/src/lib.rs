@@ -283,7 +283,7 @@ pub enum PermissionAnswer {
     /// The page may not: the user said no.
     Refuse,
     /// The page may not this time, and the user decided nothing: it may ask
-    /// again.
+    /// again, as often as it likes. The engine keeps no count of it.
     NotNow,
 }
 
@@ -577,10 +577,8 @@ impl Engine {
     /// Forgets what the engine remembers about permissions for `origins`,
     /// each written as [`PageEvent::PermissionRequested`] names who asks:
     /// `https://example.org/`. That is the answers Chromium kept by itself
-    /// (see [`PermissionAnswer`]), and how often who asked was told
-    /// [`PermissionAnswer::NotNow`], which Chromium counts to stop asking
-    /// for a while. From then on a page of one of these origins that asks
-    /// has the application asked again.
+    /// (see [`PermissionAnswer`]). From then on a page of one of these
+    /// origins that asks has the application asked again.
     ///
     /// Not everything is within reach: what one site was allowed inside
     /// another (its cookies there), the kinds of link it opens and the
