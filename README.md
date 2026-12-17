@@ -106,10 +106,14 @@ The short version. Every behaviour is described in
 **Mods**
 - A mod is a folder with a `mod.json` in the profile. It adds sites to
   search with their bangs, names tracking parameters to take out of links,
-  and gives keys to commands or takes them away.
+  gives keys to commands or takes them away, restyles sites and runs
+  scripts in them, gives the browser other colours, and adds a view to the
+  sidebar: a block under the tabs, drawn by a script with the browser's own
+  parts, which reads the window's tabs and runs commands.
 - The browser's own search engines and tracking parameters are mods too,
   shipped in the program and written as anybody's: each can be turned off,
-  or copied and changed.
+  or copied and changed. So is a focus timer for the sidebar, off until it
+  is turned on.
 - A mod is followed as soon as its file is saved and the browser is back in
   front. One that cannot be followed goes on as it last worked, and says
   what is wrong in the settings and in a file beside it.
@@ -179,8 +183,8 @@ xattr -dr com.apple.quarantine /Applications/Navi.app
 
 Not built yet:
 
-- Mods that add to the sidebar or change the layout. What mods do today is
-  in [docs/mods.md](docs/mods.md).
+- Mods that change the layout, or add views elsewhere than the sidebar. What
+  mods do today is in [docs/mods.md](docs/mods.md).
 - Changing the keymap from the settings: a mod does it for now.
 - Taking up a download the browser was closed on.
 - Protection against a site recognising the machine by its fonts, canvas,

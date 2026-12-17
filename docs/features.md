@@ -418,11 +418,22 @@ version see the [README](../README.md); for how it is built, see
   and frames take with their own; scripts: a script of its folder for
   each site it names, run in that site's pages once they are read; and
   themes: colours for the browser's own interface, by the names of fndn's
-  colours, chosen in Settings → Appearance.
+  colours, chosen in Settings → Appearance; and a view in the sidebar.
+- A view in the sidebar is a block under the tabs, drawn by a script of the
+  mod's folder with the browser's own parts: rows like the tabs', text,
+  buttons, switches, icons, keys, counts, rules, progress bars. It reads the
+  window's tabs and spaces, keeps a small store in the profile, runs
+  commands and opens addresses of the web, and has timers. It is drawn again
+  when it asks, when the tabs it read change, and after its timers. Each
+  script runs in QuickJS, apart from the pages, in 16 MiB and for 50 ms at a
+  time, with no network and no files; one that goes wrong stops, its block
+  says so, and its mod says why in the settings. The layouts with the tabs at
+  the top show no views, nor does the rail.
 - The search engines and the tracking parameters the browser comes with are
-  shipped mods: part of the program, written as the user's are. **Copy to
-  change** puts a copy among the user's, which stands in the shipped one's
-  place from then on.
+  shipped mods: part of the program, written as the user's are. So is a
+  focus timer in the sidebar, which is off until the user turns it on.
+  **Copy to change** puts a copy among the user's, scripts included, which
+  stands in the shipped one's place from then on.
 - The Mods section of the settings lists the user's mods and the shipped
   ones, each with what it adds and a switch. A mod that is off adds nothing.
 - The folder is read at the start, when the window comes back to the front
@@ -464,7 +475,8 @@ version see the [README](../README.md); for how it is built, see
 
 ## Not built yet
 
-Not built yet: mods that change the sidebar or the layout; changing the keymap from the settings, which a mod does for now;
+Not built yet: mods that change the layout, or add views elsewhere than the
+sidebar; changing the keymap from the settings, which a mod does for now;
 asking macOS that it is the user before a password is shown; Linux.
 On macOS the menus are the system's own, as its users expect of every
 application; on Windows and Linux they are the browser's, as they are in

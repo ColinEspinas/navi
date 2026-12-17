@@ -6,6 +6,7 @@ pub mod button;
 pub mod card;
 pub mod checkbox;
 pub mod collapsible;
+pub mod count;
 pub mod dialog;
 pub mod empty_state;
 pub mod field;

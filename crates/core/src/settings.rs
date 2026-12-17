@@ -4,6 +4,7 @@
 //! takes its default, so a file written by an older version still loads.
 
 use crate::dns::SecureDns;
+use crate::mods::Switched;
 use crate::sleep::SleepAfter;
 use crate::{
     address::{self, SearchEngine},
@@ -61,6 +62,9 @@ pub struct Settings {
     pub languages: Languages,
     /// The mods that are turned off, by id.
     mods_off: BTreeSet<String>,
+    /// The mods that are turned on, by id: those that wait to be asked
+    /// for, as a view in the sidebar does, until the user turns them on.
+    mods_on: BTreeSet<String>,
     /// Whether the browser looks for its new versions, fetches them and
     /// installs them as it starts.
     pub update_by_itself: bool,
@@ -85,6 +89,7 @@ impl Default for Settings {
             sleep_tabs_after: SleepAfter::default(),
             search: "ddg".to_string(),
             mods_off: BTreeSet::new(),
+            mods_on: BTreeSet::new(),
             search_suggestions: false,
             layout: Layout::default(),
             address_on_top: false,
@@ -154,17 +159,22 @@ impl Settings {
         self.search = engine.bang.clone();
     }
 
-    /// The mods the user turned off, by id.
-    pub fn mods_off(&self) -> &BTreeSet<String> {
-        &self.mods_off
+    /// The mods the user turned on, and those they turned off.
+    pub fn mods_switched(&self) -> Switched {
+        Switched {
+            on: self.mods_on.clone(),
+            off: self.mods_off.clone(),
+        }
     }
 
-    /// Turns the mod with this id on or off. It is on until the user says
-    /// otherwise.
+    /// Turns the mod with this id on or off. It is as it comes until the
+    /// user says otherwise: on, unless it waits to be asked for.
     pub fn set_mod_on(&mut self, id: &str, on: bool) {
         if on {
             self.mods_off.remove(id);
+            self.mods_on.insert(id.to_string());
         } else {
+            self.mods_on.remove(id);
             self.mods_off.insert(id.to_string());
         }
     }
@@ -718,16 +728,22 @@ mod tests {
     }
 
     #[test]
-    fn a_mod_is_on_until_the_user_turns_it_off() {
+    fn a_mod_is_as_it_comes_until_the_user_turns_it_on_or_off() {
         let mut settings = Settings::default();
-        assert!(settings.mods_off().is_empty());
+        assert_eq!(settings.mods_switched(), Switched::default());
         settings.set_mod_on("clean-links", false);
         settings.set_mod_on("clean-links", false);
-        assert!(settings.mods_off().contains("clean-links"));
+        settings.set_mod_on("focus-timer", true);
         let saved = serde_json::to_string(&settings).expect("settings that save");
         let loaded: Settings = serde_json::from_str(&saved).expect("settings that load");
-        assert!(loaded.mods_off().contains("clean-links"));
+        let switched = loaded.mods_switched();
+        assert!(switched.off.contains("clean-links") && !switched.on.contains("clean-links"));
+        assert!(switched.on.contains("focus-timer"));
         settings.set_mod_on("clean-links", true);
-        assert!(settings.mods_off().is_empty());
+        assert!(settings.mods_switched().off.is_empty());
+        // A settings file of before the mods were turned on still loads.
+        let before: Settings =
+            serde_json::from_str(r#"{ "mods-off": ["kagi"] }"#).expect("settings that load");
+        assert_eq!(before.mods_switched(), Switched::off(["kagi"]));
     }
 }

@@ -302,7 +302,17 @@ fn icons_module(icons: &Value) -> Result<String> {
             variant(name)
         )?;
     }
-    out.push_str("        }\n    }\n}\n\n");
+    out.push_str("        }\n    }\n\n");
+    out.push_str("    /// The icon fndn names so, as `check-circle`.\n");
+    out.push_str("    pub fn named(name: &str) -> Option<IconName> {\n        match name {\n");
+    for name in icons.keys() {
+        writeln!(
+            out,
+            "            {name:?} => Some(IconName::{}),",
+            variant(name)
+        )?;
+    }
+    out.push_str("            _ => None,\n        }\n    }\n}\n\n");
     out.push_str("/// The SVG file served at an icon's asset path.\n");
     out.push_str(
         "pub(crate) fn svg_file(path: &str) -> Option<&'static [u8]> {\n    match path {\n",

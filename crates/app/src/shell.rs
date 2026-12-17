@@ -48,6 +48,7 @@ use crate::{
     history_page::{HistoryPage, HistoryPageEvent},
     keys,
     link_drop::{LinkDrag, LinksOver},
+    mod_view::{self, ModViews, ModViewsEvent},
     navigation::NavButtons,
     new_tab_page::{self, NewTabPage},
     page_area::{AreaHandler, Content, Floating, Notice, PageArea},
@@ -514,6 +515,8 @@ pub struct Shell {
     sleeping: Sleeping,
     /// What the window offers of saved logins over its pages.
     logins: logins::Logins,
+    /// The views mods add to the sidebar.
+    mod_views: Entity<ModViews>,
 }
 
 impl Shell {
@@ -560,6 +563,8 @@ impl Shell {
                     .command_bar
                     .update(cx, |bar, _| bar.set_shortcuts(shortcuts));
             }
+            // The views of mods follow the browser themselves.
+            BrowserEvent::ModsChanged | BrowserEvent::ModStoreWritten { .. } => {}
         })
         .detach();
 
@@ -675,9 +680,14 @@ impl Shell {
                 .unwrap_or(true)
         });
 
+        let mod_views =
+            cx.new(|cx| ModViews::new(browser.clone(), private, mod_view::seen(&session), cx));
+        cx.subscribe_in(&mod_views, window, Self::mod_views_event)
+            .detach();
         let spaces = spaces::SpaceQuestions::new(window, cx);
         let mut shell = Self {
             session,
+            mod_views,
             spaces,
             pages: Pages::new(engine.clone(), host),
             engine,
@@ -1401,6 +1411,7 @@ impl Shell {
                         .update(cx, |browser, cx| browser.record_title(&url, &title, cx));
                 }
                 self.session.update(tab, PageUpdate::Title(title));
+                self.views_follow_window(cx);
             }
             PageEvent::Url(new_url) => {
                 if !private {
@@ -1408,6 +1419,7 @@ impl Shell {
                         .update(cx, |browser, cx| browser.record_visit(&new_url, now(), cx));
                 }
                 self.session.update(tab, PageUpdate::Url(new_url));
+                self.views_follow_window(cx);
             }
             PageEvent::Load {
                 loading,
@@ -1970,6 +1982,7 @@ impl Shell {
         }
 
         self.follow_sleep(cx);
+        self.views_follow_window(cx);
         self.schedule_save(cx);
         cx.notify();
     }
@@ -3063,6 +3076,38 @@ impl Shell {
         self.settle(window, cx);
     }
 
+    /// Does what a view of a mod asked for.
+    fn mod_views_event(
+        &mut self,
+        _: &Entity<ModViews>,
+        event: &ModViewsEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            ModViewsEvent::Run(command) => self.run(*command, window, cx),
+            ModViewsEvent::Open(url) => {
+                self.session.open(url.clone(), Placement::End, true);
+                self.bar = None;
+                self.settle(window, cx);
+            }
+            // The mods are read again, as whenever they are shown.
+            ModViewsEvent::ShowMods => {
+                self.run(Command::OpenSettings, window, cx);
+                self.handle(Intent::ShowSettingsSection(Section::Mods), window, cx);
+            }
+            // The sidebar makes their room, or takes it back.
+            ModViewsEvent::Shown => cx.notify(),
+        }
+    }
+
+    /// Tells the views of mods what the window's tabs and spaces are now.
+    fn views_follow_window(&mut self, cx: &mut Context<Self>) {
+        let seen = mod_view::seen(&self.session);
+        self.mod_views
+            .update(cx, |views, cx| views.window_is(seen, cx));
+    }
+
     fn bar_event(
         &mut self,
         _: &Entity<CommandBar>,
@@ -3577,6 +3622,7 @@ impl Render for Shell {
                     on_intent.clone(),
                 )
                 .pages_remembered(shared.history().len())
+                .stopped_views(shared.mods().stopped_views().clone())
                 .updates(shared.updating().read(cx).status().clone())
                 .default_browser(shared.is_default_browser())
                 .downloads_remembered(shared.downloads().ended())
@@ -3665,6 +3711,12 @@ impl Render for Shell {
                 .links_over(self.links_over.clone())
                 .spaces(spaces.clone())
                 .folded(self.sidebar_folded)
+                .views(
+                    self.mod_views
+                        .read(cx)
+                        .shows_anything()
+                        .then(|| self.mod_views.clone()),
+                )
                 .lights(side == Side::Left && lights > 0.)
                 // The window's buttons are at its top right corner: a bar
                 // that holds them runs over a sidebar on the right.

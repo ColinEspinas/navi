@@ -27,6 +27,20 @@ GPUI
 (https://github.com/zed-industries/zed) with one change, marked
 `PATCHED (browser)`. Its own license applies to it.
 
+QuickJS and rquickjs
+--------------------
+`crates/mod-views` runs the scripts of mods' views in QuickJS-NG
+(https://github.com/quickjs-ng/quickjs), MIT licensed, through rquickjs
+(https://github.com/DelSkayn/rquickjs), MIT licensed, as the `rquickjs`
+crate. `vendor/rquickjs-sys/` is its `rquickjs-sys` crate, version 0.15.0,
+which holds QuickJS-NG's sources: kept to what the desktop systems build,
+with one change, marked `PATCHED (browser)`. QuickJS-NG's license is in
+`vendor/rquickjs-sys/quickjs/LICENSE`.
+
+QuickJS: Copyright (c) 2017-2026 Fabrice Bellard, Copyright (c) 2017-2024
+Charlie Gordon, and the others its license names. rquickjs is by Mees
+Delzenne and its contributors.
+
 adblock-rust
 ------------
 `crates/blocker` uses Brave's adblock engine

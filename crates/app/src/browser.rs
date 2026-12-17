@@ -24,7 +24,7 @@ use crate::{
     keys,
     passwords::Passwords,
     profile::Profile,
-    profile_mods::ProfileMods,
+    profile_mods::{ModStores, ProfileMods},
     search_suggestions::SearchSuggestions,
     shell::Shell,
     system,
@@ -39,11 +39,12 @@ use browser_core::{
 };
 use engine::{DialogAnswer, Engine, FetchError, FetchId, HostWindow, PageEvent, PermissionAnswer};
 use gpui::{
-    App, AppContext as _, Bounds, Context, Entity, EventEmitter, Global, Image, ImageFormat,
-    TaskExt as _, TitlebarOptions, WindowBackgroundAppearance, WindowBounds, WindowHandle,
-    WindowId, WindowOptions, px, size,
+    App, AppContext as _, Bounds, Context, Entity, EntityId, EventEmitter, Global, Image,
+    ImageFormat, TaskExt as _, TitlebarOptions, WindowBackgroundAppearance, WindowBounds,
+    WindowHandle, WindowId, WindowOptions, px, size,
 };
 use std::{
+    cell::RefCell,
     collections::{HashMap, HashSet},
     path::PathBuf,
     rc::Rc,
@@ -68,10 +69,17 @@ pub struct Opened {
 }
 
 /// What the browser tells its windows, beyond that it changed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BrowserEvent {
     /// The mods changed which chords run which commands.
     KeymapChanged,
+    /// The mods changed: a file edited, a mod added or taken away, one
+    /// turned on or off.
+    ModsChanged,
+    /// The view of the mod with this id changed its store, in the window
+    /// whose views are this entity: the views of that mod in the others
+    /// are drawn again.
+    ModStoreWritten { id: String, by: EntityId },
 }
 
 /// A window of the browser, while it is open.
@@ -102,6 +110,8 @@ pub struct Browser {
     keymap: Keymap,
     /// The mods of the profile, the browser's own among them.
     mods: ProfileMods,
+    /// What the mods' views keep, which the views of every window share.
+    mod_stores: Rc<RefCell<ModStores>>,
     /// The sites the mods have the command bar search, a plain search
     /// going to the one the settings choose.
     search: Search,
@@ -213,6 +223,7 @@ impl Browser {
             permissions: profile.load_permissions(),
             downloads: profile.load_downloads(),
             keymap,
+            mod_stores: Rc::new(RefCell::new(ModStores::new(profile.mod_data_directory()))),
             mods,
             search,
             settings,
@@ -265,6 +276,28 @@ impl Browser {
 
     pub fn mods(&self) -> &ProfileMods {
         &self.mods
+    }
+
+    /// What the mods' views keep, for a window's views to read and write.
+    pub fn mod_stores(&self) -> Rc<RefCell<ModStores>> {
+        self.mod_stores.clone()
+    }
+
+    /// The view of the mod `id` stopped, for `problem`, or runs again with
+    /// none: the settings say so, and so does the mod's folder.
+    pub fn mod_view_stopped(&mut self, id: &str, problem: Option<String>, cx: &mut Context<Self>) {
+        if self.mods.view_stopped(id, problem) {
+            cx.notify();
+        }
+    }
+
+    /// The view of the mod `id` changed its store, in the window whose
+    /// views are `by`: the others draw theirs again.
+    pub fn mod_store_written(&mut self, id: &str, by: EntityId, cx: &mut Context<Self>) {
+        cx.emit(BrowserEvent::ModStoreWritten {
+            id: id.to_string(),
+            by,
+        });
     }
 
     pub fn search(&self) -> &Search {
@@ -348,7 +381,7 @@ impl Browser {
             self.updating
                 .update(cx, |updating, cx| updating.set_on(on, cx));
         }
-        let mods_changed = self.settings.mods_off() != settings.mods_off();
+        let mods_changed = self.settings.mods_switched() != settings.mods_switched();
         self.settings = settings;
         self.profile.save_settings(&self.settings);
         self.search = self.mods.mods().search(self.settings.search());
@@ -378,7 +411,7 @@ impl Browser {
     /// Reads the mods again, and follows them if anything changed: a file
     /// edited, a mod added or taken away, one turned on or off.
     pub fn reload_mods(&mut self, cx: &mut Context<Self>) {
-        if !self.mods.reload(self.settings.mods_off()) {
+        if !self.mods.reload(&self.settings.mods_switched()) {
             return;
         }
         log::info!("the mods changed: following them");
@@ -388,6 +421,7 @@ impl Browser {
         self.engine
             .take_unused_keys(self.keymap.page_first().map(keys::press_of_chord));
         cx.emit(BrowserEvent::KeymapChanged);
+        cx.emit(BrowserEvent::ModsChanged);
         // A theme in force may have changed, or come, or gone.
         self.apply_appearance(cx);
         cx.notify();

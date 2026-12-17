@@ -2,9 +2,9 @@
 
 A mod changes the browser: it adds sites to search, names tracking parameters
 to take out of links, gives keys to commands, restyles sites and runs scripts
-in them, gives the browser other colours. The browser's own features of
-that kind are mods too, shipped inside the program and written exactly as
-yours are.
+in them, gives the browser other colours, adds a view to the sidebar. The
+browser's own features of that kind are mods too, shipped inside the program
+and written exactly as yours are.
 
 This page is for someone who writes a mod. What a mod can do grows with the
 browser; everything listed here works today.
@@ -226,6 +226,237 @@ does without the theme, so a theme for dark mode alone is nothing to see
 while the browser is light. Two mods that give a theme of the same name: the
 later one's is used.
 
+### `sidebar`: a view in the sidebar
+
+```json
+"sidebar": {
+  "script": "tabs.js",
+  "props": { "warnAt": 20 }
+}
+```
+
+A mod adds a block to the sidebar, under the tabs, drawn by a script of its
+folder. The script describes what the block shows with the parts below, and
+the browser draws them as it draws its own interface: the colours, the
+sizes and the motion are Navi's, in light and in dark, and in a theme.
+
+`script` names a `.js` file of the mod's folder. `props` is optional: a JSON
+object the view is given as it starts, at most 16 KiB long. A copy of a
+mod changes them without touching the script.
+
+The views show where the layout has a sidebar. The layouts that put the
+tabs in a strip at the top have none, and show no view; nor does a folded
+sidebar, a rail with no room for them.
+
+Here is a whole view, which counts the tabs of the space shown and those
+asleep:
+
+```js
+import { View, stack, item, text } from "navi";
+
+export default class Tabs extends View {
+  init(props) {
+    this.warnAt = props.warnAt ?? 20;
+  }
+
+  render(cx) {
+    const shown = cx.spaces().find((space) => space.shown);
+    const tabs = cx.tabs().filter((tab) => tab.space === shown.id);
+    const asleep = tabs.filter((tab) => tab.asleep).length;
+    return stack(
+      item({
+        icon: "browsers",
+        label: "Open tabs",
+        detail: tabs.length,
+        active: tabs.length >= this.warnAt,
+        onClick: () => cx.run("show-commands"),
+      }),
+      asleep > 0 && text(`${asleep} asleep`, { tone: "muted", size: "xs" }),
+    );
+  }
+}
+```
+
+The script is a module. It imports from `"navi"` and from nothing else, and
+its default export is a class that extends `View`:
+
+- `init(props, cx)` runs once, as the view starts. It is optional.
+- `render(cx)` returns what the view shows: one part, or `null` for
+  nothing. It runs when the view starts, when `cx.notify()` asked for it,
+  when the tabs or the spaces it read the last time change, after a timer,
+  and after a click on one of its parts.
+
+A view does nothing between those calls: there is no `setTimeout`, no
+promise left to finish, and the timers are those of `cx.timer`.
+
+#### The parts
+
+Each part is one of the components of fndn, the design system Navi is drawn
+with. A layout takes its props first, or none, then its parts: other parts,
+strings (each a `text`), and `null`, `undefined` or `false`, which are left
+out. Arrays are laid flat, so `tabs.map(...)` can be given.
+
+`stack({ gap }, ...parts)`: parts one under the other. `gap` is a step of
+space from 0 to 4, 1 by default. Items one after the other are drawn as the
+rows of one list, as the tabs are, with the highlight that follows the
+pointer from one to the next.
+
+```js
+stack({ gap: 2 }, text("Today"), item({ label: "Inbox" }))
+```
+
+`row({ gap, justify }, ...parts)`: parts side by side, in the middle of the
+row's height. `gap` is 2 by default; `justify` is `"start"`, `"between"`
+or `"end"`.
+
+```js
+row({ justify: "between" }, text("Downloads"), count(3))
+```
+
+`text(words, { tone, size, weight })`: words. `tone` is `"default"`,
+`"muted"` or `"faint"`; `size` is `"sm"`, the size of the rows, or `"xs"`;
+`weight` is `"regular"` or `"medium"`.
+
+```js
+text("Nothing due", { tone: "muted", size: "xs" })
+```
+
+`item({ icon, label, detail, active, onClick })`: a row of the sidebar, as
+a tab's. `label` is required. `detail` follows it: a whole number, drawn as
+a count, or a few words. An `active` item is filled, as the active tab is.
+
+```js
+item({ icon: "clock", label: "Focus", detail: "24:13", onClick: () => this.pause(cx) })
+```
+
+`button({ label, icon, variant, size, onClick })`: a button, with a label,
+an icon, or both. `variant` is `"outline"` (the default), `"ghost"` or
+`"secondary"`; `size` is `"sm"`, as high as a row, or `"xs"`.
+
+```js
+button({ label: "Reset", variant: "ghost", size: "xs", onClick: () => this.reset(cx) })
+```
+
+`setting({ label, on, onChange })`: a switch, with its label before it.
+`onChange` is given what the switch is to become. (`switch` is a word of
+JavaScript's own, which no function can be named.)
+
+```js
+setting({ label: "Sounds", on: this.sounds, onChange: (on) => this.setSounds(cx, on) })
+```
+
+`icon(name)`, `kbd(keys)`, `count(number)`, `divider()`: an icon, keys to
+press, a whole number as a badge, and a hairline.
+
+```js
+row(icon("command"), kbd("Ctrl+T"), count(12))
+```
+
+`progress({ value })`: a bar, from 0 to 1, or one that sweeps when `value`
+is left out and the end is not known.
+
+```js
+progress({ value: done / total })
+```
+
+`empty({ title, hint, icon })`: what shows where there is nothing to show.
+
+```js
+empty({ title: "No downloads", hint: "Files you keep show here", icon: "download-simple" })
+```
+
+Icons are named as fndn names them, in
+[`crates/fndn/spec/icon-paths.json`](../crates/fndn/spec/icon-paths.json):
+`"clock"`, `"check-circle"`, `"arrow-counter-clockwise"`. A view shows at most
+400 parts, 12 deep, and a text holds at most 500 characters.
+
+#### `cx`
+
+`cx` is what the browser lends the view. It reaches nothing else: no
+network, no files, no other program, and no `eval`.
+
+`cx.tabs()`: the tabs of the window, those of every space, in their order.
+Each is `{ id, title, address, pinned, active, asleep, space }`; `active`
+is the tab the window shows, `space` the id of its space. A view that read
+them is drawn again when they change.
+
+```js
+const pinned = cx.tabs().filter((tab) => tab.pinned).length;
+```
+
+`cx.spaces()`: the spaces of the window, `{ id, name, shown }`, in their
+order.
+
+```js
+const shown = cx.spaces().find((space) => space.shown).name;
+```
+
+`cx.notify()`: draws the view again once what runs now has returned.
+
+```js
+this.count += 1;
+cx.notify();
+```
+
+`cx.timer.every(milliseconds, run)`: runs `run` every so often, 250
+milliseconds at the shortest, and gives the timer's id; `cx.timer.stop(id)`
+stops it. A view keeps at most 16 timers. Draw the view from the timer with
+`cx.notify()`.
+
+```js
+this.ticking = cx.timer.every(1000, () => cx.notify());
+cx.timer.stop(this.ticking);
+```
+
+`cx.store.get(key)` and `cx.store.set(key, value)`: what the view keeps,
+any value JSON can write, 64 KiB at most in all. Setting `undefined` takes
+the key away. The views of one mod share its store in every window, and a
+view is drawn again when another window's changes it. It is kept in the
+profile, in `mod-data/<the mod's id>.json`. A view in a private window
+reads the store, and what it writes stays in that window.
+
+```js
+cx.store.set("seen", (cx.store.get("seen") ?? 0) + 1);
+```
+
+`cx.run(command)`: runs a command, named as in `keys`.
+
+```js
+cx.run("new-tab");
+```
+
+`cx.open(address)`: opens an `http` or `https` address in a new tab.
+
+```js
+cx.open("https://example.com/agenda");
+```
+
+`cx.log(...values)`: writes to the browser's log, under the mod's id.
+
+```js
+cx.log("started with", props);
+```
+
+#### When a view goes wrong
+
+A view runs for at most 50 milliseconds at a time (250 as it starts), in
+16 MiB of memory. A view that throws, runs longer or takes more stops: its
+block says so in the sidebar, with the mod's name, and a click on it shows
+**Settings → Mods**, where its mod says why, with the line of the script:
+
+```
+Its sidebar view stopped: line 12: TypeError: item: there is no prop "lable": item takes icon, label, detail, active, onClick
+```
+
+The same words are in `mod.error` beside the manifest. A part with a prop
+it does not have, or a value of the wrong kind, throws where it is made, so
+the line is one of the call that made it. Save the script, come back to the
+browser, and the view starts again: a view starts again whenever its script
+or its props change, and its store is kept.
+
+Each window runs a view on its own, so a view with a timer runs it once in
+each window.
+
 ## The shipped mods
 
 The mods the browser comes with are in [`mods/`](../mods) of its source, and
@@ -233,6 +464,9 @@ listed in **Settings → Mods** under "Shipped with Navi":
 
 - `search-engines`: the sites the command bar searches.
 - `clean-links`: the tracking parameters taken out of links.
+- `focus-timer`: a timer in the sidebar, to work for a while and then take
+  a break. It is off until you turn it on, and its script is an example of
+  a view to start from.
 
 They are part of the program and cannot be edited in place. **Copy to
 change** puts a copy of one in your mods folder, under the same id. A mod of
@@ -254,7 +488,9 @@ mods and yours apart the same way.
 ## Turning a mod off
 
 Every mod has a switch in **Settings → Mods**, the shipped ones included. A
-mod that is off adds nothing and stays listed. With every search engine
+mod that is off adds nothing and stays listed. A mod is on until you turn it
+off, except a shipped one that shows itself, as `focus-timer` does: it waits
+for you to turn it on. With every search engine
 turned off, a search still goes to DuckDuckGo: the browser is never left
 without a place to search.
 
@@ -275,3 +511,8 @@ Styles and scripts are another matter. A script runs in the pages of the
 sites it names with everything those pages have: what you are signed in as,
 what you type in them. Run only scripts you have read, or that come from
 someone you trust as you would trust the sites themselves.
+
+A view in the sidebar is bounded again: its script runs in the browser, not
+in a page, and reaches only what `cx` lends it: the titles and addresses of
+the window's tabs, its own store, commands, and new tabs for addresses of
+the web. It cannot fetch, read a file or see a page.

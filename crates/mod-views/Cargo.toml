@@ -1,0 +1,27 @@
+[package]
+name = "mod-views"
+description = "The views mods add to the browser's interface: their scripts, run in QuickJS, and the trees they describe"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+log.workspace = true
+# QuickJS (QuickJS-NG), which runs the scripts. Nothing more is taken than
+# what a view needs: no module loader (the one module a script imports is
+# put in place before it), no macros, no async.
+rquickjs = { version = "=0.15.0", default-features = false, features = ["std"] }
+serde.workspace = true
+serde_json.workspace = true
+# Named only for its feature below: rquickjs takes it in either way.
+rquickjs-sys = { version = "=0.15.0", optional = true }
+
+[features]
+# Compiles no C: for a check of the code for another platform, which needs
+# no C compiler for it then. What is built so does not run. See the patched
+# rquickjs-sys in vendor/.
+check-only = ["dep:rquickjs-sys", "rquickjs-sys/check-only"]
+
+[lints]
+workspace = true

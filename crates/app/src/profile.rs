@@ -90,6 +90,12 @@ impl Profile {
         self.directory.join("mods")
     }
 
+    /// Where what the mods' views keep is, a file for each mod. It is
+    /// there once a view has kept something.
+    pub fn mod_data_directory(&self) -> PathBuf {
+        self.directory.join("mod-data")
+    }
+
     /// Whether it is a profile named for trying things out, not the
     /// user's own.
     pub fn is_for_trying(&self) -> bool {

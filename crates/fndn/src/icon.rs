@@ -42,3 +42,15 @@ impl RenderOnce for Icon {
             .text_color(color)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::IconName;
+
+    #[test]
+    fn an_icon_is_found_by_the_name_fndn_gives_it() {
+        assert_eq!(IconName::named("check-circle"), Some(IconName::CheckCircle));
+        assert_eq!(IconName::named("CheckCircle"), None);
+        assert_eq!(IconName::named("rocket"), None);
+    }
+}
