@@ -354,6 +354,30 @@ pub fn app_link_scheme(url: &str) -> Option<&str> {
     (plain && whole && !refused).then_some(scheme)
 }
 
+/// What the address of a page's source starts with: the address of the page
+/// comes after it.
+const SOURCE: &str = "view-source:";
+
+/// How the addresses of the pages whose source can be shown start: pages of
+/// the web, and files.
+const HAVE_A_SOURCE: &[&str] = &["http://", "https://", "file://"];
+
+/// The address that shows the source of the page at `url`. `None` when
+/// there is none to show: for a built-in page and anything else that is
+/// neither a page of the web nor a file, for an address that shows a source
+/// already, and for no address at all.
+pub fn source_of(url: &str) -> Option<String> {
+    HAVE_A_SOURCE
+        .iter()
+        .any(|start| {
+            url.len() > start.len()
+                && url
+                    .get(..start.len())
+                    .is_some_and(|scheme| scheme.eq_ignore_ascii_case(start))
+        })
+        .then(|| format!("{SOURCE}{url}"))
+}
+
 /// A URL as shown to the user: without the scheme of a web page, without
 /// `www.` and without a trailing slash.
 pub fn display(url: &str) -> &str {
@@ -649,6 +673,68 @@ mod tests {
         assert_eq!(site_of("http://localhost:3000/"), "localhost:3000");
         assert_eq!(site_of("https://user@example.com/"), "example.com");
         assert_eq!(site_of("about:blank"), "about:blank");
+    }
+
+    #[test]
+    fn the_source_of_a_page_or_of_a_file_has_an_address() {
+        assert_eq!(
+            source_of("https://example.org/a?b=c#d").as_deref(),
+            Some("view-source:https://example.org/a?b=c#d")
+        );
+        assert_eq!(
+            source_of("http://localhost:3000/").as_deref(),
+            Some("view-source:http://localhost:3000/")
+        );
+        assert_eq!(
+            source_of("file:///C:/notes.html").as_deref(),
+            Some("view-source:file:///C:/notes.html")
+        );
+        // The address is kept as it is written.
+        assert_eq!(
+            source_of("HTTPS://Example.org/").as_deref(),
+            Some("view-source:HTTPS://Example.org/")
+        );
+    }
+
+    #[test]
+    fn nothing_else_has_a_source_to_show() {
+        for url in [
+            // The browser's own pages.
+            "about:newtab",
+            "about:settings",
+            "about:history",
+            // A source has no source of its own.
+            "view-source:https://example.org/",
+            "View-Source:https://example.org/",
+            "about:blank",
+            "data:text/html,<p>hello",
+            "blob:https://example.org/1b2c",
+            "chrome://version",
+            "devtools://devtools/bundled/devtools_app.html",
+            "javascript:alert(1)",
+            "mailto:someone@example.org",
+            // Not an address yet.
+            "example.org",
+            "https://",
+            "http",
+            "é",
+            "",
+        ] {
+            assert_eq!(source_of(url), None, "{url:?}");
+        }
+    }
+
+    #[test]
+    fn the_address_of_a_source_is_one_to_go_to_and_to_come_back_to() {
+        let source = source_of("https://www.example.com/a/").expect("a page of the web");
+        // Typed or restored, it is an address and no search.
+        assert_eq!(address(&source), Some(source.clone()));
+        // It is shown whole: nothing of it says nothing.
+        assert_eq!(display(&source), "view-source:https://www.example.com/a");
+        // It is of the site its page is of.
+        assert_eq!(site_of(&source), "example.com");
+        // No other program is asked for it.
+        assert_eq!(app_link_scheme(&source), None);
     }
 
     #[test]

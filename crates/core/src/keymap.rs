@@ -118,9 +118,9 @@ impl Keymap {
     /// The keys the browser comes with. They follow what browsers have taught
     /// people, and leave alone the chords that web applications rely on
     /// (`ctrl-k`, `ctrl-b`, `ctrl-s`). The chords that find, the one that
-    /// prints and the one that pins are the page's first: an editor in a
-    /// page has its own way to find and to print, and its own use for
-    /// `ctrl-d`.
+    /// prints, the one that pins and the one that shows a page's source are
+    /// the page's first: an editor in a page has its own way to find and to
+    /// print, and its own use for `ctrl-d` and `ctrl-u`.
     pub fn standard() -> Self {
         let mut keymap = Self::default();
         let bindings = [
@@ -159,6 +159,7 @@ impl Keymap {
             ("ctrl-0", Command::ResetZoom),
             ("f12", Command::OpenDevTools),
             ("ctrl-shift-i", Command::OpenDevTools),
+            ("ctrl-u", Command::ViewSource),
             ("ctrl-shift-p", Command::ShowCommands),
             ("ctrl-h", Command::ShowHistory),
             ("ctrl-j", Command::ShowDownloads),
@@ -178,6 +179,7 @@ impl Keymap {
         keymap.page_first = vec![
             Chord::new("d", true, false, false),
             Chord::new("p", true, false, false),
+            Chord::new("u", true, false, false),
             Chord::new("f", true, false, false),
             Chord::new("g", true, false, false),
             Chord::new("g", true, true, false),
@@ -324,6 +326,21 @@ mod tests {
             .chord_for(Command::TogglePinned)
             .map(ToString::to_string);
         assert_eq!(shown.as_deref(), Some("Ctrl+D"));
+    }
+
+    #[test]
+    fn the_chord_that_shows_a_page_s_source_is_the_page_s_first() {
+        let keymap = Keymap::standard();
+        let source = chord("ctrl-u");
+        assert_eq!(keymap.command_for(&source), Some(Command::ViewSource));
+        // A page that underlines with it, or clears a line of a terminal,
+        // keeps it: the source is shown when the page made nothing of it.
+        assert!(keymap.page_first().any(|chord| *chord == source));
+        assert!(keymap.reserved().all(|chord| *chord != source));
+        let shown = keymap
+            .chord_for(Command::ViewSource)
+            .map(ToString::to_string);
+        assert_eq!(shown.as_deref(), Some("Ctrl+U"));
     }
 
     #[test]

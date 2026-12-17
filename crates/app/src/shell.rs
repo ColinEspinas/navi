@@ -688,6 +688,17 @@ impl Shell {
             Command::ResetZoom => self.with_page(|pages, tab| pages.zoom(tab, Zoom::Reset)),
             Command::Print => self.with_page(Pages::print),
             Command::OpenDevTools => self.with_page(Pages::open_dev_tools),
+            Command::ViewSource => {
+                // A built-in page has no source to show, nor has a source.
+                let source = self
+                    .session
+                    .active()
+                    .and_then(|tab| address::source_of(tab.url()));
+                if let (Some(tab), Some(source)) = (active, source) {
+                    self.session.open(source, Placement::OpenedBy(tab), true);
+                }
+                self.bar = None;
+            }
             Command::ToggleBlocking => {
                 let page = self.session.active().filter(|tab| tab.has_page());
                 if let Some(url) = page.map(|tab| tab.url().to_string()) {

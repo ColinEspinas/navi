@@ -41,6 +41,9 @@ pub enum Command {
     ZoomOut,
     ResetZoom,
     OpenDevTools,
+    /// Opens a tab on the source of the active tab's page, next to it. A
+    /// page that has none to show, as a built-in page, is left alone.
+    ViewSource,
     /// Opens the command palette.
     ShowCommands,
     OpenSettings,
@@ -99,6 +102,7 @@ impl Command {
         Command::ZoomOut,
         Command::ResetZoom,
         Command::OpenDevTools,
+        Command::ViewSource,
         Command::ToggleBlocking,
         Command::ShowBlocking,
         Command::GoToPrompt,
@@ -139,6 +143,7 @@ impl Command {
             Command::ZoomOut => "Zoom out",
             Command::ResetZoom => "Reset zoom",
             Command::OpenDevTools => "Developer tools",
+            Command::ViewSource => "View page source",
             Command::ShowCommands => "Command palette",
             Command::OpenSettings => "Settings",
             Command::ShowHistory => "History",

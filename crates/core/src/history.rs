@@ -250,6 +250,21 @@ mod tests {
     }
 
     #[test]
+    fn the_source_of_a_page_is_not_remembered() {
+        let source = address::source_of("https://example.com/").expect("a page of the web");
+        let mut history = history(&[(source.as_str(), "", NOW)]);
+        assert!(history.is_empty());
+        // Nor is it taken for a visit to its page, or given its title.
+        history.record_visit("https://example.com/", NOW);
+        history.record_visit(&source, NOW + 1);
+        history.record_title(&source, "view-source:https://example.com/");
+        let entry = history.matching("", NOW, 10)[0];
+        assert_eq!(history.len(), 1);
+        assert_eq!((entry.visits, entry.last_visit), (1, NOW));
+        assert_eq!(entry.title, "");
+    }
+
+    #[test]
     fn typing_the_start_of_an_address_finds_it_first() {
         let history = history(&[
             (
