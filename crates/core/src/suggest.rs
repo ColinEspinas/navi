@@ -61,9 +61,9 @@ pub fn suggestions(input: &str, sources: &Sources, limit: usize) -> Vec<Suggesti
     }
 
     if !query.is_empty() {
+        // The tabs of every space: going to one in another space shows it.
         let matching_tabs = session
-            .tabs()
-            .iter()
+            .all_tabs()
             .filter(|tab| Some(tab.id()) != session.active_id())
             // A new tab page is nowhere to go back to.
             .filter(|tab| tab.built_in() != Some(BuiltIn::NewTab))

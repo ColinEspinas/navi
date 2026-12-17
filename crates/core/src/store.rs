@@ -75,7 +75,10 @@ mod tests {
         save(&path, &session.snapshot())?;
 
         let loaded: Option<SessionSnapshot> = load(&path)?;
-        assert_eq!(loaded.map(|snapshot| snapshot.tabs.len()), Some(1));
+        assert_eq!(
+            loaded.map(|snapshot| snapshot.spaces[0].tabs.len()),
+            Some(1)
+        );
         assert!(!path.with_extension("tmp").exists());
         Ok(())
     }

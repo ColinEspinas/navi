@@ -84,7 +84,7 @@ pub fn plan(session: &Session, live: &LivePages) -> Vec<PageOp> {
             ops.push(PageOp::Close { tab: *tab });
         }
     }
-    for tab in session.tabs().iter().chain(session.peeks()) {
+    for tab in session.all_tabs().chain(session.peeks()) {
         if tab.has_page() && !live.open.contains(&tab.id()) {
             ops.push(PageOp::Open {
                 tab: tab.id(),
