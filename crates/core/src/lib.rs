@@ -21,6 +21,7 @@ pub mod search_suggestions;
 pub mod session;
 pub mod settings;
 pub mod site_additions;
+pub mod sleep;
 pub mod store;
 pub mod suggest;
 pub mod themes;

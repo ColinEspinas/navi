@@ -3,6 +3,7 @@
 //! Settings are kept in the profile. A setting missing from the saved file
 //! takes its default, so a file written by an older version still loads.
 
+use crate::sleep::SleepAfter;
 use crate::{
     address::{self, SearchEngine},
     blocking::{Categories, Category, Region, SiteRule},
@@ -19,6 +20,8 @@ pub struct Settings {
     /// with its own colours, and is taken again if a mod gives it again.
     pub theme: Option<String>,
     pub motion: Motion,
+    /// How long an awake tab may go unseen before it is put to sleep.
+    pub sleep_tabs_after: SleepAfter,
     /// The bang of the engine a plain search goes to.
     search: String,
     /// Whether that engine is asked what it suggests for what is typed in
@@ -67,6 +70,7 @@ impl Default for Settings {
             appearance: Appearance::default(),
             theme: None,
             motion: Motion::default(),
+            sleep_tabs_after: SleepAfter::default(),
             search: "ddg".to_string(),
             mods_off: BTreeSet::new(),
             search_suggestions: false,

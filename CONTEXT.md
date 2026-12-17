@@ -60,7 +60,7 @@ _Avoid_: webview, browser, web contents, view
 A tab the user has been to since the browser started: its page is loaded, or its built-in page is ready to show.
 
 **Asleep tab**:
-A tab not yet awake: it keeps its address and title and costs nothing until the user activates it.
+A tab not awake: not yet been to since the browser started, or put back to sleep, by the user or after going unseen for as long as the settings allow. It keeps its address and title and costs nothing until the user activates it.
 _Avoid_: discarded tab, suspended tab, unloaded tab
 
 **Active tab**:
