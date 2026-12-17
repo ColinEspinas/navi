@@ -1,7 +1,7 @@
 //! The tabs as a strip along the top of the window, with the button that
 //! opens one more after them.
 //!
-//! It follows fndn's closable pill tabs. The tab in view sits on a filled
+//! It follows fndn's closable pill tabs. The active tab sits on a filled
 //! pill that glides to the tab the user chooses; under the pointer a tab's
 //! text darkens and its close button shows. A tab that opens makes its room
 //! and one that closes gives it back. From the keyboard all of it is there
@@ -10,6 +10,9 @@
 //! The tabs share the room the strip is given: each is as wide as the
 //! others, up to a width a title reads well in. When they are too many for
 //! their titles they keep their icons only, and past that the strip scrolls.
+//! It then keeps the active tab in sight: when another tab becomes active, or
+//! the room changes, it scrolls by the least that shows that tab whole. In
+//! between, the user scrolls it where they like.
 
 use crate::{
     navigation::shortcut,
@@ -24,8 +27,9 @@ use fndn::{
 };
 use gpui::{
     AnyElement, App, ClickEvent, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, Pixels, RenderOnce, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    ParentElement as _, Pixels, RenderOnce, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, point, prelude::FluentBuilder as _,
+    px,
 };
 
 /// A tab's height, and the room it keeps at its start and, for its close
@@ -75,6 +79,20 @@ impl TabStrip {
     }
 }
 
+/// What the strip keeps from one frame to the next.
+#[derive(Default)]
+struct Kept {
+    /// The active tab, and the room the tabs had, when the strip was last
+    /// drawn.
+    active: Option<TabId>,
+    room: f32,
+    /// How far the tabs are scrolled.
+    scroll: ScrollHandle,
+    /// The strip is on its way to showing the active tab, or keeps it in
+    /// sight while tabs open and close around it.
+    revealing: bool,
+}
+
 /// How wide each tab is when `tabs` of them, counting one that is arriving
 /// or leaving for the share of its room it takes, are given `room`.
 fn tab_width(room: f32, tabs: f32) -> f32 {
@@ -82,6 +100,15 @@ fn tab_width(room: f32, tabs: f32) -> f32 {
         return WIDEST;
     }
     (room / tabs - GAP).clamp(NARROWEST, WIDEST)
+}
+
+/// How far a strip with `room` for its tabs, scrolled by `scrolled`, is to
+/// be scrolled to show whole the tab that starts `left` from the first tab's
+/// start and is `width` wide. It moves by the least that does: a tab that
+/// shows whole leaves the strip where it is. A tab wider than the room shows
+/// its start.
+fn scroll_showing(left: f32, width: f32, room: f32, scrolled: f32) -> f32 {
+    scrolled.max(left + width - room).min(left)
 }
 
 impl RenderOnce for TabStrip {
@@ -94,7 +121,7 @@ impl RenderOnce for TabStrip {
             new_tab,
             on_intent,
         } = self;
-        let in_view = tabs.iter().find(|tab| tab.active).map(|tab| tab.id);
+        let active = tabs.iter().find(|tab| tab.active).map(|tab| tab.id);
         let tabs = motion::presence(
             "strip-tabs",
             tabs.into_iter().map(|tab| (tab.id, tab)).collect(),
@@ -125,14 +152,39 @@ impl RenderOnce for TabStrip {
         // The pill glides when the user goes to another tab. When the tabs
         // themselves move (one opens, one closes, the window is resized) it
         // stays on its tab.
-        let last_in_view = window.use_keyed_state("strip-in-view", cx, |_, _| None::<TabId>);
-        let chosen = last_in_view.read(cx).is_some() && *last_in_view.read(cx) != in_view;
-        last_in_view.update(cx, |last, _| *last = in_view);
+        let kept = window.use_keyed_state("strip-kept", cx, |_, _| Kept::default());
+        let (chosen, revealing, scroll) = {
+            let kept = kept.read(cx);
+            let another = kept.active != active;
+            (
+                another && kept.active.is_some(),
+                kept.revealing || another || kept.room != for_tabs,
+                kept.scroll.clone(),
+            )
+        };
         let glide = if chosen && settled {
             Timing::GLIDE.unless(instant)
         } else {
             Timing::NONE
         };
+
+        // The strip scrolls to show the active tab when that tab or the room
+        // changes, and not otherwise: the user may have scrolled away from
+        // it. It travels as the pill does, so that the two read as one move,
+        // and while tabs open or close it stays on the tab frame by frame.
+        let scrolled = -f32::from(scroll.offset().x);
+        let showing = match pill {
+            Some((left, width)) if revealing => scroll_showing(left, width, for_tabs, scrolled),
+            _ => scrolled,
+        };
+        let scrolled = motion::follow("strip-scroll", showing, glide, window, cx);
+        scroll.set_offset(point(px(-scrolled), px(0.)));
+        kept.update(cx, |kept, _| {
+            kept.active = active;
+            kept.room = for_tabs;
+            kept.revealing = revealing && (scrolled != showing || !settled);
+        });
+
         let pill = pill.map(|(left, width)| {
             (
                 motion::follow("strip-pill-left", left, glide, window, cx),
@@ -149,6 +201,7 @@ impl RenderOnce for TabStrip {
             .h(px(HEIGHT))
             .w(px(all_tabs.min(for_tabs)))
             .overflow_x_scroll()
+            .track_scroll(&scroll)
             .children(pill.map(|(left, width)| {
                 div()
                     .absolute()
@@ -229,7 +282,7 @@ fn strip_tab(
             .justify_center()
             .size(px(CLOSE))
             .rounded(px(4.))
-            // Shown on the tab in view and under the pointer.
+            // Shown on the active tab and under the pointer.
             .opacity(hovered.max(active))
             .bg(faded(colors.hover, close_hovered))
             .on_hover(on_close_hover)
@@ -315,5 +368,55 @@ mod tests {
         // Ten tabs and a half of one: the others have already made room.
         let width = tab_width(1020., 10.5);
         assert!(width < 100. && width > 94.);
+    }
+
+    #[test]
+    fn a_tab_that_shows_whole_leaves_the_strip_where_it_is() {
+        // Tabs of 36 with their gap, in room for ten of them.
+        assert_eq!(scroll_showing(0., 36., 380., 0.), 0.);
+        assert_eq!(scroll_showing(342., 36., 380., 0.), 0.);
+        // Wherever the user scrolled the strip to, up to its very edges.
+        assert_eq!(scroll_showing(152., 36., 380., 100.), 100.);
+        assert_eq!(scroll_showing(100., 36., 380., 100.), 100.);
+        assert_eq!(scroll_showing(444., 36., 380., 100.), 100.);
+    }
+
+    #[test]
+    fn a_tab_past_the_end_of_the_room_is_brought_to_its_end() {
+        // The eleventh tab is out of sight.
+        assert_eq!(scroll_showing(380., 36., 380., 0.), 36.);
+        // One far away, as a tab gone to by its number can be.
+        assert_eq!(scroll_showing(1140., 36., 380., 0.), 796.);
+        // One cut off shows whole, by no more than what was hidden of it.
+        assert_eq!(scroll_showing(360., 36., 380., 0.), 16.);
+    }
+
+    #[test]
+    fn a_tab_before_the_start_of_the_room_is_brought_to_its_start() {
+        assert_eq!(scroll_showing(76., 36., 380., 500.), 76.);
+        assert_eq!(scroll_showing(0., 36., 380., 500.), 0.);
+        // One cut off shows whole, by no more than what was hidden of it.
+        assert_eq!(scroll_showing(76., 36., 380., 90.), 76.);
+    }
+
+    #[test]
+    fn a_strip_with_room_for_its_tabs_is_not_scrolled() {
+        // Five tabs at their widest: the third, and the last.
+        assert_eq!(scroll_showing(444., 220., 1200., 0.), 0.);
+        assert_eq!(scroll_showing(888., 220., 1200., 0.), 0.);
+    }
+
+    #[test]
+    fn a_tab_that_arrives_is_followed_as_it_takes_its_room() {
+        // The eleventh tab opens at the end: the strip ends where it does.
+        let halfway = scroll_showing(380., 18., 380., 0.);
+        assert_eq!(halfway, 18.);
+        assert_eq!(scroll_showing(380., 36., 380., halfway), 36.);
+    }
+
+    #[test]
+    fn a_tab_wider_than_the_room_shows_its_start() {
+        assert_eq!(scroll_showing(76., 36., 20., 0.), 76.);
+        assert_eq!(scroll_showing(76., 36., 0., 500.), 76.);
     }
 }
