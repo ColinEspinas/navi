@@ -19,6 +19,7 @@ pub mod session;
 pub mod settings;
 pub mod store;
 pub mod suggest;
+pub mod tracking;
 
 pub use built_in::BuiltIn;
 pub use command::Command;
