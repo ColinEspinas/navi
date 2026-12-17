@@ -53,7 +53,7 @@ A place the user keeps open: an address, a title and a position in the list. A t
 _Avoid_: window, document
 
 **Page**:
-A loaded web document, held by the engine. A page belongs to exactly one tab; a tab has at most one page.
+A loaded web document, held by the engine. A page belongs to exactly one tab, or to one **Peek**; a tab has at most one page.
 _Avoid_: webview, browser, web contents, view
 
 **Awake tab**:
@@ -70,6 +70,10 @@ _Avoid_: current tab, selected tab, focused tab
 **Private tab**:
 A tab that leaves nothing behind: its visits are not in the **History**, the **Session** does not keep it, and what sites store for it is kept apart from the other tabs' and gone when the last private tab closes. What it opens is private too. It is never a **Pinned tab**.
 _Avoid_: incognito tab, private window, guest
+
+**Peek**:
+A page shown in a card over the page of the active tab, which stays in view around it, dimmed. A link is opened in one to be looked at without leaving the tab. A peek is closed, or kept: kept, it becomes a tab next to the one it was over. A tab has one peek at a time. A peek is not a tab: it is not in the list, and the **Session** does not keep it. Over a **Private tab** it is private too.
+_Avoid_: preview, popup, modal, overlay, little window
 
 **Pinned tab**:
 A tab the user chose to keep at hand. The pinned tabs come before the others in the list, stay open when the other tabs are closed together, and come back each time the browser starts, whether or not the rest of the session does.

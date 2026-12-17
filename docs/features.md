@@ -48,6 +48,26 @@ version see the [README](../README.md); for how it is built, see
   duplicated by a command too, run by its name: it has no chord.
 - The session is restored on start; only the active tab is loaded, the others
   stay asleep until used.
+- Peek: a link clicked with `Shift` held, or "Peek at link" in the page's
+  menu, opens in a card over the page it is on, which stays in view around
+  the card, dimmed. The card names the page and its site, and has a button
+  that makes a tab of it (`Ctrl+O`) and one that closes it (Escape, or
+  `Ctrl+W`); a press beside the card closes it too. A page in a peek that
+  has its own use for Escape or `Ctrl+O` keeps it: the key is the browser's
+  when the page made nothing of it. Kept, the peek becomes a tab next to
+  the one it was over, with the page as it was: nothing loads again.
+  While a peek is there it is the page in view: it has the keyboard, the
+  address field shows its address, and back, forward, reload, zoom, find,
+  print, the blocker's panel, what the page asks and its menu are its own.
+  A link followed in it is followed in it, with `Shift` held too.
+  The page under it takes neither the pointer nor the keys; what it asks
+  waits until the peek is gone, as in a tab that is not in view. A tab has
+  one peek at a time, which stays with it: another tab is in view without
+  it, and it is there again when its tab is gone back to. Closing the tab
+  closes its peek. A peek over a private tab is private. A peek is not
+  kept with the session, nor reopened once closed; a page that says that
+  what was done in it may be lost has the user asked before it closes, as
+  in a tab.
 
 ## The command bar, the new tab page and the history
 
@@ -108,10 +128,11 @@ version see the [README](../README.md); for how it is built, see
   `F11` gives the screen back, from a page that took it too.
 - The page's menu: the other button of the pointer on a page opens the
   browser's own menu where the pointer is, with what can be done there. On a
-  link: open it in a new tab, download it, copy its address. On an image:
-  open it, save it, copy its address. On selected text: copy it, or search
-  for it. In a field: cut, copy, paste, select all. Elsewhere: back, forward,
-  reload, print. Always: inspect what was pointed at in the developer tools.
+  link: open it in a new tab, peek at it, download it, copy its address. On
+  an image: open it, save it, copy its address. On selected text: copy it,
+  or search for it. In a field: cut, copy, paste, select all. Elsewhere:
+  back, forward, reload, print. Always: inspect what was pointed at in the
+  developer tools.
 - Spelling: a word the system's spelling checker does not know is
   underlined in the fields of a page, and the page's menu asked on it
   offers the words it may have been meant as, written in its place when
@@ -125,8 +146,8 @@ version see the [README](../README.md); for how it is built, see
   which the session restores and the history does not keep.
 - The usual keys while a page has the keyboard: close, reopen, next and
   previous tab, tab by number, back, forward, reload, zoom, print, developer
-  tools. A page that has its own use for `Ctrl+P`, `Ctrl+D`, `Ctrl+U` or the
-  keys that find keeps it.
+  tools. A page that has its own use for `Ctrl+P`, `Ctrl+D`, `Ctrl+U`,
+  `Ctrl+O`, Escape or the keys that find keeps it.
   While a page loads, the button that reloads stops it instead.
 
 ## What a page asks the user

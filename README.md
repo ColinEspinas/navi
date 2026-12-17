@@ -54,6 +54,8 @@ The short version. Every behaviour is described in
 - Private tabs (`Ctrl+Shift+N`) that leave nothing behind: no history, and
   what sites store is in memory only.
 - The session comes back at start. Closed tabs reopen with `Ctrl+Shift+T`.
+- Peek: `Shift` and a click on a link shows it in a card over the page you
+  are on. Close it (`Esc`) or make a tab of it (`Ctrl+O`).
 
 **Getting around**
 - The command bar: addresses, searches, open tabs, history and commands.
@@ -112,6 +114,8 @@ The ones used most. The settings list all of them.
 | `Ctrl+1` to `Ctrl+8`, `Ctrl+9` | Tab by position, last tab |
 | `Ctrl+Shift+Page Up`, `Ctrl+Shift+Page Down` | Move the tab earlier or later |
 | `Ctrl+D` | Pin or unpin the tab |
+| `Shift` and a click on a link | Peek at the link |
+| `Ctrl+O`, `Esc` | Make a tab of the peek, close the peek |
 | `Ctrl+Shift+N` | New private tab |
 | `Ctrl+Shift+B` | Fold or unfold the sidebar |
 | `F11` | Full screen |
@@ -124,8 +128,8 @@ The ones used most. The settings list all of them.
 | `Ctrl+U`, `F12` | View source, developer tools |
 | `Alt+Shift+A` | Give the keys to the prompt a page shows, and back |
 
-A page that has its own use for `Ctrl+F`, `Ctrl+G`, `Ctrl+P`, `Ctrl+D` or
-`Ctrl+U` keeps it. `Ctrl+K`, `Ctrl+B` and `Ctrl+S` are left to web
+A page that has its own use for `Ctrl+F`, `Ctrl+G`, `Ctrl+P`, `Ctrl+D`,
+`Ctrl+U`, `Ctrl+O` or `Esc` keeps it. `Ctrl+K`, `Ctrl+B` and `Ctrl+S` are left to web
 applications.
 
 ## Status

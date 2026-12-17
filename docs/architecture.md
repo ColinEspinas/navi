@@ -100,7 +100,7 @@ Motion follows fndn's motion book, and all of it goes through `fndn::motion`:
   gives a value that goes where it is sent from wherever it is, so a fold
   toggled twice turns around instead of jumping.
 - Timings are the named ones of the design system (`Timing::FAST`, `MOVE`,
-  `REVEAL`, `POPUP`, `GLIDE`), taken from its tokens.
+  `REVEAL`, `POPUP`, `SLOW`, `GLIDE`), taken from its tokens.
 - The command bar opens and closes at once, from the pointer too: it is used
   many times a day.
 - What a key does is drawn at once; what the pointer does may take the time of
@@ -113,6 +113,10 @@ Motion follows fndn's motion book, and all of it goes through `fndn::motion`:
 - A list scrolls under a tab carried near an end of it at the pace the
   pointer sets, with reduced motion too: it is how the tab gets there.
 - Nothing plays when the window is first drawn: restored tabs are simply there.
+- The card of a peek arrives as a dialog does over the dimmed page: it fades
+  in and rises a little. The engine's page can do neither, so it is put in
+  the card once the card is in its place, and the card is gone at once when
+  the peek is closed: only the dimming fades out.
 - With "Animation effects" turned off in Windows, or motion set to reduced in
   the settings, travel is dropped and fades stay.
 
@@ -129,6 +133,11 @@ stacks therefore go through `fndn::Elevated::elevated` and never through
 `.shadow(...)` directly: it draws the rings itself, one whole device pixel
 for a pixel of the spec, with corners concentric to the surface's, and leaves
 the blurred layers to GPUI.
+
+GPUI draws a blurred layer under the whole of its element. A surface that
+shows a page through it, as the card of a peek does, would be darkened by its
+own shadow: `Elevated::elevated_around` draws the layers outside the
+surface's shape only.
 
 ## How pages share the window with the shell
 
@@ -149,6 +158,21 @@ has not painted yet shows the backdrop instead of nothing, which is black. The
 backdrop is kept the colour of the active page's own background, which the
 engine asks the page for, so the strip is not told apart from the page. The
 page's content still takes its new width those few frames late.
+
+Two pages can be in view at once: the active tab's, and the page of the peek
+over it. The engine knows nothing of peeks: it shows one page above the
+visible one, in an area of its own (`engine::layout`). The window of the
+page above is over the other's wherever they overlap, and is cut to the
+rounded corners it is given; the page beneath leaves the pointer to the
+shell, which hears a press on it. Since the shell is drawn above every page,
+what it draws over the page beneath would lie over the page above too: the
+dimming is drawn around the card and not under it, and nothing else is drawn
+over the page beneath while it is dimmed.
+
+In the session a peek is held as a tab is, with an id of its own, though it
+is not among the tabs: what its page reports is taken in as for any page and
+changes nothing of the tab under it. Kept, it joins the tabs under the same
+id, so its page goes on as it is.
 
 A page that is resized names its icon again, sometimes many times. The engine
 fetches an icon once for each address it is named at, and the shell keeps the
