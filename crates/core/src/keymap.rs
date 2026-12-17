@@ -1056,6 +1056,10 @@ mod tests {
         Command::RenameSpace,
         Command::DeleteSpace,
         Command::ShowPasswords,
+        Command::ShowMods,
+        Command::ShowPrivacyReport,
+        // The downloads panel has the key browsers teach for downloads.
+        Command::ShowAllDownloads,
     ];
 
     #[test]

@@ -15,44 +15,38 @@
 
 mod choices;
 mod group;
-mod passwords;
 mod shortcuts;
 
 use crate::{
     blocking::{Blocking, Status},
-    blocking_figures::{Days, Hosts, Legend, Shares, Total},
-    blocking_panel::kept_out,
     history_page,
-    passwords::Passwords,
-    profile_mods::{self, StoppedViews},
+    profile_mods::StoppedViews,
     setting_row::SettingRow,
     shell::{Forgetting, Intent, IntentHandler},
     sidebar,
     updating::Status as UpdateStatus,
 };
-use blocker::Ledger;
 use browser_core::{
     Command, Keymap, Permissions, Settings,
     address::{Search, SearchEngine},
     blocking::{Category, Region, SiteRule},
     calendar::Clock,
     dns::{DnsServer, SecureDns},
-    mods::{Mod, Mods, Origin, ViewPlace},
+    mods::Mods,
     settings::{Appearance, Languages, Layout, Motion},
     sleep::SleepAfter,
 };
 use choices::{Choices, window_picture};
 use fndn::{
-    ActiveTheme as _, AlertDialog, Button, ButtonSize, ButtonVariant, CardBody, GlideList, Icon,
-    IconName, InputGroup, Mode, SegmentedControl, Select, Shape, Switch, TextField, tokens,
+    ActiveTheme as _, AlertDialog, Button, ButtonSize, ButtonVariant, GlideList, Icon, IconName,
+    InputGroup, Mode, SegmentedControl, Select, Shape, Switch, TextField, tokens,
 };
 use gpui::{
-    AnyElement, App, ClickEvent, Entity, FontWeight, InteractiveElement as _, IntoElement,
+    AnyElement, App, ClickEvent, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _,
     Window, div, prelude::FluentBuilder as _, px,
 };
 use group::Group;
-use passwords::PasswordsSettings;
 use std::rc::Rc;
 
 const SELECT_WIDTH: f32 = 176.;
@@ -66,10 +60,6 @@ const TOP: f32 = 32.;
 const TITLE_HEIGHT: f32 = 28.;
 /// Between the list of sections and the cards.
 const GUTTER: f32 = 2. * tokens::SPACE_4;
-/// How many days the count of refusals is drawn for.
-const DAYS_DRAWN: usize = 30;
-/// How many of those refused most are named.
-const HOSTS_NAMED: usize = 8;
 /// What the settings are sorted by.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Section {
@@ -77,18 +67,14 @@ pub enum Section {
     General,
     Appearance,
     Privacy,
-    Passwords,
-    Mods,
     Shortcuts,
 }
 
 impl Section {
-    const ALL: [Section; 6] = [
+    const ALL: [Section; 4] = [
         Section::General,
         Section::Appearance,
         Section::Privacy,
-        Section::Passwords,
-        Section::Mods,
         Section::Shortcuts,
     ];
 
@@ -97,8 +83,6 @@ impl Section {
             Section::General => "General",
             Section::Appearance => "Appearance",
             Section::Privacy => "Privacy",
-            Section::Passwords => "Passwords",
-            Section::Mods => "Mods",
             Section::Shortcuts => "Shortcuts",
         }
     }
@@ -108,8 +92,6 @@ impl Section {
             Section::General => IconName::SlidersHorizontal,
             Section::Appearance => IconName::Palette,
             Section::Privacy => IconName::EyeSlash,
-            Section::Passwords => IconName::Lock,
-            Section::Mods => IconName::Package,
             Section::Shortcuts => IconName::Command,
         }
     }
@@ -122,9 +104,6 @@ pub struct BlockingReport {
     fetched: Option<SharedString>,
     /// The names of the lists followed.
     lists: Vec<&'static str>,
-    /// Everything refused since counting began.
-    ledger: Ledger,
-    clock: Clock,
 }
 
 impl BlockingReport {
@@ -140,8 +119,6 @@ impl BlockingReport {
                 _ => None,
             },
             lists: blocking.lists().map(|list| list.name).collect(),
-            ledger: blocking.ledger(),
-            clock: *clock,
         }
     }
 
@@ -174,8 +151,6 @@ pub struct SettingsPage {
     settings: Settings,
     /// The sites the mods have the command bar search.
     search: Search,
-    /// Every mod, the shipped ones first.
-    mods: Vec<Mod>,
     /// Why the views of mods stopped.
     stopped_views: StoppedViews,
     /// The names of the themes the mods give.
@@ -194,8 +169,6 @@ pub struct SettingsPage {
     /// The keys in force, and the ones before the user's changes.
     keymap: Keymap,
     base_keymap: Keymap,
-    /// The saved logins and the password managers read.
-    passwords: Option<Entity<Passwords>>,
     on_intent: IntentHandler,
 }
 
@@ -220,7 +193,6 @@ impl SettingsPage {
             section,
             settings: settings.clone(),
             search: mods.search(settings.search()),
-            mods: mods.list().to_vec(),
             stopped_views: StoppedViews::new(),
             themes: mods
                 .themes()
@@ -241,7 +213,6 @@ impl SettingsPage {
                 .collect(),
             keymap: keymap.clone(),
             base_keymap: keymap.clone(),
-            passwords: None,
             on_intent,
         }
     }
@@ -273,12 +244,6 @@ impl SettingsPage {
 
     pub fn updates(mut self, status: UpdateStatus) -> Self {
         self.updates = status;
-        self
-    }
-
-    /// Gives the saved logins, for the section of passwords.
-    pub fn passwords(mut self, passwords: Entity<Passwords>) -> Self {
-        self.passwords = Some(passwords);
         self
     }
 
@@ -659,7 +624,21 @@ impl SettingsPage {
             rows,
         ));
         if self.settings.blocking {
-            cards.push(self.refused());
+            let on_intent = self.on_intent.clone();
+            cards.push(card(
+                Group::new().title("Privacy report"),
+                vec![SettingRow::new(
+                    "What was blocked",
+                    "Counts by kind and day, and the sites blocked most.",
+                    Button::new("open-privacy-report")
+                        .label("Open")
+                        .size(ButtonSize::Sm)
+                        .shape(Shape::Rounded)
+                        .on_click(move |_, window, cx| {
+                            on_intent(Intent::Run(Command::ShowPrivacyReport), window, cx)
+                        }),
+                )],
+            ));
         }
         let rules = self.settings.site_rules();
         if !rules.is_empty() {
@@ -706,92 +685,6 @@ impl SettingsPage {
             ));
         }
         cards
-    }
-
-    /// The card of what was refused: how much, of which kind, on which days
-    /// and to whom.
-    fn refused(&self) -> AnyElement {
-        let ledger = &self.blocking.ledger;
-        let clock = &self.blocking.clock;
-        let all = ledger.all();
-        let total = all.counts().total();
-        let heading = |text: &'static str| {
-            div()
-                .text_size(px(tokens::TEXT_SM))
-                .font_weight(FontWeight::MEDIUM)
-                .child(text)
-        };
-        let description = match ledger.since() {
-            Some(since) => format!(
-                "Counted here since {}: who was refused, never where you were.",
-                clock.date(since)
-            ),
-            None => format!(
-                "Nothing was refused yet. What is kept out is counted here: {}.",
-                kept_out(&self.settings)
-            ),
-        };
-        let card = Group::new().title("Refused").description(description);
-        if total == 0 {
-            return card.into_any_element();
-        }
-        let today = clock.today();
-        let days = ledger
-            .last_days(today, DAYS_DRAWN)
-            .into_iter()
-            .map(|(day, counts)| {
-                let date = if day == today {
-                    "Today".to_string()
-                } else {
-                    clock.date(day)
-                };
-                (SharedString::from(date), counts)
-            })
-            .collect();
-        let hosts = all
-            .top_hosts(HOSTS_NAMED)
-            .into_iter()
-            .map(|(host, count)| (SharedString::from(host.to_string()), count))
-            .collect();
-        let forget = {
-            let on_intent = self.on_intent.clone();
-            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                on_intent(Intent::AskToForget(Forgetting::BlockingCounts), window, cx)
-            }
-        };
-        let block = || div().flex().flex_col().gap(px(tokens::SPACE_3));
-        card.child(
-            CardBody::new().divided(true).child(
-                block()
-                    .child(Total::new(total))
-                    .child(Shares::new(all.counts()))
-                    .child(Legend::new(all.counts())),
-            ),
-        )
-        .child(
-            CardBody::new().divided(true).child(
-                block()
-                    .child(heading("The last 30 days"))
-                    .child(Days::new(days)),
-            ),
-        )
-        .child(
-            CardBody::new().divided(true).child(
-                block()
-                    .child(heading("Refused most"))
-                    .child(Hosts::new(hosts)),
-            ),
-        )
-        .child(SettingRow::new(
-            "Reset stats",
-            "Clears the counts above. Nothing else changes.",
-            Button::new("forget-blocking-counts")
-                .label("Reset")
-                .size(ButtonSize::Sm)
-                .shape(Shape::Rounded)
-                .on_click(forget),
-        ))
-        .into_any_element()
     }
 
     /// The card of the permissions: what the user decided for each site,
@@ -1138,103 +1031,6 @@ impl SettingsPage {
         ]);
         cards
     }
-
-    /// The mods: the user's, with the folder they are in, then the ones
-    /// the browser comes with. Each is turned on or off here, and says what
-    /// it adds, and what is wrong with its file when something is.
-    fn mods(&self) -> Vec<AnyElement> {
-        let row = |place: usize, one: &Mod| {
-            let (settings, on_intent) = (self.settings.clone(), self.on_intent.clone());
-            let id = one.id().to_string();
-            let switch =
-                Switch::new(("mod-on", place), one.is_on()).on_change(move |on, window, cx| {
-                    let mut changed = settings.clone();
-                    changed.set_mod_on(&id, on);
-                    on_intent(Intent::ChangeSettings(changed), window, cx);
-                });
-            let control = match one.origin() {
-                Origin::User => switch.into_any_element(),
-                // One the browser comes with is changed in a copy of it.
-                Origin::Shipped => {
-                    let (id, on_intent) = (one.id().to_string(), self.on_intent.clone());
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(tokens::SPACE_3))
-                        .child(
-                            Button::new(("copy-mod", place))
-                                .label("Copy to change")
-                                .size(ButtonSize::Sm)
-                                .shape(Shape::Rounded)
-                                .on_click(move |_, window, cx| {
-                                    on_intent(Intent::CopyShippedMod(id.clone()), window, cx)
-                                }),
-                        )
-                        .child(switch)
-                        .into_any_element()
-                }
-            };
-            let problem = match one.problem() {
-                Some(problem) => Some(format!("Its mod.json is not followed: {problem}")),
-                None => profile_mods::stopped_said(&self.stopped_views, one, false),
-            };
-            SettingRow::new(one.name().to_string(), mod_hint(one), control).problem(problem)
-        };
-        let rows_of = |origin: Origin| -> Vec<SettingRow> {
-            self.mods
-                .iter()
-                .enumerate()
-                .filter(|(_, one)| one.origin() == origin)
-                .map(|(place, one)| row(place, one))
-                .collect()
-        };
-
-        let mut yours = rows_of(Origin::User);
-        let none_yet = yours.is_empty();
-        let on_intent = self.on_intent.clone();
-        yours.push(SettingRow::new(
-            "Mods folder",
-            "Each mod is a folder here with a mod.json in it. What you change is followed when \
-             you come back to the browser.",
-            Button::new("open-mods-folder")
-                .label("Open folder")
-                .size(ButtonSize::Sm)
-                .shape(Shape::Rounded)
-                .on_click(move |_, window, cx| on_intent(Intent::OpenModsFolder, window, cx)),
-        ));
-        vec![
-            card(
-                Group::new().title("Your mods").description(if none_yet {
-                    "None yet. A mod adds search engines, tracking parameters to take out of \
-                     links, keys, or a view in the sidebar."
-                } else {
-                    "What you added to the browser, or changed about it."
-                }),
-                yours,
-            ),
-            card(
-                Group::new()
-                    .title("Shipped with Navi")
-                    .description("Part of the browser, and written as any mod is."),
-                rows_of(Origin::Shipped),
-            ),
-        ]
-    }
-
-    /// The passwords: a view of its own, which keeps what the user is
-    /// doing there (a search, a login being changed) from one drawing to
-    /// the next.
-    fn passwords_section(&self, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
-        let Some(passwords) = self.passwords.clone() else {
-            return Vec::new();
-        };
-        let view = window.use_keyed_state("passwords-settings", cx, |window, cx| {
-            PasswordsSettings::new(passwords, window, cx)
-        });
-        let (settings, on_intent) = (&self.settings, self.on_intent.clone());
-        view.update(cx, |view, _| view.follow(settings, on_intent));
-        vec![view.into_any_element()]
-    }
 }
 
 impl RenderOnce for SettingsPage {
@@ -1245,8 +1041,6 @@ impl RenderOnce for SettingsPage {
             Section::General => self.general(),
             Section::Appearance => self.appearance(cx),
             Section::Privacy => self.privacy(window, cx),
-            Section::Passwords => self.passwords_section(window, cx),
-            Section::Mods => self.mods(),
             Section::Shortcuts => shortcuts::section(
                 &self.settings,
                 &self.base_keymap,
@@ -1357,63 +1151,6 @@ fn suggestions_hint(engine: &SearchEngine) -> String {
     } else {
         format!("{name} doesn't offer suggestions.")
     }
-}
-
-/// What a mod is and adds, in the words under its name.
-fn mod_hint(one: &Mod) -> String {
-    let adds = one.adds();
-    let counted = |count: usize, one: &str, many: &str| match count {
-        0 => None,
-        1 => Some(format!("1 {one}")),
-        count => Some(format!("{count} {many}")),
-    };
-    let parts: Vec<String> = [
-        counted(adds.search().len(), "search engine", "search engines"),
-        counted(
-            adds.tracking().len(),
-            "tracking parameter",
-            "tracking parameters",
-        ),
-        counted(adds.keys(), "key", "keys"),
-        counted(adds.themes().len(), "theme", "themes"),
-        counted(
-            adds.scripted_sites().count(),
-            "script for a site",
-            "scripts for sites",
-        ),
-        counted(
-            adds.styled_sites().count(),
-            "style for a site",
-            "styles for sites",
-        ),
-    ]
-    .into_iter()
-    .flatten()
-    .chain(
-        adds.view(ViewPlace::Sidebar)
-            .map(|_| "a view in the sidebar".to_string()),
-    )
-    .chain(
-        adds.view(ViewPlace::NewTab)
-            .map(|_| "a view in the new tab page".to_string()),
-    )
-    .collect();
-    let added = match parts.as_slice() {
-        [] => "Adds nothing.".to_string(),
-        [one] => format!("Adds {one}."),
-        [first @ .., last] => format!("Adds {} and {last}.", first.join(", ")),
-    };
-    let mut hint = String::new();
-    if !one.description().is_empty() {
-        hint.push_str(one.description());
-        hint.push(' ');
-    }
-    hint.push_str(&added);
-    // A copy of a shipped mod: the user sees which one it replaced.
-    if one.origin() == Origin::User && Mods::shipped_manifest(one.id()).is_some() {
-        hint.push_str(" It stands in place of the one shipped with Navi.");
-    }
-    hint
 }
 
 /// What the choice of languages is between, naming the languages the

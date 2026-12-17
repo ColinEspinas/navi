@@ -3761,7 +3761,6 @@ impl Render for Shell {
                 .updates(shared.updating().read(cx).status().clone())
                 .default_browser(shared.is_default_browser())
                 .downloads_remembered(shared.downloads().ended())
-                .passwords(shared.passwords().clone())
                 .into_any_element(),
             ),
             Some((_, Some(BuiltIn::History))) => {
