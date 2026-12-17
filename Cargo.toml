@@ -24,7 +24,8 @@ anyhow = "1"
 dirs = "6"
 futures = "0.3"
 gpui = "=0.3.0"
-gpui_platform = "=0.3.0"
+# `font-kit` is what draws text on macOS; it adds nothing elsewhere.
+gpui_platform = { version = "=0.3.0", features = ["font-kit"] }
 log = "0.4"
 raw-window-handle = "0.6"
 serde = { version = "1", features = ["derive"] }
