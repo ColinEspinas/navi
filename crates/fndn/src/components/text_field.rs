@@ -7,6 +7,13 @@
 //!
 //! The field takes the editing keys only. Enter, Escape and the arrows that
 //! mean nothing in one line pass through to whatever holds it.
+//!
+//! A masked field hides what is typed, as a password field does: it draws
+//! a bullet for each character and never shapes the text itself, tells the
+//! text to no input method, and neither copies nor cuts it. It gives no
+//! hint of what the text is made of either: there are no words in it to
+//! move by or to select. The field has no accessibility text of its own,
+//! masked or not.
 
 use crate::ActiveTheme as _;
 use gpui::{
@@ -53,6 +60,36 @@ actions!(
 const KEY_CONTEXT: &str = "TextField";
 const CARET_WIDTH: Pixels = px(1.5);
 const CARET_BLINK: Duration = Duration::from_millis(530);
+/// What a masked field draws in place of each character.
+const MASK: &str = "\u{2022}";
+
+/// What a masked field draws for `text`: a bullet for each character, as
+/// the user counts them.
+fn mask(text: &str) -> String {
+    MASK.repeat(text.graphemes(true).count())
+}
+
+/// Where `offset` of `text` is in its mask.
+fn masked_offset(text: &str, offset: usize) -> usize {
+    let before = text
+        .grapheme_indices(true)
+        .take_while(|(start, _)| *start < offset)
+        .count();
+    before * MASK.len()
+}
+
+/// Where `offset` of the mask of `text` is in `text`.
+fn unmasked_offset(text: &str, offset: usize) -> usize {
+    text.grapheme_indices(true)
+        .nth(offset / MASK.len())
+        .map_or(text.len(), |(start, _)| start)
+}
+
+/// What copying takes from a field: the selection, and nothing of a text
+/// that is hidden.
+fn copied(text: &str, selected: &Range<usize>, masked: bool) -> Option<String> {
+    (!masked && !selected.is_empty()).then(|| text[selected.clone()].to_string())
+}
 
 /// Binds the editing keys of every text field, as the platform has them.
 pub(crate) fn bind_keys(cx: &mut App) {
@@ -117,6 +154,8 @@ pub struct TextField {
     focus_handle: FocusHandle,
     content: SharedString,
     placeholder: SharedString,
+    /// The text is hidden: bullets are drawn in its place.
+    masked: bool,
     /// In bytes of `content`, always on character boundaries.
     selected_range: Range<usize>,
     /// The caret is at the start of the selection instead of its end.
@@ -166,6 +205,7 @@ impl TextField {
             focus_handle: cx.focus_handle(),
             content: SharedString::default(),
             placeholder: SharedString::default(),
+            masked: false,
             selected_range: 0..0,
             selection_reversed: false,
             marked_range: None,
@@ -195,8 +235,57 @@ impl TextField {
         cx.notify();
     }
 
+    /// Hides what is typed, as a password field does: the field draws a
+    /// bullet for each character and never the text, tells the text to no
+    /// input method, and neither copies nor cuts it.
+    pub fn masked(mut self, masked: bool) -> Self {
+        self.masked = masked;
+        self
+    }
+
+    /// Hides what is typed, or shows it again.
+    pub fn set_masked(&mut self, masked: bool, cx: &mut Context<Self>) {
+        if self.masked != masked {
+            self.masked = masked;
+            self.hold_caret();
+            cx.notify();
+        }
+    }
+
+    /// Whether what is typed is hidden.
+    pub fn is_masked(&self) -> bool {
+        self.masked
+    }
+
     pub fn text(&self) -> &str {
         &self.content
+    }
+
+    /// What the field draws for its text: the text, or its mask.
+    fn shown(&self) -> SharedString {
+        if self.masked {
+            mask(&self.content).into()
+        } else {
+            self.content.clone()
+        }
+    }
+
+    /// Where `offset` of the text is in what is drawn for it.
+    fn shown_offset(&self, offset: usize) -> usize {
+        if self.masked {
+            masked_offset(&self.content, offset)
+        } else {
+            offset
+        }
+    }
+
+    /// Where `offset` of what is drawn is in the text.
+    fn offset_of_shown(&self, offset: usize) -> usize {
+        if self.masked {
+            unmasked_offset(&self.content, offset)
+        } else {
+            offset
+        }
     }
 
     /// Replaces the text and puts the caret after it. Emits no event: the
@@ -282,6 +371,10 @@ impl TextField {
     }
 
     fn previous_word_start(&self, offset: usize) -> usize {
+        // A hidden text is one word: where its words end is not told.
+        if self.masked {
+            return 0;
+        }
         self.words()
             .map(|(start, _)| start)
             .take_while(|start| *start < offset)
@@ -290,6 +383,9 @@ impl TextField {
     }
 
     fn next_word_end(&self, offset: usize) -> usize {
+        if self.masked {
+            return self.content.len();
+        }
         self.words()
             .map(|(start, word)| start + word.len())
             .find(|end| *end > offset)
@@ -304,7 +400,7 @@ impl TextField {
         if self.content.is_empty() {
             return 0;
         }
-        line.closest_index_for_x(position.x - bounds.left() + self.scroll)
+        self.offset_of_shown(line.closest_index_for_x(position.x - bounds.left() + self.scroll))
     }
 
     fn offset_from_utf16(&self, offset: usize) -> usize {
@@ -462,15 +558,14 @@ impl TextField {
     }
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.selected_range.is_empty() {
-            let selected = self.content[self.selected_range.clone()].to_string();
+        if let Some(selected) = copied(&self.content, &self.selected_range, self.masked) {
             cx.write_to_clipboard(ClipboardItem::new_string(selected));
         }
     }
 
+    /// Cutting a hidden text does nothing: it is neither copied nor removed.
     fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.selected_range.is_empty() {
-            let selected = self.content[self.selected_range.clone()].to_string();
+        if let Some(selected) = copied(&self.content, &self.selected_range, self.masked) {
             cx.write_to_clipboard(ClipboardItem::new_string(selected));
             self.insert("", window, cx);
         }
@@ -484,6 +579,7 @@ impl TextField {
     ) {
         let index = self.index_for_position(event.position);
         match event.click_count {
+            2 if self.masked => self.select_all(cx),
             2 => {
                 let word = self
                     .content
@@ -532,8 +628,16 @@ impl EntityInputHandler for TextField {
         _cx: &mut Context<Self>,
     ) -> Option<String> {
         let range = self.range_from_utf16(&range_utf16);
-        actual_range.replace(self.range_to_utf16(&range));
-        Some(self.content[range].to_string())
+        let actual = self.range_to_utf16(&range);
+        // An input method is told how long a hidden text is, as it must
+        // be, and not what it is.
+        let text = if self.masked {
+            MASK.repeat(actual.len())
+        } else {
+            self.content[range].to_string()
+        };
+        actual_range.replace(actual);
+        Some(text)
     }
 
     fn selected_text_range(
@@ -659,17 +763,18 @@ impl EntityInputHandler for TextField {
         _cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
         let line = self.last_layout.as_ref()?;
-        if line.text != self.content {
+        if line.text != self.shown() {
             return None;
         }
         let range = self.range_from_utf16(&range_utf16);
+        let (start, end) = (self.shown_offset(range.start), self.shown_offset(range.end));
         Some(Bounds::from_corners(
             point(
-                bounds.left() + line.x_for_index(range.start) - self.scroll,
+                bounds.left() + line.x_for_index(start) - self.scroll,
                 bounds.top(),
             ),
             point(
-                bounds.left() + line.x_for_index(range.end) - self.scroll,
+                bounds.left() + line.x_for_index(end) - self.scroll,
                 bounds.bottom(),
             ),
         ))
@@ -695,10 +800,11 @@ impl EntityInputHandler for TextField {
     ) -> Option<usize> {
         let local = self.last_bounds?.localize(&point)?;
         let line = self.last_layout.as_ref()?;
-        if line.text != self.content {
+        if line.text != self.shown() {
             return None;
         }
-        Some(self.offset_to_utf16(line.closest_index_for_x(local.x + self.scroll)))
+        let shown = line.closest_index_for_x(local.x + self.scroll);
+        Some(self.offset_to_utf16(self.offset_of_shown(shown)))
     }
 }
 
@@ -787,16 +893,23 @@ impl Element for TextLine {
     ) -> Self::PrepaintState {
         let colors = cx.theme().colors();
         let field = self.field.read(cx);
-        let content = field.content.clone();
-        let selected_range = field.selected_range.clone();
-        let cursor = field.cursor_offset();
+        // Everything below is in what the field draws: the text, or the
+        // bullets that stand for it. A hidden text is never shaped.
+        let shown = field.shown();
+        let selected_range = field.shown_offset(field.selected_range.start)
+            ..field.shown_offset(field.selected_range.end);
+        let cursor = field.shown_offset(field.cursor_offset());
+        let marked_range = field
+            .marked_range
+            .as_ref()
+            .map(|marked| field.shown_offset(marked.start)..field.shown_offset(marked.end));
         let caret_shown = field.caret_shown;
         let style = window.text_style();
 
-        let (text, color) = if content.is_empty() {
+        let (text, color) = if shown.is_empty() {
             (field.placeholder.clone(), colors.ink_3.into())
         } else {
-            (content, style.color)
+            (shown, style.color)
         };
         let run = TextRun {
             len: text.len(),
@@ -807,7 +920,7 @@ impl Element for TextLine {
             strikethrough: None,
         };
         // The text being composed by an input method is underlined.
-        let runs = match field.marked_range.as_ref() {
+        let runs = match marked_range.as_ref() {
             Some(marked) => vec![
                 TextRun {
                     len: marked.start,
@@ -912,5 +1025,73 @@ impl Element for TextLine {
             field.last_layout = Some(line);
             field.last_bounds = Some(bounds);
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_masked_text_is_drawn_as_a_bullet_for_each_character() {
+        assert_eq!(mask(""), "");
+        assert_eq!(mask("abc"), "\u{2022}\u{2022}\u{2022}");
+        // As the user counts them: a letter with its accent is one, and so
+        // is a family of four.
+        assert_eq!(mask("e\u{301}"), "\u{2022}");
+        assert_eq!(
+            mask("\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"),
+            "\u{2022}"
+        );
+    }
+
+    #[test]
+    fn nothing_of_a_masked_text_is_in_what_is_drawn() {
+        let secret = "correct horse \u{e9}";
+        let drawn = mask(secret);
+        assert!(drawn.chars().all(|character| character == '\u{2022}'));
+        assert_eq!(drawn.chars().count(), secret.chars().count());
+    }
+
+    #[test]
+    fn the_caret_stands_in_the_mask_where_it_stands_in_the_text() {
+        // One byte, two bytes, four bytes: three characters.
+        let text = "a\u{e9}\u{1F600}";
+        let ends = [0, 1, 3, 7];
+        for (count, end) in ends.into_iter().enumerate() {
+            assert_eq!(masked_offset(text, end), count * MASK.len());
+            assert_eq!(unmasked_offset(text, count * MASK.len()), end);
+        }
+    }
+
+    #[test]
+    fn a_place_past_the_mask_is_the_end_of_the_text() {
+        assert_eq!(unmasked_offset("abc", 99), 3);
+        assert_eq!(unmasked_offset("", 0), 0);
+    }
+
+    #[test]
+    fn a_place_inside_a_character_counts_the_character() {
+        // An input method may name a place between the parts of what the
+        // user sees as one character.
+        let text = "e\u{301}x";
+        assert_eq!(masked_offset(text, 1), MASK.len());
+        assert_eq!(masked_offset(text, 3), MASK.len());
+        assert_eq!(masked_offset(text, 4), 2 * MASK.len());
+    }
+
+    #[test]
+    fn copying_takes_the_selection() {
+        assert_eq!(
+            copied("hello there", &(6..11), false).as_deref(),
+            Some("there")
+        );
+        assert_eq!(copied("hello there", &(3..3), false), None);
+    }
+
+    #[test]
+    fn nothing_of_a_masked_text_is_copied() {
+        assert_eq!(copied("correct horse", &(0..13), true), None);
+        assert_eq!(copied("correct horse", &(0..7), true), None);
     }
 }

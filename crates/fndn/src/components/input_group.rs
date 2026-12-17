@@ -1,6 +1,6 @@
-//! fndn's input group: a field with an icon joined to its start. The group
-//! is the field: it draws the box and the ring, and the text field inside it
-//! draws only the text.
+//! fndn's input group: a field with an icon joined to its start, or a
+//! button to its end. The group is the field: it draws the box and the ring,
+//! and the text field inside it draws only the text.
 
 use crate::{
     ActiveTheme as _, Elevated as _, Icon, IconName, TextField, elevation,
@@ -8,20 +8,24 @@ use crate::{
     tokens,
 };
 use gpui::{
-    App, BoxShadow, ElementId, Entity, Focusable as _, InteractiveElement as _, IntoElement,
-    ParentElement as _, RenderOnce, StatefulInteractiveElement as _, Styled as _, Window, div,
-    point, prelude::FluentBuilder as _, px,
+    AnyElement, App, BoxShadow, ElementId, Entity, Focusable as _, InteractiveElement as _,
+    IntoElement, ParentElement as _, RenderOnce, StatefulInteractiveElement as _, Styled as _,
+    Window, div, point, prelude::FluentBuilder as _, px,
 };
 use std::sync::Arc;
 
 const HEIGHT: f32 = 32.;
 const INSET: f32 = 10.;
+/// What a button at the end keeps around it: an xs button, 24px, sits
+/// concentric in the field.
+const BUTTON_INSET: f32 = 4.;
 
 #[derive(IntoElement)]
 pub struct InputGroup {
     id: ElementId,
     field: Entity<TextField>,
     start: Option<IconName>,
+    end: Option<AnyElement>,
 }
 
 impl InputGroup {
@@ -30,12 +34,20 @@ impl InputGroup {
             id: id.into(),
             field,
             start: None,
+            end: None,
         }
     }
 
     /// An icon before the text.
     pub fn start(mut self, icon: IconName) -> Self {
         self.start = Some(icon);
+        self
+    }
+
+    /// A button after the text, as the one that shows a password: ghost,
+    /// xs and square. A press on it leaves the keys in the field.
+    pub fn end(mut self, button: impl IntoElement) -> Self {
+        self.end = Some(button.into_any_element());
         self
     }
 }
@@ -69,7 +81,12 @@ impl RenderOnce for InputGroup {
             .items_center()
             .min_w_0()
             .h(px(HEIGHT))
-            .px(px(INSET))
+            .pl(px(INSET))
+            .pr(px(if self.end.is_some() {
+                BUTTON_INSET
+            } else {
+                INSET
+            }))
             .gap(px(tokens::SPACE_2))
             .rounded(px(tokens::RADIUS_CONTROL))
             .bg(fill)
@@ -82,6 +99,9 @@ impl RenderOnce for InputGroup {
                 group.child(Icon::new(icon).size(px(14.)).color(colors.ink_3))
             })
             .child(div().flex_1().min_w_0().child(self.field))
+            .when_some(self.end, |group, button| {
+                group.child(div().flex().flex_none().items_center().child(button))
+            })
     }
 }
 
