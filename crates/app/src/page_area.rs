@@ -4,7 +4,8 @@
 //! draws nothing where the page shows, tells the shell where that is, and
 //! draws what goes over the page: its rounded corners, its loading line. A
 //! built-in page is drawn here, by the shell, in the same place and shape,
-//! and so is what the shell says of a page that stopped working.
+//! and so is what the shell says in place of a page that has nothing to
+//! show.
 
 use crate::find_bar;
 use browser_core::TabId;
@@ -16,7 +17,7 @@ use fndn::{
 use gpui::SharedString;
 use gpui::{
     AnyElement, App, Bounds, Div, ElementId, Hsla, IntoElement, ParentElement as _, Pixels,
-    RenderOnce, Styled as _, Window, canvas, div, prelude::FluentBuilder as _, px,
+    RenderOnce, Styled as _, Window, canvas, div, prelude::FluentBuilder as _, px, relative,
 };
 use std::rc::Rc;
 
@@ -40,6 +41,12 @@ const FLOATING_RISE: f32 = 6.;
 /// The room what floats over the page's corner takes down from its top,
 /// with what separates it from a notice under it.
 const FLOATING_ROOM: f32 = find_bar::HEIGHT + tokens::SPACE_2;
+/// The widest what the shell says in a page's place is set: a few words to
+/// a line.
+const MESSAGE_WIDTH: f32 = 480.;
+/// How far down the area it starts, as a share of the area's height: near
+/// the top, where a page starts, and not in the middle of nothing.
+const MESSAGE_FROM_TOP: f32 = 0.12;
 
 pub type AreaHandler = Rc<dyn Fn(Bounds<Pixels>, &mut Window, &mut App)>;
 
@@ -66,11 +73,12 @@ pub enum Content {
     },
     /// A built-in page, as the shell drew it.
     BuiltIn(AnyElement),
-    /// The active tab's page stopped working and has nothing to show: what
-    /// the shell says of it stands in its place, drawn as a built-in page is.
-    Stopped {
+    /// The active tab's page has nothing to show: what the shell says of it
+    /// stands in its place, on the surface a built-in page is drawn on, so
+    /// that it reads as the browser speaking and not as a page of the site.
+    Message {
         tab: TabId,
-        /// What is said, as the shell drew it.
+        /// What is said, as the shell drew it. The area sets it in place.
         message: AnyElement,
         /// What the shell has just done about the page, to tell over it.
         notice: Option<Notice>,
@@ -210,16 +218,30 @@ impl RenderOnce for PageArea {
                 }))
             }
             Content::BuiltIn(page) => area.bg(colors.canvas).child(surface(page, cx)),
-            Content::Stopped {
+            Content::Message {
                 tab,
                 message,
                 notice,
             } => {
+                let message = div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .size_full()
+                    .overflow_hidden()
+                    .child(div().flex_none().h(relative(MESSAGE_FROM_TOP)))
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(MESSAGE_WIDTH))
+                            .max_w_full()
+                            .child(message),
+                    );
                 // The same notice as over the page: it goes on being told
                 // when the page comes back under it.
                 let key = ElementId::NamedInteger("page-notice".into(), tab.as_u64());
                 area.bg(colors.canvas)
-                    .child(surface(message, cx))
+                    .child(surface(message.into_any_element(), cx))
                     .children(notice.and_then(|notice| told(notice, key, 0., window, cx)))
             }
         }

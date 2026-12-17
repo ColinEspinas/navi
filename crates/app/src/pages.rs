@@ -161,9 +161,9 @@ impl Pages {
         self.started.insert(tab);
     }
 
-    /// Notes that the page of a tab has nothing to show any more: it stopped
-    /// working, and is blank until a document arrives again.
-    pub fn mark_stopped(&mut self, tab: TabId) {
+    /// Notes that the page of a tab has nothing of its own to show any
+    /// more, and is to be covered until a document arrives in it again.
+    pub fn mark_blank(&mut self, tab: TabId) {
         self.started.remove(&tab);
     }
 

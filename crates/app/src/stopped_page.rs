@@ -2,9 +2,9 @@
 //! what happened to it, and the one thing to do about it, which is to load
 //! it again.
 //!
-//! It is drawn on the surface built-in pages are drawn on, so that it reads
-//! as the browser speaking and not as a page of the site. It shows what it
-//! is given and reports the press of its button as an [`Intent`].
+//! The page area sets it in place (see `page_area::Content::Message`). It
+//! shows what it is given and reports the press of its button as an
+//! [`Intent`].
 
 use crate::{
     navigation::shortcut,
@@ -12,17 +12,7 @@ use crate::{
 };
 use browser_core::{Command, Keymap, session::Stoppage};
 use fndn::{Button, ButtonSize, ButtonVariant, EmptyState, EmptyStateSize, IconName, Kbd, Shape};
-use gpui::{
-    App, IntoElement, ParentElement as _, RenderOnce, SharedString, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px, relative,
-};
-
-/// The widest the message is set: a few words to a line.
-const WIDTH: f32 = 480.;
-/// How far down the area the message starts, as a share of the area's
-/// height: near the top, where a page starts, and not in the middle of
-/// nothing.
-const FROM_TOP: f32 = 0.12;
+use gpui::{App, IntoElement, RenderOnce, SharedString, Window, prelude::FluentBuilder as _};
 
 #[derive(IntoElement)]
 pub struct StoppedPage {
@@ -62,7 +52,7 @@ impl RenderOnce for StoppedPage {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let (title, hint) = words(self.stoppage);
         let on_intent = self.on_intent;
-        let message = EmptyState::new(title)
+        EmptyState::new(title)
             .size(EmptyStateSize::Block)
             .icon(IconName::File)
             .hint(hint)
@@ -76,15 +66,7 @@ impl RenderOnce for StoppedPage {
                         on_intent(Intent::Run(Command::Reload), window, cx)
                     }),
             )
-            .when_some(self.reload, |message, keys| message.action(Kbd::new(keys)));
-        div()
-            .flex()
-            .flex_col()
-            .items_center()
-            .size_full()
-            .overflow_hidden()
-            .child(div().flex_none().h(relative(FROM_TOP)))
-            .child(div().flex_none().w(px(WIDTH)).max_w_full().child(message))
+            .when_some(self.reload, |message, keys| message.action(Kbd::new(keys)))
     }
 }
 

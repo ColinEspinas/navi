@@ -1141,7 +1141,7 @@ impl Shell {
                 self.session
                     .update(tab, PageUpdate::StoppedWorking(stoppage));
                 // It is covered again until the document it loads next.
-                self.pages.mark_stopped(tab);
+                self.pages.mark_blank(tab);
             }
             PageEvent::LoadFailed { url, failure } => {
                 let failure = match failure {
@@ -2122,7 +2122,7 @@ impl Render for Shell {
         let content = match active.map(|tab| (tab, tab.built_in(), tab.stopped_working())) {
             // A page that stopped working is hidden: the shell says what
             // happened where it was.
-            Some((tab, None, Some(stoppage))) => Content::Stopped {
+            Some((tab, None, Some(stoppage))) => Content::Message {
                 tab: tab.id(),
                 message: StoppedPage::new(stoppage, &self.keymap, on_intent.clone())
                     .into_any_element(),
