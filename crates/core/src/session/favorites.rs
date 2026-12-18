@@ -184,6 +184,7 @@ impl Session {
                 }));
                 tab.title = saved.title;
                 tab.name = saved.name.as_deref().and_then(super::tab_name);
+                tab.tidied = saved.tidied;
                 tab.seen_at = saved.seen_at;
                 self.favorites.push(tab);
                 id

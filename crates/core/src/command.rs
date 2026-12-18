@@ -134,6 +134,9 @@ pub enum Command {
     /// Makes a tab of the peek over the active tab, next to it, and goes
     /// to it.
     KeepPeek,
+    /// Has Claude sum up the page of the peek over the active tab in three
+    /// points, shown at the top of its card, when the user turned that on.
+    SummarizePeek,
     /// Shows the space after the one shown, going around at the end.
     NextSpace,
     /// Shows the space before the one shown, going around at the start.
@@ -258,6 +261,7 @@ impl Command {
         Command::ShowBlocking,
         Command::GoToPrompt,
         Command::KeepPeek,
+        Command::SummarizePeek,
         Command::ClosePeek,
         Command::ShowHistory,
         Command::ShowArchive,
@@ -359,6 +363,7 @@ impl Command {
             Command::GoToPrompt => "Go to page prompt",
             Command::ClosePeek => "Close peek",
             Command::KeepPeek => "Keep peek as tab",
+            Command::SummarizePeek => "Summarize peek",
             Command::NextSpace => "Next space",
             Command::PreviousSpace => "Previous space",
             Command::NewSpace => "New space",

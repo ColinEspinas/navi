@@ -1244,6 +1244,9 @@ mod tests {
         Command::ShareQrCode,
         // Seen once, on a new profile.
         Command::ShowWelcome,
+        // Off until the user turns summaries on; the peek's head has its
+        // button.
+        Command::SummarizePeek,
     ];
 
     #[test]
