@@ -255,6 +255,18 @@ impl RenderOnce for TabStrip {
             .find(|tab| !tab.pinned)
             .or(tabs.last())
             .map_or(0, |tab| tab.position + usize::from(tab.pinned));
+        // Links land before each of the others the strip shows, or after
+        // the last: a closed group's tabs are not among them.
+        let link_positions: Vec<usize> = tabs
+            .iter()
+            .filter(|tab| !tab.pinned)
+            .map(|tab| tab.position)
+            .chain(
+                tabs.last()
+                    .filter(|tab| !tab.pinned)
+                    .map(|tab| tab.position + 1),
+            )
+            .collect();
         // Each space has its own strip: going to another changes all of it
         // at once, and its tabs turn in.
         let turn = spaces.as_ref().map_or(space_bar::Turn::STILL, |spaces| {
@@ -309,7 +321,8 @@ impl RenderOnce for TabStrip {
             scroll: scroll.clone(),
             groups: groups(pinned, order.len() - pinned, shared),
             others_from,
-            onto: None,
+            link_positions,
+            onto: Vec::new(),
             // The tabs of a split move together here.
             splits: Vec::new(),
         };

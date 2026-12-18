@@ -153,6 +153,8 @@ fn fate(command: Command, peeking: bool, app: bool) -> Fate {
         | Command::ExportNotes => Fate::Here,
         Command::DuplicateTab
         | Command::TogglePinned
+        // Its page is no tab of a list to group.
+        | Command::GroupTab
         | Command::ToggleFavorite
         | Command::PutTabToSleep
         | Command::MoveTabEarlier

@@ -129,9 +129,15 @@ pub struct Slots {
     /// The position among the tabs of the first row of the last group:
     /// where links that land first among its rows open.
     pub others_from: usize,
-    /// The group whose rows take a tab let go onto them, and not only
-    /// between them, if one does.
-    pub onto: Option<usize>,
+    /// Where links that land at each gap among the rows of the last group
+    /// open, the gap before its first row first, when its rows are not its
+    /// tabs, one each: some are a group's, or a closed group hides tabs.
+    /// Empty when they are: links open at `others_from` and the gap's
+    /// place after it.
+    pub link_positions: Vec<usize>,
+    /// The groups whose rows take a tab let go onto them, and not only
+    /// between them.
+    pub onto: Vec<usize>,
     /// The rows of the splits, which take a tab let go among them into the
     /// split there: see [`split_landing`]. A list that leaves this empty
     /// moves the tabs of a split together.
@@ -177,7 +183,7 @@ impl Slots {
         let along = f32::from(along);
         within_reach(f32::from(aside), f32::from(breadth)).then(|| {
             let onto =
-                group_of(&self.groups, from).is_some_and(|(group, _)| self.onto == Some(group));
+                group_of(&self.groups, from).is_some_and(|(group, _)| self.onto.contains(&group));
             if onto {
                 landing_or_onto(&self.groups, from, along, last)
             } else {
@@ -247,11 +253,16 @@ impl Slots {
             Axis::Vertical => pointer.y - list.top() - scrolled.y,
             Axis::Horizontal => pointer.x - list.left() - scrolled.x,
         };
-        Some(link_landing_in(
-            &self.groups,
-            self.others_from,
-            f32::from(along),
-        ))
+        let landing = link_landing_in(&self.groups, self.others_from, f32::from(along));
+        let gap = landing.position - self.others_from;
+        Some(LinkLanding {
+            position: self
+                .link_positions
+                .get(gap)
+                .copied()
+                .unwrap_or(landing.position),
+            ..landing
+        })
     }
 
     /// Whether the tab at `from`, carried with its corner at `corner`, is

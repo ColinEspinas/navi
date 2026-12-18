@@ -40,7 +40,7 @@ use crate::{
     mod_view::ModViews,
     navigation::{self, NavButtons, shortcut},
     shell::{Intent, IntentHandler},
-    sidebar_folders::{self, Item, Pinned},
+    sidebar_folders::{self, Item, Onto, Outline},
     sidebar_live::{self, LiveFace},
     space_bar::{self, SpaceBar, Spaces},
     tab_drag::{self, Group, Row, Slots, SplitRows, TabDrag},
@@ -61,9 +61,9 @@ use std::{collections::HashMap, rc::Rc};
 
 use gpui::{
     AnyElement, App, AppContext as _, Axis, ClickEvent, ElementId, EmptyView, Entity, FocusHandle,
-    FontWeight, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, RenderOnce,
-    ScrollHandle, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window,
-    anchored, deferred, div, point, prelude::FluentBuilder as _, px,
+    FontWeight, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels,
+    Point, RenderOnce, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Window, anchored, deferred, div, point, prelude::FluentBuilder as _, px,
 };
 
 /// The widths of the sidebar: open as it comes, the least and the most the
@@ -131,8 +131,8 @@ pub struct Sidebar {
     tabs: Vec<TabFace>,
     /// The favorites, over the tabs of every space.
     favorites: Vec<TabFace>,
-    /// The outline of the pinned tabs, with their folders.
-    pinned: Option<Pinned>,
+    /// The outlines of the tabs, with their folders and groups.
+    outline: Option<Outline>,
     /// The live folders of the space shown, over the pinned tabs.
     live_folders: Vec<LiveFace>,
     /// Links dragged over the window, which land among the tabs.
@@ -299,7 +299,7 @@ impl Sidebar {
             update: None,
             tabs,
             favorites: Vec::new(),
-            pinned: None,
+            outline: None,
             live_folders: Vec::new(),
             links_over: None,
             toggle: shortcut(keymap, Command::ToggleSidebar),
@@ -419,10 +419,10 @@ impl Sidebar {
         self
     }
 
-    /// The outline of the pinned tabs, with their folders: without it, the
-    /// pinned tabs are listed as they come.
-    pub fn pinned(mut self, pinned: Pinned) -> Self {
-        self.pinned = Some(pinned);
+    /// The outlines of the tabs, with their folders and groups: without
+    /// them, the tabs are listed as they come, the pinned ones first.
+    pub fn outline(mut self, outline: Outline) -> Self {
+        self.outline = Some(outline);
         self
     }
 
@@ -468,7 +468,7 @@ impl RenderOnce for Sidebar {
             update,
             tabs,
             favorites,
-            pinned,
+            outline,
             live_folders,
             links_over,
             toggle,
@@ -569,7 +569,7 @@ impl RenderOnce for Sidebar {
         // Every pinned tab of the space, those a closed folder holds too.
         let pinned_tabs = tabs.iter().filter(|tab| tab.pinned).count();
         let under_menu = tabs.iter().any(|tab| tab.under_menu);
-        let items = sidebar_folders::items(tabs, pinned.as_ref(), under_menu);
+        let items = sidebar_folders::items(tabs, outline.as_ref(), under_menu);
         // The order the rows are in, which a drag changes only when its tab
         // is let go, and that of the tabs among them.
         let rows_in_order: Vec<Row> = items.iter().map(Item::row).collect();
@@ -579,6 +579,17 @@ impl RenderOnce for Sidebar {
             .map(|tab| tab.id)
             .collect();
         let pinned_rows = items.iter().filter(|item| item.pinned()).count();
+        let grouped = outline.as_ref().is_some_and(Outline::has_groups);
+        // Among groups, links land by where the rows' tabs are.
+        let link_positions = match grouped {
+            true => sidebar_folders::link_positions(&items[pinned_rows..], pinned_tabs),
+            false => Vec::new(),
+        };
+        // What letting a carried tab go onto each row would do.
+        let onto_labels: HashMap<Row, &'static str> = items
+            .iter()
+            .map(|item| (item.row(), item.onto_label()))
+            .collect();
         let splits = split_rows(items.iter().map(|item| {
             item.tab()
                 .map_or((None, false), |face| (face.split, face.split_room))
@@ -636,9 +647,14 @@ impl RenderOnce for Sidebar {
             // Links that land first among the others open after every
             // pinned tab.
             others_from: pinned_tabs,
-            // With folders, a pinned tab let go onto another row makes a
-            // folder of the two, or goes into that folder.
-            onto: pinned.is_some().then_some(0),
+            link_positions,
+            // A pinned tab let go onto another row makes a folder of the
+            // two, or goes into that folder; another tab makes a group, or
+            // goes into that group.
+            onto: match outline.is_some() {
+                true => vec![0, 1],
+                false => Vec::new(),
+            },
             // A tab let go among the rows of a split goes in it, and one
             // of a split let go out of them leaves it.
             splits,
@@ -683,6 +699,12 @@ impl RenderOnce for Sidebar {
             .map(|row| (row.item.pinned(), row.presence))
             .collect();
         let Rows { tops, rule } = rows(&drawn);
+        // Where the rows end, the one that opens a tab among them: the
+        // sidebar's menu is asked for past it.
+        let rows_end = tops
+            .last()
+            .zip(drawn.last())
+            .map_or(0., |(top, (_, presence))| top + PITCH * presence);
         let last = tabs.len().saturating_sub(1);
         let place = tabs
             .iter()
@@ -747,7 +769,13 @@ impl RenderOnce for Sidebar {
             // How far from its place the row is, while a drag has the rows
             // travel to theirs.
             let offset = drag.offset(key("tab-place"), top, window, cx);
-            let is_onto = onto == Some(item.item.row());
+            let is_onto = Onto {
+                now: onto == Some(item.item.row()),
+                says: onto_labels
+                    .get(&item.item.row())
+                    .copied()
+                    .unwrap_or_default(),
+            };
             let Present {
                 item,
                 presence: shown,
@@ -819,6 +847,18 @@ impl RenderOnce for Sidebar {
         // Room that pushes what follows to the foot leaves the list only
         // the room its tabs need.
         let spaced = blocks.iter().any(|block| matches!(block, Block::Spacer));
+        let rows_end = rows_end + if new_tab_in_list { PITCH } else { 0. };
+        // Past the rows, the other button asks for the sidebar's menu.
+        let beside_rows = {
+            let (scroll, on_intent) = (scroll.clone(), on_intent.clone());
+            move |at: Point<Pixels>, window: &mut Window, cx: &mut App| {
+                let list = scroll.bounds();
+                let along = f32::from(at.y - list.top() - scroll.offset().y);
+                if along >= rows_end {
+                    on_intent(Intent::OpenSidebarMenu(at), window, cx);
+                }
+            }
+        };
         let list = drag.landing_on(
             div()
                 .id("tabs")
@@ -830,6 +870,7 @@ impl RenderOnce for Sidebar {
                 .overflow_y_scroll()
                 .track_scroll(&scroll)
                 .relative()
+                .map(|list| context_menu::asking(list, under_menu, beside_rows))
                 .child(
                     div()
                         .relative()
@@ -843,7 +884,7 @@ impl RenderOnce for Sidebar {
             on_intent.clone(),
             sidebar_folders::landed(
                 &rows_in_order,
-                pinned.as_ref().map_or(&[], |pinned| &pinned.rows),
+                outline.as_ref().unwrap_or(&Outline::default()),
                 pinned_tabs,
             ),
         );
@@ -898,12 +939,18 @@ impl RenderOnce for Sidebar {
                         .room(inside)
                         .into_any_element()
                 }),
-                Block::Spacer => Some(
-                    div()
+                // Beside the rows, the other button asks for the
+                // sidebar's menu.
+                Block::Spacer => Some({
+                    let on_intent = on_intent.clone();
+                    let spacer = div()
                         .id(ElementId::named_usize("sidebar-spacer", at))
-                        .flex_1()
-                        .into_any_element(),
-                ),
+                        .flex_1();
+                    context_menu::asking(spacer, under_menu, move |at, window, cx| {
+                        on_intent(Intent::OpenSidebarMenu(at), window, cx)
+                    })
+                    .into_any_element()
+                }),
                 // The views keep their width while the sidebar folds, and
                 // fade as its texts do: a rail has no room for them.
                 Block::Views(views) => (fold.copy > 0.).then(|| {
@@ -1327,8 +1374,8 @@ fn split_rows(rows: impl IntoIterator<Item = (Option<SplitEnd>, bool)>) -> Vec<S
 
 /// What is around a tab's row in the list, as it is drawn.
 struct Around {
-    /// A carried tab would be let go onto it.
-    onto: bool,
+    /// What a carried tab let go onto it would do.
+    onto: Onto,
     /// The tabs of its split, itself among them, when it is in one.
     mates: Option<Rc<Vec<TabFace>>>,
 }
@@ -1366,15 +1413,9 @@ fn tab_row(
         window,
         cx,
     );
-    // The row a carried tab would be let go onto takes the fill of the
-    // place it would land at.
-    let onto = motion::follow(
-        tab.key("tab-onto"),
-        if onto { 1. } else { 0. },
-        Timing::FAST,
-        window,
-        cx,
-    );
+    // The row a carried tab would be let go onto is washed with the accent
+    // and says what letting it go does.
+    let onto_shown = sidebar_folders::onto_shown(tab.key("tab-onto"), onto, window, cx);
     // A tab picked with others is washed with the accent, and drawn faint
     // while another of them is carried, which takes it along.
     let picked = tab.picked(window, cx);
@@ -1458,13 +1499,13 @@ fn tab_row(
 
     row(tab.key("tab"), leading, tab.title.clone(), fold)
         .font_weight(FontWeight::MEDIUM)
-        .bg(TabFace::picked_fill(
-            mix(
-                faded(colors.hover, beside),
-                colors.hover_2,
-                active.max(onto),
+        .bg(sidebar_folders::onto_fill(
+            TabFace::picked_fill(
+                mix(faded(colors.hover, beside), colors.hover_2, active),
+                picked,
+                cx,
             ),
-            picked,
+            onto_shown,
             cx,
         ))
         .text_color(mix(
@@ -1483,6 +1524,8 @@ fn tab_row(
         .active(|row| row.bg(colors.hover_2))
         .on_hover(on_hover)
         .children(tab.tidied_mark(fold.copy, cx))
+        .children(sidebar_folders::onto_says(onto, onto_shown, fold, cx))
+        .children(sidebar_folders::onto_edge(onto_shown, cx))
         .children(sound.map(|sound| div().flex_none().opacity(fold.copy).child(sound)))
         // A pinned tab's row has a pin where a close button would be, or
         // what its page says is unread. One that has something to put back

@@ -44,6 +44,10 @@ pub enum Command {
     RenameTab,
     /// Pins the active tab, or unpins it when it is pinned.
     TogglePinned,
+    /// Puts the active tab in a new group of the tabs that are not pinned,
+    /// or a pinned tab in a new folder, and has the user name it in its
+    /// row. With tabs picked together, it puts them all in it.
+    GroupTab,
     /// Makes the active tab a favorite, shown in every space, or takes it
     /// out of the favorites when it is one.
     ToggleFavorite,
@@ -285,6 +289,7 @@ impl Command {
         Command::DuplicateTab,
         Command::RenameTab,
         Command::TogglePinned,
+        Command::GroupTab,
         Command::ToggleFavorite,
         Command::PutTabToSleep,
         Command::ToggleMuted,
@@ -388,9 +393,9 @@ impl Command {
         match self {
             NewTab | NewPrivateTab | CloseTab | ReopenClosedTab | NextTab | PreviousTab
             | RecentTab | RecentTabBack | MoveTabEarlier | MoveTabLater | DuplicateTab
-            | RenameTab | TogglePinned | ToggleFavorite | PutTabToSleep | ToggleMuted
-            | SelectTab(_) | SelectLastTab | KeepPeek | ClosePeek | SummarizePeek | ShowArchive
-            | SaveSession | OpenSession => CommandGroup::Tabs,
+            | RenameTab | TogglePinned | GroupTab | ToggleFavorite | PutTabToSleep
+            | ToggleMuted | SelectTab(_) | SelectLastTab | KeepPeek | ClosePeek | SummarizePeek
+            | ShowArchive | SaveSession | OpenSession => CommandGroup::Tabs,
             NextSpace | PreviousSpace | NewSpace | RenameSpace | DeleteSpace | NewFolder
             | NewLiveFolder => CommandGroup::Spaces,
             EditAddress | CopyAddress | Back | Forward | Reload | ReloadFresh | Stop | ZoomIn
@@ -428,6 +433,7 @@ impl Command {
             Command::DuplicateTab => "Duplicate tab",
             Command::RenameTab => "Rename tab",
             Command::TogglePinned => "Pin or unpin tab",
+            Command::GroupTab => "New group with tab",
             Command::ToggleFavorite => "Toggle favorite",
             Command::PutTabToSleep => "Put tab to sleep",
             Command::ToggleMuted => "Mute or unmute tab",

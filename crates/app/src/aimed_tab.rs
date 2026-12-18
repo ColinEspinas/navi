@@ -50,6 +50,7 @@ pub fn follows(command: Command) -> bool {
             | Command::DuplicateTab
             | Command::RenameTab
             | Command::TogglePinned
+            | Command::GroupTab
             | Command::ToggleFavorite
             | Command::PutTabToSleep
             | Command::ToggleMuted

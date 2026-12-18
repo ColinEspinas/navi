@@ -454,6 +454,9 @@ pub enum Intent {
     ControlMedia(TabId, MediaControl),
     /// Open the menu of the window's spaces, at this place of the window.
     OpenSpacesMenu(Point<Pixels>),
+    /// Open the menu of the sidebar, asked for beside its rows, at this
+    /// place of the window.
+    OpenSidebarMenu(Point<Pixels>),
     /// Move this tab to this space, after the tabs of its kind there.
     MoveToSpace(TabId, SpaceId),
     /// The highlight of the open menu goes to this action, or leaves.
@@ -553,8 +556,10 @@ enum About {
     Field(Entity<TextField>),
     /// The spaces of the window.
     Spaces,
-    /// A folder of the pinned tabs.
+    /// A folder of the pinned tabs, or a group of the others.
     Folder(browser_core::FolderId),
+    /// The sidebar, beside its rows.
+    Sidebar,
     /// A live folder.
     LiveFolder(browser_core::session::live_folders::LiveFolderId),
     /// A web panel, by its id in the list.
@@ -588,6 +593,7 @@ impl Menu {
             | About::Field(_)
             | About::Spaces
             | About::Folder(_)
+            | About::Sidebar
             | About::LiveFolder(_)
             | About::WebPanel(_)
             | About::App => None,
@@ -1542,6 +1548,12 @@ impl Shell {
                     self.rename_tab(tab, at, cx);
                 }
             }
+            Command::GroupTab => {
+                if let Some(tab) = target {
+                    self.group_tabs(&[tab], cx);
+                }
+                self.bar = None;
+            }
             Command::TogglePinned => {
                 let pinned = target
                     .and_then(|tab| self.session.tab(tab))
@@ -1870,6 +1882,7 @@ impl Shell {
             Intent::TabName(asked) => return self.on_tab_name(asked, window, cx),
             Intent::ToggleMuted(tab) => self.toggle_muted(tab),
             Intent::ControlMedia(tab, control) => self.control_media(tab, control),
+            Intent::OpenSidebarMenu(at) => self.open_sidebar_menu(at),
             Intent::OpenSpacesMenu(at) => {
                 self.menu = Some(Menu {
                     about: About::Spaces,
@@ -1923,6 +1936,10 @@ impl Shell {
                     Some((About::Folder(folder), action)) => {
                         return self.take_on_folder(folder, action, window, cx);
                     }
+                    Some((About::Sidebar, Action::Run(command))) => {
+                        return self.run(command, window, cx);
+                    }
+                    Some((About::Sidebar, Action::NewGroup)) => self.new_group(cx),
                     Some((About::LiveFolder(folder), action)) => {
                         return self.take_on_live_folder(folder, action, window, cx);
                     }
@@ -1930,7 +1947,7 @@ impl Shell {
                         return self.take_on_web_panel(panel, action, window, cx);
                     }
                     Some((About::App, action)) => return self.take_on_app(action, window, cx),
-                    Some((About::Field(_) | About::Spaces, _)) | None => {}
+                    Some((About::Field(_) | About::Spaces | About::Sidebar, _)) | None => {}
                 }
             }
             Intent::DismissMenu => self.menu = None,
@@ -2898,7 +2915,7 @@ impl Shell {
             About::Page(tab) => self.bar.is_some() || shown != Some(tab),
             // The command bar's own field has a menu as any other has.
             About::Field(_) => false,
-            About::Spaces | About::App => self.bar.is_some(),
+            About::Spaces | About::Sidebar | About::App => self.bar.is_some(),
             About::Folder(folder) => self.bar.is_some() || self.session.folder(folder).is_none(),
             About::LiveFolder(folder) => {
                 self.bar.is_some() || self.session.live_folder(folder).is_none()
@@ -3750,8 +3767,16 @@ impl Shell {
             Action::ResetTabName => self.session.reset_tab_name(tab),
             Action::CaptureTab => self.capture_tab(tab, cx),
             Action::ShareTabAsQrCode => self.share_tab_as_qr_code(tab, cx),
-            // Offered by the menu of a folder only.
-            Action::RenameFolder | Action::DeleteFolder => {}
+            Action::GroupTab => self.group_tabs(&[tab], cx),
+            Action::RemoveFromGroup => self.session.remove_from_group(tab),
+            // Offered by the menu of a folder or a group, or of the
+            // sidebar, only.
+            Action::RenameFolder
+            | Action::DeleteFolder
+            | Action::PinGroup
+            | Action::Ungroup
+            | Action::CloseGroup
+            | Action::NewGroup => {}
             // Offered by the menu of a live folder only.
             Action::Live(_) => {}
             Action::AddAsPanel => return self.add_web_panel_of(tab, window, cx),
@@ -5403,7 +5428,7 @@ impl Render for Shell {
             .collect();
         // The tabs a closed folder holds are listed in neither the sidebar
         // nor the strip.
-        let mut outline = self.pinned_outline();
+        let mut outline = self.outline();
         outline.keyed = match keyed {
             Some(Spot::Folder(folder)) => Some(folder),
             _ => None,
@@ -5420,7 +5445,7 @@ impl Render for Shell {
         let sidebar = frame.sidebar.map(|side| {
             Sidebar::new(faces.clone(), keymap, on_intent.clone())
                 .favorites(favorite_faces.clone())
-                .pinned(outline.clone())
+                .outline(outline.clone())
                 .live_folders(live_folders.clone())
                 .media(media_row.clone())
                 .links_over(self.links_over.clone())

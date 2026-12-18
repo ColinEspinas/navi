@@ -1,19 +1,28 @@
-//! The folders of the pinned tabs, as the shell has the user make them,
-//! open and close them, rename them, delete them, and move tabs among them.
+//! The folders of the pinned tabs and the groups of the others, as the
+//! shell has the user make them, open and close them, rename them, delete
+//! them, and move tabs among them.
 //!
 //! A folder is made by the command, which puts it after the pinned tabs of
-//! the space shown, or by letting a pinned tab go onto another, which makes
-//! one of the two. Either way its name is changed at once, in its row.
-//! Deleting a folder closes the tabs it holds: the user is asked first when
-//! it holds some.
+//! the space shown, from the sidebar's menu, from a pinned tab's menu with
+//! that tab, or by letting a pinned tab go onto another, which makes one
+//! of the two. A group is made from a tab's menu with that tab, or with
+//! the tabs picked together, by the command, by letting a tab go onto
+//! another, or from the sidebar's menu with a new tab. Either way its name
+//! is changed at once, in its row. Deleting a folder closes the tabs it
+//! holds: the user is asked first when it holds some. Closing a group
+//! closes its tabs as closing each would, with no question: each can be
+//! reopened.
 
 use super::{About, Menu, Shell};
 use crate::{
     context_menu::{Action, Item},
-    sidebar_folders::{FolderAsk, Pinned},
+    sidebar_folders::{FolderAsk, Outline},
     tab_face::{TabFace, UnreadMark},
 };
-use browser_core::{Command, FolderId, NEW_FOLDER, PinnedRow, TabId, unread::Unread};
+use browser_core::{
+    BuiltIn, Command, FolderId, NEW_FOLDER, NEW_GROUP, OutlineRow, Placement, Tab, TabId,
+    unread::Unread,
+};
 use fndn::{AlertDialog, TextField};
 use gpui::{
     App, AppContext as _, Context, Entity, Focusable as _, IntoElement, ParentElement as _, Window,
@@ -98,10 +107,53 @@ impl Shell {
         }
     }
 
-    /// The outline of the pinned tabs of the space shown, for the sidebar.
-    pub(super) fn pinned_outline(&self) -> Pinned {
-        Pinned {
-            rows: self.session.pinned_rows(),
+    /// Puts `tabs`, of one kind, in a new group, or in a new folder when
+    /// they are pinned, where the first stands, and has the user name it.
+    pub(super) fn group_tabs(&mut self, tabs: &[TabId], cx: &mut Context<Self>) {
+        self.bar = None;
+        let pinned = tabs
+            .first()
+            .and_then(|tab| self.session.tab(*tab))
+            .is_some_and(Tab::is_pinned);
+        let made = match pinned {
+            true => self.session.fold_tabs(tabs),
+            false => self.session.group_tabs(tabs),
+        };
+        if let Some(made) = made {
+            self.rename_folder(made, cx);
+        }
+    }
+
+    /// Opens a new tab in a new group, after the others, and has the user
+    /// name the group.
+    pub(super) fn new_group(&mut self, cx: &mut Context<Self>) {
+        let tab = self
+            .session
+            .open(BuiltIn::NewTab.url(), Placement::End, true);
+        self.group_tabs(&[tab], cx);
+    }
+
+    /// The menu of the sidebar, asked for beside its rows: what is made
+    /// there.
+    pub(super) fn open_sidebar_menu(&mut self, at: gpui::Point<gpui::Pixels>) {
+        let private = self.session.is_private();
+        self.menu = Some(Menu {
+            about: About::Sidebar,
+            at,
+            groups: vec![vec![
+                // A private window keeps no pinned tab, so no folder.
+                Item::new("New folder", Action::Run(Command::NewFolder)).enabled(!private),
+                Item::new("New group", Action::NewGroup),
+            ]],
+            highlighted: None,
+        });
+    }
+
+    /// The outlines of the tabs of the space shown, for the sidebar.
+    pub(super) fn outline(&self) -> Outline {
+        Outline {
+            pinned: self.session.pinned_rows(),
+            groups: self.session.group_rows(),
             renaming: self
                 .folders
                 .renaming
@@ -111,12 +163,12 @@ impl Shell {
         }
     }
 
-    /// What the pages of the tabs each folder of `pinned` holds say is
-    /// unread, as `faces` have it: added up, and faded when every one of
+    /// What the pages of the tabs each folder of the pinned tabs of
+    /// `outline` holds say is unread, as `faces` have it: added up, and faded when every one of
     /// those pages sleeps.
     pub(super) fn folders_unread(
         &self,
-        pinned: &Pinned,
+        outline: &Outline,
         faces: &[TabFace],
     ) -> HashMap<FolderId, UnreadMark> {
         let marks: HashMap<TabId, UnreadMark> = faces
@@ -127,11 +179,11 @@ impl Shell {
             return HashMap::new();
         }
         let space = self.session.shown_space();
-        pinned
-            .rows
+        outline
+            .pinned
             .iter()
             .filter_map(|row| {
-                let PinnedRow::Folder { folder, .. } = row else {
+                let OutlineRow::Folder { folder, .. } = row else {
                     return None;
                 };
                 let held: Vec<UnreadMark> = space
@@ -162,25 +214,37 @@ impl Shell {
                 self.session.open_folder(folder, !open);
             }
             FolderAsk::Menu(folder, at) => {
+                let groups = match self.session.is_group(folder) {
+                    true => group_menu(self.session.is_private()),
+                    false => folder_menu(),
+                };
                 self.menu = Some(Menu {
                     about: About::Folder(folder),
                     at,
-                    groups: folder_menu(),
+                    groups,
                     highlighted: None,
                 });
             }
-            // A tab let go among the pinned ones: those picked with it come
-            // along.
+            // A tab let go among the pinned ones, or the others: those
+            // picked with it come along.
             FolderAsk::Place(tab, place) => {
                 self.land_carried(tab, |session| session.place_pinned(tab, place));
             }
+            FolderAsk::PlaceUnpinned(tab, place) => {
+                self.land_carried(tab, |session| session.place_unpinned(tab, place));
+            }
             FolderAsk::FoldTogether(tab, onto) => {
                 let picked = self.picked_with(tab);
+                // Let go onto a tab of a group, it joins that group: only
+                // a group or folder it makes is named.
+                let joined = self.session.group_of(onto);
                 if let Some(folder) = self.session.fold_together(tab, onto) {
                     if let Some(tabs) = picked {
                         self.session.gather(tab, &tabs);
                     }
-                    self.rename_folder(folder, cx);
+                    if joined != Some(folder) {
+                        self.rename_folder(folder, cx);
+                    }
                 }
             }
             FolderAsk::Renamed(keep) => {
@@ -206,6 +270,16 @@ impl Shell {
         match action {
             Action::RenameFolder => self.rename_folder(folder, cx),
             Action::Run(command) => return self.run(command, window, cx),
+            Action::PinGroup => {
+                self.session.pin_group(folder);
+            }
+            Action::Ungroup => self.session.ungroup(folder),
+            // Each of its tabs closes as it would alone, the one in view
+            // last, for the next in view to be one that stays.
+            Action::CloseGroup => {
+                let tabs = self.session.shown_space().tabs_in_folder(folder);
+                return self.take_on_picked(tabs, Action::CloseTab, window, cx);
+            }
             Action::DeleteFolder => {
                 let tabs = self.session.shown_space().tabs_in_folder(folder).len();
                 let name = self
@@ -242,8 +316,12 @@ impl Shell {
         self.sidebar_folded = false;
         self.folders.naming = None;
         self.folders.renaming = Some(folder);
+        let unnamed = match self.session.is_group(folder) {
+            true => NEW_GROUP,
+            false => NEW_FOLDER,
+        };
         self.folders.name.update(cx, |field, cx| {
-            field.set_placeholder(NEW_FOLDER, cx);
+            field.set_placeholder(unnamed, cx);
             field.set_text(name, cx);
             field.select_all(cx);
         });
@@ -320,5 +398,18 @@ fn folder_menu() -> Vec<Vec<Item>> {
             Action::Run(Command::NewLiveFolder),
         )],
         vec![Item::new("Delete folder", Action::DeleteFolder)],
+    ]
+}
+
+/// What can be done with a group, from its menu. A private window keeps no
+/// pinned tab, so no folder to make of it.
+fn group_menu(private: bool) -> Vec<Vec<Item>> {
+    vec![
+        vec![
+            Item::new("Rename", Action::RenameFolder),
+            Item::new("Pin group", Action::PinGroup).enabled(!private),
+            Item::new("Ungroup", Action::Ungroup),
+        ],
+        vec![Item::new("Close group", Action::CloseGroup)],
     ]
 }

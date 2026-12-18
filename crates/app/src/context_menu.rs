@@ -136,6 +136,20 @@ pub enum Action {
     RenameFolder,
     /// Deletes the folder the menu is about, and closes its tabs.
     DeleteFolder,
+    /// Puts the tab in a new group, or a pinned tab in a new folder, and
+    /// has the user name it; on tabs picked together, all of them.
+    GroupTab,
+    /// Takes the tab out of its group, to stand after it.
+    RemoveFromGroup,
+    /// Makes the group the menu is about a folder of the pinned tabs.
+    PinGroup,
+    /// Takes the tabs of the group the menu is about out of it, where it
+    /// stood, and the group goes.
+    Ungroup,
+    /// Closes the tabs of the group the menu is about, and the group goes.
+    CloseGroup,
+    /// Opens a tab in a new group, and has the user name the group.
+    NewGroup,
     /// Does this to the live folder the menu is about.
     Live(crate::sidebar_live::LiveAction),
 }

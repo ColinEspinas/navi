@@ -82,7 +82,7 @@ impl Shell {
             return;
         };
         let listed = rows_shown
-            && sidebar_folders::listed(faces, &self.pinned_outline())
+            && sidebar_folders::listed(faces, &self.outline())
                 .iter()
                 .any(|face| face.id == naming.tab);
         self.folders.naming_in_row.set(listed);

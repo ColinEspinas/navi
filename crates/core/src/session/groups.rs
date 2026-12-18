@@ -178,6 +178,29 @@ impl Session {
         self.tidy_outlines(space);
     }
 
+    /// Takes `tab` out of its group, with the tabs of its split, to stand
+    /// right after the group. A group it leaves empty goes.
+    pub fn remove_from_group(&mut self, tab: TabId) {
+        let Some(group) = self.group_of(tab) else {
+            return;
+        };
+        let Some((space, _)) = self.locate(tab) else {
+            return;
+        };
+        let outline = &self.spaces[space].grouped;
+        let is_it = |entry: &Entry| matches!(entry, Entry::Folder(folder, _) if folder.id == group);
+        let Some(index) = outline.iter().position(is_it) else {
+            return;
+        };
+        self.place_unpinned(
+            tab,
+            OutlinePlace {
+                folder: None,
+                index: index + 1,
+            },
+        );
+    }
+
     /// Pins a group's tabs and makes it a folder of the pinned tabs, after
     /// those of its space, with its name and as open as it was. A private
     /// tab of it stays among the others, where the group was. A private
@@ -579,6 +602,22 @@ mod tests {
         session.reopen_closed();
         session.reopen_closed();
         assert_eq!(urls(&session), ["a", "b", "c"]);
+    }
+
+    #[test]
+    fn a_tab_taken_out_of_its_group_stands_after_it() {
+        let (mut session, ids) = session_of(&["a", "b", "c", "d"]);
+        let group = session
+            .group_tabs(&[ids[0], ids[1], ids[2]])
+            .expect("a group");
+        session.remove_from_group(ids[0]);
+        assert_eq!(rows(&session), ["[New group 2]", ".b", ".c", "a", "d"]);
+        assert_eq!(urls(&session), ["b", "c", "a", "d"]);
+        // The last tab of it out, the group goes.
+        session.remove_from_group(ids[1]);
+        session.remove_from_group(ids[2]);
+        assert!(!session.is_group(group));
+        assert_eq!(rows(&session), ["c", "b", "a", "d"]);
     }
 
     #[test]

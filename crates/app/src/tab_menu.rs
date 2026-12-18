@@ -60,6 +60,7 @@ pub fn groups(session: &Session, tab: &Tab) -> Vec<Vec<Item>> {
             Item::new("Reload", Action::ReloadTab).enabled(tab.has_page()),
             Item::new("Duplicate", Action::DuplicateTab).enabled(page),
             pin,
+            grouping(session, tab),
             Item::new(
                 "Copy address",
                 Action::Copy {
@@ -160,11 +161,22 @@ pub fn picked_groups(session: &Session, tabs: &[TabId], muted: Option<bool>) -> 
         .windows(2)
         .all(|pair| pair[0].is_pinned() == pair[1].is_pinned());
     let addresses: Vec<&str> = pages.iter().map(|tab| tab.url()).collect();
+    // Pinned tabs make a folder, the others a group: not both at once.
+    let together = match picked.iter().all(|tab| tab.is_pinned()) {
+        true => Item::new(
+            format!("New folder with {} tabs", picked.len()),
+            Action::GroupTab,
+        ),
+        false => {
+            Item::new(format!("Group {} tabs", picked.len()), Action::GroupTab).enabled(one_kind)
+        }
+    };
     let mut groups = vec![
         vec![
             Item::new("Reload", Action::ReloadTab).enabled(picked.iter().any(|tab| tab.has_page())),
             Item::new("Duplicate", Action::DuplicateTab).enabled(!pages.is_empty()),
             pin,
+            together,
             Item::new(
                 "Copy addresses",
                 Action::Copy {
@@ -203,6 +215,16 @@ pub fn picked_groups(session: &Session, tabs: &[TabId], muted: Option<bool>) -> 
         groups.insert(1, spaces);
     }
     groups
+}
+
+/// The action that puts a tab with others: a pinned tab in a new folder,
+/// another in a new group, or out of the group it is in.
+fn grouping(session: &Session, tab: &Tab) -> Item {
+    match (tab.is_pinned(), session.group_of(tab.id())) {
+        (true, _) => Item::new("New folder with tab", Action::GroupTab),
+        (false, Some(_)) => Item::new("Remove from group", Action::RemoveFromGroup),
+        (false, None) => Item::new("New group with tab", Action::GroupTab),
+    }
 }
 
 /// The actions that name a tab: renaming it, and taking its name back
@@ -332,6 +354,7 @@ mod tests {
                     row("Reload", true),
                     row("Duplicate", true),
                     row("Pin", true),
+                    row("New group with tab", true),
                     row("Copy address", true),
                     row("Open in split view", true),
                     row("Add to favorites", true),
@@ -349,8 +372,9 @@ mod tests {
         let tab = session.tab(tabs[0]).expect("a tab of the session");
         let groups = groups(&session, tab);
         assert_eq!(groups[0][2].action, Action::PinTab);
+        assert_eq!(groups[0][3].action, Action::GroupTab);
         assert_eq!(
-            groups[0][3].action,
+            groups[0][4].action,
             Action::Copy {
                 text: "https://example.org/".into(),
                 told: "Link copied"
@@ -388,6 +412,7 @@ mod tests {
                     row("Reload", true),
                     row("Duplicate", true),
                     row("Pin", true),
+                    row("Group 3 tabs", true),
                     row("Copy addresses", true),
                     row("Open in split view", true),
                     row("Add to favorites", true),
@@ -401,8 +426,9 @@ mod tests {
         );
         // The addresses of the pages, one a line; a built-in page has none.
         let groups = picked_groups(&session, &tabs, None);
+        assert_eq!(groups[0][3].action, Action::GroupTab);
         assert_eq!(
-            groups[0][3].action,
+            groups[0][4].action,
             Action::Copy {
                 text: "https://example.org/\nhttps://example.com/".into(),
                 told: "Links copied"
@@ -418,12 +444,15 @@ mod tests {
         session.pin(tabs[0]);
         let picked = shown_picked(&session, &tabs, None);
         assert_eq!(picked[0][2], row("Pin", true));
-        assert_eq!(picked[0][4], row("Open in split view", false));
+        // Pinned tabs and others make neither a folder nor a group.
+        assert_eq!(picked[0][3], row("Group 3 tabs", false));
+        assert_eq!(picked[0][5], row("Open in split view", false));
         session.pin(tabs[1]);
         session.pin(tabs[2]);
         let picked = shown_picked(&session, &tabs, None);
         assert_eq!(picked[0][2], row("Unpin", true));
-        assert_eq!(picked[0][4], row("Open in split view", true));
+        assert_eq!(picked[0][3], row("New folder with 3 tabs", true));
+        assert_eq!(picked[0][5], row("Open in split view", true));
         // Muted all, they are let be heard together.
         assert_eq!(
             shown_picked(&session, &tabs, Some(true))[1][0],
@@ -507,6 +536,7 @@ mod tests {
                 row("Reload", false),
                 row("Duplicate", true),
                 row("Pin", true),
+                row("New group with tab", true),
                 row("Copy address", true),
                 row("Open in split view", true),
                 row("Add to favorites", true),
@@ -555,6 +585,7 @@ mod tests {
                 row("Reload", false),
                 row("Duplicate", false),
                 row("Pin", true),
+                row("New group with tab", true),
                 row("Copy address", false),
                 row("Open in split view", true),
                 row("Add to favorites", true),
@@ -583,6 +614,9 @@ mod tests {
         let groups = groups(&session, tab);
         assert_eq!(groups[0][2].label.as_ref(), "Unpin");
         assert_eq!(groups[0][2].action, Action::UnpinTab);
+        // It makes a folder, as the others make a group.
+        assert_eq!(groups[0][3].label.as_ref(), "New folder with tab");
+        assert_eq!(groups[0][3].action, Action::GroupTab);
         // It is closed as any tab is.
         assert_eq!(shown(&session, tabs[1])[1][1], row("Close", true));
     }
@@ -676,7 +710,7 @@ mod tests {
     #[test]
     fn a_tab_is_split_with_the_active_one_and_the_active_one_with_a_new_tab() {
         let (mut session, tabs) = session_of(&["a", "b", "c"]);
-        let split_item = |session: &Session, tab: TabId| shown(session, tab)[0][4].clone();
+        let split_item = |session: &Session, tab: TabId| shown(session, tab)[0][5].clone();
         assert_eq!(
             split_item(&session, tabs[2]),
             row("Split with new tab", true)
@@ -686,7 +720,7 @@ mod tests {
             row("Open in split view", true)
         );
         let tab = session.tab(tabs[0]).expect("a tab of the session");
-        assert_eq!(groups(&session, tab)[0][4].action, Action::SplitWith);
+        assert_eq!(groups(&session, tab)[0][5].action, Action::SplitWith);
         // A pinned tab is split with pinned tabs alone.
         session.pin(tabs[0]);
         assert_eq!(
@@ -700,13 +734,13 @@ mod tests {
         let (mut session, tabs) = session_of(&["a", "b", "c"]);
         session.split(tabs[2], tabs[1]);
         for tab in [tabs[1], tabs[2]] {
-            assert_eq!(shown(&session, tab)[0][4], row("Unsplit view", true));
+            assert_eq!(shown(&session, tab)[0][5], row("Unsplit view", true));
         }
         let tab = session.tab(tabs[1]).expect("a tab of the session");
-        assert_eq!(groups(&session, tab)[0][4].action, Action::Unsplit);
+        assert_eq!(groups(&session, tab)[0][5].action, Action::Unsplit);
         // The active tab's split takes it.
         assert_eq!(
-            shown(&session, tabs[0])[0][4],
+            shown(&session, tabs[0])[0][5],
             row("Open in split view", true)
         );
     }
@@ -717,19 +751,19 @@ mod tests {
         session.split(tabs[0], tabs[1]);
         session.join_split(tabs[0], tabs[2], browser_core::Edge::Right);
         assert_eq!(
-            shown(&session, tabs[1])[0][4..6],
+            shown(&session, tabs[1])[0][5..7],
             [
                 row("Remove from split view", true),
                 row("Unsplit view", true)
             ]
         );
         let tab = session.tab(tabs[1]).expect("a tab of the session");
-        assert_eq!(groups(&session, tab)[0][4].action, Action::LeaveSplit);
+        assert_eq!(groups(&session, tab)[0][5].action, Action::LeaveSplit);
         // Four are as many as a split has.
         session.join_split(tabs[0], tabs[3], browser_core::Edge::Right);
         session.activate(tabs[0]);
         assert_eq!(
-            shown(&session, tabs[4])[0][4],
+            shown(&session, tabs[4])[0][5],
             row("Open in split view", false)
         );
     }
@@ -778,17 +812,33 @@ mod tests {
         let (mut session, _) = session_of(&["https://example.org/"]);
         let private = session.open_private("https://example.com/", Placement::End, true);
         assert_eq!(
-            shown(&session, private)[0][5],
+            shown(&session, private)[0][6],
             row("Add to favorites", false)
         );
         let tab = session.tab(private).expect("a tab");
-        assert_eq!(groups(&session, tab)[0][5].action, Action::AddToFavorites);
+        assert_eq!(groups(&session, tab)[0][6].action, Action::AddToFavorites);
+    }
+
+    #[test]
+    fn a_tab_in_a_group_is_taken_out_of_it_from_its_menu() {
+        let (mut session, tabs) = session_of(&["a", "b"]);
+        session.group_tabs(&[tabs[0]]).expect("a group");
+        assert_eq!(
+            shown(&session, tabs[0])[0][3],
+            row("Remove from group", true)
+        );
+        let tab = session.tab(tabs[0]).expect("a tab");
+        assert_eq!(groups(&session, tab)[0][3].action, Action::RemoveFromGroup);
+        assert_eq!(
+            shown(&session, tabs[1])[0][3],
+            row("New group with tab", true)
+        );
     }
 
     #[test]
     fn a_tab_is_renamed_from_its_menu_and_its_name_taken_back_once_it_has_one() {
         let (mut session, tabs) = session_of(&["https://example.org/"]);
-        let naming = |session: &Session| shown(session, tabs[0])[0][8..].to_vec();
+        let naming = |session: &Session| shown(session, tabs[0])[0][9..].to_vec();
         assert_eq!(naming(&session), [row("Rename", true)]);
         session.rename_tab(tabs[0], "Docs");
         assert_eq!(
@@ -796,6 +846,6 @@ mod tests {
             [row("Rename", true), row("Reset name", true)]
         );
         let tab = session.tab(tabs[0]).expect("a tab");
-        assert_eq!(groups(&session, tab)[0][9].action, Action::ResetTabName);
+        assert_eq!(groups(&session, tab)[0][10].action, Action::ResetTabName);
     }
 }

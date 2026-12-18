@@ -1472,6 +1472,8 @@ mod tests {
         Command::NewNote,
         Command::AddPageToNotes,
         Command::ExportNotes,
+        // Chrome and Edge have none for a new group.
+        Command::GroupTab,
     ];
 
     #[test]

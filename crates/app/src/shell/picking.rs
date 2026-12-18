@@ -10,6 +10,8 @@
 //! - a key's command about one tab acts on all of them (see
 //!   [`crate::aimed_tab::spread`]): the tab the key is aimed at, or the
 //!   active tab, is among them;
+//! - they are put in a new group together, or in a new folder when they
+//!   are pinned, from their menu or with the command;
 //! - dragged, it carries the others along: they stand together where it is
 //!   let go, in their order, of its kind (see [`Session::gather`]), go to
 //!   the space whose mark it is let go on, become favorites, or make a
@@ -156,6 +158,7 @@ impl Shell {
             }
             Command::ToggleFavorite => Action::AddToFavorites,
             Command::SplitView => Action::SplitWith,
+            Command::GroupTab => Action::GroupTab,
             Command::PutTabToSleep => Action::SleepTab,
             Command::ToggleMuted => Action::ToggleMuted,
             Command::Reload => Action::ReloadTab,
@@ -294,6 +297,7 @@ impl Shell {
                 }
             }
             Action::SplitWith => self.split_picked(&tabs, cx),
+            Action::GroupTab => self.group_tabs(&tabs, cx),
             Action::Copy { text, told } => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
                 if let Some(tab) = self.session.in_view_id() {

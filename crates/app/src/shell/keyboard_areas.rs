@@ -81,33 +81,21 @@ impl Shell {
                 }
             }
         }
-        // The pinned tabs as their outline has them, a tab that a closed
-        // folder holds left out; without folders, at the top of the tabs.
-        let rows = session.pinned_rows();
-        let tab = |id, depth| Line::new(Spot::Tab(id), depth, Kind::Tab);
-        if rows.is_empty() {
-            lines.extend(session.tabs().iter().map(|listed| tab(listed.id(), 0)));
-        } else {
-            for row in rows {
-                lines.push(match row {
-                    OutlineRow::Tab { id, depth } => tab(id, depth),
-                    OutlineRow::Folder { folder, depth, .. } => Line::new(
-                        Spot::Folder(folder.id()),
-                        depth,
-                        Kind::Folder {
-                            open: folder.is_open(),
-                        },
-                    ),
-                });
-            }
-            lines.extend(
-                session
-                    .tabs()
-                    .iter()
-                    .filter(|listed| !listed.is_pinned())
-                    .map(|listed| tab(listed.id(), 0)),
-            );
-        }
+        // The pinned tabs as their outline has them, then the others as
+        // theirs has them, a tab that a closed folder or group holds left
+        // out.
+        let line = |row| match row {
+            OutlineRow::Tab { id, depth } => Line::new(Spot::Tab(id), depth, Kind::Tab),
+            OutlineRow::Folder { folder, depth, .. } => Line::new(
+                Spot::Folder(folder.id()),
+                depth,
+                Kind::Folder {
+                    open: folder.is_open(),
+                },
+            ),
+        };
+        lines.extend(session.pinned_rows().into_iter().map(line));
+        lines.extend(session.group_rows().into_iter().map(line));
         // The row that opens a tab, where the layout puts it: after the
         // tabs, or before them.
         let placed = &self.browser.read(cx).layout().sidebar;
