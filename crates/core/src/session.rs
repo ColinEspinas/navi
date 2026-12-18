@@ -49,7 +49,7 @@ pub use folders::{
 };
 pub use saved::{Brought, ClosedTabView};
 use serde::{Deserialize, Serialize};
-pub use split::{Arrangement, Edge, GridShares, MOST_TABS, Split, SplitSnapshot};
+pub use split::{Arrangement, Edge, GridShares, JoinRefusal, MOST_TABS, Split, SplitSnapshot};
 use std::sync::{
     Arc,
     atomic::{AtomicU64, Ordering},

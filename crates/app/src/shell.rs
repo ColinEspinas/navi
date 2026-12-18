@@ -1563,7 +1563,7 @@ impl Shell {
             Intent::Close(tab) => self.close_tab(tab),
             Intent::MoveTab(tab, position) => self.session.move_to(tab, position),
             Intent::ResizeSplit(tab, shares) => self.session.resize_split(tab, &shares),
-            Intent::Split(asked) => self.on_split(asked),
+            Intent::Split(asked) => self.on_split(asked, cx),
             Intent::ResetSidebarWidth => {
                 self.sidebar_folded = false;
                 self.sidebar_dragged = None;

@@ -63,8 +63,8 @@ pub use key_context::KeyContext;
 pub use keymap::{Chord, KeyChanges, KeyQuery, Keyboard, Keymap, NotGivable};
 pub use permissions::Permissions;
 pub use session::{
-    Arrangement, Edge, FolderId, GridShares, NEW_FOLDER, PinnedPlace, PinnedRow, Placement,
-    Session, Space, SpaceId, Split, Tab, TabId, TabIds, place_between,
+    Arrangement, Edge, FolderId, GridShares, JoinRefusal, NEW_FOLDER, PinnedPlace, PinnedRow,
+    Placement, Session, Space, SpaceId, Split, Tab, TabId, TabIds, place_between,
 };
 pub use settings::Settings;
 pub use space::{SpaceColor, SpaceIcon, StorageId};

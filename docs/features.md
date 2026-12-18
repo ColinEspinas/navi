@@ -322,12 +322,20 @@ version see the [README](../README.md); for how it is built, see
   right of the tab in view; "Split with new tab" in the menu of the tab in
   view, or the "Split view" command (`Alt+Shift+V`), shows a new tab there,
   with the command bar open in it. A tab dragged from the sidebar or the
-  tab strip over the page joins the tabs in view at the edge it is let go
-  nearest: at their side from the left or the right, over or under them
-  from the top or the bottom. While it is carried, a tinted frame shows
-  where its pane would be, gliding from edge to edge (only fading with
-  reduced motion); a fourth tab let go across a line of three makes the
-  grid, and over a full split nothing is shown. Two open from the tab that
+  tab strip over the page joins the tabs in view, as in Arc and Zen, by
+  the edge of the pane it is let go nearest: over a page alone, at its
+  side from the left or the right, over or under it from the top or the
+  bottom; over a pane of a split, beside that pane on that side, along
+  the split's line (the left or right half of a pane in a row, the top or
+  bottom of one in a column), or at that end of the split across it. A
+  fourth tab let go across a line of three makes the grid. A tab of the
+  split moves to where it is let go, and in a grid changes places with
+  the pane it is let go on; a tab of another split leaves it. While it is
+  carried, a tinted frame shows where its pane would be, gliding from
+  place to place (only fading with reduced motion). Where it cannot join
+  nothing is shown, and letting it go there says why: the split is full,
+  a favorite can't be split, a tab of another space or of the other kind
+  (pinned or not) can't join. Two open from the tab that
   was alone, and close back to one, in one move; each page is put in its
   place once its frame is there. A divider between each two panes resizes
   them, down to a size a page can still be read in, and a double click on

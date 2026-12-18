@@ -1,17 +1,20 @@
 //! A tab carried from the list over the page area joins the tabs in view
-//! there, as in Arc and Vivaldi: let go nearer the left or the right edge
-//! it stands at that side of them, nearer the top or the bottom over or
-//! under them (see [`browser_core::Session::join_split`]).
+//! there, as in Arc and Zen: let go over a pane, nearer its left or its
+//! right edge in a row, its top or its bottom in a column, it stands beside
+//! that pane on that side; nearer an edge across the line, at that end of
+//! the split; over a page alone, at that side of it, or over or under it
+//! (see [`browser_core::Session::drop_into_split`]). A tab of the split
+//! moves to where it is let go.
 //!
 //! While it is carried, where it would land is drawn over the page area: a
 //! tinted frame where its pane would be, which follows the pointer from one
-//! edge to another. It fades in and out; reduced motion drops its travel
+//! place to another. It fades in and out; reduced motion drops its travel
 //! and keeps the fade. Over a split that is full, or for a tab that cannot
-//! join it, nothing is drawn and letting go does nothing.
+//! join it, nothing is drawn, and letting go tells why.
 
 use super::{
     Intent, IntentHandler, Shell,
-    split::{self, SplitAsk},
+    split::{self, Dropping, SplitAsk},
 };
 use crate::tab_drag;
 use fndn::{
@@ -43,10 +46,9 @@ impl Shell {
         cx: &mut App,
     ) -> AnyElement {
         // Where the tab's pane would be, as fractions of the page area.
-        let place = self.split_view.dropping.and_then(|(tab, edge)| {
-            let active = self.session.active_id()?;
-            let joined = self.session.split_if_joined(active, tab, edge)?;
-            let at = joined.tabs().position(|joining| joining == tab)?;
+        let place = self.split_view.dropping.and_then(|dropping| {
+            let joined = self.joined_if_dropped(dropping)?;
+            let at = joined.tabs().position(|joining| joining == dropping.tab)?;
             split::pane_place(&joined, at)
         });
         let shown = motion::follow(
@@ -112,31 +114,29 @@ impl Shell {
                 shell
                     .update(cx, |shell, cx| {
                         let dropping = at.and_then(|(tab, pointer, size)| {
-                            let edge = split::nearest_edge(pointer, size);
                             let active = shell.session.active_id()?;
-                            shell
-                                .session
-                                .split_if_joined(active, tab, edge)
-                                .map(|_| (tab, edge))
+                            let places = split::pane_places(shell.session.split_of(active), active);
+                            let (onto, edge) = split::drop_target(&places, pointer, size)?;
+                            Some(Dropping { tab, onto, edge })
                         });
                         if shell.split_view.dropping != dropping {
                             shell.split_view.dropping = dropping;
                             cx.notify();
                         }
-                        dropping.is_some()
+                        dropping.is_some_and(|dropping| shell.joined_if_dropped(dropping).is_some())
                     })
                     .unwrap_or(false)
             }
         };
+        // Let go where it cannot join, the shell says why.
         let take = move |tab, window: &mut Window, cx: &mut App| {
-            let edge = shell
+            let dropping = shell
                 .update(cx, |shell, _| shell.split_view.dropping.take())
                 .ok()
                 .flatten()
-                .filter(|(dropped, _)| *dropped == tab)
-                .map(|(_, edge)| edge);
-            if let Some(edge) = edge {
-                on_intent(Intent::Split(SplitAsk::Join(tab, edge)), window, cx);
+                .filter(|dropping| dropping.tab == tab);
+            if let Some(dropping) = dropping {
+                on_intent(Intent::Split(SplitAsk::Join(dropping)), window, cx);
             }
         };
         let area = div()
@@ -149,5 +149,12 @@ impl Shell {
             .child(page)
             .children(frame);
         tab_drag::carried_over(area, TAKER, over, take).into_any_element()
+    }
+
+    /// The split the tab carried would make where it is over the page area,
+    /// if it may join there.
+    fn joined_if_dropped(&self, dropping: Dropping) -> Option<browser_core::Split> {
+        let Dropping { tab, onto, edge } = dropping;
+        self.session.split_if_dropped(onto, tab, edge).ok()
     }
 }

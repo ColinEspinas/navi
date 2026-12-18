@@ -15,7 +15,7 @@
 //! A grid comes and goes at once.
 
 use super::{GUTTER, Intent, IntentHandler, Listing, Shell};
-use browser_core::{Arrangement, BuiltIn, Edge, GridShares, Placement, TabId};
+use browser_core::{Arrangement, BuiltIn, Edge, GridShares, JoinRefusal, Placement, TabId};
 use fndn::{
     ActiveTheme as _,
     motion::{self, Timing, faded},
@@ -48,9 +48,9 @@ pub(super) struct SplitView {
     settled: bool,
     /// A divider is being dragged.
     dragging: bool,
-    /// The tab carried over the page area, and the edge it would join the
-    /// tabs in view at: see [`super::split_drop`].
-    pub(super) dropping: Option<(TabId, Edge)>,
+    /// The tab carried over the page area, and the pane and the edge of it
+    /// the pointer is at: see [`super::split_drop`].
+    pub(super) dropping: Option<Dropping>,
     /// Where the frame of a tab carried over the page area was last drawn,
     /// as fractions of the area, until it has faded away.
     pub(super) drop_place: Cell<Option<[f32; 4]>>,
@@ -222,8 +222,19 @@ pub enum SplitAsk {
     /// Give the grid this tab is in these shares of its first column and
     /// first row.
     ResizeGrid(TabId, f32, f32),
-    /// Show this tab with the tabs in view, at this edge of the page area.
-    Join(TabId, Edge),
+    /// Put a tab carried over the page area in the split there: see
+    /// [`browser_core::Session::drop_into_split`].
+    Join(Dropping),
+}
+
+/// A tab carried over the page area, and where the pointer is there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Dropping {
+    pub tab: TabId,
+    /// The tab of the pane under the pointer.
+    pub onto: TabId,
+    /// The edge of that pane the pointer is nearest.
+    pub edge: Edge,
 }
 
 /// A divider, as GPUI's drag carries it: the tab of the split it resizes,
@@ -650,16 +661,19 @@ impl Shell {
         let (active, pinned) = (active.id(), active.is_pinned());
         // A favorite is no space's tab: there is no split for it to be in,
         // and a new tab would only open alone.
-        if self.session.is_favorite(active) {
-            self.tell(active, "A favorite can't be split", cx);
-            return self.settle(window, cx);
-        }
-        if self
+        let refusal = if self.session.is_favorite(active) {
+            Some(JoinRefusal::Favorite)
+        } else if self
             .session
             .split_of(active)
             .is_some_and(|split| !split.has_room())
         {
-            self.tell(active, "Split view is full", cx);
+            Some(JoinRefusal::Full)
+        } else {
+            None
+        };
+        if let Some(why) = refusal.and_then(refused) {
+            self.tell(active, why, cx);
             return self.settle(window, cx);
         }
         let tab = self
@@ -700,17 +714,20 @@ impl Shell {
     }
 
     /// Does what was asked about a split.
-    pub(super) fn on_split(&mut self, asked: SplitAsk) {
+    pub(super) fn on_split(&mut self, asked: SplitAsk, cx: &mut Context<Self>) {
         match asked {
             SplitAsk::ResizeGrid(tab, column, row) => {
                 self.session.resize_grid(tab, column, row);
             }
-            SplitAsk::Join(tab, edge) => {
+            SplitAsk::Join(Dropping { tab, onto, edge }) => {
                 self.split_view.dropping = None;
-                if let Some(active) = self.session.active_id()
-                    && self.session.join_split(active, tab, edge)
-                {
-                    self.session.activate(tab);
+                match self.session.drop_into_split(onto, tab, edge) {
+                    Ok(()) => self.session.activate(tab),
+                    Err(refusal) => {
+                        if let Some(why) = refused(refusal) {
+                            self.tell(onto, why, cx);
+                        }
+                    }
                 }
             }
         }
@@ -769,6 +786,62 @@ pub(super) fn pane_place(split: &browser_core::Split, at: usize) -> Option<[f32;
     })
 }
 
+/// The places of the panes of the page area, as [`pane_place`] has them,
+/// with their tabs: of `split`, or of `alone`, all the area, without one.
+pub(super) fn pane_places(
+    split: Option<&browser_core::Split>,
+    alone: TabId,
+) -> Vec<(TabId, [f32; 4])> {
+    match split {
+        Some(split) => split
+            .tabs()
+            .enumerate()
+            .filter_map(|(at, tab)| Some((tab, pane_place(split, at)?)))
+            .collect(),
+        None => vec![(alone, [0., 0., 1., 1.])],
+    }
+}
+
+/// The pane a point at `at` in the page area is over, the area being `size`
+/// large and its panes at `places` (see [`pane_places`]), and the edge of
+/// that pane the point is nearest. Over a gutter, the pane nearest.
+pub(super) fn drop_target(
+    places: &[(TabId, [f32; 4])],
+    at: Point<Pixels>,
+    size: gpui::Size<Pixels>,
+) -> Option<(TabId, Edge)> {
+    let (width, height) = (
+        f32::from(size.width).max(1.),
+        f32::from(size.height).max(1.),
+    );
+    let (x, y) = (f32::from(at.x) / width, f32::from(at.y) / height);
+    // How far the point is from a place, as fractions of the area: none
+    // inside it.
+    let away = |[left, top, w, h]: [f32; 4]| {
+        let dx = (left - x).max(x - left - w).max(0.);
+        let dy = (top - y).max(y - top - h).max(0.);
+        dx.hypot(dy)
+    };
+    let (tab, [left, top, w, h]) = places
+        .iter()
+        .min_by(|a, b| away(a.1).total_cmp(&away(b.1)))?;
+    let within = Point::new(px((x - left) * width), px((y - top) * height));
+    let pane = gpui::Size::new(px(w * width), px(h * height));
+    Some((*tab, nearest_edge(within, pane)))
+}
+
+/// What the user is told when a tab does not join a split: nothing when
+/// it would have changed nothing.
+pub(super) fn refused(refusal: JoinRefusal) -> Option<&'static str> {
+    match refusal {
+        JoinRefusal::Nothing => None,
+        JoinRefusal::Favorite => Some("A favorite can't be split"),
+        JoinRefusal::OtherSpace => Some("That tab is in another space"),
+        JoinRefusal::OtherKind => Some("Pinned and unpinned tabs can't share a split"),
+        JoinRefusal::Full => Some("Split view is full"),
+    }
+}
+
 /// The edge of an area `size` large nearest a point at `at` in it.
 pub(super) fn nearest_edge(at: Point<Pixels>, size: gpui::Size<Pixels>) -> Edge {
     let (x, y) = (f32::from(at.x), f32::from(at.y));
@@ -800,6 +873,34 @@ mod tests {
         assert_eq!(nearest_edge(point(px(900.), px(250.)), area), Edge::Right);
         assert_eq!(nearest_edge(point(px(500.), px(50.)), area), Edge::Top);
         assert_eq!(nearest_edge(point(px(500.), px(450.)), area), Edge::Bottom);
+    }
+
+    #[test]
+    fn a_tab_carried_over_a_split_lands_by_the_edge_of_the_pane_it_is_over() {
+        let (a, b, c) = (TabId::from_u64(1), TabId::from_u64(2), TabId::from_u64(3));
+        // A row of three: a half, then two quarters.
+        let places = [
+            (a, [0., 0., 0.5, 1.]),
+            (b, [0.5, 0., 0.25, 1.]),
+            (c, [0.75, 0., 0.25, 1.]),
+        ];
+        let area = size(px(1000.), px(500.));
+        let at = |x: f32, y: f32| drop_target(&places, point(px(x), px(y)), area);
+        assert_eq!(at(100., 250.), Some((a, Edge::Left)));
+        assert_eq!(at(400., 250.), Some((a, Edge::Right)));
+        assert_eq!(at(560., 250.), Some((b, Edge::Left)));
+        assert_eq!(at(700., 250.), Some((b, Edge::Right)));
+        assert_eq!(at(880., 10.), Some((c, Edge::Top)));
+        assert_eq!(at(880., 495.), Some((c, Edge::Bottom)));
+        // Past the area, the pane nearest.
+        assert_eq!(at(1010., 250.), Some((c, Edge::Right)));
+        // A page alone is all the area.
+        let alone = pane_places(None, a);
+        assert_eq!(
+            drop_target(&alone, point(px(500.), px(20.)), area),
+            Some((a, Edge::Top))
+        );
+        assert_eq!(drop_target(&[], point(px(0.), px(0.)), area), None);
     }
 
     #[test]
