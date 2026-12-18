@@ -502,6 +502,15 @@ function context() {
       commandHandler = run;
       host.listen();
     },
+    layoutOptions() {
+      return JSON.parse(host.layoutOptions());
+    },
+    openOverlay(view) {
+      host.openOverlay(words("cx.openOverlay", view, "the view"));
+    },
+    closeOverlay() {
+      host.closeOverlay();
+    },
     log(...parts) {
       host.log(parts.map((part) => (typeof part === "string" ? part : JSON.stringify(part))).join(" "));
     },

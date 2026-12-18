@@ -668,6 +668,30 @@ fn lend<'js>(ctx: &Ctx<'js>, shared: &Rc<Shared>) -> rquickjs::Result<()> {
     )?;
     let shared_ = shared.clone();
     navi.set(
+        "layoutOptions",
+        Function::new(ctx.clone(), move || {
+            // They change with the window: the view is drawn again then.
+            shared_.read_window.set(true);
+            shared_.host.borrow().layout_options()
+        })?,
+    )?;
+    let shared_ = shared.clone();
+    navi.set(
+        "openOverlay",
+        Function::new(ctx.clone(), move |ctx: Ctx<'js>, view: String| {
+            let opened = shared_.host.borrow_mut().open_overlay(&view);
+            opened.map_err(|why| Exception::throw_type(&ctx, &format!("cx.openOverlay: {why}")))
+        })?,
+    )?;
+    let shared_ = shared.clone();
+    navi.set(
+        "closeOverlay",
+        Function::new(ctx.clone(), move || {
+            shared_.host.borrow_mut().close_overlay()
+        })?,
+    )?;
+    let shared_ = shared.clone();
+    navi.set(
         "storeGet",
         Function::new(ctx.clone(), move |key: String| {
             let stored = shared_.host.borrow().read_store();

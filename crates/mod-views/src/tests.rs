@@ -18,6 +18,9 @@ struct Asked {
     tabs: Vec<Tab>,
     toasts: Vec<(String, Option<String>)>,
     fetched: Vec<(u32, Request)>,
+    /// The views opened over the window, and how often it was closed.
+    overlays: Vec<String>,
+    closed: usize,
 }
 
 #[derive(Clone, Default)]
@@ -59,6 +62,22 @@ impl Host for TestHost {
 
     fn log(&self, message: &str) {
         self.0.borrow_mut().logged.push(message.to_string());
+    }
+
+    fn layout_options(&self) -> String {
+        r#"{ "compact": true, "density": "tight" }"#.to_string()
+    }
+
+    fn open_overlay(&mut self, view: &str) -> Result<(), String> {
+        if view != "notes" {
+            return Err(format!("the mod has no popover or dialog {view:?}"));
+        }
+        self.0.borrow_mut().overlays.push(view.to_string());
+        Ok(())
+    }
+
+    fn close_overlay(&mut self) {
+        self.0.borrow_mut().closed += 1;
     }
 
     fn knows_icon(&self, name: &str) -> bool {
@@ -168,6 +187,37 @@ fn a_script_describes_its_view_as_a_tree() {
         Node::Text { text, tone: crate::Tone::Muted, size: crate::TextSize::Xs, .. }
             if text == "Clicked 0 times"
     ));
+}
+
+#[test]
+fn a_view_reads_the_options_of_the_layout_and_opens_another_over_the_window() {
+    let (mut view, host) = load(
+        r#"
+        import { View, stack, item } from "navi";
+
+        export default class extends View {
+          render(cx) {
+            const { compact, density } = cx.layoutOptions();
+            return stack(
+              item({ label: compact ? "Compact, " + density : "Roomy", onClick: () => cx.openOverlay("notes") }),
+              item({ label: "Close", onClick: () => cx.closeOverlay() }),
+              item({ label: "Wrong", onClick: () => cx.openOverlay("nothing") }),
+            );
+          }
+        }
+        "#,
+    );
+    let tree = rendered(&mut view);
+    assert!(matches!(
+        &tree.children()[0],
+        Node::Item { label, .. } if label == "Compact, tight"
+    ));
+    view.handle(click(&tree, 0)).expect("handled");
+    view.handle(click(&tree, 1)).expect("handled");
+    let refused = view.handle(click(&tree, 2)).expect_err("refused");
+    assert!(refused.to_string().contains("cx.openOverlay"), "{refused}");
+    assert_eq!(host.0.borrow().overlays, ["notes"]);
+    assert_eq!(host.0.borrow().closed, 1);
 }
 
 #[test]

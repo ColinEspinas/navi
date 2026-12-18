@@ -65,6 +65,23 @@ pub trait Host {
     /// Whether fndn has an icon of this name.
     fn knows_icon(&self, name: &str) -> bool;
 
+    /// The values of the options of the window's layout, by key: a JSON
+    /// object of switches (`true` or `false`) and choices (the value
+    /// chosen).
+    fn layout_options(&self) -> String {
+        "{}".to_string()
+    }
+
+    /// Opens the view `view` of the same mod over the window, as the
+    /// popover or the dialog its mod says it is. Says why not when it
+    /// cannot be opened.
+    fn open_overlay(&mut self, view: &str) -> Result<(), String> {
+        Err(format!("there is no view {view:?} to open over the window"))
+    }
+
+    /// Closes the view of the mod that is open over the window, if any.
+    fn close_overlay(&mut self) {}
+
     /// Tells the user `text` for a moment, as the browser tells its own
     /// notices, with a button for `action` when there is one: pressed, it
     /// is handed back with [`View::toast_action`](crate::View::toast_action).

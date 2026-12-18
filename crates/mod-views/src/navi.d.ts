@@ -107,8 +107,14 @@ declare module "navi" {
       address: string,
       options?: { method?: Method; headers?: { [name: string]: string }; body?: string },
     ): Promise<Answer>;
-    /** Opens an `http` or `https` address in a new tab. */
+    /** Opens an `http` or `https` address in a new tab, or a page of the mod, `about:mod/<mod>/<view>`. */
     open(address: string): void;
+    /** The values of the options of the window's layout, by key: drawn again when they change. */
+    layoutOptions(): { [key: string]: boolean | string };
+    /** Opens another view of the mod, a `popover` or a `dialog`, over the window. */
+    openOverlay(view: string): void;
+    /** Closes the view open over the window. */
+    closeOverlay(): void;
     /** Writes to the browser's log, under the mod's id. */
     log(...values: unknown[]): void;
     /** What the view keeps, 64 KiB at most in all, shared by the mod's views in every window. */
