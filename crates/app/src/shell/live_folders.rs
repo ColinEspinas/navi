@@ -160,6 +160,12 @@ async fn keep_filled(
 ) {
     let executor = cx.background_executor().clone();
     executor.timer(FIRST_LOOK).await;
+    if shell
+        .update(cx, |shell, cx| shell.ask_live_icons(cx))
+        .is_err()
+    {
+        return;
+    }
     loop {
         let Ok(next) = shell.update(cx, |shell, cx| shell.next_live_fetch(cx)) else {
             return;
@@ -222,18 +228,31 @@ fn feed_problem(error: &FeedError) -> String {
     }
 }
 
-/// The address the user typed, as a web address: `https://` is put before
-/// one typed without its scheme.
+/// The address the user typed, as a web address. One typed without its
+/// scheme is taken as HTTPS, as the command bar takes it, but for this
+/// machine and a bare IP address, which are taken as HTTP.
 fn typed_address(typed: &str) -> Result<String, &'static str> {
     let typed = typed.trim();
     if typed.is_empty() {
         return Err("Type an address");
     }
-    let with_scheme = match typed.contains("://") {
-        true => typed.to_string(),
-        false => format!("https://{typed}"),
+    let parsed = match typed.contains("://") {
+        true => url::Url::parse(typed),
+        false => url::Url::parse(&format!("https://{typed}")).map(|mut url| {
+            let local = match url.host() {
+                Some(url::Host::Domain(name)) => {
+                    name.eq_ignore_ascii_case("localhost") || name.ends_with(".localhost")
+                }
+                Some(url::Host::Ipv4(_) | url::Host::Ipv6(_)) => true,
+                None => false,
+            };
+            if local {
+                let _ = url.set_scheme("http");
+            }
+            url
+        }),
     };
-    match url::Url::parse(&with_scheme) {
+    match parsed {
         Ok(url) if matches!(url.scheme(), "http" | "https") && url.host().is_some() => {
             Ok(url.to_string())
         }
@@ -452,6 +471,14 @@ impl Shell {
     /// The live folders changed: they are drawn again, saved a little
     /// later, and the icons of their sites asked for.
     fn live_changed(&mut self, cx: &mut Context<Self>) {
+        self.ask_live_icons(cx);
+        self.schedule_save(cx);
+        cx.notify();
+    }
+
+    /// Asks for the icons of the sites of the live folders that no page
+    /// gave one for.
+    fn ask_live_icons(&mut self, cx: &mut Context<Self>) {
         let sites: Vec<String> = self
             .session
             .spaces()
@@ -462,8 +489,6 @@ impl Shell {
         for site in sites {
             self.ask_live_icon(&site, cx);
         }
-        self.schedule_save(cx);
-        cx.notify();
     }
 
     /// The next feed to fetch, and what to ask its server: those the user
@@ -839,6 +864,14 @@ mod tests {
         assert_eq!(
             typed_address("  http://blog.example ").as_deref(),
             Ok("http://blog.example/")
+        );
+        assert_eq!(
+            typed_address("localhost:8080/feed").as_deref(),
+            Ok("http://localhost:8080/feed")
+        );
+        assert_eq!(
+            typed_address("192.168.1.2/rss").as_deref(),
+            Ok("http://192.168.1.2/rss")
         );
         assert_eq!(typed_address(""), Err("Type an address"));
         assert_eq!(
