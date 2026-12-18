@@ -18,7 +18,14 @@ pub struct Entry {
     /// It is the chosen one of a set: the system marks it.
     pub chosen: bool,
     /// The groups of the sub-menu it opens; none when it opens none.
-    pub sub_menu: Vec<Vec<Entry>>,
+    pub sub_menu: Vec<Group>,
+}
+
+/// A group of a sub-menu, under a heading when it has one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Group {
+    pub heading: Option<String>,
+    pub entries: Vec<Entry>,
 }
 
 /// What was chosen in a menu the system showed: only where the system
@@ -90,7 +97,7 @@ pub fn pop_up(
 
 #[cfg(target_os = "macos")]
 mod mac {
-    use super::{Chosen, Entry};
+    use super::{Chosen, Entry, Group};
     use futures::channel::oneshot;
     use gpui::{Pixels, Point, Window};
     use objc2::{
@@ -194,7 +201,15 @@ mod mac {
         // every object is asked what its class answers; and the menu is
         // kept until the call that shows it returns.
         unsafe {
-            let menu = menu_of(this, &asked.groups, None);
+            let groups: Vec<Group> = asked
+                .groups
+                .iter()
+                .map(|entries| Group {
+                    heading: None,
+                    entries: entries.clone(),
+                })
+                .collect();
+            let menu = menu_of(this, &groups, None);
             // The shell counts from the top of the window; the view, as the
             // system has it, from the bottom.
             let Some(view) = asked.view.as_ref() else {
@@ -222,7 +237,7 @@ mod mac {
     /// On the main thread, `target` a live object that answers `chose:`.
     unsafe fn menu_of(
         target: &AnyObject,
-        groups: &[Vec<Entry>],
+        groups: &[Group],
         of: Option<usize>,
     ) -> Retained<AnyObject> {
         // SAFETY: as the caller says; every object is asked what its class
@@ -233,12 +248,35 @@ mod mac {
             let _: () = msg_send![&*menu, setAutoenablesItems: false];
             let no_key = NSString::new();
             let mut line = 0usize;
-            for (group, entries) in groups.iter().enumerate() {
-                if group > 0 {
+            for (at, group) in groups.iter().enumerate() {
+                if at > 0 {
                     let rule: Retained<AnyObject> = msg_send![class!(NSMenuItem), separatorItem];
                     let _: () = msg_send![&*menu, addItem: &*rule];
                 }
-                for entry in entries {
+                if let Some(heading) = &group.heading {
+                    let title = NSString::from_str(heading);
+                    // macOS 14 has headings of its own; before it, a line
+                    // that cannot be chosen says the same.
+                    let has_headings: bool = msg_send![
+                        class!(NSMenuItem),
+                        respondsToSelector: sel!(sectionHeaderWithTitle:)
+                    ];
+                    let item: Retained<AnyObject> = if has_headings {
+                        msg_send![class!(NSMenuItem), sectionHeaderWithTitle: &*title]
+                    } else {
+                        let item: Allocated<AnyObject> = msg_send![class!(NSMenuItem), alloc];
+                        let item: Retained<AnyObject> = msg_send![
+                            item,
+                            initWithTitle: &*title,
+                            action: std::ptr::null::<u8>(),
+                            keyEquivalent: &*no_key,
+                        ];
+                        let _: () = msg_send![&*item, setEnabled: false];
+                        item
+                    };
+                    let _: () = msg_send![&*menu, addItem: &*item];
+                }
+                for entry in &group.entries {
                     let title = NSString::from_str(&entry.label);
                     let item: Allocated<AnyObject> = msg_send![class!(NSMenuItem), alloc];
                     let opens = !entry.sub_menu.is_empty() && of.is_none();

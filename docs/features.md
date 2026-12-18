@@ -194,7 +194,7 @@ version see the [README](../README.md); for how it is built, see
   every window with it (`⌘Q` on a Mac).
 - Moving a tab to another window: the tab menu's "Move to" has "New
   window" and the other windows of its kind, each named after its space and
-  its tab in view ("Window “Work: GitHub”"); "Move tab to new window" in the
+  its tab in view ("Work: GitHub"); "Move tab to new window" in the
   command bar does the first. The page goes as it is, with its history,
   what was typed in it and its downloads; what it was asking is asked
   again in the window it goes to. A pinned tab or favorite, in every window
@@ -336,9 +336,10 @@ version see the [README](../README.md); for how it is built, see
   opens the same kind of menu for that tab, which need not be the one in
   view. It holds what is done to a tab often: copy its address, duplicate
   it, rename it; pin or unpin it, add it to favorites, split it, take it
-  out of its group, and "Move to", a sub-menu with the other spaces, a new
-  group (a new folder for a pinned tab) and its site claimed for its
-  space; mute it while its page plays, put it to sleep; close it, or close
+  out of its group, and "Move to", a sub-menu with the other spaces, the
+  windows, a new group (a new folder for a pinned tab), each kind under
+  its heading ("Spaces", "Windows", "Group" or "Folder"), and its site
+  claimed for its space; mute it while its page plays, put it to sleep; close it, or close
   every other tab that is not pinned. What cannot be done to the tab is
   not shown. What is done now and then is in the command bar: reloading,
   capturing, sharing as a QR code, adding as a panel, installing as an

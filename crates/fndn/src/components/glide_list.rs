@@ -14,6 +14,9 @@
 //! passes behind it and never stands on it. It is fndn's separator, a line
 //! with the same space on both sides, and it can take only a share of its
 //! room ([`GlideList::rule_present`]) while the rows it rules off come or go.
+//! A group label can stand before a row too ([`GlideList::label`]), after
+//! its rule when it has one: fndn's group label, which names the rows after
+//! it and is passed over by the highlight as a rule is.
 //!
 //! Rows are all as tall as each other, which is what lets the list place the
 //! highlight before it has been laid out. Once it has, the highlight stands
@@ -29,9 +32,9 @@ use crate::{
     tokens,
 };
 use gpui::{
-    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    RenderOnce, ScrollHandle, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, ElementId, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, RenderOnce, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use std::rc::Rc;
 
@@ -50,6 +53,8 @@ pub struct GlideList {
     /// The next row added has a rule before it, which takes this share of
     /// its room, or that of the row when it has none of its own.
     rule_due: Option<Option<f32>>,
+    /// The next row added has this group label before it.
+    label_due: Option<SharedString>,
     rule_bleed: Pixels,
 }
 
@@ -59,6 +64,8 @@ struct Row {
     presence: f32,
     /// A rule stands before the row, and takes this share of its room.
     rule: Option<f32>,
+    /// A group label stands before the row, after its rule.
+    label: Option<SharedString>,
     /// The pointer makes nothing of the row.
     unpointed: bool,
 }
@@ -67,6 +74,14 @@ struct Row {
 /// of it.
 const RULE_LINE: f32 = 1.;
 const RULE_SPACE: f32 = tokens::SPACE_1;
+
+/// A group label: one line of the smallest type, 6 pixels above it and 4
+/// below, as fndn's recipe has it.
+const LABEL_LINE: f32 = 16.;
+const LABEL_TOP: f32 = 6.;
+const LABEL_BOTTOM: f32 = 4.;
+const LABEL_SIDE: f32 = 8.;
+const LABEL_HEIGHT: f32 = LABEL_TOP + LABEL_LINE + LABEL_BOTTOM;
 
 enum Follows {
     Pointer,
@@ -106,6 +121,7 @@ impl GlideList {
             follows: Follows::Pointer,
             on_point: None,
             rule_due: None,
+            label_due: None,
             rule_bleed: px(0.),
         }
     }
@@ -115,6 +131,14 @@ impl GlideList {
     /// of its room that this row takes of its own.
     pub fn rule(mut self) -> Self {
         self.rule_due = Some(None);
+        self
+    }
+
+    /// Puts a group label before the next row added, after its rule when it
+    /// has one: it names the rows from there to the next rule. It is not a
+    /// row: positions do not count it, and the highlight passes over it.
+    pub fn label(mut self, text: impl Into<SharedString>) -> Self {
+        self.label_due = Some(text.into());
         self
     }
 
@@ -182,6 +206,7 @@ impl GlideList {
             element: row.into_any_element(),
             presence,
             rule,
+            label: self.label_due.take(),
             unpointed: false,
         });
         self
@@ -240,6 +265,9 @@ impl RenderOnce for GlideList {
             .map(|row| {
                 if let Some(presence) = row.rule {
                     top += Self::rule_room(self.gap) * presence;
+                }
+                if row.label.is_some() {
+                    top += px(LABEL_HEIGHT) * row.presence;
                 }
                 let own = top;
                 top += pitch * row.presence;
@@ -328,7 +356,14 @@ impl RenderOnce for GlideList {
         // What the list holds, in order: the highlight when it shows, then
         // each row, after its rule when it has one.
         let layer = shown > 0.;
-        let ruled: Vec<bool> = self.rows.iter().map(|row| row.rule.is_some()).collect();
+        // How many of the list's children stand before each row: its rule
+        // and its label.
+        let leads: Vec<usize> = self
+            .rows
+            .iter()
+            .map(|row| usize::from(row.rule.is_some()) + usize::from(row.label.is_some()))
+            .collect();
+        let ink_2 = cx.theme().colors().ink_2;
         let measure = glide.clone();
         div()
             .on_children_prepainted(move |bounds, window, cx| {
@@ -338,10 +373,10 @@ impl RenderOnce for GlideList {
                 else {
                     return;
                 };
-                let laid_out: Vec<f32> = ruled
+                let laid_out: Vec<f32> = leads
                     .iter()
-                    .filter_map(|ruled| {
-                        if *ruled {
+                    .filter_map(|leads| {
+                        for _ in 0..*leads {
                             flow.next();
                         }
                         flow.next().map(|slot| f32::from(slot.origin.y - origin))
@@ -403,6 +438,22 @@ impl RenderOnce for GlideList {
                         .bg(line)
                         .into_any_element()
                 });
+                let label = row.label.map(|text| {
+                    div()
+                        .flex_none()
+                        .h(px(LABEL_HEIGHT) * row.presence)
+                        .overflow_hidden()
+                        .when(row.presence < 1., |label| label.opacity(row.presence))
+                        .pt(px(LABEL_TOP))
+                        .px(px(LABEL_SIDE))
+                        .text_size(px(tokens::TEXT_2XS))
+                        .line_height(px(LABEL_LINE))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(ink_2)
+                        .truncate()
+                        .child(text)
+                        .into_any_element()
+                });
                 let slot = div()
                     .id(row.key)
                     .flex_none()
@@ -428,7 +479,7 @@ impl RenderOnce for GlideList {
                     })
                     .child(row.element)
                     .into_any_element();
-                rule.into_iter().chain(std::iter::once(slot))
+                rule.into_iter().chain(label).chain(std::iter::once(slot))
             }))
     }
 }

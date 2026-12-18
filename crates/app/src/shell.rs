@@ -262,9 +262,16 @@ fn system_entries(groups: &[Vec<context_menu::Item>]) -> Vec<Vec<system_menu::En
                     chosen: item.radio == Some(true),
                     sub_menu: item
                         .sub_menu
-                        .as_deref()
-                        .map(system_entries)
-                        .unwrap_or_default(),
+                        .iter()
+                        .flatten()
+                        .map(|group| system_menu::Group {
+                            heading: group.heading.as_ref().map(ToString::to_string),
+                            entries: system_entries(std::slice::from_ref(&group.items))
+                                .into_iter()
+                                .flatten()
+                                .collect(),
+                        })
+                        .collect(),
                 })
                 .collect()
         })
@@ -2076,10 +2083,9 @@ impl Shell {
                 if let Some(menu) = &mut self.menu
                     && let Some(groups) = menu
                         .item(action)
-                        .filter(|item| item.enabled)
-                        .and_then(|item| item.sub_menu.as_ref())
+                        .filter(|item| item.enabled && item.sub_menu.is_some())
                 {
-                    let highlighted = context_menu::first(groups);
+                    let highlighted = context_menu::first_in_sub_menu(groups);
                     menu.highlighted = Some(action);
                     menu.sub = Some(context_menu::OpenSubMenu {
                         of: action,

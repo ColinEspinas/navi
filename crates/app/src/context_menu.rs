@@ -173,7 +173,34 @@ pub struct Item {
     pub radio: Option<bool>,
     pub action: Action,
     /// The groups of the sub-menu it opens, when it opens one.
-    pub sub_menu: Option<Vec<Vec<Item>>>,
+    pub sub_menu: Option<Vec<Group>>,
+}
+
+/// A group of a sub-menu: its actions, ruled off from the others, under a
+/// heading that names what they are when they are of a kind the others are
+/// not (spaces, windows).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Group {
+    pub heading: Option<SharedString>,
+    pub items: Vec<Item>,
+}
+
+impl Group {
+    pub fn headed(heading: impl Into<SharedString>, items: Vec<Item>) -> Self {
+        Self {
+            heading: Some(heading.into()),
+            items,
+        }
+    }
+}
+
+impl From<Vec<Item>> for Group {
+    fn from(items: Vec<Item>) -> Self {
+        Self {
+            heading: None,
+            items,
+        }
+    }
 }
 
 /// A sub-menu open in a menu: the item that opened it, counted through the
@@ -198,8 +225,15 @@ impl Item {
 
     /// An item that opens a sub-menu of `groups`: it can be taken while
     /// one of them can.
-    pub fn sub_menu(label: impl Into<SharedString>, groups: Vec<Vec<Item>>) -> Self {
-        let enabled = groups.iter().flatten().any(|item| item.enabled);
+    pub fn sub_menu(
+        label: impl Into<SharedString>,
+        groups: impl IntoIterator<Item = impl Into<Group>>,
+    ) -> Self {
+        let groups: Vec<Group> = groups.into_iter().map(Into::into).collect();
+        let enabled = groups
+            .iter()
+            .flat_map(|group| &group.items)
+            .any(|item| item.enabled);
         Self {
             sub_menu: Some(groups),
             ..Self::new(label, Action::OpenSubMenu)
@@ -209,7 +243,15 @@ impl Item {
 
     /// The action of its sub-menu at `line`, counted through its groups.
     pub fn in_sub_menu(&self, line: usize) -> Option<&Item> {
-        self.sub_menu.iter().flatten().flatten().nth(line)
+        self.sub_items().nth(line)
+    }
+
+    /// The actions of its sub-menu, through its groups.
+    pub fn sub_items(&self) -> impl Iterator<Item = &Item> {
+        self.sub_menu
+            .iter()
+            .flatten()
+            .flat_map(|group| &group.items)
     }
 
     pub fn keys(mut self, keys: Option<impl Into<SharedString>>) -> Self {
@@ -252,6 +294,13 @@ pub fn first(groups: &[Vec<Item>]) -> Option<usize> {
     step(&items, None, true)
 }
 
+/// The first action of the sub-menu of `item` that can be taken, as
+/// [`first`] has it for a menu.
+pub fn first_in_sub_menu(item: &Item) -> Option<usize> {
+    let items: Vec<&Item> = item.sub_items().collect();
+    step(&items, None, true)
+}
+
 /// The action a letter typed in a menu goes to: the next one after `from`
 /// that can be taken and whose label starts with it, around the ends.
 /// `None` when no action does: the highlight stays where it is.
@@ -273,7 +322,7 @@ pub fn keyed(
     let pressed = event.keystroke.key.as_str();
     if let Some(sub) = sub {
         let of = items.get(sub.of)?;
-        let sub_items: Vec<&Item> = of.sub_menu.iter().flatten().flatten().collect();
+        let sub_items: Vec<&Item> = of.sub_items().collect();
         return match pressed {
             "left" | "escape" => Some(Some(Intent::CloseSubMenu)),
             "right" => Some(None),
@@ -353,13 +402,16 @@ fn line(item: &Item) -> MenuItem {
 }
 
 /// The panel of `groups`, a rule between two of them.
-fn panel_of(id: &'static str, groups: &[Vec<Item>]) -> MenuPanel {
+fn panel_of(id: &'static str, groups: &[Group]) -> MenuPanel {
     let mut panel = MenuPanel::new(id);
     for (at, group) in groups.iter().enumerate() {
         if at > 0 {
             panel = panel.separator();
         }
-        for item in group {
+        if let Some(heading) = &group.heading {
+            panel = panel.label(heading.clone());
+        }
+        for item in &group.items {
             panel = panel.item(line(item));
         }
     }

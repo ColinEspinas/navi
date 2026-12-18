@@ -286,7 +286,7 @@ new profile only.
   (`crate::aimed_tab`). In the tab menu (`crates/app/src/tab_menu.rs`),
   in the "Move to" sub-menu, after the spaces, a group of its own: "New
   window", then the other windows, each named after the space it shows and
-  its active tab ("Window “Work: GitHub”"). A pinned tab or a favorite moved so shows in
+  its active tab ("Work: GitHub", under a "Windows" heading). A pinned tab or a favorite moved so shows in
   that window, as when it is gone to there; the list does not change. A
   tab of a private window moves only among private windows, which list
   each other.
@@ -636,7 +636,7 @@ Answered:
   tabs picked together moving, private windows moving among themselves.
 - Changed from the plan: the tab menu has no flat "Move to window ▸" list.
   The menu became short with a "Move to" sub-menu (master, f171320), and
-  "New window" and the other windows ("Window “Work: GitHub”") are a group
+  "New window" and the other windows ("Work: GitHub", under a "Windows" heading) are a group
   of their own in it, after the spaces. A quit key was needed on Windows to
   keep every window (closing them one by one keeps only the last):
   `Command::Quit`, `Ctrl+Shift+Q`, `⌘Q` staying the menu bar's on a Mac.

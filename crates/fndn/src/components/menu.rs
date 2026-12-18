@@ -15,6 +15,10 @@
 //! the radio-group's control, filled for the one chosen. The menu opens and
 //! closes on a choice, so the control does not move while it shows.
 //!
+//! A group of actions can be named by a group label above it
+//! ([`MenuPanel::label`]), as a sub-menu that holds things of several
+//! kinds names each kind: not an action, never highlighted.
+//!
 //! The panel grows with its rows and does not scroll: a menu is short.
 //!
 //! A row can open a sub-menu ([`MenuItem::opens`]): it ends with a caret,
@@ -199,6 +203,7 @@ impl MenuItem {
 enum Entry {
     Item(MenuItem),
     Separator,
+    Label(SharedString),
 }
 
 #[derive(IntoElement)]
@@ -239,6 +244,13 @@ impl MenuPanel {
     /// would start or end the menu, or follow another, is not drawn.
     pub fn separator(mut self) -> Self {
         self.entries.push(Entry::Separator);
+        self
+    }
+
+    /// A group label over the actions after it, under the rule before them
+    /// when there is one. One that names no action is not drawn.
+    pub fn label(mut self, text: impl Into<SharedString>) -> Self {
+        self.entries.push(Entry::Label(text.into()));
         self
     }
 
@@ -337,16 +349,25 @@ impl RenderOnce for MenuPanel {
         }
         let mut action = 0;
         let mut rule_due = false;
+        let mut label_due = None;
         for entry in self.entries {
             let item = match entry {
                 Entry::Separator => {
                     rule_due = action > 0;
+                    label_due = None;
+                    continue;
+                }
+                Entry::Label(text) => {
+                    label_due = Some(text);
                     continue;
                 }
                 Entry::Item(item) => item,
             };
             if std::mem::take(&mut rule_due) {
                 list = list.rule();
+            }
+            if let Some(text) = label_due.take() {
+                list = list.label(text);
             }
             let on_choose = self.on_choose.clone().filter(|_| !item.disabled);
             let row = OptionRow::new(("action", action), item.label)
@@ -514,6 +535,12 @@ impl Menu {
         self
     }
 
+    /// A group label over the actions after it: see [`MenuPanel::label`].
+    pub fn label(mut self, text: impl Into<SharedString>) -> Self {
+        self.items.push(Entry::Label(text.into()));
+        self
+    }
+
     /// Called with the action chosen, counted as [`MenuPanel`] counts them.
     pub fn on_choose(mut self, handler: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
         self.on_choose = Some(Rc::new(handler));
@@ -538,7 +565,7 @@ impl RenderOnce for Menu {
                 .iter()
                 .filter_map(|entry| match entry {
                     Entry::Item(item) => Some((item.label.clone(), !item.disabled)),
-                    Entry::Separator => None,
+                    Entry::Separator | Entry::Label(_) => None,
                 })
                 .collect(),
         );
