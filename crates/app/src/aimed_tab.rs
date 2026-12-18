@@ -62,9 +62,12 @@ pub fn follows(command: Command) -> bool {
 
 /// Whether `command`, asked for with its key on a tab picked with others
 /// (see [`browser_core::TabSelection`]), acts on all the tabs picked. Naming
-/// a tab and ending its split are about that tab alone.
+/// a tab and ending its split are about that tab alone. Split view, which
+/// is about the tab in view, puts the tabs picked with it in a split of
+/// their own, as their menu's "Open in split view" does.
 pub fn spreads(command: Command) -> bool {
-    follows(command) && !matches!(command, Command::RenameTab | Command::UnsplitView)
+    (follows(command) && !matches!(command, Command::RenameTab | Command::UnsplitView))
+        || command == Command::SplitView
 }
 
 /// The tabs `command`, asked for with its key, acts on when it would act on
@@ -215,6 +218,7 @@ mod tests {
             Command::Reload,
             Command::ReloadFresh,
             Command::CopyAddress,
+            Command::SplitView,
         ] {
             assert!(spreads(command), "{command:?}");
         }

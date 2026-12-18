@@ -155,6 +155,7 @@ impl Shell {
                 }
             }
             Command::ToggleFavorite => Action::AddToFavorites,
+            Command::SplitView => Action::SplitWith,
             Command::PutTabToSleep => Action::SleepTab,
             Command::ToggleMuted => Action::ToggleMuted,
             Command::Reload => Action::ReloadTab,

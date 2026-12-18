@@ -154,7 +154,7 @@ all of them: Close tab, Duplicate tab, Pin or unpin tab (all are unpinned
 when all are pinned, otherwise all pinned), Toggle favorite (all are
 added), Put tab to sleep, Mute or unmute tab (all are heard again when all
 are muted, otherwise all muted), Reload, Reload without cache, Copy page
-address (one address a line). The tab in view counts when the pointer is on
+address (one address a line), and Split view, which puts them in a split of their own, in their order (four at most, all pinned or all not). The tab in view counts when the pointer is on
 no tab: with tabs picked, among them the one in view, `Ctrl+W` closes them
 all. Rename tab and Unsplit view stay about the one tab. A peek over the
 tab in view is what the keys are about first: `Ctrl+W` and Escape close it.
