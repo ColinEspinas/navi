@@ -1730,9 +1730,11 @@ fn send_request(id: FetchId, asked: crate::Request, streamed: bool) {
     // Neither the cache the pages use, nor a redirect to elsewhere than
     // what was asked: the application checked the address it asked for.
     // Without the flag that allows them, no cookie or stored credential is
-    // sent, and none is kept.
+    // sent, and none is kept. Each request is sent once: a server that
+    // fails (5xx) is told as it answered, not asked twice more at once.
     let flags = sys::cef_urlrequest_flags_t::UR_FLAG_DISABLE_CACHE.0
-        | sys::cef_urlrequest_flags_t::UR_FLAG_STOP_ON_REDIRECT.0;
+        | sys::cef_urlrequest_flags_t::UR_FLAG_STOP_ON_REDIRECT.0
+        | sys::cef_urlrequest_flags_t::UR_FLAG_NO_RETRY_ON_5XX.0;
     request.set_flags(flags as c_int);
     state(|state| {
         state.fetches.insert(
