@@ -114,7 +114,11 @@ What is not covered, and what it costs:
   the system is set to. **Settings → General → Updates** turns it off; a
   build made by hand, or one whose installer sets `NAVI_NO_UPDATE`, never
   asks.
-- Mods: adding a mod from a link fetches it from GitHub, or from the host of the
+- Mods: opening the **Gallery** tab of the Mods page contacts GitHub: it
+  searches GitHub's API for repositories with the topic `navi-mod`, then
+  fetches each one's `preview.png` from raw.githubusercontent.com. It asks
+  only while that tab is opened, and keeps the list for ten minutes.
+  Adding a mod from a link fetches it from GitHub, or from the host of the
   `.zip` link; **Check for update** fetches the same link again. Nothing is
   asked on its own, and nothing is sent but the requests themselves: no
   identifier, no version, no list of mods. As for updates, the requests

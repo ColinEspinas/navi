@@ -1133,6 +1133,14 @@ updated on its own.
 Delete `.source.json` to make the mod your own: it then has no link, and no
 update.
 
+## The gallery
+
+The **Gallery** tab of the Mods page lists the public GitHub repositories
+with the topic `navi-mod`, most starred first, with each one's
+`preview.png`. It asks GitHub only when the tab is opened, keeps the list
+for ten minutes, and says so when GitHub limits how often it is asked.
+**Add** goes through the same review as a link.
+
 ## What a mod is trusted with
 
 A mod is a file you put there, and the browser follows it. What these

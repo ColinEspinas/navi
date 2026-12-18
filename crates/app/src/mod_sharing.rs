@@ -1,19 +1,25 @@
-//! What the browser fetches for the mods the user adds from a link or
-//! checks for an update: one for every window, which the Mods pages show.
+//! What the browser fetches for the mods the user adds from a link, checks
+//! for an update, or finds in the gallery: one for every window, which the
+//! Mods pages show.
 //!
-//! The steps themselves are [`mod_install`]'s; this
+//! The steps themselves are [`mod_install`]'s and [`mod_gallery`]'s; this
 //! fetches what they ask for with the engine and keeps where each stands.
 //! Nothing is fetched but on the user's word: a link they added, a check
-//! they asked for.
+//! they asked for, the gallery they opened.
 
-use crate::mod_install::{self, Bundle, Download, Failure, Link, Placement, Review, Step, Update};
+use crate::{
+    mod_gallery::{self, Gallery, Listing},
+    mod_install::{self, Bundle, Download, Failure, Link, Placement, Review, Step, Update},
+};
 use browser_core::mods::Mods;
 use engine::{Engine, FetchError, FetchId};
-use gpui::Context;
+use gpui::{Context, Image, ImageFormat};
 use std::{
     collections::{BTreeMap, HashMap},
     path::PathBuf,
     rc::Rc,
+    sync::Arc,
+    time::Instant,
 };
 
 /// The fetches made here are numbered in this range, which the others'
@@ -52,11 +58,22 @@ pub enum Check {
     Failed(String),
 }
 
+/// A mod's picture in the gallery.
+pub enum Preview {
+    Loading,
+    Shown(Arc<Image>),
+    /// Its repository has none, or none that can be shown.
+    Missing,
+}
+
 /// What a fetch was for.
 enum Purpose {
     Add,
     /// A check of the mod of this id.
     Check(String),
+    Gallery,
+    /// The picture of the mod of the gallery of this full name.
+    Preview(String),
 }
 
 pub struct ModSharing {
@@ -72,6 +89,8 @@ pub struct ModSharing {
     checks: BTreeMap<String, Check>,
     /// The downloads of the checks under way, by the mod's id.
     check_downloads: BTreeMap<String, Download>,
+    gallery: Gallery,
+    previews: HashMap<String, Preview>,
 }
 
 impl ModSharing {
@@ -85,6 +104,8 @@ impl ModSharing {
             download: None,
             checks: BTreeMap::new(),
             check_downloads: BTreeMap::new(),
+            gallery: Gallery::default(),
+            previews: HashMap::new(),
         }
     }
 
@@ -100,6 +121,14 @@ impl ModSharing {
     /// Where the check for an update of the mod `id` stands, once asked.
     pub fn check(&self, id: &str) -> Option<&Check> {
         self.checks.get(id)
+    }
+
+    pub fn gallery(&self) -> &Gallery {
+        &self.gallery
+    }
+
+    pub fn preview(&self, full_name: &str) -> Option<&Preview> {
+        self.previews.get(full_name)
     }
 
     fn fetch(&mut self, purpose: Purpose, url: String) {
@@ -213,6 +242,36 @@ impl ModSharing {
         cx.notify();
     }
 
+    /// The gallery is shown: GitHub is asked, unless it answered a moment
+    /// ago, and the pictures of its mods are fetched.
+    pub fn open_gallery(&mut self, again: bool, cx: &mut Context<Self>) {
+        if again || self.gallery.wants_asking(Instant::now()) {
+            self.gallery = Gallery::Loading;
+            self.fetch(Purpose::Gallery, mod_gallery::SEARCH.to_string());
+            cx.notify();
+        }
+        self.fetch_previews();
+    }
+
+    fn fetch_previews(&mut self) {
+        let Gallery::Listed { mods, .. } = &self.gallery else {
+            return;
+        };
+        let wanted: Vec<Listing> = mods
+            .iter()
+            .filter(|listing| !self.previews.contains_key(&listing.full_name))
+            .cloned()
+            .collect();
+        for listing in wanted {
+            self.previews
+                .insert(listing.full_name.clone(), Preview::Loading);
+            self.fetch(
+                Purpose::Preview(listing.full_name.clone()),
+                listing.preview(),
+            );
+        }
+    }
+
     /// Takes in what the engine fetched. `mods` are the mods as they are
     /// now, for a mod that came to be reviewed among them.
     pub fn fetched(
@@ -291,7 +350,25 @@ impl ModSharing {
                     }
                 }
             }
+            Purpose::Gallery => {
+                self.gallery.answered(result, Instant::now());
+                self.fetch_previews();
+            }
+            Purpose::Preview(full_name) => {
+                let preview = match result {
+                    Ok(png) if png.len() <= mod_gallery::PREVIEW_LIMIT && is_png(&png) => {
+                        Preview::Shown(Arc::new(Image::from_bytes(ImageFormat::Png, png)))
+                    }
+                    _ => Preview::Missing,
+                };
+                self.previews.insert(full_name, preview);
+            }
         }
         cx.notify();
     }
+}
+
+/// Whether `bytes` start as a PNG file does.
+fn is_png(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"\x89PNG\r\n\x1a\n")
 }

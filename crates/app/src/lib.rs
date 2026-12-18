@@ -30,6 +30,7 @@ mod keys;
 mod link_drop;
 mod logging;
 mod login_list;
+mod mod_gallery;
 mod mod_install;
 mod mod_sharing;
 mod mod_view;

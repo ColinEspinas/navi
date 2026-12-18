@@ -1,4 +1,5 @@
-//! The mods page: the user's mods, then the ones the browser comes with.
+//! The mods page: the user's mods, then the ones the browser comes with,
+//! and the gallery of those other people publish.
 //!
 //! Each mod is turned on or off here and says what it adds; the options
 //! its manifest declares are under it. A mod whose mod.json cannot be
@@ -14,8 +15,9 @@
 use crate::{
     browser::Browser,
     built_in_page,
+    mod_gallery::{Gallery, Listing, TOPIC},
     mod_install::{self, Clash, Placement},
-    mod_sharing::{Adding, Check, ModSharing},
+    mod_sharing::{Adding, Check, ModSharing, Preview},
     profile_mods,
     setting_row::SettingRow,
     shell::{Intent, IntentHandler},
@@ -30,25 +32,40 @@ use browser_core::{
 use fndn::{
     ActiveTheme as _, Alert, AlertTone, Button, ButtonSize, ButtonVariant, Card, CardBody,
     CardFooter, EmptyState, EmptyStateSize, Icon, IconName, InputGroup, NumberInput, PageHeader,
-    Select, Shape, Spinner, Switch, TextField, tokens,
+    Select, Shape, Spinner, Switch, Tabs, TextField, tabular_figures, tokens,
 };
 use gpui::{
     AnyElement, App, AppContext as _, ClipboardItem, Context, ElementId, Entity, FocusHandle,
-    Focusable as _, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent,
-    ParentElement as _, Render, ScrollHandle, SharedString, Styled as _, Window, div, point,
-    prelude::FluentBuilder as _, px,
+    Focusable as _, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, ObjectFit,
+    ParentElement as _, Render, ScrollHandle, SharedString, Styled as _, StyledImage as _, Window,
+    div, img, point, prelude::FluentBuilder as _, px,
 };
 use serde_json::Value;
 use std::collections::HashMap;
+
+/// The parts of the page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Part {
+    #[default]
+    Installed,
+    Gallery,
+}
 
 /// How wide the controls of options are.
 const SELECT_WIDTH: f32 = 160.;
 const NUMBER_WIDTH: f32 = 132.;
 const TEXT_WIDTH: f32 = 200.;
+/// How wide a mod of the gallery is: two to a row of the column.
+const LISTING_WIDTH: f32 = 328.;
+const PREVIEW_HEIGHT: f32 = 164.;
+/// The height of a line of a description in the gallery, which shows two.
+const DESCRIPTION_LINE: f32 = 20.;
+
 pub struct ModsPage {
     browser: Entity<Browser>,
     sharing: Entity<ModSharing>,
     on_intent: Option<IntentHandler>,
+    part: Part,
     /// Where the link of a mod to add is pasted.
     link: Entity<TextField>,
     /// The card that adds a mod from a link is open.
@@ -71,6 +88,7 @@ impl ModsPage {
             browser,
             sharing,
             on_intent: None,
+            part: Part::Installed,
             link,
             adding_open: false,
             fields: HashMap::new(),
@@ -86,6 +104,7 @@ impl ModsPage {
     /// Opens the card that adds a mod from a link, with the keys in its
     /// field.
     pub fn open_adding(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.part = Part::Installed;
         self.adding_open = true;
         self.to_top();
         let focus = self.link.focus_handle(cx);
@@ -458,6 +477,7 @@ impl ModsPage {
                     let _ = page.update(cx, |page, cx| {
                         let mods = page.browser.read(cx).mods().mods().clone();
                         page.adding_open = true;
+                        page.part = Part::Installed;
                         page.sharing
                             .update(cx, |sharing, cx| sharing.review_update(&id, &mods, cx));
                     });
@@ -876,6 +896,209 @@ impl ModsPage {
                 .update(cx, |browser, cx| browser.reload_mods(cx));
         }
     }
+
+    /// The gallery: the mods published on GitHub.
+    fn gallery(&self, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors();
+        let page = cx.weak_entity();
+        let again = move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+            let _ = page.update(cx, |page, cx| {
+                page.sharing
+                    .update(cx, |sharing, cx| sharing.open_gallery(true, cx))
+            });
+        };
+        let note = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(tokens::SPACE_2))
+            .child(
+                div()
+                    .text_size(px(tokens::TEXT_SM))
+                    .text_color(colors.ink_2)
+                    .child(format!(
+                        "Mods on GitHub with the topic {TOPIC}. Opening this tab contacts GitHub."
+                    )),
+            )
+            .child(
+                Button::new("gallery-again")
+                    .icon(IconName::ArrowClockwise)
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Sm)
+                    .shape(Shape::Rounded)
+                    .muted()
+                    .tooltip("Load again", None::<SharedString>)
+                    .on_click(again.clone()),
+            );
+        let gallery = self.sharing.read(cx).gallery().clone();
+        let body: AnyElement = match &gallery {
+            Gallery::Unasked | Gallery::Loading => div()
+                .flex()
+                .justify_center()
+                .py(px(48.))
+                .child(Spinner::new("gallery-loading").size(px(16.)))
+                .into_any_element(),
+            Gallery::Failed(problem) => Alert::new(AlertTone::Red)
+                .title("The gallery could not load")
+                .description(problem.clone())
+                .action(
+                    Button::new("gallery-retry")
+                        .label("Try again")
+                        .size(ButtonSize::Sm)
+                        .shape(Shape::Rounded)
+                        .on_click(again),
+                )
+                .into_any_element(),
+            Gallery::Listed { mods, .. } if mods.is_empty() => Card::new()
+                .child(
+                    CardBody::new().child(
+                        EmptyState::new("No mods published yet")
+                            .hint(format!(
+                                "Publish yours on GitHub with the topic {TOPIC} and it shows here."
+                            ))
+                            .icon(IconName::Storefront)
+                            .size(EmptyStateSize::Block),
+                    ),
+                )
+                .into_any_element(),
+            Gallery::Listed { mods, .. } => div()
+                .flex()
+                .flex_wrap()
+                .gap(px(tokens::SPACE_4))
+                .children(
+                    mods.iter()
+                        .enumerate()
+                        .map(|(at, listing)| self.listing(at, listing, cx)),
+                )
+                .into_any_element(),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(tokens::SPACE_3))
+            .child(note)
+            .child(body)
+            .into_any_element()
+    }
+
+    /// One mod of the gallery.
+    fn listing(&self, at: usize, listing: &Listing, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors();
+        let preview: AnyElement = match self.sharing.read(cx).preview(&listing.full_name) {
+            Some(Preview::Shown(image)) => img(image.clone())
+                .size_full()
+                .rounded_t(px(tokens::RADIUS_CARD - 1.))
+                .object_fit(ObjectFit::Cover)
+                .into_any_element(),
+            Some(Preview::Missing) => div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    Icon::new(IconName::Package)
+                        .size(px(24.))
+                        .color(colors.ink_3),
+                )
+                .into_any_element(),
+            _ => div().size_full().into_any_element(),
+        };
+        let page = cx.weak_entity();
+        let link = listing.link();
+        let add = move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+            let link = link.clone();
+            let _ = page.update(cx, |page, cx| {
+                page.part = Part::Installed;
+                page.adding_open = true;
+                page.to_top();
+                page.sharing
+                    .update(cx, |sharing, cx| sharing.add_link(link, cx));
+            });
+        };
+        let card = Card::new()
+            .child(
+                div()
+                    .h(px(PREVIEW_HEIGHT))
+                    .overflow_hidden()
+                    .rounded_t(px(tokens::RADIUS_CARD))
+                    .bg(colors.inset)
+                    .border_b_1()
+                    .border_color(colors.line_soft)
+                    .child(preview),
+            )
+            .child(
+                CardBody::new().child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(tokens::SPACE_1))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(tokens::SPACE_2))
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(colors.ink)
+                                        .child(listing.name.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_none()
+                                        .items_center()
+                                        .gap(px(4.))
+                                        .text_size(px(tokens::TEXT_SM))
+                                        .text_color(colors.ink_2)
+                                        .font_features(tabular_figures())
+                                        .child(
+                                            Icon::new(IconName::Star)
+                                                .size(px(12.))
+                                                .color(colors.ink_3),
+                                        )
+                                        .child(listing.stars.to_string()),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(tokens::TEXT_XS))
+                                .text_color(colors.ink_3)
+                                .child(listing.owner.clone()),
+                        )
+                        .child(
+                            div()
+                                .h(px(DESCRIPTION_LINE * 2.))
+                                .line_height(px(DESCRIPTION_LINE))
+                                .text_size(px(tokens::TEXT_SM))
+                                .text_color(colors.ink_2)
+                                .line_clamp(2)
+                                .child(if listing.description.is_empty() {
+                                    "No description.".to_string()
+                                } else {
+                                    listing.description.clone()
+                                }),
+                        )
+                        .child(
+                            div().pt(px(tokens::SPACE_2)).child(
+                                Button::new(("gallery-add", at))
+                                    .label("Add")
+                                    .size(ButtonSize::Sm)
+                                    .shape(Shape::Rounded)
+                                    .on_click(add),
+                            ),
+                        ),
+                ),
+            );
+        div()
+            .w(px(LISTING_WIDTH))
+            .flex_none()
+            .child(card)
+            .into_any_element()
+    }
 }
 
 impl Render for ModsPage {
@@ -910,10 +1133,28 @@ impl Render for ModsPage {
                         }
                     }),
             );
+        let tabs = Tabs::new("mods-parts", self.part as usize)
+            .tab("Installed")
+            .tab("Gallery")
+            .on_change(move |at, _, cx| {
+                let _ = page.update(cx, |page, cx| {
+                    page.part = if at == 1 {
+                        Part::Gallery
+                    } else {
+                        Part::Installed
+                    };
+                    if page.part == Part::Gallery {
+                        page.sharing
+                            .update(cx, |sharing, cx| sharing.open_gallery(false, cx));
+                    }
+                    cx.notify();
+                });
+            });
         let mut children = vec![header.into_any_element()];
         children.extend(self.adding(cx));
-        {
-            {
+        children.push(div().child(tabs).into_any_element());
+        match self.part {
+            Part::Installed => {
                 let mods: Vec<Mod> = self.browser.read(cx).mods().mods().list().to_vec();
                 let yours = self.rows_of(&mods, Origin::User, window, cx);
                 let yours = if yours.is_empty() {
@@ -922,7 +1163,7 @@ impl Render for ModsPage {
                         .child(
                             CardBody::new().child(
                                 EmptyState::new("No mods yet")
-                                    .hint("Add one from a link, or make a folder with a mod.json.")
+                                    .hint("Add one from a link or the gallery, or make a folder with a mod.json.")
                                     .icon(IconName::Package)
                                     .size(EmptyStateSize::Block),
                             ),
@@ -943,6 +1184,7 @@ impl Render for ModsPage {
                         .into_any_element(),
                 );
             }
+            Part::Gallery => children.push(self.gallery(cx)),
         }
         built_in_page::column_scrolled("mods-page", self.scroll.clone(), children)
     }

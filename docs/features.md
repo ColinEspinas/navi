@@ -508,6 +508,9 @@ version see the [README](../README.md); for how it is built, see
   files in `.source.json`: **Check for update** compares them and offers the
   update through the same review, naming files the user changed since. Its
   row also copies its link.
+- The **Gallery** tab lists the public GitHub repositories with the topic
+  `navi-mod`, with their previews and stars, only when it is opened; **Add**
+  goes through the same review. GitHub's rate limits are said plainly.
 - The browser watches the folder: a mod file saved in another program is
   followed within a second, without a restart or coming back to the
   window. Changed styles reach the pages already open at once; a changed
