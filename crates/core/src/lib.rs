@@ -13,6 +13,7 @@ pub mod command;
 pub mod dns;
 pub mod downloads;
 pub mod history;
+pub mod import;
 pub mod invocation;
 pub mod key_context;
 pub mod keymap;

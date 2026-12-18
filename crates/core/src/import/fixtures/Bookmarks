@@ -1,0 +1,61 @@
+{
+   "checksum": "00000000000000000000000000000000",
+   "roots": {
+      "bookmark_bar": {
+         "children": [ {
+            "date_added": "13300000000000000",
+            "guid": "00000000-0000-4000-a000-000000000001",
+            "id": "5",
+            "name": "News",
+            "type": "url",
+            "url": "https://news.example/"
+         }, {
+            "children": [ {
+               "id": "7",
+               "name": "Docs",
+               "type": "url",
+               "url": "https://docs.example/"
+            }, {
+               "id": "8",
+               "name": "Bookmarklet",
+               "type": "url",
+               "url": "javascript:alert(1)"
+            }, {
+               "children": [ {
+                  "id": "10",
+                  "name": "Deep",
+                  "type": "url",
+                  "url": "https://deep.example/"
+               } ],
+               "id": "9",
+               "name": "Deep",
+               "type": "folder"
+            } ],
+            "id": "6",
+            "name": "Tools",
+            "type": "folder"
+         } ],
+         "id": "1",
+         "name": "Bookmarks bar",
+         "type": "folder"
+      },
+      "other": {
+         "children": [ {
+            "id": "11",
+            "name": "Later",
+            "type": "url",
+            "url": "https://later.example/"
+         } ],
+         "id": "2",
+         "name": "",
+         "type": "folder"
+      },
+      "synced": {
+         "children": [  ],
+         "id": "3",
+         "name": "Mobile bookmarks",
+         "type": "folder"
+      }
+   },
+   "version": 1
+}
