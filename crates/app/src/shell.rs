@@ -5070,9 +5070,10 @@ impl Render for Shell {
                 .toolbar_views(sidebar_views)
                 .lights(side == Side::Left && lights > 0. && docked.is_some())
                 // The window's buttons are at its top right corner: a bar
-                // that holds them runs over a sidebar on the right, and
-                // over one that lies over the page.
-                .under_top_bar(side == Side::Right || docked.is_none())
+                // that holds them runs over a sidebar on the right. One that
+                // lies over the page is a card under that bar, with an edge
+                // of its own all round: it keeps its room at the top.
+                .under_top_bar(side == Side::Right && docked.is_some())
                 .keys(self.sidebar_focus.clone(), keyed == Some(Spot::NewTab))
         });
         let (top_bar, sidebar) = match (frame.top, sidebar) {
