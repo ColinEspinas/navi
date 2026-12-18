@@ -378,8 +378,15 @@ impl Shell {
                 self.session.open(url, Placement::End, !background);
                 return self.handled_by_panel(window, cx);
             }
+            // A link followed with Shift held is peeked at, as from a tab:
+            // over the tab in view, beside the panel.
             PageEvent::WindowRequested { url } => {
-                self.session.open(url, Placement::End, true);
+                match self.session.active_id() {
+                    Some(active) => self.peek(active, url),
+                    None => {
+                        self.session.open(url, Placement::End, true);
+                    }
+                }
                 return self.handled_by_panel(window, cx);
             }
             // A panel has no room to ask the user anything.

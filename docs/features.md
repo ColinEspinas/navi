@@ -155,7 +155,8 @@ version see the [README](../README.md); for how it is built, see
   tabs sleep after unless it plays sound. Each icon's menu moves it up or
   down, has it ask sites for their mobile version ("Use mobile version"),
   or removes it. A link the panel opens in a new tab opens as a tab of the
-  window; what a panel's page would ask the user (permissions, dialogs,
+  window, and one followed with `Shift` held is peeked at over the tab in
+  view; what a panel's page would ask the user (permissions, dialogs,
   sign-ins) is refused. The panels are kept in the profile, and the chat
   with Claude opens beside an open panel. A private window and a mini
   window show none.
