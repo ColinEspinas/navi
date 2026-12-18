@@ -3,7 +3,7 @@
 A mod changes the browser: it adds sites to search, names tracking parameters
 to take out of links, gives keys to commands, restyles sites and runs scripts
 in them, gives the browser other colours, adds a view to the sidebar or to
-the new tab page. The
+the new tab page, adds commands and rows to the command bar. The
 browser's own features of that kind are mods too, shipped inside the program
 and written exactly as yours are.
 
@@ -120,7 +120,30 @@ page, and the user cannot tell why.
 ### `keys`: keys for commands
 
 Each entry is a chord and the command it runs, or `null` to have the chord
-run nothing.
+run nothing. A command is named as in the list below, `"show-history"`, or
+as a mod's command, `"focus-timer.start"` (see
+[`commands`](#commands-commands-of-the-mod)). One that takes arguments is
+written with them:
+
+```json
+"keys": {
+  "alt-m": { "command": "open", "args": { "url": "https://mail.example.com" } },
+  "alt-2": { "command": "show-space", "args": { "position": 2 } },
+  "alt-shift-f": { "command": "focus-timer.start", "args": { "minutes": 50 } }
+}
+```
+
+The browser's commands that take arguments:
+
+| Command      | Arguments                         | What it does                          |
+| ------------ | --------------------------------- | ------------------------------------- |
+| `open`       | `url`: an `https://` or `http://` address | Opens it in a new tab.        |
+| `select-tab` | `position`: 1 to 99               | Goes to the tab at that place.        |
+| `show-space` | `position`: 1 to 99               | Shows the space at that place.        |
+
+An argument a command does not take, or one it needs and is not given,
+refuses the manifest. A mod's command takes any object, which its views
+are given as it is (4 KiB at most).
 
 A chord is written as `ctrl-shift-t`: what is held first, the key last. What
 can be held: `ctrl`, `shift`, `alt`, `cmd`, and `primary`, which is Command
@@ -131,9 +154,47 @@ The key a mod gives a command is the one shown next to it, in the command
 bar and in tooltips. The keys the browser came with still run their command
 unless the mod gives them `null`.
 
+The same key written twice in one manifest, as `primary-k` and `ctrl-k`
+are on a PC, refuses it. A key two mods give is the later mod's, as a bang
+is.
+
 What the user changes in **Settings → Shortcuts** comes after every mod's
 keys: the user has the last word. It is kept in `settings.json` under
-`keys`, written as here.
+`keys`, written as here, contexts and arguments included. So the keys are
+the browser's first, then the mods', then the user's, each over the ones
+before.
+
+#### Contexts
+
+Keys written flat, as above, apply anywhere. Written in sections, each
+section applies in a context only:
+
+```json
+"keys": {
+  "global": { "primary-shift-y": "show-history" },
+  "page": { "ctrl-w": null },
+  "peek": { "alt-k": "keep-peek" },
+  "command-bar": { "alt-1": { "command": "show-space", "args": { "position": 1 } } }
+}
+```
+
+| Context       | When it applies                                                    |
+| ------------- | ------------------------------------------------------------------ |
+| `global`      | Anywhere in the window.                                            |
+| `page`        | A page has the keys: the tab's, a tab of a split, or a peek.       |
+| `peek`        | A peek is open over the tab in view.                               |
+| `command-bar` | The command bar is open.                                           |
+
+When a key is pressed, the contexts that hold are looked at from the most
+specific to the least: `command-bar`, `peek`, `page`, then `global`. The
+first that names the chord says what it runs; `null` there runs nothing,
+whatever the others say. The example above leaves `Ctrl+W` to the page
+while a page has the keys, and closes the tab elsewhere. A key of the
+`peek` section alone reaches a page first, as Escape does, and runs once
+the page made nothing of it.
+
+The sidebar never takes the keys, so it has no context of its own. With
+sections, every entry at the top of `keys` is one.
 
 The commands:
 
@@ -147,7 +208,62 @@ The commands:
 `open-dev-tools`, `view-source`, `toggle-blocking`, `show-blocking`,
 `go-to-prompt`, `keep-peek`, `close-peek`, `show-history`, `show-downloads`,
 `fill-password`, `show-passwords`, `open-settings`, `show-commands`, `next-space`, `previous-space`, `new-space`,
-`rename-space`, `delete-space`.
+`rename-space`, `delete-space`, and with arguments `open`, `select-tab`,
+`show-space`.
+
+### `commands`: commands of the mod
+
+```json
+"commands": [
+  { "id": "start", "title": "Start focus timer", "words": ["pomodoro"] },
+  { "id": "reset", "title": "Reset focus timer" }
+]
+```
+
+Each entry gives the mod a command, named `<the mod's id>.<id>`:
+`focus-timer.start`. It is listed in the command bar, after the browser's
+commands, with the mod's name beside it, and found there by its title, its
+`words` and the mod's name. It is listed in **Settings → Shortcuts** too,
+under the mod's name, where the user gives it a key, and a manifest's
+`keys` can name it.
+
+| Field   | What it is                                                         |
+| ------- | ------------------------------------------------------------------ |
+| `id`    | Small letters, digits and `-`, up to 40: `start`.                  |
+| `title` | What the command bar and the settings show. 1 to 60 characters.    |
+| `words` | Optional. Up to 12 more words it is found by.                      |
+
+An id given twice refuses the manifest, and so does a key or a palette
+entry that names a command of the mod it does not give. A mod has at most
+50 commands.
+
+The command is run by the mod's views: see
+[`cx.onCommand`](#cx). Each view of the mod in the window, in the sidebar
+and in the new tab page, that listens runs it. When none does, because the
+mod has no view, its view stopped or it never called `cx.onCommand`, the
+command runs nowhere: its row in the command bar is disabled and says "Not
+running", and a key for it says so over the page. A key or an entry that
+names the command of a mod that is off, or gone, does nothing until that
+mod is back: the key does what it did before.
+
+### `palette`: entries of the command bar
+
+```json
+"palette": [
+  {
+    "title": "Open my mail",
+    "words": ["inbox"],
+    "command": "open",
+    "args": { "url": "https://mail.example.com" }
+  },
+  { "title": "Short focus", "command": "focus-timer.start", "args": { "minutes": 10 } }
+]
+```
+
+Each entry is a row of the command bar, after the mod's commands, that runs
+a command with arguments: one of the browser's or a mod's. `title` and
+`words` are as for `commands`; `command` and `args` as a key writes them.
+A mod adds at most 50.
 
 ### `styles`: how sites look
 
@@ -425,11 +541,34 @@ reads the store, and what it writes stays in that window.
 cx.store.set("seen", (cx.store.get("seen") ?? 0) + 1);
 ```
 
-`cx.run(command)`: runs a command, named as in `keys`.
+`cx.run(command)`: runs a command, named as in `keys`: one of the
+browser's, or a mod's. A command that needs arguments cannot be run from
+here.
 
 ```js
 cx.run("new-tab");
+cx.run("focus-timer.reset");
 ```
+
+`cx.onCommand(run)`: listens for the mod's commands, those of its
+`commands`. `run` is given the command's id and its arguments, an object,
+empty when it was given none. Call it once, in `init`; a later call
+replaces `run`. The view is drawn again after it runs.
+
+```js
+init(props, cx) {
+  cx.onCommand((id, args) => {
+    if (id === "start") this.start(cx, args.minutes ?? 25);
+    if (id === "reset") this.reset(cx);
+  });
+}
+```
+
+Each view of the mod in the window that listens runs the command: a mod
+with a view in the sidebar and one in the new tab page has both run it, and
+they share the store to agree on what was done. Only the views of the
+window the command was given in run it; those of the other windows see what
+it changed in the store.
 
 `cx.open(address)`: opens an `http` or `https` address in a new tab.
 
@@ -495,7 +634,8 @@ listed in **Settings → Mods** under "Shipped with Navi":
 - `clean-links`: the tracking parameters taken out of links.
 - `focus-timer`: a timer in the sidebar, to work for a while and then take
   a break. It is off until you turn it on, and its script is an example of
-  a view to start from.
+  a view to start from. Its commands, `focus-timer.start`, `.pause` and
+  `.reset`, are in the command bar and can be given keys.
 
 They are part of the program and cannot be edited in place. **Copy to
 change** puts a copy of one in your mods folder, under the same id. A mod of

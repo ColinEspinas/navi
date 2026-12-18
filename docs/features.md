@@ -152,7 +152,10 @@ version see the [README](../README.md); for how it is built, see
   returns to visited pages and runs the commands it is given the name of.
   Bangs such as `!w`, `!gh`, `!mdn` are resolved locally.
 - A command palette (`Ctrl+Shift+P`): the command bar listing every command
-  with its chord.
+  with its chord, the browser's first, then those the mods give and the
+  entries they add, each with its mod's name, found by its title, its
+  words or its mod's name. A mod's command that no view of that mod runs
+  in the window is listed disabled, "Not running".
 - Search suggestions, off until the user turns them on in the settings: the
   command bar then lists, after its own rows, the searches that the chosen
   search engine suggests for what is typed (DuckDuckGo, Google and Wikipedia
@@ -415,8 +418,12 @@ version see the [README](../README.md); for how it is built, see
   may be pressed alone. Escape, or a click elsewhere, leaves the keys as
   they were; a button leaves the command with none. A command whose keys
   were changed has a button that gives back the ones it came with, and
-  "Reset all" gives back every one. The changes are kept in the settings
-  in the form a mod writes them, and come after the mods'. What forgets
+  "Reset all" gives back every one. The commands the mods that are on give
+  are listed after the browser's, under each mod's name, and take keys the
+  same way. The changes are kept in the settings in the form a mod writes
+  them, and come after the mods'; written by hand there, they may apply in
+  a context only, or run a command with arguments (open an address, go to
+  space 2). What forgets
   all of something (the history, the decisions about permissions, the list
   of downloads, the blocker's count) asks first, and says what is lost:
   none of it can be had back.
@@ -438,8 +445,19 @@ version see the [README](../README.md); for how it is built, see
   and frames take with their own; scripts: a script of its folder for
   each site it names, run in that site's pages once they are read; and
   themes: colours for the browser's own interface, by the names of fndn's
-  colours, chosen in Settings → Appearance; a view in the sidebar; and a
-  view in the new tab page.
+  colours, chosen in Settings → Appearance; a view in the sidebar; a
+  view in the new tab page; commands of its own; and entries of the command
+  bar that run a command with arguments ("Open my mail").
+- Keys apply anywhere, or only in a context: while a page has the keys,
+  while a peek is open, or while the command bar is. A key can run a
+  command with arguments (`open` an address, `select-tab` or `show-space`
+  by place) or a mod's command, `<mod>.<command>`. The keys come from the
+  browser, then the mods, then the user's changes, each over the one
+  before.
+- A mod's command is run by that mod's views in the window, those that
+  listen for commands (`cx.onCommand`). When none runs, its row in the
+  command bar is disabled, and a key for it says so over the page. The
+  shipped focus timer has three: start, pause and reset.
 - A view in the sidebar is a block under the tabs, drawn by a script of the
   mod's folder with the browser's own parts: rows like the tabs', text,
   buttons, switches, icons, keys, counts, rules, progress bars. It reads the
