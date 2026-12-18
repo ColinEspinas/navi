@@ -104,8 +104,7 @@ impl Transcript {
             .filter(|turn| turn.state == TurnState::Running)
     }
 
-    /// Takes in what Claude Code said. Gives the cost of a turn that ended,
-    /// as Claude Code reckons it.
+    /// Takes in what Claude Code said, into the turn under way.
     pub fn hear(&mut self, said: Said) {
         // A click names what it clicked, as the last reading of the page
         // has it.
