@@ -33,10 +33,11 @@ A folder without a `mod.json` is not a mod and is left alone.
 
 ## Editing a mod
 
-There is nothing to install or to reload. The folder is read when the
-browser starts, when its window comes back to the front, and when the Mods
-section of the settings is shown: edit the file in your editor, come back to
-the browser, and the change is in force.
+There is nothing to install or to reload. The browser watches the folder:
+save a file in your editor and the change is in force within a second,
+without leaving the editor. The folder is also read when the browser
+starts, when its window comes back to the front, and when the Mods section
+of the settings is shown.
 
 When a `mod.json` cannot be followed, nothing breaks:
 
@@ -183,9 +184,9 @@ own, and so do the frames of that site inside other pages. A rule of the
 page that says `!important` wins over one of yours that does not: write
 `!important` where yours must hold.
 
-A page takes the styles as it loads: a stylesheet you change is followed by
-the pages loaded after you come back to the browser, and a page already
-open has it once it is reloaded. A stylesheet longer than 1 MiB is not
+A page takes the styles as it loads, and the pages already open take a
+stylesheet you change as soon as you save it: the old one goes, the new
+one comes, with no reload. A stylesheet longer than 1 MiB is not
 read, and the mod then says it is missing.
 
 ### `scripts`: what sites do
@@ -211,9 +212,9 @@ run it again: watch the page for what you look for, with a
 
 The page's developer tools (**Ctrl+Shift+I**, **Cmd+Option+I** on a Mac) show
 the script as `navi-mod://<your mod's folder>/<file>`, with its own lines:
-its errors, and what it logs, are found there. As for styles, a script you
-change runs in the pages loaded after you come back to the browser, and one
-longer than 1 MiB is not read.
+its errors, and what it logs, are found there. A script you change runs in the
+pages loaded after you save it: a page already open keeps the script it
+ran until it is reloaded. One longer than 1 MiB is not read.
 
 ### `themes`: the browser's colours
 
@@ -474,9 +475,9 @@ Its sidebar view stopped: line 12: TypeError: item: there is no prop "lable": it
 
 The same words are in `mod.error` beside the manifest. A part with a prop
 it does not have, or a value of the wrong kind, throws where it is made, so
-the line is one of the call that made it. Save the script, come back to the
-browser, and the view starts again: a view starts again whenever its script
-or its props change, and its store is kept.
+the line is one of the call that made it. Save the script and the view
+starts again: a view starts again whenever its script or its props
+change, and its store is kept.
 
 Each window runs a view on its own, so a view with a timer runs it once in
 each window.

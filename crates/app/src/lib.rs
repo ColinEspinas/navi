@@ -27,6 +27,7 @@ mod link_drop;
 mod logging;
 mod login_list;
 mod mod_view;
+mod mods_watch;
 mod navigation;
 mod new_tab_page;
 mod page_area;

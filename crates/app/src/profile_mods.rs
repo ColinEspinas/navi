@@ -4,9 +4,8 @@
 //! [`browser_core::mods`] says what a manifest means; this reads the
 //! manifests from the folder, `mods` in the profile, where each mod is a
 //! folder of its own with a `mod.json`. The folder is read when the browser
-//! starts and whenever the shell asks again, which it does when its window
-//! comes back to the front: a mod edited in another program is followed as
-//! soon as the user returns.
+//! starts and whenever the browser asks again: when a file of it is saved
+//! (see [`crate::mods_watch`]), and when a window comes back to the front.
 //!
 //! A manifest that cannot be followed is told to its author where they
 //! are looking: in a file `mod.error` beside it, gone once it is mended.
@@ -36,6 +35,14 @@ const MANIFEST_LENGTH: u64 = 1024 * 1024;
 const FILE_LENGTH: u64 = 1024 * 1024;
 /// The most stylesheets and scripts read from one mod's folder.
 const FILES: usize = 64;
+
+/// What changed as the folder of the mods was read again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Reloaded {
+    /// The CSS some site takes changed: the pages shown are to take it
+    /// again.
+    pub restyle: bool,
+}
 
 pub struct ProfileMods {
     folder: PathBuf,
@@ -75,21 +82,27 @@ impl ProfileMods {
         &self.mods
     }
 
-    /// Reads the folder again. Whether anything changed.
-    pub fn reload(&mut self, switched: &Switched) -> bool {
+    /// Reads the folder again. What changed, when anything did.
+    pub fn reload(&mut self, switched: &Switched) -> Option<Reloaded> {
         let mods = self.mods.read(sources_in(&self.folder), switched);
         if mods == self.mods {
-            return false;
+            return None;
         }
         report(&self.folder, &mods, &self.stopped_views);
         *self
             .tracking
             .write()
             .unwrap_or_else(PoisonError::into_inner) = mods.tracking();
-        *self.styles.write().unwrap_or_else(PoisonError::into_inner) = mods.site_styles();
+        let styles = mods.site_styles();
+        let restyle = {
+            let mut held = self.styles.write().unwrap_or_else(PoisonError::into_inner);
+            let changed = *held != styles;
+            *held = styles;
+            changed
+        };
         *self.scripts.write().unwrap_or_else(PoisonError::into_inner) = mods.site_scripts();
         self.mods = mods;
-        true
+        Some(Reloaded { restyle })
     }
 
     /// Why the views of mods stopped.
@@ -421,17 +434,38 @@ mod tests {
         let clean = mods.cleaner();
         let link = "https://a.example/?ref_src=x";
         assert_eq!(clean(link, ""), None);
-        assert!(!mods.reload(&none_off()));
+        assert!(mods.reload(&none_off()).is_none());
 
         write(folder.path(), "kagi", KAGI);
-        assert!(mods.reload(&none_off()));
+        assert!(mods.reload(&none_off()).is_some());
         // The cleaner the engine was given follows.
         assert_eq!(clean(link, "").as_deref(), Some("https://a.example/"));
 
         // Turned off, it adds nothing more.
         let off = Switched::off(["kagi"]);
-        assert!(mods.reload(&off));
+        assert!(mods.reload(&off).is_some());
         assert_eq!(clean(link, ""), None);
+    }
+
+    #[test]
+    fn a_stylesheet_changed_has_the_pages_shown_take_it_again() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let manifest = r#"{ "name": "Calm", "styles": { "example.org": "calm.css" } }"#;
+        write(folder.path(), "calm", manifest);
+        let css = folder.path().join("calm").join("calm.css");
+        fs::write(&css, "body { color: gray }").expect("a stylesheet");
+        let mut mods = ProfileMods::open(folder.path().to_path_buf(), &none_off());
+
+        fs::write(&css, "body { color: black }").expect("a stylesheet");
+        assert_eq!(mods.reload(&none_off()), Some(Reloaded { restyle: true }));
+        // Another change than the styles leaves the pages as they are.
+        write(folder.path(), "calm", &manifest.replace("Calm", "Calmer"));
+        assert_eq!(mods.reload(&none_off()), Some(Reloaded { restyle: false }));
+        // Turned off, its styles go.
+        assert_eq!(
+            mods.reload(&Switched::off(["calm"])),
+            Some(Reloaded { restyle: true })
+        );
     }
 
     #[test]
@@ -443,14 +477,14 @@ mod tests {
         assert!(!problem.exists());
 
         write(folder.path(), "kagi", r#"{ "name": "Kagi", "serach": [] }"#);
-        assert!(mods.reload(&none_off()));
+        assert!(mods.reload(&none_off()).is_some());
         let said = fs::read_to_string(&problem).expect("the problem written");
         assert!(said.contains("serach"), "{said}");
         // The mod goes on as it last read well.
         assert_eq!(mods.mods().search("k").chosen().name, "Kagi");
 
         write(folder.path(), "kagi", KAGI);
-        assert!(mods.reload(&none_off()));
+        assert!(mods.reload(&none_off()).is_some());
         assert!(!problem.exists());
     }
 
@@ -460,7 +494,7 @@ mod tests {
         let mut mods = ProfileMods::open(folder.path().join("mods"), &none_off());
         let copy = mods.copy_shipped("search-engines").expect("a copy");
         assert_eq!(copy, folder.path().join("mods").join("search-engines"));
-        assert!(mods.reload(&none_off()));
+        assert!(mods.reload(&none_off()).is_some());
         let copied = &mods.mods().list()[0];
         assert_eq!(copied.id(), "search-engines");
         assert_eq!(copied.origin(), Origin::User);
@@ -470,7 +504,7 @@ mod tests {
         // Copied again, what the user changed stays.
         fs::write(copy.join(MANIFEST), r#"{ "name": "Mine" }"#).expect("a manifest written");
         mods.copy_shipped("search-engines").expect("a copy");
-        assert!(mods.reload(&none_off()));
+        assert!(mods.reload(&none_off()).is_some());
         assert_eq!(mods.mods().list()[0].name(), "Mine");
 
         assert!(mods.copy_shipped("kagi").is_err());
@@ -486,7 +520,7 @@ mod tests {
         let mut mods = ProfileMods::open(folder.path().join("mods"), &on);
         let copy = mods.copy_shipped("focus-timer").expect("a copy");
         assert!(copy.join("focus-timer.js").exists());
-        assert!(mods.reload(&on));
+        assert!(mods.reload(&on).is_some());
         let views = mods.mods().views(ViewPlace::Sidebar);
         assert_eq!(views.len(), 1);
         assert_eq!(views[0].id, "focus-timer");
@@ -515,7 +549,7 @@ mod tests {
         assert_eq!(mods.stopped_views().len(), 1);
         // Read again, the folder leaves it there.
         write(folder.path(), "kagi", &KAGI.replace("Kagi", "Kagi search"));
-        assert!(mods.reload(&none_off()));
+        assert!(mods.reload(&none_off()).is_some());
         assert!(problem.exists());
 
         // The new tab view running says nothing of the sidebar's.

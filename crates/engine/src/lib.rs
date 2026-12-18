@@ -1157,6 +1157,13 @@ impl Engine {
         backend::ask(backend::Op::SetLook(look));
     }
 
+    /// Has the documents already shown, of every page and frame, take the
+    /// styles the [`Styler`] gives now in place of those it gave as they
+    /// loaded: the user changed them.
+    pub fn restyle_pages(&self) {
+        backend::ask(backend::Op::Restyle);
+    }
+
     /// Creates a page in `host` and loads `url` in it. The page stays hidden
     /// until it is shown. `storage` says where it keeps what sites store.
     pub fn open_page(&self, page: PageId, host: HostWindow, url: &str, storage: Storage) {

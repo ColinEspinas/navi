@@ -48,6 +48,8 @@ pub enum Op {
     ReserveKeys(Vec<KeyPress>),
     TakeUnusedKeys(Vec<KeyPress>),
     SetLook(PageLook),
+    /// Give the documents shown the styles the user adds now.
+    Restyle,
     Open {
         page: PageId,
         host: HostWindow,
@@ -841,6 +843,18 @@ fn carry_out(op: Op) {
                 prefer_scheme(&browser, look.scheme);
             }
         }
+        Op::Restyle => {
+            let pages: Vec<(PageId, Browser)> = state(|state| {
+                state
+                    .pages
+                    .iter()
+                    .filter_map(|(page, entry)| Some((*page, entry.browser.clone()?)))
+                    .collect()
+            });
+            for (page, browser) in pages {
+                restyle_in(page, &browser);
+            }
+        }
         Op::HideAll(host) => {
             state(|state| state.arrangements.entry(host).or_default().shown.clear());
             lay_out();
@@ -1608,6 +1622,45 @@ fn hide_in(page: PageId, browser: &Browser, frame: &Frame, main: bool) {
     host.send_dev_tools_message(Some(
         hiding::start(request, &stylesheet, &styles, watch).as_bytes(),
     ));
+}
+
+/// Gives the documents shown in `page`, its own and those of its frames,
+/// the styles the user adds to them now, in place of those they took as
+/// they loaded: as `Styler` says, for each.
+fn restyle_in(page: PageId, browser: &Browser) {
+    let Some(styler) = STYLER.get() else {
+        return;
+    };
+    let text = |text: CefStringUserfree| CefString::from(&text).to_string();
+    let page_url = browser
+        .main_frame()
+        .map(|frame| text(frame.url()))
+        .unwrap_or_default();
+    let mut identifiers = CefStringList::new();
+    browser.frame_identifiers(Some(&mut identifiers));
+    for identifier in identifiers {
+        let Some(frame) = browser.frame_by_identifier(Some(&CefString::from(identifier.as_str())))
+        else {
+            continue;
+        };
+        let url = text(frame.url());
+        if !hiding::is_for(&url) {
+            continue;
+        }
+        let document = Document {
+            page,
+            url,
+            page_url: page_url.clone(),
+        };
+        let styles = styler(&document).unwrap_or_default();
+        log::debug!(
+            "{page:?} takes {} bytes of styles again in {}",
+            styles.len(),
+            document.url
+        );
+        let script = hiding::restyle(&styles);
+        frame.execute_java_script(Some(&CefString::from(script.as_str())), None, 0);
+    }
 }
 
 /// Runs the scripts the user adds to the document just taking its place

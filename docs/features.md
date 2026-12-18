@@ -459,9 +459,12 @@ version see the [README](../README.md); for how it is built, see
   stands in the shipped one's place from then on.
 - The Mods section of the settings lists the user's mods and the shipped
   ones, each with what it adds and a switch. A mod that is off adds nothing.
-- The folder is read at the start, when the window comes back to the front
-  and when that section is shown: a mod edited elsewhere is followed without
-  a restart.
+- The browser watches the folder: a mod file saved in another program is
+  followed within a second, without a restart or coming back to the
+  window. Changed styles reach the pages already open at once; a changed
+  site script runs from the next page loaded. The folder is also read at
+  the start, when the window comes back to the front and when that section
+  is shown.
 - A manifest that cannot be followed changes nothing. Its mod goes on as it
   last read well, the settings say what is wrong under its name, and so
   does a `mod.error` beside the manifest until it is mended.

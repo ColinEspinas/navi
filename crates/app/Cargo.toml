@@ -33,6 +33,8 @@ gpui_platform.workspace = true
 keyring = { version = "3.6", default-features = false, features = ["windows-native", "apple-native"] }
 log.workspace = true
 mod-views.workspace = true
+# Tells when a file of the mods changes, for them to be followed at once.
+notify = "9"
 raw-window-handle.workspace = true
 serde.workspace = true
 serde_json.workspace = true

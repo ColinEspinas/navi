@@ -24,6 +24,9 @@ use serde_json::{Value, json};
 /// The script: a function of the stylesheet and of what to watch for.
 const SCRIPT: &str = include_str!("hiding.js");
 
+/// The script that replaces the user's styles in a document shown.
+const RESTYLE: &str = include_str!("restyle.js");
+
 /// The first of the numbers the requests made here go by. Those under it
 /// are the other requests the engine makes of a page.
 pub const FIRST_REQUEST: i32 = 1000;
@@ -102,6 +105,14 @@ pub fn script(stylesheet: &str, styles: &str, watch: bool) -> String {
         json!(watch),
         json!(styles)
     )
+}
+
+/// The script that gives a document already shown `styles`, the CSS the
+/// user adds to its looks now, in place of what it took as it loaded:
+/// empty, it only takes that away. As for [`script`], the styles go in as
+/// a JSON string.
+pub fn restyle(styles: &str) -> String {
+    format!("({RESTYLE})({})", json!(styles))
 }
 
 /// The message that starts hiding in a page's own document. Its answer
@@ -315,6 +326,18 @@ mod tests {
             .and_then(|rest| rest.strip_suffix(')'))
             .expect("the function, then what it is called with");
         assert_eq!(value(arguments), Value::from(styles));
+    }
+
+    #[test]
+    fn styles_given_again_stay_a_text() {
+        let styles = "body { color: red }\n'); alert(1); ('</script>";
+        let arguments = restyle(styles)
+            .strip_prefix(&format!("({RESTYLE})("))
+            .and_then(|rest| rest.strip_suffix(')'))
+            .map(str::to_string)
+            .expect("the function, then what it is called with");
+        assert_eq!(value(&arguments), Value::from(styles));
+        assert_eq!(restyle(""), format!("({RESTYLE})(\"\")"));
     }
 
     #[test]

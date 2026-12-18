@@ -22,6 +22,7 @@ use crate::{
     appearance,
     blocking::{Blocking, Guard},
     keys,
+    mods_watch::{self, ModsWatch},
     passwords::Passwords,
     profile::Profile,
     profile_mods::{ModStores, ProfileMods},
@@ -113,6 +114,9 @@ pub struct Browser {
     base_keymap: Keymap,
     /// The mods of the profile, the browser's own among them.
     mods: ProfileMods,
+    /// Follows the files of the user's mods as they are saved, while it
+    /// can.
+    _mods_watch: Option<ModsWatch>,
     /// What the mods' views keep, which the views of every window share.
     mod_stores: Rc<RefCell<ModStores>>,
     /// The sites the mods have the command bar search, a plain search
@@ -220,7 +224,9 @@ impl Browser {
         });
         // What the settings and the pages offer changes with the logins.
         cx.observe(&passwords, |_, _, cx| cx.notify()).detach();
+        let mods_watch = watch_mods(&mods, cx);
         let mut browser = Self {
+            _mods_watch: mods_watch,
             history: profile.load_history(),
             history_unsaved: false,
             visits_revision: 0,
@@ -442,10 +448,15 @@ impl Browser {
     /// Reads the mods again, and follows them if anything changed: a file
     /// edited, a mod added or taken away, one turned on or off.
     pub fn reload_mods(&mut self, cx: &mut Context<Self>) {
-        if !self.mods.reload(&self.settings.mods_switched()) {
+        let Some(reloaded) = self.mods.reload(&self.settings.mods_switched()) else {
             return;
-        }
+        };
         log::info!("the mods changed: following them");
+        if reloaded.restyle {
+            // Site scripts run as a page loads, and wait for the next one;
+            // styles are taken by the pages already shown.
+            self.engine.restyle_pages();
+        }
         self.search = self.mods.mods().search(self.settings.search());
         self.follow_keys(cx);
         cx.emit(BrowserEvent::ModsChanged);
@@ -896,6 +907,35 @@ impl Browser {
             self.updating.read(cx).start_after_quit();
         }
     }
+}
+
+/// Has the browser follow the user's mods as soon as one of their files
+/// is saved: see [`mods_watch`].
+fn watch_mods(mods: &ProfileMods, cx: &mut Context<Browser>) -> Option<ModsWatch> {
+    let folder = match mods.folder() {
+        Ok(folder) => folder.to_path_buf(),
+        Err(error) => {
+            log::warn!("the folder of the mods could not be made: {error}");
+            return None;
+        }
+    };
+    let (tell, mut told) = futures::channel::mpsc::unbounded::<()>();
+    let watch = mods_watch::watch(&folder, move || {
+        let _ = tell.unbounded_send(());
+    })?;
+    cx.spawn(async move |browser, cx| {
+        use futures::StreamExt as _;
+        while told.next().await.is_some() {
+            if browser
+                .update(cx, |browser, cx| browser.reload_mods(cx))
+                .is_err()
+            {
+                break;
+            }
+        }
+    })
+    .detach();
+    Some(watch)
 }
 
 /// How a download a page asked for begins.
