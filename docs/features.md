@@ -262,6 +262,27 @@ version see the [README](../README.md); for how it is built, see
   chosen, and to add the word to the dictionary. The words are checked on
   the computer: none is sent anywhere. Spelling is checked in the languages
   of the system, or in English alone: see the languages below.
+- Reader view: a page that has an article, as Readability judges it, gets
+  a button in the address field; it, the **Reader view** command, or
+  `Alt+Shift+R` (`⌘⌥R` on a Mac) shows the article alone over the page: its
+  site, title, author and the minutes it takes to read, then its text and
+  pictures. Its bar sets the font (sans or serif), the size, the width of
+  the lines and the colours (light, sepia, dark, or as the browser is);
+  what is set there is kept for every page. Escape, Close, the button or
+  the command again leave it. The address and the history stay the page's,
+  and going to another page leaves it too.
+- Restyle this site: the command opens a panel over the page's corner that
+  changes how the site looks, without code. **Hide parts** picks parts of
+  the page under the pointer, outlined with their name, and each click
+  hides one, until **Done** or Escape; the hidden parts are listed, latest
+  first, each with a button that shows it again. The colours can be the
+  site's, dark, sepia or of more contrast, with a tint of eight hues; the
+  font sans, serif or mono, at 70 % to 200 %. **Edit CSS** opens the
+  site's stylesheet in the system's editor for CSS. Each change shows at
+  once and is kept as a mod of the user's, `restyle-<site>`, which the
+  panel's switch turns off, **Share** saves as a `.zip` in the downloads,
+  and the bin deletes. A restyle covers the site's subdomains, as any
+  mod's styles do.
 - `Ctrl+Shift+C` copies the address of the page. That, and a page's new zoom,
   is told for a moment over the page's corner.
 - `Ctrl+U` opens the source of the page, or of a file, in a tab next to it.
@@ -554,6 +575,10 @@ version see the [README](../README.md); for how it is built, see
   stands in the shipped one's place from then on.
 - The Mods section of the settings lists the user's mods and the shipped
   ones, each with what it adds and a switch. A mod that is off adds nothing.
+- A restyle made in the restyle panel is a mod like the others, written by
+  the browser: `restyle-<site>`, with a `mod.json` and `restyle.css`. It is
+  listed, turned off, shared and left out in safe mode as any mod is. See
+  [mods.md](mods.md#restyles).
 - A mod declares options in its manifest: switches, numbers with bounds,
   choices and short texts. They show under the mod's row while it is on,
   are kept in the settings, and reach its views (`cx.options()`, drawn
