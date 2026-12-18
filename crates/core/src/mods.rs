@@ -21,6 +21,7 @@ use crate::{
     Command,
     address::{Search, SearchEngine},
     keymap::{Chord, Keyboard, Keymap},
+    mod_network::Network,
     site_additions::{self, SiteAdditions, SiteScript},
     themes::{self, Theme},
     tracking::{self, Tracking},
@@ -246,6 +247,73 @@ impl Mod {
     pub fn is_on(&self) -> bool {
         self.on
     }
+
+    /// What the mod is and adds, in the words the settings show under its
+    /// name: its description, what it adds, the hosts its views reach, and
+    /// whether it stands in place of a shipped one.
+    pub fn summary(&self) -> String {
+        let adds = &self.adds;
+        let counted = |count: usize, one: &str, many: &str| match count {
+            0 => None,
+            1 => Some(format!("1 {one}")),
+            count => Some(format!("{count} {many}")),
+        };
+        let parts: Vec<String> = [
+            counted(adds.search.len(), "search engine", "search engines"),
+            counted(
+                adds.tracking.len(),
+                "tracking parameter",
+                "tracking parameters",
+            ),
+            counted(adds.keys.len(), "key", "keys"),
+            counted(adds.themes.len(), "theme", "themes"),
+            counted(adds.scripts.len(), "script for a site", "scripts for sites"),
+            counted(adds.styles.len(), "style for a site", "styles for sites"),
+        ]
+        .into_iter()
+        .flatten()
+        .chain(
+            adds.sidebar
+                .as_ref()
+                .map(|_| "a view in the sidebar".to_string()),
+        )
+        .chain(
+            adds.new_tab
+                .as_ref()
+                .map(|_| "a view in the new tab page".to_string()),
+        )
+        .collect();
+        let mut summary = String::new();
+        if !self.description.is_empty() {
+            summary.push_str(&self.description);
+            summary.push(' ');
+        }
+        summary.push_str(&match parts.as_slice() {
+            [] => "Adds nothing.".to_string(),
+            [one] => format!("Adds {one}."),
+            [first @ .., last] => format!("Adds {} and {last}.", first.join(", ")),
+        });
+        // What its views send leaves the browser: the user reads where to.
+        if !adds.network.is_empty() {
+            summary.push_str(" Connects to ");
+            summary.push_str(&listed(adds.network.hosts()));
+            summary.push('.');
+        }
+        // A copy of a shipped mod: the user sees which one it replaced.
+        if self.origin == Origin::User && Mods::shipped_manifest(&self.id).is_some() {
+            summary.push_str(" It stands in place of the one shipped with Navi.");
+        }
+        summary
+    }
+}
+
+/// Words listed as a sentence lists them: "a, b and c".
+fn listed(words: &[String]) -> String {
+    match words {
+        [] => String::new(),
+        [one] => one.clone(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    }
 }
 
 /// What a mod adds to the browser.
@@ -263,6 +331,8 @@ pub struct Contributions {
     sidebar: Option<Arc<ViewSource>>,
     /// The view it adds to the new tab page.
     new_tab: Option<Arc<ViewSource>>,
+    /// The hosts its views may reach.
+    network: Network,
 }
 
 /// Where a mod's view shows.
@@ -306,6 +376,8 @@ pub struct ViewSource {
     /// What the manifest gives the view to start with, as JSON: an object,
     /// empty when it gives nothing.
     pub props: String,
+    /// The hosts the view may reach: those its mod declares.
+    pub network: Network,
 }
 
 /// A view of a mod that is on, in one place.
@@ -359,6 +431,11 @@ impl Contributions {
     /// How many keys it gives a command, or takes one from.
     pub fn keys(&self) -> usize {
         self.keys.len()
+    }
+
+    /// The hosts its views may reach.
+    pub fn network(&self) -> &Network {
+        &self.network
     }
 
     pub fn is_empty(&self) -> bool {
@@ -624,6 +701,9 @@ struct Manifest {
     /// A view in the new tab page.
     #[serde(default, rename = "new-tab")]
     new_tab: Option<ViewEntry>,
+    /// The hosts its views may reach.
+    #[serde(default)]
+    network: Vec<String>,
 }
 
 /// A view as a manifest writes it.
@@ -753,13 +833,14 @@ fn read(
         }));
     }
 
+    let network = Network::read(&manifest.network)?;
     let sidebar = manifest
         .sidebar
-        .map(|entry| view(ViewPlace::Sidebar, entry, files).map(Arc::new))
+        .map(|entry| view(ViewPlace::Sidebar, entry, files, &network).map(Arc::new))
         .transpose()?;
     let new_tab = manifest
         .new_tab
-        .map(|entry| view(ViewPlace::NewTab, entry, files).map(Arc::new))
+        .map(|entry| view(ViewPlace::NewTab, entry, files, &network).map(Arc::new))
         .transpose()?;
 
     Ok((
@@ -778,6 +859,7 @@ fn read(
             themes,
             sidebar,
             new_tab,
+            network,
         },
     ))
 }
@@ -787,6 +869,7 @@ fn view(
     place: ViewPlace,
     entry: ViewEntry,
     files: &BTreeMap<String, String>,
+    network: &Network,
 ) -> Result<ViewSource, String> {
     let field = place.field();
     let file = entry.script;
@@ -809,6 +892,7 @@ fn view(
         file,
         script: Arc::from(script.as_str()),
         props,
+        network: network.clone(),
     })
 }
 
@@ -1128,6 +1212,43 @@ mod tests {
         }
         assert_eq!(Mods::shipped_manifest("kagi"), None);
         assert!(Mods::shipped_files("kagi").is_empty());
+    }
+
+    #[test]
+    fn a_mod_s_views_reach_the_hosts_it_declares_and_its_summary_names_them() {
+        let manifest = r#"{
+            "name": "Weather",
+            "description": "Today's weather.",
+            "network": ["api.example.com", "*.example.org"],
+            "new-tab": { "script": "weather.js" }
+        }"#;
+        let mods = with(vec![with_files(
+            "weather",
+            manifest,
+            &[("weather.js", "export default class {}")],
+        )]);
+        let views = mods.views(ViewPlace::NewTab);
+        let network = &views[0].view.network;
+        assert_eq!(network.hosts(), ["api.example.com", "*.example.org"]);
+        assert!(network.allows("https://api.example.com/today").is_ok());
+        assert!(network.allows("https://elsewhere.example.net/").is_err());
+        assert_eq!(
+            one(&mods, "weather").summary(),
+            "Today's weather. Adds a view in the new tab page. Connects to api.example.com and \
+             *.example.org."
+        );
+
+        // A mod that declares none reaches none.
+        let quiet = r#"{ "name": "Quiet", "sidebar": { "script": "q.js" } }"#;
+        let mods = with(vec![with_files("quiet", quiet, &[("q.js", "")])]);
+        assert!(mods.views(ViewPlace::Sidebar)[0].view.network.is_empty());
+        assert_eq!(one(&mods, "quiet").summary(), "Adds a view in the sidebar.");
+
+        // A host that cannot be declared refuses the manifest.
+        let wide = r#"{ "name": "Wide", "network": ["*.com"] }"#;
+        let mods = with(vec![source("wide", wide)]);
+        let problem = one(&mods, "wide").problem().expect("refused");
+        assert!(problem.starts_with("network: \"*.com\""), "{problem}");
     }
 
     #[test]

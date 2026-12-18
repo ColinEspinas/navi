@@ -37,7 +37,7 @@ use browser_core::{
     blocking::{Category, Region, SiteRule},
     calendar::Clock,
     dns::{DnsServer, SecureDns},
-    mods::{Mod, Mods, Origin, ViewPlace},
+    mods::{Mod, Mods, Origin},
     settings::{Appearance, Languages, Layout, Motion},
     sleep::SleepAfter,
 };
@@ -1361,59 +1361,7 @@ fn suggestions_hint(engine: &SearchEngine) -> String {
 
 /// What a mod is and adds, in the words under its name.
 fn mod_hint(one: &Mod) -> String {
-    let adds = one.adds();
-    let counted = |count: usize, one: &str, many: &str| match count {
-        0 => None,
-        1 => Some(format!("1 {one}")),
-        count => Some(format!("{count} {many}")),
-    };
-    let parts: Vec<String> = [
-        counted(adds.search().len(), "search engine", "search engines"),
-        counted(
-            adds.tracking().len(),
-            "tracking parameter",
-            "tracking parameters",
-        ),
-        counted(adds.keys(), "key", "keys"),
-        counted(adds.themes().len(), "theme", "themes"),
-        counted(
-            adds.scripted_sites().count(),
-            "script for a site",
-            "scripts for sites",
-        ),
-        counted(
-            adds.styled_sites().count(),
-            "style for a site",
-            "styles for sites",
-        ),
-    ]
-    .into_iter()
-    .flatten()
-    .chain(
-        adds.view(ViewPlace::Sidebar)
-            .map(|_| "a view in the sidebar".to_string()),
-    )
-    .chain(
-        adds.view(ViewPlace::NewTab)
-            .map(|_| "a view in the new tab page".to_string()),
-    )
-    .collect();
-    let added = match parts.as_slice() {
-        [] => "Adds nothing.".to_string(),
-        [one] => format!("Adds {one}."),
-        [first @ .., last] => format!("Adds {} and {last}.", first.join(", ")),
-    };
-    let mut hint = String::new();
-    if !one.description().is_empty() {
-        hint.push_str(one.description());
-        hint.push(' ');
-    }
-    hint.push_str(&added);
-    // A copy of a shipped mod: the user sees which one it replaced.
-    if one.origin() == Origin::User && Mods::shipped_manifest(one.id()).is_some() {
-        hint.push_str(" It stands in place of the one shipped with Navi.");
-    }
-    hint
+    one.summary()
 }
 
 /// What the choice of languages is between, naming the languages the

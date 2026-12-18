@@ -15,6 +15,7 @@ pub mod downloads;
 pub mod history;
 pub mod keymap;
 pub mod languages;
+pub mod mod_network;
 pub mod mods;
 pub mod pages;
 pub mod passwords;
