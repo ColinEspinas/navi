@@ -534,3 +534,69 @@ fn the_shipped_focus_timer_starts_pauses_and_starts_over() {
     view.handle(click(&paused, 1)).expect("started over");
     assert_eq!(label(&rendered(&mut view)).0, "Focus");
 }
+
+#[test]
+fn a_view_runs_its_mod_s_commands_once_it_listens() {
+    let (mut view, _) = load(
+        r#"
+import { View, text } from "navi";
+
+export default class extends View {
+  init(props, cx) {
+    this.said = "nothing yet";
+    cx.onCommand((id, args) => {
+      this.said = `${id} for ${args.minutes ?? "no"} minutes`;
+      cx.notify();
+    });
+  }
+  render(cx) {
+    return text(this.said);
+  }
+}
+"#,
+    );
+    assert!(view.takes_commands());
+    rendered(&mut view);
+    view.command("start", r#"{"minutes":50}"#).expect("ran");
+    assert!(view.wants_render());
+    assert!(
+        matches!(rendered(&mut view), Node::Text { text, .. } if text == "start for 50 minutes")
+    );
+    view.command("start", "{}").expect("ran");
+    assert!(
+        matches!(rendered(&mut view), Node::Text { text, .. } if text == "start for no minutes")
+    );
+}
+
+#[test]
+fn a_view_that_does_not_listen_takes_no_command() {
+    let (mut view, _) = load(COUNTER);
+    assert!(!view.takes_commands());
+    view.command("start", "{}").expect("nothing to run");
+    let problem = problem_of(
+        r#"
+import { View } from "navi";
+export default class extends View {
+  init(props, cx) { cx.onCommand("start"); }
+  render() { return null; }
+}
+"#,
+    );
+    assert!(problem.message().contains("cx.onCommand"), "{problem}");
+}
+
+#[test]
+fn a_command_that_throws_stops_the_view() {
+    let (mut view, _) = load(
+        r#"
+import { View } from "navi";
+export default class extends View {
+  init(props, cx) { cx.onCommand(() => { throw new Error("no"); }); }
+  render() { return null; }
+}
+"#,
+    );
+    assert!(view.command("start", "{}").is_err());
+    assert!(view.problem().is_some());
+    assert!(!view.takes_commands());
+}
