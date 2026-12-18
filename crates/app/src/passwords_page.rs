@@ -30,9 +30,9 @@ use browser_core::{
 };
 use connecting::{Connecting, ConnectingEvent};
 use fndn::{
-    ActiveTheme as _, AlertDialog, Button, ButtonSize, ButtonVariant, Card, CardBody, EmptyState,
-    EmptyStateSize, Icon, IconName, InputGroup, PageHeader, Shape, Spinner, Switch, TextField,
-    TextFieldEvent, tokens,
+    ActiveTheme as _, AlertDialog, Button, ButtonSize, ButtonVariant, Card, CardBody, CardFooter,
+    EmptyState, EmptyStateSize, Icon, IconName, InputGroup, PageHeader, Shape, Spinner, Switch,
+    TextField, TextFieldEvent, tokens,
 };
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Entity, FontWeight,
@@ -46,6 +46,20 @@ const ROW_HEIGHT: f32 = 35.;
 const SITE_ICON: f32 = 16.;
 /// The most logins the list shows at once: a search finds the rest.
 const SHOWN_AT_MOST: usize = 200;
+
+/// A login on this device, open to see and change its password.
+struct Editing {
+    entry: Entry,
+    username: String,
+    password: Entity<TextField>,
+    /// Whether the password is shown rather than hidden.
+    shown: bool,
+    /// Why the last change was not saved.
+    problem: Option<String>,
+}
+
+/// The width of the names of the fields of a login.
+const LABEL_WIDTH: f32 = 96.;
 
 /// What the user is asked to confirm.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -70,6 +84,8 @@ pub struct PasswordsPage {
     confirming: Option<Confirm>,
     /// What the last import came to.
     imported: Option<String>,
+    /// The login on this device being looked at or changed.
+    editing: Option<Editing>,
     /// The managers were checked since the page was opened.
     checked: bool,
 }
@@ -99,6 +115,7 @@ impl PasswordsPage {
             connecting,
             confirming: None,
             imported: None,
+            editing: None,
             checked: false,
         }
     }
@@ -175,6 +192,170 @@ impl PasswordsPage {
     }
 
     /// Opens `entry` in its manager, in a new tab.
+    /// Opens `entry`, a login on this device, to see and change.
+    fn edit(&mut self, entry: Entry, window: &mut Window, cx: &mut Context<Self>) {
+        let revealing = self
+            .passwords
+            .update(cx, |passwords, cx| passwords.reveal(&entry, cx));
+        cx.spawn_in(window, async move |view, cx| {
+            let revealed = revealing.await;
+            let _ = view.update_in(cx, |view, window, cx| {
+                let revealed = match revealed {
+                    Ok(revealed) => revealed,
+                    Err(problem) => {
+                        log::error!("a login on this device was not revealed: {problem}");
+                        return;
+                    }
+                };
+                let password = cx.new(|cx| {
+                    let mut field = TextField::new(window, cx).masked(true);
+                    field.set_text(revealed.password.expose().to_string(), cx);
+                    field
+                });
+                view.editing = Some(Editing {
+                    entry,
+                    username: revealed.username,
+                    password,
+                    shown: false,
+                    problem: None,
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Saves the password typed in the login open.
+    fn save_edit(&mut self, cx: &mut Context<Self>) {
+        let Some(editing) = self.editing.as_mut() else {
+            return;
+        };
+        let password = editing.password.read(cx).text().to_string();
+        if password.is_empty() {
+            editing.problem = Some("Type a password.".into());
+            cx.notify();
+            return;
+        }
+        let entry = editing.entry.clone();
+        let saving = self.passwords.update(cx, |passwords, cx| {
+            passwords.update(&entry, browser_core::passwords::Secret::new(password), cx)
+        });
+        cx.spawn(async move |view, cx| {
+            let saved = saving.await;
+            let _ = view.update(cx, |view, cx| {
+                match saved {
+                    Ok(()) => view.editing = None,
+                    Err(problem) => {
+                        if let Some(editing) = view.editing.as_mut() {
+                            editing.problem = Some(passwords::told(ManagerId::Local, &problem));
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The login open: its name, its password, hidden until asked, and
+    /// what can be done with it.
+    fn editor(&self, editing: &Editing, view: &WeakEntity<Self>, cx: &App) -> AnyElement {
+        let colors = cx.theme().colors();
+        let label = |text: &'static str| {
+            div()
+                .w(px(LABEL_WIDTH))
+                .flex_none()
+                .text_size(px(tokens::TEXT_SM))
+                .text_color(colors.ink_2)
+                .child(text)
+        };
+        let row = || {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(tokens::SPACE_3))
+                .min_h(px(32.))
+        };
+        let username = if editing.username.is_empty() {
+            div().text_color(colors.ink_3).child("No username")
+        } else {
+            div().text_color(colors.ink).child(editing.username.clone())
+        };
+        let shown = editing.shown;
+        let show = small_button("show-password", if shown { "Hide" } else { "Show" })
+            .variant(ButtonVariant::Ghost)
+            .on_click(Self::on(view, move |view, _, cx| {
+                if let Some(editing) = view.editing.as_mut() {
+                    editing.shown = !shown;
+                    editing
+                        .password
+                        .update(cx, |field, cx| field.set_masked(shown, cx));
+                }
+                cx.notify();
+            }));
+        let entry = editing.entry.clone();
+        Card::new()
+            .title(editing.entry.site())
+            .child(
+                CardBody::new().child(
+                    row().child(label("Username")).child(
+                        username
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(tokens::TEXT_SM)),
+                    ),
+                ),
+            )
+            .child(
+                CardBody::new().divided(true).child(
+                    row()
+                        .child(label("Password"))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(InputGroup::new("login-password", editing.password.clone())),
+                        )
+                        .child(show),
+                ),
+            )
+            .children(editing.problem.clone().map(|problem| {
+                CardBody::new().divided(true).child(
+                    div()
+                        .text_size(px(tokens::TEXT_SM))
+                        .text_color(colors.red)
+                        .child(problem),
+                )
+            }))
+            .child(
+                CardFooter::new()
+                    .child(
+                        small_button("delete-login", "Delete")
+                            .variant(ButtonVariant::DangerOutline)
+                            .on_click(Self::on(view, move |view, _, cx| {
+                                view.confirming = Some(Confirm::DeleteLogin(entry.clone()));
+                                cx.notify();
+                            })),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        small_button("cancel-login", "Cancel")
+                            .variant(ButtonVariant::Ghost)
+                            .on_click(Self::on(view, |view, _, cx| {
+                                view.editing = None;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        small_button("save-login", "Save")
+                            .variant(ButtonVariant::Primary)
+                            .on_click(Self::on(view, |view, _, cx| view.save_edit(cx))),
+                    ),
+            )
+            .into_any_element()
+    }
+
     fn open(&self, entry: &Entry, window: &mut Window, cx: &mut App) {
         if let Some(link) = self.passwords.read(cx).link(entry) {
             self.intend(Intent::OpenInNewTab(link), window, cx);
@@ -473,34 +654,29 @@ impl PasswordsPage {
                 } else {
                     div().text_color(colors.ink_2).child(entry.username.clone())
                 };
+                // A login on this device has no app to open it in: it opens
+                // here.
+                let local = entry.manager == ManagerId::Local;
                 let open = {
                     let view = view.clone();
                     let entry = entry.clone();
                     move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                        let _ = view.update(cx, |view, cx| view.open(&entry, window, cx));
+                        let _ = view.update(cx, |view, cx| {
+                            if local {
+                                view.edit(entry.clone(), window, cx);
+                            } else {
+                                view.open(&entry, window, cx);
+                            }
+                        });
                     }
                 };
-                // A login on this device has no app to open it in: it can
-                // be deleted here.
-                let local = entry.manager == ManagerId::Local;
-                let trailing = if local {
-                    let entry = (*entry).clone();
-                    Button::new(("delete-login", place))
-                        .icon(IconName::Trash)
-                        .size(ButtonSize::Sm)
-                        .shape(Shape::Rounded)
-                        .variant(ButtonVariant::Ghost)
-                        .on_click(Self::on(view, move |view, _, cx| {
-                            view.confirming = Some(Confirm::DeleteLogin(entry.clone()));
-                            cx.notify();
-                        }))
-                        .into_any_element()
+                let trailing = Icon::new(if local {
+                    IconName::CaretRight
                 } else {
-                    Icon::new(IconName::ArrowSquareOut)
-                        .size(px(14.))
-                        .color(colors.ink_3)
-                        .into_any_element()
-                };
+                    IconName::ArrowSquareOut
+                })
+                .size(px(14.))
+                .color(colors.ink_3);
                 div()
                     .id(("manager-login", place))
                     .flex()
@@ -509,11 +685,9 @@ impl PasswordsPage {
                     .min_h(px(ROW_HEIGHT))
                     .px(px(tokens::SPACE_3))
                     .text_size(px(tokens::TEXT_SM))
-                    .when(!local, |row| {
-                        row.cursor_pointer()
-                            .hover(|row| row.bg(colors.hover))
-                            .on_click(open)
-                    })
+                    .cursor_pointer()
+                    .hover(|row| row.bg(colors.hover))
+                    .on_click(open)
                     .when(place + 1 < shown, |row| {
                         row.border_b_1().border_color(colors.line_soft)
                     })
@@ -627,9 +801,11 @@ impl PasswordsPage {
                         Some(Confirm::DeleteCopies) => view
                             .passwords
                             .update(cx, |passwords, cx| passwords.delete_set_aside(cx)),
-                        Some(Confirm::DeleteLogin(entry)) => view
-                            .passwords
-                            .update(cx, |passwords, cx| passwords.delete_local(&entry, cx)),
+                        Some(Confirm::DeleteLogin(entry)) => {
+                            view.editing = None;
+                            view.passwords
+                                .update(cx, |passwords, cx| passwords.delete_local(&entry, cx));
+                        }
                         None => {}
                     }
                     cx.notify();
@@ -679,6 +855,11 @@ impl Render for PasswordsPage {
         places.extend(self.manager(ManagerId::OnePassword, &view, cx));
         places.extend(self.manager(ManagerId::Bitwarden, &view, cx));
         let mut children = vec![header.into_any_element()];
+        if let Some(editing) = &self.editing {
+            children.push(self.editor(editing, &view, cx));
+            children.push(self.dialog(&view).into_any_element());
+            return built_in_page::column(window, cx, "passwords-page", children);
+        }
         children.push(card(Card::new().title("Where logins are kept"), places));
         if !self.passwords.read(cx).entries().is_empty() {
             children.push(
