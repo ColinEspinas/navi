@@ -57,7 +57,11 @@ function that cleans an address.
   went on; example.org loaded over HTTPS; localhost left alone.
   Preferences:
   nothing typed in forms kept to be offered again, nor addresses or cards
-  (the browser offers its own saved logins, addresses and cards), third-party cookies refused, WebRTC limited to the route the page itself
+  (the browser offers its own addresses and cards),
+  and Chromium's own password manager off (`credentials_enable_service`,
+  `credentials_enable_autosignin` and its leak check): it never saves,
+  fills or signs in, and its `Login Data` file stays empty, the logins
+  being the user's password manager's; third-party cookies refused, WebRTC limited to the route the page itself
   takes, no prediction (no DNS lookup, connection, fetch or rendering ahead
   of the user), and sites that declare one owner kept apart. Chromium's own
   traffic was already off: sync, updates of its parts, the pings of links,
@@ -333,6 +337,16 @@ What is not covered, and what it costs:
   the system is set to. **Settings → General → Updates** turns it off; a
   build made by hand, or one whose installer sets `NAVI_NO_UPDATE`, never
   asks.
+- Passwords: Navi keeps none. They are the user's password manager's,
+  1Password or Bitwarden, reached through its command-line tool, and each
+  is asked only for what the user does: listing the logins of the web,
+  without passwords; the one password filled; a login saved. Secrets go to
+  the tool on its input or in its environment, never among its arguments,
+  which other programs of the computer can read. Bitwarden's session key is
+  kept in memory until the user locks it or quits; 1Password's app decides
+  how long its approval lasts. What the tools send to their servers is
+  theirs. The text fields of the Passwords page are not wiped from memory
+  once read, as the buffers Navi holds passwords in are.
 - Mods: opening the **Gallery** tab of the Mods page contacts GitHub: it
   searches GitHub's API for repositories with the topic `navi-mod`, then
   fetches each one's `preview.png` from raw.githubusercontent.com. It asks

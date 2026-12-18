@@ -408,6 +408,8 @@ pub enum Intent {
     ResetSidebarWidth,
     /// Go to this address, in the active tab.
     Go(String),
+    /// Open this address in a new tab.
+    OpenInNewTab(String),
     /// Make these the settings.
     ChangeSettings(Settings),
     /// Something that held the keys for a moment lets go of them: they go
@@ -1872,6 +1874,9 @@ impl Shell {
                 self.change_settings(settings, cx);
             }
             Intent::Go(url) => self.go(&url),
+            Intent::OpenInNewTab(url) => {
+                self.session.open(&url, Placement::End, true);
+            }
             Intent::ChangeSettings(settings) => self.change_settings(settings, cx),
             Intent::ReturnKeys => self.give_keyboard(window, cx),
             Intent::ChangeBlockingHere(settings) => {

@@ -30,11 +30,8 @@ pub(crate) const PREFERENCES: &[(&str, Setting<'static>)] = &[
     // send the page's text to Google once accepted
     // (components/translate/core/browser/translate_pref_names.h).
     ("translate.enabled", Setting::Flag(false)),
-    // Chrome's offer to save a password typed in a form, and to sign in
-    // with one by itself: the browser has its own logins
-    // (components/password_manager/core/common/password_manager_pref_names.h).
-    ("credentials_enable_service", Setting::Flag(false)),
-    ("credentials_enable_autosignin", Setting::Flag(false)),
+    // Chrome's own password manager is kept off with the privacy
+    // preferences, which every profile is given.
     // Printing asks the system's own dialog, as for a page in Alloy's
     // style, and not Chrome's preview over the page
     // (chrome/common/pref_names.h, `kPrintPreviewDisabled`).

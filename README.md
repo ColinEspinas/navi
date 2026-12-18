@@ -195,7 +195,7 @@ the spaces. Keys a PC gives with `Alt+Shift` a Mac gives with `⌃⌥`, and
 | `Ctrl+Shift+C` | Copy the page's address |
 | `Ctrl+H`, `Ctrl+J`, `Ctrl+,` | History, downloads, settings |
 | `Ctrl+U`, `F12` | View source, developer tools |
-| `Ctrl+Shift+L` | Fill a saved password |
+| `Ctrl+Shift+L` | Fill a password from your password manager |
 | `Alt+Shift+A` | Give the keys to the prompt a page shows, and back |
 
 A page that has its own use for `Ctrl+S`, `Ctrl+F`, `Ctrl+G`, `Ctrl+P`,

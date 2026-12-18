@@ -8,10 +8,9 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-# The saved logins are sealed with XChaCha20-Poly1305, from RustCrypto.
+# The logins older versions kept were sealed with XChaCha20-Poly1305, from
+# RustCrypto: read once, to move them into the user's password manager.
 chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
-# The logins other browsers and managers export, and those exported.
-csv = "1"
 getrandom = "0.3"
 # The feeds of live folders written in XML: RSS and Atom.
 quick-xml = "0.41"
@@ -25,6 +24,9 @@ serde_json.workspace = true
 # The SHA-256 of what is downloaded for translating pages, and the
 # decompression of its models: see `src/translation/store.rs`.
 ruzstd = "0.8"
+# What is remembered of a password filled, to know it when the user signs
+# in with it: a salted hash, never the password. Also the SHA-256 of the
+# translation files.
 sha2 = "0.11"
 url = "2"
 zeroize = "1"

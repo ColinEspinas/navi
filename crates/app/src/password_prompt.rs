@@ -1,16 +1,18 @@
 //! The password prompt: the user signed in to a page, and the browser
-//! offers to save the password, or to update the one it has under the same
-//! name.
+//! offers to save the password in their password manager, or to update the
+//! one it has under the same name.
 //!
 //! It floats over a corner of the page as the permission prompt does, and
-//! is drawn the same way: what is offered in the header, the name and a
-//! hidden password in the body, the answers in the footer. It decides
-//! nothing: each answer is told to the shell.
+//! is drawn the same way: what is offered in the header, the name, a hidden
+//! password and where it goes in the body, the answers in the footer. With
+//! two managers connected, the body has the user choose between them. It
+//! decides nothing: each answer is told to the shell.
 
 use crate::shell::{Intent, IntentHandler};
+use browser_core::passwords::manager::ManagerId;
 use fndn::{
     ActiveTheme as _, Button, ButtonSize, ButtonVariant, CardBody, CardFooter, CardHeader,
-    Elevated as _, Icon, IconName, Shape, elevation, tokens,
+    Elevated as _, Icon, IconName, SegmentedControl, Shape, elevation, tokens,
 };
 use gpui::{
     App, Bounds, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, RenderOnce,
@@ -24,6 +26,8 @@ pub const RADIUS: f32 = tokens::RADIUS_CARD;
 const GLYPH: f32 = 16.;
 /// How a password is shown in the prompt: never as it is.
 const HIDDEN: &str = "••••••••";
+/// The width of a manager's segment, when the user chooses between two.
+const SEGMENT_WIDTH: f32 = 136.;
 
 /// Told where the prompt is in the window each time it is drawn.
 pub type BoundsHandler = Rc<dyn Fn(Bounds<Pixels>, &mut Window, &mut App)>;
@@ -36,15 +40,19 @@ pub struct Offered {
     /// The site signed in to, as the user knows it: `example.org`.
     pub site: SharedString,
     pub username: SharedString,
-    /// The browser has a password under this name for this site, and
-    /// offers to change it.
+    /// Where the login can go, and how each place is named: one when the
+    /// offer is to update the login a manager has.
+    pub to: Vec<(ManagerId, SharedString)>,
+    /// The manager has a password under this name for this site, and the
+    /// offer is to change it.
     pub update: bool,
 }
 
 /// The answers of the prompt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Answer {
-    Save,
+    /// Save, or update, in this manager.
+    Save(ManagerId),
     /// Never offer to save on this site again.
     Never,
     NotNow,
@@ -85,7 +93,7 @@ pub fn question(offered: &Offered) -> SharedString {
 }
 
 impl RenderOnce for PasswordPrompt {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.theme().colors();
         let shadows = cx.theme().shadows();
         let on_bounds = self.on_bounds.clone();
@@ -98,10 +106,51 @@ impl RenderOnce for PasswordPrompt {
                 .child(div().flex_1().min_w_0().truncate().child(text))
         };
         let username = if self.offered.username.is_empty() {
-            SharedString::from("No user name")
+            SharedString::from("No username")
         } else {
             self.offered.username.clone()
         };
+        // Which of two managers the user chose: the prompt's own, for this
+        // offer.
+        let chosen = window.use_keyed_state(
+            ("password-prompt-to", self.offered.number as usize),
+            cx,
+            |_, _| 0usize,
+        );
+        let at = (*chosen.read(cx)).min(self.offered.to.len().saturating_sub(1));
+        let to = self.offered.to.get(at).map(|(manager, _)| *manager);
+        let place = match self.offered.to.as_slice() {
+            [(_, name)] => row(IconName::Database, name.clone()).into_any_element(),
+            several => {
+                let control = several.iter().fold(
+                    SegmentedControl::new("password-prompt-manager", at)
+                        .segment_width(px(SEGMENT_WIDTH))
+                        .shape(Shape::Rounded),
+                    |control, (manager, _)| control.option(manager.name()),
+                );
+                control
+                    .on_change(move |index, _, cx| {
+                        chosen.update(cx, |chosen, cx| {
+                            *chosen = index;
+                            cx.notify();
+                        })
+                    })
+                    .into_any_element()
+            }
+        };
+        let save = to.map(|to| {
+            // Saving is what the prompt is for: the one main action.
+            Button::new("password-save")
+                .label(if self.offered.update {
+                    "Update"
+                } else {
+                    "Save"
+                })
+                .variant(ButtonVariant::Primary)
+                .size(ButtonSize::Sm)
+                .shape(Shape::Rounded)
+                .on_click(self.answer(Answer::Save(to)))
+        });
         div()
             .id("password-prompt")
             .relative()
@@ -131,7 +180,8 @@ impl RenderOnce for PasswordPrompt {
                         .flex_col()
                         .gap(px(tokens::SPACE_2))
                         .child(row(IconName::User, username))
-                        .child(row(IconName::Lock, HIDDEN.into())),
+                        .child(row(IconName::Lock, HIDDEN.into()))
+                        .child(place),
                 ),
             )
             .child(
@@ -153,20 +203,7 @@ impl RenderOnce for PasswordPrompt {
                             .shape(Shape::Rounded)
                             .on_click(self.answer(Answer::NotNow)),
                     )
-                    .child(
-                        // Saving is what the prompt is for: the one main
-                        // action.
-                        Button::new("password-save")
-                            .label(if self.offered.update {
-                                "Update"
-                            } else {
-                                "Save"
-                            })
-                            .variant(ButtonVariant::Primary)
-                            .size(ButtonSize::Sm)
-                            .shape(Shape::Rounded)
-                            .on_click(self.answer(Answer::Save)),
-                    ),
+                    .children(save),
             )
             // Over the footer: its fill stops at the ring.
             .elevated(px(RADIUS), elevation(shadows.raised))
@@ -178,11 +215,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_prompt_asks_to_update_a_password_it_has_under_the_same_name() {
+    fn the_prompt_asks_to_update_a_password_the_manager_has_under_the_same_name() {
         let mut offered = Offered {
             number: 1,
             site: "example.com".into(),
             username: "ada".into(),
+            to: vec![(ManagerId::OnePassword, "1Password · Private".into())],
             update: false,
         };
         assert_eq!(question(&offered), "Save password for example.com?");

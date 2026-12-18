@@ -123,6 +123,16 @@ const PREFERENCES: &[(&str, Setting<'static>)] = &[
     // (components/autofill/core/common/autofill_prefs.h).
     ("autofill.profile_enabled", Setting::Flag(false)),
     ("autofill.credit_card_enabled", Setting::Flag(false)),
+    // Chromium's own password manager never offers to save, never fills
+    // and never signs in by itself: the passwords are the user's password
+    // manager's, and its `Login Data` file of the profile stays empty
+    // (components/password_manager/core/common/password_manager_pref_names.h).
+    ("credentials_enable_service", Setting::Flag(false)),
+    ("credentials_enable_autosignin", Setting::Flag(false)),
+    (
+        "profile.password_manager_leak_detection",
+        Setting::Flag(false),
+    ),
 ];
 
 /// Which cookies Chromium refuses. 1 is `CookieControlsMode::kBlockThirdParty`
@@ -218,6 +228,9 @@ const PROFILE_PREFERENCES: &[&str] = &[
     "privacy_sandbox.first_party_sets_enabled",
     "autofill.profile_enabled",
     "autofill.credit_card_enabled",
+    "credentials_enable_service",
+    "credentials_enable_autosignin",
+    "profile.password_manager_leak_detection",
     COOKIE_CONTROLS,
     crate::languages::SPELLED,
 ];
@@ -547,6 +560,18 @@ mod tests {
             ),
             "Reporting,LensOverlay,New"
         );
+    }
+
+    #[test]
+    fn chromium_s_own_password_manager_is_kept_off() {
+        let off = |name: &str| {
+            PREFERENCES
+                .iter()
+                .any(|(set, setting)| *set == name && matches!(setting, Setting::Flag(false)))
+        };
+        assert!(off("credentials_enable_service"));
+        assert!(off("credentials_enable_autosignin"));
+        assert!(off("autofill.profile_enabled"));
     }
 
     #[test]

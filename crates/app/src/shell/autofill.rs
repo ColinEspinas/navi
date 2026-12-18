@@ -603,7 +603,7 @@ impl Shell {
         let asked_over = self.prompt_in_view().map(|asking| asking.tab);
         let offered = self
             .form_site_in_view()
-            .filter(|tab| asked_over != Some(*tab) && self.password_offer_over(*tab).is_none())
+            .filter(|tab| asked_over != Some(*tab) && self.password_offer_over(*tab, cx).is_none())
             .and_then(|tab| Some((tab, self.autofill_offer_over(tab)?)));
         let showing = offered.is_some();
         if showing {

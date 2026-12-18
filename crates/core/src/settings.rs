@@ -9,6 +9,7 @@ use crate::dns::SecureDns;
 use crate::layouts::{self, Arranged, OptionValue, OptionValues, WindowLayout};
 use crate::links_from_apps::LinksFromApps;
 use crate::mods::{Mods, Switched};
+use crate::passwords::LoginOrigin;
 use crate::reader::ReaderLook;
 use crate::recent_tabs::CtrlTab;
 use crate::sleep::SleepAfter;
@@ -118,10 +119,12 @@ pub struct Settings {
     #[serde(deserialize_with = "kept_schemes")]
     app_links_always_opened: BTreeSet<String>,
     /// Whether the browser offers to save a password the user signs in
-    /// with.
+    /// with, in their password manager.
     pub offer_saving_passwords: bool,
-    /// The password managers whose logins are offered with the browser's
-    /// own, through their command-line tools: none unless the user says.
+    /// The sites the user said never to offer saving a password on, by
+    /// origin.
+    never_save_passwords: BTreeSet<LoginOrigin>,
+    /// The password managers the user connected: none unless they do.
     pub password_managers: PasswordManagers,
     /// The user's own changes to which key runs which command.
     pub keys: KeyChanges,
@@ -201,6 +204,7 @@ impl Default for Settings {
             update_by_itself: true,
             app_links_always_opened: BTreeSet::new(),
             offer_saving_passwords: true,
+            never_save_passwords: BTreeSet::new(),
             password_managers: PasswordManagers::default(),
             keys: KeyChanges::default(),
             ai_control: false,
@@ -240,16 +244,49 @@ pub struct ModChoices {
     /// alone is not here: it follows the mod's default.
     pub options: serde_json::Map<String, serde_json::Value>,
 }
-
-/// The password managers the user had the browser read, through the tools
-/// they publish for the command line. See [`crate::passwords::cli`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// The password managers the user connected. See [`crate::passwords`].
+/// Nothing secret is kept here: the ids of what was chosen.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct PasswordManagers {
-    /// Bitwarden, through `bw`.
+    /// 1Password: the account and the vault new logins go to.
+    #[serde(deserialize_with = "one_password_place")]
+    pub one_password: Option<OnePasswordPlace>,
+    /// Bitwarden: the user connected it. Its session is never kept.
     pub bitwarden: bool,
-    /// 1Password, through `op`.
-    pub one_password: bool,
+}
+
+impl PasswordManagers {
+    pub fn any(&self) -> bool {
+        self.one_password.is_some() || self.bitwarden
+    }
+}
+
+/// Where the browser works in 1Password.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct OnePasswordPlace {
+    /// The account's id, as `op account list` gives it.
+    pub account: String,
+    /// The id of the vault new logins are saved in.
+    pub vault: String,
+}
+
+/// 1Password's place, as a file saved it. Older versions kept whether 1Password
+/// was turned on, as `true` or `false`: that is read as nothing chosen.
+fn one_password_place<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<OnePasswordPlace>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Saved {
+        Place(OnePasswordPlace),
+        Other(serde::de::IgnoredAny),
+    }
+    Ok(match Option::<Saved>::deserialize(deserializer)? {
+        Some(Saved::Place(place)) => Some(place),
+        Some(Saved::Other(_)) | None => None,
+    })
 }
 
 impl Settings {
@@ -529,6 +566,25 @@ impl Settings {
     /// of the alphabet.
     pub fn always_opened(&self) -> impl Iterator<Item = &str> {
         self.app_links_always_opened.iter().map(String::as_str)
+    }
+
+    /// Whether the user said never to offer saving a password on `origin`.
+    pub fn never_saves_on(&self, origin: &LoginOrigin) -> bool {
+        self.never_save_passwords.contains(origin)
+    }
+
+    /// Never offer saving a password on `origin` again, or offer it again.
+    pub fn set_never_saves_on(&mut self, origin: &LoginOrigin, never: bool) {
+        if never {
+            self.never_save_passwords.insert(origin.clone());
+        } else {
+            self.never_save_passwords.remove(origin);
+        }
+    }
+
+    /// The origins saving is never offered on, in order.
+    pub fn never_saved_on(&self) -> impl Iterator<Item = &LoginOrigin> {
+        self.never_save_passwords.iter()
     }
 }
 
@@ -998,6 +1054,37 @@ mod tests {
         )
         .expect("settings that load");
         assert_eq!(settings.always_opened().collect::<Vec<_>>(), ["calculator"]);
+    }
+
+    #[test]
+    fn password_managers_keep_ids_alone_and_older_files_still_load() {
+        let older: Settings = serde_json::from_str(
+            r#"{ "password-managers": { "bitwarden": true, "one-password": true } }"#,
+        )
+        .expect("settings that load");
+        assert_eq!(
+            older.password_managers,
+            PasswordManagers {
+                one_password: None,
+                bitwarden: true
+            }
+        );
+        let mut settings = Settings::default();
+        assert!(!settings.password_managers.any());
+        settings.password_managers.one_password = Some(OnePasswordPlace {
+            account: "ACCOUNT1".into(),
+            vault: "v1".into(),
+        });
+        let origin = LoginOrigin::of("https://bank.example/login").expect("origin");
+        settings.set_never_saves_on(&origin, true);
+        let saved = serde_json::to_string(&settings).expect("settings that save");
+        assert!(saved.contains(r#""one-password":{"account":"ACCOUNT1","vault":"v1"}"#));
+        assert!(saved.contains(r#""never-save-passwords":["https://bank.example"]"#));
+        let loaded: Settings = serde_json::from_str(&saved).expect("settings that load");
+        assert_eq!(loaded, settings);
+        assert!(loaded.never_saves_on(&origin));
+        settings.set_never_saves_on(&origin, false);
+        assert_eq!(settings.never_saved_on().count(), 0);
     }
 
     #[test]

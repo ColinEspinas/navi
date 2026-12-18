@@ -36,8 +36,8 @@ gpui_platform.workspace = true
 # fetches as PNGs: the toolkit's own reader of pictures, with the formats
 # it reads already.
 image = { version = "0.25", default-features = false, features = ["png", "ico", "jpeg", "gif", "webp"] }
-# Keeps the key of the password store: the Credential Manager on Windows,
-# the keychain on macOS.
+# Keeps the keys of the chat and of the addresses and cards: the
+# Credential Manager on Windows, the keychain on macOS.
 keyring = { version = "3.6", default-features = false, features = ["windows-native", "apple-native"] }
 log.workspace = true
 mod-views.workspace = true
@@ -97,11 +97,14 @@ windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     # Where a window's content is on the screen.
     "Win32_Graphics_Gdi",
+    "Win32_Security_Credentials",
     "Win32_Security",
     "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",
     "Win32_System_Console",
     "Win32_System_IO",
+    # Stops a password manager's tool with the programs it started.
+    "Win32_System_JobObjects",
     "Win32_System_Pipes",
     "Win32_System_Registry",
     "Win32_System_Threading",

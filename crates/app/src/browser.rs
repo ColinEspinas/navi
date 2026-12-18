@@ -25,7 +25,7 @@ use crate::{
     keys,
     mod_sharing::ModSharing,
     mods_watch::{self, ModsWatch},
-    passwords::Passwords,
+    passwords::{Passwords, PasswordsEvent},
     profile::Profile,
     profile_mods::{ModStores, ProfileMods},
     resuming::{self, Outcome, Resuming},
@@ -311,16 +311,25 @@ impl Browser {
         });
         // What the settings say of updates changes as a version comes.
         cx.observe(&updating, |_, _, cx| cx.notify()).detach();
-        let passwords = cx.new(|cx| {
+        let passwords = cx.new(|_| {
             Passwords::open(
                 profile.directory(),
                 profile.is_for_trying(),
-                settings.password_managers,
-                cx,
+                settings.password_managers.clone(),
             )
         });
         // What the settings and the pages offer changes with the logins.
         cx.observe(&passwords, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&passwords, |browser, _, event, cx| match event {
+            PasswordsEvent::NeverSave(origins) => {
+                let mut settings = browser.settings.clone();
+                for origin in origins {
+                    settings.set_never_saves_on(origin, true);
+                }
+                browser.change_settings(settings, cx);
+            }
+        })
+        .detach();
         // In safe mode the folder is not read, nor watched.
         let mods_watch = (!mods.is_safe_mode())
             .then(|| watch_mods(&mods, cx))
@@ -618,7 +627,7 @@ impl Browser {
             self.engine.look_up_names(name_lookup(&settings.secure_dns));
         }
         if self.settings.password_managers != settings.password_managers {
-            let managers = settings.password_managers;
+            let managers = settings.password_managers.clone();
             self.passwords
                 .update(cx, |passwords, cx| passwords.follow(managers, cx));
         }
