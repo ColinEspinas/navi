@@ -1385,16 +1385,7 @@ impl Shell {
                     browser.set_permission(&url, permission, decision, cx)
                 });
             }
-            Intent::ClearSiteData => {
-                let in_view = self.session.in_view().filter(|tab| tab.has_page());
-                if let Some((tab, url)) = in_view.map(|tab| (tab.id(), tab.url().to_string())) {
-                    self.browser
-                        .read(cx)
-                        .clear_site_data(pages::page_of(tab), &url);
-                    self.with_page(|pages, tab| pages.reload(tab, false));
-                    self.tell(tab, "Site data cleared", cx);
-                }
-            }
+            Intent::ClearSiteData => self.clear_site_data_in_view(cx),
             Intent::CheckForUpdates => self
                 .browser
                 .update(cx, |browser, cx| browser.check_for_updates(cx)),

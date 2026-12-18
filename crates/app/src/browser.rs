@@ -907,13 +907,6 @@ impl Browser {
         cx.notify();
     }
 
-    /// Clears all the site of `url` stored, through `page`, one of its
-    /// pages: cookies, storage, caches. The user is signed out there.
-    pub fn clear_site_data(&self, page: engine::PageId, url: &str) {
-        self.engine
-            .clear_site_data(page, permissions::origins_of(address::site_of(url)));
-    }
-
     /// The page `page`, of the tab `tab`, shows a notification: it is
     /// shown as the system's, unless the user blocked notifications for its
     /// site.

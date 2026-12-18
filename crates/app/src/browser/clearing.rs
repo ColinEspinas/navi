@@ -43,6 +43,8 @@ fn engine_clearing(plan: Plan, now: u64) -> Clearing {
             .map(|since| Duration::from_secs(now.saturating_sub(since))),
         cookies: plan.cookies,
         cache: plan.cache,
+        // Gone with the private pages anyway.
+        private: false,
         origins: plan.origins,
         sites: None,
     }
@@ -92,8 +94,9 @@ impl Browser {
     }
 
     /// Forgets `site`: its pages in the history and the archive, what was
-    /// decided about its permissions, and its cookies and site data in
-    /// every storage, among those of `separate` and of the saved session.
+    /// decided about its permissions and else chosen for it (see
+    /// [`Self::reset_sites`]), and its cookies and site data in every storage,
+    /// among those of `separate` and of the saved session.
     /// Gives the clearing the engine works on, told as
     /// [`BrowserEvent::Cleared`] once it is done.
     pub fn forget_site(
@@ -110,7 +113,19 @@ impl Browser {
         self.archive.forget_site(site);
         self.archive_changed();
         self.save();
-        self.forget_permissions(Some(site), cx);
+        self.reset_sites(Some(site), cx);
+        self.clear_site_data(site, separate)
+    }
+
+    /// Clears what `site` stored, in every storage, among those of
+    /// `separate` and of the saved session, and in the private pages' one:
+    /// its cookies and its site data. The user is signed out there. Gives
+    /// the clearing the engine works on, told as [`BrowserEvent::Cleared`]
+    /// once it is done.
+    pub fn clear_site_data(&self, site: &str, separate: &[StorageId]) -> Option<ClearingId> {
+        if site.is_empty() {
+            return None;
+        }
         let id = next_clearing();
         self.engine.clear(
             id,
@@ -124,11 +139,11 @@ impl Browser {
                 made_within: None,
                 cookies: true,
                 cache: false,
+                private: true,
                 origins: clearing::site_origins(site),
                 sites: Some(vec![site.to_string()]),
             },
         );
-        cx.notify();
         Some(id)
     }
 

@@ -96,7 +96,6 @@ pub enum Op {
     SetSiteRules(Vec<String>, SiteRules),
     ClickNotification(PageId, crate::NotificationId),
     BlockAutoplayOn(Vec<String>),
-    ClearSiteData(PageId, Vec<String>),
     AnswerSignIn(SignInRequestId, Option<Credentials>),
     AnswerDialog(DialogRequestId, DialogAnswer),
     CloseIfAgreed(PageId),
@@ -1250,7 +1249,6 @@ fn carry_out(op: Op) {
         Op::SetSiteRules(origins, rules) => set_site_rules(&origins, rules),
         Op::ClickNotification(page, notification) => click_notification(page, &notification),
         Op::BlockAutoplayOn(sites) => block_autoplay_on(sites),
-        Op::ClearSiteData(page, origins) => clear_site_data(page, &origins),
         Op::AnswerSignIn(request, credentials) => {
             // Gone when the request was over before the answer came.
             if let Some(pending) = state(|state| state.sign_ins.remove(&request)) {
@@ -4297,25 +4295,6 @@ fn block_autoplay_on(sites: Vec<String>) {
     }
 }
 
-/// Clears all `origins` stored: their cookies in every request context,
-/// and, through the developer tools of `page`, their storage of every
-/// kind in the page's own.
-fn clear_site_data(page: PageId, origins: &[String]) {
-    let host = browser_of(page).and_then(|browser| browser.host());
-    for origin in origins.iter().filter(|origin| !origin.is_empty()) {
-        if let Some(host) = &host {
-            host.send_dev_tools_message(Some(site_rules::clear_request(origin).as_bytes()));
-        }
-        let url = CefString::from(origin.as_str());
-        for context in every_context() {
-            if let Some(cookies) = context.cookie_manager(None) {
-                cookies.delete_cookies(Some(&url), None, None);
-            }
-        }
-    }
-    log::info!("{page:?} had what {} origins stored cleared", origins.len());
-}
-
 /// The zoom of `page` now, as a factor: a level is a power of 1.2.
 pub fn zoom_now(page: PageId) -> Option<f32> {
     let level = browser_of(page)?.host()?.zoom_level();
@@ -4578,6 +4557,11 @@ pub(crate) fn context_of(storage: Storage) -> Option<RequestContext> {
         Storage::Private => private_context(),
         Storage::Separate(id) => storages::context(id),
     }
+}
+
+/// The private pages' storage, if there is one now: none is made for it.
+pub(crate) fn private_context_if_any() -> Option<RequestContext> {
+    state(|state| state.private_context.clone())
 }
 
 /// Where the private pages keep what sites store: in memory, apart from the

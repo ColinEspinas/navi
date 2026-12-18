@@ -112,26 +112,36 @@ pub(crate) fn start(id: Option<ClearingId>, clearing: Clearing) -> u64 {
         );
         clearings.last
     });
-    let mut storages: Vec<(Option<u64>, RequestContext)> = Vec::new();
+    let mut storages: Vec<(Storage, RequestContext)> = Vec::new();
     if clearing.profile
         && let Some(context) = request_context_get_global_context()
     {
-        storages.push((None, context));
+        storages.push((Storage::Profile, context));
     }
     for id in &clearing.separate {
         // Made for it when no page made it yet in this run. One forgotten
         // has nothing left to clear.
         match crate::storages::context(*id) {
-            Some(context) => storages.push((Some(*id), context)),
+            Some(context) => storages.push((Storage::Separate(*id), context)),
             None => log::debug!("the storage {id:016x} is not there to clear"),
         }
+    }
+    // Only while there is one: one made for it would hold nothing.
+    if clearing.private
+        && let Some(context) = crate::backend::private_context_if_any()
+    {
+        storages.push((Storage::Private, context));
     }
     let threshold = clearing.made_within.map(|within| {
         let within = i64::try_from(within.as_micros()).unwrap_or(i64::MAX);
         basetime_now().val.saturating_sub(within)
     });
     let whole = clearing.made_within.is_none() && clearing.sites.is_none();
-    for (separate, context) in storages {
+    for (storage, context) in storages {
+        let separate = match storage {
+            Storage::Separate(id) => Some(id),
+            _ => None,
+        };
         let part = clearings(|clearings| {
             clearings.last += 1;
             let part = clearings.last;
@@ -159,7 +169,6 @@ pub(crate) fn start(id: Option<ClearingId>, clearing: Clearing) -> u64 {
         });
         if clearing.cookies {
             if whole {
-                let storage = separate.map_or(Storage::Profile, Storage::Separate);
                 let mut more: Vec<String> = crate::backend::origins_open_in(storage);
                 more.extend(indexed_db_origins(&cache_path(&context)));
                 clearings(|clearings| {
@@ -368,12 +377,7 @@ fn page_made(part: u64, browser: &Browser) {
     };
     let mut sent = 0;
     for (number, origin) in origins.iter().enumerate() {
-        let message = serde_json::json!({
-            "id": number + 1,
-            "method": "Storage.clearDataForOrigin",
-            "params": { "origin": origin, "storageTypes": kinds },
-        })
-        .to_string();
+        let message = crate::site_rules::clear_request(number + 1, origin, kinds);
         if host.send_dev_tools_message(Some(message.as_bytes())) != 0 {
             sent += 1;
         }

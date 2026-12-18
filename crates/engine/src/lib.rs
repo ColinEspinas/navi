@@ -899,8 +899,8 @@ pub enum Storage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ClearingId(pub u64);
 
-/// What sites stored, to delete: see [`Engine::clear`]. Private pages'
-/// storage is never reached: it is gone with them.
+/// What sites stored, to delete: see [`Engine::clear`]. The private pages'
+/// storage is reached only when asked: it is gone with them anyway.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Clearing {
     /// The profile's storage is cleared (see [`Storage::Profile`]).
@@ -920,6 +920,8 @@ pub struct Clearing {
     pub cookies: bool,
     /// The cache goes, whole.
     pub cache: bool,
+    /// The private pages' storage is too, while there is one.
+    pub private: bool,
     /// The origins whose site data goes, as `https://example.com`.
     pub origins: Vec<String>,
     /// Only the cookies of these sites go: hosts without `www.`, as
@@ -1829,16 +1831,6 @@ impl Engine {
     /// already loaded follows it once loaded again.
     pub fn block_autoplay_on(&self, sites: Vec<String>) {
         backend::ask(backend::Op::BlockAutoplayOn(sites));
-    }
-
-    /// Clears all that `origins`, written as who asks for a permission is,
-    /// stored: their cookies, in every request context, and their storage,
-    /// caches and workers, through `page`, which is to be open.
-    pub fn clear_site_data(&self, page: PageId, origins: impl IntoIterator<Item = String>) {
-        backend::ask(backend::Op::ClearSiteData(
-            page,
-            origins.into_iter().collect(),
-        ));
     }
 
     /// The zoom of `page` now, as a factor of its own size: 1 for none.

@@ -14,7 +14,7 @@ use crate::{
     shell::{Intent, IntentHandler},
 };
 use browser_core::{
-    Permissions, address,
+    Command, Permissions, address,
     permissions::{Decision, Permission},
     site_settings::{Autoplay, SiteChoices},
 };
@@ -271,13 +271,30 @@ impl RenderOnce for SitePanel {
                         .on_click(clear),
                 )
         } else {
-            CardFooter::new().child(
-                Button::new("site-clear")
-                    .label("Clear site data")
-                    .size(ButtonSize::Sm)
-                    .shape(Shape::Rounded)
-                    .on_click(set_confirming(true)),
-            )
+            // Forgetting goes further, history and permissions too: the
+            // dialog it opens asks first.
+            let forget = {
+                let on_intent = self.on_intent.clone();
+                move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+                    on_intent(Intent::Run(Command::ForgetSite), window, cx)
+                }
+            };
+            CardFooter::new()
+                .child(
+                    Button::new("site-clear")
+                        .label("Clear site data")
+                        .size(ButtonSize::Sm)
+                        .shape(Shape::Rounded)
+                        .on_click(set_confirming(true)),
+                )
+                .child(
+                    Button::new("site-forget")
+                        .label("Forget this site")
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Sm)
+                        .shape(Shape::Rounded)
+                        .on_click(forget),
+                )
         };
 
         let dismiss = {

@@ -11,6 +11,7 @@
 //! history, its cookies and site data in every storage, its permissions.
 
 use super::Shell;
+use browser_core::TabId;
 use browser_core::{
     StorageId, address,
     clearing::{self, Choice, ScopeChoice, Span},
@@ -42,6 +43,9 @@ pub(super) struct Clearing {
     forgot_last: String,
     /// The forgetting the engine works on, with the site's name.
     forgetting_site: Option<(ClearingId, String)>,
+    /// The clearing of a site's data the engine works on, with the tab it
+    /// was asked from, to load again once it is done.
+    clearing_site: Option<(ClearingId, TabId)>,
 }
 
 impl Clearing {
@@ -56,6 +60,7 @@ impl Clearing {
             forgetting: None,
             forgot_last: String::new(),
             forgetting_site: None,
+            clearing_site: None,
         }
     }
 
@@ -140,6 +145,31 @@ impl Shell {
                 self.tell(tab, format!("{site} forgotten"), cx);
             }
             cx.notify();
+        } else if let Some((_, tab)) = self
+            .clearing
+            .clearing_site
+            .take_if(|(working, _)| *working == id)
+        {
+            // Loaded again, the page has nothing of what it stored.
+            self.pages.reload(tab, false);
+            self.tell(tab, "Site data cleared", cx);
+        }
+    }
+
+    /// Clears what the site of the page in view stored, in every storage:
+    /// the page loads again once it is done.
+    pub(super) fn clear_site_data_in_view(&mut self, cx: &mut Context<Self>) {
+        let in_view = self.session.in_view().filter(|tab| tab.has_page());
+        let Some((tab, url)) = in_view.map(|tab| (tab.id(), tab.url().to_string())) else {
+            return;
+        };
+        let separate = self.separate_storages();
+        let working = self
+            .browser
+            .read(cx)
+            .clear_site_data(address::site_of(&url), &separate);
+        if let Some(id) = working {
+            self.clearing.clearing_site = Some((id, tab));
         }
     }
 
@@ -156,6 +186,7 @@ impl Shell {
     /// Asks the user whether to forget `site`.
     pub(super) fn ask_to_forget_site(&mut self, site: String) {
         self.bar = None;
+        self.site_panel = None;
         if !site.is_empty() {
             self.clearing.forgot_last.clone_from(&site);
             self.clearing.forgetting = Some(site);
@@ -172,7 +203,10 @@ impl Shell {
             .map(|url| address::site_of(&url).to_string());
         match site {
             Some(site) => self.ask_to_forget_site(site),
-            None => self.bar = None,
+            None => {
+                self.bar = None;
+                self.site_panel = None;
+            }
         }
     }
 
@@ -216,8 +250,8 @@ impl Shell {
         AlertDialog::new("forget-site", self.clearing.forgetting.is_some())
             .title(format!("Forget {}?", self.clearing.forgot_last))
             .description(
-                "Deletes its history, cookies, site data and permissions in every space. \
-                 You'll be signed out of it.",
+                "Deletes its history, cookies, site data, permissions and settings in every \
+                 space. You'll be signed out of it.",
             )
             .action("Forget site")
             .danger()

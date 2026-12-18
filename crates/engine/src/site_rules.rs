@@ -25,13 +25,6 @@ pub const AUTOPLAY_SCRIPT_NAME: &str = "navi-internal://autoplay.js";
 /// sites, parted by commas, which no host has.
 pub const AUTOPLAY_BLOCKED: &str = "navi-autoplay-blocked";
 
-/// The number of the request that clears what a site stored. Its answer is
-/// not waited for.
-pub const CLEAR_REQUEST: i32 = 4;
-const _: () = assert!(CLEAR_REQUEST < crate::hiding::FIRST_REQUEST);
-const _: () = assert!(CLEAR_REQUEST < crate::sound::FIRST_REQUEST);
-const _: () = assert!(CLEAR_REQUEST != crate::background::REQUEST);
-
 /// The sites where autoplay is blocked, as they are sent.
 pub fn sites_said(sites: &[String]) -> String {
     sites.join(",")
@@ -51,16 +44,18 @@ pub fn script_argument(sites: &[String]) -> String {
     json!(sites).to_string()
 }
 
-/// The request of the developer tools protocol that clears all an origin
-/// stored: its cookies, its storage, its caches and its service workers.
-/// `origin` is written as the engine writes who asks, `https://a.example/`.
-pub fn clear_request(origin: &str) -> String {
+/// The request of the developer tools protocol, numbered `id`, that clears
+/// what an origin stored of the kinds `storage_types` names, parted by
+/// commas, or all it stored for `all`: its cookies, its storage, its
+/// caches and its service workers. `origin` may be written as the engine
+/// writes who asks, `https://a.example/`.
+pub fn clear_request(id: usize, origin: &str, storage_types: &str) -> String {
     json!({
-        "id": CLEAR_REQUEST,
+        "id": id,
         "method": "Storage.clearDataForOrigin",
         "params": {
             "origin": origin.trim_end_matches('/'),
-            "storageTypes": "all",
+            "storageTypes": storage_types,
         },
     })
     .to_string()
@@ -86,8 +81,8 @@ mod tests {
     #[test]
     fn clearing_is_asked_for_the_origin_without_its_slash() {
         let request: Value =
-            serde_json::from_str(&clear_request("https://a.example/")).expect("JSON");
-        assert_eq!(request["id"], CLEAR_REQUEST);
+            serde_json::from_str(&clear_request(4, "https://a.example/", "all")).expect("JSON");
+        assert_eq!(request["id"], 4);
         assert_eq!(request["method"], "Storage.clearDataForOrigin");
         assert_eq!(request["params"]["origin"], "https://a.example");
         assert_eq!(request["params"]["storageTypes"], "all");
