@@ -405,6 +405,16 @@ impl RenderOnce for Button {
     }
 }
 
+/// The edge of an elevation alone: its ring, without the shadow under it.
+/// Navi's buttons lie flat, edged by a line; only what floats casts a
+/// shadow.
+fn edge_of(shadows: Vec<BoxShadow>) -> Vec<BoxShadow> {
+    shadows
+        .into_iter()
+        .filter(|shadow| shadow.blur_radius == px(0.) && shadow.offset == point(px(0.), px(0.)))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -431,14 +441,4 @@ mod tests {
         assert_eq!(beyond(grey(0.5), grey(0.9)), grey(1.));
         assert_eq!(beyond(grey(0.3), grey(0.1)), grey(0.));
     }
-}
-
-/// The edge of an elevation alone: its ring, without the shadow under it.
-/// Navi's buttons lie flat, edged by a line; only what floats casts a
-/// shadow.
-fn edge_of(shadows: Vec<BoxShadow>) -> Vec<BoxShadow> {
-    shadows
-        .into_iter()
-        .filter(|shadow| shadow.blur_radius == px(0.) && shadow.offset == point(px(0.), px(0.)))
-        .collect()
 }
