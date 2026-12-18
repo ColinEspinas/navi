@@ -600,3 +600,43 @@ export default class extends View {
     assert!(view.problem().is_some());
     assert!(!view.takes_commands());
 }
+
+#[test]
+fn the_shipped_focus_timer_runs_its_commands() {
+    let host = TestHost::default();
+    let mut view = View::load(
+        "focus-timer.js",
+        include_str!("../../../mods/focus-timer/focus-timer.js"),
+        r#"{"minutes":1}"#,
+        Box::new(host.clone()),
+    )
+    .expect("loaded");
+    assert!(view.takes_commands());
+    let kept = || host.0.borrow().store.clone().unwrap_or_default();
+    let first = |view: &mut View| match rendered(view) {
+        Node::Item { label, .. } => label,
+        Node::Stack { children, .. } => match &children[0] {
+            Node::Item { label, .. } => label.clone(),
+            other => panic!("not an item: {other:?}"),
+        },
+        other => panic!("not an item: {other:?}"),
+    };
+    assert_eq!(first(&mut view), "Focus");
+
+    view.command("start", "{}").expect("started");
+    assert!(kept().contains("endsAt"), "{}", kept());
+    view.command("pause", "{}").expect("paused");
+    assert_eq!(first(&mut view), "Paused");
+    view.command("start", "{}").expect("going on");
+    assert!(kept().contains("endsAt"));
+    view.command("reset", "{}").expect("reset");
+    assert_eq!(first(&mut view), "Focus");
+    // Started for so many minutes, it counts them down.
+    view.command("start", r#"{"minutes":10}"#).expect("started");
+    assert!(kept().contains("600000"), "{}", kept());
+    assert!(matches!(
+        rendered(&mut view),
+        Node::Stack { children, .. }
+            if matches!(&children[0], Node::Item { detail: Some(Detail::Text(left)), .. } if left.starts_with("10:") || left.starts_with("9:"))
+    ));
+}

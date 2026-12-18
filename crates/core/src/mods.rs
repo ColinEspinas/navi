@@ -1767,4 +1767,22 @@ mod tests {
         let said = one(&mods, "timer").problem().expect("a problem");
         assert!(said.contains("no command \"stop\""), "{said}");
     }
+
+    #[test]
+    fn the_focus_timer_gives_commands() {
+        let on = Switched {
+            on: BTreeSet::from(["focus-timer".to_string()]),
+            off: BTreeSet::new(),
+        };
+        let mods = Mods::shipped().read(vec![], &on);
+        let names: Vec<String> = mods.commands().iter().map(ModCommand::name).collect();
+        assert!(
+            names.contains(&"focus-timer.start".to_string()),
+            "{names:?}"
+        );
+        assert!(
+            Mods::shipped().commands().is_empty(),
+            "it waits to be turned on"
+        );
+    }
 }
