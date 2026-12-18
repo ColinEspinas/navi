@@ -9,7 +9,9 @@
 //! field of its body, or to the window itself. No key reaches what is under
 //! it. Escape dismisses it, and so do its close button and, unless it is
 //! told otherwise, a press outside it. Enter submits it, as a form is
-//! submitted: what that does is the caller's.
+//! submitted: what that does is the caller's; on a button, Enter presses
+//! that button instead. Tab and Shift+Tab go through its controls, around
+//! its ends, and never out of it.
 //!
 //! The actions are Buttons the caller makes: their placement alone is the
 //! dialog's.
@@ -330,7 +332,14 @@ impl RenderOnce for Dialog {
                     .font_family(cx.theme().font_family())
                     .on_key_down({
                         let dismiss = dismiss.clone();
+                        let focus = focus.clone();
                         move |event: &KeyDownEvent, window, cx| {
+                            // Tab goes through the dialog's controls alone.
+                            if let Some(forward) = crate::focus::tabbed(event) {
+                                crate::focus::cycle(&focus, forward, window, cx);
+                                cx.stop_propagation();
+                                return;
+                            }
                             match event.keystroke.key.as_str() {
                                 "escape" => dismiss(window, cx),
                                 "enter" => submit(window, cx),

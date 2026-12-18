@@ -55,8 +55,8 @@ use fndn::{
     tokens,
 };
 use gpui::{
-    AnyElement, App, AppContext as _, Axis, ClickEvent, ElementId, EmptyView, Entity, FontWeight,
-    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, RenderOnce,
+    AnyElement, App, AppContext as _, Axis, ClickEvent, ElementId, EmptyView, Entity, FocusHandle,
+    FontWeight, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, RenderOnce,
     ScrollHandle, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window,
     div, point, prelude::FluentBuilder as _, px,
 };
@@ -136,6 +136,11 @@ pub struct Sidebar {
     toolbar_views: Option<Entity<ModViews>>,
     /// What plays in a tab out of view, over the spaces at the foot.
     media: Option<MediaRow>,
+    /// What has the keys while they are among the sidebar's rows and
+    /// buttons: Tab goes through the buttons inside it.
+    keys: Option<FocusHandle>,
+    /// The row that opens a tab has the keys of the sidebar.
+    new_tab_keyed: bool,
     on_intent: IntentHandler,
 }
 
@@ -290,8 +295,19 @@ impl Sidebar {
             blocks: Block::shipped(),
             toolbar_views: None,
             media: None,
+            keys: None,
+            new_tab_keyed: false,
             on_intent,
         }
+    }
+
+    /// What has the keys while they are in the sidebar, and whether the
+    /// row that opens a tab is the row they are on: see
+    /// [`crate::sidebar_keys`].
+    pub fn keys(mut self, keys: FocusHandle, new_tab_keyed: bool) -> Self {
+        self.keys = Some(keys);
+        self.new_tab_keyed = new_tab_keyed;
+        self
     }
 
     /// What the sidebar holds, in order, as the layout places it.
@@ -429,6 +445,8 @@ impl RenderOnce for Sidebar {
             blocks,
             toolbar_views,
             media,
+            keys,
+            new_tab_keyed,
             on_intent,
         } = self;
         let run = |command: Command| {
@@ -507,6 +525,9 @@ impl RenderOnce for Sidebar {
                     .opacity(fold.copy)
                     .child(Kbd::new(keys).variant(KbdVariant::Plain)),
             )
+        })
+        .when(new_tab_keyed, |row| {
+            row.child(crate::sidebar_keys::ring(ROW_RADIUS, cx))
         })
         .on_click(run(Command::NewTab));
 
@@ -746,7 +767,9 @@ impl RenderOnce for Sidebar {
                         .opacity(turn.fade)
                         .child(list),
                 )
-                .children(link_line),
+                .children(link_line)
+                // The row the keys go to is brought into view.
+                .child(fndn::focus::keep_in_view(&scroll)),
             on_intent.clone(),
             sidebar_folders::landed(
                 &rows_in_order,
@@ -836,6 +859,7 @@ impl RenderOnce for Sidebar {
             .h_full()
             .p(px(PADDING))
             .when(under_top_bar, |sidebar| sidebar.pt(px(0.)))
+            .when_some(keys, |sidebar, keys| sidebar.track_focus(&keys))
             .gap(px(tokens::SPACE_2))
             .overflow_hidden()
             // While it folds it lies over what is beside it: nothing under it
@@ -1185,6 +1209,8 @@ fn tab_row(
     let close = move || {
         let on_intent = close_asks.clone();
         Button::new(close_key.clone())
+            // The row has the keys: Delete closes its tab.
+            .tab_stop(false)
             .icon(IconName::X)
             .variant(ButtonVariant::Ghost)
             .size(ButtonSize::Xs)
@@ -1232,6 +1258,9 @@ fn tab_row(
         ))
         .text_color(mix(colors.ink_2, colors.ink, active.max(beside)))
         .map(|row| in_split(row, tab.split, cx))
+        .when(tab.keyed, |row| {
+            row.child(crate::sidebar_keys::ring(ROW_RADIUS, cx))
+        })
         // Pressed, the row darkens, as fndn's rows do.
         .active(|row| row.bg(colors.hover_2))
         .on_hover(on_hover)

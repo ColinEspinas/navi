@@ -127,6 +127,15 @@ impl RenderOnce for NewTabPage {
         let (field_hovered, on_field_hover) = motion::hover("new-tab-field-hover", window, cx);
         let field = div()
             .id("new-tab-field")
+            .map(|field| {
+                fndn::focus::pressable(
+                    field,
+                    &"new-tab-field".into(),
+                    command_bar::RADIUS,
+                    window,
+                    cx,
+                )
+            })
             .flex()
             .flex_none()
             .items_center()
@@ -225,6 +234,7 @@ impl Site {
         let (url, page) = (self.url, self.page);
         div()
             .id(key("site"))
+            .map(|tile| fndn::focus::pressable(tile, &key("site"), tokens::RADIUS_CARD, window, cx))
             .flex()
             .flex_col()
             .flex_none()

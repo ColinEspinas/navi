@@ -23,7 +23,7 @@ use fndn::{
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Entity, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
 const SITE_ICON: f32 = 16.;
@@ -117,7 +117,13 @@ impl ArchivePage {
         }
     }
 
-    fn row(&self, tab: &archive::ArchivedTab, divided: bool, cx: &App) -> AnyElement {
+    fn row(
+        &self,
+        tab: &archive::ArchivedTab,
+        divided: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
         let colors = cx.theme().colors();
         let id = tab.id as usize;
         let site = address::site_of(&tab.url);
@@ -125,6 +131,15 @@ impl ArchivePage {
         // The title brings the tab back, as a link would open it.
         let name = div()
             .id(("archived-name", id))
+            .map(|name| {
+                fndn::focus::pressable(
+                    name,
+                    &("archived-name", id).into(),
+                    tokens::RADIUS_CHIP,
+                    window,
+                    cx,
+                )
+            })
             .min_w_0()
             .truncate()
             .font_weight(FontWeight::MEDIUM)
@@ -216,7 +231,7 @@ fn kept_for(after: ArchiveAfter) -> String {
 }
 
 impl Render for ArchivePage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = cx.weak_entity();
         let kept = self.archive.len();
         let empty = self.archive.is_empty();
@@ -273,7 +288,7 @@ impl Render for ArchivePage {
                         day.tabs
                             .iter()
                             .enumerate()
-                            .map(|(place, tab)| self.row(tab, place < last, cx)),
+                            .map(|(place, tab)| self.row(tab, place < last, window, cx)),
                     )
                     .into_any_element(),
             );

@@ -33,6 +33,7 @@
 
 mod archiving;
 mod autofill;
+mod keyboard_areas;
 mod layout_views;
 mod media;
 mod sleeping;
@@ -75,6 +76,7 @@ use crate::{
     search_suggestions::{self, SearchSuggestions},
     settings_page::{BlockingReport, Section, SettingsPage, SettingsScroll},
     sidebar::{self, Sidebar, SidebarEdge},
+    sidebar_keys::Spot,
     sign_in_prompt::{self, SignInPrompt, SignInPromptEvent},
     site_panel::SitePanel,
     space_bar::{self, Spaces},
@@ -452,8 +454,9 @@ pub type IntentHandler = Rc<dyn Fn(Intent, &mut Window, &mut App)>;
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Keyboard {
     Bar,
-    /// The menu of this tab, or of its page.
-    Menu(TabId),
+    /// A menu of the shell's: of this tab or its page, or of what has no
+    /// tab, as a folder.
+    Menu(Option<TabId>),
     /// The permission prompt over this tab's page.
     Prompt(TabId),
     /// The prompt of this, which a page waits on.
@@ -471,6 +474,12 @@ enum Keyboard {
     Chat,
     /// The notes beside the page.
     Notes,
+    /// A panel that comes from a button by the address, as the site's or
+    /// the downloads': it keeps the keys while it is open, and gives them
+    /// back to what had them as it closes.
+    Panel,
+    /// The rows of the sidebar: see [`crate::sidebar_keys`].
+    Sidebar,
 }
 
 /// A context menu, open where the user asked for it.
@@ -608,6 +617,21 @@ pub struct Shell {
     search_suggestions: SearchSuggestions,
     focus_handle: FocusHandle,
     keyboard: Option<Keyboard>,
+    /// What has the keys in a page the shell draws, as a built-in page:
+    /// Tab goes through the controls inside it.
+    page_focus: FocusHandle,
+    /// What has the keys while they are among the sidebar's buttons.
+    sidebar_focus: FocusHandle,
+    /// Round the notes and the chat beside the page: Tab goes through the
+    /// controls inside the one that has the keys.
+    notes_focus: FocusHandle,
+    chat_focus: FocusHandle,
+    /// The control of a page the shell draws that had the keys before a
+    /// dialog, a menu or the bar took them.
+    keys_before: Option<FocusHandle>,
+    /// The row of the sidebar the keys are on, while the sidebar has them,
+    /// and where it was among the rows: see [`crate::sidebar_keys`].
+    sidebar_keys: Option<(crate::sidebar_keys::Spot, usize)>,
     sidebar_folded: bool,
     /// The sidebar, or the bar at the top, kept out of the way until the
     /// pointer reaches its edge, as the layout may have it.
@@ -886,6 +910,23 @@ impl Shell {
         let mods_page = cx.new(|cx| ModsPage::new(browser.clone(), window, cx));
         let downloads_page = cx.new(|cx| DownloadsPage::new(window, cx));
         let archive_page = cx.new(|cx| ArchivePage::new(clock(), window, cx));
+        // A press in a page the shell draws gives it the keys, from the
+        // sidebar too.
+        let page_focus = cx.focus_handle();
+        cx.on_focus_in(&page_focus, window, |shell, window, cx| {
+            if shell.sidebar_keys.take().is_some() {
+                shell.settle(window, cx);
+            }
+        })
+        .detach();
+        // The control that had the keys is no longer drawn, as a page
+        // another tab replaced: they are given anew, or they would go
+        // nowhere. GPUI draws no frame for what moves the keys then.
+        cx.on_focus_lost(window, |shell, window, cx| {
+            shell.give_keyboard(window, cx);
+            window.on_next_frame(|window, _| window.refresh());
+        })
+        .detach();
         // The keys leave the permission prompt when something else of the
         // shell's takes them, a press beside it for instance.
         let prompt_focus = cx.focus_handle();
@@ -1016,6 +1057,12 @@ impl Shell {
             search_suggestions: SearchSuggestions::default(),
             focus_handle: cx.focus_handle(),
             keyboard: None,
+            page_focus,
+            sidebar_focus: cx.focus_handle(),
+            notes_focus: cx.focus_handle(),
+            chat_focus: cx.focus_handle(),
+            keys_before: None,
+            sidebar_keys: None,
             sidebar_folded: false,
             compact: compact::Compact::default(),
             switching: switching::Switching::default(),
@@ -1421,6 +1468,9 @@ impl Shell {
                     self.sidebar_folded = !self.sidebar_folded;
                 }
             }
+            Command::FocusNextArea => return self.focus_area(true, window, cx),
+            Command::FocusPreviousArea => return self.focus_area(false, window, cx),
+            Command::FocusSidebar => self.focus_sidebar(cx),
             Command::ToggleFullScreen => self.toggle_full_screen(window, cx),
             Command::Back => self.with_page(Pages::go_back),
             Command::Forward => self.with_page(Pages::go_forward),
@@ -1506,7 +1556,10 @@ impl Shell {
     pub fn handle(&mut self, intent: Intent, window: &mut Window, cx: &mut Context<Self>) {
         match intent {
             Intent::Run(command) => return self.run(command, window, cx),
-            Intent::Activate(tab) => self.session.activate(tab),
+            Intent::Activate(tab) => {
+                self.session.activate(tab);
+                self.sidebar_keys_follow(tab, cx);
+            }
             Intent::Close(tab) => self.close_tab(tab),
             Intent::MoveTab(tab, position) => self.session.move_to(tab, position),
             Intent::ResizeSplit(tab, shares) => self.session.resize_split(tab, &shares),
@@ -2138,6 +2191,8 @@ impl Shell {
             PageEvent::TookKeyboard => {
                 self.answering = None;
                 self.typing = None;
+                // Nor in the sidebar.
+                self.sidebar_keys = None;
                 // Nor in the chat, nor in the notes.
                 if self.chat_ui.has_keys() || self.notes_ui.has_keys() {
                     self.chat_ui.let_go_of_keys();
@@ -2685,6 +2740,7 @@ impl Shell {
                 || self.capturing.is_selecting()
                 || on_dialog,
         );
+        self.keep_sidebar_keys(cx);
         self.sync_backdrop(cx);
 
         if self.keyboard != Some(self.keyboard_owner()) {
@@ -3490,9 +3546,13 @@ impl Shell {
         {
             return Keyboard::Dialog;
         }
-        // The menu of a text field leaves the keys where they are.
-        if let (None, Some(tab)) = (self.bar, self.menu.as_ref().and_then(Menu::tab)) {
-            return Keyboard::Menu(tab);
+        // The menu of a text field leaves the keys where they are; any
+        // other has them.
+        if let (None, Some(menu)) = (
+            self.bar,
+            self.menu.as_ref().filter(|menu| !menu.is_of_field()),
+        ) {
+            return Keyboard::Menu(menu.tab());
         }
         if let (None, Some(request)) = (self.bar, self.typing) {
             return Keyboard::Waited(request);
@@ -3500,11 +3560,17 @@ impl Shell {
         if let (None, Some(_), Some(asking)) = (self.bar, self.answering, self.prompt_in_view()) {
             return Keyboard::Prompt(asking.tab);
         }
+        if self.bar.is_none() && self.panel_open() {
+            return Keyboard::Panel;
+        }
         if self.bar.is_none() && self.chat_ui.has_keys() {
             return Keyboard::Chat;
         }
         if self.bar.is_none() && self.notes_ui.has_keys() {
             return Keyboard::Notes;
+        }
+        if self.bar.is_none() && self.sidebar_keys.is_some() {
+            return Keyboard::Sidebar;
         }
         // The peek over a tab has the keys, not the page under it.
         match (self.bar, self.session.in_view()) {
@@ -3527,6 +3593,18 @@ impl Shell {
 
     fn give_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let owner = self.keyboard_owner();
+        // A dialog, a menu or the bar over a page the shell draws gives the
+        // keys back to the control of the page that had them.
+        if self.keyboard == Some(Keyboard::Shell) {
+            let over = matches!(
+                owner,
+                Keyboard::Dialog | Keyboard::Menu(_) | Keyboard::Bar | Keyboard::Panel
+            );
+            self.keys_before = window
+                .focused(cx)
+                .filter(|focused| over && *focused != self.page_focus)
+                .filter(|focused| self.page_focus.contains(focused, window));
+        }
         match owner {
             Keyboard::Bar => {
                 self.pages.take_keyboard();
@@ -3563,7 +3641,21 @@ impl Shell {
             }
             Keyboard::Shell => {
                 self.pages.take_keyboard();
-                window.focus(&self.focus_handle, cx);
+                // A control of a page the shell draws keeps them, or has
+                // them back.
+                let back = self.keys_before.take();
+                if !self.page_focus.contains_focused(window, cx) {
+                    window.focus(back.as_ref().unwrap_or(&self.focus_handle), cx);
+                }
+            }
+            // A panel takes them itself as it opens, and gives them back
+            // as it closes.
+            Keyboard::Panel => self.pages.take_keyboard(),
+            Keyboard::Sidebar => {
+                self.pages.take_keyboard();
+                if !self.sidebar_focus.contains_focused(window, cx) {
+                    window.focus(&self.focus_handle, cx);
+                }
             }
             Keyboard::Dialog => {
                 self.pages.take_keyboard();
@@ -3581,6 +3673,14 @@ impl Shell {
                 self.pages.take_keyboard();
                 self.give_notes_keys(window, cx);
             }
+        }
+        // The keys that went elsewhere than a menu or a question asked
+        // from the sidebar leave its rows.
+        if !matches!(
+            owner,
+            Keyboard::Sidebar | Keyboard::Menu(_) | Keyboard::Dialog | Keyboard::Panel
+        ) {
+            self.sidebar_keys = None;
         }
         self.keyboard = Some(owner);
     }
@@ -4110,12 +4210,19 @@ impl Shell {
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // The rows of the sidebar hear their keys before the commands do.
+        if self.sidebar_key(event, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         let contexts = self.key_contexts(false);
         let command = keys::chord_of_keystroke(&event.keystroke)
             .and_then(|chord| self.keymap(cx).action_for(&chord, &contexts).cloned());
         if let Some(command) = command {
             cx.stop_propagation();
             self.invoke(&command, window, cx);
+        } else if self.tab_through(event, window, cx) {
+            cx.stop_propagation();
         }
     }
 }
@@ -4822,6 +4929,14 @@ impl Render for Shell {
         for face in faces.iter_mut().chain(&mut favorite_faces) {
             face.under_menu = menu_open;
         }
+        // The row of the sidebar the keys are on wears the ring.
+        let keyed = self.keyed_row(window).cloned();
+        for face in &mut faces {
+            face.keyed = keyed == Some(Spot::Tab(face.id));
+        }
+        for face in &mut favorite_faces {
+            face.keyed = keyed == Some(Spot::Favorite(face.id));
+        }
         // A tab is named in its row while the sidebar shows its rows.
         let rows_shown = frame.sidebar.is_some()
             && !self.sidebar_folded
@@ -4928,9 +5043,19 @@ impl Render for Shell {
             .collect();
         // The tabs a closed folder holds are listed in neither the sidebar
         // nor the strip.
-        let outline = self.pinned_outline();
+        let mut outline = self.pinned_outline();
+        outline.keyed = match keyed {
+            Some(Spot::Folder(folder)) => Some(folder),
+            _ => None,
+        };
         let strip_faces = crate::sidebar_folders::listed(&faces, &outline);
-        let live_folders = self.live_faces(cx);
+        let mut live_folders = self.live_faces(cx);
+        for folder in &mut live_folders {
+            folder.keyed = keyed == Some(Spot::LiveFolder(folder.id));
+            for item in &mut folder.items {
+                item.keyed = keyed == Some(Spot::LiveItem(folder.id, item.id.clone()));
+            }
+        }
         let sidebar = frame.sidebar.map(|side| {
             Sidebar::new(faces.clone(), keymap, on_intent.clone())
                 .favorites(favorite_faces.clone())
@@ -4948,6 +5073,7 @@ impl Render for Shell {
                 // that holds them runs over a sidebar on the right, and
                 // over one that lies over the page.
                 .under_top_bar(side == Side::Right || docked.is_none())
+                .keys(self.sidebar_focus.clone(), keyed == Some(Spot::NewTab))
         });
         let (top_bar, sidebar) = match (frame.top, sidebar) {
             (Top::Bare, Some(sidebar)) => (
@@ -5042,6 +5168,7 @@ impl Render for Shell {
                     },
                 };
                 let page = PageArea::new(content, on_area_at(pane.place))
+                    .keys(focused.then(|| self.page_focus.clone()))
                     .notice(told)
                     .link(tab.and_then(|tab| self.link_status(tab.id())))
                     .whole(whole)
@@ -5081,6 +5208,7 @@ impl Render for Shell {
         } else {
             // With no tab, the page area shows where a new one would start.
             PageArea::new(content_of(None, None, false), on_area_at(Some(0)))
+                .keys(Some(self.page_focus.clone()))
                 .notice(notice.take())
                 .into_any_element()
         };

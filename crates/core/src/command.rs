@@ -71,6 +71,15 @@ pub enum Command {
     /// Opens the command bar on the active tab's address.
     EditAddress,
     ToggleSidebar,
+    /// Gives the keys to the next part of the window: from the page to the
+    /// sidebar, from the sidebar to the address, from the address back to
+    /// the page. A part the window does not show is passed over.
+    FocusNextArea,
+    /// As `FocusNextArea`, the other way round.
+    FocusPreviousArea,
+    /// Gives the keys to the rows of the sidebar, on the active tab, to go
+    /// over them with the arrows. A sidebar that hides comes out meanwhile.
+    FocusSidebar,
     /// Gives the page the whole screen, with nothing of the browser around
     /// it, or gives the screen back.
     ToggleFullScreen,
@@ -299,6 +308,9 @@ impl Command {
         Command::TranslatePage,
         Command::RestyleSite,
         Command::ToggleSidebar,
+        Command::FocusNextArea,
+        Command::FocusPreviousArea,
+        Command::FocusSidebar,
         Command::ToggleFullScreen,
         Command::Back,
         Command::Forward,
@@ -385,7 +397,8 @@ impl Command {
                 CommandGroup::Page
             }
             NewPrivateWindow | NewMiniWindow | OpenInSpace | SplitView | UnsplitView
-            | ToggleSidebar | ToggleFullScreen | ToggleChat | ShowCommands => CommandGroup::Window,
+            | ToggleSidebar | FocusNextArea | FocusPreviousArea | FocusSidebar
+            | ToggleFullScreen | ToggleChat | ShowCommands => CommandGroup::Window,
             ToggleNotes | NewNote | ExportNotes => CommandGroup::Tools,
             // What is left opens a page or a panel of the browser's own.
             _ => CommandGroup::Tools,
@@ -426,6 +439,9 @@ impl Command {
             Command::FindNext => "Find next",
             Command::FindPrevious => "Find previous",
             Command::ToggleSidebar => "Toggle sidebar",
+            Command::FocusNextArea => "Focus next area",
+            Command::FocusPreviousArea => "Focus previous area",
+            Command::FocusSidebar => "Focus sidebar",
             Command::ToggleFullScreen => "Toggle full screen",
             Command::Back => "Back",
             Command::Forward => "Forward",

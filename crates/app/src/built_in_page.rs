@@ -56,6 +56,8 @@ pub fn column_scrolled(
                 .gap(px(tokens::SPACE_4))
                 .children(children),
         )
+        // The control the keys go to is brought into view.
+        .child(fndn::focus::keep_in_view(&scroll))
 }
 
 /// `card` with a row for each setting, a soft line between them.

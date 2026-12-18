@@ -380,7 +380,7 @@ impl Render for SignInPrompt {
                             .variant(ButtonVariant::Ghost)
                             .size(ButtonSize::Sm)
                             .shape(Shape::Rounded)
-                            .focused(part == Some(Part::Cancel))
+                            .tab_stop(false).focused(part == Some(Part::Cancel))
                             .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
                                 cx.emit(SignInPromptEvent::Answered(None))
                             })),
@@ -392,7 +392,7 @@ impl Render for SignInPrompt {
                             .variant(ButtonVariant::Primary)
                             .size(ButtonSize::Sm)
                             .shape(Shape::Rounded)
-                            .focused(part == Some(Part::SignIn))
+                            .tab_stop(false).focused(part == Some(Part::SignIn))
                             .on_click(
                                 cx.listener(|prompt, _: &ClickEvent, _, cx| prompt.sign_in(cx)),
                             ),

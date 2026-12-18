@@ -52,7 +52,7 @@ use fndn::{
     InputGroup, Mode, SegmentedControl, Select, Shape, Switch, TextField, tokens,
 };
 use gpui::{
-    AnyElement, App, ClickEvent, FontWeight, InteractiveElement as _, IntoElement,
+    AnyElement, App, ClickEvent, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement as _, RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _,
     Window, div, prelude::FluentBuilder as _, px,
 };
@@ -1346,6 +1346,10 @@ impl RenderOnce for SettingsPage {
         let colors = cx.theme().colors();
 
         // The sections, as the sidebar lists tabs: the one shown filled.
+        // The keys reach the list as one stop, on the section shown, and
+        // the arrows go from section to section.
+        let keys = fndn::focus::handle(&"settings-sections".into(), true, window, cx);
+        let ringed = fndn::focus::shows(&keys, window);
         let mut sections = GlideList::new("settings-sections", px(sidebar::ROW_HEIGHT))
             .gap(px(sidebar::ROW_GAP))
             .radius(px(sidebar::ROW_RADIUS));
@@ -1356,6 +1360,19 @@ impl RenderOnce for SettingsPage {
                 ("settings-section", place),
                 div()
                     .id(("settings-section-row", place))
+                    .relative()
+                    .when(chosen, |row| {
+                        row.track_focus(&keys)
+                            .on_mouse_down(MouseButton::Left, |_, window, _| {
+                                window.prevent_default()
+                            })
+                            .when(ringed, |row| {
+                                row.child(fndn::focus::inset_ring(
+                                    sidebar::ROW_RADIUS,
+                                    colors.accent,
+                                ))
+                            })
+                    })
                     .flex()
                     .items_center()
                     .gap(px(tokens::SPACE_2))
@@ -1411,7 +1428,32 @@ impl RenderOnce for SettingsPage {
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child("Settings"),
                             )
-                            .child(sections),
+                            .child(
+                                div()
+                                    .on_key_down(move |event, window, cx| {
+                                        if event.keystroke.modifiers.modified() {
+                                            return;
+                                        }
+                                        let at = Section::ALL
+                                            .iter()
+                                            .position(|listed| *listed == section)
+                                            .unwrap_or(0);
+                                        let Some(to) = fndn::focus::arrowed(
+                                            &event.keystroke.key,
+                                            at,
+                                            Section::ALL.len(),
+                                        ) else {
+                                            return;
+                                        };
+                                        cx.stop_propagation();
+                                        on_intent(
+                                            Intent::ShowSettingsSection(Section::ALL[to]),
+                                            window,
+                                            cx,
+                                        );
+                                    })
+                                    .child(sections),
+                            ),
                     )
                     .child(
                         div()
@@ -1431,7 +1473,8 @@ impl RenderOnce for SettingsPage {
                                     .pt(px(FIRST_CARD))
                                     .pb(px(48.))
                                     .children(cards),
-                            ),
+                            )
+                            .child(fndn::focus::keep_in_view(self.scroll.handle())),
                     ),
             )
     }

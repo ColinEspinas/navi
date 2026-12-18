@@ -16,8 +16,9 @@ use fndn::{
 };
 use gpui::{
     AnyElement, App, BoxShadow, Div, ElementId, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, RenderOnce, Rgba, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, point, prelude::FluentBuilder as _, px,
+    KeyDownEvent, MouseButton, ParentElement as _, RenderOnce, Rgba, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, point, prelude::FluentBuilder as _,
+    px,
 };
 use std::rc::Rc;
 
@@ -90,12 +91,37 @@ impl RenderOnce for Choices {
             inset: false,
         };
         let radius = px(PICTURE_RADIUS);
+        // The options are one stop for the keys, on the one chosen, and the
+        // arrows go from option to option, as a radio group's do.
+        let keys = fndn::focus::handle(
+            &ElementId::Name(format!("{id}-keys").into()),
+            on_change.is_some(),
+            window,
+            cx,
+        );
+        let ringed = fndn::focus::shows(&keys, window);
+        let total = options.len();
+        let arrows = on_change.clone().map(|on_change| {
+            move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
+                if event.keystroke.modifiers.modified() {
+                    return;
+                }
+                let Some(to) = fndn::focus::arrowed(&event.keystroke.key, chosen, total) else {
+                    return;
+                };
+                cx.stop_propagation();
+                if to != chosen {
+                    on_change(to, window, cx);
+                }
+            }
+        });
 
         div()
             .flex()
             .flex_wrap()
             .w_full()
             .gap(px(tokens::SPACE_3))
+            .when_some(arrows, |group, arrows| group.on_key_down(arrows))
             .children(options.into_iter().enumerate().map(|(place, option)| {
                 let key = |part: &str| {
                     ElementId::NamedInteger(format!("{id}-{part}").into(), place as u64)
@@ -139,10 +165,20 @@ impl RenderOnce for Choices {
                             ring(mix(colors.line, colors.line_strong, hovered), 1.),
                         ],
                     )
-                    .when(is_chosen > 0., |picture| picture.child(tick));
+                    .when(is_chosen > 0., |picture| picture.child(tick))
+                    .when(place == chosen && ringed, |picture| {
+                        picture.child(fndn::focus::ring(PICTURE_RADIUS, colors.accent))
+                    });
 
                 div()
                     .id(key("option"))
+                    .when(place == chosen, |option| {
+                        option
+                            .track_focus(&keys)
+                            .on_mouse_down(MouseButton::Left, |_, window, _| {
+                                window.prevent_default()
+                            })
+                    })
                     .flex()
                     .flex_col()
                     .flex_none()

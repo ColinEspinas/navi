@@ -8,14 +8,14 @@
 //! made with the pointer.
 
 use crate::{
-    ActiveTheme as _, Elevated as _, Shape, elevation,
+    ActiveTheme as _, Elevated as _, Shape, elevation, focus,
     motion::{self, Timing, mix},
     tokens,
 };
 use gpui::{
-    App, ElementId, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px, relative,
+    App, ElementId, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
+    ParentElement as _, Pixels, RenderOnce, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px, relative,
 };
 use std::{rc::Rc, sync::Arc};
 
@@ -104,6 +104,27 @@ impl RenderOnce for SegmentedControl {
             cx,
         );
 
+        // One place in the order of the keys, the chosen option's, as a
+        // group of radio buttons has: the arrows choose another.
+        let keys = focus::handle(&self.id, self.on_change.is_some(), window, cx);
+        let ring = focus::shows(&keys, window);
+        let total = self.options.len();
+        let selected = self.selected;
+        let on_arrow = self.on_change.clone().map(|on_change| {
+            move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
+                if event.keystroke.modifiers.modified() {
+                    return;
+                }
+                let Some(to) = focus::arrowed(event.keystroke.key.as_str(), selected, total) else {
+                    return;
+                };
+                cx.stop_propagation();
+                if to != selected {
+                    on_change(to, window, cx);
+                }
+            }
+        });
+
         let options: Vec<_> = self
             .options
             .into_iter()
@@ -138,12 +159,24 @@ impl RenderOnce for SegmentedControl {
                     .when_some(on_change.filter(|_| !chosen), |option, on_change| {
                         option.on_click(move |_, window, cx| on_change(index, window, cx))
                     })
+                    .when(chosen, |option| {
+                        option
+                            .relative()
+                            .track_focus(&keys)
+                            .on_mouse_down(MouseButton::Left, |_, window, _| {
+                                window.prevent_default()
+                            })
+                            .when(ring, |option| {
+                                option.child(focus::ring(thumb_radius, colors.accent))
+                            })
+                    })
                     .child(label)
             })
             .collect();
 
         div()
             .id(self.id)
+            .when_some(on_arrow, |track, on_arrow| track.on_key_down(on_arrow))
             .flex()
             .flex_none()
             .when(fill, |track| track.w_full())

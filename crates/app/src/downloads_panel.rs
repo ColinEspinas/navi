@@ -397,6 +397,7 @@ impl RenderOnce for DownloadsButton {
             .child(actions);
 
         let panel = Popover::new("downloads-panel", open)
+            .takes_keys(true)
             .title("Downloads")
             .width(px(LIST + 2. * tokens::SPACE_3))
             .offset(point(px(0.), px(TOOL + PANEL_GAP)))

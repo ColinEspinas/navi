@@ -390,6 +390,8 @@ fn command_icon(command: Command) -> IconName {
         Command::FindNext => IconName::CaretDown,
         Command::FindPrevious => IconName::CaretUp,
         Command::ToggleSidebar => IconName::SidebarSimple,
+        Command::FocusNextArea | Command::FocusPreviousArea => IconName::ArrowsDownUp,
+        Command::FocusSidebar => IconName::Rows,
         Command::ToggleFullScreen => IconName::CornersOut,
         Command::Back => IconName::ArrowLeft,
         Command::Forward => IconName::ArrowRight,

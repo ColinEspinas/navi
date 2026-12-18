@@ -286,6 +286,7 @@ impl Shell {
                         // what is behind the pages, the colour of the page
                         // in view.
                         .bg(crate::material::canvas(cx))
+                        .track_focus(&self.chat_focus)
                         .child(chat),
                 )
                 .into_any_element(),

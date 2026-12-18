@@ -84,6 +84,8 @@ pub struct LiveFace {
     pub refreshing: bool,
     /// A menu is open: no title is told, and the other button moves it.
     pub under_menu: bool,
+    /// Its row has the keys of the sidebar.
+    pub keyed: bool,
     pub items: Vec<LiveItemFace>,
 }
 
@@ -94,6 +96,8 @@ pub struct LiveItemFace {
     pub title: SharedString,
     pub icon: Option<Arc<Image>>,
     pub unread: bool,
+    /// Its row has the keys of the sidebar.
+    pub keyed: bool,
 }
 
 /// A row of the list: a folder, or an item in it.
@@ -268,6 +272,9 @@ fn folder_row(
         .font_weight(FontWeight::MEDIUM)
         .text_color(colors.ink_2)
         .active(|row| row.bg(colors.hover_2))
+        .when(folder.keyed, |row| {
+            row.child(crate::sidebar_keys::ring(ROW_RADIUS, cx))
+        })
         .children(end.map(|end| div().flex_none().opacity(fold.copy()).child(end)))
         .when(!leaving, |row| {
             let toggle = {
@@ -311,6 +318,9 @@ fn item_row(
         // one that has something new.
         .text_color(if unread { colors.ink } else { colors.ink_2 })
         .active(|row| row.bg(colors.hover_2))
+        .when(item.keyed, |row| {
+            row.child(crate::sidebar_keys::ring(ROW_RADIUS, cx))
+        })
         .when(fold.copy() > 0. && unread, |row| {
             row.child(
                 div()

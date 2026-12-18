@@ -195,6 +195,7 @@ impl RenderOnce for BlockingPanel {
         // are: a header, what was refused, a row for each switch, and its
         // one action in the footer.
         Popover::new("blocking-panel", self.open)
+            .takes_keys(true)
             .when(!self.from_start, Popover::end)
             .flush()
             .offset(self.offset)

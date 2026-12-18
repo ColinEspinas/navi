@@ -77,6 +77,9 @@ pub struct NotesPanel {
     deleted: Option<Note>,
     forget_deleted: Option<Task<()>>,
     list_scroll: ScrollHandle,
+    /// Has the keys on a list with no notes, which has no search to type
+    /// in: Tab goes on to what the panel offers.
+    keys: FocusHandle,
 }
 
 impl EventEmitter<NotesEvent> for NotesPanel {}
@@ -84,6 +87,7 @@ impl EventEmitter<NotesEvent> for NotesPanel {}
 impl Focusable for NotesPanel {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         match self.view {
+            View::List if self.store.read(cx).notes().is_empty() => self.keys.clone(),
             View::List => self.search.focus_handle(cx),
             View::Draft | View::Note(_) => self.editor.focus_handle(cx),
         }
@@ -117,6 +121,7 @@ impl NotesPanel {
             deleted: None,
             forget_deleted: None,
             list_scroll: ScrollHandle::new(),
+            keys: cx.focus_handle(),
         }
     }
 
@@ -337,7 +342,7 @@ impl NotesPanel {
         }
     }
 
-    fn head(&self, cx: &mut Context<Self>) -> gpui::Div {
+    fn head(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
         let colors = cx.theme().colors();
         let close = tool("notes-close", IconName::X)
             .tooltip("Close", None::<SharedString>)
@@ -389,6 +394,15 @@ impl NotesPanel {
                     let url = source.url.clone();
                     div()
                         .id("notes-source")
+                        .map(|chip| {
+                            fndn::focus::pressable(
+                                chip,
+                                &"notes-source".into(),
+                                tokens::RADIUS_CONTROL,
+                                window,
+                                cx,
+                            )
+                        })
                         .flex()
                         .items_center()
                         .gap(px(6.))
@@ -448,7 +462,7 @@ impl NotesPanel {
         }
     }
 
-    fn list(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn list(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors();
         let store = self.store.read(cx);
         let query = self.search.read(cx).text().to_string();
@@ -528,7 +542,7 @@ impl NotesPanel {
         } else {
             let rows: Vec<AnyElement> = found
                 .iter()
-                .map(|note| self.row(note, &clock, cx))
+                .map(|note| self.row(note, &clock, window, cx))
                 .collect();
             div()
                 .id("notes-list")
@@ -556,7 +570,13 @@ impl NotesPanel {
 
     /// A row of the list: the note's title, a snippet of what follows, the
     /// site it was taken on and when it was edited.
-    fn row(&self, note: &Note, clock: &Clock, cx: &mut Context<Self>) -> AnyElement {
+    fn row(
+        &self,
+        note: &Note,
+        clock: &Clock,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let colors = cx.theme().colors();
         let id = note.id;
         let snippet = note.snippet();
@@ -580,6 +600,15 @@ impl NotesPanel {
             .child(div().flex_none().child(when));
         div()
             .id(("note", id))
+            .map(|row| {
+                fndn::focus::pressable(
+                    row,
+                    &("note", id as usize).into(),
+                    tokens::RADIUS_CONTROL,
+                    window,
+                    cx,
+                )
+            })
             .flex()
             .flex_col()
             .gap(px(2.))
@@ -606,7 +635,7 @@ impl NotesPanel {
             .into_any_element()
     }
 
-    fn editor_view(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn editor_view(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors();
         let panel = cx.weak_entity();
         let text = self.editor.read(cx).text().to_string();
@@ -628,6 +657,15 @@ impl NotesPanel {
                 let url = url.clone();
                 div()
                     .id(("note-link", at))
+                    .map(|chip| {
+                        fndn::focus::pressable(
+                            chip,
+                            &("note-link", at).into(),
+                            tokens::RADIUS_CHIP,
+                            window,
+                            cx,
+                        )
+                    })
                     .flex()
                     .items_center()
                     .gap(px(6.))
@@ -720,14 +758,15 @@ impl NotesPanel {
 }
 
 impl Render for NotesPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors();
         let body = match self.view {
-            View::List => self.list(cx),
-            View::Draft | View::Note(_) => self.editor_view(cx),
+            View::List => self.list(window, cx),
+            View::Draft | View::Note(_) => self.editor_view(window, cx),
         };
         div()
             .id("notes")
+            .track_focus(&self.keys)
             .flex()
             .flex_col()
             .size_full()
@@ -749,7 +788,7 @@ impl Render for NotesPanel {
                     cx.emit(NotesEvent::Pressed);
                 }),
             )
-            .child(self.head(cx))
+            .child(self.head(window, cx))
             .child(body)
     }
 }

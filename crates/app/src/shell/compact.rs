@@ -176,6 +176,8 @@ impl Shell {
             || self.folders.is_open()
             || self.importing.is_open()
             || self.layout_views.overlay.is_some()
+            // The keys are among its rows.
+            || self.sidebar_keys.is_some()
     }
 
     /// The strip along the edge that brings what hides.
