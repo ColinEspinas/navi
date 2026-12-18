@@ -1,6 +1,15 @@
 {
   "releases": [
     {
+      "version": "0.2.1",
+      "date": "2026-12-18",
+      "changes": [
+        "On Windows, Navi-windows-x64-setup.exe installs Navi for you alone, with no administrator rights, and adds it to the Start menu and to Settings › Apps.",
+        "Typing works again in the card that makes a new space.",
+        "On a Mac, Navi’s icon shows again after an update."
+      ]
+    },
+    {
       "version": "0.2.0",
       "date": "2026-12-18",
       "features": [
