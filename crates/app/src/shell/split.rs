@@ -606,7 +606,11 @@ fn divider(
     let Some(tab) = tab.filter(|_| settled) else {
         return gutter.into_any_element();
     };
-    let grip = crate::resize_grip::grip(upright, hovered, dragging, cx);
+    let grip = if upright {
+        fndn::SplitterHandle::upright(hovered, dragging)
+    } else {
+        fndn::SplitterHandle::across(hovered, dragging)
+    };
     gutter
         .map(|gutter| {
             if upright {
@@ -616,7 +620,7 @@ fn divider(
             }
         })
         .on_hover(on_hover)
-        .children(grip)
+        .child(grip)
         .on_drag(DraggedDivider { tab, of }, |_, _, _, cx| {
             cx.new(|_| EmptyView)
         })

@@ -5075,6 +5075,16 @@ impl Render for Shell {
                 // of its own all round: it keeps its room at the top.
                 .under_top_bar(side == Side::Right && docked.is_some())
                 .floating(docked.is_none())
+                // Docked, it runs to the window's foot, past the page's,
+                // and on the left beside the bar at the top, which the
+                // page starts under.
+                .page_span(
+                    match docked {
+                        Some(Side::Left) => TopBar::height(frame.top),
+                        _ => 0.,
+                    },
+                    if docked.is_some() { GUTTER } else { 0. },
+                )
                 .keys(self.sidebar_focus.clone(), keyed == Some(Spot::NewTab))
         });
         let (top_bar, sidebar) = match (frame.top, sidebar) {

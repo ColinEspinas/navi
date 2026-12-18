@@ -217,7 +217,7 @@ impl Shell {
             .dragged
             .unwrap_or_else(|| chosen_width(self.browser.read(cx).settings().chat_width));
         let (hovered, on_hover) = motion::hover("chat-edge", window, cx);
-        let grip = crate::resize_grip::grip(true, hovered, resizing, cx);
+        let grip = fndn::SplitterHandle::upright(hovered, resizing);
         let edge = div()
             .id("chat-edge")
             .flex_none()
@@ -228,7 +228,7 @@ impl Shell {
             .bg(crate::material::canvas(cx))
             .cursor_col_resize()
             .on_hover(on_hover)
-            .children(grip)
+            .child(grip)
             .on_drag(ChatEdge, |_, _, _, cx| cx.new(|_| Empty))
             .on_click(cx.listener(|shell, event: &gpui::ClickEvent, _, cx| {
                 // Twice, it is as wide as it first was.

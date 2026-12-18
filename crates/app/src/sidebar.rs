@@ -101,6 +101,9 @@ pub struct Sidebar {
     under_top_bar: bool,
     /// It lies over the page, as a card of its own: see [`Sidebar::floating`].
     floating: bool,
+    /// How far below its top and above its foot the page beside it starts
+    /// and ends: its edge's handle keeps to the page's side.
+    page_span: (f32, f32),
     /// The system's own window buttons are over the sidebar's top left
     /// corner: it keeps their room free above what it holds.
     lights: bool,
@@ -278,6 +281,7 @@ impl Sidebar {
         Self {
             under_top_bar: false,
             floating: false,
+            page_span: (0., 0.),
             lights: false,
             folded: false,
             width: WIDTH,
@@ -361,6 +365,13 @@ impl Sidebar {
         self
     }
 
+    /// The page beside it starts `top` below the sidebar's top and ends
+    /// `bottom` above its foot.
+    pub fn page_span(mut self, top: f32, bottom: f32) -> Self {
+        self.page_span = (top, bottom);
+        self
+    }
+
     /// The system draws its own window buttons over the sidebar's top left
     /// corner: the sidebar keeps their room free above what it holds.
     pub fn lights(mut self, lights: bool) -> Self {
@@ -439,6 +450,7 @@ impl RenderOnce for Sidebar {
         let Self {
             under_top_bar,
             floating,
+            page_span,
             lights,
             folded,
             width,
@@ -897,23 +909,31 @@ impl RenderOnce for Sidebar {
                         - tokens::SPACE_2))
             }))
             .children(placed)
-            .child(edge(side, resizing, on_intent.clone(), window, cx))
+            .child(edge(
+                side,
+                resizing,
+                page_span,
+                on_intent.clone(),
+                window,
+                cx,
+            ))
     }
 }
 
 /// The sidebar's inner edge, which resizes it: a band as wide as its
-/// padding, with the grip of [`crate::resize_grip`] in its middle. The pages follow the edge as it moves: they are put in
+/// padding, with fndn's splitter handle along it. The pages follow the edge as it moves: they are put in
 /// the room the shell gives them each frame. A double click gives the
 /// sidebar its own width again.
 fn edge(
     side: Side,
     resizing: bool,
+    page_span: (f32, f32),
     on_intent: IntentHandler,
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement {
     let (hovered, on_hover) = motion::hover("sidebar-edge", window, cx);
-    let grip = crate::resize_grip::grip(true, hovered, resizing, cx);
+    let grip = fndn::SplitterHandle::upright(hovered, resizing).span(page_span.0, page_span.1);
     div()
         .id("sidebar-edge")
         .absolute()
@@ -926,7 +946,7 @@ fn edge(
         })
         .cursor_col_resize()
         .on_hover(on_hover)
-        .children(grip)
+        .child(grip)
         .on_drag(SidebarEdge, |_, _, _, cx| cx.new(|_| EmptyView))
         .on_click(move |event, window, cx| {
             if event.click_count() == 2 {

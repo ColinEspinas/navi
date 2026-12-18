@@ -81,6 +81,7 @@ pub use components::{
     segmented_control::SegmentedControl,
     select::Select,
     spinner::Spinner,
+    splitter::SplitterHandle,
     switch::{Switch, SwitchSize},
     table::{Column, Table},
     tabs::Tabs,

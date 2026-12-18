@@ -72,7 +72,6 @@ mod profile;
 mod profile_mods;
 mod quitting;
 mod reader;
-mod resize_grip;
 mod restyle_panel;
 mod resuming;
 mod safe_mode;
