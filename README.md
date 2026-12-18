@@ -160,7 +160,7 @@ for the settings, and `⌃Tab` from tab to tab. Keys a PC gives with
 | `Ctrl+Shift+C` | Copy the page's address |
 | `Ctrl+H`, `Ctrl+J`, `Ctrl+,` | History, downloads, settings |
 | `Ctrl+U`, `F12` | View source, developer tools |
-| `Ctrl+Shift+L` | Fill a saved password |
+| `Ctrl+Shift+L` | Fill a password from your password manager |
 | `Alt+Shift+A` | Give the keys to the prompt a page shows, and back |
 
 A page that has its own use for `Ctrl+F`, `Ctrl+G`, `Ctrl+P`, `Ctrl+D`,
