@@ -58,6 +58,10 @@ pub struct Feature {
     /// when empty.
     #[serde(default)]
     pub image: String,
+    /// Shown across the page, alone in its row. Otherwise features with a
+    /// picture share a row two by two.
+    #[serde(default)]
+    pub wide: bool,
 }
 
 impl Feature {

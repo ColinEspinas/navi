@@ -16,6 +16,7 @@ pub struct Card {
     title: Option<SharedString>,
     description: Option<SharedString>,
     danger: bool,
+    fill: bool,
     children: Vec<AnyElement>,
 }
 
@@ -41,6 +42,13 @@ impl Card {
         self.danger = true;
         self
     }
+
+    /// Takes the room left in a column of its parent: cards side by side
+    /// in a row end level.
+    pub fn fill(mut self) -> Self {
+        self.fill = true;
+        self
+    }
 }
 
 impl ParentElement for Card {
@@ -59,6 +67,7 @@ impl RenderOnce for Card {
             .flex()
             .flex_col()
             .min_w_0()
+            .when(self.fill, |card| card.flex_1())
             .rounded(px(tokens::RADIUS_CARD))
             .bg(colors.surface)
             .when_some(self.title, |card, title| {

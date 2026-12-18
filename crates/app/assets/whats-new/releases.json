@@ -5,19 +5,15 @@
       "date": "2026-12-18",
       "features": [
         {
+          "title": "Split view",
+          "text": "Drag a tab onto the page to show up to four side by side. In the sidebar, a split is one row: drag tabs into it, reorder them, or pull one out. Hold Alt while dragging to move the whole split.",
+          "image": "split.jpg",
+          "wide": true
+        },
+        {
           "title": "Spaces",
           "text": "Keep work, side projects and the rest apart. Each space has its own tabs and pinned tabs, and you switch between them from the bottom of the sidebar or with Alt+1–9. A space can also keep its own sign-ins, and claim sites so their links always open there.",
           "image": "spaces.png"
-        },
-        {
-          "title": "Several windows",
-          "text": "Ctrl+N opens another window with the same spaces, pinned tabs and favorites, and tabs of its own. Drag a tab from one window to another, or let go of it outside to give it a window. A closed window is kept, and Ctrl+Shift+T brings it back.",
-          "image": "windows.png"
-        },
-        {
-          "title": "Split view",
-          "text": "Drag a tab onto the page to show up to four side by side. In the sidebar, a split is one row: drag tabs into it, reorder them, or pull one out. Hold Alt while dragging to move the whole split.",
-          "image": "split.png"
         },
         {
           "title": "Folders, groups and favorites",
@@ -25,8 +21,10 @@
           "image": "folders.png"
         },
         {
-          "title": "Chrome extensions",
-          "text": "Add extensions from the Chrome Web Store with their “Add to Chrome” button. The puzzle button beside reload lists them and opens their popups."
+          "title": "Several windows",
+          "text": "Ctrl+N opens another window with the same spaces, pinned tabs and favorites, and tabs of its own. Drag a tab from one window to another, or let go of it outside to give it a window. A closed window is kept, and Ctrl+Shift+T brings it back.",
+          "image": "windows.jpg",
+          "wide": true
         },
         {
           "title": "Your password manager",
@@ -35,12 +33,18 @@
         },
         {
           "title": "Chat with Claude",
-          "text": "Ctrl+E opens a chat beside the page. It runs on your own Claude Code or your API key, can read the page you’re on, and asks before anything that pays, posts or deletes. Claude Code and Claude Desktop can also drive the browser once you allow them in Settings."
+          "text": "Ctrl+E opens a chat beside the page. It runs on your own Claude Code or your API key, can read the page you’re on, and asks before anything that pays, posts or deletes. Claude Code and Claude Desktop can also drive the browser once you allow them in Settings.",
+          "image": "chat.png"
         },
         {
           "title": "Reader view",
           "text": "Pages with an article get a button in the address field. It shows the article alone, with the font, size, width and colours you pick.",
-          "image": "reader.png"
+          "image": "reader.jpg",
+          "wide": true
+        },
+        {
+          "title": "Chrome extensions",
+          "text": "Add extensions from the Chrome Web Store with their “Add to Chrome” button. The puzzle button beside reload lists them and opens their popups."
         },
         {
           "title": "Mods",

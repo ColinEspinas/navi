@@ -21,6 +21,9 @@ pub const COLUMN_WIDTH: f32 = 720.;
 pub const COLUMN_MARGIN: f32 = tokens::SPACE_6;
 /// How wide the cards of the column are.
 pub const CONTENT_WIDTH: f32 = COLUMN_WIDTH - 2. * COLUMN_MARGIN;
+/// The column of a page that shows pictures side by side, as What's new
+/// does: two of them a row, each wide enough to read.
+pub const WIDE_COLUMN_WIDTH: f32 = 1040.;
 
 /// The page: `children` one under the other in the column, the page
 /// scrolling when they are taller than it, wherever the pointer is on it,
@@ -44,11 +47,37 @@ pub fn column(
     column_scrolled(id, scroll, children)
 }
 
+/// `column`, [`WIDE_COLUMN_WIDTH`] wide.
+pub fn wide_column(
+    window: &mut Window,
+    cx: &mut App,
+    id: impl Into<ElementId>,
+    children: Vec<AnyElement>,
+) -> impl IntoElement {
+    let id = id.into();
+    let scroll = window
+        .use_keyed_state(ElementId::from((id.clone(), "scroll")), cx, |_, _| {
+            ScrollHandle::new()
+        })
+        .read(cx)
+        .clone();
+    page(id, scroll, WIDE_COLUMN_WIDTH, children)
+}
+
 /// `column`, scrolled by `scroll`: a page that takes the reader back to
 /// what it opens at its top.
 pub fn column_scrolled(
     id: impl Into<ElementId>,
     scroll: ScrollHandle,
+    children: Vec<AnyElement>,
+) -> impl IntoElement {
+    page(id, scroll, COLUMN_WIDTH, children)
+}
+
+fn page(
+    id: impl Into<ElementId>,
+    scroll: ScrollHandle,
+    width: f32,
     children: Vec<AnyElement>,
 ) -> impl IntoElement {
     let page = div()
@@ -64,7 +93,7 @@ pub fn column_scrolled(
                 .flex()
                 .flex_col()
                 .flex_none()
-                .w(px(COLUMN_WIDTH))
+                .w(px(width))
                 .max_w_full()
                 .px(px(COLUMN_MARGIN))
                 .py(px(32.))

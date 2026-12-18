@@ -127,12 +127,13 @@ impl RenderOnce for WhatsNewPage {
                 }
             }
         }
-        built_in_page::column(window, cx, "whats-new-page", children)
+        built_in_page::wide_column(window, cx, "whats-new-page", children)
     }
 }
 
 /// The newest release, whole: its version and day, a card for each
-/// feature, then one with the smaller changes.
+/// feature in rows (see [`feature_rows`]), then one with the smaller
+/// changes.
 fn newest_cards(release: &Release, cx: &App) -> Vec<AnyElement> {
     let colors = cx.theme().colors();
     let heading = div()
@@ -153,9 +154,25 @@ fn newest_cards(release: &Release, cx: &App) -> Vec<AnyElement> {
                 .child(release.date_said()),
         );
     let mut cards = vec![heading.into_any_element()];
-    cards.extend(release.features.iter().map(|feature| {
-        Card::new()
-            .child(CardBody::new().child(feature_view(feature, cx)))
+    cards.extend(feature_rows(&release.features).into_iter().map(|row| {
+        div()
+            .flex()
+            .flex_wrap()
+            .gap(px(tokens::SPACE_4))
+            .children(row.into_iter().map(|feature| {
+                // Side by side while each has room for its words; one under
+                // the other in a narrow window.
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w(px(MIN_CELL_WIDTH))
+                    .child(
+                        Card::new()
+                            .fill()
+                            .child(CardBody::new().child(feature_view(feature, cx))),
+                    )
+            }))
             .into_any_element()
     }));
     if !release.changes.is_empty() {
@@ -172,6 +189,36 @@ fn newest_cards(release: &Release, cx: &App) -> Vec<AnyElement> {
         );
     }
     cards
+}
+
+/// How narrow a feature's card gets before its row breaks in two.
+const MIN_CELL_WIDTH: f32 = 300.;
+
+/// The features in rows, in their order: a wide one alone, across the
+/// page, the others with a picture two a row, and those without one three
+/// a row after them all. One left without a partner is alone in its row.
+fn feature_rows(features: &[Feature]) -> Vec<Vec<&Feature>> {
+    let mut rows = Vec::new();
+    let mut waiting: Option<&Feature> = None;
+    for feature in features.iter().filter(|feature| feature.image().is_some()) {
+        if feature.wide {
+            rows.extend(waiting.take().map(|alone| vec![alone]));
+            rows.push(vec![feature]);
+        } else if let Some(first) = waiting.take() {
+            rows.push(vec![first, feature]);
+        } else {
+            waiting = Some(feature);
+        }
+    }
+    rows.extend(waiting.map(|alone| vec![alone]));
+    let plain: Vec<&Feature> = features
+        .iter()
+        .filter(|feature| feature.image().is_none())
+        .collect();
+    // Four is two and two, not three and one.
+    let plain_row = if plain.len() == 4 { 2 } else { 3 };
+    rows.extend(plain.chunks(plain_row).map(<[&Feature]>::to_vec));
+    rows
 }
 
 /// The releases before it, each folded under its version.
@@ -256,21 +303,39 @@ fn feature_view(feature: &Feature, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// The smaller changes, a line each, a dot before it.
+/// The smaller changes, a line each, a dot before it, in two columns: the
+/// first half down the left, the rest down the right.
 fn changes_view(changes: &[String], cx: &App) -> AnyElement {
     let colors = cx.theme().colors();
+    let half = changes.len().div_ceil(2);
+    let column = |lines: &[String]| {
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w(px(MIN_CELL_WIDTH - 2. * tokens::SPACE_4))
+            .gap(px(tokens::SPACE_2))
+            .children(lines.iter().map(|change| {
+                div()
+                    .flex()
+                    .gap(px(tokens::SPACE_2))
+                    .text_color(colors.ink_2)
+                    .line_height(px(22.))
+                    .child(div().flex_none().text_color(colors.ink_3).child("•"))
+                    // Without a least width of nothing, the line would keep
+                    // its whole length and run out of the card.
+                    .child(div().flex_1().min_w_0().child(change.clone()))
+            }))
+    };
     div()
         .flex()
-        .flex_col()
-        .gap(px(tokens::SPACE_2))
-        .children(changes.iter().map(|change| {
-            div()
-                .flex()
-                .gap(px(tokens::SPACE_2))
-                .text_color(colors.ink_2)
-                .child(div().flex_none().text_color(colors.ink_3).child("•"))
-                .child(div().flex_1().child(change.clone()))
-        }))
+        .flex_wrap()
+        .gap_x(px(tokens::SPACE_6))
+        .gap_y(px(tokens::SPACE_2))
+        .child(column(&changes[..half]))
+        .when(half < changes.len(), |row| {
+            row.child(column(&changes[half..]))
+        })
         .into_any_element()
 }
 
@@ -322,6 +387,57 @@ mod tests {
                 "assets/whats-new/{there} is over 1 MB"
             );
         }
+    }
+
+    fn feature(title: &str, image: &str, wide: bool) -> Feature {
+        Feature {
+            title: title.into(),
+            text: "What it does.".into(),
+            image: image.into(),
+            wide,
+        }
+    }
+
+    fn titles(rows: Vec<Vec<&Feature>>) -> Vec<Vec<&str>> {
+        rows.into_iter()
+            .map(|row| row.into_iter().map(|f| f.title.as_str()).collect())
+            .collect()
+    }
+
+    #[test]
+    fn features_are_set_in_rows_by_their_pictures() {
+        let features = [
+            feature("a", "a.png", true),
+            feature("b", "b.png", false),
+            feature("plain 1", "", false),
+            feature("c", "c.png", false),
+            feature("d", "d.png", false),
+            feature("e", "e.png", true),
+            feature("plain 2", "", false),
+            feature("f", "f.png", false),
+        ];
+        assert_eq!(
+            titles(feature_rows(&features)),
+            [
+                vec!["a"],
+                vec!["b", "c"],
+                vec!["d"],
+                vec!["e"],
+                vec!["f"],
+                vec!["plain 1", "plain 2"],
+            ]
+        );
+    }
+
+    #[test]
+    fn four_features_without_a_picture_are_two_rows_of_two() {
+        let features: Vec<Feature> = (1..=4)
+            .map(|n| feature(&n.to_string(), "", false))
+            .collect();
+        assert_eq!(
+            titles(feature_rows(&features)),
+            [vec!["1", "2"], vec!["3", "4"]]
+        );
     }
 
     #[test]

@@ -36,7 +36,8 @@ notes at the top of `releases`, newest first:
     {
       "title": "Split view",
       "text": "Two or more pages side by side in one tab. Drag a tab onto the page, or pick tabs and choose Split.",
-      "image": "split.png"
+      "image": "split.png",
+      "wide": true
     }
   ],
   "changes": ["Ctrl+Shift+T reopens the last closed tab."]
@@ -58,6 +59,12 @@ notes at the top of `releases`, newest first:
   Capture the window at 100% scale on a test profile, crop it to what the
   feature is about, and keep it at most 1200 pixels wide. Every file in
   the folder is built into the browser, so one no feature names is refused.
+- Features with a picture share a row two by two, in their order; one with
+  `"wide": true` has a row of its own, across the page. A picture in a
+  shared row shows about 570 pixels wide: crop it to one part of the
+  window, at full size, so its words can be read. A wide one shows about
+  1200. Alternate the two for a page that does not read as one long
+  stack. Features without a picture come after, three a row.
 
 `cargo test -p browser whats_new` checks the file: that it reads, that the
 versions are newest first and the newest is the one in `Cargo.toml`, and
