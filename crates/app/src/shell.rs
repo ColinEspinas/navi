@@ -124,6 +124,7 @@ use std::{
 
 mod agent;
 mod chat;
+mod clearing;
 mod compact;
 mod favorites;
 mod folders;
@@ -363,7 +364,6 @@ pub enum Intent {
     ForgetPermissions(String),
     /// Forget what was decided about the permissions of every site.
     ForgetAllPermissions,
-    ClearHistory,
     /// Ask the user whether to forget this, and forget it if they agree.
     AskToForget(Forgetting),
     /// Show this space of the window.
@@ -515,6 +515,8 @@ pub struct Shell {
     spaces: spaces::SpaceQuestions,
     folders: folders::FolderQuestions,
     importing: importing::Importing,
+    /// The dialogs that clear browsing data and forget a site.
+    clearing: clearing::Clearing,
     /// What the command bar lists, while it is open.
     bar: Option<Listing>,
     /// What the search engine suggests for the text in the command bar, for
@@ -693,6 +695,7 @@ impl Shell {
             }
             // The views of mods follow the browser themselves.
             BrowserEvent::ModsChanged | BrowserEvent::ModStoreWritten { .. } => {}
+            BrowserEvent::Cleared(id) => shell.clearing_done(*id, cx),
         })
         .detach();
 
@@ -735,7 +738,11 @@ impl Shell {
                 HistoryPageEvent::Forget(url) => {
                     shell.handle(Intent::ForgetVisited(url.clone()), window, cx)
                 }
-                HistoryPageEvent::Clear => shell.handle(Intent::ClearHistory, window, cx),
+                HistoryPageEvent::Clear => shell.run(Command::ClearBrowsingData, window, cx),
+                HistoryPageEvent::ForgetSite(site) => {
+                    shell.ask_to_forget_site(site.clone());
+                    cx.notify();
+                }
                 HistoryPageEvent::ShowArchive => shell.run(Command::ShowArchive, window, cx),
             },
         )
@@ -841,6 +848,7 @@ impl Shell {
             spaces,
             folders,
             importing,
+            clearing: clearing::Clearing::new(),
             pages: Pages::new(engine.clone(), host),
             engine,
             browser,
@@ -1275,6 +1283,8 @@ impl Shell {
             | Command::DeleteSpace => self.run_on_spaces(command, cx),
             Command::NewFolder => self.new_folder(cx),
             Command::ImportFromBrowser => self.open_import(window, cx),
+            Command::ClearBrowsingData => self.open_clearing(),
+            Command::ForgetSite => self.ask_to_forget_site_in_view(),
             Command::ShowBlocking => {
                 let page = self.session.in_view().filter(|tab| tab.has_page());
                 self.blocking_panel = match (panel, page) {
@@ -1481,9 +1491,6 @@ impl Shell {
             Intent::ForgetVisited(url) => self
                 .browser
                 .update(cx, |browser, cx| browser.forget_visited(&url, cx)),
-            Intent::ClearHistory => self
-                .browser
-                .update(cx, |browser, cx| browser.clear_history(cx)),
             Intent::AskToForget(forgetting) => self.asking_to_forget = Some(forgetting),
             Intent::ShowSpace(space) => {
                 self.session.show_space(space);
@@ -2379,6 +2386,7 @@ impl Shell {
                 || self.spaces.is_open()
                 || self.folders.is_open()
                 || self.importing.is_open()
+                || self.clearing.is_open()
                 || self.layout_views.overlay.is_some()
                 || self.agent_asking()
                 || on_dialog,
@@ -3127,9 +3135,13 @@ impl Shell {
         if self.switching.takes_keys() {
             return Keyboard::Shell;
         }
-        // A question about the spaces, the folders or an import is answered
-        // before anything else.
-        if self.spaces.is_open() || self.folders.is_open() || self.importing.is_open() {
+        // A question about the spaces, the folders, an import or clearing
+        // is answered before anything else.
+        if self.spaces.is_open()
+            || self.folders.is_open()
+            || self.importing.is_open()
+            || self.clearing.is_open()
+        {
             return Keyboard::Dialog;
         }
         // The menu of a text field leaves the keys where they are.
@@ -4776,6 +4788,7 @@ impl Render for Shell {
             .child(self.space_dialogs(cx))
             .child(self.folder_dialogs(cx))
             .child(self.import_dialog(cx))
+            .child(self.clearing_dialogs(cx))
             // What AI tools do: the bar while one acts, the question before.
             .children(agent_bar)
             .child(agent_dialog)

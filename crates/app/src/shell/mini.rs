@@ -118,6 +118,7 @@ fn fate(command: Command, peeking: bool) -> Fate {
         | Command::FillPassword
         | Command::ReaderView
         | Command::RestyleSite
+        | Command::ForgetSite
         | Command::NewPrivateWindow
         | Command::NewMiniWindow
         | Command::RestartInSafeMode => Fate::Here,
@@ -158,7 +159,8 @@ fn fate(command: Command, peeking: bool) -> Fate {
         | Command::RenameSpace
         | Command::DeleteSpace
         | Command::NewFolder
-        | Command::ImportFromBrowser => Fate::Main,
+        | Command::ImportFromBrowser
+        | Command::ClearBrowsingData => Fate::Main,
     }
 }
 

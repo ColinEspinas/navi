@@ -21,7 +21,7 @@ mod shortcuts;
 
 use crate::{
     blocking::{Blocking, Status},
-    built_in_page, history_page,
+    built_in_page,
     profile_mods::StoppedViews,
     setting_row::SettingRow,
     shell::{Forgetting, Intent, IntentHandler},
@@ -44,8 +44,8 @@ use browser_core::{
 };
 use choices::{Choices, window_picture};
 use fndn::{
-    ActiveTheme as _, AlertDialog, Button, ButtonSize, ButtonVariant, GlideList, Icon, IconName,
-    InputGroup, Mode, SegmentedControl, Select, Shape, Switch, TextField, tokens,
+    ActiveTheme as _, Button, ButtonSize, ButtonVariant, GlideList, Icon, IconName, InputGroup,
+    Mode, SegmentedControl, Select, Shape, Switch, TextField, tokens,
 };
 use gpui::{
     AnyElement, App, ClickEvent, FontWeight, InteractiveElement as _, IntoElement,
@@ -1178,39 +1178,17 @@ impl SettingsPage {
 
     fn privacy(&self, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
         let remembered = self.pages_remembered;
-        let confirming = window.use_keyed_state("confirming-clear-history", cx, |_, _| false);
-        let is_confirming = *confirming.read(cx);
-        let confirm = |to: bool| {
-            let confirming = confirming.clone();
-            move |cx: &mut App| {
-                confirming.update(cx, |confirming, cx| {
-                    *confirming = to;
-                    cx.notify();
-                })
-            }
-        };
-        let show_history = {
+        let run = |command: Command| {
             let on_intent = self.on_intent.clone();
             move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                on_intent(Intent::Run(Command::ShowHistory), window, cx)
+                on_intent(Intent::Run(command), window, cx)
             }
         };
-        let dialog = AlertDialog::new("confirm-clear-history", is_confirming)
-            .title("Clear history?")
-            .description(history_page::clearing_does(remembered))
-            .action("Clear history")
-            .danger()
-            .on_cancel({
-                let close = confirm(false);
-                move |_, cx| close(cx)
-            })
-            .on_action({
-                let (close, on_intent) = (confirm(false), self.on_intent.clone());
-                move |window, cx| {
-                    close(cx);
-                    on_intent(Intent::ClearHistory, window, cx);
-                }
-            });
+        let quit = self.settings.clear_on_quit;
+        let clear_cookies_on_quit =
+            self.change(|settings, on| settings.clear_on_quit.cookies = on == 1);
+        let clear_history_on_quit =
+            self.change(|settings, on| settings.clear_on_quit.history = on == 1);
         let mut cards = self.blocking();
         cards.extend([
             self.cookies(),
@@ -1224,8 +1202,7 @@ impl SettingsPage {
             card(
                 Group::new()
                     .title("Browsing data")
-                    .description("Kept on this computer only.")
-                    .child(dialog),
+                    .description("Kept on this computer only."),
                 vec![
                     SettingRow::new(
                         "History",
@@ -1238,22 +1215,36 @@ impl SettingsPage {
                             .label("Show")
                             .size(ButtonSize::Sm)
                             .shape(Shape::Rounded)
-                            .on_click(show_history),
+                            .on_click(run(Command::ShowHistory)),
                     ),
                     self.downloads(),
                     SettingRow::new(
-                        "Clear history",
-                        "Removes every visited page. Tabs, cookies and site data stay.",
-                        Button::new("clear-history")
-                            .label("Clear history")
+                        "Clear browsing data",
+                        "History, cookies, cache and more, for a time range you choose.",
+                        Button::new("clear-browsing-data")
+                            .label("Clear…")
                             .size(ButtonSize::Sm)
                             .shape(Shape::Rounded)
                             .variant(ButtonVariant::DangerOutline)
-                            .disabled(remembered == 0)
-                            .on_click({
-                                let open = confirm(true);
-                                move |_, _, cx| open(cx)
-                            }),
+                            .on_click(run(Command::ClearBrowsingData)),
+                    ),
+                    SettingRow::new(
+                        "Clear cookies and site data on quit",
+                        "Signs you out of every site each time you quit.",
+                        Switch::new("clear-cookies-on-quit", quit.cookies).on_change(
+                            move |on, window, cx| {
+                                clear_cookies_on_quit(usize::from(on), window, cx)
+                            },
+                        ),
+                    ),
+                    SettingRow::new(
+                        "Clear history on quit",
+                        "Visited pages and archived tabs go each time you quit.",
+                        Switch::new("clear-history-on-quit", quit.history).on_change(
+                            move |on, window, cx| {
+                                clear_history_on_quit(usize::from(on), window, cx)
+                            },
+                        ),
                     ),
                 ],
             ),

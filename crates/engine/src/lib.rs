@@ -66,6 +66,7 @@ mod autofill_forms;
 mod backend;
 pub use backend::{LOG, trusted_site};
 mod background;
+mod clearing;
 mod dev_tools;
 mod hiding;
 mod keys;
@@ -217,6 +218,9 @@ pub enum Event {
     /// The answer to a call made with [`Engine::call_dev_tools`]: its
     /// result, as the JSON object the protocol gives, or what went wrong.
     DevToolsAnswered(DevToolsCall, Result<String, String>),
+    /// What [`Engine::clear`] was asked to clear is cleared, as far as the
+    /// storages it named are.
+    Cleared(ClearingId),
 }
 
 impl fmt::Debug for Event {
@@ -259,6 +263,7 @@ impl fmt::Debug for Event {
                 .field(call)
                 .field(&result.as_ref().map(String::len))
                 .finish(),
+            Event::Cleared(id) => f.debug_tuple("Cleared").field(id).finish(),
         }
     }
 }
@@ -848,6 +853,40 @@ pub enum Storage {
     Separate(u64),
 }
 
+/// Names a clearing asked with [`Engine::clear`]. The application chooses
+/// the ids.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ClearingId(pub u64);
+
+/// What sites stored, to delete: see [`Engine::clear`]. Private pages'
+/// storage is never reached: it is gone with them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Clearing {
+    /// The profile's storage is cleared (see [`Storage::Profile`]).
+    pub profile: bool,
+    /// These separate storages are (see [`Storage::Separate`]): those not
+    /// made yet in this run are made for it, and a forgotten one is passed
+    /// over.
+    pub separate: Vec<u64>,
+    /// Only the cookies made within this long before now go: all of them
+    /// when `None`.
+    pub made_within: Option<Duration>,
+    /// Cookies and site data go: the cookies as `made_within` and `sites`
+    /// say, and the site data of `origins` and of the origins of the
+    /// cookies deleted. With neither a time nor sites, that of every origin
+    /// the engine finds in the storage goes too. The HTTP sign-ins given to
+    /// sites go with them.
+    pub cookies: bool,
+    /// The cache goes, whole.
+    pub cache: bool,
+    /// The origins whose site data goes, as `https://example.com`.
+    pub origins: Vec<String>,
+    /// Only the cookies of these sites go: hosts without `www.`, as
+    /// `example.com`, with what any of their subdomains share with them
+    /// and nothing else of the others.
+    pub sites: Option<Vec<String>>,
+}
+
 /// Deletes what the separate storages not named in `kept` left in the
 /// engine's folder `profile_dir`, as [`Config::profile_dir`] names it: those
 /// the application forgot while the engine held their files, and any other
@@ -1319,7 +1358,26 @@ impl Engine {
     /// be called from the top of the event loop. Afterwards the other methods
     /// do nothing.
     pub fn shut_down(&self) {
-        backend::stop();
+        backend::stop(None);
+    }
+
+    /// As [`Engine::shut_down`], once `clearing` is done (see
+    /// [`Engine::clear`]), or has taken as long as it may: some seconds.
+    /// Tells whether it was done. Nothing is told of it as an event.
+    pub fn shut_down_clearing(&self, clearing: Clearing) -> bool {
+        backend::stop(Some(clearing))
+    }
+
+    /// Deletes what sites stored, in the storages `clearing` names, and
+    /// tells [`Event::Cleared`] with `id` once it is done. The pages open
+    /// there stay open, with what they hold in memory.
+    ///
+    /// Site data is reached origin by origin: an origin the application
+    /// does not give, and the engine does not find (see
+    /// [`Clearing::cookies`]), keeps its site data. The cache has no time
+    /// nor site in it here: it is cleared whole, or not at all.
+    pub fn clear(&self, id: ClearingId, clearing: Clearing) {
+        backend::ask(backend::Op::Clear(id, clearing));
     }
 
     /// The keys the application keeps for itself. When one is pressed while a
@@ -1894,6 +1952,6 @@ impl Engine {
 
 impl Drop for Engine {
     fn drop(&mut self) {
-        backend::stop();
+        backend::stop(None);
     }
 }

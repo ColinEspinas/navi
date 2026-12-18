@@ -59,6 +59,9 @@ use std::{
     sync::Arc,
 };
 
+mod clearing;
+pub use clearing::cleared;
+
 /// How many site icons are kept before those of closed sites are let go.
 const ICONS_KEPT: usize = 256;
 
@@ -91,6 +94,8 @@ pub enum BrowserEvent {
     /// The windows are laid out otherwise: another layout chosen, one of
     /// its options changed, or a mod it names come or gone.
     LayoutChanged,
+    /// The engine is done with this clearing of browsing data.
+    Cleared(engine::ClearingId),
 }
 
 /// What a window of the browser is.
@@ -317,6 +322,7 @@ impl Browser {
         };
         browser.look_for_downloads(cx);
         browser.follow_ai_control(cx);
+        browser.clear_what_the_last_quit_left(cx);
         browser
     }
 
@@ -506,6 +512,7 @@ impl Browser {
             self.updating
                 .update(cx, |updating, cx| updating.set_on(on, cx));
         }
+        let clear_on_quit_changed = self.settings.clear_on_quit != settings.clear_on_quit;
         let ai_control_changed = self.settings.ai_control != settings.ai_control;
         let mods_changed = self.settings.mods_switched() != settings.mods_switched();
         let keys_changed = self.settings.keys != settings.keys;
@@ -519,6 +526,9 @@ impl Browser {
         }
         if ai_control_changed {
             self.follow_ai_control(cx);
+        }
+        if clear_on_quit_changed {
+            self.follow_clear_on_quit();
         }
         self.follow_layout(cx);
         self.apply_appearance(cx);
@@ -720,16 +730,6 @@ impl Browser {
         said
     }
 
-    /// Forgets the pages visited, and the tabs the archive kept with them:
-    /// both say where the user went.
-    pub fn clear_history(&mut self, cx: &mut Context<Self>) {
-        self.history.clear();
-        self.history_changed();
-        self.archive.clear();
-        self.archive_changed();
-        cx.notify();
-    }
-
     /// The tabs that left the windows.
     pub fn archive(&self) -> &Archive {
         &self.archive
@@ -814,8 +814,10 @@ impl Browser {
         decision: Decision,
         cx: &mut Context<Self>,
     ) {
+        let now = system::now();
         for permission in asked {
-            self.permissions.decide(origin, permission, decision);
+            self.permissions
+                .decide_at(origin, permission, decision, now);
         }
         self.profile.save_permissions(&self.permissions);
         cx.notify();
@@ -867,6 +869,7 @@ impl Browser {
         let path = self.downloads.place(&directory, name, |path| path.exists());
         self.engine.save_download(download, &path);
         self.downloads.begin(download.0, path);
+        self.downloads.began_at(download.0, system::now());
         if let Some(url) = from {
             self.downloads.fetched_from(download.0, url);
         }

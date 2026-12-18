@@ -387,6 +387,8 @@ fn command_icon(command: Command) -> IconName {
         Command::ClosePeek => IconName::XSquare,
         Command::ShowHistory => IconName::ClockCounterClockwise,
         Command::ShowArchive => IconName::Stack,
+        Command::ClearBrowsingData => IconName::Trash,
+        Command::ForgetSite => IconName::MinusCircle,
         Command::ShowDownloads | Command::ShowAllDownloads => IconName::DownloadSimple,
         Command::OpenSettings => IconName::Gear,
         Command::ShowCommands => IconName::List,

@@ -14,7 +14,7 @@ use crate::{
     PermissionRequestId, Pointed, Rect, RequestFilter, ResourceKind, ResourceRequest, Scripter,
     SignInRequestId, Sound, StartError, Stoppage, Storage, Styler, Zoom,
     app_link::is_app_link,
-    autofill_forms, background, dev_tools, hiding, keys, languages,
+    autofill_forms, background, clearing, dev_tools, hiding, keys, languages,
     layout::{Arrangement, Placement},
     login_forms,
     menu_keys::MenuKeys,
@@ -101,6 +101,8 @@ pub enum Op {
     KeepPrivateStorage(bool),
     /// Delete the separate storage named so.
     ForgetStorage(u64),
+    /// Clear what sites stored, as asked.
+    Clear(crate::ClearingId, crate::Clearing),
     Find {
         page: PageId,
         text: String,
@@ -497,6 +499,16 @@ fn wake_now() {
     });
 }
 
+/// Has the engine pumped again soon: from any thread.
+pub(crate) fn wake() {
+    wake_now();
+}
+
+/// Tells the application `event`.
+pub(crate) fn tell(event: Event) {
+    send(event);
+}
+
 /// What Chromium's sandbox launcher gave the process, if it was started by
 /// one: see [`crate::use_sandbox`].
 static SANDBOX_INFO: std::sync::atomic::AtomicPtr<std::ffi::c_void> =
@@ -601,7 +613,9 @@ fn opaque([red, green, blue]: [u8; 3]) -> u32 {
     0xFF00_0000 | red << 16 | green << 8 | blue
 }
 
-pub fn stop() {
+/// Closes every page and shuts CEF down, once `clearing`, if any, is
+/// done, or has taken as long as it may. Tells whether it was done.
+pub fn stop(clearing: Option<crate::Clearing>) -> bool {
     let browsers: Option<Vec<Browser>> = state(|state| {
         if std::mem::replace(&mut state.stopped, true) {
             return None;
@@ -615,7 +629,9 @@ pub fn stop() {
                 .collect(),
         )
     });
-    let Some(browsers) = browsers else { return };
+    let Some(browsers) = browsers else {
+        return clearing.is_none();
+    };
     refuse_permissions(|_| true);
     cancel_sign_ins(|_| true);
     end_dialogs(|_| true);
@@ -627,17 +643,42 @@ pub fn stop() {
             host.close_browser(1);
         }
     }
+    // What is to be cleared as the browser quits is, before it goes.
+    let clearing = clearing.map(|clearing| clearing::start(None, clearing));
+    let clearing_until = Instant::now() + CLEARING_AT_QUIT_WAIT;
+    // The browsers have as long to close once it is done.
+    let closing_until = match clearing {
+        Some(_) => clearing_until + CLOSING_WAIT,
+        None => Instant::now() + CLOSING_WAIT,
+    };
     // CEF must see its browsers closed before it shuts down.
-    for _ in 0..200 {
+    let cleared = loop {
         destroy_doomed_windows();
         do_message_loop_work();
-        if state(|state| state.live_browsers == 0) {
-            break;
+        clearing::pump();
+        let now = Instant::now();
+        let under_way = clearing.is_some_and(clearing::is_under_way);
+        if under_way && now < clearing_until {
+            std::thread::sleep(Duration::from_millis(10));
+            continue;
+        }
+        if state(|state| state.live_browsers == 0) || now >= closing_until {
+            break !under_way;
         }
         std::thread::sleep(Duration::from_millis(10));
+    };
+    if !cleared {
+        log::warn!("what was to be cleared at quit was not all cleared in time");
     }
     shutdown();
+    cleared
 }
+
+/// How long the browsers are waited for to close as the engine stops.
+const CLOSING_WAIT: Duration = Duration::from_secs(2);
+
+/// How long what is cleared as the browser quits is waited for.
+const CLEARING_AT_QUIT_WAIT: Duration = Duration::from_secs(15);
 
 /// Puts the visible page at `place` of the page area of `host` in `area`,
 /// now. Moving a window needs nothing from CEF's own loop, so this does not
@@ -720,6 +761,7 @@ pub fn pump() {
     }
     destroy_doomed_windows();
     do_message_loop_work();
+    clearing::pump();
     // Outside CEF's callbacks, which letting go of a storage must be.
     storages::retire_due();
     report_zoom();
@@ -1132,6 +1174,9 @@ fn carry_out(op: Op) {
         Op::ForgetStorage(id) => {
             storages::forget(id);
             leave_storages();
+        }
+        Op::Clear(id, clearing) => {
+            clearing::start(Some(id), clearing);
         }
         Op::BlockThirdPartyCookies(block) => privacy::block_third_party_cookies(block),
         Op::LookUpNames(lookup) => privacy::look_up_names(&lookup),
@@ -3987,6 +4032,54 @@ wrap_request_context_handler! {
             );
             Some(Refusal::new())
         }
+    }
+}
+
+/// The origins of the pages open in `storage`, as their documents are now.
+pub(crate) fn origins_open_in(storage: Storage) -> Vec<String> {
+    let browsers: Vec<Browser> = state(|state| {
+        state
+            .pages
+            .values()
+            .filter(|page| page.storage == storage)
+            .filter_map(|page| page.browser.clone())
+            .collect()
+    });
+    browsers
+        .iter()
+        .filter_map(|browser| browser.main_frame())
+        .filter_map(|frame| {
+            let url = CefString::from(&frame.url()).to_string();
+            let (scheme, rest) = url.split_once("://")?;
+            if scheme != "https" && scheme != "http" {
+                return None;
+            }
+            let host = rest.split(['/', '?', '#']).next()?;
+            (!host.is_empty()).then(|| format!("{scheme}://{host}"))
+        })
+        .collect()
+}
+
+/// A hidden page the engine opened for itself, in the separate storage
+/// `separate` if one, was made: the engine sees it closed before it shuts
+/// down, and does not let go of its storage while it is open.
+pub(crate) fn hidden_page_opened(browser: &Browser, separate: Option<u64>) {
+    state(|state| {
+        state.live_browsers += 1;
+        if let Some(id) = separate {
+            state.separate_browsers.insert(browser.identifier(), id);
+        }
+    });
+}
+
+/// A hidden page of the engine's closes.
+pub(crate) fn hidden_page_closed(browser: &Browser) {
+    let left = state(|state| {
+        state.live_browsers = state.live_browsers.saturating_sub(1);
+        state.separate_browsers.remove(&browser.identifier())
+    });
+    if left.is_some() {
+        leave_storages();
     }
 }
 

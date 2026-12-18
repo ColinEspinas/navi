@@ -19,7 +19,8 @@ use windows_sys::Win32::{
         Input::KeyboardAndMouse::{EnableWindow, SetFocus},
         WindowsAndMessaging::{
             DestroyWindow, HWND_BOTTOM, HWND_TOP, IsWindow, SW_HIDE, SWP_NOACTIVATE,
-            SWP_SHOWWINDOW, SetParent, SetWindowPos, ShowWindow, WS_VISIBLE,
+            SWP_SHOWWINDOW, SetParent, SetWindowPos, ShowWindow, WS_EX_NOACTIVATE,
+            WS_EX_TOOLWINDOW, WS_VISIBLE,
         },
     },
 };
@@ -56,6 +57,28 @@ pub fn page_window(host: HostWindow, _page: PageId) -> WindowInfo {
     // opened in the background never flashes over the visible one.
     WindowInfo {
         style: window.style & !WS_VISIBLE,
+        ..window
+    }
+}
+
+/// What CEF is told to make a hidden page of the engine's in, which no
+/// one sees: a window of its own, never shown, out of the taskbar and the
+/// switcher.
+pub fn hidden_window() -> WindowInfo {
+    let window = WindowInfo {
+        runtime_style: RuntimeStyle::ALLOY,
+        ..Default::default()
+    }
+    .set_as_popup(sys::HWND(std::ptr::null_mut()), "");
+    WindowInfo {
+        style: window.style & !WS_VISIBLE,
+        ex_style: WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+        bounds: cef::Rect {
+            x: 0,
+            y: 0,
+            width: 1,
+            height: 1,
+        },
         ..window
     }
 }

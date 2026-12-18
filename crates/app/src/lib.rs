@@ -388,6 +388,7 @@ async fn drive_engine(
                         agent::driver::answered(call, result);
                     }
                 }
+                Some(Event::Cleared(id)) => cx.update(|cx| browser::cleared(&browser, id, cx)),
                 None => break,
             },
             _ = timer => {
@@ -399,6 +400,16 @@ async fn drive_engine(
             break;
         }
     }
-    engine.shut_down();
+    // What the settings have cleared as the browser quits is, before the
+    // engine goes.
+    let clearing = cx.update(|cx| browser.update(cx, |browser, _| browser.clear_at_quit()));
+    match clearing {
+        Some(clearing) => {
+            if engine.shut_down_clearing(clearing) {
+                cx.update(|cx| browser.read(cx).cleared_at_quit());
+            }
+        }
+        None => engine.shut_down(),
+    }
     cx.update(|cx| cx.quit());
 }

@@ -383,6 +383,22 @@ pub fn page_window(_host: HostWindow, page: PageId) -> WindowInfo {
     )
 }
 
+/// What CEF is told to make a hidden page of the engine's in, which no
+/// one sees: a window of its own, which CEF makes and never shows.
+pub fn hidden_window() -> WindowInfo {
+    WindowInfo {
+        runtime_style: RuntimeStyle::ALLOY,
+        hidden: 1,
+        bounds: cef::Rect {
+            x: 0,
+            y: 0,
+            width: 1,
+            height: 1,
+        },
+        ..Default::default()
+    }
+}
+
 /// What CEF is told to show a page's developer tools in: a window of their
 /// own, which CEF makes.
 pub fn tools_window() -> WindowInfo {
