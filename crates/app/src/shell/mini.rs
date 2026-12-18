@@ -147,6 +147,7 @@ fn fate(command: Command, peeking: bool) -> Fate {
         | Command::ShowDownloads
         | Command::ShowAllDownloads
         | Command::ShowPasswords
+        | Command::ShowAutofill
         | Command::ShowMods
         | Command::AddMod
         | Command::ShowPrivacyReport
