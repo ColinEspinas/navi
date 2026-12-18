@@ -74,6 +74,7 @@ pub use components::{
     progress::{Progress, ProgressSize},
     progress_line::ProgressLine,
     progress_ring::{ProgressRing, RingSize},
+    scroll_area::ScrollArea,
     segmented_control::SegmentedControl,
     select::Select,
     spinner::Spinner,

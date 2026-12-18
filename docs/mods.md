@@ -601,7 +601,8 @@ ring({ value: 0.75, tone: "green", label: "3/4" })
 ```
 
 `list({ count, rows, row, key })`: a list of `count` rows, up to 100 000,
-`rows` high (8 by default, 20 at most), that scrolls. `row(index)` gives the
+`rows` high (8 by default, 20 at most), that scrolls, with fndn's thin
+scrollbar over its edge while the pointer is on it. `row(index)` gives the
 part of the row at `index`, as high as an item. Only the rows in view are
 made, and a few on each side: as the list scrolls, the view is drawn again
 for the rows it comes to. Items in a list are the rows of one list, as in a

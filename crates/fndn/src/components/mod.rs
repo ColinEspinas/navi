@@ -21,6 +21,7 @@ pub mod popover;
 pub mod progress;
 pub mod progress_line;
 pub mod progress_ring;
+pub mod scroll_area;
 pub mod segmented_control;
 pub mod select;
 pub mod spinner;

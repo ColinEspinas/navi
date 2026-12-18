@@ -50,8 +50,8 @@ use engine::{Answer, FetchError, FetchId};
 use fndn::{
     ActiveTheme as _, Button, ButtonSize, ButtonVariant, Count, CountSize, CountVariant,
     EmptyState, EmptyStateSize, GlideList, Icon, IconName, InputGroup, Kbd, Menu, MenuItem,
-    Progress, ProgressRing, ProgressSize, RingSize, Select, Shape, Switch, SwitchSize, Tag,
-    TagTone, TagVariant, TextField, TextFieldEvent, Tooltip, tabular_figures, tokens,
+    Progress, ProgressRing, ProgressSize, RingSize, ScrollArea, Select, Shape, Switch, SwitchSize,
+    Tag, TagTone, TagVariant, TextField, TextFieldEvent, Tooltip, tabular_figures, tokens,
 };
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, ElementId, Entity, EventEmitter, FontWeight,
@@ -1355,8 +1355,9 @@ impl Draw {
     }
 
     /// A long list: the rows in view, each as high as a row of the
-    /// sidebar. Scrolled to rows its view did not draw, it has it draw
-    /// them, and shows them blank meanwhile.
+    /// sidebar, with fndn's scrollbar over its edge. Scrolled to rows its
+    /// view did not draw, it has it draw them, and shows them blank
+    /// meanwhile.
     fn list(
         &mut self,
         key: &str,
@@ -1366,6 +1367,7 @@ impl Draw {
         children: &[Node],
     ) -> AnyElement {
         let id = self.id();
+        let area = self.id();
         let drawn = Rc::new(children.to_vec());
         let draw = Draw {
             key: format!("{}-{key}", self.key).into(),
@@ -1375,7 +1377,7 @@ impl Draw {
         let key: SharedString = key.to_string().into();
         let first = first as usize;
         let shown = f32::from(rows) * sidebar::ROW_HEIGHT;
-        uniform_list(id, count as usize, move |range, _, cx| {
+        let list = uniform_list(id, count as usize, move |range, _, cx| {
             let covered = range.start >= first && range.end <= first + drawn.len();
             if !covered && range.end > range.start {
                 let (this, place, key) = (draw.this.clone(), draw.place, key.clone());
@@ -1427,8 +1429,8 @@ impl Draw {
         // The list measures a row by drawing it: one the view drew, so the
         // view is not asked for one out of sight.
         .with_width_from_item(Some(first))
-        .h(px(shown))
-        .into_any_element()
+        .h(px(shown));
+        ScrollArea::list(area, list).into_any_element()
     }
 
     /// An item: a row of the sidebar, as a tab's, with what follows its
