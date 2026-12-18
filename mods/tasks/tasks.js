@@ -78,7 +78,7 @@ export default class Tasks extends View {
             row: (at) => {
               const task = listed[at];
               return item({
-                icon: task.done ? "check-circle" : "circle",
+                icon: task.done ? "check-square" : "square",
                 label: task.words,
                 onClick: () => this.save(cx, tasks.map((one) => (one === task ? { ...one, done: !one.done } : one))),
               });

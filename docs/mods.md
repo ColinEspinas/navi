@@ -387,7 +387,8 @@ input({ placeholder: "Add a task", icon: "plus", value: this.typed, onInput: (ty
 `select({ options, value, placeholder, onChange })`: one of `options`, up to
 100 strings, chosen from a list that opens under it. `value` is the option
 chosen, `placeholder` what shows while none is. `onChange` is given the
-option the user chose.
+option the user chose. In a `row`, fields and selects share its width
+evenly.
 
 ```js
 select({ options: ["All", "To do", "Done"], value: this.shown, onChange: (shown) => this.show(cx, shown) })

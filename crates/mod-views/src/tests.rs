@@ -76,7 +76,7 @@ impl Host for TestHost {
             "minus-circle",
             "trash",
             "list-checks",
-            "circle",
+            "square",
         ]
         .contains(&name)
     }

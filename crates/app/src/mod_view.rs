@@ -1063,7 +1063,9 @@ impl Draw {
                         });
                     });
                 }
-                select.into_any_element()
+                // Beside a field or another select, it takes as much of
+                // the row as each of them.
+                div().flex_1().min_w_0().child(select).into_any_element()
             }
             Node::Menu {
                 label,
@@ -1135,13 +1137,18 @@ impl Draw {
                 tone,
                 variant,
                 icon,
-            } => Tag::new(label.clone())
-                .tone(tag_tone(*tone))
-                .variant(match variant {
-                    mod_views::TagVariant::Tint => TagVariant::Tint,
-                    mod_views::TagVariant::Outline => TagVariant::Outline,
-                })
-                .icon(icon.as_deref().and_then(IconName::named))
+            } => div()
+                // As wide as its label, under other parts as beside them.
+                .flex()
+                .child(
+                    Tag::new(label.clone())
+                        .tone(tag_tone(*tone))
+                        .variant(match variant {
+                            mod_views::TagVariant::Tint => TagVariant::Tint,
+                            mod_views::TagVariant::Outline => TagVariant::Outline,
+                        })
+                        .icon(icon.as_deref().and_then(IconName::named)),
+                )
                 .into_any_element(),
             Node::Ring { value, tone, label } => ProgressRing::new(self.id(), *value)
                 .size(RingSize::Sm)
@@ -1241,6 +1248,9 @@ impl Draw {
                 })
                 .collect()
         })
+        // The list measures a row by drawing it: one the view drew, so the
+        // view is not asked for one out of sight.
+        .with_width_from_item(Some(first))
         .h(px(shown))
         .into_any_element()
     }

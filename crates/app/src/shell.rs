@@ -187,7 +187,8 @@ const MOD_TOAST_TIME: Duration = Duration::from_millis(5000);
 /// What was just done about a tab's page, told over it for a moment: its
 /// new zoom, or that its address was copied.
 struct PageNotice {
-    tab: TabId,
+    /// The tab it is told over, or none in a window with no tab.
+    tab: Option<TabId>,
     text: SharedString,
     /// The keys that do what the notice tells of.
     keys: Option<SharedString>,
@@ -2863,7 +2864,7 @@ impl Shell {
         keys: Option<SharedString>,
         cx: &mut Context<Self>,
     ) {
-        self.tell_for(tab, text, keys, None, NOTICE_TIME, cx);
+        self.tell_for(Some(tab), text, keys, None, NOTICE_TIME, cx);
     }
 
     /// Tells a notice a mod's view asked for over the page in view, with
@@ -2876,9 +2877,9 @@ impl Shell {
         action: Option<&str>,
         cx: &mut Context<Self>,
     ) {
-        let Some(tab) = self.session.in_view_id() else {
-            return;
-        };
+        // A window with no tab shows where a new one would start, views
+        // of the new tab page among it: the notice is told over that.
+        let tab = self.session.in_view_id();
         let action = action.map(|label| {
             (
                 SharedString::from(label.to_string()),
@@ -2905,7 +2906,7 @@ impl Shell {
 
     fn tell_for(
         &mut self,
-        tab: TabId,
+        tab: Option<TabId>,
         text: impl Into<SharedString>,
         keys: Option<SharedString>,
         action: Option<(SharedString, gpui::WeakEntity<ModViews>, String)>,
@@ -3565,7 +3566,7 @@ impl Render for Shell {
         let mut notice = self
             .notice
             .as_ref()
-            .filter(|notice| Some(notice.tab) == in_view.map(|tab| tab.id()))
+            .filter(|notice| notice.tab == in_view.map(|tab| tab.id()))
             .map(|notice| Notice {
                 text: notice.text.clone(),
                 keys: notice.keys.clone(),
@@ -4006,7 +4007,9 @@ impl Render for Shell {
             .render(window, cx)
         } else {
             // With no tab, the page area shows where a new one would start.
-            PageArea::new(content_of(None, None, false), on_area_at(Some(0))).into_any_element()
+            PageArea::new(content_of(None, None, false), on_area_at(Some(0)))
+                .notice(notice.take())
+                .into_any_element()
         };
         let layout = if whole {
             div().flex().size_full().child(page)
