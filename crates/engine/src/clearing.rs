@@ -83,6 +83,8 @@ struct Clearings {
     last: u64,
     jobs: HashMap<u64, Job>,
     parts: HashMap<u64, Part>,
+    /// The clearing the pages wait for to load, if one.
+    holding: Option<u64>,
 }
 
 thread_local! {
@@ -110,6 +112,9 @@ pub(crate) fn start(id: Option<ClearingId>, clearing: Clearing) -> u64 {
                 contexts: Vec::new(),
             },
         );
+        if clearing.before_pages {
+            clearings.holding = Some(clearings.last);
+        }
         clearings.last
     });
     let mut storages: Vec<(Storage, RequestContext)> = Vec::new();
@@ -197,6 +202,15 @@ pub(crate) fn start(id: Option<ClearingId>, clearing: Clearing) -> u64 {
     job
 }
 
+/// Whether the pages wait to load: a clearing asked to come before them
+/// is under way. What a page would store, or read, as it loads, would race
+/// with what is cleared: a site that opened its IndexedDB was seen to keep
+/// it. A page made meanwhile is made on no address and given its own once
+/// the clearing is done.
+pub(crate) fn holds_pages() -> bool {
+    clearings(|clearings| clearings.holding.is_some())
+}
+
 /// Whether the clearing numbered `job` is still under way.
 pub(crate) fn is_under_way(job: u64) -> bool {
     clearings(|clearings| clearings.jobs.contains_key(&job))
@@ -246,9 +260,18 @@ fn step_done(job: u64, steps: usize) {
             return None;
         }
         clearings.parts.retain(|_, part| part.job != job);
-        clearings.jobs.remove(&job)
+        let released = clearings.holding.take_if(|holding| *holding == job);
+        clearings
+            .jobs
+            .remove(&job)
+            .map(|finished| (finished, released.is_some()))
     });
-    let Some(finished) = finished else { return };
+    let Some((finished, released)) = finished else {
+        return;
+    };
+    if released {
+        crate::backend::release_held_pages();
+    }
     for context in &finished.contexts {
         context.close_all_connections(Some(&mut Nothing::new()));
     }
@@ -375,6 +398,7 @@ fn page_made(part: u64, browser: &Browser) {
     let Some((origins, kinds)) = asked else {
         return close(browser);
     };
+    log::debug!("a hidden page asks {} origins to clear", origins.len());
     let mut sent = 0;
     for (number, origin) in origins.iter().enumerate() {
         let message = crate::site_rules::clear_request(number + 1, origin, kinds);
@@ -402,6 +426,7 @@ fn answered(part: u64, success: bool, result: Option<&[u8]>) {
     let browser = clearings(|clearings| {
         let entry = clearings.parts.get_mut(&part)?;
         entry.unanswered = entry.unanswered.saturating_sub(1);
+        log::debug!("an origin is cleared, {} to go", entry.unanswered);
         if entry.unanswered > 0 {
             return None;
         }
@@ -421,6 +446,7 @@ fn close(browser: &Browser) {
 
 /// The hidden page of `part` closed, or could not be made.
 fn page_closed(part: u64) {
+    log::debug!("a hidden page closed");
     let job = clearings(|clearings| {
         let entry = clearings.parts.get_mut(&part)?;
         // The observer goes with the page.
@@ -620,6 +646,16 @@ wrap_life_span_handler! {
             let Some(browser) = browser.cloned() else { return };
             crate::backend::hidden_page_opened(&browser, self.separate);
             page_made(self.part, &browser);
+        }
+
+        /// Its window is destroyed from the engine's pump, as a page's is:
+        /// left to CEF, closing waits on window messages, which no one
+        /// dispatches while the browser quits.
+        fn do_close(&self, browser: Option<&mut Browser>) -> c_int {
+            if let Some(host) = browser.and_then(|browser| browser.host()) {
+                crate::backend::doom_window_of(&host);
+            }
+            1
         }
 
         fn on_before_close(&self, browser: Option<&mut Browser>) {

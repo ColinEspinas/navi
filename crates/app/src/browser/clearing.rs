@@ -45,6 +45,7 @@ fn engine_clearing(plan: Plan, now: u64) -> Clearing {
         cache: plan.cache,
         // Gone with the private pages anyway.
         private: false,
+        before_pages: false,
         origins: plan.origins,
         sites: None,
     }
@@ -62,6 +63,20 @@ impl Browser {
         span: Span,
         scope: Scope,
         separate: &[StorageId],
+        cx: &mut Context<Self>,
+    ) -> Option<ClearingId> {
+        self.clear(choice, span, scope, separate, false, cx)
+    }
+
+    /// Clears as [`Self::clear_browsing_data`] does; with `before_pages`,
+    /// the pages wait to load until the engine is done.
+    fn clear(
+        &mut self,
+        choice: Choice,
+        span: Span,
+        scope: Scope,
+        separate: &[StorageId],
+        before_pages: bool,
         cx: &mut Context<Self>,
     ) -> Option<ClearingId> {
         let now = system::now();
@@ -89,7 +104,13 @@ impl Browser {
         cx.notify();
         let plan = plan?;
         let id = next_clearing();
-        self.engine.clear(id, engine_clearing(plan, now));
+        self.engine.clear(
+            id,
+            Clearing {
+                before_pages,
+                ..engine_clearing(plan, now)
+            },
+        );
         Some(id)
     }
 
@@ -140,6 +161,7 @@ impl Browser {
                 cookies: true,
                 cache: false,
                 private: true,
+                before_pages: false,
                 origins: clearing::site_origins(site),
                 sites: Some(vec![site.to_string()]),
             },
@@ -229,7 +251,9 @@ impl Browser {
                 downloads: false,
                 permissions: false,
             };
-            self.clear_browsing_data(choice, Span::AllTime, Scope::AllSpaces, &[], cx);
+            // Before the pages of the session load: what they would store or
+            // read as they do would race with it.
+            self.clear(choice, Span::AllTime, Scope::AllSpaces, &[], true, cx);
         }
         self.follow_clear_on_quit();
     }

@@ -277,8 +277,7 @@ impl Row {
                 .variant(ButtonVariant::Ghost)
                 .size(ButtonSize::Xs)
                 .shape(Shape::Rounded)
-                .muted()
-                .tooltip("More", None::<SharedString>),
+                .muted(),
         )
         .item(MenuItem::new("Remove from history").icon(Some(IconName::X)))
         .item(

@@ -182,7 +182,11 @@ cookies and site data of every storage, the history, or both cleared for
 all time as the browser quits; it waits 15 seconds at most for the engine.
 A file in the profile, `clear-at-quit`, says it is still to be done: it is
 written when the browser starts with it on, and deleted once it is done.
-When the last run ended without doing it, the next start does it.
+When the last run ended without doing it, the next start does it, and the
+pages of the session wait to load until it is done: a page that loaded
+meanwhile was seen to keep its IndexedDB. The hidden pages that clear site
+data are closed by the engine itself, so that clearing at quit is not left
+waiting on window messages no one dispatches any more.
 
 What is not covered, and what it costs:
 

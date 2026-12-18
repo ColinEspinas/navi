@@ -928,6 +928,10 @@ pub struct Clearing {
     /// `example.com`, with what any of their subdomains share with them
     /// and nothing else of the others.
     pub sites: Option<Vec<String>>,
+    /// The pages opened, or sent elsewhere, while it is under way load once
+    /// it is done: what they store, or read, as they load does not race
+    /// with what is cleared. For a clearing as the browser starts.
+    pub before_pages: bool,
 }
 
 /// Deletes what the separate storages not named in `kept` left in the

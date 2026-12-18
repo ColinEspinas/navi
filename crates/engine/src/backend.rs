@@ -770,7 +770,8 @@ pub fn stop(clearing: Option<crate::Clearing>) -> bool {
     }
     // What is to be cleared as the browser quits is, before it goes.
     let clearing = clearing.map(|clearing| clearing::start(None, clearing));
-    let clearing_until = Instant::now() + CLEARING_AT_QUIT_WAIT;
+    let started = Instant::now();
+    let clearing_until = started + CLEARING_AT_QUIT_WAIT;
     // The browsers have as long to close once it is done.
     let closing_until = match clearing {
         Some(_) => clearing_until + CLOSING_WAIT,
@@ -793,7 +794,12 @@ pub fn stop(clearing: Option<crate::Clearing>) -> bool {
         std::thread::sleep(Duration::from_millis(10));
     };
     if !cleared {
-        log::warn!("what was to be cleared at quit was not all cleared in time");
+        log::warn!(
+            "what was to be cleared at quit was not all cleared in {:?}",
+            started.elapsed()
+        );
+    } else if clearing.is_some() {
+        log::debug!("cleared at quit in {:?}", started.elapsed());
     }
     shutdown();
     cleared
@@ -976,6 +982,34 @@ pub fn trusted_site(url: &str) -> String {
     site.to_ascii_lowercase()
 }
 
+/// Loads the addresses of the pages a clearing held back, now that it is
+/// done (see [`clearing::holds_pages`]).
+pub(crate) fn release_held_pages() {
+    let held: Vec<(Browser, String)> = state(|state| {
+        state
+            .pages
+            .values_mut()
+            .filter_map(|page| {
+                let browser = page.browser.clone()?;
+                Some((browser, page.pending_url.take()?))
+            })
+            .collect()
+    });
+    for (browser, url) in held {
+        load(&browser, &url);
+    }
+}
+
+/// Has the window of `host`, a browser that is ready to close, destroyed
+/// from the pump: see `do_close` of the pages.
+pub(crate) fn doom_window_of(host: &BrowserHost) {
+    let window = platform::window_of(host) as isize;
+    if window != 0 {
+        state(|state| state.doomed_windows.push(window));
+        wake_now();
+    }
+}
+
 /// Destroys the windows of the browsers that finished closing, which is what
 /// lets CEF destroy the browsers themselves.
 fn destroy_doomed_windows() {
@@ -1142,11 +1176,13 @@ fn carry_out(op: Op) {
             platform::focus(host);
         }
         Op::Navigate(page, url) => {
+            let held = clearing::holds_pages();
             let browser = state(|state| {
                 let page = state.pages.get_mut(&page)?;
                 page.sent_to.clone_from(&url);
-                if page.browser.is_none() {
+                if page.browser.is_none() || held {
                     page.pending_url = Some(url.clone());
+                    return None;
                 }
                 page.browser.clone()
             });
@@ -1443,8 +1479,10 @@ fn open(page: PageId, host: HostWindow, url: &str, storage: Storage) {
     // created, and its first document must not come before: a site that
     // reads the preference once, as it starts, would keep the system's.
     // Such a page is created on no address and given its own then.
+    // One opened while a clearing holds the pages back loads once it is
+    // done (see [`clearing::holds_pages`]).
     let told_scheme = state(|state| state.look.scheme != ColorScheme::System);
-    let (first_url, pending_url) = if told_scheme {
+    let (first_url, pending_url) = if told_scheme || clearing::holds_pages() {
         ("", Some(url.to_string()))
     } else {
         (url, None)
@@ -2907,6 +2945,7 @@ wrap_life_span_handler! {
             let answers = browser.host().and_then(|host| {
                 host.add_dev_tools_message_observer(Some(&mut PageAnswers::new(page)))
             });
+            let held = clearing::holds_pages();
             let wanted = state(|state| {
                 state.live_browsers += 1;
                 let entry = state.pages.get_mut(&page)?;
@@ -2916,7 +2955,7 @@ wrap_life_span_handler! {
                 entry.browser = Some(browser.clone());
                 entry.answers = answers;
                 Some((
-                    entry.pending_url.take(),
+                    if held { None } else { entry.pending_url.take() },
                     state.keyboard == Some(page),
                     state.look.scheme,
                     entry.muted,
