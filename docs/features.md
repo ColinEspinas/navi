@@ -426,7 +426,9 @@ version see the [README](../README.md); for how it is built, see
   site, title, author and the minutes it takes to read, then its text and
   pictures. Its bar sets the font (sans or serif), the size, the width of
   the lines and the colours (light, sepia, dark, or as the browser is);
-  what is set there is kept for every page. Escape, Close, the button or
+  what is set there is kept for every page. In a page too narrow for the
+  bar's row (a split, a small window), the size stays in the bar and the
+  rest goes into the menu of its "…" button. Escape, Close, the button or
   the command again leave it. The address and the history stay the page's,
   and going to another page leaves it too.
 - Translate: a page in a language the user does not read (see the languages
