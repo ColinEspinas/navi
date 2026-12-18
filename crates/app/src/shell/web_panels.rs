@@ -817,7 +817,8 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (hovered, on_hover) = motion::hover("web-panel-edge", window, cx);
+        let (hovered, on_hover) =
+            motion::hover_after("web-panel-edge", fndn::SplitterHandle::REST, window, cx);
         let grip = fndn::SplitterHandle::upright(hovered, resizing);
         div()
             .id("web-panel-edge")

@@ -594,8 +594,9 @@ fn divider(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let (hovered, on_hover) = motion::hover(
+    let (hovered, on_hover) = motion::hover_after(
         ElementId::NamedInteger("split-divider".into(), of.key()),
+        fndn::SplitterHandle::REST,
         window,
         cx,
     );

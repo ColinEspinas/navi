@@ -23,7 +23,7 @@
 mod follower;
 mod presence;
 
-pub use follower::{Follower, follow, follow_from, hover};
+pub use follower::{Follower, follow, follow_from, hover, hover_after};
 pub use presence::{Present, presence};
 
 use crate::{ActiveTheme as _, tokens};

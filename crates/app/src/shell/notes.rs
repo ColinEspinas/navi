@@ -289,7 +289,8 @@ impl Shell {
             .notes_ui
             .dragged
             .unwrap_or_else(|| self.browser.read(cx).settings().web_panels.width());
-        let (hovered, on_hover) = motion::hover("notes-edge", window, cx);
+        let (hovered, on_hover) =
+            motion::hover_after("notes-edge", fndn::SplitterHandle::REST, window, cx);
         let grip = fndn::SplitterHandle::upright(hovered, resizing);
         let edge = div()
             .id("notes-edge")

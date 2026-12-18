@@ -216,7 +216,8 @@ impl Shell {
             .chat_ui
             .dragged
             .unwrap_or_else(|| chosen_width(self.browser.read(cx).settings().chat_width));
-        let (hovered, on_hover) = motion::hover("chat-edge", window, cx);
+        let (hovered, on_hover) =
+            motion::hover_after("chat-edge", fndn::SplitterHandle::REST, window, cx);
         let grip = fndn::SplitterHandle::upright(hovered, resizing);
         let edge = div()
             .id("chat-edge")

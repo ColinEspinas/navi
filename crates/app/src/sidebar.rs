@@ -951,7 +951,8 @@ fn edge(
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement {
-    let (hovered, on_hover) = motion::hover("sidebar-edge", window, cx);
+    let (hovered, on_hover) =
+        motion::hover_after("sidebar-edge", fndn::SplitterHandle::REST, window, cx);
     let grip = fndn::SplitterHandle::upright(hovered, resizing).span(page_span.0, page_span.1);
     div()
         .id("sidebar-edge")
@@ -965,6 +966,8 @@ fn edge(
         })
         .cursor_col_resize()
         .on_hover(on_hover)
+        // The double click is said where it is done: nothing else shows it.
+        .tooltip(|_, cx| Tooltip::build("Double-click to reset width", None, cx))
         .child(grip)
         .on_drag(SidebarEdge, |_, _, _, cx| cx.new(|_| EmptyView))
         .on_click(move |event, window, cx| {

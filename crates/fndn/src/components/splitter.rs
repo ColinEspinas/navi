@@ -42,6 +42,12 @@ pub struct SplitterHandle {
 }
 
 impl SplitterHandle {
+    /// How long the pointer rests on the edge before the handle shows, as a
+    /// tooltip waits: crossing the edge on the way elsewhere shows nothing.
+    /// Give it to [`crate::motion::hover_after`] for the edge's hover. A
+    /// drag shows the handle at once.
+    pub const REST: std::time::Duration = std::time::Duration::from_millis(300);
+
     /// The handle of a band between panes side by side: `hovered` is how
     /// far the pointer's hover has faded in, from 0 to 1.
     pub fn upright(hovered: f32, dragging: bool) -> Self {
