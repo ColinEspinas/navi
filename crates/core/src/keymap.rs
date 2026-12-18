@@ -4,12 +4,19 @@
 //! has the keyboard. Both are turned into a [`Chord`] and looked up here, so a
 //! shortcut behaves the same wherever the keyboard is.
 
-use crate::Command;
+use crate::{
+    Command,
+    invocation::Invocation,
+    key_context::{self, KeyContext},
+    mod_commands::ModCommand,
+};
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use std::{
     collections::{BTreeMap, HashMap},
     fmt,
     str::FromStr,
+    sync::Arc,
 };
 
 /// A key pressed with modifiers, as in `ctrl-shift-t`.
@@ -290,16 +297,24 @@ impl fmt::Display for Chord {
     }
 }
 
-/// The chords that run commands.
+/// The chords that run commands, in each [`KeyContext`].
+///
+/// It knows the commands the mods in force give: a chord bound to a mod's
+/// command that no mod in force gives is left as it was, so that a key
+/// given to a mod turned off goes back to what it did before.
 #[derive(Clone, Debug, Default)]
 pub struct Keymap {
-    commands: HashMap<Chord, Command>,
+    /// What a chord runs in a context. In a context other than the global
+    /// one, `None` runs nothing there, whatever the global chord runs.
+    commands: HashMap<Chord, BTreeMap<KeyContext, Option<Invocation>>>,
     /// In the order they were bound, so that a command's first chord is the
     /// one shown next to it.
-    bindings: Vec<(Chord, Command)>,
+    bindings: Vec<(KeyContext, Chord, Invocation)>,
     /// The chords pages also use: a page that has the keyboard receives
     /// them, and they run their command only when it made nothing of them.
     page_first: Vec<Chord>,
+    /// The commands the mods in force give.
+    known: Arc<Vec<ModCommand>>,
 }
 
 impl Keymap {
@@ -393,66 +408,148 @@ impl Keymap {
         }
     }
 
-    /// Makes `chord` run `command`, instead of what it ran before.
-    pub fn bind(&mut self, chord: Chord, command: Command) {
-        self.bindings.retain(|(bound, _)| *bound != chord);
-        self.bindings.push((chord.clone(), command));
-        self.commands.insert(chord, command);
+    /// Makes `chord` run `command` anywhere, instead of what it ran before.
+    pub fn bind(&mut self, chord: Chord, command: impl Into<Invocation>) {
+        let command = command.into();
+        let context = KeyContext::Global;
+        self.bindings
+            .retain(|(at, bound, _)| (*at, bound) != (context, &chord));
+        self.bindings
+            .push((context, chord.clone(), command.clone()));
+        self.commands
+            .entry(chord)
+            .or_default()
+            .insert(context, Some(command));
     }
 
-    /// Changes what `chord` does, as a mod asks: it runs `command`, or
-    /// nothing at all for `None`. Given a command, it is the chord shown
-    /// next to it from now on, before the ones that ran it already.
+    /// Changes what `chord` does anywhere: see [`Keymap::rebind_in`].
+    pub fn rebind(&mut self, chord: Chord, command: Option<Command>) {
+        self.rebind_in(KeyContext::Global, chord, command.map(Invocation::from));
+    }
+
+    /// Changes what `chord` does in `context`, as a mod or the user asks:
+    /// it runs `command`, or nothing at all for `None`. Given a command, it
+    /// is the chord shown next to it from now on, before the ones that ran
+    /// it already. Given a command of a mod that no mod in force gives, it
+    /// stays as it was.
     ///
     /// A chord that was the page's first stays so; any other is taken
     /// before a page sees it.
-    pub fn rebind(&mut self, chord: Chord, command: Option<Command>) {
-        self.bindings.retain(|(bound, _)| *bound != chord);
+    pub fn rebind_in(&mut self, context: KeyContext, chord: Chord, command: Option<Invocation>) {
+        if let Some(Invocation::Mod { name, .. }) = &command
+            && !self.known.iter().any(|known| known.name() == *name)
+        {
+            return;
+        }
+        self.bindings
+            .retain(|(at, bound, _)| (*at, bound) != (context, &chord));
+        let here = self.commands.entry(chord.clone()).or_default();
         match command {
             Some(command) => {
-                self.bindings.insert(0, (chord.clone(), command));
-                self.commands.insert(chord, command);
+                here.insert(context, Some(command.clone()));
+                self.bindings.insert(0, (context, chord, command));
+            }
+            None if context == KeyContext::Global => {
+                here.remove(&context);
             }
             None => {
-                self.commands.remove(&chord);
+                here.insert(context, None);
             }
         }
     }
 
+    /// Has the keymap know the commands the mods in force give, before
+    /// their keys are bound.
+    pub fn know(&mut self, commands: Vec<ModCommand>) {
+        self.known = Arc::new(commands);
+    }
+
+    /// The commands the mods in force give, those of one mod together.
+    pub fn mod_commands(&self) -> &[ModCommand] {
+        &self.known
+    }
+
+    /// What `command` is called where the user reads of it.
+    pub fn label(&self, command: &Invocation) -> String {
+        command.label(&self.known)
+    }
+
+    /// The browser's command `chord` runs anywhere, with no context.
     pub fn command_for(&self, chord: &Chord) -> Option<Command> {
-        self.commands.get(chord).copied()
+        match self.action_for(chord, &[]) {
+            Some(Invocation::Command(command)) => Some(*command),
+            _ => None,
+        }
+    }
+
+    /// What `chord` runs when `contexts` hold, besides the global one: the
+    /// most specific of them that names the chord says.
+    pub fn action_for(&self, chord: &Chord, contexts: &[KeyContext]) -> Option<&Invocation> {
+        let named = self.commands.get(chord)?;
+        KeyContext::BY_SPECIFICITY
+            .iter()
+            .filter(|context| **context == KeyContext::Global || contexts.contains(context))
+            .find_map(|context| named.get(context))
+            .and_then(Option::as_ref)
     }
 
     /// The chord to show next to `command`: the first one bound to it.
-    pub fn chord_for(&self, command: Command) -> Option<&Chord> {
-        self.bindings
-            .iter()
-            .find_map(|(chord, bound)| (*bound == command).then_some(chord))
+    pub fn chord_for(&self, command: impl Into<Invocation>) -> Option<&Chord> {
+        self.chords_for(command).next()
     }
 
-    /// Every chord that runs a command.
     /// Every chord that runs `command`, the first one bound first.
-    pub fn chords_for(&self, command: Command) -> impl Iterator<Item = &Chord> {
+    pub fn chords_for(&self, command: impl Into<Invocation>) -> impl Iterator<Item = &Chord> {
+        let command = command.into();
         self.bindings
             .iter()
-            .filter_map(move |(chord, bound)| (*bound == command).then_some(chord))
+            .filter_map(move |(_, chord, bound)| (*bound == command).then_some(chord))
     }
 
+    /// Every chord bound, in every context, with what it runs there.
+    pub fn bindings(&self) -> impl Iterator<Item = (KeyContext, &Chord, &Invocation)> {
+        self.bindings
+            .iter()
+            .map(|(context, chord, command)| (*context, chord, command))
+    }
+
+    /// Every chord that runs a command, in any context.
     pub fn chords(&self) -> impl Iterator<Item = &Chord> {
-        self.bindings.iter().map(|(chord, _)| chord)
+        self.bindings.iter().map(|(_, chord, _)| chord)
+    }
+
+    /// The chords bound, each once.
+    fn distinct_chords(&self) -> Vec<&Chord> {
+        let mut chords: Vec<&Chord> = Vec::new();
+        for chord in self.chords() {
+            if !chords.contains(&chord) {
+                chords.push(chord);
+            }
+        }
+        chords
     }
 
     /// The chords a page never receives: the browser takes them first.
+    /// They run a command while a page has the keys.
     pub fn reserved(&self) -> impl Iterator<Item = &Chord> {
-        self.chords()
-            .filter(|chord| !self.page_first.contains(chord))
+        self.distinct_chords().into_iter().filter(|chord| {
+            !self.page_first.contains(chord)
+                && self.action_for(chord, &[KeyContext::Page]).is_some()
+        })
     }
 
     /// The chords a page that has the keyboard receives first: they run
-    /// their command only when the page made nothing of them.
+    /// their command only when the page made nothing of them. So do those
+    /// that run one only while a peek is open: a page that is no peek
+    /// keeps them.
     pub fn page_first(&self) -> impl Iterator<Item = &Chord> {
-        self.chords()
-            .filter(|chord| self.page_first.contains(chord))
+        self.distinct_chords().into_iter().filter(|chord| {
+            let in_page = self.action_for(chord, &[KeyContext::Page]).is_some();
+            let in_peek = self
+                .action_for(chord, &[KeyContext::Peek, KeyContext::Page])
+                .is_some();
+            (in_page && self.page_first.contains(chord)) || (!in_page && in_peek)
+        })
     }
 }
 
@@ -563,40 +660,49 @@ const PC_KEYS: &[(&str, Command)] = &[
 ];
 
 /// The user's own changes to which key runs which command, made in the
-/// settings. They come after the mods', so the user has the last word: a
-/// chord runs the command given, or nothing.
+/// settings or in `settings.json`. They come after the mods', so the user
+/// has the last word: a chord runs the command given, or nothing.
 ///
-/// Each change is kept by its chord, written as a file writes it. One the
-/// browser no longer reads, a command it no longer has or a chord it cannot
-/// make out, is let go when the settings are read.
+/// Each change is kept by its context and its chord, written as a file
+/// writes it: flat when every change is global, in sections otherwise (see
+/// [`key_context::sections`]). One the browser cannot read, a command it
+/// does not have or a chord it cannot make out, is let go when the
+/// settings are read. One given to a mod's command is kept while that mod
+/// is gone or off, and applies again once it is back.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(
-    from = "BTreeMap<String, Option<String>>",
-    into = "BTreeMap<String, Option<String>>"
-)]
-pub struct KeyChanges(BTreeMap<String, Option<Command>>);
+#[serde(from = "Value", into = "Value")]
+pub struct KeyChanges(BTreeMap<(KeyContext, String), Option<Invocation>>);
 
-impl From<BTreeMap<String, Option<String>>> for KeyChanges {
-    fn from(written: BTreeMap<String, Option<String>>) -> Self {
-        let read = written.into_iter().filter_map(|(chord, command)| {
-            let chord: Chord = chord.parse().ok()?;
-            let command = match command {
-                Some(name) => Some(Command::named(&name)?),
-                None => None,
-            };
-            Some((chord.written(), command))
+impl From<Value> for KeyChanges {
+    fn from(written: Value) -> Self {
+        let Value::Object(keys) = written else {
+            return Self::default();
+        };
+        let Ok(sections) = key_context::sections(keys) else {
+            return Self::default();
+        };
+        let read = sections.into_iter().flat_map(|(context, entries)| {
+            entries.into_iter().filter_map(move |(chord, command)| {
+                let chord: Chord = chord.parse().ok()?;
+                let command = match command {
+                    Value::Null => None,
+                    written => Some(Invocation::read(&written).ok()?),
+                };
+                Some(((context, chord.written()), command))
+            })
         });
         Self(read.collect())
     }
 }
 
-impl From<KeyChanges> for BTreeMap<String, Option<String>> {
+impl From<KeyChanges> for Value {
     fn from(changes: KeyChanges) -> Self {
-        changes
-            .0
-            .into_iter()
-            .map(|(chord, command)| (chord, command.map(Command::name)))
-            .collect()
+        let mut sections: BTreeMap<KeyContext, Map<String, Value>> = BTreeMap::new();
+        for ((context, chord), command) in changes.0 {
+            let command = command.as_ref().map_or(Value::Null, Invocation::written);
+            sections.entry(context).or_default().insert(chord, command);
+        }
+        key_context::written(sections.into_iter().collect())
     }
 }
 
@@ -608,75 +714,105 @@ impl KeyChanges {
     /// `base`, the keys the browser comes with as the mods changed them,
     /// changed as the user asked.
     pub fn applied_to(&self, mut base: Keymap) -> Keymap {
-        for (chord, command) in self.read() {
-            base.rebind(chord, command);
+        for ((context, chord), command) in self.read() {
+            base.rebind_in(context, chord, command.cloned());
         }
         base
     }
 
-    /// Makes `chord` the one key of `command`, over `base`: the keys it
-    /// had run nothing any more. Says which other command had the chord,
-    /// which has it no more.
-    pub fn give(&mut self, base: &Keymap, command: Command, chord: &Chord) -> Option<Command> {
+    /// Makes `chord` the one key of `command`, anywhere, over `base`: the
+    /// keys it had run nothing any more. Says which other command had the
+    /// chord, which has it no more.
+    pub fn give(
+        &mut self,
+        base: &Keymap,
+        command: impl Into<Invocation>,
+        chord: &Chord,
+    ) -> Option<Invocation> {
+        let command = command.into();
         let now = self.applied_to(base.clone());
-        let had = now.command_for(chord).filter(|had| *had != command);
-        for old in now.chords_for(command).filter(|old| *old != chord) {
-            self.0.insert(old.written(), None);
+        let had = now
+            .action_for(chord, &[])
+            .filter(|had| **had != command)
+            .cloned();
+        for (context, old, _) in now.bindings().filter(|(context, old, bound)| {
+            **bound == command && (*context, *old) != (KeyContext::Global, chord)
+        }) {
+            self.0.insert((context, old.written()), None);
         }
-        self.0.insert(chord.written(), Some(command));
+        self.0
+            .insert((KeyContext::Global, chord.written()), Some(command));
         self.tidy(base);
         had
     }
 
     /// Takes every key of `command` away, over `base`.
-    pub fn take_away(&mut self, base: &Keymap, command: Command) {
+    pub fn take_away(&mut self, base: &Keymap, command: impl Into<Invocation>) {
+        let command = command.into();
         let now = self.applied_to(base.clone());
-        for old in now.chords_for(command) {
-            self.0.insert(old.written(), None);
+        for (context, old, _) in now.bindings().filter(|(_, _, bound)| **bound == command) {
+            self.0.insert((context, old.written()), None);
         }
         self.tidy(base);
     }
 
     /// Gives `command` back the keys `base` has for it, from whichever
     /// command was given one of them, and only those.
-    pub fn reset(&mut self, base: &Keymap, command: Command) {
-        self.0
-            .retain(|chord, given| !Self::touches(base, chord, *given, command));
+    pub fn reset(&mut self, base: &Keymap, command: impl Into<Invocation>) {
+        let command = command.into();
+        self.0.retain(|(context, chord), given| {
+            !Self::touches(base, *context, chord, given.as_ref(), &command)
+        });
     }
 
     /// Whether the user changed the keys of `command` from `base`'s.
-    pub fn changes(&self, base: &Keymap, command: Command) -> bool {
-        self.0
-            .iter()
-            .any(|(chord, given)| Self::touches(base, chord, *given, command))
+    pub fn changes(&self, base: &Keymap, command: impl Into<Invocation>) -> bool {
+        let command = command.into();
+        self.0.iter().any(|((context, chord), given)| {
+            Self::touches(base, *context, chord, given.as_ref(), &command)
+        })
     }
 
-    /// Whether the change of `chord` to `given` is one of `command`'s: it
-    /// gives the command a key, or changes one it has in `base`.
-    fn touches(base: &Keymap, chord: &str, given: Option<Command>, command: Command) -> bool {
+    /// Whether the change of `chord` to `given` in `context` is one of
+    /// `command`'s: it gives the command a key, or changes one it has in
+    /// `base` there.
+    fn touches(
+        base: &Keymap,
+        context: KeyContext,
+        chord: &str,
+        given: Option<&Invocation>,
+        command: &Invocation,
+    ) -> bool {
         given == Some(command)
-            || Self::read_chord(chord).and_then(|chord| base.command_for(&chord)) == Some(command)
+            || Self::read_chord(chord)
+                .is_some_and(|chord| base.action_for(&chord, &[context]) == Some(command))
     }
 
     /// Lets go of the changes that change nothing from `base`: a key taken
     /// from no command, and a key given to the command it is already the
     /// first of.
     fn tidy(&mut self, base: &Keymap) {
-        self.0.retain(|chord, given| {
+        self.0.retain(|(context, chord), given| {
             let Some(read) = Self::read_chord(chord) else {
                 return false;
             };
             match given {
-                None => base.command_for(&read).is_some(),
-                Some(given) => base.chord_for(*given) != Some(&read),
+                None => base.action_for(&read, &[*context]).is_some(),
+                Some(given) => {
+                    let first = base
+                        .bindings()
+                        .find(|(at, _, bound)| at == context && *bound == given)
+                        .map(|(_, chord, _)| chord);
+                    first != Some(&read)
+                }
             }
         });
     }
 
-    fn read(&self) -> impl Iterator<Item = (Chord, Option<Command>)> + '_ {
-        self.0
-            .iter()
-            .filter_map(|(chord, command)| Some((Self::read_chord(chord)?, *command)))
+    fn read(&self) -> impl Iterator<Item = ((KeyContext, Chord), Option<&Invocation>)> + '_ {
+        self.0.iter().filter_map(|((context, chord), command)| {
+            Some(((*context, Self::read_chord(chord)?), command.as_ref()))
+        })
     }
 
     fn read_chord(written: &str) -> Option<Chord> {
@@ -746,7 +882,7 @@ mod tests {
         let mut changes = KeyChanges::default();
         // Ctrl+T opens a new tab; Ctrl+Shift+Y runs nothing.
         let had = changes.give(&base, Command::ShowHistory, &chord("ctrl-t"));
-        assert_eq!(had, Some(Command::NewTab));
+        assert_eq!(had, Some(Command::NewTab.into()));
         let keymap = changes.applied_to(base.clone());
         assert_eq!(
             keymap.command_for(&chord("ctrl-t")),
@@ -1229,5 +1365,184 @@ mod tests {
         );
         assert_eq!(chord("f12").shown(Keyboard::Pc), "F12");
         assert_eq!(chord("ctrl-pagedown").shown(Keyboard::Pc), "Ctrl+Page Down");
+    }
+
+    fn timer_commands() -> Vec<ModCommand> {
+        vec![ModCommand {
+            mod_id: "focus-timer".into(),
+            mod_name: "Focus timer".into(),
+            id: "start".into(),
+            title: "Start focus timer".into(),
+            words: vec![],
+        }]
+    }
+
+    fn start() -> Invocation {
+        Invocation::Mod {
+            name: "focus-timer.start".into(),
+            args: None,
+        }
+    }
+
+    #[test]
+    fn a_chord_runs_what_its_most_specific_context_says() {
+        let mut keymap = Keymap::standard_for(Keyboard::Pc);
+        keymap.rebind_in(KeyContext::Page, chord("ctrl-w"), None);
+        keymap.rebind_in(
+            KeyContext::CommandBar,
+            chord("alt-1"),
+            Some(Invocation::Open("https://a.example/".into())),
+        );
+        keymap.rebind_in(
+            KeyContext::Peek,
+            chord("ctrl-k"),
+            Some(Command::KeepPeek.into()),
+        );
+        let close = Invocation::from(Command::CloseTab);
+        // Anywhere, Ctrl+W closes the tab; in a page it is the page's.
+        assert_eq!(keymap.action_for(&chord("ctrl-w"), &[]), Some(&close));
+        assert_eq!(
+            keymap.action_for(&chord("ctrl-w"), &[KeyContext::Page]),
+            None
+        );
+        assert!(
+            keymap
+                .reserved()
+                .all(|reserved| *reserved != chord("ctrl-w"))
+        );
+        // Alt+1 does something only while the command bar is open, and no
+        // page loses it.
+        assert_eq!(keymap.action_for(&chord("alt-1"), &[]), None);
+        assert!(
+            keymap
+                .action_for(&chord("alt-1"), &[KeyContext::CommandBar])
+                .is_some()
+        );
+        assert!(
+            keymap
+                .reserved()
+                .all(|reserved| *reserved != chord("alt-1"))
+        );
+        assert!(keymap.page_first().all(|first| *first != chord("alt-1")));
+        // Ctrl+K keeps a peek, but a page that is none keeps it first.
+        assert_eq!(
+            keymap.action_for(&chord("ctrl-k"), &[KeyContext::Peek, KeyContext::Page]),
+            Some(&Command::KeepPeek.into())
+        );
+        assert_eq!(
+            keymap.action_for(&chord("ctrl-k"), &[KeyContext::Page]),
+            None
+        );
+        assert!(keymap.page_first().any(|first| *first == chord("ctrl-k")));
+        // The chord shown next to a command is its first in any context.
+        assert_eq!(keymap.chord_for(Command::KeepPeek), Some(&chord("ctrl-k")));
+    }
+
+    #[test]
+    fn a_key_given_to_a_mod_s_command_binds_only_while_the_mod_gives_it() {
+        let mut keymap = Keymap::standard_for(Keyboard::Pc);
+        // No mod in force gives it: Ctrl+T still opens a tab.
+        keymap.rebind_in(KeyContext::Global, chord("ctrl-t"), Some(start()));
+        assert_eq!(keymap.command_for(&chord("ctrl-t")), Some(Command::NewTab));
+
+        let mut keymap = Keymap::standard_for(Keyboard::Pc);
+        keymap.know(timer_commands());
+        keymap.rebind_in(KeyContext::Global, chord("ctrl-t"), Some(start()));
+        assert_eq!(keymap.action_for(&chord("ctrl-t"), &[]), Some(&start()));
+        assert_eq!(keymap.label(&start()), "Start focus timer");
+        assert_eq!(keymap.chord_for(start()), Some(&chord("ctrl-t")));
+    }
+
+    #[test]
+    fn the_user_gives_keys_to_a_mod_s_commands_and_takes_them_back() {
+        let mut base = Keymap::standard_for(Keyboard::Pc);
+        base.know(timer_commands());
+        let mut changes = KeyChanges::default();
+        let had = changes.give(&base, start(), &chord("ctrl-shift-y"));
+        assert_eq!(had, None);
+        let keymap = changes.applied_to(base.clone());
+        assert_eq!(
+            keymap.action_for(&chord("ctrl-shift-y"), &[]),
+            Some(&start())
+        );
+        assert!(changes.changes(&base, start()));
+        let written = serde_json::to_string(&changes).expect("written");
+        assert_eq!(written, r#"{"ctrl-shift-y":"focus-timer.start"}"#);
+
+        // The mod gone, the key binds nothing, but the change is kept.
+        let without = changes.applied_to(Keymap::standard_for(Keyboard::Pc));
+        assert_eq!(without.action_for(&chord("ctrl-shift-y"), &[]), None);
+        assert!(!changes.is_empty());
+
+        // Given a key of a command of the browser's, it takes it from it.
+        let had = changes.give(&base, start(), &chord("ctrl-h"));
+        assert_eq!(had, Some(Command::ShowHistory.into()));
+        changes.reset(&base, start());
+        changes.reset(&base, Command::ShowHistory);
+        assert!(changes.is_empty(), "{changes:?}");
+    }
+
+    #[test]
+    fn changes_with_contexts_and_arguments_are_kept_in_sections() {
+        let read: KeyChanges = serde_json::from_str(
+            r#"{
+                "global": {
+                    "alt-m": { "command": "open", "args": { "url": "https://mail.example/" } },
+                    "alt-2": { "command": "show-space", "args": { "position": 2 } }
+                },
+                "page": { "ctrl-w": null },
+                "command-bar": { "alt-q": "no-such" }
+            }"#,
+        )
+        .expect("read");
+        let keymap = read.applied_to(Keymap::standard_for(Keyboard::Pc));
+        assert_eq!(
+            keymap.action_for(&chord("alt-m"), &[]),
+            Some(&Invocation::Open("https://mail.example/".into()))
+        );
+        assert_eq!(
+            keymap.action_for(&chord("alt-2"), &[]),
+            Some(&Invocation::ShowSpace(2))
+        );
+        assert_eq!(
+            keymap.action_for(&chord("ctrl-w"), &[KeyContext::Page]),
+            None
+        );
+        assert_eq!(
+            keymap.command_for(&chord("ctrl-w")),
+            Some(Command::CloseTab)
+        );
+        // What could not be read is let go; the rest is written back.
+        let written = serde_json::to_value(&read).expect("written");
+        assert_eq!(
+            written,
+            serde_json::json!({
+                "global": {
+                    "alt-2": { "command": "show-space", "args": { "position": 2 } },
+                    "alt-m": { "command": "open", "args": { "url": "https://mail.example/" } }
+                },
+                "page": { "ctrl-w": null }
+            })
+        );
+    }
+
+    #[test]
+    fn giving_a_command_a_key_takes_its_keys_in_every_context() {
+        let mut base = Keymap::standard_for(Keyboard::Pc);
+        base.rebind_in(
+            KeyContext::Page,
+            chord("f9"),
+            Some(Command::ShowHistory.into()),
+        );
+        let mut changes = KeyChanges::default();
+        changes.give(&base, Command::ShowHistory, &chord("ctrl-shift-y"));
+        let keymap = changes.applied_to(base.clone());
+        assert_eq!(keymap.action_for(&chord("f9"), &[KeyContext::Page]), None);
+        assert_eq!(
+            keymap.chords_for(Command::ShowHistory).collect::<Vec<_>>(),
+            [&chord("ctrl-shift-y")]
+        );
+        changes.reset(&base, Command::ShowHistory);
+        assert!(changes.is_empty(), "{changes:?}");
     }
 }

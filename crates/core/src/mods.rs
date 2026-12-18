@@ -18,9 +18,13 @@
 //! well, and says what is wrong with its file.
 
 use crate::{
-    Command,
     address::{Search, SearchEngine},
+    invocation::Invocation,
+    key_context::{self, KeyContext},
     keymap::{Chord, Keyboard, Keymap},
+    mod_commands::{
+        self, CommandEntry, Declared, Listed, ModCommand, PaletteEntry, PaletteWritten,
+    },
     site_additions::{self, SiteAdditions, SiteScript},
     themes::{self, Theme},
     tracking::{self, Tracking},
@@ -253,7 +257,13 @@ impl Mod {
 pub struct Contributions {
     search: Vec<Arc<SearchEngine>>,
     tracking: Vec<String>,
-    keys: Vec<(String, Option<Command>)>,
+    /// A context, a chord as the manifest writes it, and what it runs
+    /// there.
+    keys: Vec<(KeyContext, String, Option<Invocation>)>,
+    /// The commands it gives.
+    commands: Vec<Declared>,
+    /// The entries it adds to the command bar.
+    palette: Vec<Listed>,
     /// A site, and the CSS its pages take.
     styles: Vec<(String, Arc<str>)>,
     /// A site, and the script run in its pages, named by its file.
@@ -361,6 +371,16 @@ impl Contributions {
         self.keys.len()
     }
 
+    /// The titles of the commands it gives.
+    pub fn commands(&self) -> impl Iterator<Item = &str> {
+        self.commands.iter().map(|command| command.title.as_str())
+    }
+
+    /// The titles of the entries it adds to the command bar.
+    pub fn palette(&self) -> impl Iterator<Item = &str> {
+        self.palette.iter().map(|entry| entry.title.as_str())
+    }
+
     pub fn is_empty(&self) -> bool {
         self.search.is_empty()
             && self.tracking.is_empty()
@@ -370,6 +390,8 @@ impl Contributions {
             && self.themes.is_empty()
             && self.sidebar.is_none()
             && self.new_tab.is_none()
+            && self.commands.is_empty()
+            && self.palette.is_empty()
     }
 }
 
@@ -387,7 +409,7 @@ impl Mods {
         let mods = SHIPPED
             .iter()
             .map(|shipped| {
-                let (about, adds) = read(shipped.manifest, &shipped.files())
+                let (about, adds) = read_mod(shipped.id, shipped.manifest, &shipped.files())
                     .unwrap_or_else(|problem| panic!("shipped mod {}: {problem}", shipped.id));
                 Mod {
                     id: shipped.id.to_string(),
@@ -434,7 +456,7 @@ impl Mods {
         user.sort_by(|a, b| a.id.cmp(&b.id));
         user.dedup_by(|later, earlier| later.id == earlier.id);
         for source in user {
-            let read = match read(&source.manifest, &source.files) {
+            let read = match read_mod(&source.id, &source.manifest, &source.files) {
                 Ok((about, adds)) => Mod {
                     id: source.id,
                     origin: Origin::User,
@@ -566,9 +588,13 @@ impl Mods {
     /// The keys that run commands at `keyboard`: the ones the browser comes
     /// with, changed as the mods say, a later mod after an earlier one. A
     /// key a mod gives a command is the one shown next to it.
+    ///
+    /// The keymap knows the commands the mods in force give: a key given
+    /// to the command of a mod that is off or gone binds nothing.
     pub fn keymap(&self, keyboard: Keyboard) -> Keymap {
         let mut keymap = Keymap::standard_for(keyboard);
-        for (chord, command) in self.in_force().flat_map(|adds| &adds.keys) {
+        keymap.know(self.commands());
+        for (context, chord, command) in self.in_force().flat_map(|adds| &adds.keys) {
             // Read once already, when the manifest was.
             let Ok(chord) = Chord::read_for(chord, keyboard) else {
                 continue;
@@ -577,9 +603,57 @@ impl Mods {
             if chord.cmd && keyboard != Keyboard::Mac {
                 continue;
             }
-            keymap.rebind(chord, *command);
+            keymap.rebind_in(*context, chord, command.clone());
         }
         keymap
+    }
+
+    /// The commands the mods that are on give, in the order of the mods.
+    pub fn commands(&self) -> Vec<ModCommand> {
+        self.mods
+            .iter()
+            .filter(|one| one.on)
+            .flat_map(|one| {
+                one.adds.commands.iter().map(|declared| ModCommand {
+                    mod_id: one.id.clone(),
+                    mod_name: one.name.clone(),
+                    id: declared.id.clone(),
+                    title: declared.title.clone(),
+                    words: declared.words.clone(),
+                })
+            })
+            .collect()
+    }
+
+    /// The rows the mods that are on add to the command bar: each mod's
+    /// commands, then the entries of its palette. An entry that runs the
+    /// command of a mod that is off or gone is left out.
+    pub fn palette(&self) -> Vec<PaletteEntry> {
+        let commands = self.commands();
+        let known = |runs: &Invocation| match runs {
+            Invocation::Mod { name, .. } => commands.iter().any(|known| known.name() == *name),
+            _ => true,
+        };
+        let mut entries = Vec::new();
+        for one in self.mods.iter().filter(|one| one.on) {
+            for command in commands.iter().filter(|command| command.mod_id == one.id) {
+                entries.push(PaletteEntry {
+                    title: command.title.clone(),
+                    words: command.words.clone(),
+                    source: one.name.clone(),
+                    runs: command.invocation(),
+                });
+            }
+            for listed in one.adds.palette.iter().filter(|listed| known(&listed.runs)) {
+                entries.push(PaletteEntry {
+                    title: listed.title.clone(),
+                    words: listed.words.clone(),
+                    source: one.name.clone(),
+                    runs: listed.runs.clone(),
+                });
+            }
+        }
+        entries
     }
 }
 
@@ -606,9 +680,16 @@ struct Manifest {
     search: Vec<SearchEntry>,
     #[serde(default)]
     tracking: Vec<String>,
-    /// A chord, and the name of the command it runs: `null` for none.
+    /// A chord, and the command it runs: `null` for none. Flat, or in
+    /// sections by context: see [`key_context::sections`].
     #[serde(default)]
-    keys: BTreeMap<String, Option<String>>,
+    keys: serde_json::Map<String, serde_json::Value>,
+    /// The commands the mod gives, which its views run.
+    #[serde(default)]
+    commands: Vec<CommandEntry>,
+    /// Entries of the command bar that run a command with arguments.
+    #[serde(default)]
+    palette: Vec<PaletteWritten>,
     /// A site, and the stylesheet of the mod's folder its pages take.
     #[serde(default)]
     styles: BTreeMap<String, String>,
@@ -703,20 +784,9 @@ fn read(
         }
     }
 
-    let mut keys = Vec::new();
-    for (chord, command) in manifest.keys {
-        for keyboard in [Keyboard::Pc, Keyboard::Mac] {
-            Chord::read_for(&chord, keyboard).map_err(|error| error.to_string())?;
-        }
-        let command = match command {
-            None => None,
-            Some(name) => Some(
-                Command::named(&name)
-                    .ok_or_else(|| format!("key {chord:?}: no command is named {name:?}"))?,
-            ),
-        };
-        keys.push((chord, command));
-    }
+    let keys = read_keys(manifest.keys)?;
+    let commands = mod_commands::read_commands(manifest.commands)?;
+    let palette = mod_commands::read_palette(manifest.palette)?;
 
     let styles = additions(Addition::Styles, manifest.styles, files)?
         .into_iter()
@@ -773,6 +843,8 @@ fn read(
             search,
             tracking: manifest.tracking,
             keys,
+            commands,
+            palette,
             styles,
             scripts,
             themes,
@@ -780,6 +852,79 @@ fn read(
             new_tab,
         },
     ))
+}
+
+/// Reads the manifest of the mod `id`: as [`read`], and a command of the
+/// mod itself that its keys or its palette name has to be one it gives.
+fn read_mod(
+    id: &str,
+    manifest: &str,
+    files: &BTreeMap<String, String>,
+) -> Result<(About, Contributions), String> {
+    let (about, adds) = read(manifest, files)?;
+    let own = |runs: &Invocation| match runs.of_a_mod() {
+        Some((mod_id, command)) if mod_id == id => {
+            adds.commands.iter().any(|declared| declared.id == command)
+        }
+        _ => true,
+    };
+    for (_, chord, command) in &adds.keys {
+        if let Some(command) = command.as_ref().filter(|command| !own(command)) {
+            return Err(format!("key {chord:?}: {}", no_such_command(command)));
+        }
+    }
+    if let Some(listed) = adds.palette.iter().find(|listed| !own(&listed.runs)) {
+        return Err(format!(
+            "the palette entry {:?}: {}",
+            listed.title,
+            no_such_command(&listed.runs)
+        ));
+    }
+    Ok((about, adds))
+}
+
+fn no_such_command(command: &Invocation) -> String {
+    let (_, id) = command.of_a_mod().unwrap_or_default();
+    format!("the mod gives no command {id:?}: give it in \"commands\"")
+}
+
+/// Reads a manifest's `keys`, flat or in sections by context. Each chord
+/// has to be read at every keyboard, and a section gives each key once.
+fn read_keys(
+    keys: serde_json::Map<String, serde_json::Value>,
+) -> Result<Vec<(KeyContext, String, Option<Invocation>)>, String> {
+    let mut read = Vec::new();
+    for (context, entries) in key_context::sections(keys)? {
+        let mut seen: Vec<(Keyboard, Chord, String)> = Vec::new();
+        for (written, command) in entries {
+            for keyboard in [Keyboard::Pc, Keyboard::Mac] {
+                let chord =
+                    Chord::read_for(&written, keyboard).map_err(|error| error.to_string())?;
+                if let Some((_, _, other)) = seen
+                    .iter()
+                    .find(|(at, had, _)| *at == keyboard && *had == chord)
+                {
+                    let at = match keyboard {
+                        Keyboard::Pc => "on a PC",
+                        Keyboard::Mac => "on a Mac",
+                    };
+                    return Err(format!(
+                        "the keys {other:?} and {written:?} are the same {at}: give each key once"
+                    ));
+                }
+                seen.push((keyboard, chord, written.clone()));
+            }
+            let command = match command {
+                serde_json::Value::Null => None,
+                command => Some(
+                    Invocation::read(&command)
+                        .map_err(|problem| format!("key {written:?}: {problem}"))?,
+                ),
+            };
+            read.push((context, written, command));
+        }
+    }
+    Ok(read)
 }
 
 /// The view a manifest adds to a place, with its script from `files`.
@@ -845,7 +990,7 @@ fn additions(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::address::Destination;
+    use crate::{Command, address::Destination};
 
     fn source(id: &str, manifest: &str) -> Source {
         Source::of(id, manifest)
@@ -1464,5 +1609,162 @@ mod tests {
         let keymap = Mods::shipped().keymap(Keyboard::Pc);
         let chords = |keymap: &Keymap| keymap.chords().cloned().collect::<Vec<_>>();
         assert_eq!(chords(&keymap), chords(&standard));
+    }
+
+    const TIMER: &str = r#"{
+        "name": "Timer",
+        "commands": [
+            { "id": "start", "title": "Start timer", "words": ["pomodoro"] },
+            { "id": "reset", "title": "Reset timer" }
+        ],
+        "keys": {
+            "global": { "primary-alt-s": "timer.start" },
+            "page": { "f9": { "command": "timer.start", "args": { "minutes": 5 } } }
+        },
+        "palette": [
+            { "title": "Short focus", "command": "timer.start", "args": { "minutes": 10 } },
+            { "title": "Open my mail", "words": ["inbox"], "command": "open", "args": { "url": "https://mail.example/" } }
+        ]
+    }"#;
+
+    #[test]
+    fn a_mod_gives_commands_with_keys_in_contexts_and_rows_of_the_palette() {
+        let chord = |text: &str| text.parse::<Chord>().expect("a chord");
+        let mods = with(vec![source("timer", TIMER)]);
+        let commands = mods.commands();
+        let names: Vec<String> = commands.iter().map(ModCommand::name).collect();
+        assert_eq!(names, ["timer.start", "timer.reset"]);
+        assert_eq!(commands[0].mod_name, "Timer");
+
+        let keymap = mods.keymap(Keyboard::Pc);
+        let start = Invocation::Mod {
+            name: "timer.start".into(),
+            args: None,
+        };
+        assert_eq!(keymap.action_for(&chord("ctrl-alt-s"), &[]), Some(&start));
+        assert_eq!(keymap.action_for(&chord("f9"), &[]), None);
+        assert_eq!(
+            keymap.action_for(&chord("f9"), &[KeyContext::Page]),
+            Some(&Invocation::Mod {
+                name: "timer.start".into(),
+                args: Some(r#"{"minutes":5}"#.into())
+            })
+        );
+        assert_eq!(keymap.mod_commands().len(), 2);
+
+        let palette = mods.palette();
+        let titles: Vec<&str> = palette.iter().map(|entry| entry.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            ["Start timer", "Reset timer", "Short focus", "Open my mail"]
+        );
+        assert_eq!(
+            palette[3].runs,
+            Invocation::Open("https://mail.example/".into())
+        );
+
+        // Off, it gives nothing, and its keys bind nothing.
+        let off = Mods::shipped().read(vec![source("timer", TIMER)], &Switched::off(["timer"]));
+        assert!(off.commands().is_empty() && off.palette().is_empty());
+        assert_eq!(
+            off.keymap(Keyboard::Pc)
+                .action_for(&chord("ctrl-alt-s"), &[]),
+            None
+        );
+    }
+
+    #[test]
+    fn a_key_or_an_entry_for_another_mod_s_command_waits_for_that_mod() {
+        let chord = |text: &str| text.parse::<Chord>().expect("a chord");
+        let other = r#"{
+            "name": "Other",
+            "keys": { "alt-shift-s": "timer.start" },
+            "palette": [{ "title": "Start the timer", "command": "timer.reset" }]
+        }"#;
+        let alone = with(vec![source("other", other)]);
+        assert_eq!(one(&alone, "other").problem(), None);
+        assert_eq!(
+            alone
+                .keymap(Keyboard::Pc)
+                .action_for(&chord("alt-shift-s"), &[]),
+            None
+        );
+        assert!(alone.palette().is_empty());
+        let both = with(vec![source("other", other), source("timer", TIMER)]);
+        assert!(
+            both.keymap(Keyboard::Pc)
+                .action_for(&chord("alt-shift-s"), &[])
+                .is_some()
+        );
+        assert_eq!(both.palette().len(), 5);
+    }
+
+    #[test]
+    fn a_chord_two_mods_bind_is_the_later_mod_s() {
+        let chord = |text: &str| text.parse::<Chord>().expect("a chord");
+        let first = r#"{ "name": "A", "keys": { "alt-shift-y": "show-history" } }"#;
+        let second = r#"{ "name": "B", "keys": { "alt-shift-y": "show-downloads" } }"#;
+        let mods = with(vec![source("b", second), source("a", first)]);
+        assert_eq!(
+            mods.keymap(Keyboard::Pc).command_for(&chord("alt-shift-y")),
+            Some(Command::ShowDownloads)
+        );
+    }
+
+    #[test]
+    fn commands_and_keys_that_cannot_be_followed_say_why() {
+        for (manifest, said) in [
+            (
+                r#"{ "name": "A", "commands": [{ "id": "go", "title": "Go" }, { "id": "go", "title": "Again" }] }"#,
+                "\"go\" is given twice",
+            ),
+            (
+                r#"{ "name": "A", "commands": [{ "id": "Go!", "title": "Go" }] }"#,
+                "small letters",
+            ),
+            (
+                r#"{ "name": "A", "commands": [{ "id": "go", "title": " " }] }"#,
+                "the title",
+            ),
+            (
+                r#"{ "name": "A", "commands": [{ "id": "go", "title": "Go", "icon": "x" }] }"#,
+                "unknown field",
+            ),
+            (
+                r#"{ "name": "A", "keys": { "primary-k": "new-tab", "ctrl-k": "reload" } }"#,
+                "are the same on a PC",
+            ),
+            (
+                r#"{ "name": "A", "keys": { "global": {}, "pgae": { "f1": null } } }"#,
+                "\"pgae\" is not a context",
+            ),
+            (
+                r#"{ "name": "A", "keys": { "f1": { "command": "open" } } }"#,
+                "needs \"url\"",
+            ),
+            (
+                r#"{ "name": "A", "palette": [{ "title": "Mail", "command": "open", "args": { "url": "mail" } }] }"#,
+                "not an http",
+            ),
+        ] {
+            let problem = problem(manifest);
+            assert!(problem.contains(said), "{manifest}: {problem}");
+        }
+        // The same key in two contexts is two keys.
+        assert!(
+            read(
+                r#"{ "name": "A", "keys": { "global": { "f1": "reload" }, "page": { "f1": null } } }"#,
+                &BTreeMap::new()
+            )
+            .is_ok()
+        );
+        // A mod names only the commands it gives as its own.
+        let mods = with(vec![source(
+            "timer",
+            r#"{ "name": "Timer", "commands": [{ "id": "start", "title": "Start" }],
+                 "keys": { "f9": "timer.stop" } }"#,
+        )]);
+        let said = one(&mods, "timer").problem().expect("a problem");
+        assert!(said.contains("no command \"stop\""), "{said}");
     }
 }

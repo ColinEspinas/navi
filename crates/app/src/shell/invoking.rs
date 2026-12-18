@@ -1,0 +1,110 @@
+//! What a key, a row of the command bar or a mod's view runs, as a window
+//! runs it: one of the browser's commands, one given its arguments, or a
+//! mod's command.
+//!
+//! A mod's command is run by the views of that mod in this window that
+//! listen for commands (`cx.onCommand`), each of them. When none does (the
+//! mod has no view, or its view stopped or never listened), the command
+//! runs nowhere: the command bar shows its row disabled, and a key that
+//! asks for it says why over the page.
+//!
+//! Which keys apply depends on where the window is: see [`KeyContext`].
+
+use super::Shell;
+use browser_core::{Invocation, KeyContext, Placement};
+use gpui::{App, Context, Window};
+use std::collections::HashSet;
+
+impl Shell {
+    /// Runs `invocation`, whatever asked for it.
+    pub(super) fn invoke(
+        &mut self,
+        invocation: &Invocation,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        log::debug!("running {invocation:?}");
+        match invocation {
+            Invocation::Command(command) => return self.run(*command, window, cx),
+            Invocation::Open(url) => {
+                self.session.open(url.clone(), Placement::End, true);
+                self.bar = None;
+            }
+            Invocation::ShowSpace(position) => {
+                self.bar = None;
+                // A private window's tabs are one set: there is no other
+                // space to go to.
+                let space = usize::from(*position)
+                    .checked_sub(1)
+                    .and_then(|index| self.session.spaces().get(index))
+                    .map(|space| space.id());
+                if let (false, Some(space)) = (self.session.is_private(), space) {
+                    self.session.show_space(space);
+                }
+            }
+            Invocation::Mod { name, args } => {
+                self.bar = None;
+                self.run_mod_command(name, args.as_deref().unwrap_or("{}"), cx);
+            }
+        }
+        self.settle(window, cx);
+    }
+
+    /// Has the views of the mod here that listen run its command `name`,
+    /// or says why none could.
+    fn run_mod_command(&mut self, name: &str, args: &str, cx: &mut Context<Self>) {
+        let Some((id, command)) = name.rsplit_once('.') else {
+            return;
+        };
+        let mut ran = 0;
+        for views in [self.mod_views.clone(), self.new_tab_views.clone()] {
+            ran += views.update(cx, |views, cx| views.command(id, command, args, cx));
+        }
+        if ran > 0 {
+            return;
+        }
+        let keymap = self.browser.read(cx).keymap();
+        let said = match keymap
+            .mod_commands()
+            .iter()
+            .find(|known| known.name() == name)
+        {
+            Some(known) => format!("{} isn't running", known.mod_name),
+            None => format!("No mod has the command {name}"),
+        };
+        log::info!("the command {name} ran nowhere: {said}");
+        if let Some(tab) = self.session.in_view_id() {
+            self.tell(tab, said, cx);
+        }
+    }
+
+    /// The mods whose commands no view in this window runs now.
+    pub(super) fn idle_mods(&self, cx: &App) -> HashSet<String> {
+        let views = [&self.mod_views, &self.new_tab_views];
+        self.browser
+            .read(cx)
+            .keymap()
+            .mod_commands()
+            .iter()
+            .map(|command| command.mod_id.clone())
+            .filter(|id| !views.iter().any(|views| views.read(cx).takes_commands(id)))
+            .collect()
+    }
+
+    /// The contexts a key pressed now applies in, besides the global one:
+    /// the command bar's while it is open, the peek's while one shows over
+    /// the tab in view, and the page's when `in_page`, a page had the keys.
+    pub(super) fn key_contexts(&self, in_page: bool) -> Vec<KeyContext> {
+        let mut contexts = Vec::new();
+        if self.bar.is_some() {
+            contexts.push(KeyContext::CommandBar);
+        }
+        if self.peek_in_view().is_some() {
+            contexts.push(KeyContext::Peek);
+        }
+        if in_page {
+            contexts.push(KeyContext::Page);
+        }
+        contexts
+    }
+}
