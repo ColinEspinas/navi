@@ -825,7 +825,7 @@ impl Shell {
                 .unwrap_or(1),
         )
         .shape(Shape::Rounded)
-        .segment_width(px(64.))
+        .fill()
         .on_change(choose(|card, at| {
             card.every = RefreshEvery::ALL.get(at).copied().unwrap_or_default();
         }));
@@ -840,7 +840,7 @@ impl Shell {
                 .unwrap_or(1),
         )
         .shape(Shape::Rounded)
-        .segment_width(px(64.))
+        .fill()
         .on_change(choose(|card, at| {
             card.count = COUNTS.get(at).copied().unwrap_or(card.count);
         }));
