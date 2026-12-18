@@ -165,6 +165,11 @@ pub enum Command {
     /// Shows the article of the page in view alone, set for reading, or
     /// leaves it.
     ReaderView,
+    /// Offers to install the site of the page in view as an app: one that
+    /// opens in a window of its own, from the system's menu of programs.
+    InstallSiteAsApp,
+    /// Shows the installed apps, on a page of their own.
+    ShowApps,
 }
 
 impl Command {
@@ -235,6 +240,8 @@ impl Command {
         Command::ShowPrivacyReport,
         Command::ToggleChat,
         Command::AddWebPanel,
+        Command::InstallSiteAsApp,
+        Command::ShowApps,
         Command::OpenSettings,
         Command::ShowCommands,
         Command::RestartInSafeMode,
@@ -332,6 +339,8 @@ impl Command {
             Command::RestartInSafeMode => "Restart in safe mode",
             Command::RestyleSite => "Restyle this site",
             Command::ReaderView => "Reader view",
+            Command::InstallSiteAsApp => "Install this site as an app",
+            Command::ShowApps => "Apps",
         }
     }
 }

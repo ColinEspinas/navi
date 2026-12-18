@@ -1225,6 +1225,9 @@ mod tests {
         Command::ToggleFavorite,
         Command::ShowArchive,
         Command::RestyleSite,
+        // Chrome and Edge have none.
+        Command::InstallSiteAsApp,
+        Command::ShowApps,
     ];
 
     #[test]
