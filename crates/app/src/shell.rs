@@ -30,6 +30,7 @@
 //! The tabs of the window go to sleep once unseen for a while: see
 //! [`sleeping`].
 
+mod layout_views;
 mod sleeping;
 mod split;
 
@@ -53,7 +54,7 @@ use crate::{
     mods_page::ModsPage,
     navigation::NavButtons,
     new_tab_page::{self, NewTabPage},
-    page_area::{AreaHandler, Content, Floating, Notice, PageArea},
+    page_area::{AreaHandler, Content, Floating, Notice, NoticeAction, PageArea},
     page_menu::{self, Here},
     pages::{self, Over, Pages},
     password_prompt::{self, PasswordPrompt},
@@ -64,7 +65,7 @@ use crate::{
     quitting::{Closed, Quitting},
     search_suggestions::{self, SearchSuggestions},
     settings_page::{BlockingReport, Section, SettingsPage},
-    sidebar::Sidebar,
+    sidebar::{self, Sidebar, SidebarEdge},
     sign_in_prompt::{self, SignInPrompt, SignInPromptEvent},
     space_bar::{self, Spaces},
     stopped_page::StoppedPage,
@@ -82,6 +83,7 @@ use browser_core::{
     address,
     calendar::Clock,
     downloads::DownloadState,
+    layouts::{Native, Placed},
     mods::ViewPlace,
     permissions::Decision,
     session::{self, PageUpdate},
@@ -100,9 +102,10 @@ use fndn::{
 };
 use gpui::SharedString;
 use gpui::{
-    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Focusable as _,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Point, Render,
-    Styled as _, Window, WindowHandle, anchored, deferred, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, ClipboardItem, Context, DragMoveEvent, Entity, FocusHandle,
+    Focusable as _, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels,
+    Point, Render, Styled as _, Window, WindowHandle, anchored, deferred, div,
+    prelude::FluentBuilder as _, px,
 };
 use sleeping::Sleeping;
 use std::{
@@ -184,17 +187,26 @@ enum Told {
 
 /// How long a notice stays told over a page.
 const NOTICE_TIME: Duration = Duration::from_millis(1500);
+/// How long a mod's view's notice stays: a few words to read, not a
+/// number. One with something to do about it stays longer, as fndn's
+/// toasts do.
+const MOD_NOTICE_TIME: Duration = Duration::from_millis(3000);
+const MOD_TOAST_TIME: Duration = Duration::from_millis(5000);
 
 /// What was just done about a tab's page, told over it for a moment: its
 /// new zoom, or that its address was copied.
 struct PageNotice {
-    tab: TabId,
+    /// The tab it is told over, or none in a window with no tab.
+    tab: Option<TabId>,
     text: SharedString,
     /// The keys that do what the notice tells of.
     keys: Option<SharedString>,
     /// Which notice this is: each one starts the wait over.
     turn: u64,
     showing: bool,
+    /// What a mod's view offers to do about it: the label of its button,
+    /// and the views to tell when it is pressed, of which the mod's.
+    action: Option<(SharedString, gpui::WeakEntity<ModViews>, String)>,
 }
 /// The key that gives the screen back, as key hints name it. The engine
 /// keeps it for that while a page has the screen.
@@ -254,6 +266,8 @@ pub enum Intent {
     /// Share the page area between the tabs of the split this tab is in
     /// this way, from the left.
     ResizeSplit(TabId, Vec<f32>),
+    /// Give the sidebar its own width again, and open it.
+    ResetSidebarWidth,
     /// Go to this address, in the active tab.
     Go(String),
     /// Open this address in a new tab.
@@ -276,6 +290,8 @@ pub enum Intent {
     CheckForUpdates,
     /// Quit, and start again on the version of the browser that is ready.
     RestartToUpdate,
+    /// Quit, and start again in safe mode, or out of it.
+    RestartInSafeMode(bool),
     /// Load the page in view, whose site's certificate is not trusted, all
     /// the same.
     TrustAnyway,
@@ -461,6 +477,11 @@ pub struct Shell {
     focus_handle: FocusHandle,
     keyboard: Option<Keyboard>,
     sidebar_folded: bool,
+    /// The width the sidebar's edge was last dragged to, while it is
+    /// dragged: it is kept in the settings once the edge is let go.
+    sidebar_dragged: Option<f32>,
+    /// The sidebar's edge is being dragged.
+    sidebar_resizing: bool,
     /// A tab is carried among the others: the keys are kept from the page
     /// until it is let go.
     carrying: bool,
@@ -545,6 +566,9 @@ pub struct Shell {
     mod_views: Entity<ModViews>,
     /// The views mods add to the new tab page.
     new_tab_views: Entity<ModViews>,
+    /// The other views of mods the window runs: those its layout places,
+    /// the pages of mods, the one open over it.
+    layout_views: layout_views::LayoutViews,
 }
 
 impl Shell {
@@ -590,6 +614,12 @@ impl Shell {
                 shell
                     .command_bar
                     .update(cx, |bar, _| bar.set_shortcuts(shortcuts));
+            }
+            // The views read the options of the layout; the window takes
+            // up its new layout as it is drawn.
+            BrowserEvent::LayoutChanged => {
+                shell.views_follow_window(cx);
+                cx.notify();
             }
             // The views of mods follow the browser themselves.
             BrowserEvent::ModsChanged | BrowserEvent::ModStoreWritten { .. } => {}
@@ -707,8 +737,9 @@ impl Shell {
                 .unwrap_or(true)
         });
 
+        let options = browser.read(cx).layout().options.clone();
         let views_in = |place, window: &mut Window, cx: &mut Context<Self>| {
-            let seen = mod_view::seen(&session);
+            let seen = mod_view::seen(&session).laid_out(&options);
             let views = cx.new(|cx| ModViews::new(browser.clone(), place, private, seen, cx));
             cx.subscribe_in(&views, window, Self::mod_views_event)
                 .detach();
@@ -716,11 +747,19 @@ impl Shell {
         };
         let mod_views = views_in(ViewPlace::Sidebar, window, cx);
         let new_tab_views = views_in(ViewPlace::NewTab, window, cx);
+        let layout_views = layout_views::LayoutViews {
+            top: views_in(ViewPlace::SidebarTop, window, cx),
+            toolbar: views_in(ViewPlace::Toolbar, window, cx),
+            blocks: Vec::new(),
+            pages: Vec::new(),
+            overlay: None,
+        };
         let spaces = spaces::SpaceQuestions::new(window, cx);
         let mut shell = Self {
             session,
             mod_views,
             new_tab_views,
+            layout_views,
             spaces,
             pages: Pages::new(engine.clone(), host),
             engine,
@@ -744,6 +783,8 @@ impl Shell {
             focus_handle: cx.focus_handle(),
             keyboard: None,
             sidebar_folded: false,
+            sidebar_dragged: None,
+            sidebar_resizing: false,
             carrying: false,
             notice: None,
             blocking_panel: None,
@@ -919,6 +960,10 @@ impl Shell {
                     .update(cx, |browser, cx| browser.look_for_downloads(cx));
                 self.show(BuiltIn::Downloads);
             }
+            Command::RestartInSafeMode => {
+                self.bar = None;
+                return self.handle(Intent::RestartInSafeMode(true), window, cx);
+            }
             Command::FillPassword => {
                 self.bar = None;
                 self.fill_password(window, cx);
@@ -1076,6 +1121,13 @@ impl Shell {
             Intent::Close(tab) => self.close_tab(tab),
             Intent::MoveTab(tab, position) => self.session.move_to(tab, position),
             Intent::ResizeSplit(tab, shares) => self.session.resize_split(tab, &shares),
+            Intent::ResetSidebarWidth => {
+                self.sidebar_folded = false;
+                self.sidebar_dragged = None;
+                let mut settings = self.browser.read(cx).settings().clone();
+                settings.sidebar_width = None;
+                self.change_settings(settings, cx);
+            }
             Intent::Go(url) => self.go(&url),
             Intent::OpenInNewTab(url) => {
                 self.session.open(&url, Placement::End, true);
@@ -1097,6 +1149,13 @@ impl Shell {
                     .update(cx, |browser, _| browser.restart_to_update());
                 // Every window closes, this one among them: not from
                 // inside it.
+                let browser = self.browser.clone();
+                cx.defer(move |cx| browser::quit(&browser, cx));
+                return;
+            }
+            Intent::RestartInSafeMode(safe) => {
+                self.browser
+                    .update(cx, |browser, _| browser.restart_in_safe_mode(safe));
                 let browser = self.browser.clone();
                 cx.defer(move |cx| browser::quit(&browser, cx));
                 return;
@@ -2088,6 +2147,7 @@ impl Shell {
                 || self.downloads_open
                 || self.menu.is_some()
                 || self.spaces.is_open()
+                || self.layout_views.overlay.is_some()
                 || on_dialog,
         );
         self.sync_backdrop(cx);
@@ -2921,24 +2981,72 @@ impl Shell {
         keys: Option<SharedString>,
         cx: &mut Context<Self>,
     ) {
+        self.tell_for(Some(tab), text, keys, None, NOTICE_TIME, cx);
+    }
+
+    /// Tells a notice a mod's view asked for over the page in view, with
+    /// the button of its action if it has one.
+    fn tell_for_mod(
+        &mut self,
+        views: &Entity<ModViews>,
+        id: &str,
+        text: &str,
+        action: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        // A window with no tab shows where a new one would start, views
+        // of the new tab page among it: the notice is told over that.
+        let tab = self.session.in_view_id();
+        let action = action.map(|label| {
+            (
+                SharedString::from(label.to_string()),
+                views.downgrade(),
+                id.to_string(),
+            )
+        });
+        let time = if action.is_some() {
+            MOD_TOAST_TIME
+        } else {
+            MOD_NOTICE_TIME
+        };
+        self.tell_for(tab, text.to_string(), None, action, time, cx);
+    }
+
+    /// Puts away the notice being told, if it is still `turn`.
+    fn put_notice_away(&mut self, turn: u64, cx: &mut Context<Self>) {
+        if let Some(notice) = self.notice.as_mut().filter(|notice| notice.turn == turn) {
+            notice.showing = false;
+            self.pages.set_overlay(Over::Toast, None, 1.);
+            cx.notify();
+        }
+    }
+
+    fn tell_for(
+        &mut self,
+        tab: Option<TabId>,
+        text: impl Into<SharedString>,
+        keys: Option<SharedString>,
+        action: Option<(SharedString, gpui::WeakEntity<ModViews>, String)>,
+        time: Duration,
+        cx: &mut Context<Self>,
+    ) {
         let turn = self.notice.as_ref().map_or(0, |notice| notice.turn + 1);
+        if action.is_none() {
+            self.pages.set_overlay(Over::Toast, None, 1.);
+        }
         self.notice = Some(PageNotice {
             tab,
             text: text.into(),
             keys,
             turn,
             showing: true,
+            action,
         });
         cx.notify();
         cx.spawn(async move |shell, cx| {
-            cx.background_executor().timer(NOTICE_TIME).await;
-            let _ = shell.update(cx, |shell, cx| {
-                // A later notice waits its own time.
-                if let Some(notice) = shell.notice.as_mut().filter(|notice| notice.turn == turn) {
-                    notice.showing = false;
-                    cx.notify();
-                }
-            });
+            cx.background_executor().timer(time).await;
+            // A later notice waits its own time.
+            let _ = shell.update(cx, |shell, cx| shell.put_notice_away(turn, cx));
         })
         .detach();
     }
@@ -3212,7 +3320,7 @@ impl Shell {
     /// Does what a view of a mod asked for.
     fn mod_views_event(
         &mut self,
-        _: &Entity<ModViews>,
+        views: &Entity<ModViews>,
         event: &ModViewsEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -3228,13 +3336,29 @@ impl Shell {
             ModViewsEvent::ShowMods => self.run(Command::ShowMods, window, cx),
             // Their place makes their room, or takes it back.
             ModViewsEvent::Shown => cx.notify(),
+            ModViewsEvent::Toast { id, text, action } => {
+                self.tell_for_mod(views, id, text, action.as_deref(), cx)
+            }
+            ModViewsEvent::Overlay { id, view } => {
+                self.open_overlay((id.clone(), view.clone()), window, cx);
+                self.settle(window, cx);
+            }
+            ModViewsEvent::CloseOverlay => {
+                self.close_overlay(cx);
+                self.settle(window, cx);
+            }
         }
     }
 
     /// Tells the views of mods what the window's tabs and spaces are now.
     fn views_follow_window(&mut self, cx: &mut Context<Self>) {
-        let seen = mod_view::seen(&self.session);
-        for views in [&self.mod_views, &self.new_tab_views] {
+        let seen = self.seen(cx);
+        let all: Vec<_> = [&self.mod_views, &self.new_tab_views]
+            .into_iter()
+            .chain(self.layout_views.all())
+            .cloned()
+            .collect();
+        for views in all {
             views.update(cx, |views, cx| views.window_is(seen.clone(), cx));
         }
     }
@@ -3339,6 +3463,10 @@ impl Render for Shell {
         let colors = cx.theme().colors();
         // The lists of tabs say where they are as they are drawn.
         crate::link_drop::forget_lists(window);
+        // The window as its layout has it, with the views of mods that
+        // layout and the tabs ask for running.
+        let arranged = self.browser.read(cx).layout().clone();
+        self.follow_layout_views(&arranged, window, cx);
 
         // The keys are kept from the page while a tab is carried, and go
         // back to it once the tab is let go. The drag is GPUI's, which has
@@ -3579,11 +3707,47 @@ impl Render for Shell {
         let mut notice = self
             .notice
             .as_ref()
-            .filter(|notice| Some(notice.tab) == in_view.map(|tab| tab.id()))
+            .filter(|notice| notice.tab == in_view.map(|tab| tab.id()))
             .map(|notice| Notice {
                 text: notice.text.clone(),
                 keys: notice.keys.clone(),
                 showing: notice.showing,
+                action: notice.action.as_ref().map(|(label, views, id)| {
+                    let turn = notice.turn;
+                    let shell = cx.weak_entity();
+                    let (views, id) = (views.clone(), id.clone());
+                    NoticeAction {
+                        label: label.clone(),
+                        run: Rc::new({
+                            let shell = shell.clone();
+                            move |_, cx| {
+                                let _ = views.update(cx, |views, cx| views.toast_action(&id, cx));
+                                let _ =
+                                    shell.update(cx, |shell, cx| shell.put_notice_away(turn, cx));
+                            }
+                        }),
+                        close: Rc::new({
+                            let shell = shell.clone();
+                            move |_, cx| {
+                                let _ =
+                                    shell.update(cx, |shell, cx| shell.put_notice_away(turn, cx));
+                            }
+                        }),
+                        on_bounds: Rc::new(move |bounds, window, cx| {
+                            let scale = window.scale_factor();
+                            let _ = shell.update(cx, |shell: &mut Shell, _| {
+                                let showing = shell
+                                    .notice
+                                    .as_ref()
+                                    .is_some_and(|notice| notice.turn == turn && notice.showing);
+                                if showing {
+                                    let overlay = Some((bounds, px(tokens::RADIUS_CARD)));
+                                    shell.pages.set_overlay(Over::Toast, overlay, scale);
+                                }
+                            });
+                        }),
+                    }
+                }),
             });
         // The history page shows the history as it is now.
         let history_shown = shown.iter().any(|(tab, _)| {
@@ -3620,7 +3784,23 @@ impl Render for Shell {
             self.passwords_page
                 .update(cx, |page, _| page.follow(&settings, on_intent.clone()));
         }
-        let frame = self.browser.read(cx).settings().frame();
+        let frame = arranged.frame;
+        // The sidebar's edge was let go: the width it was dragged to is
+        // kept, for every window.
+        let resizing = self.sidebar_resizing && cx.has_active_drag();
+        if self.sidebar_resizing && !resizing {
+            self.sidebar_resizing = false;
+            if let Some(width) = self.sidebar_dragged.take() {
+                let mut settings = self.browser.read(cx).settings().clone();
+                settings.sidebar_width = Some(width.round() as u16);
+                cx.defer_in(window, move |shell, _, cx| {
+                    shell.change_settings(settings, cx)
+                });
+            }
+        }
+        let sidebar_width = self.sidebar_dragged.unwrap_or_else(|| {
+            sidebar::chosen_width(self.browser.read(cx).settings().sidebar_width)
+        });
         // Where the system draws the window's buttons itself, they are at
         // its top left corner: over a sidebar on the left, which keeps
         // their room, and over the bar at the top for what of them the
@@ -3628,7 +3808,7 @@ impl Render for Shell {
         let lights = window_controls::leading_room(window);
         let lights_on_bar = match frame.sidebar {
             Some(Side::Left) if lights > 0. => {
-                let sidebar = Sidebar::width_now(self.sidebar_folded, window, cx);
+                let sidebar = Sidebar::width_now(self.sidebar_folded, sidebar_width, window, cx);
                 (lights - sidebar).max(0.)
             }
             Some(Side::Left) => 0.,
@@ -3810,6 +3990,7 @@ impl Render for Shell {
                 )
                 .into_any_element(),
             ),
+            Some((tab, Some(BuiltIn::ModPage))) => Content::BuiltIn(self.mod_page(tab.id(), cx)),
             Some((_, Some(BuiltIn::PrivacyReport))) => Content::BuiltIn(
                 PrivacyReportPage::new(
                     shared.settings(),
@@ -3894,21 +4075,51 @@ impl Render for Shell {
         // A version that is ready has its button until the browser restarts.
         let update = match shared.updating().read(cx).status() {
             UpdateStatus::Ready(version) => Some(UpdateButton::new(*version, on_intent.clone())),
-            _ => None,
+            // Safe mode says so until the browser restarts out of it.
+            _ => shared
+                .is_in_safe_mode()
+                .then(|| UpdateButton::safe_mode(on_intent.clone())),
         };
         let tools = usize::from(downloads.is_some()) + usize::from(update.is_some());
         let top_bar = TopBar::new(frame.top, controls).leading(lights_on_bar);
+        // The views of mods are drawn where they show something.
+        let showing =
+            |views: &Entity<ModViews>| views.read(cx).shows_anything().then(|| views.clone());
+        // The toolbar's views go with the buttons of the address.
+        let toolbar_views = showing(&self.layout_views.toolbar);
+        let (bar_views, sidebar_views) = match frame.top {
+            Top::Bare => (None, toolbar_views),
+            _ => (toolbar_views, None),
+        };
+        let blocks: Vec<sidebar::Block> = arranged
+            .sidebar
+            .iter()
+            .filter_map(|placed| {
+                Some(match placed {
+                    Placed::Native(Native::Toolbar) => sidebar::Block::Toolbar,
+                    Placed::Native(Native::Address) => sidebar::Block::Address,
+                    Placed::Native(Native::NewTab) => sidebar::Block::NewTab,
+                    Placed::Native(Native::Tabs) => sidebar::Block::Tabs,
+                    Placed::Native(Native::Spaces) => sidebar::Block::Spaces,
+                    Placed::Native(Native::Spacer) => sidebar::Block::Spacer,
+                    Placed::Slot(ViewPlace::SidebarTop) => {
+                        sidebar::Block::Views(showing(&self.layout_views.top)?)
+                    }
+                    Placed::Slot(_) => sidebar::Block::Views(showing(&self.mod_views)?),
+                    Placed::View { id, view } => sidebar::Block::Views(
+                        self.layout_views.block(&(id.clone(), view.clone()), cx)?,
+                    ),
+                })
+            })
+            .collect();
         let sidebar = frame.sidebar.map(|side| {
             Sidebar::new(faces.clone(), keymap, on_intent.clone())
                 .links_over(self.links_over.clone())
                 .spaces(spaces.clone())
                 .folded(self.sidebar_folded)
-                .views(
-                    self.mod_views
-                        .read(cx)
-                        .shows_anything()
-                        .then(|| self.mod_views.clone()),
-                )
+                .sized(sidebar_width, side, resizing)
+                .blocks(blocks)
+                .toolbar_views(sidebar_views)
                 .lights(side == Side::Left && lights > 0.)
                 // The window's buttons are at its top right corner: a bar
                 // that holds them runs over a sidebar on the right.
@@ -3929,6 +4140,7 @@ impl Render for Shell {
                     .address(navigation, field)
                     .downloads(downloads)
                     .update(update)
+                    .views(bar_views)
                     .tabs(
                         TabStrip::new(
                             faces,
@@ -3950,7 +4162,8 @@ impl Render for Shell {
                 top_bar
                     .address(navigation, field)
                     .downloads(downloads)
-                    .update(update),
+                    .update(update)
+                    .views(bar_views),
                 sidebar,
             ),
         };
@@ -3970,7 +4183,13 @@ impl Render for Shell {
             .map(|pane| {
                 let focused = Some(pane.tab) == active_id;
                 let tab = self.session.tab(pane.tab).filter(|_| pane.place.is_some());
+                // A built-in page takes the notice over it as the area's.
+                let mut told = None;
                 let content = match tab {
+                    Some(tab) if focused && tab.built_in().is_some() && peek.is_none() => {
+                        told = notice.take();
+                        content_of(Some(tab), None, false)
+                    }
                     Some(tab) if focused => content_of(Some(tab), notice.take(), peek.is_some()),
                     Some(tab) => content_of(Some(tab), None, false),
                     // A pane that closes is a frame: its tab is out of view.
@@ -3987,6 +4206,7 @@ impl Render for Shell {
                     },
                 };
                 let page = PageArea::new(content, on_area_at(pane.place))
+                    .notice(told)
                     .whole(whole)
                     .moving(!layout.settled)
                     .into_any_element();
@@ -4022,7 +4242,9 @@ impl Render for Shell {
             .render(window, cx)
         } else {
             // With no tab, the page area shows where a new one would start.
-            PageArea::new(content_of(None, None, false), on_area_at(Some(0))).into_any_element()
+            PageArea::new(content_of(None, None, false), on_area_at(Some(0)))
+                .notice(notice.take())
+                .into_any_element()
         };
         let layout = if whole {
             div().flex().size_full().child(page)
@@ -4048,7 +4270,7 @@ impl Render for Shell {
             };
             // A sidebar on the left stands beside the bar at the top; one on the
             // right stands under it.
-            match (frame.sidebar, sidebar) {
+            let window_box = match (frame.sidebar, sidebar) {
                 (Some(Side::Left), Some(sidebar)) => div()
                     .flex()
                     .size_full()
@@ -4062,7 +4284,36 @@ impl Render for Shell {
                         .child(page_column(None))
                         .children(sidebar),
                 ),
-            }
+            };
+            // The sidebar's edge follows the pointer, as far from the
+            // window's side as the pointer is, the middle of its band
+            // under it.
+            let side = frame.sidebar.unwrap_or(Side::Left);
+            window_box
+                .when(resizing, |window_box| window_box.cursor_col_resize())
+                .on_drag_move::<SidebarEdge>(cx.listener(
+                    move |shell, event: &DragMoveEvent<SidebarEdge>, _, cx| {
+                        let (bounds, at) = (event.bounds, event.event.position.x);
+                        let reach = match side {
+                            Side::Left => at - bounds.left(),
+                            Side::Right => bounds.right() - at,
+                        };
+                        shell.sidebar_resizing = true;
+                        match sidebar::Dragged::to(f32::from(reach) + sidebar::PADDING / 2.) {
+                            // Folded, it keeps the width it had: opened
+                            // again, it is as wide as before the drag.
+                            sidebar::Dragged::Folded => {
+                                shell.sidebar_folded = true;
+                                shell.sidebar_dragged = None;
+                            }
+                            sidebar::Dragged::Open(width) => {
+                                shell.sidebar_folded = false;
+                                shell.sidebar_dragged = Some(width);
+                            }
+                        }
+                        cx.notify();
+                    },
+                ))
         };
 
         // No background of its own: where the page shows, nothing is drawn.
@@ -4087,6 +4338,8 @@ impl Render for Shell {
             .child(self.downloads_at_quit_dialog(cx))
             .children(Forgetting::ALL.map(|forgetting| self.forgetting_dialog(forgetting, cx)))
             .child(self.space_dialogs(cx))
+            // A view of a mod opened over the window.
+            .children(self.overlay(frame, cx))
             // Under the field the user is in, over the page.
             .children(login_list)
             // Drawn after everything else, so over it, and kept inside the
@@ -4147,7 +4400,7 @@ impl Render for Shell {
                 // The bar is in the middle of the page, whatever is beside it.
                 let beside = |side: Side| match frame.sidebar {
                     Some(at) if at == side => {
-                        px(Sidebar::width(self.sidebar_folded) + tokens::SPACE_4)
+                        px(Sidebar::width(self.sidebar_folded, sidebar_width) + tokens::SPACE_4)
                     }
                     _ => px(GUTTER + tokens::SPACE_4),
                 };

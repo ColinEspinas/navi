@@ -1,0 +1,5 @@
+{
+  "name": "Compact",
+  "description": "One row at the top holds the address and the tabs.",
+  "window": { "sidebar": "none", "top": "one-row" }
+}

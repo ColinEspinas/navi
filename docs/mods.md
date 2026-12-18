@@ -17,12 +17,13 @@ in it. The folder's name is the mod's id.
 
 ```
 mods/
+  AGENTS.md
+  navi.d.ts
   more-search/
     mod.json
 ```
 
-**Settings → Mods → Open folder** shows the folder, and makes it the first
-time. The profile is in:
+**Settings → Mods → Open folder** shows the folder. The profile is in:
 
 | System  | Folder                                      |
 | ------- | ------------------------------------------- |
@@ -31,12 +32,27 @@ time. The profile is in:
 
 A folder without a `mod.json` is not a mod and is left alone.
 
+Navi writes two files beside the mods each time it starts, for the version
+that runs:
+
+- `AGENTS.md`: this guide, with a short part before it on how to work in
+  the folder. An agent asked to write a mod there finds it first.
+- `navi.d.ts`: the TypeScript declarations of the module a view imports,
+  with every command and icon named. Start a view's script with
+  `// @ts-check` and `/// <reference path="../navi.d.ts" />`, and put
+  `/** @param {import("navi").Cx} cx */` above `render(cx)`, for an editor
+  to complete and check it.
+
+Both are written again at each start: edits to them are lost. Notes of your
+own go in `AGENTS.local.md`, which Navi never touches.
+
 ## Editing a mod
 
-There is nothing to install or to reload. The folder is read when the
-browser starts, when its window comes back to the front, and when the Mods
-section of the settings is shown: edit the file in your editor, come back to
-the browser, and the change is in force.
+There is nothing to install or to reload. The browser watches the folder:
+save a file in your editor and the change is in force within a second,
+without leaving the editor. The folder is also read when the browser
+starts, when its window comes back to the front, and when the Mods section
+of the settings is shown.
 
 When a `mod.json` cannot be followed, nothing breaks:
 
@@ -48,6 +64,22 @@ When a `mod.json` cannot be followed, nothing breaks:
 A manifest is followed whole or not at all. One search engine that cannot be
 used refuses the whole file, with a message that names it: half a mod is not
 what you wrote.
+
+### From a terminal
+
+The program checks a mod without opening a window:
+
+```
+navi check mods/more-search
+```
+
+It reads the manifest as the browser does, starts each of the mod's views
+and draws it once, in a window of one tab, then prints `ok` or what is
+wrong, and ends with 1 when something is. `navi status` lists the mods of
+the profile, the shipped ones first, with whether each is on and what is
+wrong with it: its manifest, or the view that stopped in the running
+browser. On Windows, as Navi is installed, the program is `navi.exe` in
+its folder.
 
 ## The manifest
 
@@ -80,6 +112,24 @@ what you wrote.
 Only `name` is required. A word the manifest does not have, such as a
 misspelled `serach`, refuses the file: it is more likely a mistake than
 meant.
+
+### `navi`: the versions it is for
+
+```json
+"navi": ">=0.2"
+```
+
+The versions of Navi the mod works with, written as Cargo writes version
+requirements: `">=0.2"`, `">=0.2, <0.4"`. It is optional, and read before
+the rest of the manifest. A mod that needs a later Navi is refused, with
+its mod saying so in **Settings → Mods** and in `mod.error`:
+
+```
+Needs Navi 0.3 or later. This is 0.2.0.
+```
+
+Write `>=`. A bare `"0.2"` means `^0.2`, which before 1.0 takes 0.2 and
+not 0.3.
 
 ### `search`: sites to search
 
@@ -208,7 +258,7 @@ The commands:
 `open-dev-tools`, `view-source`, `toggle-blocking`, `show-blocking`,
 `go-to-prompt`, `keep-peek`, `close-peek`, `show-history`, `show-downloads`,
 `fill-password`, `show-passwords`, `open-settings`, `show-commands`, `next-space`, `previous-space`, `new-space`,
-`rename-space`, `delete-space`, and with arguments `open`, `select-tab`,
+`rename-space`, `delete-space`, `restart-in-safe-mode`, and with arguments `open`, `select-tab`,
 `show-space`.
 
 ### `commands`: commands of the mod
@@ -281,9 +331,9 @@ own, and so do the frames of that site inside other pages. A rule of the
 page that says `!important` wins over one of yours that does not: write
 `!important` where yours must hold.
 
-A page takes the styles as it loads: a stylesheet you change is followed by
-the pages loaded after you come back to the browser, and a page already
-open has it once it is reloaded. A stylesheet longer than 1 MiB is not
+A page takes the styles as it loads, and the pages already open take a
+stylesheet you change as soon as you save it: the old one goes, the new
+one comes, with no reload. A stylesheet longer than 1 MiB is not
 read, and the mod then says it is missing.
 
 ### `scripts`: what sites do
@@ -309,9 +359,9 @@ run it again: watch the page for what you look for, with a
 
 The page's developer tools (**Ctrl+Shift+I**, **Cmd+Option+I** on a Mac) show
 the script as `navi-mod://<your mod's folder>/<file>`, with its own lines:
-its errors, and what it logs, are found there. As for styles, a script you
-change runs in the pages loaded after you come back to the browser, and one
-longer than 1 MiB is not read.
+its errors, and what it logs, are found there. A script you change runs in the
+pages loaded after you save it: a page already open keeps the script it
+ran until it is reloaded. One longer than 1 MiB is not read.
 
 ### `themes`: the browser's colours
 
@@ -408,8 +458,9 @@ its default export is a class that extends `View`:
   when the tabs or the spaces it read the last time change, after a timer,
   and after a click on one of its parts.
 
-A view does nothing between those calls: there is no `setTimeout`, no
-promise left to finish, and the timers are those of `cx.timer`.
+A view does nothing between those calls: there is no `setTimeout`, the
+timers are those of `cx.timer`, and the only promises that settle later are
+those of `cx.fetch`.
 
 #### The parts
 
@@ -487,15 +538,87 @@ progress({ value: done / total })
 empty({ title: "No downloads", hint: "Files you keep show here", icon: "download-simple" })
 ```
 
+`input({ value, placeholder, icon, key, onInput, onSubmit })`: a field of one
+line. The browser keeps what is typed in it and has the keys while it has
+the focus; `onInput` is given the text at each change, `onSubmit` the text
+when Enter is pressed. `value` sets the text when it changes from one render
+to the next: keep what `onInput` was given and give it back, or give `""`
+to empty the field. Give each field of a view a `key` of its own when their
+number changes from one render to the next; a field keeps its text under it.
+
+```js
+input({ placeholder: "Add a task", icon: "plus", value: this.typed, onInput: (typed) => (this.typed = typed), onSubmit: (typed) => this.add(cx, typed) })
+```
+
+`select({ options, value, placeholder, onChange })`: one of `options`, up to
+100 strings, chosen from a list that opens under it. `value` is the option
+chosen, `placeholder` what shows while none is. `onChange` is given the
+option the user chose. In a `row`, fields and selects share its width
+evenly.
+
+```js
+select({ options: ["All", "To do", "Done"], value: this.shown, onChange: (shown) => this.show(cx, shown) })
+```
+
+`menu({ label, icon, variant, size, items })`: a button, as `button`, that
+opens a menu of actions under it. Each item is `{ label, icon, disabled,
+danger, onSelect }`, or `divider()` between two. A `danger` item is red; one
+without `onSelect`, or `disabled`, cannot be chosen.
+
+```js
+menu({ icon: "dots-three", variant: "ghost", size: "xs", items: [
+  { label: "Clear done", icon: "minus-circle", onSelect: () => this.clear(cx) },
+  divider(),
+  { label: "Clear all", icon: "trash", danger: true, onSelect: () => this.clearAll(cx) },
+] })
+```
+
+`tooltip(words, part)`: `words` shown while the pointer is on `part`, any
+part. A tooltip on an item is the item's own: it stays a row of its list.
+
+```js
+tooltip("3 of 5 done", ring({ value: 0.6 }))
+```
+
+`tag(label, { tone, variant, icon })`: a small label, for a category or a
+state. `tone` is `"neutral"` (the default), `"accent"`, `"blue"`, `"green"`,
+`"orange"`, `"red"`, `"purple"`, `"cyan"`, `"yellow"` or `"pink"`; `variant` is
+`"tint"` (the default) or `"outline"`.
+
+```js
+tag("2 to do", { tone: "blue" })
+```
+
+`ring({ value, tone, label })`: a small ring that fills from 0 to 1, with at
+most 4 characters in it. `tone` is `"orange"` (the default), `"green"`,
+`"red"` or `"accent"`.
+
+```js
+ring({ value: 0.75, tone: "green", label: "3/4" })
+```
+
+`list({ count, rows, row, key })`: a list of `count` rows, up to 100 000,
+`rows` high (8 by default, 20 at most), that scrolls. `row(index)` gives the
+part of the row at `index`, as high as an item. Only the rows in view are
+made, and a few on each side: as the list scrolls, the view is drawn again
+for the rows it comes to. Items in a list are the rows of one list, as in a
+`stack`.
+
+```js
+list({ count: this.lines.length, rows: 10, row: (at) => item({ label: this.lines[at] }) })
+```
+
 Icons are named as fndn names them, in
 [`crates/fndn/spec/icon-paths.json`](../crates/fndn/spec/icon-paths.json):
 `"clock"`, `"check-circle"`, `"arrow-counter-clockwise"`. A view shows at most
-400 parts, 12 deep, and a text holds at most 500 characters.
+400 parts, 12 deep, and a text holds at most 500 characters; a field holds
+at most 4096.
 
 #### `cx`
 
 `cx` is what the browser lends the view. It reaches nothing else: no
-network, no files, no other program, and no `eval`.
+files, no other program, no `eval`, and of the network only the hosts its
+mod declares in [`network`](#network-hosts-a-view-reaches).
 
 `cx.tabs()`: the tabs of the window, those of every space, in their order.
 Each is `{ id, title, address, pinned, active, asleep, space }`; `active`
@@ -570,10 +693,31 @@ they share the store to agree on what was done. Only the views of the
 window the command was given in run it; those of the other windows see what
 it changed in the store.
 
-`cx.open(address)`: opens an `http` or `https` address in a new tab.
+`cx.open(address)`: opens an `http` or `https` address in a new tab, or
+a page of the same mod, `about:mod/<the mod's id>/<view>`: see
+[`views`](#views-views-in-other-places).
 
 ```js
 cx.open("https://example.com/agenda");
+cx.open("about:mod/reading-desk/shelf");
+```
+
+`cx.layoutOptions()`: the values of the options of the window's layout, by
+key: `true` or `false` for a switch, the value chosen for a choice. A
+view that read them is drawn again when they change. See
+[`layouts`](#layouts-layouts-of-the-window).
+
+```js
+const { side } = cx.layoutOptions();
+```
+
+`cx.openOverlay(view)` opens another view of the same mod over the window,
+one whose place is `popover` or `dialog`; `cx.closeOverlay()` closes it.
+One view is open over the window at a time. A click outside a popover, or
+Escape in a dialog, closes it too.
+
+```js
+button({ icon: "bookmark-simple", onClick: () => cx.openOverlay("list") });
 ```
 
 `cx.log(...values)`: writes to the browser's log, under the mod's id.
@@ -581,6 +725,43 @@ cx.open("https://example.com/agenda");
 ```js
 cx.log("started with", props);
 ```
+
+`cx.toast(words, { action })`: a notice over the page, for a few seconds.
+`action` is `{ label, run }`: a button in the notice that runs `run` in the
+view, as an undo. A view tells at most one notice every 2 seconds: it gives
+`true` when the notice shows, `false` when it came too soon after the last.
+
+```js
+cx.toast("1 task cleared", { action: { label: "Undo", run: () => this.restore(cx) } });
+```
+
+`cx.fetch(address, { method, headers, body })`: sends a request to one of the
+hosts the mod declares in [`network`](#network-hosts-a-view-reaches), and
+gives a promise of what answered: `{ status, ok, headers, text(), json() }`,
+whatever the status. `method` is `"GET"` (the default), `"HEAD"`, `"POST"`,
+`"PUT"`, `"PATCH"` or `"DELETE"`; `headers` an object of strings; `body` a
+string of at most 256 KiB, for the methods that send one. The headers are
+lower case, and `text()` and `json()` give promises, as the web's do.
+
+```js
+async refresh(cx) {
+  const answer = await cx.fetch("https://api.example.com/today?city=Lyon");
+  this.today = answer.ok ? await answer.json() : null;
+  cx.notify();
+}
+```
+
+The request is the browser's own, sent outside every page: it carries none
+of your cookies or saved sign-ins and keeps none it is sent, is not in the
+cache the pages use, and follows no redirect (a redirect is the answer).
+Only `https` addresses are sent. The promise fails when the host is not
+declared, the address is not `https`, nothing answers in 20 seconds, or the
+answer is longer than 1 MiB. A view has at most 8 requests under way; the
+browser chooses the headers that are its own, such as `Cookie`, `Origin`,
+`Referer` and `Host`.
+
+A request is answered on a later turn: the view runs nothing while it
+waits, and its 50 milliseconds are counted afresh when the answer comes.
 
 #### When a view goes wrong
 
@@ -590,14 +771,21 @@ block says so where it was, with the mod's name, and a click on it shows
 **Settings → Mods**, where its mod says why, with the line of the script:
 
 ```
-Its sidebar view stopped: line 12: TypeError: item: there is no prop "lable": item takes icon, label, detail, active, onClick
+The sidebar view stopped: line 12: TypeError: item: there is no prop "lable": item takes icon, label, detail, active, onClick
+```
+
+A promise that fails with nothing to catch it stops the view as a throw
+does, with the line where it failed:
+
+```
+Its new tab view stopped: line 4: TypeError: cx.fetch: tracker.example.net is not one of the hosts the mod declares in "network"
 ```
 
 The same words are in `mod.error` beside the manifest. A part with a prop
 it does not have, or a value of the wrong kind, throws where it is made, so
-the line is one of the call that made it. Save the script, come back to the
-browser, and the view starts again: a view starts again whenever its script
-or its props change, and its store is kept.
+the line is one of the call that made it. Save the script and the view
+starts again: a view starts again whenever its script or its props
+change, and its store is kept.
 
 Each window runs a view on its own, so a view with a timer runs it once in
 each window.
@@ -622,8 +810,176 @@ each window runs both, apart. They share the mod's store, so a timer started
 in one is seen in the other. When one stops, its mod says which:
 
 ```
-Its new tab view stopped: line 4: ReferenceError: tab is not defined
+The new tab view stopped: line 4: ReferenceError: tab is not defined
 ```
+
+### `views`: views in other places
+
+```json
+"views": {
+  "note": { "script": "note.js", "place": "sidebar-top" },
+  "list-button": { "script": "list-button.js", "place": "toolbar" },
+  "list": { "script": "list.js", "place": "popover", "title": "Reading list" },
+  "shelf": { "script": "shelf.js", "place": "page", "title": "Shelf" }
+}
+```
+
+`views` gives a mod as many views as it likes, each by an id of its own
+(small letters, digits and `-`) and in a place:
+
+| `place` | Where the view shows |
+| --- | --- |
+| `sidebar-top` | At the top of the sidebar, over the tabs. |
+| `sidebar` | At the foot of the sidebar, under the tabs. `sidebar-bottom` is the same place. |
+| `new-tab` | In the new tab page, under the sites. |
+| `toolbar` | Among the buttons of the address, after the downloads: in the sidebar or in the bar at the top, wherever the layout has them. Keep it to a button or two. |
+| `popover` | Over the window, under the toolbar, when a view opens it with `cx.openOverlay`. |
+| `dialog` | In the middle of the window, over a dimmed page, when a view opens it. |
+| `page` | As the page of a tab, at `about:mod/<the mod's id>/<view>`. The tab is kept and restored as any other. |
+
+`script` and `props` are as a sidebar view has them. `title`, for a
+`page`, a `popover` or a `dialog` only, is what its tab or its top says:
+the mod's name when there is none. The `sidebar` and `new-tab` fields above
+are the same as a view of id `sidebar` or `new-tab` in that place.
+
+A view a layout names in its sidebar shows there, and not also in its own
+place: see below.
+
+### `layouts`: layouts of the window
+
+```json
+"layouts": ["desk.json"]
+```
+
+A layout is a file of the mod's folder that says where the parts of the
+window are. The layouts of every mod that is on are offered in **Settings →
+Appearance**, each with a picture, the shipped ones first; the window takes
+the one chosen at once, in every window. Its id is `<the mod's id>/<the
+file's name>`, as `reading-desk/desk`. When its mod is turned off, the
+window goes back to the shipped "Sidebar left".
+
+```json
+{
+  "name": "Reading desk",
+  "description": "The tabs on the right, the note on top, the spaces at the foot.",
+  "window": { "sidebar": "right", "top": "address" },
+  "sidebar": [
+    { "block": "toolbar" },
+    { "mod": "reading-desk", "view": "note" },
+    { "block": "tabs" },
+    { "block": "new-tab" },
+    { "block": "spacer" },
+    { "slot": "sidebar-bottom" },
+    { "block": "spaces" }
+  ],
+  "options": {
+    "side": {
+      "kind": "choice",
+      "label": "Sidebar",
+      "description": "Where the tabs are.",
+      "default": "right",
+      "choices": [
+        { "value": "left", "label": "Left" },
+        { "value": "right", "label": "Right" },
+        { "value": "none", "label": "None" }
+      ],
+      "set": {
+        "left": { "window": { "sidebar": "left" } },
+        "none": { "window": { "sidebar": "none", "top": "tabs-over-address" } }
+      }
+    },
+    "note": {
+      "kind": "switch",
+      "label": "Note",
+      "description": "Show the note at the top of the sidebar.",
+      "default": true,
+      "set": { "off": { "hide": ["reading-desk-note"] } }
+    }
+  },
+  "look": { "theme": "Paper", "font": "Inter" }
+}
+```
+
+Only `name` is required. `window` says where the sidebar is, `left`,
+`right` or `none`, and what the bar at the top holds: `none`, `address`,
+`tabs-over-address` (a strip of tabs over a bar with the address) or
+`one-row` (both in one row). Without it, the sidebar is on the left and
+the bar holds nothing.
+
+`sidebar` lists what the sidebar holds, from the top, as blocks. Each is
+one of:
+
+- `{ "block": … }`: a part of the browser's own. `toolbar` is the button that
+  folds the sidebar with those of the address and the downloads; `address`,
+  `tabs`, `new-tab` (the row that opens a tab: directly after `tabs`, it is
+  the last row of their list and scrolls with it), `spaces`, and `spacer`,
+  room that pushes what follows to the foot. Each is there once, `spacer`
+  as often as you like.
+- `{ "slot": "sidebar-top" }` or `{ "slot": "sidebar-bottom" }`: the views
+  every mod puts in that place.
+- `{ "mod": …, "view": … }`: one view of a mod, of this one or another. The
+  view defaults to `sidebar`.
+
+A block has an `id` to name it by in the options: by default its `block`,
+its `slot`, or `<mod>-<view>`. `"hidden": true` leaves it out until an
+option shows it. A sidebar holds at most 24 blocks.
+
+The address and the tabs are in one place only: when the bar at the top
+holds them, their blocks are left out of the sidebar. The tabs are always
+somewhere: a layout that would leave them nowhere is refused, and one whose
+options would has them at the end of its sidebar, or at the top without
+one.
+
+A block whose mod is not installed, is off, or has no such view is left out,
+and Settings → Appearance says, under the layout, which block needs which
+mod.
+
+`options`, at most 8, are shown under the layout once it is chosen, in the
+order they are written. Their keys are as herdr writes them: small letters,
+digits and `_`, not starting with a digit. Each has a `label`, an optional
+`description`, and a `kind`:
+
+- `switch`: on or off, `default` `true` or `false`. `set` has what `on` and
+  `off` change.
+- `choice`: 2 to 6 `choices`, each a `value` and a `label`; `default` is a
+  value. Three or fewer are shown side by side, more in a list. `set` has
+  what each value changes.
+
+What an option changes: `window` (its `sidebar` or its `top`), `hide` and
+`show`, lists of block ids. Views read the values with
+`cx.layoutOptions()`.
+
+`look` is optional: the `theme` (a theme of a mod, by its name) and the
+`font` the window takes while the layout is chosen. A theme chosen in
+Settings → Appearance wins over the layout's, and a font the system does
+not have is passed over. `material`, `solid` or `blur`, is read but not
+drawn yet.
+
+A layout that cannot be followed refuses its whole mod, which says why as
+any other mistake does.
+
+### `network`: hosts a view reaches
+
+```json
+"network": ["api.example.com", "*.example.org"]
+```
+
+The hosts the mod's views send requests to with `cx.fetch`, and the only
+ones. A host is named whole, `"api.example.com"`, which is that host alone,
+or with `*.` before it, `"*.example.org"`, which is every host under it and
+not `example.org` itself: name both when both are meant. Write a host alone,
+in lower case or not, without `https://`, a path or a port; a host by
+number, `localhost`, a public suffix such as `*.com` or `github.io`, and
+more than 32 hosts refuse the manifest.
+
+The settings say under the mod which hosts it connects to. A mod without
+`network` reaches none.
+
+### The parts and `cx`, as TypeScript
+
+The mods folder holds `navi.d.ts`, the declarations of the module `"navi"`:
+every part and every method of `cx`, for an editor that reads them. It is
+written again at every start, from the same source as this page.
 
 ## The shipped mods
 
@@ -632,10 +988,16 @@ listed in **Settings → Mods** under "Shipped with Navi":
 
 - `search-engines`: the sites the command bar searches.
 - `clean-links`: the tracking parameters taken out of links.
+- `layouts`: the four layouts of the window: the tabs in a sidebar on the
+  left or on the right, a tab strip, and one compact row. They are written
+  as yours would be.
 - `focus-timer`: a timer in the sidebar, to work for a while and then take
   a break. It is off until you turn it on, and its script is an example of
   a view to start from. Its commands, `focus-timer.start`, `.pause` and
   `.reset`, are in the command bar and can be given keys.
+- `tasks`: a short list of things to do in the new tab page, off until
+  you turn it on. Its script draws a field, a select, a menu, a tooltip,
+  tags, a ring, a long list and a notice with an undo.
 
 They are part of the program and cannot be edited in place. **Copy to
 change** puts a copy of one in your mods folder, under the same id. A mod of
@@ -663,6 +1025,21 @@ for you to turn it on. With every search engine
 turned off, a search still goes to DuckDuckGo: the browser is never left
 without a place to search.
 
+## Safe mode
+
+A mod that goes wrong can take keys away, or fill the sidebar with a view
+that stops. Safe mode starts Navi with none of your mods and none of your
+changes in **Settings → Shortcuts**: the shipped mods and the keys Navi
+comes with only. Start it in one of three ways:
+
+- hold Shift while Navi starts;
+- start it with `--safe-mode`, as `navi --safe-mode`;
+- run **Restart in safe mode** from the command palette.
+
+Nothing is changed by it: your mods stay in their folder, unread, and your
+keys stay in the settings. While it lasts, a button with a warning sign
+sits beside the downloads. Click it to restart normally.
+
 ## What a mod is trusted with
 
 A mod is a file you put there, and the browser follows it. What these
@@ -681,7 +1058,11 @@ sites it names with everything those pages have: what you are signed in as,
 what you type in them. Run only scripts you have read, or that come from
 someone you trust as you would trust the sites themselves.
 
-A view in the sidebar is bounded again: its script runs in the browser, not
-in a page, and reaches only what `cx` lends it: the titles and addresses of
-the window's tabs, its own store, commands, and new tabs for addresses of
-the web. It cannot fetch, read a file or see a page.
+A view is bounded again: its script runs in the browser, not in a page, and
+reaches only what `cx` lends it: the titles and addresses of the window's
+tabs, its own store, commands, notices, new tabs for addresses of the web,
+and requests to the hosts its manifest declares. Those requests carry none
+of your cookies or sign-ins and go through no page. A view cannot read a
+file or see a page. What it is shown, the titles and addresses of your
+tabs among it, it can send to the hosts it declares: read which they are
+under the mod in the settings.

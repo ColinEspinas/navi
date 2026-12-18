@@ -1,0 +1,23 @@
+{
+  "name": "Sidebar left",
+  "description": "Tabs in a sidebar on the left of the page.",
+  "window": { "sidebar": "left", "top": "none" },
+  "sidebar": [
+    { "block": "toolbar" },
+    { "block": "address" },
+    { "slot": "sidebar-top" },
+    { "block": "tabs" },
+    { "block": "new-tab" },
+    { "slot": "sidebar-bottom" },
+    { "block": "spaces" }
+  ],
+  "options": {
+    "address_on_top": {
+      "kind": "switch",
+      "label": "Address bar at the top",
+      "description": "Show the address above the page. Tabs stay in the sidebar.",
+      "default": false,
+      "set": { "on": { "window": { "top": "address" } } }
+    }
+  }
+}

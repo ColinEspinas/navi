@@ -206,14 +206,15 @@ impl RenderOnce for Table {
             .flex_shrink(1.)
             .rounded(px(tokens::RADIUS_CARD))
             .bg(colors.surface)
-            .elevated(
-                px(tokens::RADIUS_CARD),
-                elevation(cx.theme().shadows().card),
-            )
             .text_size(px(tokens::TEXT_SM))
             .font_weight(FontWeight::MEDIUM)
             .text_color(colors.ink)
             .child(header)
             .children(body)
+            // Over the rows: a hovered row's fill stops at the ring.
+            .elevated(
+                px(tokens::RADIUS_CARD),
+                elevation(cx.theme().shadows().card),
+            )
     }
 }

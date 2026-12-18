@@ -123,7 +123,14 @@ impl RenderOnce for SettingRow {
                         )
                     }),
             )
-            .child(div().flex_none().child(self.control));
+            // A tall control, as pictures to choose from, takes a line of its
+            // own, as wide as the row, where they wrap.
+            .child(
+                div()
+                    .flex_none()
+                    .when(self.tall, |control| control.w_full())
+                    .child(self.control),
+            );
         if self.dense {
             // A table's row: 35px, 12px in from the sides.
             div()

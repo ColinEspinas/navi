@@ -27,6 +27,8 @@ pub mod spinner;
 pub mod switch;
 pub mod table;
 pub mod tabs;
+pub mod tag;
 pub mod text_field;
+pub mod toast;
 pub mod toggle_group;
 pub mod tooltip;

@@ -1,0 +1,7 @@
+{
+  "name": "Layouts",
+  "description": "The layouts the window comes with: tabs in a sidebar on either side, or along the top.",
+  "version": "1.0.0",
+  "author": "Navi",
+  "layouts": ["sidebar-left.json", "sidebar-right.json", "tab-strip.json", "compact.json"]
+}

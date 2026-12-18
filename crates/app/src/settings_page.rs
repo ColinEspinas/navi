@@ -32,8 +32,9 @@ use browser_core::{
     blocking::{Category, Region, SiteRule},
     calendar::Clock,
     dns::{DnsServer, SecureDns},
+    layouts::{Arranged, Availability, OptionKind, OptionValue, WindowLayout},
     mods::Mods,
-    settings::{Appearance, Languages, Layout, Motion},
+    settings::{Appearance, Languages, Motion},
     sleep::SleepAfter,
 };
 use choices::{Choices, window_picture};
@@ -47,7 +48,7 @@ use gpui::{
     Window, div, prelude::FluentBuilder as _, px,
 };
 use group::Group;
-use std::rc::Rc;
+use std::{rc::Rc, sync::Arc};
 
 const SELECT_WIDTH: f32 = 176.;
 /// The list of sections, as wide as the sidebar's rows need for their names.
@@ -155,6 +156,11 @@ pub struct SettingsPage {
     stopped_views: StoppedViews,
     /// The names of the themes the mods give.
     themes: Vec<SharedString>,
+    /// The layouts of the window the mods give, each as it would be with
+    /// the values the user gave its options.
+    layouts: Vec<(Arc<WindowLayout>, Arranged)>,
+    /// Which of them the window has.
+    layout: usize,
     pages_remembered: usize,
     /// How many downloads that have ended are in the list.
     downloads_remembered: usize,
@@ -170,6 +176,35 @@ pub struct SettingsPage {
     keymap: Keymap,
     base_keymap: Keymap,
     on_intent: IntentHandler,
+}
+
+/// The row that says which blocks of the layout are hidden, and the mod
+/// each needs, when there are any.
+fn missing_row(arranged: &Arranged) -> Option<SettingRow> {
+    if arranged.missing.is_empty() {
+        return None;
+    }
+    let lines: Vec<String> = arranged
+        .missing
+        .iter()
+        .map(|missing| {
+            let why = match missing.why {
+                Availability::NotInstalled => "isn't installed",
+                Availability::Off => "is off",
+                Availability::NoView => "has no view by that name",
+                Availability::Shown => "is there",
+            };
+            format!(
+                "\u{201c}{}\u{201d} needs the mod {}, which {why}.",
+                missing.block, missing.id
+            )
+        })
+        .collect();
+    Some(SettingRow::new(
+        "Hidden blocks",
+        lines.join(" "),
+        Icon::new(IconName::WarningCircle).size(px(16.)),
+    ))
 }
 
 /// What the user decided about the permissions of one site.
@@ -189,10 +224,24 @@ impl SettingsPage {
         keymap: &Keymap,
         on_intent: IntentHandler,
     ) -> Self {
+        let chosen = mods.layout(&settings.layout);
+        let layouts: Vec<_> = mods
+            .layouts()
+            .into_iter()
+            .map(|layout| {
+                let arranged = mods.arrange(layout.id(), &settings.layout_values(&layout));
+                (layout, arranged)
+            })
+            .collect();
         Self {
             section,
             settings: settings.clone(),
             search: mods.search(settings.search()),
+            layout: layouts
+                .iter()
+                .position(|(layout, _)| layout.id() == chosen.id())
+                .unwrap_or(0),
+            layouts,
             stopped_views: StoppedViews::new(),
             themes: mods
                 .themes()
@@ -456,8 +505,8 @@ impl SettingsPage {
             cx.theme().palette(Mode::Dark),
         );
         let current = cx.theme().colors();
-        let layout = self.settings.layout;
-        let frame = self.settings.frame();
+        let (layout, arranged) = &self.layouts[self.layout];
+        let frame = arranged.frame;
         let theme = Appearance::ALL
             .iter()
             .fold(
@@ -478,20 +527,31 @@ impl SettingsPage {
             .on_change(
                 self.change(|settings, choice| settings.appearance = Appearance::ALL[choice]),
             );
-        let layouts = Layout::ALL
+        let ids: Vec<String> = self
+            .layouts
+            .iter()
+            .map(|(layout, _)| layout.id().to_string())
+            .collect();
+        let (settings, on_intent) = (self.settings.clone(), self.on_intent.clone());
+        let layouts = self
+            .layouts
             .iter()
             .fold(
-                Choices::new("layout", position(&Layout::ALL, layout)),
-                |choices, layout| {
-                    let mut with = self.settings.clone();
-                    with.layout = *layout;
+                Choices::new("layout", self.layout),
+                |choices, (layout, arranged)| {
                     choices.option(
-                        window_picture(current, current, with.frame()),
-                        layout.label(),
+                        window_picture(current, current, arranged.frame),
+                        layout.name().to_string(),
                     )
                 },
             )
-            .on_change(self.change(|settings, choice| settings.layout = Layout::ALL[choice]));
+            .on_change(move |choice, window, cx| {
+                let mut changed = settings.clone();
+                if let Some(id) = ids.get(choice) {
+                    changed.layout = id.clone();
+                }
+                on_intent(Intent::ChangeSettings(changed), window, cx);
+            });
         let motion = Motion::ALL
             .iter()
             .fold(
@@ -515,22 +575,87 @@ impl SettingsPage {
             "Reduced keeps fades and removes movement.",
             motion,
         ));
+        let described = match layout.description() {
+            "" => "Tabs in a sidebar or along the top. Mods can add more.",
+            description => description,
+        };
         let mut window_rows =
-            vec![SettingRow::new("Layout", "Tabs in a sidebar or along the top.", layouts).tall()];
-        // Without a sidebar the address is at the top already.
-        if layout.has_sidebar() {
-            let toggle = self.change(|settings, on| settings.address_on_top = on == 1);
-            window_rows.push(SettingRow::new(
-                "Address bar at the top",
-                "Show the address above the page. Tabs stay in the sidebar.",
-                Switch::new("address-on-top", self.settings.address_on_top)
-                    .on_change(move |on, window, cx| toggle(usize::from(on), window, cx)),
-            ));
+            vec![SettingRow::new("Layout", described.to_string(), layouts).tall()];
+        // The options of the layout chosen, under it.
+        window_rows.extend(
+            layout
+                .options()
+                .iter()
+                .map(|option| self.layout_option(layout, arranged, option)),
+        );
+        if let Some(row) = missing_row(arranged) {
+            window_rows.push(row);
         }
         vec![
             card(Group::new().title("Appearance"), appearance_rows),
             card(Group::new().title("Window"), window_rows),
         ]
+    }
+
+    /// The row of an option of the layout chosen: a switch, a few choices
+    /// side by side, or more in a list.
+    fn layout_option(
+        &self,
+        layout: &Arc<WindowLayout>,
+        arranged: &Arranged,
+        option: &browser_core::layouts::LayoutOption,
+    ) -> SettingRow {
+        let (settings, on_intent) = (self.settings.clone(), self.on_intent.clone());
+        let (layout, key) = (layout.clone(), option.key.clone());
+        let set = move |value: OptionValue, window: &mut Window, cx: &mut App| {
+            let mut changed = settings.clone();
+            changed.set_layout_option(&layout, &key, value);
+            on_intent(Intent::ChangeSettings(changed), window, cx);
+        };
+        let value = arranged.options.get(&option.key);
+        let id = SharedString::from(format!("layout-option-{}", option.key));
+        let control = match &option.kind {
+            OptionKind::Switch { .. } => {
+                let on = value == Some(&OptionValue::Switch(true));
+                Switch::new(id, on)
+                    .on_change(move |on, window, cx| set(OptionValue::Switch(on), window, cx))
+                    .into_any_element()
+            }
+            OptionKind::Choice { choices, .. } => {
+                let chosen = choices
+                    .iter()
+                    .position(|choice| Some(&OptionValue::Choice(choice.value.clone())) == value)
+                    .unwrap_or(0);
+                let values: Vec<String> =
+                    choices.iter().map(|choice| choice.value.clone()).collect();
+                let choose = move |at: usize, window: &mut Window, cx: &mut App| {
+                    if let Some(value) = values.get(at) {
+                        set(OptionValue::Choice(value.clone()), window, cx);
+                    }
+                };
+                // Side by side while they fit, in a list past that.
+                if choices.len() <= 3 {
+                    choices
+                        .iter()
+                        .fold(SegmentedControl::new(id, chosen), |control, choice| {
+                            control.option(choice.label.clone())
+                        })
+                        .shape(Shape::Rounded)
+                        .on_change(choose)
+                        .into_any_element()
+                } else {
+                    choices
+                        .iter()
+                        .fold(
+                            Select::new(id, chosen, px(SELECT_WIDTH)),
+                            |select, choice| select.option(choice.label.clone()),
+                        )
+                        .on_change(choose)
+                        .into_any_element()
+                }
+            }
+        };
+        SettingRow::new(option.label.clone(), option.description.clone(), control)
     }
 
     /// The choice of the colors: the browser's own first, then each theme

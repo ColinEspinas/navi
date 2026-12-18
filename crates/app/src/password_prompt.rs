@@ -159,7 +159,6 @@ impl RenderOnce for PasswordPrompt {
             .w(px(WIDTH))
             .rounded(px(RADIUS))
             .bg(colors.surface)
-            .elevated(px(RADIUS), elevation(shadows.raised))
             .text_size(px(tokens::TEXT_SM))
             .text_color(colors.ink)
             // A press in the prompt is not one in the page under it.
@@ -206,6 +205,8 @@ impl RenderOnce for PasswordPrompt {
                     )
                     .children(save),
             )
+            // Over the footer: its fill stops at the ring.
+            .elevated(px(RADIUS), elevation(shadows.raised))
     }
 }
 

@@ -98,6 +98,9 @@ impl Timing {
     pub const FAST_OUT: Timing = Timing::fade(tokens::DURATION_FAST, tokens::EASING_OUT_STRONG);
     /// Small state changes: colour, opacity.
     pub const BASE: Timing = Timing::fade(tokens::DURATION_BASE, EASE);
+    /// What leaves that came over `SLOW`, as a toast does: shorter, on the
+    /// curve it came with.
+    pub const BASE_OUT: Timing = Timing::fade(tokens::DURATION_BASE, tokens::EASING_OUT_STRONG);
     /// Tooltips.
     pub const TOOLTIP: Timing = Timing::fade(tokens::DURATION_TOOLTIP, tokens::EASING_OUT_STRONG);
     /// Something appearing over the rest: menus, popovers, a command bar.

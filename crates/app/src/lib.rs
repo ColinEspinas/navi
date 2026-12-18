@@ -10,11 +10,13 @@ mod address_field;
 mod app_links;
 mod app_menu;
 mod appearance;
+mod author_guides;
 mod blocking;
 mod blocking_figures;
 mod blocking_panel;
 mod browser;
 mod built_in_page;
+mod cli;
 mod command_bar;
 mod context_menu;
 mod default_browser;
@@ -30,6 +32,7 @@ mod logging;
 mod login_list;
 mod mod_view;
 mod mods_page;
+mod mods_watch;
 mod navigation;
 mod new_tab_page;
 mod page_area;
@@ -44,6 +47,7 @@ mod privacy_report_page;
 mod profile;
 mod profile_mods;
 mod quitting;
+mod safe_mode;
 mod search_suggestions;
 mod setting_row;
 mod settings_page;
@@ -89,11 +93,26 @@ const ENGINE_HEARTBEAT: Duration = Duration::from_millis(33);
 /// and says how it ended. Where Chromium's sandbox launcher started the
 /// process, `engine::use_sandbox` is to be called first.
 pub fn run() -> i32 {
+    // Asked from a terminal, it reads and prints, and loads nothing of
+    // the engine nor of the windows. A helper process of the engine is
+    // started with switches only: none is taken for a subcommand.
+    let arguments: Vec<String> = std::env::args_os()
+        .skip(1)
+        .map(|argument| argument.to_string_lossy().into_owned())
+        .collect();
+    if let Some(code) = cli::run(&arguments) {
+        return code;
+    }
     // The engine runs its helper processes from this same executable.
     if let Some(code) = engine::run_subprocess() {
         return code;
     }
     logging::init();
+    // Asked for as it starts: Shift is let go soon after.
+    let safe_mode = safe_mode::asked();
+    if safe_mode {
+        log::info!("starting in safe mode: the user's mods and keys are left out");
+    }
     let profile = match Profile::open() {
         Ok(profile) => profile,
         Err(error) => {
@@ -125,7 +144,7 @@ pub fn run() -> i32 {
     application.run(move |cx| {
         fndn::init(cx);
         app_menu::install(cx);
-        if let Err(error) = start(profile, Updating { updates, install }, given, cx) {
+        if let Err(error) = start(profile, Updating { updates, install }, safe_mode, given, cx) {
             log::error!("the browser could not start: {error:#}");
             cx.quit();
         }
@@ -201,14 +220,30 @@ struct Updating {
 fn start(
     profile: Profile,
     updating: Updating,
+    safe_mode: bool,
     mut given: UnboundedReceiver<Vec<String>>,
     cx: &mut App,
 ) -> anyhow::Result<()> {
     let settings = profile.load_settings();
+    // Those who write mods find the guide of this version in their folder.
+    if let Err(error) = author_guides::write(&profile.mods_directory()) {
+        log::warn!("the guides for mod authors could not be written: {error}");
+    }
     // The mods say which tracking parameters links lose, from the first
     // page on, and the colours of the browser, from its first frame.
-    let mods = ProfileMods::open(profile.mods_directory(), &settings.mods_switched());
-    appearance::apply(&settings, &mods.mods().themes(), cx.window_appearance(), cx);
+    let mods = ProfileMods::open(
+        profile.mods_directory(),
+        &settings.mods_switched(),
+        safe_mode,
+    );
+    let look = settings.arranged(mods.mods()).look;
+    appearance::apply(
+        &settings,
+        &mods.mods().themes(),
+        &look,
+        cx.window_appearance(),
+        cx,
+    );
 
     // The engine asks the guard from its first request on, and for each
     // document it shows.
@@ -307,6 +342,10 @@ async fn drive_engine(
                 }
                 Some(Event::Fetched(fetch, result)) => {
                     cx.update(|cx| browser::fetched(&browser, fetch, result, cx));
+                }
+                // Only the views of mods send requests of their own.
+                Some(Event::Answered(fetch, result)) => {
+                    cx.update(|cx| mod_view::answered(fetch, result, cx));
                 }
                 None => break,
             },

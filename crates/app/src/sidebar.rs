@@ -15,6 +15,10 @@
 //! kind, as [`tab_drag`](crate::tab_drag) has it: the others make room where
 //! it would land.
 //!
+//! What it holds, and in which order, is the window's layout's: see
+//! [`Block`]. The row that opens a tab directly after the tabs is the last
+//! row of their list, and scrolls with it.
+//!
 //! With more tabs than fit, the list scrolls. When the user goes to another
 //! tab, the active tab is moved, or the room changes, it scrolls by the least
 //! that shows that tab whole. In between, the user scrolls it where they like,
@@ -35,7 +39,7 @@ use crate::{
     update_button::UpdateButton,
     window_controls,
 };
-use browser_core::{Command, Keymap, TabId};
+use browser_core::{Command, Keymap, TabId, settings::Side};
 use fndn::{
     ActiveTheme as _, Button, ButtonSize, ButtonVariant, Elevated as _, GlideList, Icon, IconName,
     Kbd, KbdVariant, Shape, Tooltip, elevation,
@@ -43,15 +47,21 @@ use fndn::{
     tokens,
 };
 use gpui::{
-    AnyElement, App, Axis, ClickEvent, ElementId, Entity, FontWeight, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement as _, RenderOnce, ScrollHandle, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Window, div, point, prelude::FluentBuilder as _,
-    px,
+    AnyElement, App, AppContext as _, Axis, ClickEvent, ElementId, EmptyView, Entity, FontWeight,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, RenderOnce,
+    ScrollHandle, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window,
+    div, point, prelude::FluentBuilder as _, px,
 };
 
-/// The widths of the sidebar: open, and folded to a rail.
-const WIDTH: f32 = 224.;
+/// The widths of the sidebar: open as it comes, the least and the most the
+/// user can make it by its edge, and folded to a rail.
+pub const WIDTH: f32 = 224.;
+pub const LEAST_WIDTH: f32 = 180.;
+pub const MOST_WIDTH: f32 = 480.;
 const RAIL: f32 = 52.;
+/// The band along the sidebar's inner edge that resizes it: its padding,
+/// as wide as the gutter between the panes of a split.
+const EDGE: f32 = PADDING;
 /// The room around what the sidebar holds.
 pub const PADDING: f32 = 8.;
 /// The height of a row, and of the address field over the rows. The rows
@@ -85,6 +95,12 @@ pub struct Sidebar {
     /// corner: it keeps their room free above what it holds.
     lights: bool,
     folded: bool,
+    /// How wide it is open, as the user made it.
+    width: f32,
+    /// The side of the window it stands on: its edge is on the other.
+    side: Side,
+    /// Its edge is being dragged.
+    resizing: bool,
     /// The address and the buttons beside it, when the layout has them here
     /// and not at the top of the window.
     address: Option<(NavButtons, AddressField)>,
@@ -100,9 +116,44 @@ pub struct Sidebar {
     /// The spaces of the window, whose marks stand at the foot.
     spaces: Option<Spaces>,
     new_space: Option<SharedString>,
-    /// The views of mods, under the tabs.
-    views: Option<Entity<ModViews>>,
+    /// What it holds, in order.
+    blocks: Vec<Block>,
+    /// The views of mods among the buttons at its top.
+    toolbar_views: Option<Entity<ModViews>>,
     on_intent: IntentHandler,
+}
+
+/// What the sidebar holds, as the window's layout places it: see
+/// [`browser_core::layouts`].
+pub enum Block {
+    /// The button that folds it, the buttons of the address, the downloads.
+    Toolbar,
+    /// The address, when the layout has it here and not at the top.
+    Address,
+    /// The row that opens a tab.
+    NewTab,
+    /// The tabs of the space shown.
+    Tabs,
+    /// The marks of the spaces.
+    Spaces,
+    /// Room that pushes what follows to the foot.
+    Spacer,
+    /// Views of mods: a slot's, or the one a block names.
+    Views(Entity<ModViews>),
+}
+
+impl Block {
+    /// What the sidebar holds when the layout says nothing of it: the
+    /// shipped layout's.
+    pub fn shipped() -> Vec<Block> {
+        vec![
+            Block::Toolbar,
+            Block::Address,
+            Block::Tabs,
+            Block::NewTab,
+            Block::Spaces,
+        ]
+    }
 }
 
 /// What the list of tabs keeps from one frame to the next.
@@ -127,6 +178,8 @@ pub(crate) struct Fold {
     openness: f32,
     /// The texts, which fade on their own, shorter time.
     copy: f32,
+    /// How wide the sidebar is once open.
+    open_width: f32,
 }
 
 impl Fold {
@@ -134,18 +187,57 @@ impl Fold {
     pub(crate) const OPEN: Fold = Fold {
         openness: 1.,
         copy: 1.,
+        open_width: WIDTH,
     };
 
     /// How far a text has drifted towards its glyph.
     fn drift(self) -> f32 {
         tokens::MOTION_ENTER_SHIFT * (1. - self.openness)
     }
+
+    /// How wide the sidebar is at this point of its folding.
+    fn width(self) -> f32 {
+        RAIL + (self.open_width - RAIL) * self.openness
+    }
+}
+
+/// What GPUI's drag carries while the sidebar's edge is dragged.
+pub struct SidebarEdge;
+
+/// The width the user made the sidebar, `saved` in the settings, within
+/// what it can be: its own when they never made it another.
+pub fn chosen_width(saved: Option<u16>) -> f32 {
+    saved.map_or(WIDTH, |width| {
+        f32::from(width).clamp(LEAST_WIDTH, MOST_WIDTH)
+    })
+}
+
+/// What the sidebar becomes when its edge is dragged `reach` pixels from
+/// the window's side it stands on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Dragged {
+    /// Past the middle of the way from its least width to a rail, it folds,
+    /// as it would by its button.
+    Folded,
+    /// Open this wide, kept between the least and the most it can be.
+    Open(f32),
+}
+
+impl Dragged {
+    pub fn to(reach: f32) -> Self {
+        if reach < (RAIL + LEAST_WIDTH) / 2. {
+            Dragged::Folded
+        } else {
+            Dragged::Open(reach.clamp(LEAST_WIDTH, MOST_WIDTH))
+        }
+    }
 }
 
 impl Sidebar {
-    /// The room the sidebar takes in the window, once it has got there.
-    pub fn width(folded: bool) -> f32 {
-        if folded { RAIL } else { WIDTH }
+    /// The room the sidebar takes in the window, once it has got there,
+    /// `width` being how wide it is open.
+    pub fn width(folded: bool, width: f32) -> f32 {
+        if folded { RAIL } else { width }
     }
 
     /// An open sidebar that lists `tabs`.
@@ -154,6 +246,9 @@ impl Sidebar {
             under_top_bar: false,
             lights: false,
             folded: false,
+            width: WIDTH,
+            side: Side::Left,
+            resizing: false,
             address: None,
             downloads: None,
             update: None,
@@ -163,19 +258,36 @@ impl Sidebar {
             new_tab: shortcut(keymap, Command::NewTab),
             spaces: None,
             new_space: shortcut(keymap, Command::NewSpace),
-            views: None,
+            blocks: Block::shipped(),
+            toolbar_views: None,
             on_intent,
         }
     }
 
-    /// The views of mods, under the tabs: see [`crate::mod_view`].
-    pub fn views(mut self, views: Option<Entity<ModViews>>) -> Self {
-        self.views = views;
+    /// What the sidebar holds, in order, as the layout places it.
+    pub fn blocks(mut self, blocks: Vec<Block>) -> Self {
+        self.blocks = blocks;
+        self
+    }
+
+    /// The views of mods among the buttons at its top: see
+    /// [`crate::mod_view`].
+    pub fn toolbar_views(mut self, views: Option<Entity<ModViews>>) -> Self {
+        self.toolbar_views = views;
         self
     }
 
     pub fn folded(mut self, folded: bool) -> Self {
         self.folded = folded;
+        self
+    }
+
+    /// How wide it is open, on which side of the window, and whether its
+    /// edge is being dragged.
+    pub fn sized(mut self, width: f32, side: Side, resizing: bool) -> Self {
+        self.width = width;
+        self.side = side;
+        self.resizing = resizing;
         self
     }
 
@@ -195,7 +307,7 @@ impl Sidebar {
     /// The room the sidebar takes in the window at this moment, on its way
     /// between rail and open: for what is laid out against it and is not
     /// beside it in the layout.
-    pub fn width_now(folded: bool, window: &mut Window, cx: &mut App) -> f32 {
+    pub fn width_now(folded: bool, width: f32, window: &mut Window, cx: &mut App) -> f32 {
         let openness = motion::follow(
             "sidebar-openness-seen-from-outside",
             if folded { 0. } else { 1. },
@@ -203,7 +315,7 @@ impl Sidebar {
             window,
             cx,
         );
-        RAIL + (WIDTH - RAIL) * openness
+        RAIL + (width - RAIL) * openness
     }
 
     /// Has the sidebar hold the address, over its tabs.
@@ -244,6 +356,9 @@ impl RenderOnce for Sidebar {
             under_top_bar,
             lights,
             folded,
+            width,
+            side,
+            resizing,
             address,
             downloads,
             update,
@@ -253,7 +368,8 @@ impl RenderOnce for Sidebar {
             new_tab,
             spaces,
             new_space,
-            views,
+            blocks,
+            toolbar_views,
             on_intent,
         } = self;
         let run = |command: Command| {
@@ -267,7 +383,10 @@ impl RenderOnce for Sidebar {
         let fold = Fold {
             openness: motion::follow("sidebar-openness", open, Timing::MOVE, window, cx),
             copy: motion::follow("sidebar-copy", open, Timing::BASE, window, cx),
+            open_width: width,
         };
+        // What the sidebar holds is as wide as the open sidebar's inside.
+        let inside = width - 2. * PADDING;
         let (navigation, field) = address.unzip();
 
         let tools = div()
@@ -283,6 +402,13 @@ impl RenderOnce for Sidebar {
             )
             // The space between the buttons moves the window, as a title bar does.
             .child(window_controls::handle().flex_1().h_full())
+            .children(toolbar_views.filter(|_| fold.copy > 0.).map(|views| {
+                div()
+                    .flex_none()
+                    .mr(px(navigation::GAP))
+                    .opacity(fold.copy)
+                    .child(views)
+            }))
             .children(
                 navigation
                     .filter(|_| fold.copy > 0.)
@@ -400,18 +526,17 @@ impl RenderOnce for Sidebar {
             .map(|tab| (tab.item.pinned, tab.presence))
             .collect();
         let Rows { tops, rule } = rows(&drawn);
+        let last = tabs.len().saturating_sub(1);
         let place = tabs
             .iter()
             .zip(&tops)
-            .find(|(tab, _)| tab.item.active && !tab.leaving)
-            .map(|(tab, top)| {
-                // The first tab brings the row over it along: the list is
-                // then at its start, where it reads as whole.
-                if *top == PITCH {
-                    (0., PITCH + ROW_HEIGHT * tab.presence)
-                } else {
-                    (*top, ROW_HEIGHT * tab.presence)
-                }
+            .enumerate()
+            .find(|(_, (tab, _))| tab.item.active && !tab.leaving)
+            .map(|(row, (tab, top))| {
+                // The last tab brings the row under it along: the list is
+                // then at its end, where it reads as whole.
+                let under = if row == last { PITCH } else { 0. };
+                (*top, ROW_HEIGHT * tab.presence + under)
             });
         // The room is known once the list was drawn: until then the tab
         // waits to be shown.
@@ -439,8 +564,7 @@ impl RenderOnce for Sidebar {
 
         let mut list = GlideList::new("tab-list", px(ROW_HEIGHT))
             .gap(px(ROW_GAP))
-            .radius(px(ROW_RADIUS))
-            .row("new-tab-slot", new_tab_row);
+            .radius(px(ROW_RADIUS));
         for (row, (tab, top)) in tabs.into_iter().zip(tops).enumerate() {
             // The hairline between the pinned tabs and the others.
             if let Some((_, share)) = rule.filter(|(ruled, _)| *ruled == row) {
@@ -459,10 +583,26 @@ impl RenderOnce for Sidebar {
             let row = div().relative().top(px(offset)).child(row);
             list = list.row_present(slot, row, presence);
         }
+        // The row that opens a tab directly after the tabs is the last of
+        // their list; elsewhere it is a row of its own.
+        let tabs_at = blocks.iter().position(|block| matches!(block, Block::Tabs));
+        let new_tab_in_list =
+            tabs_at.is_some_and(|at| matches!(blocks.get(at + 1), Some(Block::NewTab)));
+        let mut new_tab_row = Some(new_tab_row);
+        let list = match new_tab_row.take_if(|_| new_tab_in_list) {
+            Some(new_tab_row) => list.row("new-tab-slot", new_tab_row),
+            None => list,
+        };
+        // Room that pushes what follows to the foot leaves the list only
+        // the room its tabs need.
+        let spaced = blocks.iter().any(|block| matches!(block, Block::Spacer));
         let list = drag.landing_on(
             div()
                 .id("tabs")
-                .flex_1()
+                .map(|list| match spaced {
+                    true => list.flex_initial(),
+                    false => list.flex_1(),
+                })
                 .min_h_0()
                 .overflow_y_scroll()
                 .track_scroll(&scroll)
@@ -478,12 +618,56 @@ impl RenderOnce for Sidebar {
             on_intent.clone(),
         );
 
+        // Each part where the layout places it, once.
+        let mut tools = Some(tools.into_any_element());
+        let mut field = field.map(IntoElement::into_any_element);
+        let mut list = Some(list.into_any_element());
+        let mut spaces = spaces.filter(|spaces| spaces.switcher);
+        let mut placed: Vec<AnyElement> = Vec::with_capacity(blocks.len());
+        for (at, block) in blocks.into_iter().enumerate() {
+            let part = match block {
+                Block::Toolbar => tools.take(),
+                Block::Address => field.take(),
+                Block::Tabs => list.take(),
+                Block::NewTab => new_tab_row.take().map(|row| {
+                    GlideList::new("new-tab-alone", px(ROW_HEIGHT))
+                        .radius(px(ROW_RADIUS))
+                        .row("new-tab-slot", row)
+                        .into_any_element()
+                }),
+                Block::Spaces => spaces.take().map(|spaces| {
+                    SpaceBar::new(spaces, new_space.clone(), on_intent.clone())
+                        .folding(fold.openness, fold.copy, TOOL_INSET)
+                        .room(inside)
+                        .into_any_element()
+                }),
+                Block::Spacer => Some(
+                    div()
+                        .id(ElementId::named_usize("sidebar-spacer", at))
+                        .flex_1()
+                        .into_any_element(),
+                ),
+                // The views keep their width while the sidebar folds, and
+                // fade as its texts do: a rail has no room for them.
+                Block::Views(views) => (fold.copy > 0.).then(|| {
+                    div()
+                        .flex_none()
+                        .w(px(inside))
+                        .opacity(fold.copy)
+                        .child(views)
+                        .into_any_element()
+                }),
+            };
+            placed.extend(part);
+        }
+
         div()
             .id("sidebar")
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(RAIL + (WIDTH - RAIL) * fold.openness))
+            .relative()
+            .w(px(fold.width()))
             .h_full()
             .p(px(PADDING))
             .when(under_top_bar, |sidebar| sidebar.pt(px(0.)))
@@ -502,24 +686,58 @@ impl RenderOnce for Sidebar {
                         - PADDING
                         - tokens::SPACE_2))
             }))
-            .child(tools)
-            .children(field)
-            .child(list)
-            // The views keep their width while the sidebar folds, and fade
-            // as its texts do: a rail has no room for them.
-            .children(views.filter(|_| fold.copy > 0.).map(|views| {
-                div()
-                    .flex_none()
-                    .w(px(WIDTH - 2. * PADDING))
-                    .opacity(fold.copy)
-                    .child(views)
-            }))
-            .children(spaces.filter(|spaces| spaces.switcher).map(|spaces| {
-                SpaceBar::new(spaces, new_space, on_intent.clone())
-                    .folding(fold.openness, fold.copy, TOOL_INSET)
-                    .room(WIDTH - 2. * PADDING)
-            }))
+            .children(placed)
+            .child(edge(side, resizing, on_intent.clone(), window, cx))
     }
+}
+
+/// The sidebar's inner edge, which resizes it: a band as wide as its
+/// padding, with a hairline in its middle that shows under the pointer,
+/// darkening as fndn's splitter does, and takes the accent at once while
+/// it is dragged. The pages follow the edge as it moves: they are put in
+/// the room the shell gives them each frame. A double click gives the
+/// sidebar its own width again.
+fn edge(
+    side: Side,
+    resizing: bool,
+    on_intent: IntentHandler,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement {
+    let colors = cx.theme().colors();
+    let (hovered, on_hover) = motion::hover("sidebar-edge", window, cx);
+    let rule = if resizing {
+        colors.accent
+    } else {
+        faded(colors.ink_3, hovered)
+    };
+    div()
+        .id("sidebar-edge")
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .w(px(EDGE))
+        .map(|band| match side {
+            Side::Left => band.right_0(),
+            Side::Right => band.left_0(),
+        })
+        .cursor_col_resize()
+        .on_hover(on_hover)
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(px((EDGE - 1.) / 2.))
+                .w(px(1.))
+                .bg(rule),
+        )
+        .on_drag(SidebarEdge, |_, _, _, cx| cx.new(|_| EmptyView))
+        .on_click(move |event, window, cx| {
+            if event.click_count() == 2 {
+                on_intent(Intent::ResetSidebarWidth, window, cx);
+            }
+        })
 }
 
 /// What the hairline between the pinned tabs and the others takes of the
@@ -538,7 +756,8 @@ struct Rows {
     rule: Option<(usize, f32)>,
 }
 
-/// Lays out the rows of the tabs, under the row that opens one. `tabs` says
+/// Lays out the rows of the tabs, from the start of the list: the row that
+/// opens one comes after them. `tabs` says
 /// of each, in the order they are drawn, whether it is pinned and the share
 /// of its room it takes, one that arrives or leaves taking less than all.
 ///
@@ -557,7 +776,7 @@ fn rows(tabs: &[(bool, f32)]) -> Rows {
         .map(|last| last + 1)
         .filter(|row| *row < tabs.len() && share > 0.)
         .map(|row| (row, share));
-    let mut top = PITCH;
+    let mut top = 0.;
     let tops = tabs
         .iter()
         .enumerate()
@@ -573,9 +792,10 @@ fn rows(tabs: &[(bool, f32)]) -> Rows {
     Rows { tops, rule }
 }
 
-/// Where the tabs are for a drag, each in its place: the `pinned` ones under
-/// the row that opens a tab, then the `others`, past the hairline when
-/// there are both.
+/// Where the tabs are for a drag, each in its place: the `pinned` ones from
+/// the start of the list, then the `others`, past the hairline when there
+/// are both. The row that opens a tab, after them, is no place to land:
+/// carried past the last tab, a tab lands last.
 fn groups(pinned: usize, others: usize) -> Vec<Group> {
     let rule = if pinned > 0 && others > 0 {
         rule_room()
@@ -585,12 +805,12 @@ fn groups(pinned: usize, others: usize) -> Vec<Group> {
     vec![
         Group {
             count: pinned,
-            first: PITCH,
+            first: 0.,
             pitch: PITCH,
         },
         Group {
             count: others,
-            first: PITCH * (1 + pinned) as f32 + rule,
+            first: PITCH * pinned as f32 + rule,
             pitch: PITCH,
         },
     ]
@@ -693,7 +913,7 @@ fn carried(tab: &TabFace, fold: Fold, window: &mut Window, cx: &mut App) -> AnyE
     let shadows = cx.theme().shadows();
     div()
         // As wide as the rows of the list.
-        .w(px(RAIL + (WIDTH - RAIL) * fold.openness - 2. * PADDING))
+        .w(px(fold.width() - 2. * PADDING))
         .rounded(px(ROW_RADIUS))
         .bg(colors.surface)
         .elevated(px(ROW_RADIUS), elevation(shadows.raised))
@@ -848,9 +1068,28 @@ mod tests {
     const OTHER: (bool, f32) = (false, 1.);
 
     #[test]
-    fn the_rows_follow_each_other_under_the_row_that_opens_a_tab() {
+    fn the_sidebar_is_as_wide_as_the_user_made_it_within_its_bounds() {
+        assert_eq!(chosen_width(None), WIDTH);
+        assert_eq!(chosen_width(Some(300)), 300.);
+        assert_eq!(chosen_width(Some(20)), LEAST_WIDTH);
+        assert_eq!(chosen_width(Some(4000)), MOST_WIDTH);
+    }
+
+    #[test]
+    fn its_edge_dragged_far_enough_folds_it() {
+        assert_eq!(Dragged::to(260.), Dragged::Open(260.));
+        assert_eq!(Dragged::to(900.), Dragged::Open(MOST_WIDTH));
+        // Short of its least width it holds there, until the pointer is
+        // nearer the rail.
+        assert_eq!(Dragged::to(LEAST_WIDTH - 20.), Dragged::Open(LEAST_WIDTH));
+        assert_eq!(Dragged::to(RAIL), Dragged::Folded);
+        assert_eq!(Dragged::to(-40.), Dragged::Folded);
+    }
+
+    #[test]
+    fn the_rows_follow_each_other_from_the_start_of_the_list() {
         let rows = rows(&[OTHER, OTHER, OTHER]);
-        assert_eq!(rows.tops, [PITCH, 2. * PITCH, 3. * PITCH]);
+        assert_eq!(rows.tops, [0., PITCH, 2. * PITCH]);
     }
 
     #[test]
@@ -858,10 +1097,7 @@ mod tests {
         let rows = rows(&[PINNED, PINNED, OTHER, OTHER]);
         assert_eq!(rows.rule, Some((2, 1.)));
         let rule = rule_room();
-        assert_eq!(
-            rows.tops,
-            [PITCH, 2. * PITCH, 3. * PITCH + rule, 4. * PITCH + rule]
-        );
+        assert_eq!(rows.tops, [0., PITCH, 2. * PITCH + rule, 3. * PITCH + rule]);
     }
 
     #[test]
@@ -869,7 +1105,7 @@ mod tests {
         assert_eq!(rows(&[OTHER, OTHER]).rule, None);
         assert_eq!(rows(&[PINNED, PINNED]).rule, None);
         assert_eq!(rows(&[]).rule, None);
-        assert_eq!(rows(&[PINNED, PINNED]).tops, [PITCH, 2. * PITCH]);
+        assert_eq!(rows(&[PINNED, PINNED]).tops, [0., PITCH]);
     }
 
     #[test]
@@ -878,7 +1114,7 @@ mod tests {
         // the row does.
         let closing = rows(&[(true, 0.25), OTHER]);
         assert_eq!(closing.rule, Some((1, 0.25)));
-        assert_eq!(closing.tops, [PITCH, 1.25 * PITCH + 0.25 * rule_room()]);
+        assert_eq!(closing.tops, [0., 0.25 * PITCH + 0.25 * rule_room()]);
         // The first of the others opens under two pinned tabs.
         assert_eq!(rows(&[PINNED, PINNED, (false, 0.5)]).rule, Some((2, 0.5)));
         // One pinned tab of two closes: the other holds the hairline.
@@ -891,23 +1127,23 @@ mod tests {
         // that was pinned since.
         let rows = rows(&[(false, 0.5), PINNED, OTHER]);
         assert_eq!(rows.rule, Some((2, 1.)));
-        assert_eq!(rows.tops, [PITCH, 1.5 * PITCH, 2.5 * PITCH + rule_room()]);
+        assert_eq!(rows.tops, [0., 0.5 * PITCH, 1.5 * PITCH + rule_room()]);
     }
 
     #[test]
     fn a_drag_has_the_others_past_the_pinned_tabs_and_the_hairline() {
         let with_both = groups(2, 3);
         assert_eq!(with_both[0].count, 2);
-        assert_eq!(with_both[0].first, PITCH);
+        assert_eq!(with_both[0].first, 0.);
         assert_eq!(with_both[1].count, 3);
-        assert_eq!(with_both[1].first, 3. * PITCH + rule_room());
+        assert_eq!(with_both[1].first, 2. * PITCH + rule_room());
         // The slots of a drag are where the rows are drawn.
         let rows = rows(&[PINNED, PINNED, OTHER, OTHER, OTHER]);
         assert_eq!(rows.tops[0], with_both[0].first);
         assert_eq!(rows.tops[2], with_both[1].first);
         assert_eq!(rows.tops[3], with_both[1].first + with_both[1].pitch);
         // Without both kinds no hairline is in the way.
-        assert_eq!(groups(0, 3)[1].first, PITCH);
-        assert_eq!(groups(2, 0)[1].first, 3. * PITCH);
+        assert_eq!(groups(0, 3)[1].first, 0.);
+        assert_eq!(groups(2, 0)[1].first, 2. * PITCH);
     }
 }

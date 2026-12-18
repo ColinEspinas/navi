@@ -76,7 +76,7 @@ impl PrivacyReportPage {
                 .action(
                     Button::new("turn-blocker-on")
                         .label("Turn on")
-                        .variant(ButtonVariant::Primary)
+                        .variant(ButtonVariant::Outline)
                         .size(ButtonSize::Sm)
                         .shape(Shape::Rounded)
                         .on_click(move |_, window, cx| {

@@ -1,0 +1,9 @@
+{
+  "name": "Tasks",
+  "description": "A short list of things to do, in the new tab page.",
+  "version": "1.0.0",
+  "author": "Navi",
+  "new-tab": {
+    "script": "tasks.js"
+  }
+}

@@ -5,6 +5,7 @@
 
 use crate::system;
 use browser_core::{
+    layouts::Look,
     settings::{Appearance, Motion, Settings},
     themes::{self, Theme as ModTheme},
 };
@@ -19,10 +20,13 @@ use std::sync::Arc;
 pub fn apply(
     settings: &Settings,
     themes: &[Arc<ModTheme>],
+    look: &Look,
     system_appearance: WindowAppearance,
     cx: &mut App,
 ) {
-    apply_colors(settings, themes, cx);
+    apply_colors(settings, themes, look, cx);
+    // The typeface of the window's layout, where the system has it.
+    Theme::set_font_family(look.font.as_deref(), cx);
     let mode = match settings.appearance {
         Appearance::System => Mode::from(system_appearance),
         Appearance::Light => Mode::Light,
@@ -39,11 +43,13 @@ pub fn apply(
 }
 
 /// Gives the browser the colours of the theme `settings` choose among
-/// `themes`, or its own if they choose none, or one no mod gives.
-pub fn apply_colors(settings: &Settings, themes: &[Arc<ModTheme>], cx: &mut App) {
+/// `themes`, or else the one the window's layout names in its `look`, or
+/// its own if neither does, or names one no mod gives.
+pub fn apply_colors(settings: &Settings, themes: &[Arc<ModTheme>], look: &Look, cx: &mut App) {
     let chosen = settings
         .theme
         .as_deref()
+        .or(look.theme.as_deref())
         .and_then(|name| themes.iter().find(|theme| theme.name == name));
     let colors = |colors: Option<&themes::Colors>| -> Vec<(String, Rgba)> {
         colors
