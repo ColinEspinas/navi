@@ -14,6 +14,7 @@ pub mod calendar;
 pub mod command;
 pub mod dns;
 pub mod downloads;
+pub mod feeds;
 pub mod history;
 pub mod import;
 pub mod invocation;
