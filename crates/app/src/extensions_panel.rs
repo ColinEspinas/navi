@@ -207,7 +207,7 @@ fn list(rows: Vec<Extension>, on_intent: IntentHandler) -> impl IntoElement {
     let empty = rows.is_empty().then(|| {
         div()
             .mx(px(-tokens::SPACE_2))
-            .child(EmptyState::new("No extensions").hint("Extensions you add appear here."))
+            .child(EmptyState::new("No extensions").hint("Add them from the Chrome Web Store."))
     });
     let list = (!rows.is_empty()).then(|| {
         let mut list = GlideList::new("extensions-list", px(OptionRow::HEIGHT))
