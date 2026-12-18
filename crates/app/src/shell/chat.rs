@@ -7,7 +7,7 @@
 use super::{GUTTER, Intent, NOTICE_TIME, Shell};
 use crate::chat::{ActiveTab, Chat, ChatEvent, Here, TabChoice};
 use browser_core::{Command, Session, Tab, session::Placement};
-use fndn::{ActiveTheme as _, motion};
+use fndn::motion;
 use gpui::{
     AnyElement, App, AppContext as _, Context, DragMoveEvent, Empty, Entity, Focusable as _,
     InteractiveElement as _, IntoElement, ParentElement as _, StatefulInteractiveElement as _,
@@ -216,15 +216,8 @@ impl Shell {
             .chat_ui
             .dragged
             .unwrap_or_else(|| chosen_width(self.browser.read(cx).settings().chat_width));
-        let colors = cx.theme().colors();
         let (hovered, on_hover) = motion::hover("chat-edge", window, cx);
-        let rule = if resizing {
-            Some(colors.accent)
-        } else if hovered > 0. {
-            Some(colors.ink_3)
-        } else {
-            None
-        };
+        let grip = crate::resize_grip::grip(true, hovered, resizing, cx);
         let edge = div()
             .id("chat-edge")
             .flex_none()
@@ -235,16 +228,7 @@ impl Shell {
             .bg(crate::material::canvas(cx))
             .cursor_col_resize()
             .on_hover(on_hover)
-            .children(rule.map(|rule| {
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .left(px((EDGE - 1.) / 2.))
-                    .w(px(1.))
-                    .bg(rule)
-                    .opacity(if resizing { 1. } else { hovered })
-            }))
+            .children(grip)
             .on_drag(ChatEdge, |_, _, _, cx| cx.new(|_| Empty))
             .on_click(cx.listener(|shell, event: &gpui::ClickEvent, _, cx| {
                 // Twice, it is as wide as it first was.

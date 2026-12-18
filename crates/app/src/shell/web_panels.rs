@@ -809,15 +809,8 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let colors = cx.theme().colors();
         let (hovered, on_hover) = motion::hover("web-panel-edge", window, cx);
-        let rule = if resizing {
-            Some(colors.accent)
-        } else if hovered > 0. {
-            Some(colors.ink_3)
-        } else {
-            None
-        };
+        let grip = crate::resize_grip::grip(true, hovered, resizing, cx);
         div()
             .id("web-panel-edge")
             .flex_none()
@@ -827,16 +820,7 @@ impl Shell {
             .bg(crate::material::canvas(cx))
             .cursor_col_resize()
             .on_hover(on_hover)
-            .children(rule.map(|rule| {
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .left(px((EDGE - 1.) / 2.))
-                    .w(px(1.))
-                    .bg(rule)
-                    .opacity(if resizing { 1. } else { hovered })
-            }))
+            .children(grip)
             .on_drag(PanelEdge, |_, _, _, cx| cx.new(|_| Empty))
             .on_click(cx.listener(|shell, event: &gpui::ClickEvent, _, cx| {
                 if event.click_count() == 2 {

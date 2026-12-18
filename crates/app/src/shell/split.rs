@@ -18,7 +18,7 @@ use super::{GUTTER, Intent, IntentHandler, Listing, Shell};
 use browser_core::{Arrangement, BuiltIn, Edge, GridShares, Placement, TabId};
 use fndn::{
     ActiveTheme as _,
-    motion::{self, Timing, faded, mix},
+    motion::{self, Timing, faded},
     tokens,
 };
 use gpui::{
@@ -583,17 +583,11 @@ fn divider(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let colors = cx.theme().colors();
     let (hovered, on_hover) = motion::hover(
         ElementId::NamedInteger("split-divider".into(), of.key()),
         window,
         cx,
     );
-    let rule = if dragging {
-        colors.accent
-    } else {
-        mix(colors.line, colors.ink_3, hovered)
-    };
     let upright = of.upright(arrangement);
     let gutter = div()
         .id(ElementId::NamedInteger("split-gutter".into(), of.key()))
@@ -612,14 +606,7 @@ fn divider(
     let Some(tab) = tab.filter(|_| settled) else {
         return gutter.into_any_element();
     };
-    let middle = (GUTTER - 1.) / 2.;
-    let hairline = div().absolute().bg(rule).map(|line| {
-        if upright {
-            line.top_0().bottom_0().left(px(middle)).w(px(1.))
-        } else {
-            line.left_0().right_0().top(px(middle)).h(px(1.))
-        }
-    });
+    let grip = crate::resize_grip::grip(upright, hovered, dragging, cx);
     gutter
         .map(|gutter| {
             if upright {
@@ -629,7 +616,7 @@ fn divider(
             }
         })
         .on_hover(on_hover)
-        .child(hairline)
+        .children(grip)
         .on_drag(DraggedDivider { tab, of }, |_, _, _, cx| {
             cx.new(|_| EmptyView)
         })
