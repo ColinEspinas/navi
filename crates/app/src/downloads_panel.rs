@@ -10,6 +10,7 @@
 //! ended has one button more: the one that has it forgotten alone.
 
 use crate::{
+    helpers::{DownloadNames, HelperAsk},
     navigation::GAP,
     shell::{Intent, IntentHandler},
     tab_face::{TOOL, tool},
@@ -86,6 +87,45 @@ pub fn glyph(name: &str) -> IconName {
         extension if ARCHIVES.contains(&extension) => IconName::Package,
         _ => IconName::File,
     }
+}
+
+/// The better name Claude offers for a saved file whose name says nothing,
+/// as the user asked in the settings: a button that renames it, and one
+/// that keeps the name it has. Nothing is renamed until they press it.
+fn offered_name(row: &Row, on_intent: &IntentHandler, cx: &App) -> Option<gpui::Div> {
+    if row.state != DownloadState::Saved || !row.has_file {
+        return None;
+    }
+    let offered = DownloadNames::offered(row.id, cx)?;
+    let ask = |asked: HelperAsk| {
+        let on_intent = on_intent.clone();
+        move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+            on_intent(Intent::Helper(asked), window, cx)
+        }
+    };
+    Some(
+        div()
+            .flex()
+            .items_center()
+            .gap(px(tokens::SPACE_1))
+            .min_w_0()
+            .child(
+                Button::new(("rename-download", row.id as usize))
+                    .label(format!("Rename to \u{201c}{offered}\u{201d}"))
+                    .icon(IconName::Sparkle)
+                    .variant(ButtonVariant::Outline)
+                    .size(ButtonSize::Xs)
+                    .shrinks()
+                    .on_click(ask(HelperAsk::RenameDownload(row.id))),
+            )
+            .child(
+                Button::new(("keep-download-name", row.id as usize))
+                    .label("Keep")
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Xs)
+                    .on_click(ask(HelperAsk::KeepDownloadName(row.id))),
+            ),
+    )
 }
 
 #[derive(IntoElement)]
@@ -198,6 +238,7 @@ impl RenderOnce for DownloadsButton {
             .children(empty)
             .children(rows.into_iter().map(|row| {
                 let under_way = row.state.is_under_way();
+                let offered = offered_name(&row, &on_intent, cx);
                 // A file that is no longer there cannot be shown: its
                 // button is faint, and the line under its name says why.
                 let reveal = (row.state == DownloadState::Saved).then(|| {
@@ -275,7 +316,8 @@ impl RenderOnce for DownloadsButton {
                                     .text_size(px(tokens::TEXT_XS))
                                     .text_color(colors.ink_2)
                                     .child(row.status),
-                            ),
+                            )
+                            .children(offered),
                     )
                     // The room of both buttons is kept where there is one:
                     // the names of a list end at one edge.

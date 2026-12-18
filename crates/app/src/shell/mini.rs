@@ -134,7 +134,8 @@ fn fate(command: Command, peeking: bool, app: bool) -> Fate {
         | Command::NewPrivateWindow
         | Command::NewMiniWindow
         | Command::RestartInSafeMode
-        | Command::InstallSiteAsApp => Fate::Here,
+        | Command::InstallSiteAsApp
+        | Command::SummarizePeek => Fate::Here,
         Command::DuplicateTab
         | Command::TogglePinned
         | Command::ToggleFavorite

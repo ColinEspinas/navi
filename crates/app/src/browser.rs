@@ -65,6 +65,7 @@ use std::{
 };
 
 mod clearing;
+mod helping;
 pub use clearing::cleared;
 
 /// How many site icons are kept before those of closed sites are let go.

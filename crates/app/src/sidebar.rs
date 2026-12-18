@@ -1190,6 +1190,7 @@ fn tab_row(
         // Pressed, the row darkens, as fndn's rows do.
         .active(|row| row.bg(colors.hover_2))
         .on_hover(on_hover)
+        .children(tab.tidied_mark(fold.copy, cx))
         .children(sound.map(|sound| div().flex_none().opacity(fold.copy).child(sound)))
         // A pinned tab's row has a pin where a close button would be. One
         // that has something to put back has the button too, in the pin's

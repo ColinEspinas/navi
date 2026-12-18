@@ -36,6 +36,7 @@ mod downloads_panel;
 mod failed_page;
 mod favorites_grid;
 mod find_bar;
+mod helpers;
 mod history_page;
 mod keys;
 mod link_drop;

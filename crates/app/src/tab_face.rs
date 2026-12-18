@@ -21,6 +21,8 @@ use std::{collections::HashMap, sync::Arc};
 pub const SITE_ICON: f32 = 16.;
 /// How opaque the icon of a tab that sleeps is.
 const ASLEEP: f32 = 0.5;
+/// The side of the sparkle of a tab whose name Claude made.
+const TIDIED_MARK: f32 = 12.;
 
 #[derive(Clone)]
 pub struct TabFace {
@@ -53,6 +55,8 @@ pub struct TabFace {
     pub resets: bool,
     /// Its page sounds, or the user muted it.
     pub sound: Option<Sound>,
+    /// Its name was made by Claude from a long title: a sparkle says so.
+    pub tidied: bool,
     /// The field its name is changed in, in its row, while it is.
     pub renaming: Option<gpui::Entity<fndn::TextField>>,
 }
@@ -143,8 +147,21 @@ impl TabFace {
             beside: false,
             position: 0,
             sound: None,
+            tidied: tab.is_tidied(),
             renaming: None,
         }
+    }
+
+    /// The small sparkle after the name of a tab Claude named from its long
+    /// title, as faint as the text around it; none for another tab.
+    pub fn tidied_mark(&self, opacity: f32, cx: &App) -> Option<impl IntoElement + use<>> {
+        (self.tidied && opacity > 0.).then(|| {
+            div().flex_none().opacity(opacity).child(
+                Icon::new(IconName::Sparkle)
+                    .size(px(TIDIED_MARK))
+                    .color(cx.theme().colors().ink_3),
+            )
+        })
     }
 
     /// The button that mutes the tab or lets it be heard, while its page

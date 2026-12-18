@@ -386,6 +386,7 @@ fn command_icon(command: Command) -> IconName {
         Command::ShowSiteSettings => IconName::SlidersHorizontal,
         Command::GoToPrompt => IconName::ChatCircle,
         Command::KeepPeek => IconName::ArrowSquareOut,
+        Command::SummarizePeek => IconName::Sparkle,
         Command::ClosePeek => IconName::XSquare,
         Command::ShowHistory => IconName::ClockCounterClockwise,
         Command::ShowArchive => IconName::Stack,

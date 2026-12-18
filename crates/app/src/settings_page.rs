@@ -15,6 +15,7 @@
 
 mod ai_tools;
 pub(crate) mod choices;
+mod claude_helpers;
 mod group;
 mod saved;
 mod shortcuts;
@@ -1346,6 +1347,7 @@ impl RenderOnce for SettingsPage {
                 let mut cards = self.general();
                 cards.push(self.apps_card());
                 cards.push(self.ai_tools_card(window, cx));
+                cards.push(self.claude_helpers_card());
                 cards
             }
             Section::Appearance => self.appearance(cx),
