@@ -198,6 +198,8 @@ impl Shared {
             editing.said = said.map(|said| (command, said));
             cx.notify();
         });
+        // The row stops listening, so keys go back to the window.
+        window.blur(cx);
         (self.on_intent)(Intent::ChangeSettings(changed), window, cx);
     }
 }
