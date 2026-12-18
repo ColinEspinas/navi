@@ -3307,7 +3307,10 @@ mod tests {
             assert!(!restored.spaces()[0].is_separate());
         }
         let written = serde_json::to_string(&session.snapshot()).expect("a session is written");
-        assert!(written.contains(r#""storage":"0000000000000007""#), "{written}");
+        assert!(
+            written.contains(r#""storage":"0000000000000007""#),
+            "{written}"
+        );
         assert!(written.contains(r#""sites":["github.com","linear.app"]"#));
     }
 
@@ -3356,7 +3359,10 @@ mod tests {
     fn a_private_session_has_no_separate_space_and_claims_nothing() {
         let mut session = Session::private(TabIds::new());
         let only = session.shown_space_id();
-        assert_eq!(session.set_storage(only, Some(StorageId::from_u64(1))), None);
+        assert_eq!(
+            session.set_storage(only, Some(StorageId::from_u64(1))),
+            None
+        );
         assert!(!session.shown_space().is_separate());
         assert!(!session.claim_site_of(only, "https://example.org/"));
         session.claim_sites(only, ["example.org"]);
@@ -3370,9 +3376,18 @@ mod tests {
         session.claim_sites(spaces[1], ["google.com"]);
         session.claim_sites(spaces[2], ["mail.google.com"]);
         assert_eq!(session.claimant("https://google.com/"), Some(spaces[1]));
-        assert_eq!(session.claimant("https://docs.google.com/a"), Some(spaces[1]));
-        assert_eq!(session.claimant("https://mail.google.com/u/0"), Some(spaces[2]));
-        assert_eq!(session.claimant("https://www.mail.google.com/"), Some(spaces[2]));
+        assert_eq!(
+            session.claimant("https://docs.google.com/a"),
+            Some(spaces[1])
+        );
+        assert_eq!(
+            session.claimant("https://mail.google.com/u/0"),
+            Some(spaces[2])
+        );
+        assert_eq!(
+            session.claimant("https://www.mail.google.com/"),
+            Some(spaces[2])
+        );
         assert_eq!(session.claimant("https://notgoogle.com/"), None);
         assert_eq!(session.claimant("about:newtab"), None);
         // Two spaces that name it alike: the first has it. Only a file
@@ -3431,7 +3446,10 @@ mod tests {
         assert_eq!(session.shown_space_id(), spaces[1]);
         assert_eq!(session.active_id(), Some(new_tab));
         // Already there, it stays.
-        assert_eq!(session.send_to_claimant(new_tab, "https://github.com/"), None);
+        assert_eq!(
+            session.send_to_claimant(new_tab, "https://github.com/"),
+            None
+        );
     }
 
     #[test]
@@ -3439,17 +3457,29 @@ mod tests {
         let (mut session, spaces, tabs) = session_of_spaces(&[&["a", "b"], &[]]);
         session.claim_sites(spaces[1], ["github.com"]);
         // A tab on a page: what is typed in it is followed there.
-        assert_eq!(session.send_to_claimant(tabs[0][0], "https://github.com/"), None);
+        assert_eq!(
+            session.send_to_claimant(tabs[0][0], "https://github.com/"),
+            None
+        );
         // A site no space claims.
         let new_tab = session.open(BuiltIn::NewTab.url(), Placement::End, true);
-        assert_eq!(session.send_to_claimant(new_tab, "https://example.org/"), None);
+        assert_eq!(
+            session.send_to_claimant(new_tab, "https://example.org/"),
+            None
+        );
         // A private tab is never sent anywhere.
         let private = session.open_private(BuiltIn::NewTab.url(), Placement::End, true);
-        assert_eq!(session.send_to_claimant(private, "https://github.com/"), None);
+        assert_eq!(
+            session.send_to_claimant(private, "https://github.com/"),
+            None
+        );
         assert_eq!(session.space_of(private), Some(spaces[0]));
         // Nor a pinned one.
         session.pin(new_tab);
-        assert_eq!(session.send_to_claimant(new_tab, "https://github.com/"), None);
+        assert_eq!(
+            session.send_to_claimant(new_tab, "https://github.com/"),
+            None
+        );
         // Nor one in a split.
         let split = session.open(BuiltIn::NewTab.url(), Placement::End, true);
         session.split(tabs[0][1], split);

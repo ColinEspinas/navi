@@ -756,7 +756,10 @@ mod tests {
     #[test]
     fn a_tab_moved_to_a_space_that_keeps_what_sites_store_elsewhere_is_loaded_again_there() {
         let (mut session, mut live, [home, _], storage) = separate();
-        session.update(home, crate::session::PageUpdate::Url("https://a.example/now".into()));
+        session.update(
+            home,
+            crate::session::PageUpdate::Url("https://a.example/now".into()),
+        );
         let work = session.spaces()[1].id();
         session.move_to_space(home, work);
         session.activate(home);
@@ -828,7 +831,10 @@ mod tests {
         session.move_to_space(home, work);
         session.activate(home);
         let ops = sync(&session, &mut live);
-        assert_eq!(ops.last(), peek.map(|tab| PageOp::ShowAbove { tab }).as_ref());
+        assert_eq!(
+            ops.last(),
+            peek.map(|tab| PageOp::ShowAbove { tab }).as_ref()
+        );
         assert_eq!(live.above, peek);
     }
 }

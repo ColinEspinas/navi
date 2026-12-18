@@ -331,7 +331,13 @@ mod tests {
         let id = StorageId::from_u64(0x00ab_cdef_0123_4567);
         assert_eq!(id.name(), "00abcdef01234567");
         assert_eq!(StorageId::from_name(&id.name()), Some(id));
-        for name in ["", "abc", "00abcdef0123456g", "+0abcdef01234567", "00abcdef012345678"] {
+        for name in [
+            "",
+            "abc",
+            "00abcdef0123456g",
+            "+0abcdef01234567",
+            "00abcdef012345678",
+        ] {
             assert_eq!(StorageId::from_name(name), None, "{name}");
         }
         assert_ne!(StorageId::new(), StorageId::new());
@@ -347,21 +353,25 @@ mod tests {
             "http://www.github.com:8080",
             "  github.com.  ",
         ] {
-            assert_eq!(claimed_site(typed).as_deref(), Some("github.com"), "{typed}");
+            assert_eq!(
+                claimed_site(typed).as_deref(),
+                Some("github.com"),
+                "{typed}"
+            );
         }
         assert_eq!(
             claimed_site("mail.google.com").as_deref(),
             Some("mail.google.com")
         );
-        assert_eq!(
-            claimed_site("localhost:3000").as_deref(),
-            Some("localhost")
-        );
-        assert_eq!(
-            claimed_site("127.0.0.1:8000").as_deref(),
-            Some("127.0.0.1")
-        );
-        for typed in ["", "   ", "github", "mailto:me@example.org", "ftp://example.org"] {
+        assert_eq!(claimed_site("localhost:3000").as_deref(), Some("localhost"));
+        assert_eq!(claimed_site("127.0.0.1:8000").as_deref(), Some("127.0.0.1"));
+        for typed in [
+            "",
+            "   ",
+            "github",
+            "mailto:me@example.org",
+            "ftp://example.org",
+        ] {
             assert_eq!(claimed_site(typed), None, "{typed}");
         }
     }

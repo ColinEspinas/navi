@@ -310,7 +310,9 @@ mod tests {
         let root = Path::new("engine");
         let path = folder(root, 0x00ab_cdef_0123_4567);
         assert_eq!(path, root.join("spaces").join("00abcdef01234567"));
-        let name = path.file_name().map(|name| name.to_string_lossy().into_owned());
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned());
         assert_eq!(name.as_deref().and_then(id_of), Some(0x00ab_cdef_0123_4567));
         assert_eq!(id_of("default"), None);
         assert_eq!(id_of("00abcdef0123456"), None);

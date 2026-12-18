@@ -553,8 +553,9 @@ mod tests {
         let names: Vec<&str> = given.iter().map(|(name, _)| *name).collect();
         assert_eq!(names, PROFILE_PREFERENCES);
         // Those that follow the user's choices, as they are now.
-        assert!(given.iter().any(|(name, setting)| *name == COOKIE_CONTROLS
-            && matches!(setting, Setting::Number(_))));
+        assert!(given.iter().any(
+            |(name, setting)| *name == COOKIE_CONTROLS && matches!(setting, Setting::Number(_))
+        ));
         assert!(given.iter().any(|(name, setting)| *name == crate::languages::SPELLED
             && matches!(setting, Setting::List(languages) if *languages == spelled.as_slice())));
         // Each once: the last would otherwise win over the first.
