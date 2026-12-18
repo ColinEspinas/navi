@@ -43,9 +43,17 @@ impl Shell {
     }
 
     /// Whether the page of `tab` offers reader view, and whether it is in
-    /// it: `None` when it has no article.
+    /// it: `None` when it has no article. A page of the browser's own
+    /// has none, whatever the page the tab showed before it had: going to
+    /// one tells the engine nothing, so the mark of that page stays.
     pub(super) fn reader_offered(&self, tab: TabId) -> Option<bool> {
-        if self.reading.on.contains(&tab) {
+        let web = self
+            .session
+            .tab(tab)
+            .is_some_and(|tab| tab.built_in().is_none());
+        if !web {
+            None
+        } else if self.reading.on.contains(&tab) {
             Some(true)
         } else {
             self.reading.readable.contains(&tab).then_some(false)
