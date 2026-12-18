@@ -378,6 +378,7 @@ fn command_icon(command: Command) -> IconName {
         Command::ViewSource => IconName::Code,
         Command::ToggleBlocking => IconName::Eye,
         Command::ShowBlocking => IconName::EyeSlash,
+        Command::ShowSiteSettings => IconName::SlidersHorizontal,
         Command::GoToPrompt => IconName::ChatCircle,
         Command::KeepPeek => IconName::ArrowSquareOut,
         Command::ClosePeek => IconName::XSquare,

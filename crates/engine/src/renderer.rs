@@ -7,7 +7,7 @@
 //! This code runs in a renderer, never in the application's process: what
 //! it knows is that process's, and it tells the browser by messages only.
 
-use crate::{logins, media};
+use crate::{logins, media, site_rules};
 use cef::*;
 use std::{cell::RefCell, collections::HashMap, os::raw::c_int};
 
@@ -19,6 +19,39 @@ thread_local! {
     /// The function that plays or pauses a document's media, by frame, as
     /// [`FILLERS`].
     static CONTROLS: RefCell<HashMap<String, V8Value>> = RefCell::new(HashMap::new());
+    /// The sites where nothing plays by itself, as the browser last told
+    /// this renderer: on its command line, then by message. See
+    /// [`crate::site_rules`].
+    static AUTOPLAY_BLOCKED: RefCell<Vec<String>> = RefCell::new(
+        command_line_get_global()
+            .map(|line| {
+                let switch = CefString::from(site_rules::AUTOPLAY_BLOCKED);
+                site_rules::sites_read(&text(line.switch_value(Some(&switch))))
+            })
+            .unwrap_or_default(),
+    );
+}
+
+/// Has media keep from starting by itself in the document of `context`,
+/// if its page is of a site where the user blocked that.
+fn guard_autoplay(context: &mut V8Context) {
+    let blocked = AUTOPLAY_BLOCKED.with_borrow(Clone::clone);
+    if blocked.is_empty() {
+        return;
+    }
+    let script = format!(
+        "({})({})",
+        site_rules::AUTOPLAY_SCRIPT.trim_end().trim_end_matches(';'),
+        site_rules::script_argument(&blocked)
+    );
+    let (mut done, mut failed) = (None, None);
+    context.eval(
+        Some(&CefString::from(script.as_str())),
+        Some(&CefString::from(site_rules::AUTOPLAY_SCRIPT_NAME)),
+        1,
+        Some(&mut done),
+        Some(&mut failed),
+    );
 }
 
 /// Runs `script`, a function of the engine's, in `context` with
@@ -54,6 +87,7 @@ wrap_render_process_handler! {
     pub struct RendererSide;
 
     impl RenderProcessHandler {
+
         /// A document's context is made, before any script of it runs:
         /// the scripts that hear its login forms and its media go in first.
         fn on_context_created(
@@ -89,6 +123,7 @@ wrap_render_process_handler! {
             if let Some(control) = control {
                 CONTROLS.with_borrow_mut(|controls| controls.insert(identifier, control));
             }
+            guard_autoplay(context);
         }
 
         fn on_context_released(
@@ -115,6 +150,13 @@ wrap_render_process_handler! {
         ) -> c_int {
             let Some(message) = message else { return 0 };
             let name = text(message.name());
+            if name == site_rules::AUTOPLAY_BLOCKED {
+                if let Some(arguments) = message.argument_list() {
+                    let sites = site_rules::sites_read(&text(arguments.string(0)));
+                    AUTOPLAY_BLOCKED.with_borrow_mut(|blocked| *blocked = sites);
+                }
+                return 1;
+            }
             if name == media::CONTROL {
                 let (Some(frame), Some(arguments)) = (frame, message.argument_list()) else {
                     return 1;

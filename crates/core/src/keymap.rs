@@ -1201,6 +1201,7 @@ mod tests {
         Command::PictureInPicture,
         Command::ToggleBlocking,
         Command::ShowBlocking,
+        Command::ShowSiteSettings,
         Command::NewSpace,
         Command::RenameSpace,
         Command::DeleteSpace,

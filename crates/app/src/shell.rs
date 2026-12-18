@@ -68,6 +68,7 @@ use crate::{
     settings_page::{BlockingReport, Section, SettingsPage},
     sidebar::{self, Sidebar, SidebarEdge},
     sign_in_prompt::{self, SignInPrompt, SignInPromptEvent},
+    site_panel::SitePanel,
     space_bar::{self, Spaces},
     stopped_page::StoppedPage,
     system, system_menu, tab_drag,
@@ -86,9 +87,10 @@ use browser_core::{
     downloads::DownloadState,
     layouts::{Hidden, Native, Placed},
     mods::ViewPlace,
-    permissions::Decision,
+    permissions::{self as site_permissions, Decision},
     session::{self, PageUpdate},
     settings::{Side, Top},
+    site_settings::SiteChoices,
     suggest::{self, Sources, Suggestion},
 };
 use engine::{
@@ -287,6 +289,19 @@ pub enum Intent {
     ChangeBlockingHere(Settings),
     /// The pointer was pressed outside the blocker's panel.
     DismissBlockingPanel,
+    /// Make these the choices for the site of this address: the page in
+    /// view is loaded again under them.
+    ChangeSite(String, SiteChoices),
+    /// Decide this permission for the site of this address, or have the
+    /// site ask again with none.
+    SetPermission(String, site_permissions::Permission, Option<Decision>),
+    /// Clear all the site of the page in view stored.
+    ClearSiteData,
+    /// Give the page in view its own size back, from the site's settings,
+    /// which stay open.
+    ResetSiteZoom,
+    /// The pointer was pressed outside the site's settings.
+    DismissSitePanel,
     /// Start counting what the blocker refuses over.
     ForgetBlockingCounts,
     /// Show another section of the settings.
@@ -520,6 +535,8 @@ pub struct Shell {
     notice: Option<PageNotice>,
     /// The tab whose page the blocker's panel is open for.
     blocking_panel: Option<TabId>,
+    /// The tab whose site's settings are open.
+    site_panel: Option<TabId>,
     /// The tab each download under way was asked for in, of the downloads
     /// begun in this window.
     downloading: HashMap<DownloadId, TabId>,
@@ -833,6 +850,7 @@ impl Shell {
             carrying: false,
             notice: None,
             blocking_panel: None,
+            site_panel: None,
             downloading: HashMap::new(),
             downloads_open: false,
             full_screen: None,
@@ -887,6 +905,7 @@ impl Shell {
         let in_view = self.session.in_view_id();
         // A command leaves the blocker's panel, unless it is the panel's own.
         let panel = self.blocking_panel.take();
+        let site_panel = self.site_panel.take();
         // So it does the panel of the downloads.
         let downloads_were_open = std::mem::take(&mut self.downloads_open);
         // A command closes the menu of the page.
@@ -1187,6 +1206,14 @@ impl Shell {
                 };
                 self.bar = None;
             }
+            Command::ShowSiteSettings => {
+                let page = self.session.in_view().filter(|tab| tab.has_page());
+                self.site_panel = match (site_panel, page) {
+                    (None, Some(tab)) => Some(tab.id()),
+                    _ => None,
+                };
+                self.bar = None;
+            }
         }
         self.settle(window, cx);
     }
@@ -1216,6 +1243,31 @@ impl Shell {
                 self.with_page(|pages, tab| pages.reload(tab, false));
             }
             Intent::DismissBlockingPanel => self.blocking_panel = None,
+            Intent::DismissSitePanel => self.site_panel = None,
+            Intent::ResetSiteZoom => self.with_page(|pages, tab| pages.zoom(tab, Zoom::Reset)),
+            Intent::ChangeSite(url, choices) => {
+                self.browser.update(cx, |browser, cx| {
+                    browser.set_site_choices(&url, choices, cx)
+                });
+                // What the page already loaded stays as it is: it is loaded
+                // again, under the new choices.
+                self.with_page(|pages, tab| pages.reload(tab, false));
+            }
+            Intent::SetPermission(url, permission, decision) => {
+                self.browser.update(cx, |browser, cx| {
+                    browser.set_permission(&url, permission, decision, cx)
+                });
+            }
+            Intent::ClearSiteData => {
+                let in_view = self.session.in_view().filter(|tab| tab.has_page());
+                if let Some((tab, url)) = in_view.map(|tab| (tab.id(), tab.url().to_string())) {
+                    self.browser
+                        .read(cx)
+                        .clear_site_data(pages::page_of(tab), &url);
+                    self.with_page(|pages, tab| pages.reload(tab, false));
+                    self.tell(tab, "Site data cleared", cx);
+                }
+            }
             Intent::CheckForUpdates => self
                 .browser
                 .update(cx, |browser, cx| browser.check_for_updates(cx)),
@@ -1381,12 +1433,12 @@ impl Shell {
                     *chosen = choice;
                 }
             }
-            Intent::ForgetPermissions(site) => self.browser.update(cx, |browser, cx| {
-                browser.forget_permissions(Some(&site), cx)
-            }),
+            Intent::ForgetPermissions(site) => self
+                .browser
+                .update(cx, |browser, cx| browser.reset_sites(Some(&site), cx)),
             Intent::ForgetAllPermissions => self
                 .browser
-                .update(cx, |browser, cx| browser.forget_permissions(None, cx)),
+                .update(cx, |browser, cx| browser.reset_sites(None, cx)),
             Intent::ForgetVisited(url) => self
                 .browser
                 .update(cx, |browser, cx| browser.forget_visited(&url, cx)),
@@ -2165,6 +2217,9 @@ impl Shell {
         if self.bar.is_some() || self.blocking_panel != in_view {
             self.blocking_panel = None;
         }
+        if self.bar.is_some() || self.site_panel != in_view {
+            self.site_panel = None;
+        }
         if self.bar.is_some() {
             self.downloads_open = false;
         } else {
@@ -2259,6 +2314,7 @@ impl Shell {
         self.pages.set_inert(
             self.bar.is_some()
                 || self.blocking_panel.is_some()
+                || self.site_panel.is_some()
                 || self.downloads_open
                 || self.menu.is_some()
                 || self.spaces.is_open()
@@ -2555,9 +2611,9 @@ impl Shell {
         let (id, title, description, action) = match forgetting {
             Forgetting::Decisions => (
                 "forget-all-decisions",
-                "Reset site permissions?",
-                "Every site asks again the next time it needs a permission.",
-                "Reset permissions",
+                "Reset site settings?",
+                "Every site goes back to the defaults and asks again the next time it needs a permission.",
+                "Reset settings",
             ),
             Forgetting::Downloads => (
                 "forget-all-downloads",
@@ -4167,6 +4223,7 @@ impl Render for Shell {
                     on_intent.clone(),
                 )
                 .base_keymap(shared.base_keymap())
+                .site_settings(shared.site_settings())
                 .pages_remembered(shared.history().len())
                 .stopped_views(shared.mods().stopped_views().clone())
                 .updates(shared.updating().read(cx).status().clone())
@@ -4270,7 +4327,20 @@ impl Render for Shell {
             keymap,
             on_intent.clone(),
         )
-        .trusted_anyway(in_view.is_some_and(|tab| shared.is_trusted_anyway(tab.url())));
+        .trusted_anyway(in_view.is_some_and(|tab| shared.is_trusted_anyway(tab.url())))
+        .site_panel(in_view.filter(|tab| tab.has_page()).map(|tab| {
+            SitePanel::new(
+                self.site_panel == Some(tab.id()),
+                tab.url(),
+                shared.site_settings().choices(tab.url()),
+                shared.permissions(),
+                shared
+                    .engine()
+                    .zoom_of(pages::page_of(tab.id()))
+                    .unwrap_or(1.),
+                on_intent.clone(),
+            )
+        }));
         // The downloads have their button once there is one, or when asked for.
         let downloads = (!shared.downloads().is_empty() || self.downloads_open).then(|| {
             DownloadsButton::new(

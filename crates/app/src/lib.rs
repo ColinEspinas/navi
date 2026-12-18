@@ -63,6 +63,7 @@ mod shell;
 mod sidebar;
 mod sidebar_folders;
 mod sign_in_prompt;
+mod site_panel;
 mod space_bar;
 mod space_popover;
 mod stopped_page;

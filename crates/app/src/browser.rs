@@ -37,11 +37,12 @@ use crate::{
 };
 use browser_core::{
     Downloads, History, Keymap, Permissions, Settings, TabIds,
-    address::Search,
+    address::{self, Search},
     downloads::{DownloadId, DownloadState},
     layouts::Arranged,
     mods::ViewPlace,
     permissions::{self, Decision, Permission},
+    site_settings::{SiteChoices, SiteSettings},
 };
 use engine::{DialogAnswer, Engine, FetchError, FetchId, HostWindow, PageEvent, PermissionAnswer};
 use gpui::{
@@ -163,6 +164,8 @@ pub struct Browser {
     resuming: Resuming,
     /// What the user decided sites may do.
     permissions: Permissions,
+    /// What the user chose for sites beyond their permissions.
+    site_settings: SiteSettings,
     /// Where the tabs of every window are named from.
     tab_ids: TabIds,
     /// The windows open, the first opened first.
@@ -255,6 +258,7 @@ impl Browser {
             history_unsaved: false,
             visits_revision: 0,
             permissions: profile.load_permissions(),
+            site_settings: profile.load_site_settings(),
             downloads: profile.load_downloads(),
             resuming: Resuming::default(),
             keymap,
@@ -285,6 +289,7 @@ impl Browser {
             ended: false,
             agent: crate::agent::Agent::default(),
         };
+        browser.give_engine_site_settings();
         browser.look_for_downloads(cx);
         browser.follow_ai_control(cx);
         browser
@@ -417,6 +422,10 @@ impl Browser {
 
     pub fn permissions(&self) -> &Permissions {
         &self.permissions
+    }
+
+    pub fn site_settings(&self) -> &SiteSettings {
+        &self.site_settings
     }
 
     pub fn is_default_browser(&self) -> Option<bool> {
@@ -738,27 +747,107 @@ impl Browser {
         cx.notify();
     }
 
-    /// Forgets what was decided about the permissions of `site`, or of
-    /// every site.
-    pub fn forget_permissions(&mut self, site: Option<&str>, cx: &mut Context<Self>) {
+    /// Gives `permission` for the site of `url` the decision `decision`,
+    /// or, with none, has the site ask again the next time it needs it.
+    pub fn set_permission(
+        &mut self,
+        url: &str,
+        permission: Permission,
+        decision: Option<Decision>,
+        cx: &mut Context<Self>,
+    ) {
+        match decision {
+            Some(decision) => self.permissions.decide(url, permission, decision),
+            None => self.permissions.forget(url, permission),
+        }
+        // The engine keeps some answers by itself and would go on giving
+        // them without asking: what was allowed is taken back there, and
+        // asked about again, as the user now decided.
+        if decision != Some(Decision::Allowed) {
+            self.engine
+                .forget_permissions(permissions::origins_of(address::site_of(url)));
+        }
+        self.profile.save_permissions(&self.permissions);
+        cx.notify();
+    }
+
+    /// Makes `choices` what holds for the site of `url`: the engine
+    /// follows them in the pages it loads from now on.
+    pub fn set_site_choices(&mut self, url: &str, choices: SiteChoices, cx: &mut Context<Self>) {
+        let site = address::site_of(url).to_string();
+        let autoplay_was = self.site_settings.choices(url).autoplay;
+        self.site_settings.set(url, choices);
+        self.profile.save_site_settings(&self.site_settings);
+        self.give_engine_choices(&site, choices);
+        if choices.autoplay != autoplay_was {
+            self.give_engine_autoplay();
+        }
+        cx.notify();
+    }
+
+    /// Gives the site of `url` the defaults back, of its permissions and
+    /// of what else was chosen for it, or every site with `None`.
+    pub fn reset_sites(&mut self, site: Option<&str>, cx: &mut Context<Self>) {
         let sites: Vec<String> = match site {
-            Some(site) => {
-                self.permissions.forget_site(site);
-                vec![site.to_string()]
-            }
-            None => {
-                let sites = self.permissions.sites().map(str::to_string).collect();
-                self.permissions.forget_all();
-                sites
-            }
+            Some(site) => vec![site.to_string()],
+            None => self
+                .permissions
+                .sites()
+                .chain(self.site_settings.sites())
+                .map(str::to_string)
+                .collect(),
         };
+        for site in &sites {
+            self.permissions.forget_site(site);
+            if self.site_settings.choices(site) != SiteChoices::default() {
+                self.site_settings.forget_site(site);
+                self.give_engine_choices(site, SiteChoices::default());
+            }
+        }
         // The profile is written, and the engine forgets too. It keeps some
         // answers by itself, origin by origin, and would go on giving them
         // without asking.
         self.profile.save_permissions(&self.permissions);
+        self.profile.save_site_settings(&self.site_settings);
+        self.give_engine_autoplay();
         self.engine
             .forget_permissions(sites.iter().flat_map(|site| permissions::origins_of(site)));
         cx.notify();
+    }
+
+    /// Clears all the site of `url` stored, through `page`, one of its
+    /// pages: cookies, storage, caches. The user is signed out there.
+    pub fn clear_site_data(&self, page: engine::PageId, url: &str) {
+        self.engine
+            .clear_site_data(page, permissions::origins_of(address::site_of(url)));
+    }
+
+    /// Tells the engine every choice kept for a site: Chromium keeps them
+    /// too, but not for the private pages, and the profile is what counts.
+    fn give_engine_site_settings(&self) {
+        for site in self.site_settings.sites() {
+            self.give_engine_choices(site, self.site_settings.choices(site));
+        }
+        self.give_engine_autoplay();
+    }
+
+    fn give_engine_choices(&self, site: &str, choices: SiteChoices) {
+        self.engine.set_site_rules(
+            permissions::origins_of(site),
+            engine::SiteRules {
+                javascript: choices.javascript,
+                popups: choices.popups,
+            },
+        );
+    }
+
+    fn give_engine_autoplay(&self) {
+        self.engine.block_autoplay_on(
+            self.site_settings
+                .autoplay_blocked()
+                .map(str::to_string)
+                .collect(),
+        );
     }
 
     /// A page gives a file to keep, named `name`. Says where it goes, and

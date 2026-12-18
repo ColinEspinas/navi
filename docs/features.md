@@ -348,6 +348,22 @@ version see the [README](../README.md); for how it is built, see
   gives it and Escape puts the question off. The settings list the sites
   with what was decided for each, and forget it for one site or for all of
   them: the site then asks again. Forgetting it for all of them asks first.
+- Site settings: the glyph at the start of the address field (the lock, or
+  the globe) opens a card for the site of the page in view, also run as
+  "Site settings" from the command bar. It shows the page's zoom, which
+  Chromium keeps for each host in the profile, with a button back to 100%;
+  JavaScript on or off and pop-ups allowed or blocked, Chromium's own
+  settings, set for the site's origins in every request context the pages
+  use; autoplay, "Block sound" (Chromium's rule: what plays by itself
+  starts muted) or "Block" (nothing starts before the user interacts with
+  the page, by a script run in each document of the site); and Ask, Allow
+  or Block for notifications, the camera, the microphone and the location,
+  the decisions the prompt keeps. A change to JavaScript, pop-ups or
+  autoplay loads the page again. "Clear site data" asks once more in place,
+  then clears the site's cookies, storage, caches and workers, and loads the
+  page again. The choices are kept in `site-settings.json` in the profile;
+  Settings → Privacy lists every site with settings of its own, unfolds
+  each to change them, and resets one site or all of them.
 - Signing in: a site that will not answer before the user says who they are
   (HTTP authentication), or a proxy on the way to it, has them asked for a
   name and a password, in a prompt over the same corner of the page. The
@@ -502,7 +518,7 @@ version see the [README](../README.md); for how it is built, see
 ## Settings and appearance
 
 - Settings (`Ctrl+,`), sorted in tabs: startup and search engine; theme,
-  motion and layout; the blocker, the cookies, the permissions, the history
+  motion and layout; the blocker, the cookies, the sites' settings, the history
   and clearing it, the list of downloads and forgetting it; the keyboard
   shortcuts. They are kept in `settings.json` in the profile.
 - Keyboard shortcuts are changed in Settings → Shortcuts: a command's keys

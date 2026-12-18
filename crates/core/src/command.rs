@@ -98,6 +98,9 @@ pub enum Command {
     /// Shows what the blocker does on the page of the active tab, or hides
     /// it again.
     ShowBlocking,
+    /// Shows what the user chose for the site of the active tab's page,
+    /// or hides it again.
+    ShowSiteSettings,
     /// Brings the keys to the permission prompt of the active tab's page,
     /// or gives them back to the page.
     GoToPrompt,
@@ -207,6 +210,7 @@ impl Command {
         Command::ShowPrivacyReport,
         Command::ToggleChat,
         Command::OpenSettings,
+        Command::ShowSiteSettings,
         Command::ShowCommands,
         Command::RestartInSafeMode,
     ];
@@ -277,6 +281,7 @@ impl Command {
             Command::ShowDownloads => "Downloads",
             Command::ToggleBlocking => "Toggle blocking on this site",
             Command::ShowBlocking => "Show what's blocked",
+            Command::ShowSiteSettings => "Site settings",
             Command::GoToPrompt => "Go to page prompt",
             Command::ClosePeek => "Close peek",
             Command::KeepPeek => "Keep peek as tab",

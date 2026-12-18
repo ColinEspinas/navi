@@ -78,6 +78,7 @@ mod menu_keys;
 mod playing;
 mod privacy;
 mod renderer;
+mod site_rules;
 mod sound;
 #[cfg(windows)]
 mod win32;
@@ -175,6 +176,14 @@ impl HostWindow {
             _ => None,
         }
     }
+}
+
+/// What the pages of a site may do, of what Chromium keeps for each site:
+/// see [`Engine::set_site_rules`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SiteRules {
+    pub javascript: bool,
+    pub popups: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1589,6 +1598,46 @@ impl Engine {
         backend::ask(backend::Op::ForgetPermissions(
             origins.into_iter().collect(),
         ));
+    }
+
+    /// Sets whether the pages of `origins`, written as who asks for a
+    /// permission is (`https://example.org/`), run JavaScript and open the
+    /// pop-ups they ask for by themselves. Chromium keeps it in the
+    /// profile, for every request context the pages use; a page already
+    /// loaded follows it once loaded again. The defaults are JavaScript on
+    /// and pop-ups blocked.
+    pub fn set_site_rules(&self, origins: impl IntoIterator<Item = String>, rules: SiteRules) {
+        backend::ask(backend::Op::SetSiteRules(
+            origins.into_iter().collect(),
+            rules,
+        ));
+    }
+
+    /// Has nothing play by itself in the pages of these sites, named as
+    /// the application names them (a host without `www.`, with its port),
+    /// in place of those named before: their media wait for the user to
+    /// interact with the frame they are in. Elsewhere Chromium's own rule
+    /// holds, by which what plays by itself starts muted. A document
+    /// already loaded follows it once loaded again.
+    pub fn block_autoplay_on(&self, sites: Vec<String>) {
+        backend::ask(backend::Op::BlockAutoplayOn(sites));
+    }
+
+    /// Clears all that `origins`, written as who asks for a permission is,
+    /// stored: their cookies, in every request context, and their storage,
+    /// caches and workers, through `page`, which is to be open.
+    pub fn clear_site_data(&self, page: PageId, origins: impl IntoIterator<Item = String>) {
+        backend::ask(backend::Op::ClearSiteData(
+            page,
+            origins.into_iter().collect(),
+        ));
+    }
+
+    /// The zoom of `page` now, as a factor of its own size: 1 for none.
+    /// Chromium keeps a zoom for each host, in the profile. `None` while
+    /// the page is not open.
+    pub fn zoom_of(&self, page: PageId) -> Option<f32> {
+        backend::zoom_now(page)
     }
 
     /// Refuses third-party cookies, or gives them back: those of a site

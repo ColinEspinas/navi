@@ -293,10 +293,13 @@ mod tests {
         let rows = suggestions("sett", &Session::new(), &History::new(), NOW, 8);
         assert_eq!(
             rows[1..],
-            [Suggestion::Run(Command::OpenSettings)],
+            [
+                Suggestion::Run(Command::OpenSettings),
+                Suggestion::Run(Command::ShowSiteSettings)
+            ],
             "Enter still does what the text says"
         );
-        assert_eq!(kinds(&rows), ["search", "command"]);
+        assert_eq!(kinds(&rows), ["search", "command", "command"]);
         // Too little typed to mean a command.
         let rows = suggestions("s", &Session::new(), &History::new(), NOW, 8);
         assert_eq!(kinds(&rows), ["search"]);

@@ -11,8 +11,8 @@ use crate::{
     DownloadEnd, DownloadEvent, DownloadId, Edit, Editable, Event, FetchError, FetchId, Hider,
     Hiding, HostWindow, KeyPress, Leaving, LoadFailure, LoginFrame, MediaControl, MoreHiding,
     Overlay, PageEvent, PageId, PageLook, Permission, PermissionAnswer, PermissionRequestId,
-    Pointed, Rect, RequestFilter, ResourceKind, ResourceRequest, Scripter, SignInRequestId, Sound,
-    StartError, Stoppage, Storage, Styler, Zoom,
+    Pointed, Rect, RequestFilter, ResourceKind, ResourceRequest, Scripter, SignInRequestId,
+    SiteRules, Sound, StartError, Stoppage, Storage, Styler, Zoom,
     app_link::is_app_link,
     background, dev_tools, hiding, keys, languages,
     layout::{Arrangement, Placement},
@@ -20,6 +20,7 @@ use crate::{
     menu_keys::MenuKeys,
     platform, playing, privacy,
     renderer::RendererSide,
+    site_rules,
     sound::{self, Listening},
 };
 use cef::{args::Args, *};
@@ -89,6 +90,9 @@ pub enum Op {
     Zoom(PageId, Zoom),
     AnswerPermission(PermissionRequestId, PermissionAnswer),
     ForgetPermissions(Vec<String>),
+    SetSiteRules(Vec<String>, SiteRules),
+    BlockAutoplayOn(Vec<String>),
+    ClearSiteData(PageId, Vec<String>),
     AnswerSignIn(SignInRequestId, Option<Credentials>),
     AnswerDialog(DialogRequestId, DialogAnswer),
     CloseIfAgreed(PageId),
@@ -549,6 +553,12 @@ struct State {
     /// Where the private pages keep what sites store, while there is one.
     /// See `private_context`.
     private_context: Option<RequestContext>,
+    /// The sites where nothing plays by itself: each page is given them as
+    /// it is made. See `site_rules`.
+    autoplay_blocked: Vec<String>,
+    /// What the user chose for JavaScript and pop-ups, by origin, where it
+    /// is not the default: given to each request context as it is made.
+    site_rules: HashMap<String, SiteRules>,
     /// The windows of browsers that are done closing, to destroy at the next
     /// pump. See `do_close`.
     doomed_windows: Vec<isize>,
@@ -1152,6 +1162,9 @@ fn carry_out(op: Op) {
             }
         }
         Op::ForgetPermissions(origins) => forget_permissions(&origins),
+        Op::SetSiteRules(origins, rules) => set_site_rules(&origins, rules),
+        Op::BlockAutoplayOn(sites) => block_autoplay_on(sites),
+        Op::ClearSiteData(page, origins) => clear_site_data(page, &origins),
         Op::AnswerSignIn(request, credentials) => {
             // Gone when the request was over before the answer came.
             if let Some(pending) = state(|state| state.sign_ins.remove(&request)) {
@@ -2296,6 +2309,25 @@ wrap_browser_process_handler! {
     struct EngineProcessHandler;
 
     impl BrowserProcessHandler {
+        /// A renderer is started: it is told where nothing plays by itself
+        /// before its first document. Those that run already are told by a
+        /// message when that changes. See `site_rules`.
+        fn on_before_child_process_launch(&self, command_line: Option<&mut CommandLine>) {
+            let Some(command_line) = command_line else { return };
+            let kind = CefString::from(&command_line.switch_value(Some(&CefString::from("type"))))
+                .to_string();
+            if kind != "renderer" {
+                return;
+            }
+            let blocked = state(|state| site_rules::sites_said(&state.autoplay_blocked));
+            if !blocked.is_empty() {
+                command_line.append_switch_with_value(
+                    Some(&CefString::from(site_rules::AUTOPLAY_BLOCKED)),
+                    Some(&CefString::from(blocked.as_str())),
+                );
+            }
+        }
+
         fn on_context_initialized(&self) {
             privacy::set_preferences();
             languages::set_at_start();
@@ -3946,6 +3978,144 @@ fn forget_permissions(origins: &[String]) {
     }
 }
 
+/// Every request context the pages use, each keeping its own cookies and
+/// site settings: the profile's, which the pages of the profile share, and
+/// the one of the private pages while there is one. What is set for a
+/// site goes to each.
+fn every_context() -> Vec<RequestContext> {
+    let mut contexts: Vec<RequestContext> =
+        request_context_get_global_context().into_iter().collect();
+    contexts.extend(state(|state| state.private_context.clone()));
+    contexts
+}
+
+/// Sets Chromium's settings for JavaScript and pop-ups for `origins`, in
+/// every request context, and keeps them for those made later.
+fn set_site_rules(origins: &[String], rules: SiteRules) {
+    let default = SiteRules {
+        javascript: true,
+        popups: false,
+    };
+    state(|state| {
+        for origin in origins {
+            if rules == default {
+                state.site_rules.remove(origin);
+            } else {
+                state.site_rules.insert(origin.clone(), rules);
+            }
+        }
+    });
+    for context in every_context() {
+        apply_site_rules(&context, origins, rules);
+    }
+}
+
+/// Gives a request context just made what the user chose for each site.
+/// Any context the pages use is to be given them.
+fn give_site_rules(context: &RequestContext) {
+    let rules: Vec<(String, SiteRules)> = state(|state| {
+        state
+            .site_rules
+            .iter()
+            .map(|(origin, rules)| (origin.clone(), *rules))
+            .collect()
+    });
+    for (origin, rules) in rules {
+        apply_site_rules(context, &[origin], rules);
+    }
+}
+
+/// Sets Chromium's settings for JavaScript and pop-ups for `origins` in
+/// `context`. A default is set as no setting of the site's own.
+fn apply_site_rules(context: &RequestContext, origins: &[String], rules: SiteRules) {
+    let javascript = if rules.javascript {
+        ContentSettingValues::DEFAULT
+    } else {
+        ContentSettingValues::BLOCK
+    };
+    let popups = if rules.popups {
+        ContentSettingValues::ALLOW
+    } else {
+        ContentSettingValues::DEFAULT
+    };
+    // Without an address CEF sets what holds for every origin.
+    for origin in origins.iter().filter(|origin| !origin.is_empty()) {
+        let origin = CefString::from(origin.as_str());
+        context.set_content_setting(
+            Some(&origin),
+            Some(&origin),
+            ContentSettingTypes::JAVASCRIPT,
+            javascript,
+        );
+        context.set_content_setting(
+            Some(&origin),
+            Some(&origin),
+            ContentSettingTypes::POPUPS,
+            popups,
+        );
+    }
+}
+
+/// Keeps the sites where nothing plays by itself, for the pages made from
+/// now on, and tells every frame of the pages open: their renderers run
+/// what they load next under it.
+fn block_autoplay_on(sites: Vec<String>) {
+    let said = site_rules::sites_said(&sites);
+    let browsers: Vec<Browser> = state(|state| {
+        state.autoplay_blocked = sites;
+        state
+            .pages
+            .values()
+            .filter_map(|page| page.browser.clone())
+            .collect()
+    });
+    for browser in browsers {
+        let mut identifiers = CefStringList::new();
+        browser.frame_identifiers(Some(&mut identifiers));
+        for identifier in identifiers {
+            let Some(frame) =
+                browser.frame_by_identifier(Some(&CefString::from(identifier.as_str())))
+            else {
+                continue;
+            };
+            let Some(mut message) =
+                process_message_create(Some(&CefString::from(site_rules::AUTOPLAY_BLOCKED)))
+            else {
+                continue;
+            };
+            if let Some(list) = message.argument_list() {
+                list.set_string(0, Some(&CefString::from(said.as_str())));
+            }
+            frame.send_process_message(ProcessId::RENDERER, Some(&mut message));
+        }
+    }
+}
+
+/// Clears all `origins` stored: their cookies in every request context,
+/// and, through the developer tools of `page`, their storage of every
+/// kind in the page's own.
+fn clear_site_data(page: PageId, origins: &[String]) {
+    let host = browser_of(page).and_then(|browser| browser.host());
+    for origin in origins.iter().filter(|origin| !origin.is_empty()) {
+        if let Some(host) = &host {
+            host.send_dev_tools_message(Some(site_rules::clear_request(origin).as_bytes()));
+        }
+        let url = CefString::from(origin.as_str());
+        for context in every_context() {
+            if let Some(cookies) = context.cookie_manager(None) {
+                cookies.delete_cookies(Some(&url), None, None);
+            }
+        }
+    }
+    log::info!("{page:?} had what {} origins stored cleared", origins.len());
+}
+
+/// The zoom of `page` now, as a factor: a level is a power of 1.2.
+pub fn zoom_now(page: PageId) -> Option<f32> {
+    let level = browser_of(page)?.host()?.zoom_level();
+    Some(1.2f64.powf(level) as f32)
+}
+
 /// Takes away Chromium's count of the prompts `origin` had put off or left
 /// unanswered, by which it comes to refuse without asking.
 fn forgive(origin: &str) {
@@ -4130,6 +4300,7 @@ fn private_context() -> Option<RequestContext> {
     let context = request_context_create_context(Some(&settings), Some(&mut workers))?;
     log::debug!("private pages have a storage of their own");
     state(|state| state.private_context = Some(context.clone()));
+    give_site_rules(&context);
     Some(context)
 }
 

@@ -31,6 +31,7 @@ pub mod search_suggestions;
 pub mod session;
 pub mod settings;
 pub mod site_additions;
+pub mod site_settings;
 pub mod sleep;
 pub mod space;
 pub mod store;
