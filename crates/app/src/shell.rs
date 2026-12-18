@@ -1309,7 +1309,7 @@ impl Shell {
                 self.session.show_space(space);
                 self.bar = None;
             }
-            Intent::MoveToSpace(tab, space) => self.session.move_to_space(tab, space),
+            Intent::MoveToSpace(tab, space) => self.move_tab_to_space(tab, space, cx),
             Intent::AnswerPasswordOffer(number, answer) => {
                 self.answer_password_offer(number, answer, cx)
             }
@@ -1484,7 +1484,8 @@ impl Shell {
             .iter()
             .filter_map(|argument| address::of_launch(argument))
         {
-            self.session.open(url, Placement::End, true);
+            // In the space that claims its site, if one does.
+            self.session.open_claimed(url);
             // The command bar was open to go somewhere, and this is
             // somewhere: it is not left over the page that comes.
             self.bar = None;
@@ -2849,7 +2850,8 @@ impl Shell {
             Action::UnpinTab => self.session.unpin(tab),
             Action::SleepTab => self.put_tab_to_sleep(tab, cx),
             Action::CloseTab => self.close_tab(tab),
-            Action::MoveToSpace(space) => self.session.move_to_space(tab, space),
+            Action::MoveToSpace(space) => self.move_tab_to_space(tab, space, cx),
+            Action::ClaimSite(claim) => self.claim_site(tab, claim, cx),
             Action::SplitWith => return self.split_with(tab, window, cx),
             Action::Unsplit => {
                 self.session.unsplit(tab);
@@ -3402,14 +3404,17 @@ impl Shell {
 
     /// Sends what is in view to `url`, the active tab or the peek over it,
     /// or opens a tab on it when there is none.
+    /// A new tab, and the one opened when there is none, goes first to the
+    /// space that claims the site of `url`.
     fn go(&mut self, url: &str) {
         match self.session.in_view_id() {
             Some(tab) => {
+                self.session.send_to_claimant(tab, url);
                 self.session.navigate(tab, url);
                 self.pages.navigate(tab, url);
             }
             None => {
-                self.session.open(url, Placement::End, true);
+                self.session.open_claimed(url);
             }
         }
     }

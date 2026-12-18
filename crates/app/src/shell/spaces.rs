@@ -1,20 +1,33 @@
 //! The spaces of a window, as the shell has the user go between them, make
-//! them, rename them and delete them.
+//! them, rename them, delete them, and say what each keeps apart.
 //!
 //! Making a space and changing one go through the [`SpacePopover`], by the
-//! button that opened it or the mark of the space. Deleting
-//! a space closes its tabs: the user is asked first when it has some. A
-//! window keeps its last space, and a private window has no other.
+//! button that opened it or the mark of the space. Deleting a space closes
+//! its tabs: the user is asked first when it has some, or sign-ins of its
+//! own, which go with it. A window keeps its last space, and a private
+//! window has no other.
+//!
+//! A separate space keeps what sites store for its tabs in a storage of
+//! its own. Made separate, its pages load again there; made to share the
+//! profile's again, the user is asked first, for its storage is deleted.
+//! A tab that goes to a space that keeps what sites store elsewhere loads
+//! again there, and the user is told.
 
-use super::Shell;
+use super::{NOTICE_TIME, Shell};
 use crate::{
     command_bar::Listing,
     space_bar::Trigger,
-    space_popover::{Chosen, Editing, SpacePopover, SpacePopoverEvent},
+    space_popover::{Apart, Chosen, Editing, SpacePopover, SpacePopoverEvent},
 };
-use browser_core::{Command, SpaceId};
+use browser_core::{
+    Command, SpaceId, StorageId, TabId,
+    pages::{self, PageStorage},
+};
 use fndn::AlertDialog;
-use gpui::{App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Window, div};
+use gpui::{
+    App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, SharedString, Window,
+    div,
+};
 
 /// The questions the shell puts to the user about its spaces.
 pub(super) struct SpaceQuestions {
@@ -28,6 +41,11 @@ pub(super) struct SpaceQuestions {
     /// The words of the last such question: they stay as they were while
     /// it fades, the space gone.
     deleting_words: (String, String),
+    /// The separate space the user is asked whether to make share the
+    /// profile's storage again, deleting its own, while the question is up.
+    sharing: Option<SpaceId>,
+    /// The words of the last such question.
+    sharing_words: String,
 }
 
 impl SpaceQuestions {
@@ -42,18 +60,20 @@ impl SpaceQuestions {
             naming: false,
             deleting: None,
             deleting_words: (String::new(), String::new()),
+            sharing: None,
+            sharing_words: String::new(),
         }
     }
 
     /// Whether a question about the spaces is up: it has the keys, and the
     /// pages have no pointer.
     pub(super) fn is_open(&self) -> bool {
-        self.naming || self.deleting.is_some()
+        self.naming || self.deleting.is_some() || self.sharing.is_some()
     }
 
     /// Gives the keys to the question that is up.
     pub(super) fn take_keys(&self, window: &mut Window, cx: &mut App) {
-        // The question of a deletion takes them itself as it opens.
+        // The questions of a deletion take them themselves as they open.
         if self.naming {
             let card = self.card.clone();
             card.update(cx, |card, cx| card.take_keys(window, cx));
@@ -99,6 +119,7 @@ impl Shell {
                         &suggested,
                         icon,
                         None,
+                        Apart::default(),
                         triggers,
                         cx,
                     )
@@ -112,27 +133,48 @@ impl Shell {
                     space.icon(),
                     space.color(),
                 );
+                let apart = Apart {
+                    separate: space.is_separate(),
+                    sites: space.claimed_sites().join(", "),
+                };
                 self.spaces.naming = true;
                 self.spaces.card.update(cx, |card, cx| {
                     let triggers = vec![Trigger::Space(id)];
-                    card.open(Editing::Space(id), &name, &name, icon, color, triggers, cx)
+                    card.open(
+                        Editing::Space(id),
+                        &name,
+                        &name,
+                        icon,
+                        color,
+                        apart,
+                        triggers,
+                        cx,
+                    )
                 });
             }
             Command::DeleteSpace => {
                 let space = self.session.shown_space();
-                let (id, tabs) = (space.id(), space.tabs().len());
+                let (id, tabs, separate) = (space.id(), space.tabs().len(), space.is_separate());
                 if self.session.spaces().len() <= 1 {
                     if let Some(tab) = self.session.in_view_id() {
                         self.tell(tab, "Can't delete the last space", cx);
                     }
-                } else if tabs == 0 {
+                } else if tabs == 0 && !separate {
                     self.session.delete_space(id);
                 } else {
-                    let tabs = match tabs {
+                    let closes = match tabs {
+                        0 => String::new(),
                         1 => "This closes its tab.".to_string(),
                         many => format!("This closes its {many} tabs."),
                     };
-                    self.spaces.deleting_words = (format!("Delete “{}”?", space.name()), tabs);
+                    let description = match separate {
+                        true => format!("{closes} Its sign-ins and site data are deleted too.")
+                            .trim()
+                            .to_string(),
+                        false => closes,
+                    };
+                    self.spaces.deleting_words =
+                        (format!("Delete “{}”?", space.name()), description);
                     self.spaces.deleting = Some(id);
                 }
             }
@@ -145,25 +187,150 @@ impl Shell {
     fn space_named(&mut self, chosen: Option<Chosen>, window: &mut Window, cx: &mut Context<Self>) {
         self.spaces.naming = false;
         if let Some(chosen) = chosen {
-            match chosen.editing {
+            let space = match chosen.editing {
                 Editing::New => {
-                    let made = self
-                        .session
-                        .add_space(&chosen.name, chosen.icon, chosen.color);
-                    if let Some(space) = made {
-                        self.session.show_space(space);
-                        // A space starts with no tab: the user is ready to go
-                        // somewhere in it.
-                        return self.open_bar(Listing::Places, window, cx);
-                    }
+                    let Some(space) =
+                        self.session
+                            .add_space(&chosen.name, chosen.icon, chosen.color)
+                    else {
+                        return self.settle(window, cx);
+                    };
+                    self.keep_apart(space, &chosen.apart, cx);
+                    self.session.show_space(space);
+                    // A space starts with no tab: the user is ready to go
+                    // somewhere in it.
+                    return self.open_bar(Listing::Places, window, cx);
                 }
                 Editing::Space(space) => {
                     self.session.rename_space(space, &chosen.name);
                     self.session.mark_space(space, chosen.icon, chosen.color);
+                    space
                 }
-            }
+            };
+            self.keep_apart(space, &chosen.apart, cx);
         }
         self.settle(window, cx);
+    }
+
+    /// Has a space keep apart what the user chose in its card: the sites
+    /// it claims, and whether it is separate. Making it share the profile's
+    /// storage again deletes its own: the user is asked first.
+    fn keep_apart(&mut self, space: SpaceId, apart: &Apart, cx: &mut Context<Self>) {
+        let unread = self.session.claim_sites(space, apart.typed_sites());
+        let Some(name) = self
+            .session
+            .space(space)
+            .map(|space| space.name().to_string())
+        else {
+            return;
+        };
+        let separate = self
+            .session
+            .space(space)
+            .is_some_and(|space| space.is_separate());
+        match (separate, apart.separate) {
+            (false, true) => {
+                self.session.set_storage(space, Some(StorageId::new()));
+                let reloads = self.pages_of_space(space).next().is_some();
+                if reloads {
+                    self.tell_in_view(format!("“{name}” has its own sign-ins now"), cx);
+                }
+            }
+            (true, false) => {
+                self.spaces.sharing_words = format!("Delete the sign-ins of “{name}”?");
+                self.spaces.sharing = Some(space);
+            }
+            _ => {}
+        }
+        if let Some(first) = unread.first() {
+            let text = match unread.len() {
+                1 => format!("“{first}” isn't a site: it was left out"),
+                _ => format!("“{first}” and others aren't sites: they were left out"),
+            };
+            self.tell_in_view(text, cx);
+        }
+    }
+
+    /// The tabs of a space that have a page.
+    fn pages_of_space(&self, space: SpaceId) -> impl Iterator<Item = TabId> + '_ {
+        self.session
+            .space(space)
+            .into_iter()
+            .flat_map(|space| space.tabs())
+            .map(|tab| tab.id())
+            .filter(|tab| self.pages.has_page(*tab))
+    }
+
+    /// Moves a tab to another space. A tab whose page keeps what sites
+    /// store elsewhere than that space does loads again there, and the user
+    /// is told; one with downloads under way is not moved, for they would
+    /// stop.
+    pub(super) fn move_tab_to_space(&mut self, tab: TabId, space: SpaceId, cx: &mut Context<Self>) {
+        let Some(moving) = self.session.tab(tab) else {
+            return;
+        };
+        let before = pages::storage_of(&self.session, moving);
+        let storage = self.session.space(space).and_then(|space| space.storage());
+        let after = match (before, storage) {
+            (PageStorage::Private, _) => PageStorage::Private,
+            (_, Some(storage)) => PageStorage::Separate(storage),
+            (_, None) => PageStorage::Profile,
+        };
+        let reloads = before != after && self.pages.has_page(tab);
+        if reloads && self.pages.is_downloading(tab) {
+            return self.tell_in_view("Can't move a tab while it downloads", cx);
+        }
+        self.session.move_to_space(tab, space);
+        if reloads {
+            let text = match (after, self.session.space(space)) {
+                (PageStorage::Separate(_), Some(space)) => {
+                    format!("Reloaded with the sign-ins of “{}”", space.name())
+                }
+                _ => "Reloaded with the shared sign-ins".to_string(),
+            };
+            self.tell_in_view(text, cx);
+        }
+    }
+
+    /// Has the space of `tab` claim the site of its address, or no longer,
+    /// from the tab's menu, and tells the user so.
+    pub(super) fn claim_site(&mut self, tab: TabId, claim: bool, cx: &mut Context<Self>) {
+        let (Some(space), Some(url)) = (
+            self.session.space_of(tab),
+            self.session.tab(tab).map(|tab| tab.url().to_string()),
+        ) else {
+            return;
+        };
+        let site = browser_core::space::site_to_claim(&url).unwrap_or_default();
+        let name = self
+            .session
+            .space(space)
+            .map(|space| space.name().to_string())
+            .unwrap_or_default();
+        let text = if claim {
+            if !self.session.claim_site_of(space, &url) {
+                return;
+            }
+            format!("{site} opens in “{name}” from now on")
+        } else {
+            self.session.release_site_of(space, &url);
+            format!("{site} no longer opens in “{name}”")
+        };
+        self.tell_in_view(text, cx);
+    }
+
+    /// Tells `text` over what is in view, for a moment.
+    fn tell_in_view(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        let tab = self.session.in_view_id();
+        self.tell_for(tab, text, None, None, NOTICE_TIME, cx);
+    }
+
+    /// Has the engine delete a storage no space keeps any more.
+    fn forget_storage(&self, storage: StorageId, cx: &App) {
+        self.browser
+            .read(cx)
+            .engine()
+            .forget_storage(storage.as_u64());
     }
 
     /// The question asked before a space with tabs is deleted.
@@ -199,7 +366,52 @@ impl Shell {
         if let Some(space) = self.spaces.deleting.take()
             && delete
         {
-            self.session.delete_space(space);
+            let storage = self.session.space(space).and_then(|space| space.storage());
+            if self.session.delete_space(space)
+                && let Some(storage) = storage
+            {
+                // Its tabs' pages close as the session settles, before the
+                // engine gets to this.
+                self.forget_storage(storage, cx);
+            }
+        }
+        self.settle(window, cx);
+    }
+
+    /// The question asked before a separate space shares the profile's
+    /// storage again.
+    fn sharing_space_dialog(&self, cx: &mut Context<Self>) -> AlertDialog {
+        let shell = cx.weak_entity();
+        let answer = move |share: bool| {
+            let shell = shell.clone();
+            move |window: &mut Window, cx: &mut App| {
+                shell
+                    .update(cx, |shell, cx| {
+                        shell.answered_sharing_space(share, window, cx)
+                    })
+                    .ok();
+            }
+        };
+        AlertDialog::new("share-space", self.spaces.sharing.is_some())
+            .title(self.spaces.sharing_words.clone())
+            .description(
+                "Its tabs reload with the sign-ins the other spaces share, and the cookies and \
+                 site data kept for it are deleted.",
+            )
+            .action("Delete sign-ins")
+            .danger()
+            .on_cancel(answer(false))
+            .on_action(answer(true))
+    }
+
+    /// The user answered whether a separate space shares the profile's
+    /// storage again, its own deleted.
+    fn answered_sharing_space(&mut self, share: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(space) = self.spaces.sharing.take()
+            && share
+            && let Some(storage) = self.session.set_storage(space, None)
+        {
+            self.forget_storage(storage, cx);
         }
         self.settle(window, cx);
     }
@@ -210,5 +422,6 @@ impl Shell {
         div()
             .child(self.spaces.card.clone())
             .child(self.deleting_space_dialog(cx))
+            .child(self.sharing_space_dialog(cx))
     }
 }

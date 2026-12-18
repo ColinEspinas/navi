@@ -77,6 +77,9 @@ pub enum Action {
     Unsplit,
     /// Moves the tab to this space, after the tabs of its kind there.
     MoveToSpace(SpaceId),
+    /// Has the space of the tab claim the site of its address, its links
+    /// from outside opening there, or no longer when `false`.
+    ClaimSite(bool),
     /// Shows this space in the window.
     ShowSpace(SpaceId),
 }

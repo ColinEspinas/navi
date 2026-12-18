@@ -276,6 +276,12 @@ fn start(
         }
         Err(error) => return Err(error.into()),
     };
+    // The browser holds its profile alone now. What a separate space left
+    // behind that no space keeps, deleted while the engine held its files
+    // in the last run, goes before any page opens.
+    if let Some(kept) = profile.kept_storages() {
+        engine::sweep_storages(&profile.engine_directory(), &kept);
+    }
 
     let opened = browser::Opened {
         profile,

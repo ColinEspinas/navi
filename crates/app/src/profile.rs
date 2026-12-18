@@ -134,6 +134,25 @@ impl Profile {
         }
     }
 
+    /// The storages the separate spaces of the saved session keep what
+    /// sites store in: the only ones the engine is to keep on disk. `None`
+    /// when the session cannot be read: nothing is known not to be kept.
+    pub fn kept_storages(&self) -> Option<Vec<u64>> {
+        // Read here without setting an unreadable file aside: the session
+        // is loaded, and that done, with the window.
+        match store::load::<SessionSnapshot>(&self.directory.join("session.json")) {
+            Ok(snapshot) => Some(
+                snapshot
+                    .iter()
+                    .flat_map(|snapshot| &snapshot.spaces)
+                    .filter_map(|space| space.storage)
+                    .map(|storage| storage.as_u64())
+                    .collect(),
+            ),
+            Err(_) => None,
+        }
+    }
+
     pub fn save_session(&self, session: &Session) {
         self.save("session.json", &session.snapshot());
     }
@@ -254,6 +273,26 @@ mod tests {
     fn write(path: &Path) {
         fs::create_dir_all(path.parent().expect("a file is in a folder")).expect("folder");
         fs::write(path, "{}").expect("file");
+    }
+
+    #[test]
+    fn the_storages_kept_are_those_of_the_saved_spaces_and_none_are_known_from_a_damaged_file() {
+        let folder = tempfile::tempdir().expect("folder");
+        let profile = Profile {
+            directory: folder.path().to_path_buf(),
+            for_trying: true,
+        };
+        // A new profile keeps none.
+        assert_eq!(profile.kept_storages(), Some(Vec::new()));
+        let mut session = Session::new();
+        let home = session.shown_space_id();
+        session.set_storage(home, Some(browser_core::StorageId::from_u64(42)));
+        profile.save_session(&session);
+        assert_eq!(profile.kept_storages(), Some(vec![42]));
+        fs::write(folder.path().join("session.json"), "not a session").expect("file");
+        assert_eq!(profile.kept_storages(), None);
+        // Left where it is, for the session to be loaded from.
+        assert!(folder.path().join("session.json").is_file());
     }
 
     #[test]
