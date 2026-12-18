@@ -239,7 +239,8 @@ impl RenderOnce for Select {
                             .elevated_around(px(tokens::RADIUS_CARD), elevation(shadows.raised)),
                     ),
             )
-            .with_priority(1)
+            // Over a dialog too, which a select can be in.
+            .with_priority(3)
         });
 
         div()
