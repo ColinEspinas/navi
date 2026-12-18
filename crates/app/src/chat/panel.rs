@@ -57,9 +57,12 @@ const ANSWER_SHOWN: usize = 1200;
 const FOLDED_FROM: usize = 3;
 /// The most lines the field grows to before it scrolls.
 const COMPOSER_LINES: usize = 8;
-/// The tabs named with `@` shown in the row under the field: more fold
-/// into one chip that counts them.
-const NAMED_SHOWN: usize = 2;
+/// The chips of tabs shown in the row over the field, the page in view's
+/// included: the other tabs named fold into one chip that counts them.
+const CHIPS_SHOWN: usize = 2;
+/// The most characters of a tab's name a chip shows, before the row cuts
+/// it shorter still.
+const CHIP_NAME: usize = 40;
 /// How far the conversation scrolls before the header draws its rule.
 const RULE_FROM: f32 = 2.;
 
@@ -1224,7 +1227,10 @@ impl Chat {
                 },
                 None::<SharedString>,
             )
-            .on_click(cx.listener(move |chat, _, _, cx| chat.save_prompt(&text, cx)));
+            .on_click(cx.listener(move |chat, _, window, cx| {
+                chat.save_prompt(&text, cx);
+                chat.take_keys(window, cx);
+            }));
         let shared = {
             div()
                 .flex()
@@ -1500,7 +1506,7 @@ impl Chat {
                 None => {
                     let on = self.share_page;
                     Button::new("chat-this-page")
-                        .label(cut(tab_name(&active.tab), 60))
+                        .label(cut(tab_name(&active.tab), CHIP_NAME))
                         .icon(if on { IconName::Check } else { IconName::Globe })
                         .variant(if on {
                             ButtonVariant::Secondary
@@ -1525,12 +1531,13 @@ impl Chat {
                 }
             });
         }
-        let (shown, folded) = self.named.split_at(self.named.len().min(NAMED_SHOWN));
+        let room = CHIPS_SHOWN - chips.len().min(1);
+        let (shown, folded) = self.named.split_at(self.named.len().min(room));
         for named in shown {
             let id = named.id;
             chips.push(
                 Button::new(ElementId::Name(format!("chat-named-{id}").into()))
-                    .label(cut(tab_name(named), 60))
+                    .label(cut(tab_name(named), CHIP_NAME))
                     .icon(IconName::X)
                     .variant(ButtonVariant::Secondary)
                     .size(ButtonSize::Xs)
@@ -1701,8 +1708,12 @@ impl Render for Chat {
                 .enumerate()
                 .map(|(at, turn)| self.turn(at, turn, cx))
                 .collect();
-            let install =
-                (self.way(cx).is_none() && !self.transcript.is_running()).then(|| self.install(cx));
+            // A conversation under way goes on the way it began.
+            let install = (self.session.is_none()
+                && self.api.is_none()
+                && !self.transcript.is_running()
+                && self.way(cx).is_none())
+            .then(|| self.install(cx));
             div()
                 .flex()
                 .flex_col()
