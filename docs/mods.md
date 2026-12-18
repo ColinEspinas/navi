@@ -713,8 +713,11 @@ const { side } = cx.layoutOptions();
 
 `cx.openOverlay(view)` opens another view of the same mod over the window,
 one whose place is `popover` or `dialog`; `cx.closeOverlay()` closes it.
-One view is open over the window at a time. A click outside a popover, or
-Escape in a dialog, closes it too.
+One view is open over the window at a time. A popover opened by a click on
+a button, an item or an action of a menu stands by what was clicked (the
+menu's button for an action), under it or over it, wherever it fits. A
+click outside a popover, or Escape in a dialog, closes it too; a click on
+what opened the popover closes it and does not open it again.
 
 ```js
 button({ icon: "bookmark-simple", onClick: () => cx.openOverlay("list") });
@@ -833,7 +836,7 @@ The new tab view stopped: line 4: ReferenceError: tab is not defined
 | `sidebar` | At the foot of the sidebar, under the tabs. `sidebar-bottom` is the same place. |
 | `new-tab` | In the new tab page, under the sites. |
 | `toolbar` | Among the buttons of the address, after the downloads: in the sidebar or in the bar at the top, wherever the layout has them. Keep it to a button or two. |
-| `popover` | Over the window, under the toolbar, when a view opens it with `cx.openOverlay`. |
+| `popover` | Over the window, by the button, the item or the menu whose click opened it with `cx.openOverlay`; under the toolbar when nothing was clicked. |
 | `dialog` | In the middle of the window, over a dimmed page, when a view opens it. |
 | `page` | As the page of a tab, at `about:mod/<the mod's id>/<view>`. The tab is kept and restored as any other. |
 

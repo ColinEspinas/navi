@@ -751,6 +751,7 @@ impl Shell {
             blocks: Vec::new(),
             pages: Vec::new(),
             overlay: None,
+            closed: None,
         };
         let spaces = spaces::SpaceQuestions::new(window, cx);
         let mut shell = Self {
@@ -3334,8 +3335,9 @@ impl Shell {
             ModViewsEvent::Toast { id, text, action } => {
                 self.tell_for_mod(views, id, text, action.as_deref(), cx)
             }
-            ModViewsEvent::Overlay { id, view } => {
-                self.open_overlay((id.clone(), view.clone()), window, cx);
+            ModViewsEvent::Overlay { id, view, from } => {
+                let from = from.clone().map(|part| (views.downgrade(), part));
+                self.open_overlay((id.clone(), view.clone()), from, window, cx);
                 self.settle(window, cx);
             }
             ModViewsEvent::CloseOverlay => {
@@ -4334,7 +4336,7 @@ impl Render for Shell {
             .children(Forgetting::ALL.map(|forgetting| self.forgetting_dialog(forgetting, cx)))
             .child(self.space_dialogs(cx))
             // A view of a mod opened over the window.
-            .children(self.overlay(frame, cx))
+            .children(self.overlay(frame, window, cx))
             // Under the field the user is in, over the page.
             .children(login_list)
             // Drawn after everything else, so over it, and kept inside the
