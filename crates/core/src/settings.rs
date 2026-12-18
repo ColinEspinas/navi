@@ -575,7 +575,8 @@ mod tests {
             frame_of(&settings, &settings.layout),
             Frame {
                 sidebar: Some(Side::Right),
-                top: Top::Address
+                top: Top::Address,
+                autohide: false
             }
         );
         // Without a sidebar the address is at the top already.
@@ -583,7 +584,8 @@ mod tests {
             frame_of(&settings, "layouts/tab-strip"),
             Frame {
                 sidebar: None,
-                top: Top::TabsOverAddress
+                top: Top::TabsOverAddress,
+                autohide: false
             }
         );
         assert!(

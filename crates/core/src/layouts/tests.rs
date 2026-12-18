@@ -57,7 +57,8 @@ fn a_layout_lays_out_the_sidebar_in_the_order_written() {
         arranged.frame,
         Frame {
             sidebar: Some(Side::Right),
-            top: Top::Bare
+            top: Top::Bare,
+            autohide: false
         }
     );
     assert_eq!(
@@ -354,4 +355,67 @@ fn the_shipped_layouts_read_well_and_the_default_is_the_left_sidebar() {
             Placed::Native(Native::Spaces),
         ]
     );
+}
+
+#[test]
+fn an_option_hides_the_sidebar_or_the_top_until_the_pointer_reaches_the_edge() {
+    let mods = crate::mods::Mods::shipped();
+    let hidden = |id: &str, on: bool| {
+        let values = OptionValues::from([("autohide".to_string(), OptionValue::Switch(on))]);
+        mods.arrange(id, &values).frame.hidden()
+    };
+    // Off as they come.
+    for id in [
+        "layouts/sidebar-left",
+        "layouts/sidebar-right",
+        "layouts/tab-strip",
+        "layouts/compact",
+    ] {
+        assert_eq!(hidden(id, false), None, "{id}");
+        assert_eq!(
+            mods.arrange(id, &OptionValues::new()).frame.hidden(),
+            None,
+            "{id}"
+        );
+    }
+    assert_eq!(
+        hidden("layouts/sidebar-left", true),
+        Some(Hidden::Sidebar(Side::Left))
+    );
+    assert_eq!(
+        hidden("layouts/sidebar-right", true),
+        Some(Hidden::Sidebar(Side::Right))
+    );
+    // Without a sidebar, the bar at the top hides.
+    assert_eq!(hidden("layouts/tab-strip", true), Some(Hidden::Top));
+    assert_eq!(hidden("layouts/compact", true), Some(Hidden::Top));
+}
+
+#[test]
+fn a_layout_may_hide_its_sidebar_as_it_comes() {
+    let layout = read(
+        r#"{
+            "name": "Quiet",
+            "window": { "sidebar": "left", "autohide": true },
+            "sidebar": [{ "block": "tabs" }],
+            "options": {
+                "shown": {
+                    "kind": "switch",
+                    "label": "Keep the sidebar",
+                    "default": false,
+                    "set": { "on": { "window": { "autohide": false } } }
+                }
+            }
+        }"#,
+    )
+    .expect("a layout");
+    let frame = |on: bool| {
+        let values = OptionValues::from([("shown".to_string(), OptionValue::Switch(on))]);
+        layout.arrange(&values, shown).frame
+    };
+    assert_eq!(frame(false).hidden(), Some(Hidden::Sidebar(Side::Left)));
+    assert_eq!(frame(true).hidden(), None);
+    let odd =
+        r#"{ "name": "Odd", "window": { "autohide": "yes" }, "sidebar": [{ "block": "tabs" }] }"#;
+    assert!(problem(odd).contains("a boolean"), "{}", problem(odd));
 }

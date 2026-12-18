@@ -26,6 +26,10 @@ _Avoid_: tab bar, panel, drawer
 The sidebar folded to a narrow column of icons. Of the marks of the spaces, it keeps the one of the space shown.
 _Avoid_: collapsed sidebar, mini sidebar
 
+**Hidden sidebar**:
+The sidebar kept out of the way, as the layout may have it: the page has its room, and the sidebar slides in over the page while the pointer is at its edge of the window, or over it. A layout without a sidebar may hide the **Top bar** the same way.
+_Avoid_: compact mode (the name of a layout), auto-hide, collapsed sidebar
+
 **Layout**:
 How the window is arranged: whether the tabs are listed in a sidebar, on which side of the page, or run along the top of the window, and where the address field is.
 _Avoid_: arrangement, position, mode

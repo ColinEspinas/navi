@@ -43,6 +43,30 @@ pub struct Frame {
     /// The side the sidebar stands on, when there is one.
     pub sidebar: Option<Side>,
     pub top: Top,
+    /// The sidebar, or the bar at the top in a layout without one, is out
+    /// of the way until the pointer reaches its edge of the window: it then
+    /// slides in over the page, which keeps all of the window.
+    pub autohide: bool,
+}
+
+impl Frame {
+    /// What hides until the pointer reaches the edge, if anything does.
+    pub fn hidden(self) -> Option<Hidden> {
+        match (self.autohide, self.sidebar) {
+            (false, _) => None,
+            (true, Some(side)) => Some(Hidden::Sidebar(side)),
+            (true, None) => Some(Hidden::Top),
+        }
+    }
+}
+
+/// What a layout hides until the pointer reaches its edge of the window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hidden {
+    /// The sidebar, on this side.
+    Sidebar(Side),
+    /// The bar at the top.
+    Top,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -203,6 +227,7 @@ pub struct Choice {
 pub struct Patch {
     sidebar: Option<Option<Side>>,
     top: Option<Top>,
+    autohide: Option<bool>,
     hide: Vec<String>,
     show: Vec<String>,
 }
@@ -412,6 +437,9 @@ impl WindowLayout {
                 if let Some(top) = patch.top {
                     frame.top = top;
                 }
+                if let Some(autohide) = patch.autohide {
+                    frame.autohide = autohide;
+                }
                 for id in &patch.hide {
                     hidden.insert(id);
                 }
@@ -510,6 +538,7 @@ impl WindowLayout {
                 .map(top_named)
                 .transpose()?
                 .unwrap_or(Top::Bare),
+            autohide: written.window.autohide.unwrap_or(false),
         };
 
         if written.sidebar.len() > MOST_BLOCKS {
@@ -652,6 +681,7 @@ struct Written {
 struct WrittenWindow {
     sidebar: Option<String>,
     top: Option<String>,
+    autohide: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -771,6 +801,7 @@ impl WrittenPatch {
         Ok(Patch {
             sidebar: self.window.sidebar.as_deref().map(side_named).transpose()?,
             top: self.window.top.as_deref().map(top_named).transpose()?,
+            autohide: self.window.autohide,
             hide: self.hide,
             show: self.show,
         })

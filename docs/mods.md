@@ -927,7 +927,19 @@ Only `name` is required. `window` says where the sidebar is, `left`,
 `right` or `none`, and what the bar at the top holds: `none`, `address`,
 `tabs-over-address` (a strip of tabs over a bar with the address) or
 `one-row` (both in one row). Without it, the sidebar is on the left and
-the bar holds nothing.
+the bar holds nothing. `"autohide": true` hides the sidebar, or the bar at
+the top in a layout without one, until the pointer reaches that edge of the
+window: it then slides in over the page, which keeps all of the window. The
+shipped layouts offer it as an option:
+
+```json
+"autohide": {
+  "kind": "switch",
+  "label": "Hide the sidebar",
+  "default": false,
+  "set": { "on": { "window": { "autohide": true } } }
+}
+```
 
 `sidebar` lists what the sidebar holds, from the top, as blocks. Each is
 one of:
@@ -968,9 +980,9 @@ digits and `_`, not starting with a digit. Each has a `label`, an optional
   value. Three or fewer are shown side by side, more in a list. `set` has
   what each value changes.
 
-What an option changes: `window` (its `sidebar` or its `top`), `hide` and
-`show`, lists of block ids. Views read the values with
-`cx.layoutOptions()`.
+What an option changes: `window` (its `sidebar`, its `top` or
+`autohide`), `hide` and `show`, lists of block ids. Views read the values
+with `cx.layoutOptions()`.
 
 `look` is optional: the `theme` (a theme of a mod, by its name) and the
 `font` the window takes while the layout is chosen. A theme chosen in
@@ -1064,8 +1076,9 @@ listed in **Settings → Mods** under "Shipped with Navi":
 - `search-engines`: the sites the command bar searches.
 - `clean-links`: the tracking parameters taken out of links.
 - `layouts`: the four layouts of the window: the tabs in a sidebar on the
-  left or on the right, a tab strip, and one compact row. They are written
-  as yours would be.
+  left or on the right, a tab strip, and one compact row, each of which can
+  hide its sidebar or its top bar until the pointer reaches it. They are
+  written as yours would be.
 - `focus-timer`: a timer in the sidebar, to work for a while and then take
   a break. It is off until you turn it on, and its script is an example of
   a view to start from; its options set how long it runs and whether its

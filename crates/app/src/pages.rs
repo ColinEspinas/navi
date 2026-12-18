@@ -69,10 +69,13 @@ pub enum Over {
     Toast,
     /// The bar that shows an AI tool acts, and stops it.
     AgentBar,
+    /// The sidebar, or the bar at the top, that hid until the pointer
+    /// reached its edge.
+    Revealed,
 }
 
 impl Over {
-    const COUNT: usize = 7;
+    const COUNT: usize = 8;
 }
 
 /// The tab a page of the engine belongs to.
