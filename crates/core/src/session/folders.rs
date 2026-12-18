@@ -815,6 +815,25 @@ impl Session {
         self.place_pinned(id, place);
     }
 
+    /// Puts the pinned tab `tab` just before the pinned tab `beside` in the
+    /// outline of the space at `space`, in its folder: a tab that joins the
+    /// split of `beside` stands with it there, and the split does not move
+    /// to where the tab was. Nothing done unless both are in the outline.
+    pub(super) fn outline_beside(&mut self, space: usize, tab: TabId, beside: TabId) {
+        let outline = &mut self.spaces[space].outline;
+        let mut moved = outline.clone();
+        if take(&mut moved, None, &|entry| *entry == Entry::Tab(tab)).is_none() {
+            return;
+        }
+        let Some((_, place)) = take(&mut moved.clone(), None, &|entry| {
+            *entry == Entry::Tab(beside)
+        }) else {
+            return;
+        };
+        put(entries_at(&mut moved, place.folder), place.index, Entry::Tab(tab));
+        *outline = moved;
+    }
+
     fn folder_mut(&mut self, id: FolderId) -> Option<&mut Folder> {
         self.spaces
             .iter_mut()
@@ -1042,6 +1061,26 @@ mod tests {
         // In the order of the split, the one named first or not.
         assert_eq!(rows(&session), ["c", "[F 2]", ".a", ".b"]);
         assert_eq!(urls(&session), ["c", "a", "b"]);
+    }
+
+    #[test]
+    fn a_pinned_tab_that_joins_a_split_first_joins_it_where_the_split_is() {
+        let (mut session, ids) = pinned_session(&["a", "b", "c", "d"]);
+        assert!(session.split(ids[1], ids[2]));
+        let folder = session.add_folder("F").expect("a folder");
+        session.place_pinned(ids[1], inside(folder, 0));
+        assert_eq!(rows(&session), ["a", "d", "[F 2]", ".b", ".c"]);
+        // Let go before the first of the split, from the top: the split
+        // stays in its folder, and the tab goes in with it.
+        assert_eq!(session.join_split_beside(ids[0], ids[1], false), Ok(()));
+        assert_eq!(rows(&session), ["d", "[F 3]", ".a", ".b", ".c"]);
+        assert_eq!(urls(&session), ["d", "a", "b", "c"]);
+        // So it does when let go on the left of the first pane.
+        assert_eq!(
+            session.drop_into_split(ids[0], ids[3], crate::Edge::Left),
+            Ok(())
+        );
+        assert_eq!(rows(&session), ["[F 4]", ".d", ".a", ".b", ".c"]);
     }
 
     #[test]
