@@ -54,6 +54,7 @@ pub mod tracking;
 pub mod translation;
 pub mod web_apps;
 pub mod web_panels;
+pub mod whats_new;
 
 pub use built_in::BuiltIn;
 pub use command::Command;
