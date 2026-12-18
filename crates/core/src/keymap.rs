@@ -1618,11 +1618,17 @@ mod tests {
             "ctrl-c",
             "ctrl-v",
             "ctrl-x",
-            "ctrl-z",
             "ctrl-y",
         ] {
             assert_eq!(keymap.command_for(&chord(text)), None, "{text} is taken");
         }
+        // Undo reopens a tab only where no page has the keys (see
+        // `undo_reopens`): a page keeps it.
+        assert_eq!(
+            keymap.action_for(&chord("ctrl-z"), &[KeyContext::Page]),
+            None,
+            "ctrl-z is taken from a page"
+        );
     }
 
     #[test]
