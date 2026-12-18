@@ -7,6 +7,7 @@
 
 pub mod address;
 pub mod archive;
+pub mod autofill;
 pub mod blocking;
 pub mod built_in;
 pub mod calendar;
@@ -30,6 +31,7 @@ pub mod permissions;
 pub mod reader;
 pub mod recent_tabs;
 pub mod restyle;
+pub mod sealed;
 pub mod search_suggestions;
 pub mod session;
 pub mod settings;
