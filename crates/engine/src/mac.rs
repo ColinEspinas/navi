@@ -492,6 +492,12 @@ pub fn destroy(window: *mut c_void) {
 /// left to do here.
 pub fn focus(_host: HostWindow) {}
 
+/// Whether a host window is the one the keyboard goes to. Giving the
+/// keyboard to a page here does not bring its window forward, so any is.
+pub fn in_front(_host: HostWindow) -> bool {
+    true
+}
+
 /// Whether a page's view can go from one host window to another: not
 /// here yet, where the application puts each view in its window itself.
 pub const PAGES_MOVE: bool = false;

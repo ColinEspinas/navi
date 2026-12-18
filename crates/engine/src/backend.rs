@@ -1177,15 +1177,26 @@ fn carry_out(op: Op) {
             state(|state| state.arrangements.entry(host).or_default().inert = inert);
             lay_out();
         }
+        // The keyboard goes to a window behind another only once it comes
+        // to the front: focusing it would bring it there. Asked from
+        // several windows at once, as when they open together, the windows
+        // would otherwise take turns at the front for as long as each, once
+        // in front, gave the keyboard again. A window hands it on itself
+        // when it comes to the front.
         Op::FocusPage(page) => {
-            state(|state| state.keyboard = Some(page));
-            if let Some(host) = browser_of(page).and_then(|browser| browser.host()) {
-                host.set_focus(1);
+            let host_window = state(|state| state.pages.get(&page).map(|entry| entry.host));
+            if host_window.is_none_or(platform::in_front) {
+                state(|state| state.keyboard = Some(page));
+                if let Some(host) = browser_of(page).and_then(|browser| browser.host()) {
+                    host.set_focus(1);
+                }
             }
         }
         Op::FocusHost(host) => {
-            state(|state| state.keyboard = None);
-            platform::focus(host);
+            if platform::in_front(host) {
+                state(|state| state.keyboard = None);
+                platform::focus(host);
+            }
         }
         Op::Navigate(page, url) => {
             let held = clearing::holds_pages();
@@ -2735,7 +2746,9 @@ wrap_focus_handler! {
         /// application is about to give the keyboard somewhere. Nor when
         /// the system gave it back to the page that had it last, as it does
         /// once pages are no longer inert, while the application gave it to
-        /// another page: that page has it again.
+        /// another page of the same window: that page has it again. A page
+        /// of another window is not given it back, which would bring that
+        /// window to the front again.
         fn on_got_focus(&self, _browser: Option<&mut Browser>) {
             let page = self.page;
             let (by_itself, give_back) = state(|state| {
@@ -2745,11 +2758,17 @@ wrap_focus_handler! {
                     .queue
                     .iter()
                     .any(|op| matches!(op, Op::FocusPage(_) | Op::FocusHost(_)));
-                if !state.pages.contains_key(&page) || state.keyboard == Some(page) || given {
+                let Some(host) = state.pages.get(&page).map(|entry| entry.host) else {
+                    return (false, None);
+                };
+                if state.keyboard == Some(page) || given {
                     return (false, None);
                 }
+                let host_of = |other: PageId| state.pages.get(&other).map(|entry| entry.host);
                 match state.keyboard {
-                    Some(keyboard) if came_back => (false, Some(keyboard)),
+                    Some(keyboard) if came_back && host_of(keyboard) == Some(host) => {
+                        (false, Some(keyboard))
+                    }
                     _ => (true, None),
                 }
             });

@@ -16,7 +16,7 @@ use windows_sys::Win32::{
         RGN_DIFF, RGN_OR, SetWindowRgn,
     },
     UI::{
-        Input::KeyboardAndMouse::{EnableWindow, SetFocus},
+        Input::KeyboardAndMouse::{EnableWindow, GetActiveWindow, SetFocus},
         WindowsAndMessaging::{
             DestroyWindow, HWND_BOTTOM, HWND_TOP, IsWindow, SW_HIDE, SWP_NOACTIVATE,
             SWP_SHOWWINDOW, SetParent, SetWindowPos, ShowWindow, WS_EX_NOACTIVATE,
@@ -223,6 +223,13 @@ pub fn focus(host: HostWindow) {
     unsafe {
         SetFocus(host_handle(host));
     }
+}
+
+/// Whether a host window is the application's active one, the window the
+/// keyboard goes to. Focusing anything in another brings it to the front.
+pub fn in_front(host: HostWindow) -> bool {
+    // SAFETY: no argument; the answer is of the calling thread.
+    unsafe { GetActiveWindow() == host_handle(host) }
 }
 
 /// Whether a page's window can go from one host window to another.
