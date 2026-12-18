@@ -16,7 +16,7 @@ use crate::{
     app_link::is_app_link,
     background, dev_tools, hiding, keys, languages,
     layout::{Arrangement, Placement},
-    login_forms,
+    local_files, login_forms,
     menu_keys::MenuKeys,
     platform, playing, privacy,
     renderer::RendererSide,
@@ -4063,6 +4063,12 @@ wrap_request_handler! {
             _disable_default_handling: Option<&mut c_int>,
         ) -> Option<ResourceRequestHandler> {
             let request = request?;
+            // A page of the browser's own loads its own files.
+            if let Some(local) =
+                local_files::handler_for(self.page, &CefString::from(&request.url()).to_string())
+            {
+                return Some(local);
+            }
             // A page that could not be had over HTTPS is not had over HTTP
             // either, while pages are kept to HTTPS.
             if request.resource_type() == ResourceType::MAIN_FRAME

@@ -69,6 +69,8 @@ mod hiding;
 mod keys;
 mod languages;
 mod layout;
+mod local_files;
+pub use local_files::{Answer as LocalAnswer, LocalFile};
 mod login_forms;
 mod logins;
 #[cfg(target_os = "macos")]
@@ -1300,6 +1302,15 @@ impl Engine {
         });
     }
 
+    /// Has `page` load what it asks of `origin` from what `answer` gives
+    /// for each path, and not from the network: for a page of the
+    /// browser's own, whose files are on the machine. No other page is
+    /// answered for that origin. It holds until the page is closed; called
+    /// before [`Engine::open_page`], it holds from its first request.
+    pub fn serve_locally(&self, page: PageId, origin: &str, answer: LocalAnswer) {
+        local_files::serve(page, origin, answer);
+    }
+
     /// Destroys a page.
     /// The view a page is drawn in, where the application is the one to
     /// put it in its window: on macOS, where it is an `NSView`. It is there
@@ -1311,6 +1322,7 @@ impl Engine {
     }
 
     pub fn close_page(&self, page: PageId) {
+        local_files::forget(page);
         backend::ask(backend::Op::Close(page));
     }
 
