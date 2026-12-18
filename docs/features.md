@@ -312,9 +312,25 @@ version see the [README](../README.md); for how it is built, see
   until the engine answers for it, so the list does not empty at each key.
 - A new tab page with the sites visited most.
 - A history page (`Ctrl+H`): the pages visited, the last first, searched by
-  word and narrowed to a period. A page can be forgotten on its own, or all
-  of them at once, which empties the archive too. It links to the archived
-  tabs.
+  word and narrowed to a period. A row's menu removes its page, or forgets
+  its whole site. It links to the archived tabs, and to clearing browsing
+  data.
+- Clear browsing data (`Ctrl+Shift+Delete`, `Cmd+Shift+Backspace` on
+  macOS, also from the command bar, Settings → Privacy and the history
+  page): a dialog with a time range (the last hour, day, week, 4 weeks, all
+  time) and what to clear: the history (with the archived tabs and what the
+  address field completes from), cookies and site data, cached images and
+  files (always all of them), the downloads list (not the files), site
+  permissions. In a window with separate spaces, it clears what sites
+  stored in every space or in one. It stays up until the engine is done,
+  then says so over the page. What each deletes is in
+  [privacy.md](privacy.md#clearing-browsing-data).
+- Forget this site, from the command bar, a history row's menu or the site
+  settings card: after asking, its history, permissions, site settings,
+  cookies and site data go, in every space.
+- Clear on quit, in Settings → Privacy, off unless turned on: the cookies
+  and site data, the history, or both, cleared each time the browser quits,
+  and at the next start if it did not get to.
 
 ## Blocking and privacy
 
@@ -487,8 +503,9 @@ version see the [README](../README.md); for how it is built, see
   or Block for notifications, the camera, the microphone and the location,
   the decisions the prompt keeps. A change to JavaScript, pop-ups or
   autoplay loads the page again. "Clear site data" asks once more in place,
-  then clears the site's cookies, storage, caches and workers, and loads the
-  page again. The choices are kept in `site-settings.json` in the profile;
+  then clears the site's cookies, storage, caches and workers, in every
+  space, and loads the page again once it is done; "Forget this site" goes
+  further (see above). The choices are kept in `site-settings.json` in the profile;
   Settings → Privacy lists every site with settings of its own, unfolds
   each to change them, and resets one site or all of them.
 - Signing in: a site that will not answer before the user says who they are

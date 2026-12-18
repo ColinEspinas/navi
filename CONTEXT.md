@@ -328,6 +328,14 @@ _Avoid_: autofill dropdown, address suggestions, login list
 What offers, over a corner of the **Page** the user just sent a form from, to save the address or the card in it, or to update the one saved it adds to. The user may say never for that site. A **Private tab** never offers.
 _Avoid_: save card bubble, password prompt
 
+**Browsing data**:
+What the browser keeps of where the user went, and what sites stored in it: the **History** and the **Archive**, cookies and site data, the cache, the list of downloads, the decisions about **Permissions**. Clearing it deletes what was ticked of it over a time range, in every space or in one.
+_Avoid_: private data, cache, traces
+
+**Forgetting a site**:
+Deleting all the browser keeps of one **Site**, in every space: its **History**, its **Permissions** and settings, its cookies and site data. It is asked first, and cannot be undone.
+_Avoid_: forget about this site, delete site, clear site
+
 **Dialog**:
 What a **Page** says to the user or asks them through the browser, waiting for the answer before anything else in it goes on: a notice to read, a question answered yes or no, a line of text to give, or whether to leave it while what was done in it may be lost.
 _Avoid_: alert, popup, modal, message box

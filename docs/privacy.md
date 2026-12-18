@@ -113,8 +113,76 @@ A separate space made to share again, or deleted, has its cookies and cache
 deleted at once, and its folder once no page uses it; when the engine still
 holds a file of it, the folder goes at the next start, which deletes every
 `space-` folder that no saved space names. Turned on again, a space
-gets a new, empty storage. There is no "clear browsing data" yet; when there
-is, it is to cover every storage.
+gets a new, empty storage.
+
+## Clearing browsing data
+
+"Clear browsing data" (`Ctrl+Shift+Delete`, `Cmd+Shift+Backspace` on
+macOS, the command bar, Settings → Privacy, the history page) clears over a
+time range (the last hour, day, week, 4 weeks, or all time) what is ticked.
+The browser's own lists are cleared at once; what sites stored is cleared by
+the engine (`engine::clearing`), storage by storage, and the dialog stays
+up, saying it is clearing, until all of it is done.
+
+Which storages: in a window with separate spaces, "In" chooses every space,
+one separate space, or the shared storage (named by the spaces that share
+it). Every space means the profile's storage and every separate space's,
+those of every window and of the saved session, a storage that no page uses
+being loaded for it. The private pages' storage is never cleared: it is gone
+with them. The history, the downloads list and the permissions are the
+profile's, the same in every space, and are cleared whatever "In" says.
+
+What each choice deletes, over the range:
+
+- History: the visited pages last visited in the range, whole, with their
+  visits and how often they were typed, which is what the address field
+  completes from; the archived tabs closed in the range. All time empties
+  both.
+- Cookies and site data: in each storage, the cookies made in the range (by
+  their creation date; all of them for all time), and the site data of the
+  origins found, of every kind Chromium's `Storage.clearDataForOrigin`
+  covers but cookies: local and session storage, IndexedDB, the Cache API,
+  service workers, file systems, WebSQL, shared storage, storage buckets,
+  interest groups. Site data has no date in Chromium; it is cleared whole
+  for the origins visited in the range, as the history says before it is
+  cleared, and those of the cookies deleted. For all time, the origins are
+  also those of every cookie, of every IndexedDB folder in the storage and
+  of the pages open in it, and every kind of data goes. Then the HTTP
+  sign-ins given to sites go, and, for all time, the certificate errors the
+  user went past. The open connections are closed, so that no site goes on
+  with what was cleared.
+- Cached images and files: the whole cache of each storage, whatever the
+  range: Chromium has no cache by date or by site here.
+- Downloads list: the downloads begun in the range that have ended; one
+  under way stays. Their files stay. A download kept by a version that did
+  not note when it began goes only for all time.
+- Site permissions: what was decided in the range about the camera, the
+  microphone, the location, notifications and the rest, and the engine's
+  own answers for those sites, in every storage. A decision kept by a
+  version that did not note when it was made goes only for all time.
+
+What a ranged clearing leaves, then: the site data of an origin neither
+visited in the range nor among the cookies deleted (a site stored something
+from inside a frame of another, say, and set no cookie), and the site data
+of an origin visited before the range and not since. The site data is
+deleted through the developer tools of a hidden page the engine opens in
+each storage, on `about:blank`, and closes once every origin is answered
+for or after 20 seconds.
+
+"Forget this site" (the command bar, a history row's menu, the site
+settings card) asks first, then forgets a site (its host without `www.`,
+with its subdomains): its pages in the history and the archive, its
+permissions and other site settings, and in every storage, private pages'
+included, all its cookies and every kind of its site data
+(`http://` and `https://`, with and without `www.`). "Clear site data"
+in the site settings card does the same for what the site stored only.
+
+"Clear on quit", in Settings → Privacy, off unless turned on, has the
+cookies and site data of every storage, the history, or both cleared for
+all time as the browser quits; it waits 15 seconds at most for the engine.
+A file in the profile, `clear-at-quit`, says it is still to be done: it is
+written when the browser starts with it on, and deleted once it is done.
+When the last run ended without doing it, the next start does it.
 
 What is not covered, and what it costs:
 
