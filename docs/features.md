@@ -398,7 +398,12 @@ version see the [README](../README.md); for how it is built, see
   window or an app's), the history page's "Recently closed" list, or a link
   that opens the main window again brings it back whole: its spaces, their
   tabs, the favorites, the space shown, whatever Settings say of restoring
-  tabs at a start. Private, mini and app windows are never kept. The main
+  tabs at a start. Should the browser quit from the window left, the next
+  start opens the main window as a quit from it would have: with its tabs
+  or with its pinned tabs and favorites alone, as "Reopen tabs" says. Its
+  session is written to the profile as it closes, so that holds after a
+  crash too; only within the same run does it come back whole whatever the
+  setting says. Private, mini and app windows are never kept. The main
   window is the only one that keeps tabs: there is no second normal window
   yet, so that is the window there is to reopen.
 - Saved sessions, as in Vivaldi or OneTab: "Save tabs as session…" in the

@@ -357,13 +357,16 @@ impl Shell {
     }
 
     /// The main window closes while another window stays open: it is kept
-    /// to be reopened whole. A private window, a mini window and an app's
-    /// are never kept, nor a window the browser quits with.
+    /// to be reopened whole, where it was on the screen, and is what the
+    /// next start brings back should the browser quit first. A private
+    /// window, a mini window and an app's are never kept, nor a window the
+    /// browser quits with.
     pub(super) fn keep_closed_window(&mut self, cx: &mut Context<Self>) {
         if self.mini.is_on() || self.closing_ends_browser(cx) {
             return;
         }
-        if let Some(closed) = ClosedWindow::of(&self.session, store::seconds_now()) {
+        if let Some(mut closed) = ClosedWindow::of(&self.session, store::seconds_now()) {
+            closed.snapshot.window = self.placement.clone();
             self.browser
                 .update(cx, |browser, cx| browser.keep_closed_window(closed, cx));
         }

@@ -11,7 +11,7 @@ The browser's own interface: everything in the window that is not a page.
 _Avoid_: chrome, UI, frontend
 
 **Main window**:
-The window the browser starts with, whose **Session** is kept and comes back at the next start. With it closed and another window open, the next link given to the browser opens a main window again, and it is kept until then: that link, `Ctrl+Shift+T` from the other window or the history page's "Recently closed" bring it back whole. It is the one window that is ever reopened so.
+The window the browser starts with, whose **Session** is kept and comes back at the next start. With it closed and another window open, the next link given to the browser opens a main window again, and it is kept until then: that link, `Ctrl+Shift+T` from the other window or the history page's "Recently closed" bring it back whole. Should the browser quit before, the next start opens it as a quit from it would have, as the setting to reopen tabs says. It is the one window that is ever reopened so.
 _Avoid_: first window, primary window
 
 **Private window**:
