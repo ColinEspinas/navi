@@ -1,6 +1,8 @@
-//! What the built-in pages of the passwords, the mods and the privacy report
-//! are laid out with: a column in the middle of the page that scrolls, and
-//! fndn's cards in it, each a header over rows of a setting each.
+//! What the built-in pages of the passwords, the mods, the downloads and the
+//! privacy report are laid out with: a column in the middle of the page that
+//! scrolls, and fndn's cards in it, each a header over rows of a setting
+//! each. The history and the settings set their own column to the same
+//! width.
 
 use crate::setting_row::SettingRow;
 use fndn::{Card, tokens};
@@ -9,9 +11,16 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
 
-/// How wide the column is, at most: rows of a name, a hint and a control
-/// read as one line at this width.
+/// How wide the column is, at most, its margins included: fndn's settings
+/// page, `max-w-[720px]` with `px-6`. Rows of a name, a hint and a control
+/// read as one line at this width. Every page of the browser's own that
+/// sets a list or a form in a column takes it, so going from one to another
+/// moves nothing aside.
 pub const COLUMN_WIDTH: f32 = 720.;
+/// The room on each side of the column, inside [`COLUMN_WIDTH`].
+pub const COLUMN_MARGIN: f32 = tokens::SPACE_6;
+/// How wide the cards of the column are.
+pub const CONTENT_WIDTH: f32 = COLUMN_WIDTH - 2. * COLUMN_MARGIN;
 
 /// The page: `children` one under the other in the column, the page
 /// scrolling when they are taller than it.
@@ -31,7 +40,7 @@ pub fn column(id: impl Into<ElementId>, children: Vec<AnyElement>) -> impl IntoE
                 .flex_none()
                 .w(px(COLUMN_WIDTH))
                 .max_w_full()
-                .px(px(tokens::SPACE_6))
+                .px(px(COLUMN_MARGIN))
                 .py(px(32.))
                 .gap(px(tokens::SPACE_4))
                 .children(children),

@@ -175,9 +175,12 @@ struct Backdrop {
     swap_chain: IDXGISwapChain1,
 }
 
-/// The colour asked for, as 0xRRGGBB, or `NO_BACKDROP`.
+/// The colour asked for, as 0xRRGGBB, or `NO_BACKDROP`, or `CLEAR_BACKDROP`.
 static BACKDROP_COLOR: AtomicU32 = AtomicU32::new(NO_BACKDROP);
 const NO_BACKDROP: u32 = u32::MAX;
+/// The backdrop lets what is behind the window show: the system's backdrop
+/// material, when the window has one.
+const CLEAR_BACKDROP: u32 = 1 << 24;
 /// The backdrop is a few pixels of one colour, stretched past any window.
 const BACKDROP_SIZE: u32 = 8;
 const BACKDROP_STRETCH: f32 = 4096.;
@@ -188,6 +191,13 @@ const BACKDROP_STRETCH: f32 = 4096.;
 pub fn set_backdrop_color([red, green, blue]: [u8; 3]) {
     let color = u32::from(red) << 16 | u32::from(green) << 8 | u32::from(blue);
     BACKDROP_COLOR.store(color, Ordering::Relaxed);
+}
+
+/// Makes the backdrop behind the child windows of every window clear, from
+/// each window's next frame: what is behind the window shows there, as the
+/// system's backdrop material (Mica) does when the window has one.
+pub fn clear_backdrop() {
+    BACKDROP_COLOR.store(CLEAR_BACKDROP, Ordering::Relaxed);
 }
 
 impl DirectXRendererDevices {
@@ -1186,11 +1196,17 @@ impl DirectComposition {
         }
         let swap_chain = &self.backdrop.as_ref().context("missing backdrop")?.swap_chain;
         let channel = |shift: u32| ((color >> shift) & 0xFF) as f32 / 255.;
+        // Premultiplied: a clear backdrop is nothing at all.
+        let fill = if color == CLEAR_BACKDROP {
+            [0., 0., 0., 0.]
+        } else {
+            [channel(16), channel(8), channel(0), 1.]
+        };
         let (_, view) = create_render_target_and_its_view(swap_chain, &devices.device)?;
         unsafe {
             devices.device_context.ClearRenderTargetView(
                 view.as_ref().context("missing backdrop render target view")?,
-                &[channel(16), channel(8), channel(0), 1.],
+                &fill,
             );
             swap_chain.Present(0, DXGI_PRESENT(0)).ok()?;
             self.comp_device.Commit()?;

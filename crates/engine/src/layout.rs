@@ -65,6 +65,8 @@ pub struct Arrangement {
     pub above: Option<PageId>,
     /// Where that page goes, and how far its corners are rounded.
     pub above_area: Option<(Rect, Corners)>,
+    /// How far the corners of the visible pages are rounded.
+    pub corners: Corners,
 }
 
 impl Arrangement {
@@ -79,7 +81,7 @@ impl Arrangement {
             }
         } else if let Some(place) = self.shown.iter().position(|shown| *shown == Some(page)) {
             match self.areas.get(place).copied().flatten() {
-                Some(area) => (area, Corners::default(), Level::Beneath),
+                Some(area) => (area, self.corners, Level::Beneath),
                 None => return Placement::Hidden,
             }
         } else {
@@ -213,6 +215,26 @@ mod tests {
             }
         ));
         assert_eq!(arrangement.placement_of(PageId(2)), Placement::Hidden);
+    }
+
+    #[test]
+    fn the_visible_pages_have_their_corners_and_the_one_above_its_own() {
+        let rounded = Corners {
+            top_left: 10,
+            top_right: 10,
+            bottom_right: 10,
+            bottom_left: 10,
+        };
+        let arrangement = Arrangement {
+            corners: rounded,
+            ..stacked()
+        };
+        let corners_of = |page| match arrangement.placement_of(page) {
+            Placement::Shown { corners, .. } => corners,
+            Placement::Hidden => panic!("page {page:?} is hidden"),
+        };
+        assert_eq!(corners_of(PageId(1)), rounded);
+        assert_eq!(corners_of(PageId(2)), ROUNDED);
     }
 
     #[test]

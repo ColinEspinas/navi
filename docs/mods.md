@@ -563,7 +563,10 @@ select({ options: ["All", "To do", "Done"], value: this.shown, onChange: (shown)
 `menu({ label, icon, variant, size, items })`: a button, as `button`, that
 opens a menu of actions under it. Each item is `{ label, icon, disabled,
 danger, onSelect }`, or `divider()` between two. A `danger` item is red; one
-without `onSelect`, or `disabled`, cannot be chosen.
+without `onSelect`, or `disabled`, cannot be chosen. The open menu takes
+the keys: the arrows, Home and End move over the actions that can be
+chosen, a letter goes to the next that starts with it, Enter or Space
+chooses, and Escape closes it and gives the keys back to its button.
 
 ```js
 menu({ icon: "dots-three", variant: "ghost", size: "xs", items: [
@@ -598,7 +601,8 @@ ring({ value: 0.75, tone: "green", label: "3/4" })
 ```
 
 `list({ count, rows, row, key })`: a list of `count` rows, up to 100 000,
-`rows` high (8 by default, 20 at most), that scrolls. `row(index)` gives the
+`rows` high (8 by default, 20 at most), that scrolls, with fndn's thin
+scrollbar over its edge while the pointer is on it. `row(index)` gives the
 part of the row at `index`, as high as an item. Only the rows in view are
 made, and a few on each side: as the list scrolls, the view is drawn again
 for the rows it comes to. Items in a list are the rows of one list, as in a
@@ -713,8 +717,11 @@ const { side } = cx.layoutOptions();
 
 `cx.openOverlay(view)` opens another view of the same mod over the window,
 one whose place is `popover` or `dialog`; `cx.closeOverlay()` closes it.
-One view is open over the window at a time. A click outside a popover, or
-Escape in a dialog, closes it too.
+One view is open over the window at a time. A popover opened by a click on
+a button, an item or an action of a menu stands by what was clicked (the
+menu's button for an action), under it or over it, wherever it fits. A
+click outside a popover, or Escape in a dialog, closes it too; a click on
+what opened the popover closes it and does not open it again.
 
 ```js
 button({ icon: "bookmark-simple", onClick: () => cx.openOverlay("list") });
@@ -833,7 +840,7 @@ The new tab view stopped: line 4: ReferenceError: tab is not defined
 | `sidebar` | At the foot of the sidebar, under the tabs. `sidebar-bottom` is the same place. |
 | `new-tab` | In the new tab page, under the sites. |
 | `toolbar` | Among the buttons of the address, after the downloads: in the sidebar or in the bar at the top, wherever the layout has them. Keep it to a button or two. |
-| `popover` | Over the window, under the toolbar, when a view opens it with `cx.openOverlay`. |
+| `popover` | Over the window, by the button, the item or the menu whose click opened it with `cx.openOverlay`; under the toolbar when nothing was clicked. |
 | `dialog` | In the middle of the window, over a dimmed page, when a view opens it. |
 | `page` | As the page of a tab, at `about:mod/<the mod's id>/<view>`. The tab is kept and restored as any other. |
 
@@ -952,8 +959,11 @@ What an option changes: `window` (its `sidebar` or its `top`), `hide` and
 `look` is optional: the `theme` (a theme of a mod, by its name) and the
 `font` the window takes while the layout is chosen. A theme chosen in
 Settings → Appearance wins over the layout's, and a font the system does
-not have is passed over. `material`, `solid` or `blur`, is read but not
-drawn yet.
+not have is passed over. `material` is `solid` (the default) or `blur`:
+with `blur`, what is behind the window shows through around the pages,
+blurred, under the theme's `canvas` colour, while the pages stay opaque.
+Windows 11 (22H2 and later) draws it with its Mica material and macOS
+blurs it; elsewhere the window stays solid.
 
 A layout that cannot be followed refuses its whole mod, which says why as
 any other mistake does.

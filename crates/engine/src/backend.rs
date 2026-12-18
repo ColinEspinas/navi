@@ -631,6 +631,19 @@ pub fn set_area(host: HostWindow, place: usize, area: Option<Rect>) {
     }
 }
 
+/// Rounds the corners of the visible pages of `host` by `corners`, now.
+pub fn set_corners(host: HostWindow, corners: crate::Corners) {
+    let stopped = state(|state| {
+        if !state.stopped {
+            state.arrangements.entry(host).or_default().corners = corners;
+        }
+        state.stopped
+    });
+    if !stopped {
+        lay_out();
+    }
+}
+
 /// Puts the page shown above the visible one of `host` in `area`, now, as
 /// `set_area` does the visible one. With `None` it has no place, and is not
 /// seen.

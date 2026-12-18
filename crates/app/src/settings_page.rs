@@ -20,7 +20,7 @@ mod shortcuts;
 
 use crate::{
     blocking::{Blocking, Status},
-    history_page,
+    built_in_page, history_page,
     profile_mods::StoppedViews,
     setting_row::SettingRow,
     shell::{Forgetting, Intent, IntentHandler},
@@ -56,9 +56,9 @@ use std::{rc::Rc, sync::Arc};
 const SELECT_WIDTH: f32 = 176.;
 /// The list of sections, as wide as the sidebar's rows need for their names.
 const SECTIONS_WIDTH: f32 = 184.;
-/// The column of cards, a little narrower than fndn's 720px settings page:
-/// the list of sections stands beside it.
-const COLUMN_WIDTH: f32 = 640.;
+/// The column of cards: as wide as those of the other pages of the
+/// browser's own, the list of sections beside it.
+const COLUMN_WIDTH: f32 = built_in_page::CONTENT_WIDTH;
 /// The room above the page's title.
 const TOP: f32 = 32.;
 const TITLE_HEIGHT: f32 = 28.;
@@ -1236,10 +1236,14 @@ impl RenderOnce for SettingsPage {
                 div()
                     .flex()
                     .gap(px(GUTTER))
-                    .w(px(SECTIONS_WIDTH + GUTTER + COLUMN_WIDTH))
+                    // Its margins are those of the other pages' column.
+                    .w(px(SECTIONS_WIDTH
+                        + GUTTER
+                        + COLUMN_WIDTH
+                        + 2. * built_in_page::COLUMN_MARGIN))
                     .max_w_full()
                     .h_full()
-                    .px(px(tokens::SPACE_6))
+                    .px(px(built_in_page::COLUMN_MARGIN))
                     .child(
                         div()
                             .flex()
