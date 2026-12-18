@@ -913,6 +913,7 @@ impl RenderOnce for Sidebar {
             .iter()
             .position(|block| matches!(block, Block::Spaces))
             .unwrap_or(blocks.len());
+        let last = blocks.len().saturating_sub(1);
         let mut placed: Vec<AnyElement> = Vec::with_capacity(blocks.len() + 1);
         for (at, block) in blocks.into_iter().enumerate() {
             if at == foot_at {
@@ -933,10 +934,18 @@ impl RenderOnce for Sidebar {
                         .row("new-tab-slot", row)
                         .into_any_element()
                 }),
+                // At the foot, the buttons are as far from the bottom as
+                // from the side: they stand in from it to sit in the
+                // middle of the rail.
                 Block::Spaces => spaces.take().map(|spaces| {
-                    SpaceBar::new(spaces, new_space.clone(), on_intent.clone())
-                        .folding(fold.openness, fold.copy, TOOL_INSET)
-                        .room(inside)
+                    div()
+                        .flex_none()
+                        .when(at == last, |row| row.mb(px(TOOL_INSET)))
+                        .child(
+                            SpaceBar::new(spaces, new_space.clone(), on_intent.clone())
+                                .folding(fold.openness, fold.copy, TOOL_INSET)
+                                .room(inside),
+                        )
                         .into_any_element()
                 }),
                 // Beside the rows, the other button asks for the
