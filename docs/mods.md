@@ -212,7 +212,14 @@ What the user changes in **Settings → Shortcuts** comes after every mod's
 keys: the user has the last word. It is kept in `settings.json` under
 `keys`, written as here, contexts and arguments included. So the keys are
 the browser's first, then the mods', then the user's, each over the ones
-before.
+before: user > mod > browser.
+
+In **Settings → Shortcuts**, a command whose keys a mod gave or took away
+says "Set by the … mod", with the mod's name (the last mod's, when several
+did). Its keys stay the mod's until the user changes them; the row's reset
+gives the mod's keys back, and so does "Reset all", which only drops the
+user's changes. A mod turned off or removed takes its keys with it, and
+the browser's come back, unless the user changed them.
 
 #### Contexts
 

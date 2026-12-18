@@ -771,21 +771,35 @@ version see the [README](../README.md); for how it is built, see
   motion and layout; the blocker, the cookies, the sites' settings, the history
   and clearing it, the list of downloads and forgetting it; the keyboard
   shortcuts. They are kept in `settings.json` in the profile.
-- Keyboard shortcuts are changed in Settings → Shortcuts: a command's keys
-  are clicked, and the next chord pressed becomes its one key, taken from
-  the command that had it, which the row says. A chord that would type (a
-  key alone or with Shift, Ctrl with Alt, which is AltGr on many
+- Keyboard shortcuts are changed in Settings → Shortcuts. Every command
+  that can have a key is listed, in a card for what it acts on (Tabs,
+  Spaces, Page, Window, Tools), with its keys; the commands the mods that
+  are on give come after, under each mod's name. A field above finds a
+  command by its name, its mod's name, or its keys typed as `ctrl+t`,
+  `Ctrl Shift T`, `⇧⌘T` or only `ctrl+shift`. A command's keys are clicked
+  (a pencil shows on them when pointed at), and the box waits for a chord,
+  showing the keys held as they are pressed: the chord becomes the
+  command's one key. A chord another command has is held there and the
+  row says "Already used by" that command: "Use anyway" (or Enter) takes it
+  from that command, Escape leaves both as they were. A chord that would
+  type (a key alone or with Shift, Ctrl with Alt, which is AltGr on many
   keyboards), one that edits text (copy, cut, paste, select all, undo,
-  redo) or one the system takes is refused with why; function keys
-  may be pressed alone. Escape, or a click elsewhere, leaves the keys as
-  they were; a button leaves the command with none. A command whose keys
-  were changed has a button that gives back the ones it came with, and
-  "Reset all" gives back every one. The commands the mods that are on give
-  are listed after the browser's, under each mod's name, and take keys the
-  same way. The changes are kept in the settings in the form a mod writes
-  them, and come after the mods'; written by hand there, they may apply in
-  a context only, or run a command with arguments (open an address, go to
-  space 2). What forgets
+  redo) or one the system takes (`Alt+F4`; `⌘Q`, `⌘H`, `⌘M` on a Mac) is
+  refused with why; function keys may be pressed alone. On a Mac the box
+  records Command (`⌘`). Escape, the box's cancel button or a click
+  elsewhere leaves the keys as they were; Backspace, Delete or the box's
+  other button leaves the command with none. A command whose keys were
+  changed has a button that gives back the ones it had before, and "Reset
+  all", at the bottom, asks first and gives back every one. Each change
+  applies at once in every window, and is kept after a restart.
+- Which keys a command has: the user's changes come first, then the mods'
+  keys, then the ones the browser comes with. A command whose keys a mod
+  set says "Set by the … mod" until the user changes them; reset, it has
+  the mod's keys again, and "Reset all" leaves every mod's keys as they
+  are. The changes are kept in `settings.json` under `keys`, in the form a
+  mod writes them (`"ctrl-shift-y": "reader-view"`, `null` for a chord
+  taken away); written by hand there, they may apply in a context only, or
+  run a command with arguments (open an address, go to space 2). What forgets
   all of something (the history, the decisions about permissions, the list
   of downloads, the blocker's count) asks first, and says what is lost:
   none of it can be had back.
@@ -1083,8 +1097,7 @@ version see the [README](../README.md); for how it is built, see
 ## Not built yet
 
 Not built yet: a layout's window material (blur), which is read but not
-drawn; changing the keymap from the settings, which a mod does for now;
-asking macOS that it is the user before a password or a card number is
+drawn; asking macOS that it is the user before a password or a card number is
 shown; Linux.
 On macOS the menus are the system's own, as its users expect of every
 application; on Windows and Linux they are the browser's, as they are in

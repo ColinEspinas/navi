@@ -205,6 +205,39 @@ pub enum Command {
     ShowWelcome,
 }
 
+/// What a command acts on, as the commands are sorted where they are all
+/// listed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum CommandGroup {
+    Tabs,
+    Spaces,
+    Page,
+    Window,
+    /// The browser's own pages and panels: history, downloads, settings.
+    Tools,
+}
+
+impl CommandGroup {
+    /// In the order they are listed.
+    pub const ALL: [CommandGroup; 5] = [
+        CommandGroup::Tabs,
+        CommandGroup::Spaces,
+        CommandGroup::Page,
+        CommandGroup::Window,
+        CommandGroup::Tools,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            CommandGroup::Tabs => "Tabs",
+            CommandGroup::Spaces => "Spaces",
+            CommandGroup::Page => "Page",
+            CommandGroup::Window => "Window",
+            CommandGroup::Tools => "Tools",
+        }
+    }
+}
+
 impl Command {
     /// The commands a person picks by name: all but those that take a
     /// position in the tab list, which are only useful from a key.
@@ -309,6 +342,31 @@ impl Command {
         serde_json::from_value(serde_json::Value::String(name.to_string())).ok()
     }
 
+    /// Where the command is listed among the others, as the shortcuts of
+    /// the settings sort them.
+    pub fn group(self) -> CommandGroup {
+        use Command::*;
+        match self {
+            NewTab | NewPrivateTab | CloseTab | ReopenClosedTab | NextTab | PreviousTab
+            | RecentTab | RecentTabBack | MoveTabEarlier | MoveTabLater | DuplicateTab
+            | RenameTab | TogglePinned | ToggleFavorite | PutTabToSleep | ToggleMuted
+            | SelectTab(_) | SelectLastTab | KeepPeek | ClosePeek | ShowArchive => {
+                CommandGroup::Tabs
+            }
+            NextSpace | PreviousSpace | NewSpace | RenameSpace | DeleteSpace | NewFolder
+            | NewLiveFolder => CommandGroup::Spaces,
+            EditAddress | CopyAddress | Back | Forward | Reload | ReloadFresh | Stop | ZoomIn
+            | ZoomOut | ResetZoom | Print | CapturePage | ShareQrCode | FindInPage | FindNext
+            | FindPrevious | ReaderView | TranslatePage | RestyleSite | PictureInPicture
+            | FillPassword | GoToPrompt | ViewSource | ToggleBlocking | ShowBlocking
+            | ShowSiteSettings | ForgetSite | InstallSiteAsApp | AddWebPanel => CommandGroup::Page,
+            NewPrivateWindow | NewMiniWindow | OpenInSpace | SplitView | UnsplitView
+            | ToggleSidebar | ToggleFullScreen | ToggleChat | ShowCommands => CommandGroup::Window,
+            // What is left opens a page or a panel of the browser's own.
+            _ => CommandGroup::Tools,
+        }
+    }
+
     /// The name shown to the user, in a tooltip or a list of commands.
     pub fn label(self) -> &'static str {
         match self {
@@ -395,5 +453,28 @@ impl Command {
             Command::ShareQrCode => "Share as QR code",
             Command::ShowWelcome => "Show welcome",
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_group_lists_some_commands_and_tools_are_the_browser_s_pages() {
+        for group in CommandGroup::ALL {
+            assert!(
+                Command::LISTED
+                    .iter()
+                    .any(|command| command.group() == group),
+                "{group:?} is empty"
+            );
+        }
+        assert_eq!(Command::NewTab.group(), CommandGroup::Tabs);
+        assert_eq!(Command::NextSpace.group(), CommandGroup::Spaces);
+        assert_eq!(Command::ReaderView.group(), CommandGroup::Page);
+        assert_eq!(Command::ToggleSidebar.group(), CommandGroup::Window);
+        assert_eq!(Command::ShowHistory.group(), CommandGroup::Tools);
+        assert_eq!(Command::OpenSettings.group(), CommandGroup::Tools);
     }
 }
