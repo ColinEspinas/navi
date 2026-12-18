@@ -6,21 +6,20 @@
 //! it tells the shell what the user asked for.
 
 use crate::built_in_page::{COLUMN_MARGIN, COLUMN_WIDTH};
-use crate::site_icons::SiteIcons;
+use crate::site_icons::{self, SiteIcons};
 use browser_core::{
     History, address,
     calendar::{Clock, Period},
 };
 use fndn::{
-    ActiveTheme as _, Button, ButtonSize, ButtonVariant, Column, EmptyState, EmptyStateSize, Icon,
+    ActiveTheme as _, Button, ButtonSize, ButtonVariant, Column, EmptyState, EmptyStateSize,
     IconName, InputGroup, Menu, MenuItem, PageHeader, Select, Shape, Table, TextField,
     TextFieldEvent, tokens,
 };
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FontWeight, Image,
-    InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, StyledImage as _, WeakEntity, Window, div, img,
-    px,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div, px,
 };
 use std::{rc::Rc, sync::Arc};
 
@@ -258,18 +257,7 @@ impl Row {
     /// The row's cells, in the order of the table's columns.
     fn cells(&self, index: usize, page: WeakEntity<HistoryPage>, cx: &App) -> Vec<AnyElement> {
         let colors = cx.theme().colors();
-        let icon = match &self.icon {
-            Some(icon) => img(icon.clone())
-                .flex_none()
-                .size(px(SITE_ICON))
-                .rounded(px(3.))
-                .object_fit(ObjectFit::Contain)
-                .into_any_element(),
-            None => Icon::new(IconName::Globe)
-                .size(px(SITE_ICON))
-                .color(colors.ink_3)
-                .into_any_element(),
-        };
+        let icon = site_icons::mark(self.icon.clone(), SITE_ICON, cx);
         // The row's menu, on a quiet button: forget the page, or its site.
         let forget = Menu::new(
             ("history-row-menu", index),

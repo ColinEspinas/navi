@@ -6,7 +6,7 @@
 //! archive as the shell last gave it. It changes nothing itself: each
 //! button asks the shell.
 
-use crate::site_icons::SiteIcons;
+use crate::site_icons::{self, SiteIcons};
 use crate::{
     built_in_page,
     shell::{Intent, IntentHandler},
@@ -18,13 +18,12 @@ use browser_core::{
 };
 use fndn::{
     ActiveTheme as _, AlertDialog, Button, ButtonSize, ButtonVariant, Card, CardBody, EmptyState,
-    EmptyStateSize, Icon, IconName, InputGroup, PageHeader, Shape, TextField, TextFieldEvent,
-    tokens,
+    EmptyStateSize, IconName, InputGroup, PageHeader, Shape, TextField, TextFieldEvent, tokens,
 };
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Entity, FontWeight,
-    InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, div, img, px,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
 const SITE_ICON: f32 = 16.;
@@ -122,18 +121,7 @@ impl ArchivePage {
         let colors = cx.theme().colors();
         let id = tab.id as usize;
         let site = address::site_of(&tab.url);
-        let icon = match self.icons.get(site) {
-            Some(icon) => img(icon.clone())
-                .flex_none()
-                .size(px(SITE_ICON))
-                .rounded(px(3.))
-                .object_fit(ObjectFit::Contain)
-                .into_any_element(),
-            None => Icon::new(IconName::Globe)
-                .size(px(SITE_ICON))
-                .color(colors.ink_3)
-                .into_any_element(),
-        };
+        let icon = site_icons::mark(self.icons.get(site).cloned(), SITE_ICON, cx);
         // The title brings the tab back, as a link would open it.
         let name = div()
             .id(("archived-name", id))

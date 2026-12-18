@@ -15,6 +15,7 @@ use crate::{
     shell::{Intent, IntentHandler},
     sidebar::{Fold, GLYPH, ROW_GAP, ROW_HEIGHT, ROW_RADIUS, row},
     sidebar_folders::{guides, indent},
+    site_icons,
 };
 use browser_core::session::live_folders::LiveFolderId;
 use fndn::{
@@ -23,9 +24,9 @@ use fndn::{
 };
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, FontWeight, Image, InteractiveElement as _,
-    IntoElement, MouseButton, ObjectFit, ParentElement as _, Pixels, Point, SharedString,
-    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Transformation, Window, div,
-    img, percentage, prelude::FluentBuilder as _, px, svg,
+    IntoElement, MouseButton, ParentElement as _, Pixels, Point, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Transformation, Window, div, percentage,
+    prelude::FluentBuilder as _, px, svg,
 };
 use std::{
     hash::{DefaultHasher, Hash as _, Hasher as _},
@@ -300,17 +301,7 @@ fn item_row(
     let colors = cx.theme().colors();
     let number = item_number(folder, &item.id);
     let key = |part: &'static str| ElementId::NamedInteger(part.into(), number);
-    let icon = match &item.icon {
-        Some(icon) => img(icon.clone())
-            .size(px(GLYPH))
-            .rounded(px(3.))
-            .object_fit(ObjectFit::Contain)
-            .into_any_element(),
-        None => Icon::new(IconName::Globe)
-            .size(px(GLYPH))
-            .color(colors.ink_3)
-            .into_any_element(),
-    };
+    let icon = site_icons::mark(item.icon.clone(), GLYPH, cx);
     let icon = div().opacity(ASLEEP).child(icon);
     let title = item.title.clone();
     let unread = item.unread;

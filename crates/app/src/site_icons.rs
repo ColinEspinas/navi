@@ -17,8 +17,12 @@
 //! of web pages are written, and never one of a private tab.
 
 use browser_core::address;
+use fndn::ActiveTheme as _;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
-use gpui::{Image, ImageFormat};
+use gpui::{
+    AnyElement, App, Image, ImageFormat, IntoElement as _, ObjectFit, Styled as _,
+    StyledImage as _, img, px,
+};
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet, hash_map::Entry},
@@ -232,6 +236,25 @@ impl SiteIcons {
         if waited.recv_timeout(at_most).is_err() {
             log::warn!("the icons of sites were not all written in time");
         }
+    }
+}
+
+/// A site as it is drawn wherever it shows, `size` pixels on a side: its
+/// icon, or, until one is known, the globe. The favorites, the tabs, the
+/// web panels, the tiles of the new-tab page, the live folders and the
+/// lists of pages all draw it so.
+pub fn mark(icon: Option<Arc<Image>>, size: f32, cx: &App) -> AnyElement {
+    match icon {
+        Some(icon) => img(icon)
+            .flex_none()
+            .size(px(size))
+            .rounded(px(3.))
+            .object_fit(ObjectFit::Contain)
+            .into_any_element(),
+        None => fndn::Icon::new(fndn::IconName::Globe)
+            .size(px(size))
+            .color(cx.theme().colors().ink_3)
+            .into_any_element(),
     }
 }
 

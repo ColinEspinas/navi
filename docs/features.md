@@ -10,7 +10,8 @@ version see the [README](../README.md); for how it is built, see
 
 - Tabs in a sidebar that folds to a rail, with site icons and loading state.
   The icons are kept in the profile: after a restart, tabs asleep, favorites
-  and web panels show theirs before their pages load.
+  and web panels show theirs before their pages load. A site whose icon is
+  not known shows a globe, wherever it is drawn.
   The row that opens a tab is the last of the list, under the tabs.
 - The sidebar is made wider or narrower by its inner edge, between 180 and
   480 pixels; the pages follow it as it moves. Dragged near the rail it
