@@ -47,6 +47,41 @@ not ask again; the card lists the clients allowed, each with **Forget**.
 handshake and list of tools by itself, and starts Navi (a normal window)
 when a tool is first called, if control is on.
 
+## The chat in the browser
+
+**Chat with Claude** (Ctrl+E, Cmd+E on a Mac, or the command bar) opens a
+panel on the right of the page. You can drag its edge to make it wider or
+narrower, and double-click the edge to reset the width. The chat runs on
+your own Claude Code, so `claude` has to be installed and signed in. If it
+isn't, the panel links to the install guide. See
+[ADR 0002](adr/0002-chat-through-claude-code.md) for how it works and why.
+
+- **Enter** sends and **Escape** gives the keys back to the page. The
+  composer is one line, so Shift+Enter doesn't add a new line yet.
+- The page in view goes with your message. Its chip above the field turns
+  that off. Type `@` to add other open tabs. Each message shows the tabs
+  that went with it.
+- Tool calls show as short steps, such as "Read the page" or "Clicked
+  “Send”". Click a step to see what the browser answered. When there are
+  three or more steps in a row, they fold under one line.
+- Before it pays, posts, sends a message or deletes something, Claude asks
+  in the chat with **Allow** and **Deny**.
+- When Claude writes a mod, the turn ends with a line naming the mod and
+  an **Open mods** button. The browser picks the change up within a second.
+- **Stop** ends the turn, and **New chat** starts over with a new Claude
+  Code process.
+
+The chat doesn't need **Allow AI tools to control the browser**: that
+setting is for programs outside the browser. Claude Code is started with
+the browser's tools only, through a temporary MCP config. None of its own
+file or shell tools are given, and none of your other MCP servers are
+loaded. Nothing is added to your Claude Code config, and Claude Code saves
+no transcript of the chat. The chat acts in its own window, and a private
+window has no chat.
+
+To try it on a cheaper model, start the browser with `NAVI_CHAT_MODEL`
+set, for example `NAVI_CHAT_MODEL=haiku`.
+
 ## The tools
 
 Tabs are named by the ids `list_tabs` gives; a tool that takes `tab` acts on
@@ -84,8 +119,12 @@ script. A number names an element until the page is read again.
 
 ## What keeps it safe
 
-- **Off by default.** Nothing listens until the switch is on; turning it off
-  stops listening and ends every connection.
+- **Off by default.** Nothing listens until the switch is on or a chat is
+  open. Turning the switch off ends every connection from outside, and
+  outside programs are refused while it is off, even while a chat runs.
+- **The chat is known by its token.** Each conversation has a random token,
+  which reaches its `navi mcp` through the environment. Only a connection
+  with a live token skips the question and is given `ask_user`.
 - **Only the user's account.** `navi mcp` reaches the browser over a named
   pipe on Windows, which only the user's account may open and no other
   machine reaches, and a Unix socket only the user may open elsewhere. Each
