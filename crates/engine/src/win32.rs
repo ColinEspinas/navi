@@ -136,9 +136,15 @@ pub fn hidden_window() -> WindowInfo {
 }
 
 /// What CEF is told to show a page's developer tools in: a window of their
-/// own.
+/// own, in Chrome's style, the only one CEF makes the tools in. Without a
+/// parent: with one, Chrome would make the tools a child of it, inside the
+/// host window. Chrome titles the window itself.
 pub fn tools_window() -> WindowInfo {
-    WindowInfo::default().set_as_popup(sys::HWND(std::ptr::null_mut()), "Developer tools")
+    WindowInfo {
+        runtime_style: RuntimeStyle::CHROME,
+        ..Default::default()
+    }
+    .set_as_popup(sys::HWND(std::ptr::null_mut()), "Developer tools")
 }
 
 /// The window of a browser: null when it has none.

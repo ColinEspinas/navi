@@ -437,9 +437,12 @@ pub fn hidden_window() -> WindowInfo {
 }
 
 /// What CEF is told to show a page's developer tools in: a window of their
-/// own, which CEF makes.
+/// own, which CEF makes, without a parent: CEF makes the tools in Chrome's
+/// style whatever the style of the page, and refuses them a view of the
+/// application's (CEF issue 3294). Chrome titles the window itself.
 pub fn tools_window() -> WindowInfo {
     WindowInfo {
+        runtime_style: RuntimeStyle::CHROME,
         window_name: cef::CefString::from("Developer tools"),
         bounds: cef::Rect {
             x: 0,

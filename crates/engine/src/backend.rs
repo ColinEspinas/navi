@@ -1497,12 +1497,15 @@ fn carry_out(op: Op) {
             from,
         } => continue_download(id, &url, file, from),
         Op::OpenDevTools(page, at) => {
+            // Chromium makes the tools in a window of their own: they are
+            // never docked, as no tab of Chrome's holds the page. The point
+            // is in the page's coordinates, as CEF gave it with the menu.
             if let Some(host) = browser_of(page).and_then(|browser| browser.host()) {
                 let window = platform::tools_window();
                 let at = at.map(|(x, y)| Point { x, y });
                 host.show_dev_tools(
                     Some(&window),
-                    Some(&mut ToolsClient::new()),
+                    Some(&mut ToolsClient::new(page)),
                     Some(&BrowserSettings::default()),
                     at.as_ref(),
                 );
@@ -2101,6 +2104,17 @@ fn opened(url: String, disposition: WindowOpenDisposition, by_user: bool) -> Pag
         url,
         background: disposition == WindowOpenDisposition::NEW_BACKGROUND_TAB,
     }
+}
+
+/// What a link the developer tools open is to the application: a tab
+/// next to the page they inspect, never a window. Only the user opens a
+/// link of the tools'.
+fn opened_from_tools(url: String, disposition: WindowOpenDisposition) -> PageEvent {
+    let disposition = match disposition {
+        WindowOpenDisposition::NEW_BACKGROUND_TAB => disposition,
+        _ => WindowOpenDisposition::NEW_FOREGROUND_TAB,
+    };
+    opened(url, disposition, true)
 }
 
 // Refuses the request it is made for.
@@ -2734,20 +2748,86 @@ wrap_client! {
 
 // The client of a page's developer tools. They are a browser of the
 // engine's as a page is: it must see them closed before it shuts down.
+// They are never a page: no tab or window of the application's holds
+// them, and they close with the page they inspect.
 wrap_client! {
-    struct ToolsClient;
+    struct ToolsClient {
+        page: PageId,
+    }
 
     impl Client {
         fn life_span_handler(&self) -> Option<LifeSpanHandler> {
-            Some(ToolsLifeSpan::new())
+            Some(ToolsLifeSpan::new(self.page))
         }
     }
 }
 
+/// What CEF is told as it makes the developer tools of a browser, from
+/// `on_before_dev_tools_popup`, whatever asked for
+/// them: the engine's [`Op::OpenDevTools`], or Chrome itself.
+///
+/// They get the client of the tools, never the client of the page they
+/// inspect, which CEF would give them otherwise: that client would take
+/// them for the page, and the tab would show the tools in place of it.
+/// And they get a plain window of CEF's own even where the page is in a
+/// view of CEF's: in a view, they would be one more browser to place.
+fn make_tools(
+    page: PageId,
+    client: Option<&mut Option<Client>>,
+    use_default_window: Option<&mut c_int>,
+) {
+    if let Some(client) = client {
+        *client = Some(ToolsClient::new(page));
+    }
+    if let Some(use_default_window) = use_default_window {
+        *use_default_window = 1;
+    }
+}
+
 wrap_life_span_handler! {
-    struct ToolsLifeSpan;
+    struct ToolsLifeSpan {
+        page: PageId,
+    }
 
     impl LifeSpanHandler {
+        /// A link the tools open, as the address of a source they show, is
+        /// opened in a tab next to the page they inspect: left to itself,
+        /// Chrome would open a window of its own for it.
+        fn on_before_popup(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _popup_id: c_int,
+            target_url: Option<&CefString>,
+            _target_frame_name: Option<&CefString>,
+            target_disposition: WindowOpenDisposition,
+            _user_gesture: c_int,
+            _popup_features: Option<&PopupFeatures>,
+            _window_info: Option<&mut WindowInfo>,
+            _client: Option<&mut Option<Client>>,
+            _settings: Option<&mut BrowserSettings>,
+            _extra_info: Option<&mut Option<DictionaryValue>>,
+            _no_javascript_access: Option<&mut c_int>,
+        ) -> c_int {
+            if let Some(url) = target_url.map(CefString::to_string).filter(|url| !url.is_empty()) {
+                send_page(self.page, opened_from_tools(url, target_disposition));
+            }
+            1
+        }
+
+        /// The tools of the tools, which Chrome opens from its own keys.
+        fn on_before_dev_tools_popup(
+            &self,
+            _browser: Option<&mut Browser>,
+            _window_info: Option<&mut WindowInfo>,
+            client: Option<&mut Option<Client>>,
+            _settings: Option<&mut BrowserSettings>,
+            _extra_info: Option<&mut Option<DictionaryValue>>,
+            use_default_window: Option<&mut c_int>,
+        ) {
+            make_tools(self.page, client, use_default_window);
+        }
+
         fn on_after_created(&self, _browser: Option<&mut Browser>) {
             state(|state| state.live_browsers += 1);
         }
@@ -3105,6 +3185,19 @@ wrap_life_span_handler! {
                 send_page(self.page, opened(url, target_disposition, user_gesture != 0));
             }
             1
+        }
+
+        /// CEF is to make the page's developer tools: see [`make_tools`].
+        fn on_before_dev_tools_popup(
+            &self,
+            _browser: Option<&mut Browser>,
+            _window_info: Option<&mut WindowInfo>,
+            client: Option<&mut Option<Client>>,
+            _settings: Option<&mut BrowserSettings>,
+            _extra_info: Option<&mut Option<DictionaryValue>>,
+            use_default_window: Option<&mut c_int>,
+        ) {
+            make_tools(self.page, client, use_default_window);
         }
 
         fn on_after_created(&self, browser: Option<&mut Browser>) {
@@ -5184,6 +5277,23 @@ wrap_keyboard_handler! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_link_of_the_developer_tools_opens_a_tab_never_a_window() {
+        let url = || "https://example.org/app.js".to_string();
+        let tab = |background| PageEvent::OpenRequested {
+            url: url(),
+            background,
+        };
+        let opened = |disposition| opened_from_tools(url(), disposition);
+        assert_eq!(opened(WindowOpenDisposition::NEW_WINDOW), tab(false));
+        assert_eq!(opened(WindowOpenDisposition::NEW_POPUP), tab(false));
+        assert_eq!(
+            opened(WindowOpenDisposition::NEW_FOREGROUND_TAB),
+            tab(false)
+        );
+        assert_eq!(opened(WindowOpenDisposition::NEW_BACKGROUND_TAB), tab(true));
+    }
 
     #[test]
     fn what_is_found_is_counted_from_what_chromium_says() {
