@@ -449,7 +449,7 @@ fn scores(sample: &str) -> Vec<(&'static str, f32)> {
     if kana > 0 && kana * 10 >= (kana + han) {
         return vec![("ja", (kana + han) as f32 / letters as f32)];
     }
-    counts.sort_by(|a, b| b.1.cmp(&a.1));
+    counts.sort_by_key(|count| std::cmp::Reverse(count.1));
     let Some(&(script, count)) = counts.first() else {
         return Vec::new();
     };
@@ -530,7 +530,7 @@ fn cyrillic(sample: &str, share: f32) -> Vec<(&'static str, f32)> {
         ("bg", bulgarian),
         ("ru", russian),
     ];
-    scores.sort_by(|a, b| b.1.cmp(&a.1));
+    scores.sort_by_key(|score| std::cmp::Reverse(score.1));
     let total: usize = scores.iter().map(|(_, count)| count).sum();
     if total == 0 {
         return vec![("ru", share)];

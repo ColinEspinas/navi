@@ -1219,6 +1219,8 @@ mod tests {
         Command::ToggleFavorite,
         Command::ShowArchive,
         Command::RestyleSite,
+        // Neither Chrome nor Firefox teaches one.
+        Command::TranslatePage,
     ];
 
     #[test]

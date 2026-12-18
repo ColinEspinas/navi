@@ -155,6 +155,9 @@ pub enum Command {
     /// Shows the article of the page in view alone, set for reading, or
     /// leaves it.
     ReaderView,
+    /// Translates the page in view into the user's language, on their
+    /// machine, or shows its original.
+    TranslatePage,
 }
 
 impl Command {
@@ -194,6 +197,7 @@ impl Command {
         Command::FindNext,
         Command::FindPrevious,
         Command::ReaderView,
+        Command::TranslatePage,
         Command::RestyleSite,
         Command::ToggleSidebar,
         Command::ToggleFullScreen,
@@ -315,6 +319,7 @@ impl Command {
             Command::RestartInSafeMode => "Restart in safe mode",
             Command::RestyleSite => "Restyle this site",
             Command::ReaderView => "Reader view",
+            Command::TranslatePage => "Translate page",
         }
     }
 }
