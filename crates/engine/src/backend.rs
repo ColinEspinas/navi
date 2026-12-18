@@ -2775,6 +2775,13 @@ wrap_display_handler! {
             }
         }
 
+        /// Chromium tells the address of the link under the pointer, and an
+        /// empty one when the pointer leaves it.
+        fn on_status_message(&self, _browser: Option<&mut Browser>, value: Option<&CefString>) {
+            let value = value.map(CefString::to_string).filter(|value| !value.is_empty());
+            send_page(self.page, PageEvent::LinkHovered(value));
+        }
+
         fn on_loading_progress_change(&self, browser: Option<&mut Browser>, progress: f64) {
             send_page(self.page, PageEvent::Progress(progress as f32));
             if let Some(browser) = browser {

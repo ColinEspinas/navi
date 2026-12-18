@@ -1,82 +1,109 @@
-//! The tabs of a split, side by side in the page area: how a split is made
-//! and left, where its panes are, the divider between them, and how the
-//! panes open and close.
+//! The tabs of a split in the page area: how a split is made and left,
+//! where its panes are, the dividers between them, and how the panes open
+//! and close.
+//!
+//! A split of two to four tabs stands in a row, in a column, or, of four,
+//! in a grid of two rows of two (see [`browser_core::Arrangement`]). A
+//! divider in each gutter resizes the panes on its sides; in a grid one
+//! divider shares the width between the columns and one the height between
+//! the rows.
 //!
 //! The pages of a split are the engine's, which can neither fade them nor
 //! move them smoothly. While a split opens or closes, its panes move as
 //! frames filled with the page's colour, and each page is put in its pane
 //! once the pane is in its place, as the page of a peek is put in its card.
+//! A grid comes and goes at once.
 
 use super::{GUTTER, Intent, IntentHandler, Listing, Shell};
-use browser_core::{BuiltIn, Placement, TabId};
+use browser_core::{Arrangement, BuiltIn, Edge, GridShares, Placement, TabId};
 use fndn::{
     ActiveTheme as _,
     motion::{self, Timing, faded, mix},
     tokens,
 };
 use gpui::{
-    AnyElement, App, AppContext as _, Context, DragMoveEvent, ElementId, EmptyView,
-    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
+    AnyElement, App, AppContext as _, Context, Div, DragMoveEvent, ElementId, EmptyView,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, Point,
     StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div,
     prelude::FluentBuilder as _, px,
 };
+use std::cell::Cell;
 
-/// The narrowest the divider lets a pane be.
+/// The narrowest a divider lets a pane be.
 const LEAST_WIDTH: f32 = 240.;
+/// The shortest a divider lets a pane be.
+const LEAST_HEIGHT: f32 = 160.;
 
-/// What the  keeps of the tabs in the page area from one frame to the
+/// What the shell keeps of the tabs in the page area from one frame to the
 /// next.
 #[derive(Default)]
 pub(super) struct SplitView {
-    /// The tabs in the page area when the window was last drawn, from the
-    /// left, and the share of its width each took.
+    /// The tabs in the page area when the window was last drawn, in their
+    /// order, and the share of their line each took.
     last: Vec<(TabId, f32)>,
     /// The split opening or closing, while it does.
     moving: Option<Moving>,
     /// The panes are in their places: their pages are in them.
     settled: bool,
-    /// The divider is being dragged.
+    /// A divider is being dragged.
     dragging: bool,
+    /// The tab carried over the page area, and the edge it would join the
+    /// tabs in view at: see [`super::split_drop`].
+    pub(super) dropping: Option<(TabId, Edge)>,
+    /// Where the frame of a tab carried over the page area was last drawn,
+    /// as fractions of the area, until it has faded away.
+    pub(super) drop_place: Cell<Option<[f32; 4]>>,
 }
 
 /// A split that opens from one of its tabs, or closes to one of them.
 #[derive(Clone)]
 struct Moving {
-    /// The tabs of the split, from the left, and their shares.
+    /// The tabs of the split, in their order, and their shares.
     panes: Vec<(TabId, f32)>,
     /// The tab shown alone before it opened, or after it closed.
     alone: TabId,
 }
 
+/// How the tabs in the page area stand.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Shape {
+    pub arrangement: Arrangement,
+    /// The shares of a grid's first column and row.
+    pub grid: GridShares,
+}
+
 /// Where the panes of the page area are in a frame.
 pub(super) struct Layout {
-    /// From the left.
+    /// In their order.
     pub panes: Vec<Pane>,
     /// How far the split is open, from 0 to 1: the gutters between the
     /// panes are that much of their width.
     pub open: f32,
     /// The panes are in their places. Until they are, no page is in them.
     pub settled: bool,
+    pub shape: Shape,
 }
 
 /// A pane of the page area.
 pub(super) struct Pane {
     pub tab: TabId,
-    /// The share of the page area's width it takes, against the others'.
+    /// The share of its line it takes, against the others'.
     pub grow: f32,
-    /// Its place among the visible pages of the engine, counted from the
-    /// left. A pane that closes has none: its tab is no longer in view.
+    /// Its place among the visible pages of the engine, in the panes'
+    /// order. A pane that closes has none: its tab is no longer in view.
     pub place: Option<usize>,
 }
 
 impl SplitView {
     /// Where the panes are this frame, `shown` being the tabs in the page
-    /// area from the left with the share each takes. A split that opens
-    /// from the tab that was alone, or closes to one of its tabs, moves to
-    /// its new shape; any other change is there at once.
+    /// area in their order with the share each takes, standing as `shape`
+    /// says. A line that opens from the tab that was alone, or closes to
+    /// one of its tabs, moves to its new shape; any other change is there
+    /// at once.
     pub fn lay_out(
         &mut self,
         shown: Vec<(TabId, f32)>,
+        shape: Shape,
         window: &mut Window,
         cx: &mut App,
     ) -> Layout {
@@ -84,6 +111,7 @@ impl SplitView {
         let (now, last) = (ids(&shown), ids(&self.last));
         if now != last {
             self.moving = match (last.as_slice(), now.as_slice()) {
+                _ if shape.arrangement == Arrangement::Grid => None,
                 ([alone], [_, _, ..]) if now.contains(alone) => Some(Moving {
                     panes: shown.clone(),
                     alone: *alone,
@@ -135,12 +163,14 @@ impl SplitView {
         self.settled = self.moving.is_none();
         if !cx.has_active_drag() {
             self.dragging = false;
+            self.dropping = None;
         }
         self.last = shown;
         Layout {
             panes,
             open,
             settled: self.settled,
+            shape,
         }
     }
 
@@ -170,32 +200,91 @@ impl Layout {
     }
 }
 
-/// What is needed to draw the panes side by side.
-pub(super) struct Row {
+/// What is needed to draw the panes in their places.
+pub(super) struct Panes {
     /// Each pane, as drawn, with its tab and whether the keys are in it.
     pub panes: Vec<(TabId, AnyElement, bool)>,
     pub layout: Layout,
     /// A press in a pane that is not the focused one goes to the shell, and
     /// focuses it: the page under a peek gives the mouse to the shell.
     pub catch_presses: bool,
-    /// The divider is being dragged.
+    /// A divider is being dragged.
     pub dragging: bool,
     pub shell: WeakEntity<Shell>,
     pub on_intent: IntentHandler,
 }
 
-/// The divider between two panes, as GPUI's drag carries it: the tab of the
-/// split it resizes, and the pane on its left.
-struct DraggedDivider {
-    tab: TabId,
-    left: usize,
+/// What the shell is asked about a split, by its dividers and by a tab let
+/// go over the page area.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SplitAsk {
+    /// Give the grid this tab is in these shares of its first column and
+    /// first row.
+    ResizeGrid(TabId, f32, f32),
+    /// Show this tab with the tabs in view, at this edge of the page area.
+    Join(TabId, Edge),
 }
 
-impl Row {
+/// A divider, as GPUI's drag carries it: the tab of the split it resizes,
+/// and which divider it is.
+struct DraggedDivider {
+    tab: TabId,
+    of: Divider,
+}
+
+/// Which divider of a split.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Divider {
+    /// The one after the pane at this place along a line.
+    Line(usize),
+    /// The one between a grid's columns.
+    Columns,
+    /// The one between a grid's rows.
+    Rows,
+}
+
+impl Divider {
+    /// Whether it stands between panes side by side: a line from top to
+    /// bottom, the pointer resizing across it.
+    fn upright(self, arrangement: Arrangement) -> bool {
+        match self {
+            Divider::Line(_) => arrangement != Arrangement::Column,
+            Divider::Columns => true,
+            Divider::Rows => false,
+        }
+    }
+
+    /// Its key among the dividers of the split.
+    fn key(self) -> u64 {
+        match self {
+            Divider::Line(left) => left as u64,
+            Divider::Columns => 100,
+            Divider::Rows => 101,
+        }
+    }
+}
+
+impl Panes {
     /// The panes, with a gutter between each two and the divider in it. A
     /// pane alone is drawn as it is.
     pub fn render(self, window: &mut Window, cx: &mut App) -> AnyElement {
-        let Row {
+        if self.panes.len() == 1 && self.layout.open <= 0. {
+            return self
+                .panes
+                .into_iter()
+                .next()
+                .map(|(_, pane, _)| pane)
+                .unwrap_or_else(|| div().into_any_element());
+        }
+        match self.layout.shape.arrangement {
+            Arrangement::Grid if self.panes.len() == 4 => self.grid(window, cx),
+            _ => self.line(window, cx),
+        }
+    }
+
+    /// The panes in a row or a column.
+    fn line(self, window: &mut Window, cx: &mut App) -> AnyElement {
+        let Panes {
             panes,
             layout,
             catch_presses,
@@ -203,41 +292,40 @@ impl Row {
             shell,
             on_intent,
         } = self;
-        if panes.len() == 1 && layout.open <= 0. {
-            return panes
-                .into_iter()
-                .next()
-                .map(|(_, pane, _)| pane)
-                .unwrap_or_else(|| div().into_any_element());
-        }
-        let colors = cx.theme().colors();
+        let column = layout.shape.arrangement == Arrangement::Column;
         let count = panes.len();
         let grows: Vec<f32> = layout.panes.iter().map(|pane| pane.grow).collect();
         let split_tab = panes.first().map(|(tab, _, _)| *tab);
-        let mut row = div()
-            .id("split-row")
+        let mut line = div()
+            .id("split-line")
             .flex()
             .flex_1()
             .min_w_0()
+            .min_h_0()
             .h_full()
+            .when(column, |line| line.flex_col())
             .on_drag_move::<DraggedDivider>({
                 let on_intent = on_intent.clone();
                 let shell = shell.clone();
                 let grows = grows.clone();
                 move |event: &DragMoveEvent<DraggedDivider>, window, cx| {
                     let dragged = event.drag(cx);
-                    let (tab, left) = (dragged.tab, dragged.left);
+                    let (tab, Divider::Line(left)) = (dragged.tab, dragged.of) else {
+                        return;
+                    };
                     let _ = shell.update(cx, |shell, _| shell.split_view.dragging = true);
-                    let shares = dragged_to(&grows, left, event, count);
+                    let (pointer, origin, size, least) = along(event, column);
+                    let shares = dragged_to(&grows, left, pointer - origin, size, least);
                     on_intent(Intent::ResizeSplit(tab, shares), window, cx);
                 }
             });
         for (at, ((tab, pane, focused), grow)) in panes.into_iter().zip(&grows).enumerate() {
             if at > 0 {
-                row = row.child(divider(
+                line = line.child(divider(
                     split_tab,
-                    at - 1,
+                    Divider::Line(at - 1),
                     count,
+                    layout.shape.arrangement,
                     layout.open,
                     dragging,
                     layout.settled,
@@ -246,93 +334,247 @@ impl Row {
                     cx,
                 ));
             }
-            // The pane the keys are in is ringed as a field with the keys
-            // is, faintly: the ring follows the page's rounded edge.
-            let ring = motion::follow(
-                ElementId::NamedInteger("split-focus".into(), tab.as_u64()),
-                if focused && count > 1 { 1. } else { 0. },
-                Timing::FAST,
+            let mut pane_box = pane_box(
+                tab,
+                pane,
+                focused,
+                count,
+                layout.open,
+                catch_presses,
+                &on_intent,
                 window,
                 cx,
-            ) * layout.open;
-            let mut pane_box = div()
-                .relative()
-                .flex()
+            )
+            .flex_basis(px(0.))
+            .map(|pane| {
+                if column {
+                    pane.w_full().min_h_0()
+                } else {
+                    pane.h_full().min_w_0()
+                }
+            });
+            pane_box.style().flex_grow = Some(grow.max(0.));
+            pane_box.style().flex_shrink = Some(1.);
+            line = line.child(pane_box);
+        }
+        line.into_any_element()
+    }
+
+    /// Four panes in two rows of two.
+    fn grid(self, window: &mut Window, cx: &mut App) -> AnyElement {
+        let Panes {
+            panes,
+            layout,
+            catch_presses,
+            dragging,
+            shell,
+            on_intent,
+        } = self;
+        let GridShares { column, row } = layout.shape.grid;
+        let tab = panes.first().map(|(tab, _, _)| *tab);
+        let arrangement = layout.shape.arrangement;
+        let count = panes.len();
+        let mut boxes: Vec<Div> = panes
+            .into_iter()
+            .map(|(tab, pane, focused)| {
+                pane_box(
+                    tab,
+                    pane,
+                    focused,
+                    count,
+                    layout.open,
+                    catch_presses,
+                    &on_intent,
+                    window,
+                    cx,
+                )
                 .h_full()
                 .min_w_0()
                 .flex_basis(px(0.))
-                .child(pane)
-                .when(ring > 0., |pane| {
-                    pane.child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .rounded(px(tokens::RADIUS_CARD))
-                            .border_1()
-                            .border_color(faded(colors.accent, ring)),
-                    )
-                })
-                .when(!focused && catch_presses, |pane| {
-                    let on_intent = on_intent.clone();
-                    pane.child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .occlude()
-                            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                on_intent(Intent::Activate(tab), window, cx)
-                            }),
-                    )
-                })
-                .when(!focused, |pane| {
-                    // What the shell draws in a pane hears the press too.
-                    let on_intent = on_intent.clone();
-                    pane.capture_any_mouse_down(move |_, window, cx| {
-                        on_intent(Intent::Activate(tab), window, cx)
-                    })
-                });
-            pane_box.style().flex_grow = Some(grow.max(0.));
-            pane_box.style().flex_shrink = Some(1.);
-            row = row.child(pane_box);
+            })
+            .collect();
+        let divider = |of: Divider, window: &mut Window, cx: &mut App| {
+            divider(
+                tab,
+                of,
+                count,
+                arrangement,
+                layout.open,
+                dragging,
+                layout.settled,
+                on_intent.clone(),
+                window,
+                cx,
+            )
+        };
+        let mut rows = Vec::new();
+        for (at, share) in [row, 1. - row].into_iter().enumerate() {
+            let mut cells: Vec<Div> = boxes.drain(..2).collect();
+            cells[0].style().flex_grow = Some(column);
+            cells[1].style().flex_grow = Some(1. - column);
+            let [left, right] = <[Div; 2]>::try_from(cells).unwrap_or_else(|_| unreachable!());
+            // Each row's divider is told from the other's by its row.
+            let mut line = div()
+                .id(ElementId::NamedInteger("split-grid-row".into(), at as u64))
+                .flex()
+                .w_full()
+                .min_h_0()
+                .flex_basis(px(0.))
+                .child(left)
+                .child(divider(Divider::Columns, window, cx))
+                .child(right);
+            line.style().flex_grow = Some(share);
+            if at == 1 {
+                rows.push(divider(Divider::Rows, window, cx));
+            }
+            rows.push(line.into_any_element());
         }
-        row.into_any_element()
+        div()
+            .id("split-grid")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .on_drag_move::<DraggedDivider>(
+                move |event: &DragMoveEvent<DraggedDivider>, window, cx| {
+                    let dragged = event.drag(cx);
+                    let (tab, of) = (dragged.tab, dragged.of);
+                    let upright = of == Divider::Columns;
+                    if !upright && of != Divider::Rows {
+                        return;
+                    }
+                    let _ = shell.update(cx, |shell, _| shell.split_view.dragging = true);
+                    let (pointer, origin, size, least) = along(event, !upright);
+                    let room = (size - GUTTER).max(1.);
+                    let least = (least / room).min(0.5);
+                    let share = ((pointer - origin - GUTTER / 2.) / room).clamp(least, 1. - least);
+                    let (column, row) = if upright {
+                        (share, row)
+                    } else {
+                        (column, share)
+                    };
+                    on_intent(
+                        Intent::Split(SplitAsk::ResizeGrid(tab, column, row)),
+                        window,
+                        cx,
+                    );
+                },
+            )
+            .children(rows)
+            .into_any_element()
     }
 }
 
-/// The shares of the panes once the divider on the right of the pane at
-/// `left` is where the pointer is: the two panes beside it share what they
-/// had between them, neither narrower than a pane is let be.
-fn dragged_to(
-    grows: &[f32],
-    left: usize,
-    event: &DragMoveEvent<DraggedDivider>,
+/// The pane of `tab`, ringed when the keys are in it, and pressed to put
+/// them there.
+#[allow(clippy::too_many_arguments)]
+fn pane_box(
+    tab: TabId,
+    pane: AnyElement,
+    focused: bool,
     count: usize,
-) -> Vec<f32> {
+    open: f32,
+    catch_presses: bool,
+    on_intent: &IntentHandler,
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
+    let colors = cx.theme().colors();
+    // The pane the keys are in is ringed as a field with the keys is,
+    // faintly: the ring follows the page's rounded edge.
+    let ring = motion::follow(
+        ElementId::NamedInteger("split-focus".into(), tab.as_u64()),
+        if focused && count > 1 { 1. } else { 0. },
+        Timing::FAST,
+        window,
+        cx,
+    ) * open;
+    div()
+        .relative()
+        .flex()
+        .child(pane)
+        .when(ring > 0., |pane| {
+            pane.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px(tokens::RADIUS_CARD))
+                    .border_1()
+                    .border_color(faded(colors.accent, ring)),
+            )
+        })
+        .when(!focused && catch_presses, |pane| {
+            let on_intent = on_intent.clone();
+            pane.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .occlude()
+                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                        on_intent(Intent::Activate(tab), window, cx)
+                    }),
+            )
+        })
+        .when(!focused, |pane| {
+            // What the shell draws in a pane hears the press too.
+            let on_intent = on_intent.clone();
+            pane.capture_any_mouse_down(move |_, window, cx| {
+                on_intent(Intent::Activate(tab), window, cx)
+            })
+        })
+}
+
+/// Where the pointer of a divider's drag is along the line it resizes, a
+/// column's when `down`, a row's otherwise: the pointer, where the line
+/// starts, how long it is, and the least a pane takes of it.
+fn along(event: &DragMoveEvent<DraggedDivider>, down: bool) -> (f32, f32, f32, f32) {
+    let (position, bounds) = (event.event.position, event.bounds);
+    if down {
+        (
+            f32::from(position.y),
+            f32::from(bounds.origin.y),
+            f32::from(bounds.size.height),
+            LEAST_HEIGHT,
+        )
+    } else {
+        (
+            f32::from(position.x),
+            f32::from(bounds.origin.x),
+            f32::from(bounds.size.width),
+            LEAST_WIDTH,
+        )
+    }
+}
+
+/// The shares of the panes once the divider after the pane at `left` is at
+/// `pointer`, that far along a line `size` long: the two panes beside it
+/// share what they had between them, neither less than `least` long.
+fn dragged_to(grows: &[f32], left: usize, pointer: f32, size: f32, least: f32) -> Vec<f32> {
+    let count = grows.len();
     let total: f32 = grows.iter().sum::<f32>().max(f32::EPSILON);
     let mut shares: Vec<f32> = grows.iter().map(|grow| grow / total).collect();
     let gutters = GUTTER * (count.saturating_sub(1)) as f32;
-    let room = (f32::from(event.bounds.size.width) - gutters).max(1.);
-    let pointer = f32::from(event.event.position.x - event.bounds.origin.x)
-        - GUTTER * left as f32
-        - GUTTER / 2.;
+    let room = (size - gutters).max(1.);
+    let pointer = pointer - GUTTER * left as f32 - GUTTER / 2.;
     let before: f32 = shares[..left].iter().sum();
     let both = shares[left] + shares[left + 1];
-    let least = (LEAST_WIDTH / room).min(both / 2.);
+    let least = (least / room).min(both / 2.);
     let share = (pointer / room - before).clamp(least, both - least);
     shares[left] = share;
     shares[left + 1] = both - share;
     shares
 }
 
-/// The gutter between the pane at `left` and the next one, and the divider
-/// in it: a hairline that darkens under the pointer and takes the accent
-/// while it is dragged, as fndn's splitter does. A double click shares the
-/// page area evenly again.
+/// The gutter a divider stands in, and the divider: a hairline that darkens
+/// under the pointer and takes the accent while it is dragged, as fndn's
+/// splitter does. A double click shares the room evenly again.
 #[allow(clippy::too_many_arguments)]
 fn divider(
     tab: Option<TabId>,
-    left: usize,
+    of: Divider,
     count: usize,
+    arrangement: Arrangement,
     open: f32,
     dragging: bool,
     settled: bool,
@@ -342,7 +584,7 @@ fn divider(
 ) -> AnyElement {
     let colors = cx.theme().colors();
     let (hovered, on_hover) = motion::hover(
-        ElementId::NamedInteger("split-divider".into(), left as u64),
+        ElementId::NamedInteger("split-divider".into(), of.key()),
         window,
         cx,
     );
@@ -351,36 +593,55 @@ fn divider(
     } else {
         mix(colors.line, colors.ink_3, hovered)
     };
+    let upright = of.upright(arrangement);
     let gutter = div()
-        .id(ElementId::NamedInteger("split-gutter".into(), left as u64))
+        .id(ElementId::NamedInteger("split-gutter".into(), of.key()))
         .relative()
         .flex_none()
-        .h_full()
-        .w(px(GUTTER * open))
-        .bg(crate::material::canvas(cx));
+        .bg(crate::material::canvas(cx))
+        // It stretches across its line: a row of a grid has no height of
+        // its own to take a share of.
+        .map(|gutter| {
+            if upright {
+                gutter.w(px(GUTTER * open))
+            } else {
+                gutter.h(px(GUTTER * open))
+            }
+        });
     let Some(tab) = tab.filter(|_| settled) else {
         return gutter.into_any_element();
     };
+    let middle = (GUTTER - 1.) / 2.;
+    let hairline = div().absolute().bg(rule).map(|line| {
+        if upright {
+            line.top_0().bottom_0().left(px(middle)).w(px(1.))
+        } else {
+            line.left_0().right_0().top(px(middle)).h(px(1.))
+        }
+    });
     gutter
-        .cursor_col_resize()
+        .map(|gutter| {
+            if upright {
+                gutter.cursor_col_resize()
+            } else {
+                gutter.cursor_row_resize()
+            }
+        })
         .on_hover(on_hover)
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .left(px((GUTTER - 1.) / 2.))
-                .w(px(1.))
-                .bg(rule),
-        )
-        .on_drag(DraggedDivider { tab, left }, |_, _, _, cx| {
+        .child(hairline)
+        .on_drag(DraggedDivider { tab, of }, |_, _, _, cx| {
             cx.new(|_| EmptyView)
         })
         .on_click(move |event, window, cx| {
-            if event.click_count() == 2 {
-                let even = vec![1. / count as f32; count];
-                on_intent(Intent::ResizeSplit(tab, even), window, cx);
+            if event.click_count() != 2 {
+                return;
             }
+            let even = match of {
+                Divider::Line(_) => Intent::ResizeSplit(tab, vec![1.; count]),
+                Divider::Columns => Intent::Split(SplitAsk::ResizeGrid(tab, 0.5, f32::NAN)),
+                Divider::Rows => Intent::Split(SplitAsk::ResizeGrid(tab, f32::NAN, 0.5)),
+            };
+            on_intent(even, window, cx);
         })
         .into_any_element()
 }
@@ -389,14 +650,18 @@ fn divider(
 impl Shell {
     /// Shows the active tab beside a new tab, on its right, and opens the
     /// command bar in the new one: where the user says what goes there. A
-    /// tab of a split is split no further.
+    /// split with room takes the new tab at the end of its line.
     pub(super) fn split_with_new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(active) = self.session.active() else {
             return self.settle(window, cx);
         };
         let (active, pinned) = (active.id(), active.is_pinned());
-        if self.session.split_of(active).is_some() {
-            self.tell(active, "Already in a split view", cx);
+        if self
+            .session
+            .split_of(active)
+            .is_some_and(|split| !split.has_room())
+        {
+            self.tell(active, "Split view is full", cx);
             return self.settle(window, cx);
         }
         let tab = self
@@ -406,23 +671,50 @@ impl Shell {
         if pinned {
             self.session.pin(tab);
         }
-        self.session.split(active, tab);
+        self.session.join_split(active, tab, self.line_end(active));
         self.session.activate(tab);
         self.open_bar(Listing::Places, window, cx)
     }
 
-    /// Shows `tab` beside the active tab, on its right, and moves the keys
-    /// to it. On the active tab itself, a new tab is shown beside it.
+    /// Shows `tab` with the active tab, at the end of its split's line or
+    /// on its right, and moves the keys to it. On the active tab itself, a
+    /// new tab is shown beside it.
     pub(super) fn split_with(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
         match self.session.active_id() {
             Some(active) if active == tab => self.split_with_new_tab(window, cx),
             Some(active) => {
-                if self.session.split(active, tab) {
+                if self.session.join_split(active, tab, self.line_end(active)) {
                     self.session.activate(tab);
                 }
                 self.settle(window, cx);
             }
             None => self.settle(window, cx),
+        }
+    }
+
+    /// The edge a tab joins `tab`'s split at to go at the end of its line:
+    /// the bottom of a column, the right of anything else.
+    fn line_end(&self, tab: TabId) -> Edge {
+        match self.session.split_of(tab).map(|split| split.arrangement()) {
+            Some(Arrangement::Column) => Edge::Bottom,
+            _ => Edge::Right,
+        }
+    }
+
+    /// Does what was asked about a split.
+    pub(super) fn on_split(&mut self, asked: SplitAsk) {
+        match asked {
+            SplitAsk::ResizeGrid(tab, column, row) => {
+                self.session.resize_grid(tab, column, row);
+            }
+            SplitAsk::Join(tab, edge) => {
+                self.split_view.dropping = None;
+                if let Some(active) = self.session.active_id()
+                    && self.session.join_split(active, tab, edge)
+                {
+                    self.session.activate(tab);
+                }
+            }
         }
     }
 
@@ -436,13 +728,91 @@ impl Shell {
         }
     }
 
-    /// The tabs in the page area from the left, with the share of its width
-    /// each takes.
-    pub(super) fn shown_with_shares(&self) -> Vec<(TabId, f32)> {
+    /// The tabs in the page area in their order, with the share of their
+    /// line each takes, and how they stand.
+    pub(super) fn shown_with_shares(&self) -> (Vec<(TabId, f32)>, Shape) {
         let shown = self.session.shown_tabs();
         match shown.first().and_then(|tab| self.session.split_of(*tab)) {
-            Some(split) => split.tabs().zip(split.shares()).collect(),
-            None => shown.into_iter().map(|tab| (tab, 1.)).collect(),
+            Some(split) => (
+                split.tabs().zip(split.shares()).collect(),
+                Shape {
+                    arrangement: split.arrangement(),
+                    grid: split.grid().unwrap_or_default(),
+                },
+            ),
+            None => (
+                shown.into_iter().map(|tab| (tab, 1.)).collect(),
+                Shape::default(),
+            ),
         }
+    }
+}
+
+/// Where a pane of a split stands in the page area, as fractions of it:
+/// its left, top, width and height, the gutters left out.
+pub(super) fn pane_place(split: &browser_core::Split, at: usize) -> Option<[f32; 4]> {
+    let shares: Vec<f32> = split.shares().collect();
+    if at >= shares.len() {
+        return None;
+    }
+    let before: f32 = shares[..at].iter().sum();
+    Some(match (split.arrangement(), split.grid()) {
+        (Arrangement::Grid, Some(GridShares { column, row })) => {
+            let (left, width) = if at.is_multiple_of(2) {
+                (0., column)
+            } else {
+                (column, 1. - column)
+            };
+            let (top, height) = if at < 2 { (0., row) } else { (row, 1. - row) };
+            [left, top, width, height]
+        }
+        (Arrangement::Column, _) => [0., before, 1., shares[at]],
+        _ => [before, 0., shares[at], 1.],
+    })
+}
+
+/// The edge of an area `size` large nearest a point at `at` in it.
+pub(super) fn nearest_edge(at: Point<Pixels>, size: gpui::Size<Pixels>) -> Edge {
+    let (x, y) = (f32::from(at.x), f32::from(at.y));
+    let (width, height) = (
+        f32::from(size.width).max(1.),
+        f32::from(size.height).max(1.),
+    );
+    let distances = [
+        (x / width, Edge::Left),
+        (1. - x / width, Edge::Right),
+        (y / height, Edge::Top),
+        (1. - y / height, Edge::Bottom),
+    ];
+    distances
+        .into_iter()
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map_or(Edge::Right, |(_, edge)| edge)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{point, size};
+
+    #[test]
+    fn a_tab_carried_over_the_page_area_joins_at_the_edge_it_is_nearest() {
+        let area = size(px(1000.), px(500.));
+        assert_eq!(nearest_edge(point(px(100.), px(250.)), area), Edge::Left);
+        assert_eq!(nearest_edge(point(px(900.), px(250.)), area), Edge::Right);
+        assert_eq!(nearest_edge(point(px(500.), px(50.)), area), Edge::Top);
+        assert_eq!(nearest_edge(point(px(500.), px(450.)), area), Edge::Bottom);
+    }
+
+    #[test]
+    fn a_divider_dragged_shares_the_two_panes_beside_it_and_no_more() {
+        // Three panes along 1016 pixels, two gutters of 8: 1000 to share.
+        let shares = dragged_to(&[1., 1., 2.], 1, 512., 1016., 100.);
+        assert!((shares[0] - 0.25).abs() < 1e-4, "{shares:?}");
+        assert!((shares[1] - 0.25).abs() < 1e-4, "{shares:?}");
+        assert!((shares[2] - 0.5).abs() < 1e-4, "{shares:?}");
+        // Neither is made less than the least a pane takes.
+        let shares = dragged_to(&[1., 1.], 0, 0., 1008., 240.);
+        assert!((shares[0] - 0.24).abs() < 1e-4, "{shares:?}");
     }
 }

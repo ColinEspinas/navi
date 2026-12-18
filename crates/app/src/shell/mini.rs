@@ -132,6 +132,7 @@ fn fate(command: Command, peeking: bool) -> Fate {
         | Command::ToggleSidebar
         | Command::ViewSource
         | Command::AddWebPanel
+        | Command::RenameTab
         | Command::NextTab
         | Command::PreviousTab
         | Command::RecentTab

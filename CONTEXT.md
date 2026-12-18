@@ -69,8 +69,12 @@ _Avoid_: content area, viewport, webview
 ### Tabs and pages
 
 **Tab**:
-A place the user keeps open: an address, a title and a position in the list. A tab exists whether or not its page is loaded.
+A place the user keeps open: an address, a title and a position in the list. A tab exists whether or not its page is loaded. The user may give it a **Tab name** of their own.
 _Avoid_: window, document
+
+**Tab name**:
+A name the user gave a **Tab**, listed in place of its page's title until they take it back. It stays with the tab as it goes elsewhere, sleeps, is pinned or closed and reopened, and the **Session** keeps it.
+_Avoid_: custom title, alias, label
 
 **Page**:
 A loaded web document, held by the engine. A page belongs to exactly one tab, or to one **Peek**; a tab has at most one page.
@@ -96,7 +100,7 @@ A page shown in a card over the page of the active tab, which stays in view arou
 _Avoid_: preview, popup, modal, overlay, little window
 
 **Split**:
-Tabs of one space shown side by side in the page area, each in its share of it, with a divider between them that resizes them. Going to any of them shows them all; going to another tab leaves the split as it is. Its tabs stay next to each other in the list, and are all pinned or none. Closing one, putting it to sleep or moving it to another space ends the split. The **Session** keeps it, unless one of its tabs is private. Two tabs for now.
+Two to four tabs of one space shown together in the page area, in a row, a column, or four in a grid of two rows of two, each in its share of it, with dividers between them that resize them. Going to any of them shows them all; going to another tab leaves the split as it is. Its tabs stay next to each other in the list, and are all pinned or none. A tab joins it at an edge of the page area; one that leaves it, closed, put to sleep or moved to another space, leaves the others together while they are two or more. The **Session** keeps it, unless one of its tabs is private.
 _Avoid_: split screen, tiling, tab group
 
 **Focused side**:

@@ -94,6 +94,8 @@ pub enum Action {
     SplitWith,
     /// Ends the split the tab is in.
     Unsplit,
+    /// The tab leaves its split, which the others stay in.
+    LeaveSplit,
     /// Moves the tab to this space, after the tabs of its kind there.
     MoveToSpace(SpaceId),
     /// Has the space of the tab claim the site of its address, its links
@@ -105,6 +107,10 @@ pub enum Action {
     BackToPinned,
     /// Makes the address the pinned tab is at its pinned address.
     PinHere,
+    /// Has the user give the tab a name of their own.
+    RenameTab,
+    /// Takes back the name the user gave the tab.
+    ResetTabName,
     /// Changes the name of the folder the menu is about, in its row.
     RenameFolder,
     /// Deletes the folder the menu is about, and closes its tabs.

@@ -37,6 +37,7 @@ mod layout_views;
 mod media;
 mod sleeping;
 mod split;
+mod split_drop;
 
 use crate::{
     address_field::{AddressField, BlockerHere, Shown},
@@ -127,6 +128,7 @@ mod chat;
 mod compact;
 mod favorites;
 mod folders;
+mod hovering;
 mod importing;
 mod invoking;
 mod logins;
@@ -135,6 +137,7 @@ mod reader;
 mod restyle;
 mod spaces;
 mod switching;
+mod tab_names;
 mod web_panels;
 
 /// How many places to go the command bar offers.
@@ -282,9 +285,13 @@ pub enum Intent {
     Close(TabId),
     /// Move this tab to this position among the tabs, counted from 0.
     MoveTab(TabId, usize),
+    /// Something about the name the user gives a tab.
+    TabName(crate::tab_name::TabNameAsk),
     /// Share the page area between the tabs of the split this tab is in
     /// this way, from the left.
     ResizeSplit(TabId, Vec<f32>),
+    /// Something about a split: see [`split::SplitAsk`].
+    Split(split::SplitAsk),
     /// Give the sidebar its own width again, and open it.
     ResetSidebarWidth,
     /// Go to this address, in the active tab.
@@ -605,6 +612,8 @@ pub struct Shell {
     peek_under: Option<TabId>,
     /// The tabs in the page area as they were last drawn, and how they move.
     split_view: split::SplitView,
+    /// The link under the pointer in a page.
+    hovering: hovering::Hovering,
     /// The section of the settings last on show: the settings are found as
     /// they were left.
     settings_section: Section,
@@ -902,6 +911,7 @@ impl Shell {
             peek_leaving: None,
             peek_under: None,
             split_view: split::SplitView::default(),
+            hovering: hovering::Hovering::default(),
             settings_section: Section::default(),
             window_title: String::new(),
             save_scheduled: false,
@@ -1168,6 +1178,12 @@ impl Shell {
                 }
                 self.bar = None;
             }
+            Command::RenameTab => {
+                self.bar = None;
+                if let Some(tab) = active {
+                    self.rename_tab(tab, None, cx);
+                }
+            }
             Command::TogglePinned => {
                 let pinned = self.session.active().map(|tab| tab.is_pinned());
                 match (active, pinned) {
@@ -1295,6 +1311,7 @@ impl Shell {
             Intent::Close(tab) => self.close_tab(tab),
             Intent::MoveTab(tab, position) => self.session.move_to(tab, position),
             Intent::ResizeSplit(tab, shares) => self.session.resize_split(tab, &shares),
+            Intent::Split(asked) => self.on_split(asked),
             Intent::ResetSidebarWidth => {
                 self.sidebar_folded = false;
                 self.sidebar_dragged = None;
@@ -1408,6 +1425,7 @@ impl Shell {
             }
             Intent::OpenTabMenu(tab, at) => self.open_tab_menu(tab, at),
             Intent::Folder(asked) => return self.on_folder(asked, window, cx),
+            Intent::TabName(asked) => return self.on_tab_name(asked, window, cx),
             Intent::ToggleMuted(tab) => self.toggle_muted(tab),
             Intent::ControlMedia(tab, control) => self.control_media(tab, control),
             Intent::OpenSpacesMenu(at) => {
@@ -1822,6 +1840,7 @@ impl Shell {
             PageEvent::Progress(progress) => {
                 self.session.update(tab, PageUpdate::Progress(progress))
             }
+            PageEvent::LinkHovered(link) => self.link_hovered(tab, link, window, cx),
             // The icons are shown wherever their site is named: that of a
             // site seen in a private tab alone would tell of it.
             PageEvent::Icon(_) if private => {}
@@ -2392,7 +2411,7 @@ impl Shell {
         let title = self
             .session
             .active()
-            .map_or(WINDOW_TITLE, |tab| tab.title());
+            .map_or(WINDOW_TITLE, |tab| tab.label());
         // The system lists a private window as such among the others.
         let title = if self.session.is_private() {
             format!("{title} (Private)")
@@ -3097,6 +3116,16 @@ impl Shell {
             Action::ClaimSite(claim) => self.claim_site(tab, claim, cx),
             Action::BackToPinned => self.session.back_to_pin(tab),
             Action::PinHere => self.session.pin_here(tab),
+            Action::RenameTab => {
+                // The card, where it has to be, stands by the menu.
+                let at = self
+                    .menu_last
+                    .as_ref()
+                    .filter(|menu| matches!(menu.about, About::Tab(about) if about == tab))
+                    .map(|menu| menu.at);
+                self.rename_tab(tab, at, cx);
+            }
+            Action::ResetTabName => self.session.reset_tab_name(tab),
             // Offered by the menu of a folder only.
             Action::RenameFolder | Action::DeleteFolder => {}
             Action::AddAsPanel => return self.add_web_panel_of(tab, window, cx),
@@ -3105,6 +3134,9 @@ impl Shell {
             Action::SplitWith => return self.split_with(tab, window, cx),
             Action::Unsplit => {
                 self.session.unsplit(tab);
+            }
+            Action::LeaveSplit => {
+                self.session.leave_split_alone(tab);
             }
             Action::CloseOtherTabs => {
                 // The pinned tabs are kept: each is closed on its own.
@@ -3966,8 +3998,8 @@ impl Render for Shell {
                 });
             })
         };
-        let shown = self.shown_with_shares();
-        let layout = self.split_view.lay_out(shown.clone(), window, cx);
+        let (shown, shape) = self.shown_with_shares();
+        let layout = self.split_view.lay_out(shown.clone(), shape, window, cx);
         // A page that took the whole screen has all of the window: the
         // shell shows nothing around it, nor the pages beside it.
         let whole = self.screen_given
@@ -4290,6 +4322,7 @@ impl Render for Shell {
                     on_peek_area.clone(),
                 )
                 .within(radius)
+                .link(self.link_status(peek.id()))
                 .into_any_element(),
                 whole: peek_whole,
             }
@@ -4404,6 +4437,11 @@ impl Render for Shell {
         for face in faces.iter_mut().chain(&mut favorite_faces) {
             face.under_menu = menu_open;
         }
+        // A tab is named in its row while the sidebar shows its rows.
+        let rows_shown = frame.sidebar.is_some()
+            && !self.sidebar_folded
+            && (docked.is_some() || self.compact.is_shown());
+        self.mark_naming(&mut faces, rows_shown);
         let blocker = in_view.filter(|tab| tab.has_page()).map(|tab| {
             let refused = shared
                 .blocking()
@@ -4603,6 +4641,7 @@ impl Render for Shell {
                 };
                 let page = PageArea::new(content, on_area_at(pane.place))
                     .notice(told)
+                    .link(tab.and_then(|tab| self.link_status(tab.id())))
                     .whole(whole)
                     .moving(!layout.settled)
                     .into_any_element();
@@ -4627,7 +4666,7 @@ impl Render for Shell {
             })
             .collect();
         let page = if active.is_some() {
-            split::Row {
+            let panes = split::Panes {
                 panes,
                 layout,
                 catch_presses: peek.is_some(),
@@ -4635,7 +4674,8 @@ impl Render for Shell {
                 shell: shell.clone(),
                 on_intent: on_intent.clone(),
             }
-            .render(window, cx)
+            .render(window, cx);
+            self.split_drop(panes, shell.clone(), on_intent.clone(), window, cx)
         } else {
             // With no tab, the page area shows where a new one would start.
             PageArea::new(content_of(None, None, false), on_area_at(Some(0)))
@@ -4775,6 +4815,7 @@ impl Render for Shell {
             .children(Forgetting::ALL.map(|forgetting| self.forgetting_dialog(forgetting, cx)))
             .child(self.space_dialogs(cx))
             .child(self.folder_dialogs(cx))
+            .child(self.tab_name_card(cx))
             .child(self.import_dialog(cx))
             // What AI tools do: the bar while one acts, the question before.
             .children(agent_bar)

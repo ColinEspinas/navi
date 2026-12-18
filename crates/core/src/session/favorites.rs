@@ -172,6 +172,7 @@ impl Session {
                     title: saved.title.clone(),
                 }));
                 tab.title = saved.title;
+                tab.name = saved.name.as_deref().and_then(super::tab_name);
                 tab.seen_at = saved.seen_at;
                 self.favorites.push(tab);
                 id

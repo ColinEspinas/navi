@@ -185,6 +185,18 @@ version see the [README](../README.md); for how it is built, see
   copy its address, move it to another space, put it to sleep, close it,
   or close every other tab that is not pinned. The tab in view is
   duplicated with `Ctrl+Shift+K` too, as in Edge.
+- Renaming a tab, as in Arc and Zen: "Rename" in a tab's menu, a double
+  click on its row, or the "Rename tab" command for the tab in view. In the
+  sidebar the row becomes the field, the name all selected; Enter keeps it,
+  Escape leaves it as it was, and a press elsewhere keeps it. A tab with no
+  row to write in (a favorite, a tab of the strip, a sidebar folded or
+  hidden) is named in a small card by where it was asked for. The name
+  shows in place of the page's title in the sidebar, the strip, a
+  favorite's tooltip, the list `Ctrl+Tab` goes through, the window's title
+  and the command bar, which finds the tab by either. It stays as the tab
+  goes elsewhere, sleeps, is pinned, closed and reopened, and is kept with
+  the session. "Reset name" in the menu, or a name of nothing, gives the
+  page's title back.
 - The session is restored on start, with its spaces and the space that was
   shown; only the active tab of that space is loaded, the others stay asleep
   until used.
@@ -221,8 +233,9 @@ version see the [README](../README.md); for how it is built, see
   address. Each is restored, into the space it was in or the one shown if
   that space is gone, or forgotten; the whole archive is cleared at once,
   after asking. It keeps 30 days and 500 tabs at most.
-- Peek: a link clicked with `Shift` held, or "Peek at link" in the page's
-  menu, opens in a card over the page it is on, which stays in view around
+- Peek: a link clicked with `Shift` held, a link the pointer rests on
+  while `Shift` is pressed and held for a moment (as in Arc), or "Peek at
+  link" in the page's menu, opens in a card over the page it is on, which stays in view around
   the card, dimmed. The card names the page and its site, and has a button
   that makes a tab of it (`Ctrl+O`) and one that closes it (Escape, or
   `Ctrl+W`); a press beside the card closes it too. A page in a peek that
@@ -241,24 +254,40 @@ version see the [README](../README.md); for how it is built, see
   kept with the session, nor reopened once closed; a page that says that
   what was done in it may be lost has the user asked before it closes, as
   in a tab.
-- Split view: two tabs side by side in the page area. "Open in split
-  view" in a tab's menu shows that tab on the right of the one in view;
-  "Split with new tab" in the menu of the tab in view, or the "Split view"
-  command (`Alt+Shift+V`), shows a new tab there, with the command bar open in it. The
-  two open from the tab that was alone, and close back to one, in one move;
-  each page is put in its place once its frame is there. A divider between
-  them resizes them, down to a width a page can still be read in, and a
-  double click on it shares the area evenly again. One side is the one the
-  user is on, ringed: the keys, the address field, zoom, find, the commands
-  and a peek are its own, and a press in the other side moves there.
-  Going to either tab shows both; going to another tab leaves the split as
-  it is. The two stand together in the sidebar and the tab strip, framed as
-  one, and move together. "Unsplit view" in the menu of either, or the
-  "Unsplit view" command (`Alt+Shift+U`), shows them one at a time again; closing one, putting
-  it to sleep or moving it to another space does too. A split is of pinned
-  tabs or of others, not both. It is kept with the session, with the share
-  each side has, unless one side is private; a private window splits its
-  tabs too.
+- The address of the link under the pointer, or reached with Tab, is
+  told in a small pill at the bottom left corner of the page, cut short
+  when too long, without `https://`. It fades in as a tooltip does and out
+  faster once the pointer leaves the link, and takes no pointer itself.
+- Split view: two tabs to four in the page area, as in Arc, in a row, in a
+  column, or four in a grid of two rows of two. "Open in split view" in a
+  tab's menu shows that tab at the end of the split in view, or on the
+  right of the tab in view; "Split with new tab" in the menu of the tab in
+  view, or the "Split view" command (`Alt+Shift+V`), shows a new tab there,
+  with the command bar open in it. A tab dragged from the sidebar or the
+  tab strip over the page joins the tabs in view at the edge it is let go
+  nearest: at their side from the left or the right, over or under them
+  from the top or the bottom. While it is carried, a tinted frame shows
+  where its pane would be, gliding from edge to edge (only fading with
+  reduced motion); a fourth tab let go across a line of three makes the
+  grid, and over a full split nothing is shown. Two open from the tab that
+  was alone, and close back to one, in one move; each page is put in its
+  place once its frame is there. A divider between each two panes resizes
+  them, down to a size a page can still be read in, and a double click on
+  it shares the room evenly again; in a grid one divider moves both
+  columns and one both rows. One pane is the one the user is on, ringed:
+  the keys, the address field, zoom, find, the commands and a peek are its
+  own, and a press in another pane moves there. Going to any of its tabs
+  shows them all; going to another tab leaves the split as it is. They
+  stand together in the sidebar and the tab strip, framed as one, and move
+  together. "Remove from split view" in the menu of a tab of a split of
+  three or more takes that tab out and leaves the others together, a grid
+  becoming a row; "Unsplit view" in the menu of any, or the "Unsplit view"
+  command (`Alt+Shift+U`), shows them one at a time again. Closing one,
+  putting it to sleep or moving it to another space takes it out the same
+  way. A split is of pinned tabs or of others, not both. It is kept with
+  the session, with its arrangement and the share of each pane, unless one
+  is private; a version that knows no grid shows one as a row. A private
+  window splits its tabs too.
 
 ## The command bar, the new tab page and the history
 

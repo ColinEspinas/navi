@@ -8,6 +8,7 @@
 //! show.
 
 use crate::find_bar;
+use crate::link_status::LinkStatus;
 use browser_core::TabId;
 use fndn::{
     ActiveTheme as _, ProgressLine, Toast,
@@ -146,6 +147,8 @@ pub struct PageArea {
     moving: bool,
     /// A notice over a built-in page.
     notice: Option<Notice>,
+    /// The link under the pointer in the page, told in its corner.
+    link: Option<LinkStatus>,
     on_area: AreaHandler,
 }
 
@@ -158,6 +161,7 @@ impl PageArea {
             card: None,
             moving: false,
             notice: None,
+            link: None,
             on_area,
         }
     }
@@ -182,6 +186,13 @@ impl PageArea {
     /// site's.
     pub fn notice(mut self, notice: Option<Notice>) -> Self {
         self.notice = notice;
+        self
+    }
+
+    /// The link under the pointer in the page, if there is one, or the
+    /// last one while its pill fades.
+    pub fn link(mut self, link: Option<LinkStatus>) -> Self {
+        self.link = link;
         self
     }
 
@@ -269,6 +280,13 @@ impl RenderOnce for PageArea {
                     let canvas = crate::material::canvas(cx);
                     area.children(Corner::ALL.map(|corner| corner.cover(RADIUS, canvas.into())))
                 })
+                // Drawn over the page and taking no pointer: the page keeps
+                // the link it is over.
+                .children(
+                    self.link.and_then(|link| {
+                        crate::link_status::pill(link, key("page-link"), window, cx)
+                    }),
+                )
                 // A notice is told under what floats in the same corner.
                 .children(notice.and_then(|notice| {
                     let under = if floating.is_some() {

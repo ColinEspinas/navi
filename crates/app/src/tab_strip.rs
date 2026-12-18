@@ -634,10 +634,19 @@ fn strip_tab(
         .on_hover(on_hover)
         .when(titled && !leaving, |tab| tab.child(close))
         .when(!leaving, |tab| {
+            // A second click names the tab, in the card by the pointer:
+            // the strip has no room to write in.
             let activate = {
                 let on_intent = on_intent.clone();
-                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                    on_intent(Intent::Activate(id), window, cx)
+                move |event: &ClickEvent, window: &mut Window, cx: &mut App| match event
+                    .click_count()
+                {
+                    2 => {
+                        let at = window.mouse_position();
+                        let asked = crate::tab_name::TabNameAsk::Rename(id, Some(at));
+                        on_intent(Intent::TabName(asked), window, cx)
+                    }
+                    _ => on_intent(Intent::Activate(id), window, cx),
                 }
             };
             tab.when(hinted, |tab| {
