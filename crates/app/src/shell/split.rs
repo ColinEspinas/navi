@@ -656,6 +656,12 @@ impl Shell {
             return self.settle(window, cx);
         };
         let (active, pinned) = (active.id(), active.is_pinned());
+        // A favorite is no space's tab: there is no split for it to be in,
+        // and a new tab would only open alone.
+        if self.session.is_favorite(active) {
+            self.tell(active, "A favorite can't be split", cx);
+            return self.settle(window, cx);
+        }
         if self
             .session
             .split_of(active)
