@@ -1,6 +1,13 @@
 {
   "releases": [
     {
+      "version": "0.2.2",
+      "date": "2026-12-18",
+      "changes": [
+        "Right-click a space’s icon to edit or delete that space, without going to it."
+      ]
+    },
+    {
       "version": "0.2.1",
       "date": "2026-12-18",
       "changes": [
