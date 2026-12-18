@@ -13,6 +13,12 @@ pub enum Command {
     /// Opens a private window: another window of the browser, whose every
     /// tab is private and which closes with its last tab.
     NewPrivateWindow,
+    /// Opens a mini window: a small window of its own, on one page, with
+    /// the command bar open to say which.
+    NewMiniWindow,
+    /// Moves the page of the mini window it is run in to the main window,
+    /// as a tab of the space shown there, and closes the mini window.
+    OpenInSpace,
     CloseTab,
     ReopenClosedTab,
     NextTab,
@@ -33,6 +39,9 @@ pub enum Command {
     /// Opens a tab on the address of the active tab, next to it, and goes
     /// to it. A built-in page is open once and is not duplicated.
     DuplicateTab,
+    /// Has the user give the active tab a name of their own, shown in
+    /// place of what its page is called.
+    RenameTab,
     /// Pins the active tab, or unpins it when it is pinned.
     TogglePinned,
     /// Makes the active tab a favorite, shown in every space, or takes it
@@ -50,7 +59,8 @@ pub enum Command {
     /// picture, in a window of its own over the others, or brings it back.
     PictureInPicture,
     /// Shows the active tab side by side with a new tab, whose command bar
-    /// opens: the two make a split. A tab of a split is split no further.
+    /// opens: the two make a split. A split with room takes the new tab at
+    /// the end of its line.
     SplitView,
     /// Ends the split the active tab is in: it is shown alone again, and
     /// the other tabs stay where they are.
@@ -86,6 +96,14 @@ pub enum Command {
     /// Shows the tabs that were closed, by the user or because they went
     /// unseen, to bring one back.
     ShowArchive,
+    /// Asks what browsing data to clear, and over how long a time: the
+    /// history, cookies and site data, the cache, the downloads list, the
+    /// permissions.
+    ClearBrowsingData,
+    /// Asks whether to forget the site of the page in view, and forgets
+    /// it: its history, its cookies and site data in every storage, its
+    /// permissions.
+    ForgetSite,
     /// Shows the files kept from pages, or puts them away.
     ShowDownloads,
     /// Has the blocker leave the site of the active tab alone, or stop
@@ -104,6 +122,9 @@ pub enum Command {
     /// Shows what the blocker does on the page of the active tab, or hides
     /// it again.
     ShowBlocking,
+    /// Shows what the user chose for the site of the active tab's page,
+    /// or hides it again.
+    ShowSiteSettings,
     /// Brings the keys to the permission prompt of the active tab's page,
     /// or gives them back to the page.
     GoToPrompt,
@@ -136,6 +157,8 @@ pub enum Command {
     FillPassword,
     /// Shows the saved logins, on a page of their own.
     ShowPasswords,
+    /// Shows the saved addresses and cards, on a page of their own.
+    ShowAutofill,
     /// Shows the mods, on a page of their own.
     ShowMods,
     /// Shows the extensions, on Chrome's page of them, where they are
@@ -149,6 +172,8 @@ pub enum Command {
     ShowAllDownloads,
     /// Opens the chat with Claude beside the page, or puts it away.
     ToggleChat,
+    /// Keeps the site of the page in view as a web panel, and opens it.
+    AddWebPanel,
     /// Quits, and starts again with none of the user's mods and none of
     /// their changes to the keys, until the next normal start.
     RestartInSafeMode,
@@ -158,6 +183,23 @@ pub enum Command {
     /// Shows the article of the page in view alone, set for reading, or
     /// leaves it.
     ReaderView,
+    /// Translates the page in view into the user's language, on their
+    /// machine, or shows its original.
+    TranslatePage,
+    /// Offers to install the site of the page in view as an app: one that
+    /// opens in a window of its own, from the system's menu of programs.
+    InstallSiteAsApp,
+    /// Shows the installed apps, on a page of their own.
+    ShowApps,
+    /// Keeps the page in view as a picture: an area of it drawn over it,
+    /// what of it is in view, or all of it.
+    CapturePage,
+    /// Shows the address of the page in view as a QR code, to open it on a
+    /// phone.
+    ShareQrCode,
+    /// Shows the welcome a new profile opens on again: bringing tabs from
+    /// another browser, the default browser, the layout.
+    ShowWelcome,
 }
 
 impl Command {
@@ -167,6 +209,7 @@ impl Command {
         Command::NewTab,
         Command::NewPrivateTab,
         Command::NewPrivateWindow,
+        Command::NewMiniWindow,
         Command::CloseTab,
         Command::ReopenClosedTab,
         Command::NextTab,
@@ -176,6 +219,7 @@ impl Command {
         Command::MoveTabEarlier,
         Command::MoveTabLater,
         Command::DuplicateTab,
+        Command::RenameTab,
         Command::TogglePinned,
         Command::ToggleFavorite,
         Command::PutTabToSleep,
@@ -193,10 +237,13 @@ impl Command {
         Command::EditAddress,
         Command::CopyAddress,
         Command::Print,
+        Command::CapturePage,
+        Command::ShareQrCode,
         Command::FindInPage,
         Command::FindNext,
         Command::FindPrevious,
         Command::ReaderView,
+        Command::TranslatePage,
         Command::RestyleSite,
         Command::ToggleSidebar,
         Command::ToggleFullScreen,
@@ -217,17 +264,25 @@ impl Command {
         Command::ClosePeek,
         Command::ShowHistory,
         Command::ShowArchive,
+        Command::ClearBrowsingData,
+        Command::ForgetSite,
         Command::ShowDownloads,
         Command::ShowAllDownloads,
         Command::FillPassword,
         Command::ShowPasswords,
+        Command::ShowAutofill,
         Command::ShowMods,
         Command::ShowExtensions,
         Command::AddMod,
         Command::ShowPrivacyReport,
         Command::ToggleChat,
+        Command::AddWebPanel,
+        Command::InstallSiteAsApp,
+        Command::ShowApps,
         Command::OpenSettings,
+        Command::ShowSiteSettings,
         Command::ShowCommands,
+        Command::ShowWelcome,
         Command::RestartInSafeMode,
     ];
 
@@ -262,6 +317,8 @@ impl Command {
             Command::NewTab => "New tab",
             Command::NewPrivateTab => "New private tab",
             Command::NewPrivateWindow => "New private window",
+            Command::NewMiniWindow => "New mini window",
+            Command::OpenInSpace => "Open in space",
             Command::CloseTab => "Close tab",
             Command::ReopenClosedTab => "Reopen closed tab",
             Command::NextTab => "Next tab",
@@ -271,6 +328,7 @@ impl Command {
             Command::MoveTabEarlier => "Move tab earlier",
             Command::MoveTabLater => "Move tab later",
             Command::DuplicateTab => "Duplicate tab",
+            Command::RenameTab => "Rename tab",
             Command::TogglePinned => "Pin or unpin tab",
             Command::ToggleFavorite => "Toggle favorite",
             Command::PutTabToSleep => "Put tab to sleep",
@@ -302,9 +360,12 @@ impl Command {
             Command::OpenSettings => "Settings",
             Command::ShowHistory => "History",
             Command::ShowArchive => "Archived tabs",
+            Command::ClearBrowsingData => "Clear browsing data",
+            Command::ForgetSite => "Forget this site",
             Command::ShowDownloads => "Downloads",
             Command::ToggleBlocking => "Toggle blocking on this site",
             Command::ShowBlocking => "Show what's blocked",
+            Command::ShowSiteSettings => "Site settings",
             Command::GoToPrompt => "Go to page prompt",
             Command::ClosePeek => "Close peek",
             Command::KeepPeek => "Keep peek as tab",
@@ -317,15 +378,23 @@ impl Command {
             Command::ImportFromBrowser => "Import from a browser",
             Command::FillPassword => "Fill password",
             Command::ShowPasswords => "Passwords",
+            Command::ShowAutofill => "Addresses and cards",
             Command::ShowMods => "Mods",
             Command::ShowExtensions => "Extensions",
             Command::AddMod => "Add mod",
             Command::ShowPrivacyReport => "Privacy report",
             Command::ShowAllDownloads => "All downloads",
             Command::ToggleChat => "Chat with Claude",
+            Command::AddWebPanel => "Add this site as a panel",
             Command::RestartInSafeMode => "Restart in safe mode",
             Command::RestyleSite => "Restyle this site",
             Command::ReaderView => "Reader view",
+            Command::TranslatePage => "Translate page",
+            Command::InstallSiteAsApp => "Install this site as an app",
+            Command::ShowApps => "Apps",
+            Command::CapturePage => "Capture page",
+            Command::ShareQrCode => "Share as QR code",
+            Command::ShowWelcome => "Show welcome",
         }
     }
 }

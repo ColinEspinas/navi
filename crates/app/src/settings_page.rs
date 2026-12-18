@@ -14,17 +14,19 @@
 //! undone and asks first.
 
 mod ai_tools;
-mod choices;
+pub(crate) mod choices;
 mod group;
+mod saved;
 mod shortcuts;
+mod translation;
 
 use crate::{
     blocking::{Blocking, Status},
-    built_in_page, history_page,
+    built_in_page,
     profile_mods::StoppedViews,
     setting_row::SettingRow,
     shell::{Forgetting, Intent, IntentHandler},
-    sidebar,
+    sidebar, site_panel,
     updating::Status as UpdateStatus,
 };
 use browser_core::{
@@ -35,14 +37,16 @@ use browser_core::{
     calendar::Clock,
     dns::{DnsServer, SecureDns},
     layouts::{Arranged, Availability, OptionKind, OptionValue, WindowLayout},
+    links_from_apps::LinksFromApps,
     mods::Mods,
     recent_tabs::CtrlTab,
     settings::{Appearance, Languages, Motion},
+    site_settings::{SiteChoices, SiteSettings},
     sleep::SleepAfter,
 };
 use choices::{Choices, window_picture};
 use fndn::{
-    ActiveTheme as _, AlertDialog, Button, ButtonSize, ButtonVariant, GlideList, Icon, IconName,
+    ActiveTheme as _, Button, ButtonSize, ButtonVariant, Collapsible, GlideList, Icon, IconName,
     InputGroup, Mode, SegmentedControl, Select, Shape, Switch, TextField, tokens,
 };
 use gpui::{
@@ -54,6 +58,7 @@ use group::Group;
 
 pub use ai_tools::AiTools;
 use std::{rc::Rc, sync::Arc};
+pub use translation::TranslationReport;
 
 const SELECT_WIDTH: f32 = 176.;
 /// The list of sections, as wide as the sidebar's rows need for their names.
@@ -174,14 +179,17 @@ pub struct SettingsPage {
     /// Whether Navi is the system's browser; `None` where it cannot be told.
     default_browser: Option<bool>,
     blocking: BlockingReport,
-    /// The sites the user decided permissions for, in the order of the
+    /// The sites with settings of their own, in the order of the
     /// alphabet.
     decided: Vec<Decided>,
+    permissions: Permissions,
     /// The keys in force, and the ones before the user's changes.
     keymap: Keymap,
     base_keymap: Keymap,
     /// What is said of the AI tools that may control the browser.
     ai_tools: AiTools,
+    /// The models kept for translating pages.
+    translations: TranslationReport,
     on_intent: IntentHandler,
 }
 
@@ -214,11 +222,36 @@ fn missing_row(arranged: &Arranged) -> Option<SettingRow> {
     ))
 }
 
-/// What the user decided about the permissions of one site.
+/// What the user chose for one site with settings of its own.
 struct Decided {
     site: SharedString,
-    /// Each permission with its decision, in one line.
+    /// Each permission with its decision, and what else differs from the
+    /// defaults, in one line.
     decisions: SharedString,
+    choices: SiteChoices,
+}
+
+/// The sites with settings of their own: permissions decided, or other
+/// choices than the defaults, in the order of the alphabet.
+fn decided(permissions: &Permissions, sites: &SiteSettings) -> Vec<Decided> {
+    let mut named: Vec<&str> = permissions.sites().chain(sites.sites()).collect();
+    named.sort_unstable();
+    named.dedup();
+    named
+        .into_iter()
+        .map(|site| {
+            let choices = sites.choices(site);
+            let said: Vec<String> = [permissions.summary(site), choices.summary()]
+                .into_iter()
+                .filter(|said| !said.is_empty())
+                .collect();
+            Decided {
+                site: site.to_string().into(),
+                decisions: said.join(" · ").into(),
+                choices,
+            }
+        })
+        .collect()
 }
 
 impl SettingsPage {
@@ -260,18 +293,21 @@ impl SettingsPage {
             updates: UpdateStatus::NotChecked,
             default_browser: None,
             blocking,
-            decided: permissions
-                .sites()
-                .map(|site| Decided {
-                    site: site.to_string().into(),
-                    decisions: permissions.summary(site).into(),
-                })
-                .collect(),
+            decided: decided(permissions, &SiteSettings::default()),
+            permissions: permissions.clone(),
             keymap: keymap.clone(),
             base_keymap: keymap.clone(),
             ai_tools: AiTools::default(),
+            translations: TranslationReport::default(),
             on_intent,
         }
+    }
+
+    /// Says what the user chose for sites beyond their permissions: those
+    /// sites are listed with the others.
+    pub fn site_settings(mut self, sites: &SiteSettings) -> Self {
+        self.decided = decided(&self.permissions, sites);
+        self
     }
 
     /// Says what the keys were before the user changed them: the ones the
@@ -397,6 +433,20 @@ impl SettingsPage {
                 |select, choice| select.option(choice.label()),
             )
             .on_change(self.change(|settings, choice| settings.ctrl_tab = CtrlTab::ALL[choice]));
+        let links =
+            LinksFromApps::ALL
+                .iter()
+                .fold(
+                    Select::new(
+                        "links-from-apps",
+                        position(&LinksFromApps::ALL, self.settings.links_from_apps),
+                        px(SELECT_WIDTH),
+                    ),
+                    |select, choice| select.option(choice.label()),
+                )
+                .on_change(self.change(|settings, choice| {
+                    settings.links_from_apps = LinksFromApps::ALL[choice]
+                }));
         let archive = ArchiveAfter::ALL
             .iter()
             .fold(
@@ -421,7 +471,15 @@ impl SettingsPage {
                 )]
                 .into_iter()
                 .chain(self.default_browser_row())
-                .chain([self.import_row()])
+                .chain([
+                    SettingRow::new(
+                        "Links from other apps open in",
+                        "A small window shows just the page, to read and close or to \
+                         open in your space. Sites a space claims always open there.",
+                        links,
+                    ),
+                    self.import_row(),
+                ])
                 .collect(),
             ),
             card(
@@ -488,6 +546,7 @@ impl SettingsPage {
                     languages,
                 )],
             ),
+            self.translation_card(),
         ]
     }
 
@@ -891,39 +950,66 @@ impl SettingsPage {
         cards
     }
 
-    /// The card of the permissions: what the user decided for each site,
-    /// and the buttons that have it forgotten.
-    fn permissions(&self) -> AnyElement {
-        let card_of =
-            |description: &'static str| Group::new().title("Permissions").description(description);
+    /// The card of the sites' settings: each site with settings of its
+    /// own, which unfolds to change them or reset them, and the button
+    /// that resets them all.
+    fn permissions(&self, cx: &App) -> AnyElement {
+        let card_of = |description: &'static str| {
+            Group::new().title("Site settings").description(description)
+        };
         // As the card of what was refused: with nothing to list, its header
         // says so.
         if self.decided.is_empty() {
-            return card_of("No site has asked yet.").into_any_element();
+            return card_of("No site has settings of its own yet.").into_any_element();
         }
-        let mut rows: Vec<SettingRow> = self
+        let line = cx.theme().colors().line_soft;
+        let sites: Vec<AnyElement> = self
             .decided
             .iter()
             .enumerate()
             .map(|(place, decided)| {
                 let (site, on_intent) = (decided.site.to_string(), self.on_intent.clone());
-                SettingRow::new(
-                    decided.site.clone(),
-                    decided.decisions.clone(),
+                // Changes are made for the site, whatever its page.
+                let url = format!("https://{site}/");
+                let mut rows = site_panel::site_rows(
+                    &format!("settings-site-{place}"),
+                    &url,
+                    decided.choices,
+                    &self.permissions,
+                    &self.on_intent,
+                );
+                rows.push(SettingRow::new(
+                    "Reset",
+                    "Back to the defaults. The site asks again.",
                     Button::new(("forget-permissions", place))
-                        .label("Forget")
+                        .label("Reset")
                         .size(ButtonSize::Sm)
                         .shape(Shape::Rounded)
                         .on_click(move |_, window, cx| {
                             on_intent(Intent::ForgetPermissions(site.clone()), window, cx)
                         }),
-                )
+                ));
+                let last = rows.len() - 1;
+                div()
+                    .border_b_1()
+                    .border_color(line)
+                    .child(
+                        Collapsible::new(("settings-site", place), decided.site.clone())
+                            .meta(decided.decisions.clone())
+                            .inset(tokens::SPACE_3)
+                            .children(
+                                rows.into_iter()
+                                    .enumerate()
+                                    .map(|(at, row)| row.dense().divided(at < last)),
+                            ),
+                    )
+                    .into_any_element()
             })
             .collect();
         let on_intent = self.on_intent.clone();
-        rows.push(SettingRow::new(
+        let reset_all = SettingRow::new(
             "Reset all",
-            "Every site asks again.",
+            "Every site has the defaults and asks again.",
             Button::new("forget-all-permissions")
                 .label("Reset all")
                 .size(ButtonSize::Sm)
@@ -931,8 +1017,11 @@ impl SettingsPage {
                 .on_click(move |_, window, cx| {
                     on_intent(Intent::AskToForget(Forgetting::Decisions), window, cx)
                 }),
-        ));
-        card(card_of("What you allowed or blocked for each site."), rows)
+        );
+        card_of("Sites with their own settings.")
+            .children(sites)
+            .child(reset_all)
+            .into_any_element()
     }
 
     /// The card of the app links: the schemes the user has opened without
@@ -1154,53 +1243,31 @@ impl SettingsPage {
 
     fn privacy(&self, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
         let remembered = self.pages_remembered;
-        let confirming = window.use_keyed_state("confirming-clear-history", cx, |_, _| false);
-        let is_confirming = *confirming.read(cx);
-        let confirm = |to: bool| {
-            let confirming = confirming.clone();
-            move |cx: &mut App| {
-                confirming.update(cx, |confirming, cx| {
-                    *confirming = to;
-                    cx.notify();
-                })
-            }
-        };
-        let show_history = {
+        let run = |command: Command| {
             let on_intent = self.on_intent.clone();
             move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                on_intent(Intent::Run(Command::ShowHistory), window, cx)
+                on_intent(Intent::Run(command), window, cx)
             }
         };
-        let dialog = AlertDialog::new("confirm-clear-history", is_confirming)
-            .title("Clear history?")
-            .description(history_page::clearing_does(remembered))
-            .action("Clear history")
-            .danger()
-            .on_cancel({
-                let close = confirm(false);
-                move |_, cx| close(cx)
-            })
-            .on_action({
-                let (close, on_intent) = (confirm(false), self.on_intent.clone());
-                move |window, cx| {
-                    close(cx);
-                    on_intent(Intent::ClearHistory, window, cx);
-                }
-            });
+        let quit = self.settings.clear_on_quit;
+        let clear_cookies_on_quit =
+            self.change(|settings, on| settings.clear_on_quit.cookies = on == 1);
+        let clear_history_on_quit =
+            self.change(|settings, on| settings.clear_on_quit.history = on == 1);
         let mut cards = self.blocking();
         cards.extend([
             self.cookies(),
             self.connections(window, cx),
-            self.permissions(),
+            self.permissions(cx),
             self.app_links(),
+            self.passwords_and_autofill(),
             // What the browser keeps of where you went, on this computer
             // only. Clearing is the one red-edged button: the filled red is
             // kept for the dialog, where it is decided.
             card(
                 Group::new()
                     .title("Browsing data")
-                    .description("Kept on this computer only.")
-                    .child(dialog),
+                    .description("Kept on this computer only."),
                 vec![
                     SettingRow::new(
                         "History",
@@ -1213,27 +1280,60 @@ impl SettingsPage {
                             .label("Show")
                             .size(ButtonSize::Sm)
                             .shape(Shape::Rounded)
-                            .on_click(show_history),
+                            .on_click(run(Command::ShowHistory)),
                     ),
                     self.downloads(),
                     SettingRow::new(
-                        "Clear history",
-                        "Removes every visited page. Tabs, cookies and site data stay.",
-                        Button::new("clear-history")
-                            .label("Clear history")
+                        "Clear browsing data",
+                        "History, cookies, cache and more, for a time range you choose.",
+                        Button::new("clear-browsing-data")
+                            .label("Clear…")
                             .size(ButtonSize::Sm)
                             .shape(Shape::Rounded)
                             .variant(ButtonVariant::DangerOutline)
-                            .disabled(remembered == 0)
-                            .on_click({
-                                let open = confirm(true);
-                                move |_, _, cx| open(cx)
-                            }),
+                            .on_click(run(Command::ClearBrowsingData)),
+                    ),
+                    SettingRow::new(
+                        "Clear cookies and site data on quit",
+                        "Signs you out of every site each time you quit.",
+                        Switch::new("clear-cookies-on-quit", quit.cookies).on_change(
+                            move |on, window, cx| {
+                                clear_cookies_on_quit(usize::from(on), window, cx)
+                            },
+                        ),
+                    ),
+                    SettingRow::new(
+                        "Clear history on quit",
+                        "Visited pages and archived tabs go each time you quit.",
+                        Switch::new("clear-history-on-quit", quit.history).on_change(
+                            move |on, window, cx| {
+                                clear_history_on_quit(usize::from(on), window, cx)
+                            },
+                        ),
                     ),
                 ],
             ),
         ]);
         cards
+    }
+
+    /// The way to the list of the installed apps.
+    fn apps_card(&self) -> AnyElement {
+        let on_intent = self.on_intent.clone();
+        card(
+            Group::new().title("Apps"),
+            vec![SettingRow::new(
+                "Installed apps",
+                "Sites that open in their own window.",
+                Button::new("open-apps")
+                    .label("Open")
+                    .size(ButtonSize::Sm)
+                    .shape(Shape::Rounded)
+                    .on_click(move |_, window, cx| {
+                        on_intent(Intent::Run(Command::ShowApps), window, cx)
+                    }),
+            )],
+        )
     }
 }
 
@@ -1244,6 +1344,7 @@ impl RenderOnce for SettingsPage {
         let cards = match section {
             Section::General => {
                 let mut cards = self.general();
+                cards.push(self.apps_card());
                 cards.push(self.ai_tools_card(window, cx));
                 cards
             }
@@ -1401,5 +1502,52 @@ fn ctrl_tab_label() -> &'static str {
         "Control-Tab goes to"
     } else {
         "Ctrl+Tab goes to"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use browser_core::permissions::{Decision, Permission};
+
+    #[test]
+    fn a_site_is_listed_once_with_all_that_is_its_own() {
+        let mut permissions = Permissions::default();
+        permissions.decide("https://b.example/", Permission::Camera, Decision::Allowed);
+        permissions.decide(
+            "https://a.example/",
+            Permission::Location,
+            Decision::Refused,
+        );
+        let mut sites = SiteSettings::default();
+        sites.set(
+            "https://b.example/",
+            SiteChoices {
+                javascript: false,
+                ..SiteChoices::default()
+            },
+        );
+        sites.set(
+            "https://c.example/",
+            SiteChoices {
+                popups: true,
+                ..SiteChoices::default()
+            },
+        );
+        let listed: Vec<(String, String)> = decided(&permissions, &sites)
+            .into_iter()
+            .map(|decided| (decided.site.to_string(), decided.decisions.to_string()))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                ("a.example".to_string(), "Location blocked".to_string()),
+                (
+                    "b.example".to_string(),
+                    "Camera allowed · JavaScript off".to_string()
+                ),
+                ("c.example".to_string(), "Pop-ups allowed".to_string()),
+            ]
+        );
     }
 }

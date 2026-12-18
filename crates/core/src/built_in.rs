@@ -16,12 +16,19 @@ pub enum BuiltIn {
     Archive,
     /// The logins the browser saved.
     Passwords,
+    /// The addresses and cards the browser saved.
+    Autofill,
     /// The mods: the user's, and the ones the browser comes with.
     Mods,
     /// What the blocker kept out.
     PrivacyReport,
     /// Every file the user downloaded, in full.
     Downloads,
+    /// The sites installed as apps.
+    Apps,
+    /// What a new profile opens on: bringing tabs from another browser,
+    /// the default browser, the layout. Shown again by its command.
+    Welcome,
     /// A view of a mod shown as a page: its address names the mod and the
     /// view, as [`mod_page`] reads it.
     ModPage,
@@ -43,15 +50,18 @@ pub fn mod_page(url: &str) -> Option<(&str, &str)> {
 }
 
 impl BuiltIn {
-    const ALL: [BuiltIn; 8] = [
+    const ALL: [BuiltIn; 11] = [
         BuiltIn::NewTab,
         BuiltIn::Settings,
         BuiltIn::History,
         BuiltIn::Archive,
         BuiltIn::Passwords,
+        BuiltIn::Autofill,
         BuiltIn::Mods,
         BuiltIn::PrivacyReport,
         BuiltIn::Downloads,
+        BuiltIn::Apps,
+        BuiltIn::Welcome,
     ];
 
     /// The built-in page at `url`, if it is the address of one.
@@ -71,9 +81,12 @@ impl BuiltIn {
             BuiltIn::History => "about:history",
             BuiltIn::Archive => "about:archive",
             BuiltIn::Passwords => "about:passwords",
+            BuiltIn::Autofill => "about:autofill",
             BuiltIn::Mods => "about:mods",
             BuiltIn::PrivacyReport => "about:privacy-report",
             BuiltIn::Downloads => "about:downloads",
+            BuiltIn::Apps => "about:apps",
+            BuiltIn::Welcome => "about:welcome",
             // Each has its own, after this.
             BuiltIn::ModPage => MOD_PAGE,
         }
@@ -86,9 +99,12 @@ impl BuiltIn {
             BuiltIn::History => "History",
             BuiltIn::Archive => "Archived tabs",
             BuiltIn::Passwords => "Passwords",
+            BuiltIn::Autofill => "Addresses and cards",
             BuiltIn::Mods => "Mods",
             BuiltIn::PrivacyReport => "Privacy report",
             BuiltIn::Downloads => "Downloads",
+            BuiltIn::Apps => "Apps",
+            BuiltIn::Welcome => "Welcome",
             BuiltIn::ModPage => "Mod",
         }
     }
@@ -111,7 +127,9 @@ mod tests {
     fn the_pages_taken_out_of_the_settings_have_addresses_of_their_own() {
         assert_eq!(BuiltIn::of("about:passwords"), Some(BuiltIn::Passwords));
         assert_eq!(BuiltIn::of("about:mods"), Some(BuiltIn::Mods));
+        assert_eq!(BuiltIn::of("about:autofill"), Some(BuiltIn::Autofill));
         assert_eq!(BuiltIn::of("about:downloads"), Some(BuiltIn::Downloads));
+        assert_eq!(BuiltIn::of("about:apps"), Some(BuiltIn::Apps));
         assert_eq!(
             BuiltIn::of(" About:Privacy-Report "),
             Some(BuiltIn::PrivacyReport)

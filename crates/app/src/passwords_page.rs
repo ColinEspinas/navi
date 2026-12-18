@@ -362,8 +362,8 @@ impl PasswordsPage {
     fn standing(&self, cx: &App) -> (SharedString, bool) {
         match self.passwords.read(cx).opening() {
             Opening::Opened => (
-                "Encrypted on this computer. Your system confirms it's you before Navi shows, \
-                 copies or exports a password."
+                "Encrypted on this computer. Your system checks it's you before a password \
+                 is shown, copied or exported."
                     .into(),
                 false,
             ),

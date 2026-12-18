@@ -20,6 +20,7 @@
 
 use crate::{
     appearance,
+    autofill::Autofill,
     blocking::{Blocking, Guard},
     keys,
     mod_sharing::ModSharing,
@@ -27,21 +28,27 @@ use crate::{
     passwords::Passwords,
     profile::Profile,
     profile_mods::{ModStores, ProfileMods},
+    resuming::{self, Outcome, Resuming},
     safe_mode,
     search_suggestions::SearchSuggestions,
     shell::Shell,
     system,
+    system_notifications::{self, Notifications},
+    translation::Translations,
     updating::Updating,
     window_controls,
 };
 use browser_core::{
-    Downloads, History, Keymap, Permissions, Settings, TabIds,
-    address::Search,
+    Command, Downloads, History, Keymap, Permissions, Settings, TabId, TabIds,
+    address::{self, Search},
     archive::Archive,
     downloads::{DownloadId, DownloadState},
     layouts::Arranged,
+    links_from_apps::LinksFromApps,
     mods::ViewPlace,
     permissions::{self, Decision, Permission},
+    site_settings::{SiteChoices, SiteSettings},
+    web_apps::{self, AppId, InstalledApp, InstalledApps},
 };
 use engine::{DialogAnswer, Engine, FetchError, FetchId, HostWindow, PageEvent, PermissionAnswer};
 use gpui::{
@@ -56,6 +63,9 @@ use std::{
     rc::Rc,
     sync::Arc,
 };
+
+mod clearing;
+pub use clearing::cleared;
 
 /// How many site icons are kept before those of closed sites are let go.
 const ICONS_KEPT: usize = 256;
@@ -89,14 +99,31 @@ pub enum BrowserEvent {
     /// The windows are laid out otherwise: another layout chosen, one of
     /// its options changed, or a mod it names come or gone.
     LayoutChanged,
+    /// The engine is done with this clearing of browsing data.
+    Cleared(engine::ClearingId),
+}
+
+/// What a window of the browser is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowKind {
+    /// The window whose session is kept: see [`Browser::main_window`].
+    Main,
+    /// Every tab of it is private, and nothing of it is kept.
+    Private,
+    /// A small window on one page, for a link another program handed
+    /// over: nothing of it is kept, and its page goes to the main window
+    /// when the user asks.
+    Mini,
+    /// The window of an installed app: as a mini window, on the app's
+    /// pages, and kept apart by the system's taskbar.
+    App(AppId),
 }
 
 /// A window of the browser, while it is open.
 #[derive(Clone, Copy)]
 struct OpenWindow {
     handle: WindowHandle<Shell>,
-    /// Every tab of it is private, and nothing of it is kept.
-    private: bool,
+    kind: WindowKind,
 }
 
 /// Where the engine is to look up names, as the settings choose.
@@ -149,6 +176,10 @@ pub struct Browser {
     /// The mods added from links, checked for updates, or found in the
     /// gallery.
     mod_sharing: Entity<ModSharing>,
+    /// The saved addresses and cards.
+    autofill: Entity<Autofill>,
+    /// What translating pages needs: the engine and the models kept.
+    translations: Entity<Translations>,
     /// The user asked to quit and start again on the version that is
     /// ready.
     restart_to_update: bool,
@@ -164,8 +195,14 @@ pub struct Browser {
     is_default_browser: Option<bool>,
     /// The files kept from pages, in this run and in the ones before.
     downloads: Downloads,
+    /// The downloads of an earlier run that go on from what arrived.
+    resuming: Resuming,
     /// What the user decided sites may do.
     permissions: Permissions,
+    /// What the user chose for sites beyond their permissions.
+    site_settings: SiteSettings,
+    /// The notifications of pages, shown as the system's.
+    notifications: Notifications<NotifiedBy>,
     /// Where the tabs of every window are named from.
     tab_ids: TabIds,
     /// The windows open, the first opened first.
@@ -176,6 +213,10 @@ pub struct Browser {
     /// The keys a window takes from its pages for now, beyond those of the
     /// keymap: those of a list open over a page.
     held_keys: HashMap<WindowId, Vec<engine::KeyPress>>,
+    /// The keys each window holds for the list of addresses or cards it
+    /// has open over a page: apart from those of the login list, which may
+    /// be asked for at the same moment.
+    held_form_keys: HashMap<WindowId, Vec<engine::KeyPress>>,
     /// The engine keeps what private pages store, there being private tabs:
     /// those asleep find it again as they wake.
     private_storage_kept: bool,
@@ -187,6 +228,10 @@ pub struct Browser {
     /// The last window closed: the browser has ended, and the engine is
     /// to shut down.
     ended: bool,
+    /// The sites installed as apps.
+    apps: InstalledApps,
+    /// The icons of the installed apps, as they were drawn when installed.
+    app_icons: HashMap<AppId, Arc<Image>>,
     /// The AI tools that reach the browser through `navi mcp`.
     agent: crate::agent::Agent,
 }
@@ -252,16 +297,25 @@ impl Browser {
             .then(|| watch_mods(&mods, cx))
             .flatten();
         let mod_sharing = cx.new(|_| ModSharing::new(engine.clone(), profile.mods_directory()));
+        let autofill = cx.new(|_| Autofill::open(profile.directory(), profile.is_for_trying()));
+        // What the pages offer changes with the addresses and cards.
+        cx.observe(&autofill, |_, _, cx| cx.notify()).detach();
+        let translations =
+            cx.new(|_| Translations::new(engine.clone(), profile.directory().join("translations")));
         let mut browser = Self {
             _mods_watch: mods_watch,
             history: profile.load_history(),
+            apps: profile.load_apps(),
             history_unsaved: false,
             archive: profile.load_archive(),
             archive_unsaved: false,
             archive_revision: 0,
             visits_revision: 0,
             permissions: profile.load_permissions(),
+            site_settings: profile.load_site_settings(),
+            notifications: Notifications::new(profile.is_for_trying()),
             downloads: profile.load_downloads(),
+            resuming: Resuming::default(),
             keymap,
             base_keymap,
             mod_stores: Rc::new(RefCell::new(ModStores::new(profile.mod_data_directory()))),
@@ -276,6 +330,8 @@ impl Browser {
             updating,
             passwords,
             mod_sharing,
+            autofill,
+            translations,
             restart_to_update: false,
             restart_in_safe_mode: None,
             trusted_anyway: HashSet::new(),
@@ -284,14 +340,30 @@ impl Browser {
             windows: Vec::new(),
             private_pages: HashMap::new(),
             held_keys: HashMap::new(),
+            held_form_keys: HashMap::new(),
             private_storage_kept: false,
             quitting: false,
             downloads_agreed: false,
             ended: false,
+            app_icons: HashMap::new(),
             agent: crate::agent::Agent::default(),
         };
+        browser.give_engine_site_settings();
+        browser.hear_notification_clicks(cx);
+        // The icons of the apps are small, and shown in each of their
+        // windows and in their list.
+        let apps = browser.profile.apps_directory();
+        browser.app_icons = browser
+            .apps
+            .iter()
+            .filter_map(|app| {
+                let png = crate::os_apps::icon_png(&apps, app.id)?;
+                Some((app.id, Arc::new(Image::from_bytes(ImageFormat::Png, png))))
+            })
+            .collect();
         browser.look_for_downloads(cx);
         browser.follow_ai_control(cx);
+        browser.clear_what_the_last_quit_left(cx);
         browser
     }
 
@@ -408,8 +480,16 @@ impl Browser {
         &self.updating
     }
 
+    pub fn translations(&self) -> &Entity<Translations> {
+        &self.translations
+    }
+
     pub fn passwords(&self) -> &Entity<Passwords> {
         &self.passwords
+    }
+
+    pub fn autofill(&self) -> &Entity<Autofill> {
+        &self.autofill
     }
 
     pub fn mod_sharing(&self) -> &Entity<ModSharing> {
@@ -422,6 +502,10 @@ impl Browser {
 
     pub fn permissions(&self) -> &Permissions {
         &self.permissions
+    }
+
+    pub fn site_settings(&self) -> &SiteSettings {
+        &self.site_settings
     }
 
     pub fn is_default_browser(&self) -> Option<bool> {
@@ -477,6 +561,7 @@ impl Browser {
             self.updating
                 .update(cx, |updating, cx| updating.set_on(on, cx));
         }
+        let clear_on_quit_changed = self.settings.clear_on_quit != settings.clear_on_quit;
         let ai_control_changed = self.settings.ai_control != settings.ai_control;
         let mods_changed = self.settings.mods_switched() != settings.mods_switched();
         let keys_changed = self.settings.keys != settings.keys;
@@ -490,6 +575,9 @@ impl Browser {
         }
         if ai_control_changed {
             self.follow_ai_control(cx);
+        }
+        if clear_on_quit_changed {
+            self.follow_clear_on_quit();
         }
         self.follow_layout(cx);
         self.apply_appearance(cx);
@@ -598,10 +686,28 @@ impl Browser {
         }
     }
 
+    /// Has the pages leave `keys` to `window` for its list of addresses or
+    /// cards, as [`Browser::hold_keys`] for its login list.
+    pub fn hold_form_keys(&mut self, window: WindowId, keys: Vec<engine::KeyPress>) {
+        let before = if keys.is_empty() {
+            self.held_form_keys.remove(&window)
+        } else {
+            self.held_form_keys.insert(window, keys.clone())
+        };
+        if before.unwrap_or_default() != keys {
+            self.reserve_keys();
+        }
+    }
+
     /// Tells the engine the keys it takes from pages: the keymap's, and
     /// those the windows hold.
     fn reserve_keys(&self) {
-        let held = self.held_keys.values().flatten().cloned();
+        let held = self
+            .held_keys
+            .values()
+            .chain(self.held_form_keys.values())
+            .flatten()
+            .cloned();
         self.engine
             .reserve_keys(self.keymap.reserved().map(keys::press_of_chord).chain(held));
     }
@@ -671,16 +777,6 @@ impl Browser {
         self.history_changed();
         cx.notify();
         said
-    }
-
-    /// Forgets the pages visited, and the tabs the archive kept with them:
-    /// both say where the user went.
-    pub fn clear_history(&mut self, cx: &mut Context<Self>) {
-        self.history.clear();
-        self.history_changed();
-        self.archive.clear();
-        self.archive_changed();
-        cx.notify();
     }
 
     /// The tabs that left the windows.
@@ -767,34 +863,179 @@ impl Browser {
         decision: Decision,
         cx: &mut Context<Self>,
     ) {
+        let now = system::now();
         for permission in asked {
-            self.permissions.decide(origin, permission, decision);
+            self.permissions
+                .decide_at(origin, permission, decision, now);
         }
         self.profile.save_permissions(&self.permissions);
         cx.notify();
     }
 
-    /// Forgets what was decided about the permissions of `site`, or of
-    /// every site.
-    pub fn forget_permissions(&mut self, site: Option<&str>, cx: &mut Context<Self>) {
+    /// Gives `permission` for the site of `url` the decision `decision`,
+    /// or, with none, has the site ask again the next time it needs it.
+    pub fn set_permission(
+        &mut self,
+        url: &str,
+        permission: Permission,
+        decision: Option<Decision>,
+        cx: &mut Context<Self>,
+    ) {
+        match decision {
+            Some(decision) => self.permissions.decide(url, permission, decision),
+            None => self.permissions.forget(url, permission),
+        }
+        // The engine keeps the answers it was given and would go on giving
+        // them without asking: it forgets them, and asks again, to be
+        // answered as the user now decided.
+        self.engine
+            .forget_permissions(permissions::origins_of(address::site_of(url)));
+        self.profile.save_permissions(&self.permissions);
+        cx.notify();
+    }
+
+    /// Makes `choices` what holds for the site of `url`: the engine
+    /// follows them in the pages it loads from now on.
+    pub fn set_site_choices(&mut self, url: &str, choices: SiteChoices, cx: &mut Context<Self>) {
+        let site = address::site_of(url).to_string();
+        let autoplay_was = self.site_settings.choices(url).autoplay;
+        self.site_settings.set(url, choices);
+        self.profile.save_site_settings(&self.site_settings);
+        self.give_engine_choices(&site, choices);
+        if choices.autoplay != autoplay_was {
+            self.give_engine_autoplay();
+        }
+        cx.notify();
+    }
+
+    /// Gives the site of `url` the defaults back, of its permissions and
+    /// of what else was chosen for it, or every site with `None`.
+    pub fn reset_sites(&mut self, site: Option<&str>, cx: &mut Context<Self>) {
         let sites: Vec<String> = match site {
-            Some(site) => {
-                self.permissions.forget_site(site);
-                vec![site.to_string()]
-            }
-            None => {
-                let sites = self.permissions.sites().map(str::to_string).collect();
-                self.permissions.forget_all();
-                sites
-            }
+            Some(site) => vec![site.to_string()],
+            None => self
+                .permissions
+                .sites()
+                .chain(self.site_settings.sites())
+                .map(str::to_string)
+                .collect(),
         };
+        for site in &sites {
+            self.permissions.forget_site(site);
+            if self.site_settings.choices(site) != SiteChoices::default() {
+                self.site_settings.forget_site(site);
+                self.give_engine_choices(site, SiteChoices::default());
+            }
+        }
         // The profile is written, and the engine forgets too. It keeps some
         // answers by itself, origin by origin, and would go on giving them
         // without asking.
         self.profile.save_permissions(&self.permissions);
+        self.profile.save_site_settings(&self.site_settings);
+        self.give_engine_autoplay();
         self.engine
             .forget_permissions(sites.iter().flat_map(|site| permissions::origins_of(site)));
         cx.notify();
+    }
+
+    /// The page `page`, of the tab `tab`, shows a notification: it is
+    /// shown as the system's, unless the user blocked notifications for its
+    /// site.
+    pub fn notify(&mut self, tab: TabId, page: engine::PageId, notification: engine::Notification) {
+        if self
+            .permissions
+            .decision(&notification.url, Permission::Notifications)
+            == Some(Decision::Refused)
+        {
+            log::info!("a notification of a site where they are blocked is not shown");
+            return;
+        }
+        self.notifications.show(system_notifications::Shown {
+            title: notification.title,
+            body: notification.body,
+            site: address::site_shown(&notification.url).to_string(),
+            tag: notification.tag,
+            from: NotifiedBy {
+                tab,
+                page,
+                id: notification.id,
+            },
+        });
+    }
+
+    /// The page closed a notification it showed: it goes from the screen.
+    pub fn notification_closed(
+        &mut self,
+        tab: TabId,
+        page: engine::PageId,
+        id: engine::NotificationId,
+    ) {
+        self.notifications.close(&NotifiedBy { tab, page, id });
+    }
+
+    /// Waits on the clicks on the notifications shown, for as long as the
+    /// browser runs.
+    fn hear_notification_clicks(&mut self, cx: &mut Context<Self>) {
+        let Some(mut clicks) = self.notifications.clicks() else {
+            return;
+        };
+        cx.spawn(async move |browser, cx| {
+            use futures::StreamExt as _;
+            while let Some(key) = clicks.next().await {
+                if browser
+                    .update(cx, |browser, cx| browser.notification_clicked(key, cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// The user clicked a notification: the window and the tab of the page
+    /// that showed it come forward, and the page hears the click.
+    fn notification_clicked(&mut self, key: system_notifications::Key, cx: &mut Context<Self>) {
+        let Some(by) = self.notifications.clicked(key) else {
+            return;
+        };
+        for handle in self.windows() {
+            let shown = handle
+                .update(cx, |shell, window, cx| shell.reveal_tab(by.tab, window, cx))
+                .unwrap_or(false);
+            if shown {
+                break;
+            }
+        }
+        self.engine.click_notification(by.page, by.id);
+    }
+
+    /// Tells the engine every choice kept for a site: Chromium keeps them
+    /// too, but not for the private pages, and the profile is what counts.
+    fn give_engine_site_settings(&self) {
+        for site in self.site_settings.sites() {
+            self.give_engine_choices(site, self.site_settings.choices(site));
+        }
+        self.give_engine_autoplay();
+    }
+
+    fn give_engine_choices(&self, site: &str, choices: SiteChoices) {
+        self.engine.set_site_rules(
+            permissions::origins_of(site),
+            engine::SiteRules {
+                javascript: choices.javascript,
+                popups: choices.popups,
+            },
+        );
+    }
+
+    fn give_engine_autoplay(&self) {
+        self.engine.block_autoplay_on(
+            self.site_settings
+                .autoplay_blocked()
+                .map(str::to_string)
+                .collect(),
+        );
     }
 
     /// A page gives a file to keep, named `name`. Says where it goes, and
@@ -820,6 +1061,7 @@ impl Browser {
         let path = self.downloads.place(&directory, name, |path| path.exists());
         self.engine.save_download(download, &path);
         self.downloads.begin(download.0, path);
+        self.downloads.began_at(download.0, system::now());
         if let Some(url) = from {
             self.downloads.fetched_from(download.0, url);
         }
@@ -863,10 +1105,155 @@ impl Browser {
         said
     }
 
+    /// A download was paused, or broke: it waits to go on.
+    pub fn download_halted(&mut self, download: DownloadId, paused: bool, cx: &mut Context<Self>) {
+        if paused {
+            self.downloads.pause(download);
+        } else {
+            self.downloads.interrupt(download);
+        }
+        self.profile.save_downloads(&self.downloads);
+        cx.notify();
+    }
+
+    /// Lists a file the browser saved itself in the downloads folder, as a
+    /// capture of a page, with the downloads.
+    pub fn add_saved_file(&mut self, path: PathBuf, size: u64, cx: &mut Context<Self>) {
+        self.downloads.add_saved(path, size);
+        self.profile.save_downloads(&self.downloads);
+        cx.notify();
+    }
+
+    /// Where a file the browser saves itself, named `name`, goes: in the
+    /// downloads folder, under a name no other file there has.
+    pub fn place_saved_file(&self, name: &str) -> PathBuf {
+        let directory = self.profile.downloads_directory();
+        self.downloads.place(&directory, name, |path| path.exists())
+    }
+
     /// Stops receiving this file. The list says it stopped when the engine
     /// does.
-    pub fn cancel_download(&self, download: DownloadId) {
+    pub fn cancel_download(&mut self, download: DownloadId, cx: &mut Context<Self>) {
+        if self.resuming.cancel(&self.engine, download) {
+            return;
+        }
+        // One that goes on from what arrived, and waits: nothing receives
+        // it, and what arrived goes.
+        let waiting = self
+            .downloads
+            .iter()
+            .find(|one| one.id() == download && one.state().is_under_way())
+            .and_then(|one| one.partial().map(PathBuf::from));
+        if let Some(partial) = waiting {
+            let _ = std::fs::remove_file(partial);
+            self.downloads.end(download, DownloadState::Cancelled);
+            self.profile.save_downloads(&self.downloads);
+            cx.notify();
+            return;
+        }
         self.engine.cancel_download(engine::DownloadId(download));
+    }
+
+    /// Pauses this download. The list says it waits when it does.
+    pub fn pause_download(&mut self, download: DownloadId) {
+        if !self.resuming.pause(&self.engine, download) {
+            self.engine.pause_download(engine::DownloadId(download));
+        }
+    }
+
+    /// Has this download go on from what arrived: in the engine that runs
+    /// it, or, for one the browser had closed on, from its file of what
+    /// arrived.
+    pub fn resume_download(&mut self, download: DownloadId, cx: &mut Context<Self>) {
+        let Some(one) = self
+            .downloads
+            .iter()
+            .find(|one| one.id() == download && one.can_resume())
+            .cloned()
+        else {
+            return;
+        };
+        if one.partial().is_none() {
+            self.engine.resume_download(engine::DownloadId(download));
+            return;
+        }
+        if self.resuming.start(&self.engine, &one, one.size()) {
+            self.downloads.go_on(download);
+        } else {
+            // Its file of what arrived is gone: it can only start again.
+            self.downloads.lose_partial(download);
+        }
+        self.profile.save_downloads(&self.downloads);
+        cx.notify();
+    }
+
+    /// The file of a download that goes on holds `bytes`.
+    fn download_going(&mut self, fetch: FetchId, bytes: u64, cx: &mut Context<Self>) {
+        if let Some((download, bytes, of, per_second)) = self.resuming.saving(fetch, bytes) {
+            self.downloads.receive(download, bytes, of, per_second);
+            cx.notify();
+        }
+    }
+
+    /// The fetch of a download that goes on is over.
+    fn download_went_on(
+        &mut self,
+        fetch: FetchId,
+        result: Result<u64, FetchError>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((download, outcome)) = self.resuming.saved(fetch, &result) else {
+            return;
+        };
+        let files = self
+            .downloads
+            .iter()
+            .find(|one| one.id() == download)
+            .and_then(|one| Some((one.partial()?.to_path_buf(), one.path().to_path_buf())));
+        match (outcome, files) {
+            (Outcome::Whole, Some((partial, path))) => {
+                match resuming::put_in_place(&self.downloads, &partial, &path) {
+                    Ok(place) => {
+                        self.downloads.saved_at(download, place);
+                    }
+                    Err(error) => {
+                        log::warn!("{} could not be put in place: {error}", path.display());
+                        self.downloads.interrupt(download);
+                    }
+                }
+            }
+            (Outcome::Cancelled, files) => {
+                if let Some((partial, _)) = files {
+                    let _ = std::fs::remove_file(partial);
+                }
+                self.downloads.end(download, DownloadState::Cancelled);
+            }
+            (Outcome::Paused, _) => self.downloads.pause(download),
+            (Outcome::Whole | Outcome::Broke, _) => self.downloads.interrupt(download),
+        }
+        self.profile.save_downloads(&self.downloads);
+        cx.notify();
+    }
+
+    /// The browser ends while downloads are under way: what arrived of
+    /// each, but a private tab's, is kept beside it, to go on from at the
+    /// next start. The engine removes the files it was writing as it quits.
+    fn keep_partial_downloads(&mut self) {
+        let under_way: Vec<(DownloadId, PathBuf)> = self
+            .downloads
+            .receiving()
+            .filter(|one| one.partial().is_none() && one.url().is_some())
+            .map(|one| (one.id(), one.path().to_path_buf()))
+            .collect();
+        if under_way.is_empty() {
+            return;
+        }
+        for (download, path) in under_way {
+            if let Some(partial) = resuming::keep_partial(&path) {
+                self.downloads.keep_partial(download, partial);
+            }
+        }
+        self.profile.save_downloads(&self.downloads);
     }
 
     /// Shows this file where it is, in the system's file manager. `false`
@@ -896,6 +1283,10 @@ impl Browser {
     /// ended. Their files stay. The profile is written, so that they do not
     /// come back.
     pub fn forget_downloads(&mut self, download: Option<DownloadId>, cx: &mut Context<Self>) {
+        // What arrived of one that cannot go on any more is of no use.
+        for partial in self.downloads.partials_forgotten(download) {
+            let _ = std::fs::remove_file(partial);
+        }
         match download {
             Some(download) => self.downloads.forget(download),
             None => self.downloads.clear(),
@@ -986,8 +1377,8 @@ impl Browser {
     }
 
     /// A window opened.
-    pub fn window_opened(&mut self, handle: WindowHandle<Shell>, private: bool) {
-        self.windows.push(OpenWindow { handle, private });
+    pub fn window_opened(&mut self, handle: WindowHandle<Shell>, kind: WindowKind) {
+        self.windows.push(OpenWindow { handle, kind });
     }
 
     /// A window is closing: once it is the last one, the browser ends.
@@ -995,6 +1386,7 @@ impl Browser {
         self.windows.retain(|open| open.handle != handle);
         self.private_pages.remove(&handle.window_id());
         self.hold_keys(handle.window_id(), Vec::new());
+        self.hold_form_keys(handle.window_id(), Vec::new());
         self.follow_private_tabs();
         if self.windows.is_empty() {
             self.ended = true;
@@ -1021,14 +1413,82 @@ impl Browser {
     pub fn main_window(&self) -> Option<WindowHandle<Shell>> {
         self.windows
             .iter()
-            .find(|open| !open.private)
+            .find(|open| open.kind == WindowKind::Main)
             .map(|open| open.handle)
+    }
+
+    /// The windows of the app `id`, the first opened first.
+    pub fn app_windows(&self, id: AppId) -> Vec<WindowHandle<Shell>> {
+        self.windows
+            .iter()
+            .filter(|open| open.kind == WindowKind::App(id))
+            .map(|open| open.handle)
+            .collect()
+    }
+
+    /// The sites installed as apps.
+    pub fn apps(&self) -> &InstalledApps {
+        &self.apps
+    }
+
+    /// The icon of the app `id`, as it was drawn when it was installed.
+    pub fn app_icon(&self, id: AppId) -> Option<Arc<Image>> {
+        self.app_icons.get(&id).cloned()
+    }
+
+    /// Installs `app`, with the icon `drawn`: it is kept in the list, and
+    /// made a program of the system. Says why it is not one, when it is
+    /// not: the app opens from the browser all the same.
+    pub fn install_app(
+        &mut self,
+        mut app: InstalledApp,
+        drawn: &crate::web_app_install::Drawn,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let placed = crate::os_apps::install(
+            &app,
+            drawn,
+            &self.profile.apps_directory(),
+            self.profile.is_for_trying(),
+        );
+        if let Ok(shortcut) = &placed {
+            app.shortcut = Some(shortcut.to_string_lossy().into_owned());
+        }
+        if let Some(png) = drawn.largest() {
+            let icon = Arc::new(Image::from_bytes(ImageFormat::Png, png.to_vec()));
+            if let Some(before) = self.app_icons.insert(app.id, icon) {
+                before.remove_asset(cx);
+            }
+        }
+        log::info!("installed the app {} ({})", app.name, app.id.name());
+        self.apps.add(app);
+        self.profile.save_apps(&self.apps);
+        cx.notify();
+        placed.map(|_| ())
+    }
+
+    /// Uninstalls the app `id`: its shortcut and its icons go, and its
+    /// sign-ins, when it had its own. Its windows are the caller's to close.
+    pub fn uninstall_app(&mut self, id: AppId, cx: &mut Context<Self>) -> Option<InstalledApp> {
+        let app = self.apps.remove(id)?;
+        self.profile.save_apps(&self.apps);
+        crate::os_apps::uninstall(&app, &self.profile.apps_directory());
+        if let Some(storage) = app.storage {
+            self.engine.forget_storage(storage.as_u64());
+        }
+        if let Some(icon) = self.app_icons.remove(&id) {
+            icon.remove_asset(cx);
+        }
+        log::info!("uninstalled the app {} ({})", app.name, id.name());
+        cx.notify();
+        Some(app)
     }
 
     /// The browser ends: what it has is kept, and the browser that takes
     /// its place is started, when the user asked to restart on a version
     /// that is ready.
     fn ending(&mut self, cx: &mut Context<Self>) {
+        self.keep_partial_downloads();
         self.save();
         self.blocking.read(cx).save();
         if std::mem::take(&mut self.restart_to_update) {
@@ -1080,6 +1540,14 @@ fn watch_mods(mods: &ProfileMods, cx: &mut Context<Browser>) -> Option<ModsWatch
     Some(watch)
 }
 
+/// Who showed a notification: the page, its tab, and the notification there.
+#[derive(Clone, Debug, PartialEq)]
+struct NotifiedBy {
+    tab: TabId,
+    page: engine::PageId,
+    id: engine::NotificationId,
+}
+
 /// How a download a page asked for begins.
 pub enum Begun {
     /// It is a new one, named so in the list.
@@ -1089,10 +1557,13 @@ pub enum Begun {
 }
 
 /// Starts the browser, with its main window. `launch` is what it was started
-/// with: the addresses among it open in tabs of their own.
+/// with: the addresses among it open in tabs of their own. Started for an
+/// installed app, `app`, it opens that app's window alone, and the main
+/// window once it is asked for.
 pub fn start(
     engine: Rc<Engine>,
     opened: Opened,
+    app: Option<AppId>,
     launch: Vec<String>,
     cx: &mut App,
 ) -> Entity<Browser> {
@@ -1105,13 +1576,51 @@ pub fn start(
             shell.update(cx, |shell, cx| shell.field_menu_asked(asked, window, cx));
         }
     });
-    open_window(&browser, false, launch, cx);
+    match app.filter(|id| browser.read(cx).apps().get(*id).is_some()) {
+        Some(id) => open_window(&browser, WindowKind::App(id), Vec::new(), cx),
+        None => open_window(&browser, WindowKind::Main, launch, cx),
+    }
     browser
 }
 
-/// Opens a window: the main window, or a private one. `launch` is what it
-/// opens on, as the browser is started with it.
-pub fn open_window(browser: &Entity<Browser>, private: bool, launch: Vec<String>, cx: &mut App) {
+/// How big a mini window opens: room for a page to be read, and small
+/// beside the windows it opens over.
+const MINI_WINDOW: (f32, f32) = (900., 650.);
+/// How big the window of an installed app opens: as a program's.
+const APP_WINDOW: (f32, f32) = (1100., 760.);
+
+/// Opens a window: the main window, a private one, or a mini window.
+/// `launch` is what it opens on, as the browser is started with it.
+pub fn open_window(browser: &Entity<Browser>, kind: WindowKind, launch: Vec<String>, cx: &mut App) {
+    // A mini window opens in the middle of the screen the user is at:
+    // the one of the window in front, or of the main window.
+    let (bounds, least) = match kind {
+        WindowKind::Mini | WindowKind::App(_) => {
+            let (width, height) = match kind {
+                WindowKind::App(_) => APP_WINDOW,
+                _ => MINI_WINDOW,
+            };
+            let front = cx
+                .active_window()
+                .or_else(|| browser.read(cx).main_window().map(|handle| handle.into()));
+            let display = front.and_then(|front| {
+                front
+                    .update(cx, |_, window, cx| {
+                        window.display(cx).map(|display| display.id())
+                    })
+                    .ok()
+                    .flatten()
+            });
+            (
+                Bounds::centered(display, size(px(width), px(height)), cx),
+                size(px(360.), px(280.)),
+            )
+        }
+        _ => (
+            Bounds::centered(None, size(px(1280.), px(820.)), cx),
+            size(px(480.), px(360.)),
+        ),
+    };
     let options = WindowOptions {
         titlebar: Some(TitlebarOptions {
             title: None,
@@ -1119,12 +1628,8 @@ pub fn open_window(browser: &Entity<Browser>, private: bool, launch: Vec<String>
             appears_transparent: true,
             traffic_light_position: window_controls::lights_position(),
         }),
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-            None,
-            size(px(1280.), px(820.)),
-            cx,
-        ))),
-        window_min_size: Some(size(px(480.), px(360.))),
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_min_size: Some(least),
         // On macOS the system would move the window from any press in the
         // band its title bar has, a tab's included: the shell draws that
         // band, and says itself which of its parts move the window.
@@ -1136,10 +1641,17 @@ pub fn open_window(browser: &Entity<Browser>, private: bool, launch: Vec<String>
     cx.open_window(options, move |window, cx| {
         let host = HostWindow::of(window).expect("the window has a handle of its system");
         system::keep_out_of_menu_mode(window);
-        let shell = cx.new(|cx| Shell::new(browser, private, host, window, cx));
+        if let WindowKind::App(id) = kind {
+            mark_app_window(&browser, id, window, cx);
+        }
+        let shell = cx.new(|cx| Shell::new(browser, kind, host, window, cx));
         shell.update(cx, |shell, cx| shell.launched(&launch, window, cx));
-        // Links dragged onto the window from a page or another program.
-        if let Some(mut drags) = crate::link_drop::listen(window) {
+        // Links dragged onto the window from a page or another program,
+        // which open among its tabs: a mini window has none to show.
+        let drags = matches!(kind, WindowKind::Main | WindowKind::Private)
+            .then(|| crate::link_drop::listen(window))
+            .flatten();
+        if let Some(mut drags) = drags {
             use futures::StreamExt as _;
             cx.spawn({
                 let shell = shell.downgrade();
@@ -1198,8 +1710,6 @@ pub fn extensions_listed(browser: &Entity<Browser>, listed: Vec<engine::Extensio
     }
 }
 
-/// Passes what the engine tells of an extension's popup on to the window
-/// it is over.
 /// Opens in a tab what Chrome would have shown in a window of its own: in
 /// a private window when it was in their storage, the one in front of
 /// them, else in the main window.
@@ -1209,7 +1719,14 @@ pub fn shown(browser: &Entity<Browser>, url: String, private: bool, cx: &mut App
         .read(cx)
         .windows
         .iter()
-        .filter(|open| open.private == private)
+        .filter(|open| {
+            open.kind
+                == if private {
+                    WindowKind::Private
+                } else {
+                    WindowKind::Main
+                }
+        })
         .map(|open| open.handle)
         .collect();
     windows.sort_by_key(|handle| Some(handle.window_id()) != front);
@@ -1218,6 +1735,8 @@ pub fn shown(browser: &Entity<Browser>, url: String, private: bool, cx: &mut App
     }
 }
 
+/// Passes what the engine tells of an extension's popup on to the window
+/// it is over.
 pub fn popup_event(
     browser: &Entity<Browser>,
     host: HostWindow,
@@ -1290,6 +1809,8 @@ pub fn download_event(
             of,
             per_second,
         } => browser.download_received(download.0, bytes, of, per_second, cx),
+        engine::DownloadEvent::Paused => browser.download_halted(download.0, true, cx),
+        engine::DownloadEvent::Interrupted => browser.download_halted(download.0, false, cx),
         engine::DownloadEvent::Ended(end) => {
             browser.download_ended(download.0, download_state(end), cx);
         }
@@ -1307,6 +1828,13 @@ pub fn download_state(end: engine::DownloadEnd) -> DownloadState {
 
 /// Takes in how far a file fetched for the browser itself is.
 pub fn saving(browser: &Entity<Browser>, fetch: FetchId, saved: u64, cx: &mut App) {
+    if Resuming::asked(fetch) {
+        return browser.update(cx, |browser, cx| browser.download_going(fetch, saved, cx));
+    }
+    if Translations::asked(fetch) {
+        let translations = browser.read(cx).translations.clone();
+        return translations.update(cx, |translations, cx| translations.saving(fetch, saved, cx));
+    }
     let updating = browser.read(cx).updating.clone();
     updating.update(cx, |updating, cx| updating.saving(fetch, saved, cx));
 }
@@ -1318,6 +1846,15 @@ pub fn saved(
     result: Result<u64, FetchError>,
     cx: &mut App,
 ) {
+    if Resuming::asked(fetch) {
+        return browser.update(cx, |browser, cx| {
+            browser.download_went_on(fetch, result, cx)
+        });
+    }
+    if Translations::asked(fetch) {
+        let translations = browser.read(cx).translations.clone();
+        return translations.update(cx, |translations, cx| translations.saved(fetch, result, cx));
+    }
     let updating = browser.read(cx).updating.clone();
     updating.update(cx, |updating, cx| updating.saved(fetch, result, cx));
 }
@@ -1337,6 +1874,12 @@ pub fn fetched(
         if Updating::asked(fetch) {
             return updating.update(cx, |updating, cx| updating.fetched(fetch, result, cx));
         }
+        if Translations::asked(fetch) {
+            let translations = browser.translations.clone();
+            return translations.update(cx, |translations, cx| {
+                translations.fetched(fetch, result, cx)
+            });
+        }
         if ModSharing::asked(fetch) {
             let (mods, sharing) = (browser.mods().mods().clone(), browser.mod_sharing.clone());
             return sharing.update(cx, |sharing, cx| sharing.fetched(fetch, result, &mods, cx));
@@ -1354,15 +1897,104 @@ pub fn fetched(
 /// The browser was started, or started again while it runs, with these
 /// arguments: they are the main window's, which comes forward. With no
 /// main window open, one opens again, as the browser would start.
+///
+/// With the settings for it, a link no space claims opens in a mini window
+/// of its own instead, while the main window is open: one started by a
+/// link opens on it.
 pub fn launched(browser: &Entity<Browser>, arguments: Vec<String>, cx: &mut App) {
+    // Started for an installed app: its window comes forward, or opens.
+    let (app, arguments) = web_apps::read_launch(&arguments);
+    if let Some(id) = app.filter(|id| browser.read(cx).apps().get(*id).is_some()) {
+        return open_app(browser, id, None, cx);
+    }
+    let Some(handle) = browser.read(cx).main_window() else {
+        return open_window(browser, WindowKind::Main, arguments, cx);
+    };
+    let mini = browser.read(cx).settings().links_from_apps == LinksFromApps::MiniWindow;
+    let (to_main, to_mini): (Vec<String>, Vec<String>) = match mini {
+        false => (arguments, Vec::new()),
+        true => arguments.into_iter().partition(|argument| {
+            match browser_core::address::of_launch(argument) {
+                // A claimed site goes to its space, as it always does.
+                Some(url) => handle.read(cx).is_ok_and(|shell| shell.claims(&url)),
+                None => true,
+            }
+        }),
+    };
+    // With nothing for it, the main window comes forward, as when the
+    // browser is started again with nothing to open.
+    if !to_main.is_empty() || to_mini.is_empty() {
+        let _ = handle.update(cx, |shell, window, cx| shell.launched(&to_main, window, cx));
+    }
+    for argument in to_mini {
+        open_window(browser, WindowKind::Mini, vec![argument], cx);
+    }
+}
+
+/// Brings the window of the installed app `id` forward, on `url` when it
+/// is given, or opens one: on `url`, or where the app starts.
+pub fn open_app(browser: &Entity<Browser>, id: AppId, url: Option<String>, cx: &mut App) {
+    let open = browser.read(cx).app_windows(id).into_iter().next();
+    let launch: Vec<String> = url.into_iter().collect();
+    match open {
+        Some(handle) => {
+            let _ = handle.update(cx, |shell, window, cx| shell.launched(&launch, window, cx));
+        }
+        None => open_window(browser, WindowKind::App(id), launch, cx),
+    }
+}
+
+/// Has the system know `window` as one of the app `id`'s.
+fn mark_app_window(browser: &Entity<Browser>, id: AppId, window: &gpui::Window, cx: &App) {
+    let browser = browser.read(cx);
+    if let Some(app) = browser.apps().get(id) {
+        let profile = browser.profile();
+        crate::os_apps::mark_window(
+            window,
+            app,
+            &profile.apps_directory(),
+            profile.is_for_trying(),
+        );
+    }
+}
+
+/// Closes the windows of the app `id`: it was uninstalled.
+pub fn close_app_windows(browser: &Entity<Browser>, id: AppId, cx: &mut App) {
+    for handle in browser.read(cx).app_windows(id) {
+        let _ = handle.update(cx, |shell, window, cx| shell.close_app_window(window, cx));
+    }
+}
+
+/// Opens `urls` in the main window, which comes forward, or in a main
+/// window opened for them: what a mini window has no room for.
+pub fn open_in_main_window(browser: &Entity<Browser>, urls: Vec<String>, cx: &mut App) {
     match browser.read(cx).main_window() {
         Some(handle) => {
-            let _ = handle.update(cx, |shell, window, cx| {
-                shell.launched(&arguments, window, cx)
-            });
+            let _ = handle.update(cx, |shell, window, cx| shell.launched(&urls, window, cx));
         }
-        None => open_window(browser, false, arguments, cx),
+        None => open_window(browser, WindowKind::Main, urls, cx),
     }
+}
+
+/// Runs `command` in the main window, which comes forward: a command a
+/// mini window has no use for, about tabs or the browser's own pages.
+pub fn run_in_main_window(browser: &Entity<Browser>, command: Command, cx: &mut App) {
+    if let Some(handle) = browser.read(cx).main_window() {
+        let _ = handle.update(cx, |shell, window, cx| {
+            window.activate_window();
+            shell.run(command, window, cx);
+        });
+    }
+}
+
+/// The name of the space the main window shows, where a mini window's
+/// page goes: `None` with no main window open.
+pub fn main_space_name(browser: &Entity<Browser>, cx: &App) -> Option<String> {
+    let handle = browser.read(cx).main_window()?;
+    handle
+        .read(cx)
+        .ok()
+        .map(|shell| shell.shown_space_name().to_string())
 }
 
 /// The user asked the browser to quit, from the menu bar of a Mac.

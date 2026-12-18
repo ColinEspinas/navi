@@ -70,6 +70,24 @@ pub enum Action {
     /// Takes the favorite out of the favorites: it becomes a tab of the
     /// space shown.
     RemoveFromFavorites,
+    /// Keeps the site of the tab as a web panel, and opens it.
+    AddAsPanel,
+    /// Moves the web panel the menu is about one place up its column, or
+    /// down.
+    ShiftPanel {
+        earlier: bool,
+    },
+    /// Has the web panel the menu is about ask sites for their mobile
+    /// version, or no longer.
+    PanelMobile(bool),
+    /// Takes the web panel the menu is about away.
+    RemovePanel,
+    /// Offers to install the site of the tab as an app.
+    InstallAsApp,
+    /// Opens the address of the app window's page in the main window.
+    OpenAppInBrowser,
+    /// Asks whether to uninstall the app of the window, and does.
+    UninstallApp,
     /// Puts the tab to sleep: its page closes until it is gone to again.
     SleepTab,
     /// Mutes the tab, or lets it be heard again.
@@ -82,6 +100,8 @@ pub enum Action {
     SplitWith,
     /// Ends the split the tab is in.
     Unsplit,
+    /// The tab leaves its split, which the others stay in.
+    LeaveSplit,
     /// Moves the tab to this space, after the tabs of its kind there.
     MoveToSpace(SpaceId),
     /// Has the space of the tab claim the site of its address, its links
@@ -93,6 +113,14 @@ pub enum Action {
     BackToPinned,
     /// Makes the address the pinned tab is at its pinned address.
     PinHere,
+    /// Has the user give the tab a name of their own.
+    RenameTab,
+    /// Takes back the name the user gave the tab.
+    ResetTabName,
+    /// Goes to the tab, and lays the layer that captures its page over it.
+    CaptureTab,
+    /// Goes to the tab, and shows the QR code of its address.
+    ShareTabAsQrCode,
     /// Changes the name of the folder the menu is about, in its row.
     RenameFolder,
     /// Deletes the folder the menu is about, and closes its tabs.

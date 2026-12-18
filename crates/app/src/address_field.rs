@@ -5,7 +5,8 @@
 //! Pressing it opens the command bar on that address: nothing is typed in the
 //! field itself. At its end, on a page of the web, is the blocker's button,
 //! from which the blocker's panel drops, and after it the button of the
-//! extensions, from which theirs does.
+//! extensions, from which theirs does; its glyph there opens the site's
+//! settings, which drop from it.
 //!
 //! It stands in the sidebar or in a bar at the top of the window, as the
 //! layout has it, and is the same thing in both.
@@ -16,6 +17,8 @@ use crate::{
     extensions_panel::ExtensionsButton,
     navigation::shortcut,
     shell::{Intent, IntentHandler},
+    site_panel::SitePanel,
+    translate_button::{TranslateButton, TranslateHere},
 };
 use browser_core::{BuiltIn, Command, Keymap, Tab, address};
 use fndn::{
@@ -83,10 +86,14 @@ pub struct AddressField {
     extensions: Option<ExtensionsButton>,
     /// The panels stand at the start of the field: it is narrower than them.
     at_start: bool,
+    /// The settings of the site of the page in view, on a page of the web.
+    site: Option<SitePanel>,
     shortcut: Option<SharedString>,
     /// The page has an article: `Some(true)` while it shows it alone.
     reader: Option<bool>,
     reader_shortcut: Option<SharedString>,
+    /// The page is in a language the user does not read.
+    translate: Option<TranslateHere>,
     height: f32,
     /// How opaque what is written in it is, and how far it has drifted
     /// towards its start: the sidebar folds over it.
@@ -116,9 +123,12 @@ impl AddressField {
             }
             Some((Some(page @ BuiltIn::Archive), _)) => (IconName::Stack, page.title()),
             Some((Some(page @ BuiltIn::Passwords), _)) => (IconName::Lock, page.title()),
+            Some((Some(page @ BuiltIn::Autofill), _)) => (IconName::CreditCard, page.title()),
             Some((Some(page @ BuiltIn::Mods), _)) => (IconName::Package, page.title()),
             Some((Some(page @ BuiltIn::PrivacyReport), _)) => (IconName::ChartBar, page.title()),
             Some((Some(page @ BuiltIn::Downloads), _)) => (IconName::DownloadSimple, page.title()),
+            Some((Some(page @ BuiltIn::Apps), _)) => (IconName::Cube, page.title()),
+            Some((Some(page @ BuiltIn::Welcome), _)) => (IconName::RocketLaunch, page.title()),
             Some((Some(BuiltIn::ModPage), _)) => (IconName::Package, tab.map_or("", Tab::title)),
             Some((None, url)) => (
                 // No lock where nothing was reached: the address alone
@@ -147,9 +157,11 @@ impl AddressField {
             }),
             extensions: None,
             at_start: shown == Shown::Site,
+            site: None,
             shortcut: shortcut(keymap, Command::EditAddress),
             reader: None,
             reader_shortcut: shortcut(keymap, Command::ReaderView),
+            translate: None,
             height,
             copy: 1.,
             drift: 0.,
@@ -182,6 +194,20 @@ impl AddressField {
         self
     }
 
+    /// Has the glyph open the settings of the site of the page in view,
+    /// which drop from it.
+    pub fn site_panel(mut self, panel: Option<SitePanel>) -> Self {
+        self.site = panel;
+        self
+    }
+
+    /// Offers translating the page, which is in a language the user does
+    /// not read, at the end of the field, before reader view.
+    pub fn translate(mut self, translate: Option<TranslateHere>) -> Self {
+        self.translate = translate;
+        self
+    }
+
     /// Fades what is written in the field to `copy` and moves it `drift`
     /// towards its start, as the sidebar that holds it folds.
     pub fn folding(mut self, copy: f32, drift: f32) -> Self {
@@ -202,9 +228,11 @@ impl RenderOnce for AddressField {
             blocker,
             extensions,
             at_start: _,
+            site,
             shortcut,
             reader,
             reader_shortcut,
+            translate,
             height,
             copy,
             drift,
@@ -248,9 +276,32 @@ impl RenderOnce for AddressField {
                         }),
                 )
         });
-        // The open panel stands where a tooltip would.
+        // Translating, before reader view: as quiet, its panel dropping to
+        // under the field.
+        let has_after = has_blocker || reader.is_some();
+        let translate = translate.filter(|_| copy > 0.).map(|here| {
+            let drop = px(BUTTON + (height - BUTTON) / 2. + PANEL_GAP);
+            div()
+                .flex_none()
+                .when(!has_after, |translate| {
+                    translate.mr(px((height - BUTTON) / 2.))
+                })
+                .opacity(copy)
+                .child(TranslateButton::new(here, drop, on_intent.clone()))
+        });
+        let glyph = site_glyph(
+            glyph,
+            trusted_anyway,
+            site.as_ref().map(SitePanel::is_open),
+            on_intent.clone(),
+            window,
+            cx,
+        );
+        // An open panel stands where a tooltip would.
+        let site_open = site.as_ref().is_some_and(SitePanel::is_open);
+        let blocker_open = blocker.as_ref().is_some_and(|here| here.panel.is_open());
+        let panel_open = blocker_open || site_open;
         let extensions_open = extensions.as_ref().is_some_and(ExtensionsButton::is_open);
-        let panel_open = blocker.as_ref().is_some_and(|here| here.panel.is_open());
         let (button, panel) = match blocker {
             Some(here) => {
                 let said = if here.at_work {
@@ -265,7 +316,7 @@ impl RenderOnce for AddressField {
                 let note_press = {
                     let pressed_open = pressed_open.clone();
                     move |_: &MouseDownEvent, _: &mut Window, cx: &mut App| {
-                        pressed_open.update(cx, |was_open, _| *was_open = panel_open);
+                        pressed_open.update(cx, |was_open, _| *was_open = blocker_open);
                     }
                 };
                 // fndn's button inside a field: ghost, the smallest, with a
@@ -281,7 +332,7 @@ impl RenderOnce for AddressField {
                     .size(ButtonSize::Xs)
                     .shape(Shape::Rounded)
                     .muted()
-                    .open(panel_open)
+                    .open(blocker_open)
                     .when(here.refused > 0, |button| {
                         button.label(match here.refused {
                             0..1000 => grouped(here.refused),
@@ -334,16 +385,7 @@ impl RenderOnce for AddressField {
                 address.tooltip(move |_, cx| Tooltip::build("Edit address", shortcut.clone(), cx))
             })
             .on_click(edit)
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .size(px(GLYPH_BOX))
-                    .when(trusted_anyway, |glyph| glyph.text_color(colors.red))
-                    .child(Icon::new(glyph).size(px(GLYPH))),
-            )
+            .child(glyph)
             .when(copy > 0., |address| {
                 address.child(
                     div()
@@ -389,6 +431,7 @@ impl RenderOnce for AddressField {
             .bg(mix(colors.inset, colors.hover, hovered))
             .text_color(colors.ink_2)
             .child(address)
+            .children(translate)
             .children(reader)
             .children(button)
             .children(extensions);
@@ -402,5 +445,61 @@ impl RenderOnce for AddressField {
                 field.child(panel.offset(point(px(0.), px(height + PANEL_GAP))))
             })
             .children(extensions_panel)
+            .when_some(site, |field, panel| {
+                field.child(panel.offset(point(px(0.), px(height + PANEL_GAP))))
+            })
     }
+}
+
+/// The glyph at the start of the field. On a page of the web, `site_open`
+/// says whether the site's settings are open: the glyph is their button,
+/// with the pressed fill of a ghost button while they are open, and under
+/// the pointer, where the field around it has the hover fill. Elsewhere it only says where the user is.
+fn site_glyph(
+    glyph: IconName,
+    trusted_anyway: bool,
+    site_open: Option<bool>,
+    on_intent: IntentHandler,
+    window: &mut Window,
+    cx: &mut App,
+) -> gpui::AnyElement {
+    let colors = cx.theme().colors();
+    let icon = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(GLYPH_BOX))
+        .rounded(px(tokens::RADIUS_CHIP))
+        .when(trusted_anyway, |glyph| glyph.text_color(colors.red))
+        .child(Icon::new(glyph).size(px(GLYPH)));
+    let Some(open) = site_open else {
+        return icon.into_any_element();
+    };
+    // Pressing outside the open panel closes it, and the glyph is outside
+    // it: what the panel was when the glyph was pressed says whether
+    // releasing it opens the panel, as for the blocker's button.
+    let pressed_open = window.use_keyed_state("site-glyph-press", cx, |_, _| false);
+    let note_press = {
+        let pressed_open = pressed_open.clone();
+        move |_: &MouseDownEvent, _: &mut Window, cx: &mut App| {
+            pressed_open.update(cx, |was_open, _| *was_open = open);
+        }
+    };
+    icon.id("site-glyph")
+        .cursor_pointer()
+        .when(open, |icon| icon.bg(colors.hover_2))
+        .when(!open, |icon| {
+            icon.hover(|icon| icon.bg(colors.hover_2))
+                .tooltip(|_, cx| Tooltip::build("Site settings", None::<SharedString>, cx))
+        })
+        .on_mouse_down(MouseButton::Left, note_press)
+        .on_click(move |_, window, cx| {
+            // The press is the glyph's, not the address's under it.
+            cx.stop_propagation();
+            if !*pressed_open.read(cx) {
+                on_intent(Intent::Run(Command::ShowSiteSettings), window, cx)
+            }
+        })
+        .into_any_element()
 }

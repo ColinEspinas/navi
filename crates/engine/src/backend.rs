@@ -8,18 +8,20 @@
 
 use crate::{
     Answer, ColorScheme, Config, Credentials, Dialog, DialogAnswer, DialogRequestId, Document,
-    DownloadEnd, DownloadEvent, DownloadId, Edit, Editable, Event, FetchError, FetchId, Hider,
-    Hiding, HostWindow, KeyPress, Leaving, LoadFailure, LoginFrame, MediaControl, MoreHiding,
-    Overlay, PageEvent, PageId, PageLook, Permission, PermissionAnswer, PermissionRequestId,
-    Pointed, PopupEvent, Rect, RequestFilter, ResourceKind, ResourceRequest, Scripter,
-    SignInRequestId, Sound, StartError, Stoppage, Storage, Styler, Zoom,
+    DownloadEnd, DownloadEvent, DownloadId, Edit, Editable, Event, FetchError, FetchId, FormFill,
+    Hider, Hiding, HostWindow, KeyPress, Leaving, LoadFailure, LoginFrame, MediaControl,
+    MoreHiding, Overlay, PageEvent, PageId, PageLook, Permission, PermissionAnswer,
+    PermissionRequestId, Pointed, PopupEvent, Rect, RequestFilter, ResourceKind, ResourceRequest,
+    Scripter, SignInRequestId, SiteRules, Sound, StartError, Stoppage, Storage, Styler, Zoom,
     app_link::is_app_link,
-    background, chrome_ui, dev_tools, extension_popup, extensions, hiding, keys, languages,
+    autofill_forms, background, chrome_ui, clearing, dev_tools, extension_popup, extensions,
+    hiding, keys, languages,
     layout::{Arrangement, Placement},
-    login_forms,
+    links, local_files, login_forms,
     menu_keys::MenuKeys,
-    platform, playing, privacy,
+    notifications, platform, playing, privacy,
     renderer::RendererSide,
+    site_rules,
     sound::{self, Listening},
     storages,
 };
@@ -29,7 +31,7 @@ use std::{
     cell::RefCell,
     collections::{HashMap, HashSet, VecDeque},
     fs::File,
-    io::{BufWriter, Write},
+    io::{BufWriter, Seek, Write},
     os::raw::c_int,
     path::PathBuf,
     sync::{
@@ -45,6 +47,9 @@ pub const LOG: &str = "engine.log";
 
 /// The folder of the profile in which Chromium keeps what sites store.
 pub(crate) const STORAGE: &str = "default";
+/// The switch the browser is started with to open an installed app, as
+/// Chromium writes it without its dashes: see `on_already_running_app_relaunch`.
+const APP_SWITCH: &str = "app";
 
 /// One request of the application, waiting for the next pump.
 #[derive(Debug)]
@@ -59,6 +64,8 @@ pub enum Op {
         host: HostWindow,
         url: String,
         storage: Storage,
+        /// It is never shown and never takes the keyboard.
+        unseen: bool,
     },
     Close(PageId),
     /// An extension's popup to open over the pages of a window.
@@ -70,6 +77,8 @@ pub enum Op {
     ClosePopup(HostWindow),
     /// The extensions the user added are to be told.
     ListExtensions,
+    /// Move a page, made already, to another window of the application.
+    Move(PageId, HostWindow),
     /// The pages to make the visible ones of a window, at their places
     /// from the left.
     Show(HostWindow, Vec<Option<PageId>>),
@@ -102,6 +111,9 @@ pub enum Op {
     Zoom(PageId, Zoom),
     AnswerPermission(PermissionRequestId, PermissionAnswer),
     ForgetPermissions(Vec<String>),
+    SetSiteRules(Vec<String>, SiteRules),
+    ClickNotification(PageId, crate::NotificationId),
+    BlockAutoplayOn(Vec<String>),
     AnswerSignIn(SignInRequestId, Option<Credentials>),
     AnswerDialog(DialogRequestId, DialogAnswer),
     CloseIfAgreed(PageId),
@@ -111,6 +123,8 @@ pub enum Op {
     KeepPrivateStorage(bool),
     /// Delete the separate storage named so.
     ForgetStorage(u64),
+    /// Clear what sites stored, as asked.
+    Clear(crate::ClearingId, crate::Clearing),
     Find {
         page: PageId,
         text: String,
@@ -124,6 +138,7 @@ pub enum Op {
     Print(PageId),
     Download(PageId, String),
     FillLogin(PageId, LoginFrame, Credentials),
+    FillForm(PageId, LoginFrame, Vec<FormFill>),
     /// A call of the developer tools protocol the application makes.
     CallDevTools {
         page: PageId,
@@ -142,6 +157,8 @@ pub enum Op {
         /// The file the content goes to and the most of it taken, when it
         /// is not held in memory.
         into: Option<(PathBuf, u64)>,
+        /// The user agent the request names, in place of the engine's.
+        user_agent: Option<String>,
     },
     Request {
         id: FetchId,
@@ -154,6 +171,15 @@ pub enum Op {
     CancelFetch(FetchId),
     SaveDownload(DownloadId, PathBuf),
     CancelDownload(DownloadId),
+    PauseDownload(DownloadId),
+    ResumeDownload(DownloadId),
+    /// Fetch the rest of a download of an earlier run into its file.
+    ContinueDownload {
+        id: FetchId,
+        url: String,
+        file: PathBuf,
+        from: u64,
+    },
     BlockThirdPartyCookies(bool),
     LookUpNames(crate::NameLookup),
     CheckSpellingIn(Vec<String>),
@@ -164,10 +190,21 @@ pub enum Op {
 struct Download {
     /// What says where the file goes, until it was said.
     place: Option<BeforeDownloadCallback>,
-    /// What stops the download: Chromium gives it with each of its reports.
+    /// What stops, pauses and resumes the download: Chromium gives it
+    /// with each of its reports.
     stop: Option<DownloadItemCallback>,
     /// It is to stop as soon as there is something to stop it with.
     cancelled: bool,
+    /// What the application was last told of it, that it waits or broke:
+    /// told once each time it comes to that.
+    halted: Option<Halt>,
+}
+
+/// Why a download that has not ended receives nothing.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Halt {
+    Paused,
+    Interrupted,
 }
 
 /// Something being fetched for the application.
@@ -199,6 +236,20 @@ struct Sink {
     written: u64,
     /// When the application was last told how far it is.
     told: Instant,
+    /// The file goes on from what it holds, this many bytes, if the server
+    /// sends what comes after them: decided as the first bytes come.
+    /// Such a file is never removed.
+    continues: Option<Continuing>,
+}
+
+/// Where a file that goes on from an earlier run stands.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Continuing {
+    /// Nothing arrived yet: whether the server sends the rest or the whole
+    /// is not known.
+    From(u64),
+    /// Writing goes on.
+    Decided,
 }
 
 /// How often the application is told how far a file is, at most.
@@ -216,7 +267,58 @@ impl Sink {
             limit,
             written: 0,
             told: Instant::now(),
+            continues: None,
         }
+    }
+
+    /// A file that holds the first `from` bytes of what is fetched, to go
+    /// on from. Nothing in it changes before the first bytes come.
+    fn continuing(path: PathBuf, from: u64) -> Self {
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .map(BufWriter::new);
+        if let Err(error) = &file {
+            log::warn!("{} could not be opened: {error}", path.display());
+        }
+        Self {
+            path,
+            file: file.ok(),
+            limit: u64::MAX,
+            written: from,
+            told: Instant::now(),
+            continues: Some(Continuing::From(from)),
+        }
+    }
+
+    /// Before the first bytes of a file that goes on: what the server
+    /// answered says whether they follow what the file holds, or are the
+    /// start of the whole. `false` when the file cannot take them.
+    fn begin(&mut self, status: c_int, range: Option<&str>) -> bool {
+        let Some(Continuing::From(from)) = self.continues else {
+            return true;
+        };
+        self.continues = Some(Continuing::Decided);
+        let at = match (status, range) {
+            (206, Some(range)) if range_starts_at(range) == Some(from) => from,
+            (200, _) => 0,
+            _ => {
+                log::warn!("a download does not go on: {status} {range:?}");
+                self.file = None;
+                return false;
+            }
+        };
+        log::debug!("{} goes on from {at}", self.path.display());
+        let placed = self.file.as_mut().map(|file| {
+            file.get_mut().set_len(at)?;
+            file.seek(std::io::SeekFrom::Start(at))
+        });
+        if !matches!(placed, Some(Ok(_))) {
+            self.file = None;
+            return false;
+        }
+        self.written = at;
+        true
     }
 
     /// Writes what arrived. `false` when no more is to come: the file
@@ -260,11 +362,41 @@ impl Sink {
         } else {
             Ok(self.written)
         };
-        if result.is_err() {
+        // A file that goes on keeps what it holds, to go on from later.
+        if result.is_err() && self.continues.is_none() {
             let _ = std::fs::remove_file(&self.path);
         }
         result
     }
+}
+
+/// Where the part a server sends begins, as its `Content-Range` says:
+/// `bytes 500-999/1000` begins at 500.
+fn range_starts_at(range: &str) -> Option<u64> {
+    let rest = range.trim().strip_prefix("bytes")?.trim_start();
+    rest.split('-').next()?.trim().parse().ok()
+}
+
+/// Whether a download that broke for `reason` can go on, from what arrived
+/// or from the start, as Chromium resumes them; `false` for what going on
+/// cannot mend: the server refused the file, or the system did.
+fn can_go_on(reason: DownloadInterruptReason) -> bool {
+    use DownloadInterruptReason as Reason;
+    ![
+        Reason::FILE_NAME_TOO_LONG,
+        Reason::FILE_TOO_LARGE,
+        Reason::FILE_VIRUS_INFECTED,
+        Reason::FILE_BLOCKED,
+        Reason::FILE_SECURITY_CHECK_FAILED,
+        Reason::FILE_SAME_AS_SOURCE,
+        Reason::NETWORK_INVALID_REQUEST,
+        Reason::SERVER_BAD_CONTENT,
+        Reason::SERVER_UNAUTHORIZED,
+        Reason::SERVER_FORBIDDEN,
+        Reason::SERVER_CROSS_ORIGIN_REDIRECT,
+        Reason::USER_CANCELED,
+    ]
+    .contains(&reason)
 }
 
 /// The most that is fetched for the application in one request.
@@ -313,6 +445,9 @@ struct Page {
     listening: Option<Listening>,
     /// Where the page keeps what sites store.
     storage: Storage,
+    /// A page of the application's own that is never shown: it never
+    /// takes the keyboard, which Chromium gives a page as it loads.
+    unseen: bool,
     /// What the page's keys said about asking for its menu.
     menu_keys: MenuKeys,
     /// The application muted the page.
@@ -464,6 +599,12 @@ struct State {
     /// Where the private pages keep what sites store, while there is one.
     /// See `private_context`.
     private_context: Option<RequestContext>,
+    /// The sites where nothing plays by itself: each page is given them as
+    /// it is made. See `site_rules`.
+    autoplay_blocked: Vec<String>,
+    /// What the user chose for JavaScript and pop-ups, by origin, where it
+    /// is not the default: given to each request context as it is made.
+    site_rules: HashMap<String, SiteRules>,
     /// The windows of browsers that are done closing, to destroy at the next
     /// pump. See `do_close`.
     doomed_windows: Vec<isize>,
@@ -535,6 +676,16 @@ fn wake_now() {
     send(Event::Wake {
         delay: Duration::ZERO,
     });
+}
+
+/// Has the engine pumped again soon: from any thread.
+pub(crate) fn wake() {
+    wake_now();
+}
+
+/// Tells the application `event`.
+pub(crate) fn tell(event: Event) {
+    send(event);
 }
 
 /// What Chromium's sandbox launcher gave the process, if it was started by
@@ -648,7 +799,9 @@ pub(crate) fn opaque([red, green, blue]: [u8; 3]) -> u32 {
     0xFF00_0000 | red << 16 | green << 8 | blue
 }
 
-pub fn stop() {
+/// Closes every page and shuts CEF down, once `clearing`, if any, is
+/// done, or has taken as long as it may. Tells whether it was done.
+pub fn stop(clearing: Option<crate::Clearing>) -> bool {
     let browsers: Option<Vec<Browser>> = state(|state| {
         if std::mem::replace(&mut state.stopped, true) {
             return None;
@@ -662,7 +815,9 @@ pub fn stop() {
                 .collect(),
         )
     });
-    let Some(browsers) = browsers else { return };
+    let Some(browsers) = browsers else {
+        return clearing.is_none();
+    };
     extension_popup::close_all();
     chrome_ui::close_windows();
     refuse_permissions(|_| true);
@@ -676,14 +831,38 @@ pub fn stop() {
             host.close_browser(1);
         }
     }
+    // What is to be cleared as the browser quits is, before it goes.
+    let clearing = clearing.map(|clearing| clearing::start(None, clearing));
+    let started = Instant::now();
+    let clearing_until = started + CLEARING_AT_QUIT_WAIT;
+    // The browsers have as long to close once it is done.
+    let closing_until = match clearing {
+        Some(_) => clearing_until + CLOSING_WAIT,
+        None => Instant::now() + CLOSING_WAIT,
+    };
     // CEF must see its browsers closed before it shuts down.
-    for _ in 0..200 {
+    let cleared = loop {
         destroy_doomed_windows();
         do_message_loop_work();
-        if state(|state| state.live_browsers == 0) {
-            break;
+        clearing::pump();
+        let now = Instant::now();
+        let under_way = clearing.is_some_and(clearing::is_under_way);
+        if under_way && now < clearing_until {
+            std::thread::sleep(Duration::from_millis(10));
+            continue;
+        }
+        if state(|state| state.live_browsers == 0) || now >= closing_until {
+            break !under_way;
         }
         std::thread::sleep(Duration::from_millis(10));
+    };
+    if !cleared {
+        log::warn!(
+            "what was to be cleared at quit was not all cleared in {:?}",
+            started.elapsed()
+        );
+    } else if clearing.is_some() {
+        log::debug!("cleared at quit in {:?}", started.elapsed());
     }
     shutdown();
     if let Some(storage) = state(|state| state.storage.take())
@@ -691,7 +870,14 @@ pub fn stop() {
     {
         chrome_ui::forget_sessions(storages);
     }
+    cleared
 }
+
+/// How long the browsers are waited for to close as the engine stops.
+const CLOSING_WAIT: Duration = Duration::from_secs(2);
+
+/// How long what is cleared as the browser quits is waited for.
+const CLEARING_AT_QUIT_WAIT: Duration = Duration::from_secs(15);
 
 /// Puts the visible page at `place` of the page area of `host` in `area`,
 /// now. Moving a window needs nothing from CEF's own loop, so this does not
@@ -774,6 +960,7 @@ pub fn pump() {
     }
     destroy_doomed_windows();
     do_message_loop_work();
+    clearing::pump();
     // Outside CEF's callbacks, which letting go of a storage must be.
     storages::retire_due();
     report_zoom();
@@ -863,6 +1050,34 @@ pub fn trusted_site(url: &str) -> String {
     site.to_ascii_lowercase()
 }
 
+/// Loads the addresses of the pages a clearing held back, now that it is
+/// done (see [`clearing::holds_pages`]).
+pub(crate) fn release_held_pages() {
+    let held: Vec<(Browser, String)> = state(|state| {
+        state
+            .pages
+            .values_mut()
+            .filter_map(|page| {
+                let browser = page.browser.clone()?;
+                Some((browser, page.pending_url.take()?))
+            })
+            .collect()
+    });
+    for (browser, url) in held {
+        load(&browser, &url);
+    }
+}
+
+/// Has the window of `host`, a browser that is ready to close, destroyed
+/// from the pump: see `do_close` of the pages.
+pub(crate) fn doom_window_of(host: &BrowserHost) {
+    let window = platform::window_of(host) as isize;
+    if window != 0 {
+        state(|state| state.doomed_windows.push(window));
+        wake_now();
+    }
+}
+
 /// Destroys the windows of the browsers that finished closing, which is what
 /// lets CEF destroy the browsers themselves.
 fn destroy_doomed_windows() {
@@ -885,7 +1100,8 @@ fn carry_out(op: Op) {
             host,
             url,
             storage,
-        } => open(page, host, &url, storage),
+            unseen,
+        } => open(page, host, &url, storage, unseen),
         Op::Close(page) => {
             playing::forget(page, true);
             refuse_permissions(|pending| pending.page == page);
@@ -910,6 +1126,26 @@ fn carry_out(op: Op) {
                 host.close_dev_tools();
                 host.close_browser(1);
             }
+        }
+        Op::Move(page, host) => {
+            let browser = state(|state| {
+                // No window of the application shows it any longer: the
+                // one it goes to shows it once it says so.
+                for arrangement in state.arrangements.values_mut() {
+                    let _ = arrangement.forget(page);
+                }
+                let entry = state.pages.get_mut(&page)?;
+                entry.host = host;
+                entry.placed = None;
+                entry.browser.clone()
+            });
+            if let Some(browser) = browser.and_then(|browser| browser.host()) {
+                let window = platform::window_of(&browser);
+                if !window.is_null() {
+                    platform::adopt(window, host);
+                }
+            }
+            lay_out();
         }
         Op::Show(host, shown) => {
             let coming = state(|state| {
@@ -1017,11 +1253,13 @@ fn carry_out(op: Op) {
             platform::focus(host);
         }
         Op::Navigate(page, url) => {
+            let held = clearing::holds_pages();
             let browser = state(|state| {
                 let page = state.pages.get_mut(&page)?;
                 page.sent_to.clone_from(&url);
-                if page.browser.is_none() {
+                if page.browser.is_none() || held {
                     page.pending_url = Some(url.clone());
+                    return None;
                 }
                 page.browser.clone()
             });
@@ -1121,6 +1359,9 @@ fn carry_out(op: Op) {
             }
         }
         Op::ForgetPermissions(origins) => forget_permissions(&origins),
+        Op::SetSiteRules(origins, rules) => set_site_rules(&origins, rules),
+        Op::ClickNotification(page, notification) => click_notification(page, &notification),
+        Op::BlockAutoplayOn(sites) => block_autoplay_on(sites),
         Op::AnswerSignIn(request, credentials) => {
             // Gone when the request was over before the answer came.
             if let Some(pending) = state(|state| state.sign_ins.remove(&request)) {
@@ -1175,10 +1416,18 @@ fn carry_out(op: Op) {
             storages::forget(id);
             leave_storages();
         }
+        Op::Clear(id, clearing) => {
+            clearing::start(Some(id), clearing);
+        }
         Op::BlockThirdPartyCookies(block) => privacy::block_third_party_cookies(block),
         Op::LookUpNames(lookup) => privacy::look_up_names(&lookup),
         Op::CheckSpellingIn(spelled) => languages::check_spelling_in(&spelled),
-        Op::Fetch { id, url, into } => fetch(id, &url, into),
+        Op::Fetch {
+            id,
+            url,
+            into,
+            user_agent,
+        } => fetch(id, &url, into, user_agent.as_deref()),
         Op::Request { id, request } => send_request(id, request, false),
         Op::Stream { id, request } => send_request(id, request, true),
         Op::CancelFetch(id) => {
@@ -1215,6 +1464,27 @@ fn carry_out(op: Op) {
                 stop.cancel();
             }
         }
+        Op::PauseDownload(id) => {
+            let control = state(|state| state.downloads.get(&id)?.stop.clone());
+            if let Some(control) = control {
+                control.pause();
+            }
+        }
+        Op::ResumeDownload(id) => {
+            let control = state(|state| state.downloads.get(&id)?.stop.clone());
+            if let Some(control) = control {
+                // Chromium goes on from what is in the file where the server
+                // says the file did not change, and from the start where it
+                // cannot tell.
+                control.resume();
+            }
+        }
+        Op::ContinueDownload {
+            id,
+            url,
+            file,
+            from,
+        } => continue_download(id, &url, file, from),
         Op::OpenDevTools(page, at) => {
             if let Some(host) = browser_of(page).and_then(|browser| browser.host()) {
                 let window = platform::tools_window();
@@ -1263,6 +1533,7 @@ fn carry_out(op: Op) {
             }
         }
         Op::FillLogin(page, at, login) => login_forms::fill(page, &at, login),
+        Op::FillForm(page, at, fills) => autofill_forms::fill(page, &at, &fills),
         Op::CallDevTools {
             page,
             call,
@@ -1285,13 +1556,15 @@ fn carry_out(op: Op) {
     }
 }
 
-fn open(page: PageId, host: HostWindow, url: &str, storage: Storage) {
+fn open(page: PageId, host: HostWindow, url: &str, storage: Storage, unseen: bool) {
     // A page told which colour scheme the user prefers is told once it is
     // created, and its first document must not come before: a site that
     // reads the preference once, as it starts, would keep the system's.
     // Such a page is created on no address and given its own then.
+    // One opened while a clearing holds the pages back loads once it is
+    // done (see [`clearing::holds_pages`]).
     let told_scheme = state(|state| state.look.scheme != ColorScheme::System);
-    let (first_url, pending_url) = if told_scheme {
+    let (first_url, pending_url) = if told_scheme || clearing::holds_pages() {
         ("", Some(url.to_string()))
     } else {
         (url, None)
@@ -1317,6 +1590,7 @@ fn open(page: PageId, host: HostWindow, url: &str, storage: Storage) {
                 quietly: false,
                 listening: None,
                 storage,
+                unseen,
                 menu_keys: MenuKeys::default(),
                 muted: false,
             },
@@ -1484,7 +1758,7 @@ fn heard(page: PageId, browser: Option<&mut Browser>, message: &[u8]) -> bool {
 
 /// Starts fetching `url` for the application, into a file when one is
 /// named with the most bytes it may take.
-fn fetch(id: FetchId, url: &str, into: Option<(PathBuf, u64)>) {
+fn fetch(id: FetchId, url: &str, into: Option<(PathBuf, u64)>, user_agent: Option<&str>) {
     let saved = into.is_some();
     let failed = move || {
         send(if saved {
@@ -1498,6 +1772,11 @@ fn fetch(id: FetchId, url: &str, into: Option<(PathBuf, u64)>) {
     };
     request.set_url(Some(&CefString::from(url)));
     request.set_method(Some(&CefString::from("GET")));
+    if let Some(user_agent) = user_agent {
+        let mut headers = CefStringMultimap::new();
+        headers.append("User-Agent", user_agent);
+        request.set_header_map(Some(&mut headers));
+    }
     // Neither read from the cache the pages use nor written to it: what the
     // browser asks for itself leaves no trace there.
     request.set_flags(sys::cef_urlrequest_flags_t::UR_FLAG_DISABLE_CACHE.0 as c_int);
@@ -1531,6 +1810,45 @@ fn fetch(id: FetchId, url: &str, into: Option<(PathBuf, u64)>) {
         {
             let _ = sink.end(false, 0);
         }
+        failed();
+    }
+}
+
+/// Fetches the rest of a download of an earlier run into `file`, which
+/// holds its first `from` bytes. See [`crate::Engine::continue_download`].
+fn continue_download(id: FetchId, url: &str, file: PathBuf, from: u64) {
+    let failed = || send(Event::Saved(id, Err(FetchError::Network)));
+    let Some(mut request) = request_create() else {
+        return failed();
+    };
+    request.set_url(Some(&CefString::from(url)));
+    request.set_method(Some(&CefString::from("GET")));
+    if from > 0 {
+        let mut headers = CefStringMultimap::new();
+        headers.append("Range", &format!("bytes={from}-"));
+        request.set_header_map(Some(&mut headers));
+    }
+    // The user's download, as the page's was: with their cookies and the
+    // credentials stored for the site, and kept out of the pages' cache.
+    let flags = sys::cef_urlrequest_flags_t::UR_FLAG_DISABLE_CACHE.0
+        | sys::cef_urlrequest_flags_t::UR_FLAG_ALLOW_STORED_CREDENTIALS.0;
+    request.set_flags(flags as c_int);
+    let fetch = Fetch {
+        sink: Some(Sink::continuing(file, from)),
+        ..Fetch::default()
+    };
+    state(|state| state.fetches.insert(id, fetch));
+    let mut client = FetchClient::new(id);
+    let running = urlrequest_create(Some(&mut request), Some(&mut client), None);
+    let started = running.is_some();
+    let _over = state(|state| match state.fetches.get_mut(&id) {
+        Some(fetch) if started => {
+            fetch.request = running;
+            None
+        }
+        _ => state.fetches.remove(&id),
+    });
+    if !started {
         failed();
     }
 }
@@ -1622,6 +1940,20 @@ wrap_urlrequest_client! {
             // valid until this call returns.
             let bytes = unsafe { std::slice::from_raw_parts(data, data_length) };
             let id = self.id;
+            // What the server answered, for a file that goes on: read
+            // before the state is borrowed, as it calls into CEF.
+            let continues = state(|state| {
+                let sink = state.fetches.get(&id)?.sink.as_ref()?;
+                matches!(sink.continues, Some(Continuing::From(_))).then_some(())
+            });
+            let answered = continues.and_then(|()| {
+                let response = request.as_ref()?.response()?;
+                let range = CefString::from(&response.header_by_name(Some(&CefString::from(
+                    "Content-Range",
+                ))))
+                .to_string();
+                Some((response.status(), (!range.is_empty()).then_some(range)))
+            });
             let mut progress = None;
             let mut piece = false;
             let too_large = state(|state| {
@@ -1636,6 +1968,11 @@ wrap_urlrequest_client! {
                     return fetch.too_large;
                 }
                 if let Some(sink) = &mut fetch.sink {
+                    if let Some((status, range)) = &answered
+                        && !sink.begin(*status, range.as_deref())
+                    {
+                        return true;
+                    }
                     let goes_on = sink.take(bytes);
                     progress = sink.progress().filter(|_| goes_on);
                     return !goes_on;
@@ -2233,6 +2570,25 @@ wrap_browser_process_handler! {
             Some(chrome_ui::ChromeWindows::new())
         }
 
+        /// A renderer is started: it is told where nothing plays by itself
+        /// before its first document. Those that run already are told by a
+        /// message when that changes. See `site_rules`.
+        fn on_before_child_process_launch(&self, command_line: Option<&mut CommandLine>) {
+            let Some(command_line) = command_line else { return };
+            let kind = CefString::from(&command_line.switch_value(Some(&CefString::from("type"))))
+                .to_string();
+            if kind != "renderer" {
+                return;
+            }
+            let blocked = state(|state| site_rules::sites_said(&state.autoplay_blocked));
+            if !blocked.is_empty() {
+                command_line.append_switch_with_value(
+                    Some(&CefString::from(site_rules::AUTOPLAY_BLOCKED)),
+                    Some(&CefString::from(blocked.as_str())),
+                );
+            }
+        }
+
         fn on_context_initialized(&self) {
             privacy::set_preferences();
             state(|state| state.ready = true);
@@ -2248,10 +2604,22 @@ wrap_browser_process_handler! {
             _current_directory: Option<&CefString>,
         ) -> std::os::raw::c_int {
             let mut arguments = CefStringList::new();
+            // The one switch the application starts with: the installed app
+            // to open, as `--app <id>` or `--app=<id>`, told before the rest
+            // as it was written.
+            let mut app = Vec::new();
             if let Some(command_line) = command_line {
                 command_line.arguments(Some(&mut arguments));
+                let switch = CefString::from(APP_SWITCH);
+                if command_line.has_switch(Some(&switch)) != 0 {
+                    app.push(format!("--{APP_SWITCH}"));
+                    let value = CefString::from(&command_line.switch_value(Some(&switch))).to_string();
+                    if !value.is_empty() {
+                        app.push(value);
+                    }
+                }
             }
-            let arguments: Vec<String> = arguments.into_iter().collect();
+            let arguments: Vec<String> = app.into_iter().chain(arguments).collect();
             log::debug!("started again, with {arguments:?}");
             send(Event::Launched { arguments });
             1
@@ -2340,7 +2708,12 @@ wrap_client! {
             if playing::heard(self.page, frame, message) {
                 return 1;
             }
-            let heard = login_forms::heard(self.page, browser.map(|browser| &*browser), frame, message);
+            if notification_heard(self.page, frame, message) {
+                return 1;
+            }
+            let browser = browser.map(|browser| &*browser);
+            let heard = login_forms::heard(self.page, browser, frame, message)
+                || autofill_forms::heard(self.page, browser, frame, message);
             c_int::from(heard)
         }
     }
@@ -2448,6 +2821,11 @@ wrap_focus_handler! {
     }
 
     impl FocusHandler {
+        /// A page that is never shown is kept from the keyboard.
+        fn on_set_focus(&self, _browser: Option<&mut Browser>, _source: FocusSource) -> c_int {
+            state(|state| state.pages.get(&self.page).is_some_and(|page| page.unseen)).into()
+        }
+
         /// The page has the keyboard. That is news when the application
         /// did not give it: the user pressed in the page. Not when the
         /// application is about to give the keyboard somewhere. Nor when
@@ -2564,45 +2942,73 @@ wrap_download_handler! {
                 return;
             };
             let id = DownloadId(item.id());
+            let broke = (item.is_interrupted() != 0).then(|| item.interrupt_reason());
             let end = if item.is_complete() != 0 {
                 Some(DownloadEnd::Saved)
             } else if item.is_canceled() != 0 {
                 Some(DownloadEnd::Cancelled)
-            } else if item.is_interrupted() != 0 {
-                log::warn!(
-                    "a download broke: {:?}",
-                    item.interrupt_reason()
-                );
+            } else if let Some(reason) = broke.filter(|reason| !can_go_on(*reason)) {
+                log::warn!("a download broke for good: {reason:?}");
                 Some(DownloadEnd::Failed)
             } else {
                 None
             };
-            // What the application knows of the download, and whether it
-            // asked to stop it before there was a way to.
-            let (known, placed, stop_now) = state(|state| {
+            let halt = if broke.is_some() {
+                Some(Halt::Interrupted)
+            } else if item.is_paused() != 0 {
+                Some(Halt::Paused)
+            } else {
+                None
+            };
+            // What the application knows of the download, whether it asked
+            // to stop it before there was a way to, and whether it is told
+            // that it halted: once each time it does.
+            let (known, placed, stop_now, newly_halted) = state(|state| {
                 if end.is_some() {
                     let known = state.downloads.remove(&id);
-                    return (known.is_some(), true, false);
+                    return (known.is_some(), true, false, false);
                 }
                 let Some(download) = state.downloads.get_mut(&id) else {
                     // Not asked for yet: `on_before_download` comes first
                     // for the application.
-                    return (false, false, false);
+                    return (false, false, false, false);
                 };
                 let first = download.stop.is_none();
                 download.stop = callback.as_deref().cloned();
-                (true, download.place.is_none(), download.cancelled && first)
+                let newly_halted = halt.is_some() && download.halted != halt;
+                download.halted = halt;
+                (
+                    true,
+                    download.place.is_none(),
+                    download.cancelled && first,
+                    newly_halted,
+                )
             });
-            if stop_now && let Some(callback) = callback {
-                callback.cancel();
+            if let Some(callback) = callback {
+                // One that broke for good keeps nothing of what arrived.
+                if stop_now || (end == Some(DownloadEnd::Failed) && broke.is_some()) {
+                    callback.cancel();
+                }
             }
             if !known {
                 return;
             }
-            match end {
-                Some(end) => send(Event::Download(id, DownloadEvent::Ended(end))),
+            match (end, halt) {
+                (Some(end), _) => send(Event::Download(id, DownloadEvent::Ended(end))),
+                (None, Some(halt)) if newly_halted => {
+                    if let Some(reason) = broke {
+                        log::info!("a download broke and can go on: {reason:?}");
+                    }
+                    send(Event::Download(
+                        id,
+                        match halt {
+                            Halt::Paused => DownloadEvent::Paused,
+                            Halt::Interrupted => DownloadEvent::Interrupted,
+                        },
+                    ));
+                }
                 // Nothing arrives before the application said where to.
-                None if placed => send(Event::Download(
+                (None, None) if placed => send(Event::Download(
                     id,
                     DownloadEvent::Received {
                         bytes: u64::try_from(item.received_bytes()).unwrap_or(0),
@@ -2611,7 +3017,7 @@ wrap_download_handler! {
                         per_second: u64::try_from(item.current_speed()).unwrap_or(0),
                     },
                 )),
-                None => {}
+                _ => {}
             }
         }
     }
@@ -2689,6 +3095,7 @@ wrap_life_span_handler! {
             let answers = browser.host().and_then(|host| {
                 host.add_dev_tools_message_observer(Some(&mut PageAnswers::new(page)))
             });
+            let held = clearing::holds_pages();
             let wanted = state(|state| {
                 state.live_browsers += 1;
                 let entry = state.pages.get_mut(&page)?;
@@ -2698,7 +3105,7 @@ wrap_life_span_handler! {
                 entry.browser = Some(browser.clone());
                 entry.answers = answers;
                 Some((
-                    entry.pending_url.take(),
+                    if held { None } else { entry.pending_url.take() },
                     state.keyboard == Some(page),
                     state.look.scheme,
                     entry.muted,
@@ -2857,6 +3264,13 @@ wrap_display_handler! {
                     send_page(page, PageEvent::Url(told_as(url, entry)));
                 }
             }
+        }
+
+        /// Chromium tells the address of the link under the pointer, and an
+        /// empty one when the pointer leaves it.
+        fn on_status_message(&self, _browser: Option<&mut Browser>, value: Option<&CefString>) {
+            let value = value.map(CefString::to_string).filter(|value| !value.is_empty());
+            send_page(self.page, PageEvent::LinkHovered(value));
         }
 
         fn on_loading_progress_change(&self, browser: Option<&mut Browser>, progress: f64) {
@@ -3890,6 +4304,192 @@ pub(crate) fn forget_permissions_in(context: &RequestContext, origins: &[String]
     }
 }
 
+/// A message came from a frame of `page`. `true` when it was one about
+/// its notifications, which the application is told.
+fn notification_heard(page: PageId, frame: Option<&Frame>, message: &ProcessMessage) -> bool {
+    let text = |text: CefStringUserfree| CefString::from(&text).to_string();
+    if text(message.name()) != notifications::REPORT {
+        return false;
+    }
+    let (Some(frame), Some(arguments)) = (frame, message.argument_list()) else {
+        return true;
+    };
+    let Some(report) = notifications::read(&text(arguments.string(0))) else {
+        log::debug!("a frame of {page:?} told of a notification in a form not read");
+        return true;
+    };
+    log::debug!("a frame of {page:?} shows or closes a notification");
+    let frame_id = text(frame.identifier());
+    let event = match report {
+        notifications::Report::Shown {
+            number,
+            title,
+            body,
+            tag,
+        } => PageEvent::Notified(crate::Notification {
+            id: crate::NotificationId {
+                frame: frame_id,
+                number,
+            },
+            url: text(frame.url()),
+            title,
+            body,
+            tag,
+        }),
+        notifications::Report::Closed(number) => {
+            PageEvent::NotificationClosed(crate::NotificationId {
+                frame: frame_id,
+                number,
+            })
+        }
+    };
+    send_page(page, event);
+    true
+}
+
+/// Tells the frame of `page` that showed `notification` that the user
+/// clicked it. A frame that is gone hears nothing.
+fn click_notification(page: PageId, notification: &crate::NotificationId) {
+    let Some(frame) = browser_of(page).and_then(|browser| {
+        browser.frame_by_identifier(Some(&CefString::from(notification.frame.as_str())))
+    }) else {
+        return;
+    };
+    let Some(mut message) = process_message_create(Some(&CefString::from(notifications::CLICK)))
+    else {
+        return;
+    };
+    if let Some(list) = message.argument_list() {
+        list.set_string(
+            0,
+            Some(&CefString::from(notification.number.to_string().as_str())),
+        );
+    }
+    frame.send_process_message(ProcessId::RENDERER, Some(&mut message));
+}
+
+/// Every request context the pages use, each keeping its own cookies and
+/// site settings: the profile's, which the pages of the profile share, and
+/// the one of the private pages while there is one. What is set for a
+/// site goes to each.
+fn every_context() -> Vec<RequestContext> {
+    let mut contexts: Vec<RequestContext> =
+        request_context_get_global_context().into_iter().collect();
+    contexts.extend(state(|state| state.private_context.clone()));
+    // Those of separate spaces that Chromium has made; one made later is
+    // given the rules as it is (see [`storages::initialized`]).
+    contexts.extend(storages::ready_contexts());
+    contexts
+}
+
+/// Sets Chromium's settings for JavaScript and pop-ups for `origins`, in
+/// every request context, and keeps them for those made later.
+fn set_site_rules(origins: &[String], rules: SiteRules) {
+    let default = SiteRules {
+        javascript: true,
+        popups: false,
+    };
+    state(|state| {
+        for origin in origins {
+            if rules == default {
+                state.site_rules.remove(origin);
+            } else {
+                state.site_rules.insert(origin.clone(), rules);
+            }
+        }
+    });
+    for context in every_context() {
+        apply_site_rules(&context, origins, rules);
+    }
+}
+
+/// Gives a request context just made what the user chose for each site.
+/// Any context the pages use is to be given them.
+pub(crate) fn give_site_rules(context: &RequestContext) {
+    let rules: Vec<(String, SiteRules)> = state(|state| {
+        state
+            .site_rules
+            .iter()
+            .map(|(origin, rules)| (origin.clone(), *rules))
+            .collect()
+    });
+    for (origin, rules) in rules {
+        apply_site_rules(context, &[origin], rules);
+    }
+}
+
+/// Sets Chromium's settings for JavaScript and pop-ups for `origins` in
+/// `context`. A default is set as no setting of the site's own.
+fn apply_site_rules(context: &RequestContext, origins: &[String], rules: SiteRules) {
+    let javascript = if rules.javascript {
+        ContentSettingValues::DEFAULT
+    } else {
+        ContentSettingValues::BLOCK
+    };
+    let popups = if rules.popups {
+        ContentSettingValues::ALLOW
+    } else {
+        ContentSettingValues::DEFAULT
+    };
+    // Without an address CEF sets what holds for every origin.
+    for origin in origins.iter().filter(|origin| !origin.is_empty()) {
+        let origin = CefString::from(origin.as_str());
+        context.set_content_setting(
+            Some(&origin),
+            Some(&origin),
+            ContentSettingTypes::JAVASCRIPT,
+            javascript,
+        );
+        context.set_content_setting(
+            Some(&origin),
+            Some(&origin),
+            ContentSettingTypes::POPUPS,
+            popups,
+        );
+    }
+}
+
+/// Keeps the sites where nothing plays by itself, for the pages made from
+/// now on, and tells every frame of the pages open: their renderers run
+/// what they load next under it.
+fn block_autoplay_on(sites: Vec<String>) {
+    let said = site_rules::sites_said(&sites);
+    let browsers: Vec<Browser> = state(|state| {
+        state.autoplay_blocked = sites;
+        state
+            .pages
+            .values()
+            .filter_map(|page| page.browser.clone())
+            .collect()
+    });
+    for browser in browsers {
+        let mut identifiers = CefStringList::new();
+        browser.frame_identifiers(Some(&mut identifiers));
+        for identifier in identifiers {
+            let Some(frame) =
+                browser.frame_by_identifier(Some(&CefString::from(identifier.as_str())))
+            else {
+                continue;
+            };
+            let Some(mut message) =
+                process_message_create(Some(&CefString::from(site_rules::AUTOPLAY_BLOCKED)))
+            else {
+                continue;
+            };
+            if let Some(list) = message.argument_list() {
+                list.set_string(0, Some(&CefString::from(said.as_str())));
+            }
+            frame.send_process_message(ProcessId::RENDERER, Some(&mut message));
+        }
+    }
+}
+
+/// The zoom of `page` now, as a factor: a level is a power of 1.2.
+pub fn zoom_now(page: PageId) -> Option<f32> {
+    let level = browser_of(page)?.host()?.zoom_level();
+    Some(1.2f64.powf(level) as f32)
+}
+
 /// Takes away Chromium's count of the prompts `origin` had put off or left
 /// unanswered, by which it comes to refuse without asking: in every
 /// profile the pages use, which keeps its own count.
@@ -4074,6 +4674,54 @@ wrap_request_context_handler! {
     }
 }
 
+/// The origins of the pages open in `storage`, as their documents are now.
+pub(crate) fn origins_open_in(storage: Storage) -> Vec<String> {
+    let browsers: Vec<Browser> = state(|state| {
+        state
+            .pages
+            .values()
+            .filter(|page| page.storage == storage)
+            .filter_map(|page| page.browser.clone())
+            .collect()
+    });
+    browsers
+        .iter()
+        .filter_map(|browser| browser.main_frame())
+        .filter_map(|frame| {
+            let url = CefString::from(&frame.url()).to_string();
+            let (scheme, rest) = url.split_once("://")?;
+            if scheme != "https" && scheme != "http" {
+                return None;
+            }
+            let host = rest.split(['/', '?', '#']).next()?;
+            (!host.is_empty()).then(|| format!("{scheme}://{host}"))
+        })
+        .collect()
+}
+
+/// A hidden page the engine opened for itself, in the separate storage
+/// `separate` if one, was made: the engine sees it closed before it shuts
+/// down, and does not let go of its storage while it is open.
+pub(crate) fn hidden_page_opened(browser: &Browser, separate: Option<u64>) {
+    state(|state| {
+        state.live_browsers += 1;
+        if let Some(id) = separate {
+            state.separate_browsers.insert(browser.identifier(), id);
+        }
+    });
+}
+
+/// A hidden page of the engine's closes.
+pub(crate) fn hidden_page_closed(browser: &Browser) {
+    let left = state(|state| {
+        state.live_browsers = state.live_browsers.saturating_sub(1);
+        state.separate_browsers.remove(&browser.identifier())
+    });
+    if left.is_some() {
+        leave_storages();
+    }
+}
+
 /// Where pages keep what they store, with the requests of their sites'
 /// workers asked about. It shares everything with CEF's own context, which
 /// is the one the engine sets up; only who is asked differs.
@@ -4100,6 +4748,11 @@ pub(crate) fn context_of(storage: Storage) -> Option<RequestContext> {
     }
 }
 
+/// The private pages' storage, if there is one now: none is made for it.
+pub(crate) fn private_context_if_any() -> Option<RequestContext> {
+    state(|state| state.private_context.clone())
+}
+
 /// Where the private pages keep what sites store: in memory, apart from the
 /// profile. One for all the private pages open at one time, made for the
 /// first of them. The requests of their sites' workers are asked about as
@@ -4114,6 +4767,7 @@ fn private_context() -> Option<RequestContext> {
     let context = request_context_create_context(Some(&settings), Some(&mut workers))?;
     log::debug!("private pages have a storage of their own");
     state(|state| state.private_context = Some(context.clone()));
+    give_site_rules(&context);
     Some(context)
 }
 
@@ -4173,6 +4827,12 @@ wrap_request_handler! {
             _disable_default_handling: Option<&mut c_int>,
         ) -> Option<ResourceRequestHandler> {
             let request = request?;
+            // A page of the browser's own loads its own files.
+            if let Some(local) =
+                local_files::handler_for(self.page, &CefString::from(&request.url()).to_string())
+            {
+                return Some(local);
+            }
             // A page that could not be had over HTTPS is not had over HTTP
             // either, while pages are kept to HTTPS.
             if request.resource_type() == ResourceType::MAIN_FRAME
@@ -4258,9 +4918,34 @@ wrap_request_handler! {
             // An app link is not the engine's to load: the page stays where
             // it is, and the application hears of the link. So it is when a
             // server sends the page on to one.
-            let url = request
-                .map(|request| CefString::from(&request.url()).to_string())
+            let (url, link) = request
+                .map(|request| {
+                    let url = CefString::from(&request.url()).to_string();
+                    let method = CefString::from(&request.method()).to_string();
+                    // Signed on Windows, unsigned elsewhere: its bits are
+                    // what count.
+                    #[allow(clippy::unnecessary_cast)]
+                    let transition = request.transition_type().get_raw() as u32;
+                    let link = links::is_followed_link(
+                        transition,
+                        &method,
+                        user_gesture != 0,
+                        is_redirect != 0,
+                    );
+                    (url, link)
+                })
                 .unwrap_or_default();
+            let main_frame = frame.as_ref().is_some_and(|frame| frame.is_main() != 0);
+            // A link out of the part of the web the page keeps to is the
+            // application's to open elsewhere.
+            if link && main_frame && links::leads_out(self.page, &url) {
+                log::debug!("{:?} hands a link out", self.page);
+                send_page(self.page, PageEvent::OpenRequested {
+                    url,
+                    background: false,
+                });
+                return 1;
+            }
             if is_app_link(&url) {
                 log::debug!(
                     "{:?} followed an app link (by the user: {}, sent on: {})",
@@ -4274,7 +4959,7 @@ wrap_request_handler! {
                 });
                 return 1;
             }
-            if is_redirect == 0 && frame.is_some_and(|frame| frame.is_main() != 0) {
+            if is_redirect == 0 && main_frame {
                 withdraw_sign_ins(self.page);
             }
             // Nothing is decided here: the page goes where it was sent.
@@ -4901,5 +5586,23 @@ mod tests {
         assert_eq!(kind_of(ResourceType::XHR), Some(ResourceKind::Fetch));
         assert_eq!(kind_of(ResourceType::PING), Some(ResourceKind::Ping));
         assert_eq!(kind_of(ResourceType::PREFETCH), Some(ResourceKind::Other));
+    }
+
+    #[test]
+    fn a_part_sent_is_found_where_it_begins() {
+        assert_eq!(range_starts_at("bytes 500-999/1000"), Some(500));
+        assert_eq!(range_starts_at("bytes 0-99/*"), Some(0));
+        assert_eq!(range_starts_at(" bytes  42-"), Some(42));
+        assert_eq!(range_starts_at("bytes */1000"), None);
+        assert_eq!(range_starts_at("items 1-2/3"), None);
+    }
+
+    #[test]
+    fn a_download_refused_for_good_is_not_taken_up_again() {
+        assert!(can_go_on(DownloadInterruptReason::NETWORK_FAILED));
+        assert!(can_go_on(DownloadInterruptReason::NETWORK_DISCONNECTED));
+        assert!(can_go_on(DownloadInterruptReason::FILE_NO_SPACE));
+        assert!(!can_go_on(DownloadInterruptReason::SERVER_FORBIDDEN));
+        assert!(!can_go_on(DownloadInterruptReason::USER_CANCELED));
     }
 }

@@ -4,12 +4,16 @@
 //! takes its default, so a file written by an older version still loads.
 
 use crate::archive::ArchiveAfter;
+use crate::clearing::ClearOnQuit;
 use crate::dns::SecureDns;
 use crate::layouts::{self, Arranged, OptionValue, OptionValues, WindowLayout};
+use crate::links_from_apps::LinksFromApps;
 use crate::mods::{Mods, Switched};
 use crate::reader::ReaderLook;
 use crate::recent_tabs::CtrlTab;
 use crate::sleep::SleepAfter;
+use crate::translation::TranslationSettings;
+use crate::web_panels::WebPanels;
 use crate::{
     KeyChanges,
     address::{self, SearchEngine},
@@ -65,9 +69,17 @@ pub struct Settings {
     /// How wide the user made the chat beside the page, in pixels: its own
     /// width when they never did.
     pub chat_width: Option<u16>,
+    /// The sites kept as panels beside the page, and how wide their
+    /// column is.
+    pub web_panels: WebPanels,
     /// Whether the browser starts with the tabs of the last time. The
     /// pinned ones come back either way.
     pub restore_tabs: bool,
+    /// Where a link another program hands over opens, when no space claims
+    /// it. A new profile has the small window; one from before there was a
+    /// choice keeps the new tab it had.
+    #[serde(default = "LinksFromApps::for_existing_profiles")]
+    pub links_from_apps: LinksFromApps,
     /// Whether the blocker keeps anything out of pages.
     pub blocking: bool,
     /// What the blocker keeps out, where it is at work.
@@ -121,6 +133,9 @@ pub struct Settings {
     ai_clients: BTreeSet<String>,
     /// How the user likes reader view set.
     pub reader: ReaderLook,
+    /// Whether pages in other languages offer to be translated, and what the
+    /// user said about each language on each site.
+    pub translation: TranslationSettings,
     /// Whether the chat uses the user's API key, kept by the system, even
     /// where Claude Code is installed. Without Claude Code it uses the key
     /// either way.
@@ -130,6 +145,14 @@ pub struct Settings {
     pub chat_model: Option<String>,
     /// The prompts the user saved, offered when they type `/` in the chat.
     chat_prompts: Vec<SavedPrompt>,
+    /// Whether the browser offers to save an address the user sends in a
+    /// form.
+    pub offer_saving_addresses: bool,
+    /// Whether the browser offers to save a card the user pays with.
+    pub offer_saving_cards: bool,
+    /// What is cleared each time the browser quits: nothing unless the
+    /// user says.
+    pub clear_on_quit: ClearOnQuit,
 }
 
 /// A message of the user's, saved to be sent again from the chat: its
@@ -160,7 +183,9 @@ impl Default for Settings {
             address_on_top: false,
             sidebar_width: None,
             chat_width: None,
+            web_panels: WebPanels::default(),
             restore_tabs: true,
+            links_from_apps: LinksFromApps::default(),
             blocking: true,
             blocked: BTreeSet::from([Category::Ads, Category::Trackers]),
             blocking_region: None,
@@ -178,9 +203,13 @@ impl Default for Settings {
             ai_control: false,
             ai_clients: BTreeSet::new(),
             reader: ReaderLook::default(),
+            translation: TranslationSettings::default(),
             chat_with_key: false,
             chat_model: None,
             chat_prompts: Vec::new(),
+            offer_saving_addresses: true,
+            offer_saving_cards: true,
+            clear_on_quit: ClearOnQuit::default(),
         }
     }
 }
@@ -680,9 +709,24 @@ mod tests {
                 appearance: Appearance::Dark,
                 // A profile from before the archive keeps its tabs.
                 archive_tabs_after: ArchiveAfter::Never,
+                // And its links keep coming to a new tab.
+                links_from_apps: LinksFromApps::NewTab,
                 ..Settings::default()
             }
         );
+    }
+
+    #[test]
+    fn a_new_profile_opens_links_from_apps_in_a_small_window_and_an_older_one_in_a_tab() {
+        assert_eq!(
+            Settings::default().links_from_apps,
+            LinksFromApps::MiniWindow
+        );
+        let older: Settings = serde_json::from_str("{}").expect("settings that load");
+        assert_eq!(older.links_from_apps, LinksFromApps::NewTab);
+        let written = serde_json::to_string(&Settings::default()).expect("written");
+        let read: Settings = serde_json::from_str(&written).expect("read");
+        assert_eq!(read.links_from_apps, LinksFromApps::MiniWindow);
     }
 
     #[test]

@@ -122,6 +122,16 @@ impl Clock {
         }
     }
 
+    /// `time` where the user is, as a file name may hold it and its order
+    /// is the files': "2026-12-18 14.03.22".
+    pub fn stamp(&self, time: Timestamp) -> String {
+        let local = self.local(time);
+        let (year, month, day) = date_of(local.div_euclid(DAY));
+        let seconds = local.rem_euclid(DAY);
+        let (hour, minute, second) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+        format!("{year:04}-{month:02}-{day:02} {hour:02}.{minute:02}.{second:02}")
+    }
+
     fn days_ago(&self, time: Timestamp) -> i64 {
         self.local(self.now).div_euclid(DAY) - self.local(time).div_euclid(DAY)
     }
@@ -194,6 +204,16 @@ mod tests {
         assert_eq!(date_of(0), (1970, 1, 1));
         assert_eq!(date_of(11_016), (2000, 2, 29));
         assert_eq!(date_of(NOW as i64 / DAY), (2026, 12, 16));
+    }
+
+    #[test]
+    fn a_time_is_stamped_for_a_file_name() {
+        assert_eq!(clock().stamp(NOW + 7), "2026-12-16 21.30.07");
+        let tokyo = Clock {
+            now: NOW,
+            utc_offset: 9 * 3600,
+        };
+        assert_eq!(tokyo.stamp(NOW), "2026-12-17 06.30.00");
     }
 
     #[test]

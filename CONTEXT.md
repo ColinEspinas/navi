@@ -18,6 +18,18 @@ _Avoid_: first window, primary window
 Another window of the same browser, opened by the user, in which every tab is a **Private tab**. Nothing of it is kept, and it closes with its last tab. The browser quits when its last window closes, whichever it is.
 _Avoid_: incognito window, private mode, private browsing
 
+**Mini window**:
+A small window on one page, with a bar instead of the **Sidebar**: where a link another program hands over opens, unless the settings say a new tab or a **Space** claims its site. Its page can be opened in the **Main window** as a tab of the space shown there; otherwise it goes when the window closes. Nothing of it is kept.
+_Avoid_: Little Arc, popup, quick look
+
+**Web panel**:
+A site the user keeps at hand in a column beside the page, whatever **Tab** is in view: opened from its icon, in a strip of them on the right of the page. Its page is no tab's, and the **Session** knows nothing of it; the list of panels is kept in the profile.
+_Avoid_: side panel, sidebar app, web app
+
+**Installed app**:
+A site the user installed to use as a program of its own: it has a shortcut in the system's list of programs, and opens in an app window, a **Mini window** of a kind with the app's icon and its own bar, kept apart by the taskbar. Its scope (its manifest's, or its site's origin) is what stays in the window; links the user follows to other sites open in the **Main window**. It shares the profile's sign-ins unless it was given its own. The list of apps is kept in the profile, apart from the **Session**.
+_Avoid_: PWA, web app, site app
+
 **Sidebar**:
 The column of the shell that lists the tabs of the **Space** shown and, unless the layout puts it at the top, shows where they are. At its foot, the marks of the window's spaces.
 _Avoid_: tab bar, panel, drawer
@@ -61,8 +73,12 @@ _Avoid_: content area, viewport, webview
 ### Tabs and pages
 
 **Tab**:
-A place the user keeps open: an address, a title and a position in the list. A tab exists whether or not its page is loaded.
+A place the user keeps open: an address, a title and a position in the list. A tab exists whether or not its page is loaded. The user may give it a **Tab name** of their own.
 _Avoid_: window, document
+
+**Tab name**:
+A name the user gave a **Tab**, listed in place of its page's title until they take it back. It stays with the tab as it goes elsewhere, sleeps, is pinned or closed and reopened, and the **Session** keeps it.
+_Avoid_: custom title, alias, label
 
 **Page**:
 A loaded web document, held by the engine. A page belongs to exactly one tab, or to one **Peek**; a tab has at most one page.
@@ -88,7 +104,7 @@ A page shown in a card over the page of the active tab, which stays in view arou
 _Avoid_: preview, popup, modal, overlay, little window
 
 **Split**:
-Tabs of one space shown side by side in the page area, each in its share of it, with a divider between them that resizes them. Going to any of them shows them all; going to another tab leaves the split as it is. Its tabs stay next to each other in the list, and are all pinned or none. Closing one, putting it to sleep or moving it to another space ends the split. The **Session** keeps it, unless one of its tabs is private. Two tabs for now.
+Two to four tabs of one space shown together in the page area, in a row, a column, or four in a grid of two rows of two, each in its share of it, with dividers between them that resize them. Going to any of them shows them all; going to another tab leaves the split as it is. Its tabs stay next to each other in the list, and are all pinned or none. A tab joins it at an edge of the page area; one that leaves it, closed, put to sleep or moved to another space, leaves the others together while they are two or more. The **Session** keeps it, unless one of its tabs is private.
 _Avoid_: split screen, tiling, tab group
 
 **Focused side**:
@@ -135,6 +151,18 @@ _Avoid_: PiP window, floating video, popout
 A page's article shown alone over the page, set for reading: its title, author, text and pictures, in the font, size, width and colours the user chose, which hold for every page. It is offered for a page that has an article. The address and the history stay the page's; leaving the page leaves it.
 _Avoid_: reader mode, reading mode, distraction-free view
 
+**Translation**:
+A page's text put in the user's first language in place, on the computer, by the **Translator**, keeping the page's links and layout. It goes on as the page shows more of its text; showing the original ends it, and so does leaving the page. A page in a language the user does not read offers it in the address field.
+_Avoid_: translate mode, machine translation
+
+**Translator**:
+A page of the browser's own, never shown, one for each window, that runs the translation engine with the **Language models** and answers what a page being translated gives it. It loads nothing from the network.
+_Avoid_: translation worker, translation service
+
+**Language model**:
+What the engine needs to translate from one language into another: a few files Mozilla publishes for Firefox, downloaded once, the first time the user translates from that language, and kept in the **Profile** until deleted in the settings. Two languages neither of which is English take two, through English.
+_Avoid_: language pack, dictionary, translation model
+
 **Stopped page**:
 A page that no longer works though its tab is open: something went wrong in it, it ran out of memory, or it was ended from outside the browser. It shows nothing until it loads again; the page area says what happened in its place.
 _Avoid_: crashed tab, sad tab, dead page
@@ -150,6 +178,10 @@ _Avoid_: internal page, about page, special page
 **New tab page**:
 The built-in page a tab starts on, before it has gone anywhere. It is also what the window shows when no tab is open.
 _Avoid_: start page, home page, blank page
+
+**Welcome**:
+The **Built-in page** a new **Profile** opens on, once: a few short steps, each skippable, to **Import** from another browser, make this the default browser, and pick a **Layout** and a theme. It ends on a new tab. A command shows it again.
+_Avoid_: onboarding, first-run wizard, setup assistant, tour
 
 **Session**:
 The user's spaces and their tabs: in each space, the tabs' order, which of them are pinned and in which **Folders**, and which one is active; the **Favorites**; and which space is shown. It is restored when the browser starts again.
@@ -230,6 +262,10 @@ _Avoid_: search bar, find box, find toolbar
 A few words told for a moment over a corner of the page about what was just done: the page's new zoom, that its address was copied, or that a download began or ended.
 _Avoid_: toast, badge, snackbar
 
+**Capture**:
+A picture of a **Page**, of an area the user drew over it, of what of it is in view, or of all of it, shown in a card over the page's corner until it is saved, copied or put away. Only a saved one is kept, as a file listed with the downloads.
+_Avoid_: screenshot, snapshot, screen grab
+
 **Download**:
 A file a **Page** gives to keep, from the moment it is asked for until it is saved, stopped by the user, or broken. It belongs to the page that asked for it, which outlives its **Tab** until the download has ended.
 _Avoid_: transfer, save, fetch
@@ -299,6 +335,30 @@ _Avoid_: autofill dropdown, suggestions popup
 **Password source**:
 Somewhere the logins offered on a page come from: the browser's own store of **Saved logins**, or a password manager the user turned on in the settings, read through its command-line tool. The user unlocks a manager themselves; the browser never knows its master password.
 _Avoid_: password provider, vault, integration
+
+**Saved address**:
+A name, street, city, postal code and the rest of a postal address, with a phone and an email, the user had the browser keep to fill forms. Kept in the **Profile**, encrypted under a key of its own the system keeps for the user's account, as the **Saved cards** are.
+_Avoid_: autofill profile, contact, address entry
+
+**Saved card**:
+The name on a payment card, its number and its expiry, the user had the browser keep to fill forms. Never its security code. Its number shows as the last four digits, and in full only once the system confirms it is the user.
+_Avoid_: credit card entry, payment method, wallet
+
+**Autofill list**:
+The list of **Saved addresses** or **Saved cards** the browser opens under a field of a form that asks for one, to fill every field of that part of the form with the one the user chooses. Its last row opens their page.
+_Avoid_: autofill dropdown, address suggestions, login list
+
+**Autofill prompt**:
+What offers, over a corner of the **Page** the user just sent a form from, to save the address or the card in it, or to update the one saved it adds to. The user may say never for that site. A **Private tab** never offers.
+_Avoid_: save card bubble, password prompt
+
+**Browsing data**:
+What the browser keeps of where the user went, and what sites stored in it: the **History** and the **Archive**, cookies and site data, the cache, the list of downloads, the decisions about **Permissions**. Clearing it deletes what was ticked of it over a time range, in every space or in one.
+_Avoid_: private data, cache, traces
+
+**Forgetting a site**:
+Deleting all the browser keeps of one **Site**, in every space: its **History**, its **Permissions** and settings, its cookies and site data. It is asked first, and cannot be undone.
+_Avoid_: forget about this site, delete site, clear site
 
 **Dialog**:
 What a **Page** says to the user or asks them through the browser, waiting for the answer before anything else in it goes on: a notice to read, a question answered yes or no, a line of text to give, or whether to leave it while what was done in it may be lost.

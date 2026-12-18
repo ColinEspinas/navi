@@ -19,8 +19,9 @@ use windows_sys::Win32::{
         Input::KeyboardAndMouse::{EnableWindow, SetFocus},
         WindowsAndMessaging::{
             DestroyWindow, GA_ROOT, GetAncestor, HWND_BOTTOM, HWND_TOP, IsWindow, SW_HIDE,
-            SWP_NOACTIVATE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos, ShowWindow, WS_CLIPCHILDREN,
-            WS_CLIPSIBLINGS, WS_EX_TOOLWINDOW, WS_POPUP, WS_VISIBLE,
+            SWP_NOACTIVATE, SWP_NOSIZE, SWP_SHOWWINDOW, SetParent, SetWindowPos, ShowWindow,
+            WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
+            WS_VISIBLE,
         },
     },
 };
@@ -109,6 +110,28 @@ pub fn place_popup(window: *mut c_void, host: HostWindow, area: Option<(Rect, Co
             area.height,
             SWP_NOACTIVATE | SWP_SHOWWINDOW,
         );
+    }
+}
+
+/// What CEF is told to make a hidden page of the engine's in, which no
+/// one sees: a window of its own, never shown, out of the taskbar and the
+/// switcher.
+pub fn hidden_window() -> WindowInfo {
+    let window = WindowInfo {
+        runtime_style: RuntimeStyle::ALLOY,
+        ..Default::default()
+    }
+    .set_as_popup(sys::HWND(std::ptr::null_mut()), "");
+    WindowInfo {
+        style: window.style & !WS_VISIBLE,
+        ex_style: WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+        bounds: cef::Rect {
+            x: 0,
+            y: 0,
+            width: 1,
+            height: 1,
+        },
+        ..window
     }
 }
 
@@ -274,5 +297,22 @@ pub fn focus(host: HostWindow) {
     // SAFETY: `host` is the application's live window, on this thread.
     unsafe {
         SetFocus(host_handle(host));
+    }
+}
+
+/// Whether a page's window can go from one host window to another.
+pub const PAGES_MOVE: bool = true;
+
+/// Makes a page's window a child of another host window, hidden until it
+/// is placed there.
+pub fn adopt(window: *mut c_void, host: HostWindow) {
+    let window: HWND = window.cast();
+    // SAFETY: `window` and `host` are live windows of this thread, or
+    // `IsWindow` says the page's is gone.
+    unsafe {
+        if IsWindow(window) != 0 {
+            ShowWindow(window, SW_HIDE);
+            SetParent(window, host_handle(host));
+        }
     }
 }

@@ -11,13 +11,20 @@ mod agent;
 mod app_links;
 mod app_menu;
 mod appearance;
+mod apps_page;
 mod archive_page;
 mod author_guides;
+mod autofill;
+mod autofill_list;
+mod autofill_page;
+mod autofill_prompt;
 mod blocking;
 mod blocking_figures;
 mod blocking_panel;
 mod browser;
 mod built_in_page;
+mod capture;
+mod capture_card;
 mod chat;
 mod cli;
 mod command_bar;
@@ -33,6 +40,7 @@ mod find_bar;
 mod history_page;
 mod keys;
 mod link_drop;
+mod link_status;
 mod logging;
 mod login_list;
 mod material;
@@ -45,6 +53,7 @@ mod mods_page;
 mod mods_watch;
 mod navigation;
 mod new_tab_page;
+mod os_apps;
 mod page_area;
 mod page_calls;
 mod page_menu;
@@ -60,6 +69,7 @@ mod profile_mods;
 mod quitting;
 mod reader;
 mod restyle_panel;
+mod resuming;
 mod safe_mode;
 mod search_suggestions;
 mod setting_row;
@@ -68,19 +78,27 @@ mod shell;
 mod sidebar;
 mod sidebar_folders;
 mod sign_in_prompt;
+mod site_panel;
 mod space_bar;
 mod space_popover;
 mod stopped_page;
 mod system;
 mod system_menu;
+mod system_notifications;
 mod tab_drag;
 mod tab_face;
 mod tab_menu;
+mod tab_name;
 mod tab_strip;
 mod tab_switcher;
 mod top_bar;
+mod translate_button;
+mod translation;
 mod update_button;
 mod updating;
+mod user_check;
+mod web_app_install;
+mod welcome_page;
 mod window_controls;
 
 use blocking::Guard;
@@ -305,12 +323,11 @@ fn start(
         install: updating.install,
     };
     // What the browser was started with: a link another program gives to
-    // open, for instance. Switches are the engine's.
-    let arguments: Vec<String> = std::env::args()
-        .skip(1)
-        .filter(|argument| !argument.starts_with("--"))
-        .collect();
-    let browser = browser::start(engine.clone(), opened, arguments, cx);
+    // open, for instance, or an installed app. Other switches are the
+    // engine's.
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let (app, arguments) = browser_core::web_apps::read_launch(&arguments);
+    let browser = browser::start(engine.clone(), opened, app, arguments, cx);
     cx.spawn({
         let browser = browser.clone();
         async move |cx| {
@@ -393,6 +410,7 @@ async fn drive_engine(
                         agent::driver::answered(call, result);
                     }
                 }
+                Some(Event::Cleared(id)) => cx.update(|cx| browser::cleared(&browser, id, cx)),
                 None => break,
             },
             _ = timer => {
@@ -404,6 +422,16 @@ async fn drive_engine(
             break;
         }
     }
-    engine.shut_down();
+    // What the settings have cleared as the browser quits is, before the
+    // engine goes.
+    let clearing = cx.update(|cx| browser.update(cx, |browser, _| browser.clear_at_quit()));
+    match clearing {
+        Some(clearing) => {
+            if engine.shut_down_clearing(clearing) {
+                cx.update(|cx| browser.read(cx).cleared_at_quit());
+            }
+        }
+        None => engine.shut_down(),
+    }
     cx.update(|cx| cx.quit());
 }

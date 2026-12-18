@@ -405,6 +405,22 @@ pub fn place_popup(
 ) {
 }
 
+/// What CEF is told to make a hidden page of the engine's in, which no
+/// one sees: a window of its own, which CEF makes and never shows.
+pub fn hidden_window() -> WindowInfo {
+    WindowInfo {
+        runtime_style: RuntimeStyle::ALLOY,
+        hidden: 1,
+        bounds: cef::Rect {
+            x: 0,
+            y: 0,
+            width: 1,
+            height: 1,
+        },
+        ..Default::default()
+    }
+}
+
 /// What CEF is told to show a page's developer tools in: a window of their
 /// own, which CEF makes.
 pub fn tools_window() -> WindowInfo {
@@ -497,3 +513,10 @@ pub fn destroy(window: *mut c_void) {
 /// in its toolkit, which then moves it from the page's view: nothing is
 /// left to do here.
 pub fn focus(_host: HostWindow) {}
+
+/// Whether a page's view can go from one host window to another: not
+/// here yet, where the application puts each view in its window itself.
+pub const PAGES_MOVE: bool = false;
+
+/// Pages do not move from one window to another here: see [`PAGES_MOVE`].
+pub fn adopt(_window: *mut c_void, _host: HostWindow) {}

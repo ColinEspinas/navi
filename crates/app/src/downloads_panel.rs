@@ -48,6 +48,10 @@ struct Row {
     has_file: bool,
     /// It ended without its file, and can be fetched again.
     again: bool,
+    /// It is being received, and can be paused.
+    pausable: bool,
+    /// It waits, and can go on from what arrived.
+    resumable: bool,
 }
 
 impl Row {
@@ -60,6 +64,8 @@ impl Row {
             progress: download.progress(),
             has_file: download.has_file(),
             again: download.again().is_some(),
+            pausable: download.can_pause(),
+            resumable: download.can_resume(),
         }
     }
 
@@ -191,7 +197,7 @@ impl RenderOnce for DownloadsButton {
             .overflow_y_scroll()
             .children(empty)
             .children(rows.into_iter().map(|row| {
-                let receiving = row.state == DownloadState::Receiving;
+                let under_way = row.state.is_under_way();
                 // A file that is no longer there cannot be shown: its
                 // button is faint, and the line under its name says why.
                 let reveal = (row.state == DownloadState::Saved).then(|| {
@@ -199,6 +205,17 @@ impl RenderOnce for DownloadsButton {
                         .disabled(!row.has_file)
                         .tooltip("Show in folder", None::<SharedString>)
                         .on_click(send(Intent::RevealDownload, row.id))
+                });
+                // A download being received pauses; one that waits goes on.
+                let pause = row.pausable.then(|| {
+                    tool(("pause-download", row.id as usize), IconName::Pause)
+                        .tooltip("Pause", None::<SharedString>)
+                        .on_click(send(Intent::PauseDownload, row.id))
+                });
+                let resume = row.resumable.then(|| {
+                    tool(("resume-download", row.id as usize), IconName::Play)
+                        .tooltip("Resume", None::<SharedString>)
+                        .on_click(send(Intent::ResumeDownload, row.id))
                 });
                 let again = row.again.then(|| {
                     tool(
@@ -211,7 +228,7 @@ impl RenderOnce for DownloadsButton {
                 // One button, in one place: it stops the download, then has
                 // it forgotten.
                 let dismiss = tool(("dismiss-download", row.id as usize), IconName::X);
-                let dismiss = if receiving {
+                let dismiss = if under_way {
                     dismiss
                         .tooltip("Cancel download", None::<SharedString>)
                         .on_click(send(Intent::CancelDownload, row.id))
@@ -242,12 +259,12 @@ impl RenderOnce for DownloadsButton {
                             // there, is named more quietly.
                             .child(
                                 div()
-                                    .when(!receiving && !row.has_file, |name| {
+                                    .when(!under_way && !row.has_file, |name| {
                                         name.text_color(colors.ink_2)
                                     })
                                     .child(row.name),
                             )
-                            .when(receiving, |about| {
+                            .when(under_way, |about| {
                                 about.child(
                                     Progress::new(("download", row.id as usize), row.progress)
                                         .size(ProgressSize::Sm),
@@ -270,6 +287,8 @@ impl RenderOnce for DownloadsButton {
                             .gap(px(GAP))
                             .w(px(2. * TOOL + GAP))
                             .children(reveal)
+                            .children(pause)
+                            .children(resume)
                             .children(again)
                             .child(dismiss),
                     )
