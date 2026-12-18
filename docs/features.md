@@ -410,8 +410,9 @@ version see the [README](../README.md); for how it is built, see
   last saved first, with their tab count and when they were saved, to open
   one in a new space (a space per space saved) or in the space shown, its
   tabs asleep but the first; or to delete one, after asking. `about:sessions`
-  ("Saved sessions" in the command bar) shows them with their tabs, to open
-  or delete. They are kept in the profile's `sessions.json`, written at
+  ("Saved sessions" in the command bar) shows them with their tabs, to open,
+  rename or delete: "Rename" turns the card's title into a field, Enter or
+  a click away keeps the name typed, Escape leaves it as it was. They are kept in the profile's `sessions.json`, written at
   once, and clearing browsing data leaves them, as bookmarks are left. A
   private window can open one among its tabs, but saves none.
 - Clear browsing data (`Ctrl+Shift+Delete`, `Cmd+Shift+Backspace` on

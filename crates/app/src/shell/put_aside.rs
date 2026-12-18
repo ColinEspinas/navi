@@ -63,6 +63,10 @@ pub(super) struct PutAsideUi {
     deleting: Option<(SavedSessionId, bool)>,
     /// The words of that question: they stay while it fades.
     deleting_words: (String, String),
+    /// The session being named anew in its card of `about:sessions`.
+    renaming: Option<SavedSessionId>,
+    /// The field it is named in.
+    rename_field: Entity<TextField>,
 }
 
 impl PutAsideUi {
@@ -77,13 +81,26 @@ impl PutAsideUi {
             open_into: OpenInto::default(),
             deleting: None,
             deleting_words: (String::new(), String::new()),
+            renaming: None,
+            rename_field: cx.new(|cx| TextField::new(window, cx).placeholder("Name")),
         }
     }
 
-    /// Whether one of its cards or its question is up: it has the keys, and
-    /// the pages have no pointer.
+    /// Whether one of its cards or its question is up, or a session is
+    /// being named anew: it has the keys, and the pages have no pointer.
     pub(super) fn is_open(&self) -> bool {
-        self.saving || self.opening || self.deleting.is_some()
+        self.saving || self.opening || self.deleting.is_some() || self.renaming.is_some()
+    }
+
+    /// Gives the keys to the field a session is named anew in. The cards
+    /// and the question take them themselves as they open.
+    pub(super) fn take_keys(&self, window: &mut Window, cx: &mut App) {
+        if self.renaming.is_some() {
+            let focus = self.rename_field.focus_handle(cx);
+            if !focus.is_focused(window) {
+                window.focus(&focus, cx);
+            }
+        }
     }
 }
 
@@ -220,6 +237,47 @@ impl Shell {
                 let from_card = std::mem::take(&mut self.put_aside.opening);
                 self.put_aside.deleting = Some((id, from_card));
             }
+            SessionsAsk::Rename(id) => {
+                let Some(name) = self
+                    .browser
+                    .read(cx)
+                    .saved_sessions()
+                    .get(id)
+                    .map(|saved| saved.name.clone())
+                else {
+                    return;
+                };
+                self.put_aside.renaming = Some(id);
+                self.put_aside.rename_field.update(cx, |field, cx| {
+                    field.set_text(name, cx);
+                    field.select_all(cx);
+                });
+            }
+            SessionsAsk::Renamed { keep } => {
+                let Some(id) = self.put_aside.renaming.take() else {
+                    return;
+                };
+                if keep {
+                    let typed = self.put_aside.rename_field.read(cx).text().to_string();
+                    self.browser.update(cx, |browser, cx| {
+                        browser.change_saved_sessions(|sessions| sessions.rename(id, &typed), cx)
+                    });
+                }
+            }
+        }
+    }
+
+    /// Leaves the name of the session being named anew as it was once its
+    /// page is no longer in view, or the session is gone: the keys are not
+    /// to stay in a field no one sees.
+    pub(super) fn forget_renaming_out_of_view(&mut self, cx: &App) {
+        let Some(id) = self.put_aside.renaming else {
+            return;
+        };
+        let shown =
+            self.session.in_view().and_then(|tab| tab.built_in()) == Some(BuiltIn::Sessions);
+        if !shown || self.browser.read(cx).saved_sessions().get(id).is_none() {
+            self.put_aside.renaming = None;
         }
     }
 
@@ -317,7 +375,11 @@ impl Shell {
         let faces = sessions_page::faces(shared.saved_sessions().listed(), |site| {
             shared.icons().get(site).cloned()
         });
-        SessionsPage::new(faces, super::clock(), !self.session.is_private(), on_intent)
+        SessionsPage::new(faces, super::clock(), !self.session.is_private(), on_intent).renaming(
+            self.put_aside
+                .renaming
+                .map(|id| (id, self.put_aside.rename_field.clone())),
+        )
     }
 
     /// The cards of the saved sessions and the question before one is

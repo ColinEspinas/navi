@@ -2625,6 +2625,7 @@ impl Shell {
             self.menu = None;
         }
         self.forget_gone_folders();
+        self.forget_renaming_out_of_view(cx);
         // The keys leave the prompt with its question, and for the command
         // bar.
         if let Some((request, _)) = self.answering {
@@ -3545,6 +3546,7 @@ impl Shell {
                 self.pages.take_keyboard();
                 self.spaces.take_keys(window, cx);
                 self.folders.take_keys(window, cx);
+                self.put_aside.take_keys(window, cx);
                 self.importing.take_keys(window, cx);
                 self.installing.take_keys(window, cx);
             }
