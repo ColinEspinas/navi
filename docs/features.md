@@ -359,8 +359,21 @@ version see the [README](../README.md); for how it is built, see
   the keys, the address field, zoom, find, the commands and a peek are its
   own, and a press in another pane moves there. Going to any of its tabs
   shows them all; going to another tab leaves the split as it is. They
-  stand together in the sidebar and the tab strip, framed as one, and move
-  together. "Remove from split view" in the menu of a tab of a split of
+  stand together in the sidebar and the tab strip, framed as one, in the
+  order of their panes. In the sidebar, a tab of the split dragged to
+  another place among its rows moves its pane there, with its size; a tab
+  of the space dragged in between two of them, or to either end of them
+  leaning towards them, joins the split there, a tab of another split
+  leaving it: the empty place where it would land opens inside the frame,
+  and the frame closes up again when it is carried back out. A split that
+  is full keeps its frame shut, and a tab let go over it lands before or
+  after it, by the end nearer. A tab of the split dragged out of its rows
+  leaves it, the others staying together while they are two or more; the
+  tab the user is on stays the one they are on. Among the pinned tabs, the
+  middle of a split's row still makes a folder, as any pinned row's does.
+  With `Alt` (`⌥` on a Mac) held, the drag moves the whole split instead,
+  as dragging in the tab strip and "Move tab earlier" and "Move tab later"
+  do. "Remove from split view" in the menu of a tab of a split of
   three or more takes that tab out and leaves the others together, a grid
   becoming a row; "Unsplit view" in the menu of any, or the "Unsplit view"
   command (`Alt+Shift+U`), shows them one at a time again. Closing one,

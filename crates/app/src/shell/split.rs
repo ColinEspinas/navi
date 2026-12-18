@@ -763,6 +763,24 @@ impl Shell {
         }
     }
 
+    /// Puts `tab`, let go among the rows of a split in a list, in that
+    /// split beside `beside`: before it, or `after` it. The list keeps a
+    /// tab out of a split it cannot join, so a refusal is rare: it is told
+    /// as one over the page area is.
+    pub(super) fn split_beside(
+        &mut self,
+        tab: TabId,
+        beside: TabId,
+        after: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if let Err(refusal) = self.session.join_split_beside(tab, beside, after)
+            && let Some(why) = refused(refusal)
+        {
+            self.tell(beside, why, cx);
+        }
+    }
+
     /// The user pressed in the page of `tab`: when it is shown beside the
     /// active tab, the keys and what the commands act on go to it.
     pub(super) fn focus_side(&mut self, tab: TabId) {

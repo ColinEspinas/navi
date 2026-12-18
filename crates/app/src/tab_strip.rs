@@ -310,6 +310,8 @@ impl RenderOnce for TabStrip {
             groups: groups(pinned, order.len() - pinned, shared),
             others_from,
             onto: None,
+            // The tabs of a split move together here.
+            splits: Vec::new(),
         };
         let drag = TabDrag::of("strip-drag", &rows, &slots, window, cx);
         link_drop::keep_list(&slots);

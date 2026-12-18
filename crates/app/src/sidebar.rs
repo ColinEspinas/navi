@@ -13,7 +13,8 @@
 //! while there are both. A pinned tab's row has a pin where the others have
 //! their close button. A tab is dragged to another place among those of its
 //! kind, as [`tab_drag`](crate::tab_drag) has it: the others make room where
-//! it would land.
+//! it would land. The rows of a split are framed as one; a tab carried in
+//! among them has its place framed with them, and goes in the split there.
 //!
 //! The favorites stand over the tabs, the same in every space: see
 //! [`favorites_grid`].
@@ -40,7 +41,7 @@ use crate::{
     sidebar_folders::{self, Item, Pinned},
     sidebar_live::{self, LiveFace},
     space_bar::{self, SpaceBar, Spaces},
-    tab_drag::{self, Group, Row, Slots, TabDrag},
+    tab_drag::{self, Group, Row, Slots, SplitRows, TabDrag},
     tab_face::{SplitEnd, TOOL, TabFace, tool},
     tab_name::{self, TabNameAsk},
     tab_strip::{moved, scroll_showing},
@@ -574,6 +575,10 @@ impl RenderOnce for Sidebar {
             .map(|tab| tab.id)
             .collect();
         let pinned_rows = items.iter().filter(|item| item.pinned()).count();
+        let splits = split_rows(items.iter().map(|item| {
+            item.tab()
+                .map_or((None, false), |face| (face.split, face.split_room))
+        }));
         // Each space has its own list: going to another changes all of it
         // at once, and its tabs turn in.
         let turn = spaces.as_ref().map_or(space_bar::Turn::STILL, |spaces| {
@@ -630,6 +635,9 @@ impl RenderOnce for Sidebar {
             // With folders, a pinned tab let go onto another row makes a
             // folder of the two, or goes into that folder.
             onto: pinned.is_some().then_some(0),
+            // A tab let go among the rows of a split goes in it, and one
+            // of a split let go out of them leaves it.
+            splits,
         };
         let drag = TabDrag::of("sidebar-drag", &rows_in_order, &slots, window, cx);
         link_drop::keep_list(&slots);
@@ -729,8 +737,15 @@ impl RenderOnce for Sidebar {
             } = item;
             let row = match item {
                 _ if view.is_some_and(|view| !view.is_near(top)) => div().into_any_element(),
-                Item::Tab { face, .. } if drag.carries(face.id) => landing_place(cx),
-                Item::Tab { face, depth } => {
+                // Its place stands in the split it would go in.
+                Item::Tab { face, .. } if drag.carries(face.id) => {
+                    let end = drag.split_end(Row::Tab(face.id), None);
+                    in_split(landing_place(face.key("tab-landing"), cx), end, cx).into_any_element()
+                }
+                Item::Tab { mut face, depth } => {
+                    // While a tab is carried, the rows of a split close up
+                    // on its place, or open to take it in.
+                    face.split = drag.split_end(Row::Tab(face.id), face.split);
                     let tab = Present {
                         item: face,
                         presence: shown,
@@ -1172,12 +1187,38 @@ fn carried(tab: &TabFace, fold: Fold, window: &mut Window, cx: &mut App) -> AnyE
 
 /// The place a carried tab would land at, kept empty for it: the fill of the
 /// current item, with no tab on it.
-fn landing_place(cx: &App) -> AnyElement {
+fn landing_place(id: ElementId, cx: &App) -> Stateful<gpui::Div> {
     div()
+        .id(id)
+        .relative()
         .h(px(ROW_HEIGHT))
         .rounded(px(ROW_RADIUS))
         .bg(cx.theme().colors().hover_2)
-        .into_any_element()
+}
+
+/// The rows of the splits among rows that are each told by where they
+/// stand in their split, if in one, and whether it has room: each split's
+/// tabs follow each other, from its first to its last.
+fn split_rows(rows: impl IntoIterator<Item = (Option<SplitEnd>, bool)>) -> Vec<SplitRows> {
+    let mut splits = Vec::new();
+    let mut first = None;
+    for (at, (end, room)) in rows.into_iter().enumerate() {
+        match end {
+            Some(SplitEnd::First) => first = Some(at),
+            Some(SplitEnd::Middle) => {}
+            Some(SplitEnd::Last) => {
+                if let Some(first) = first.take() {
+                    splits.push(SplitRows {
+                        first,
+                        count: at + 1 - first,
+                        room,
+                    });
+                }
+            }
+            None => first = None,
+        }
+    }
+    splits
 }
 
 fn tab_row(
@@ -1515,5 +1556,36 @@ mod tests {
         // Without both kinds no hairline is in the way.
         assert_eq!(groups(0, 3)[1].first, 0.);
         assert_eq!(groups(2, 0)[1].first, 2. * PITCH);
+    }
+
+    #[test]
+    fn the_rows_of_each_split_run_from_its_first_to_its_last() {
+        use SplitEnd::{First, Last, Middle};
+        let splits = split_rows([
+            (None, false),
+            (Some(First), true),
+            (Some(Middle), true),
+            (Some(Last), true),
+            (Some(First), false),
+            (Some(Last), false),
+            (None, false),
+        ]);
+        assert_eq!(
+            splits,
+            [
+                SplitRows {
+                    first: 1,
+                    count: 3,
+                    room: true
+                },
+                SplitRows {
+                    first: 4,
+                    count: 2,
+                    room: false
+                }
+            ]
+        );
+        // A split whose first row is not listed is no split to land in.
+        assert_eq!(split_rows([(Some(Middle), true), (Some(Last), true)]), []);
     }
 }

@@ -321,6 +321,13 @@ pub enum Intent {
     ResizeSplit(TabId, Vec<f32>),
     /// Something about a split: see [`split::SplitAsk`].
     Split(split::SplitAsk),
+    /// Put the first tab in the split of the second, just before it, or
+    /// after it when true: a tab let go among the rows of a split. See
+    /// [`browser_core::Session::join_split_beside`].
+    SplitBeside(TabId, TabId, bool),
+    /// Take this tab out of its split, then do what follows, if anything:
+    /// a tab of a split let go out of its rows.
+    OutOfSplit(TabId, Option<Box<Intent>>),
     /// Give the sidebar its own width again, and open it.
     ResetSidebarWidth,
     /// Go to this address, in the active tab.
@@ -1610,6 +1617,13 @@ impl Shell {
             Intent::MoveTab(tab, position) => self.session.move_to(tab, position),
             Intent::ResizeSplit(tab, shares) => self.session.resize_split(tab, &shares),
             Intent::Split(asked) => self.on_split(asked, cx),
+            Intent::SplitBeside(tab, beside, after) => self.split_beside(tab, beside, after, cx),
+            Intent::OutOfSplit(tab, then) => {
+                self.session.take_out_of_split(tab);
+                if let Some(then) = then {
+                    return self.handle(*then, window, cx);
+                }
+            }
             Intent::ResetSidebarWidth => {
                 self.sidebar_folded = false;
                 self.sidebar_dragged = None;

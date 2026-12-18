@@ -830,7 +830,11 @@ impl Session {
         }) else {
             return;
         };
-        put(entries_at(&mut moved, place.folder), place.index, Entry::Tab(tab));
+        put(
+            entries_at(&mut moved, place.folder),
+            place.index,
+            Entry::Tab(tab),
+        );
         *outline = moved;
     }
 

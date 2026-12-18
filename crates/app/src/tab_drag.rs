@@ -17,6 +17,15 @@
 //! came into sight. A tab taken near an end scrolls nothing until it is
 //! carried nearer still.
 //!
+//! A list may say where the rows of its splits are ([`Slots::splits`]).
+//! A tab carried between two of them then goes in that split, and its
+//! place is drawn among them; at either end of them it goes in when it
+//! leans towards them, and beside them otherwise. A split that is full is
+//! no place for another tab: its place stays at the end of the split's
+//! rows it is nearer. A tab of a split let go out of its rows leaves the
+//! split, and the others close up as it is carried away; with Alt held, the
+//! whole split goes where it is let go instead.
+//!
 //! A list asks for its [`TabDrag`] each time it is drawn and learns from it
 //! all it has to draw. Nothing is changed here: what the user let go is
 //! reported as an [`Intent`].
@@ -42,6 +51,7 @@
 use crate::{
     favorites_grid::FavoriteAsk,
     shell::{Intent, IntentHandler},
+    tab_face::SplitEnd,
 };
 use browser_core::{FolderId, TabId};
 use fndn::{
@@ -87,6 +97,24 @@ pub struct Group {
     pub pitch: f32,
 }
 
+/// The rows of the tabs of a split, which follow each other in a list.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SplitRows {
+    /// The position among the rows of the first of them.
+    pub first: usize,
+    /// How many there are.
+    pub count: usize,
+    /// The split has room for another tab.
+    pub room: bool,
+}
+
+impl SplitRows {
+    /// Whether the row at `position` is one of them.
+    fn holds(self, position: usize) -> bool {
+        (self.first..self.first + self.count).contains(&position)
+    }
+}
+
 /// Where the tabs of a list are.
 #[derive(Clone, Debug)]
 pub struct Slots {
@@ -104,9 +132,24 @@ pub struct Slots {
     /// The group whose rows take a tab let go onto them, and not only
     /// between them, if one does.
     pub onto: Option<usize>,
+    /// The rows of the splits, which take a tab let go among them into the
+    /// split there: see [`split_landing`]. A list that leaves this empty
+    /// moves the tabs of a split together.
+    pub splits: Vec<SplitRows>,
 }
 
 impl Slots {
+    /// How far a tab carried with its corner at `corner` starts from the
+    /// start of what is scrolled.
+    fn along(&self, corner: Point<Pixels>) -> f32 {
+        let list = self.scroll.bounds();
+        let scrolled = self.scroll.offset();
+        f32::from(match self.axis {
+            Axis::Vertical => corner.y - list.top() - scrolled.y,
+            Axis::Horizontal => corner.x - list.left() - scrolled.x,
+        })
+    }
+
     /// The position among the tabs at which the tab at `from` would land
     /// when it is carried with its corner at `corner` by a pointer at
     /// `pointer`. None when the pointer is too far to the side of the list.
@@ -214,13 +257,183 @@ impl Slots {
     /// Whether the tab at `from`, carried with its corner at `corner`, is
     /// away from its own place.
     fn away(&self, corner: Point<Pixels>, from: usize) -> bool {
-        let list = self.scroll.bounds();
-        let scrolled = self.scroll.offset();
-        let along = match self.axis {
-            Axis::Vertical => corner.y - list.top() - scrolled.y,
-            Axis::Horizontal => corner.x - list.left() - scrolled.x,
+        away_in(&self.groups, from, self.along(corner))
+    }
+
+    /// How far the tab at `from`, carried with its corner at `corner`, is
+    /// past the start of the place it would land at, `to`: see
+    /// [`lean_in`].
+    fn lean(&self, corner: Point<Pixels>, from: usize, to: usize) -> f32 {
+        lean_in(&self.groups, from, to, self.along(corner))
+    }
+}
+
+/// How far a tab at `from`, carried with its start `along` from the start
+/// of what is scrolled, is past the start of the place it would land at,
+/// `to`, as a share of a row: 0.5 over it, less when it leans towards the
+/// row before, more towards the row after; 0 or 1 past them.
+fn lean_in(groups: &[Group], from: usize, to: usize, along: f32) -> f32 {
+    let Some((index, first)) = group_of(groups, from) else {
+        return 0.5;
+    };
+    let group = groups[index];
+    if group.pitch <= 0. {
+        return 0.5;
+    }
+    let place = group.first + to.saturating_sub(first) as f32 * group.pitch;
+    ((along + group.pitch / 2. - place) / group.pitch).clamp(0., 1.)
+}
+
+/// The rows of a split while a tab of the list is carried, by their
+/// positions with the carried tab's own row left out: from `start` to
+/// before `end`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Band {
+    start: usize,
+    end: usize,
+    /// The carried tab may go in among them: it is one of the split's
+    /// tabs, or the split has room, and the whole split is not carried.
+    joins: bool,
+}
+
+/// The rows of `splits` while the tab at `from` is carried, the whole of
+/// its split if `whole`.
+fn bands(splits: &[SplitRows], from: usize, whole: bool) -> Vec<Band> {
+    splits
+        .iter()
+        .map(|split| {
+            let end = split.first + split.count;
+            Band {
+                start: split.first - usize::from(split.first > from),
+                end: end - usize::from(end > from),
+                joins: !whole && (split.room || split.holds(from)),
+            }
+        })
+        .collect()
+}
+
+/// How far past the middle of where it lands a carried tab is to be
+/// before the place it is drawn at changes: what keeps a hand that shakes
+/// from changing it to and fro.
+const STICK: f32 = 1. / 6.;
+
+/// Where a tab carried to the place `to` among the others lands, as to the
+/// splits there, `bands`: at that place, or another, and in which split,
+/// if one. `lean` is how far past the start of that place it is (see
+/// [`lean_in`]), and `was` where it was drawn on the frame before, with its
+/// split.
+///
+/// Between two rows of a split, it goes in that split when it may, and
+/// is kept out at the end of them it is nearer when it may not. At an end
+/// of a split's rows it goes in when it leans towards them: over the half
+/// of its place next to them, or the third with a split at each end. A
+/// place it was drawn at changes only once it is carried [`STICK`] past
+/// where that changes it.
+fn split_landing(
+    bands: &[Band],
+    to: usize,
+    lean: f32,
+    was: (usize, Option<usize>),
+) -> (usize, Option<usize>) {
+    let (was_to, was_into) = was;
+    let within = bands
+        .iter()
+        .enumerate()
+        .find(|(_, band)| band.start < to && to < band.end);
+    if let Some((index, band)) = within {
+        if band.joins {
+            return (to, Some(index));
+        }
+        let middle = (band.end - band.start + 1) as f32 / 2.;
+        let along = (to - band.start) as f32 + lean;
+        let ends = [band.start, band.end];
+        let snapped = if (along - middle).abs() < STICK && ends.contains(&was_to) {
+            was_to
+        } else if along < middle {
+            band.start
+        } else {
+            band.end
         };
-        away_in(&self.groups, from, f32::from(along))
+        return (snapped, None);
+    }
+    let above = bands.iter().position(|band| band.joins && band.end == to);
+    let below = bands.iter().position(|band| band.joins && band.start == to);
+    let zone = |lean: f32| match (above, below) {
+        (Some(above), Some(_)) if lean < 1. / 3. => Some(above),
+        (Some(_), Some(below)) => (lean >= 2. / 3.).then_some(below),
+        (Some(above), None) => (lean < 0.5).then_some(above),
+        (None, below) => below.filter(|_| lean >= 0.5),
+    };
+    let (low, high) = (zone(lean - STICK), zone(lean + STICK));
+    let into = if low == high {
+        low
+    } else if was_to == to && (was_into == low || was_into == high) {
+        was_into
+    } else {
+        zone(lean)
+    };
+    (to, into)
+}
+
+/// Where each row stands in the split it is drawn in while the tab at
+/// `from` among `rows` is carried to `to`, in the split of `into`: the
+/// carried tab's place stands in that split, and a split left with one
+/// row is drawn as none.
+fn drawn_ends(
+    bands: &[Band],
+    rows: &[Row],
+    from: usize,
+    to: usize,
+    into: Option<usize>,
+) -> HashMap<Row, SplitEnd> {
+    let Some(carried) = rows.get(from).copied() else {
+        return HashMap::new();
+    };
+    let others: Vec<Row> = rows
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| *at != from)
+        .map(|(_, row)| *row)
+        .collect();
+    let mut ends = HashMap::new();
+    for (index, band) in bands.iter().enumerate() {
+        let Some(rows) = others.get(band.start..band.end) else {
+            continue;
+        };
+        let mut members = rows.to_vec();
+        if into == Some(index) && (band.start..=band.end).contains(&to) {
+            members.insert(to - band.start, carried);
+        }
+        let last = members.len().saturating_sub(1);
+        if last == 0 {
+            continue;
+        }
+        for (at, row) in members.into_iter().enumerate() {
+            let end = match at {
+                0 => SplitEnd::First,
+                at if at == last => SplitEnd::Last,
+                _ => SplitEnd::Middle,
+            };
+            ends.insert(row, end);
+        }
+    }
+    ends
+}
+
+/// The row among `rows` a tab at `from`, landing at `to` among the others
+/// in the split of `band`, goes beside, and whether after it: the row
+/// before its place, or the one after at the start of the split's rows.
+fn beside_in(rows: &[Row], from: usize, to: usize, band: Band) -> Option<(TabId, bool)> {
+    let (other, after) = if to > band.start {
+        (to - 1, true)
+    } else {
+        (to, false)
+    };
+    // A position among the others, as one among the rows.
+    let row = other + usize::from(other >= from);
+    match rows.get(row)? {
+        Row::Tab(tab) => Some((*tab, after)),
+        Row::Folder(_) => None,
     }
 }
 
@@ -501,9 +714,10 @@ fn regrouped(before: &HashMap<Row, usize>, after: &HashMap<Row, usize>) -> bool 
 
 /// Whether the tabs travel to their places on a frame, and are not there at
 /// once. They do while a tab is carried, to make room where it would land.
-/// They do on the frame after it was `held`, to go where letting it go
-/// leaves them or to where Escape puts it back, and when one of them was
-/// `regrouped`, pinned or unpinned, by the pointer or by a key.
+/// They do on the frame after it was `held`, or let go, to go where letting
+/// it go leaves them (the others of a split it moved whole, or left) or to
+/// where Escape puts it back, and when one of them was `regrouped`, pinned
+/// or unpinned, by the pointer or by a key.
 fn travels(held: bool, regrouped: bool) -> bool {
     held || regrouped
 }
@@ -641,6 +855,10 @@ struct Kept {
     held: Option<Held>,
     /// The group each row was in when the list was last drawn.
     groups: HashMap<Row, usize>,
+    /// A tab was let go in the list since it was last drawn: the rows that
+    /// letting it go moves travel to their places, the others of a split
+    /// that moved whole, or that it left.
+    let_go: bool,
 }
 
 /// A tab the pointer holds.
@@ -660,6 +878,9 @@ struct Held {
     /// The position it was drawn at on the last frame. None until a frame
     /// was drawn with it carried.
     drawn_at: Option<usize>,
+    /// The split it was drawn in on the last frame, by its place among
+    /// [`Slots::splits`].
+    drawn_into: Option<usize>,
 }
 
 /// The tab a drag carries, as its list is to draw it this frame.
@@ -673,6 +894,22 @@ struct Carried {
     /// they were before the tab was taken.
     onto: Option<usize>,
     strayed: bool,
+    /// The split it is in, by its place among [`Slots::splits`].
+    own: Option<usize>,
+    /// The split it would land in, and beside which of its tabs.
+    into: Option<InSplit>,
+    /// The whole of its split is carried with it: Alt is held.
+    whole: bool,
+}
+
+/// Where in a split a carried tab would land.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct InSplit {
+    /// The split, by its place among [`Slots::splits`].
+    split: usize,
+    /// The tab of the split it goes beside, and whether after it.
+    beside: TabId,
+    after: bool,
 }
 
 /// What a tab let go in its list landed as.
@@ -682,6 +919,16 @@ pub enum Landed {
     Moved { tab: TabId, to: usize },
     /// Onto the row at this position among the rows, as they were.
     Onto { tab: TabId, row: usize },
+    /// Among the rows of a split, beside its tab `beside`: before it, or
+    /// `after` it.
+    IntoSplit {
+        tab: TabId,
+        beside: TabId,
+        after: bool,
+    },
+    /// Out of the rows of its split, at this position among the rows,
+    /// which may be where it was.
+    OutOfSplit { tab: TabId, to: usize },
     /// Pulled nowhere: a click on it.
     Clicked(TabId),
 }
@@ -692,6 +939,13 @@ impl Landed {
         match self {
             Landed::Moved { tab, to } => Some(Intent::MoveTab(tab, to)),
             Landed::Clicked(tab) => Some(Intent::Activate(tab)),
+            Landed::IntoSplit { tab, beside, after } => {
+                Some(Intent::SplitBeside(tab, beside, after))
+            }
+            Landed::OutOfSplit { tab, to } => Some(Intent::OutOfSplit(
+                tab,
+                Some(Box::new(Intent::MoveTab(tab, to))),
+            )),
             Landed::Onto { .. } => None,
         }
     }
@@ -700,19 +954,24 @@ impl Landed {
 impl Carried {
     /// What letting the tab go landed it as.
     fn release(self) -> Option<Landed> {
+        let tab = self.tab;
         if let Some(row) = self.onto {
-            Some(Landed::Onto { tab: self.tab, row })
-        } else if self.to != self.from {
-            Some(Landed::Moved {
-                tab: self.tab,
-                to: self.to,
-            })
-        } else if self.strayed {
-            None
-        } else {
+            return Some(Landed::Onto { tab, row });
+        }
+        if !self.strayed && self.to == self.from {
             // A hand that shook on the press pulled the tab nowhere: it
             // clicked.
-            Some(Landed::Clicked(self.tab))
+            return Some(Landed::Clicked(tab));
+        }
+        match self.into {
+            // Back where it was in its split.
+            Some(into) if Some(into.split) == self.own && self.to == self.from => None,
+            Some(InSplit { beside, after, .. }) => Some(Landed::IntoSplit { tab, beside, after }),
+            None if self.own.is_some() && !self.whole => {
+                Some(Landed::OutOfSplit { tab, to: self.to })
+            }
+            None if self.to != self.from => Some(Landed::Moved { tab, to: self.to }),
+            None => None,
         }
     }
 }
@@ -736,6 +995,9 @@ pub struct TabDrag {
     travelling: bool,
     /// Where the rows of the list are.
     slots: Slots,
+    /// While a tab is carried, where each row stands in the split it is
+    /// drawn in: see [`drawn_ends`].
+    ends: HashMap<Row, SplitEnd>,
 }
 
 impl TabDrag {
@@ -757,8 +1019,14 @@ impl TabDrag {
             .filter_map(|(position, row)| Some((*row, group_of(&slots.groups, position)?.0)))
             .collect();
         let now = Instant::now();
-        let (carried, travelling, scrolling) = kept.update(cx, |kept, _| {
-            let travelling = travels(kept.held.is_some(), regrouped(&kept.groups, &groups));
+        // Alt carries the whole of a split by one of its tabs.
+        let whole = window.modifiers().alt;
+        let (carried, travelling, scrolling, ends) = kept.update(cx, |kept, _| {
+            let travelling = travels(
+                kept.held.is_some() || kept.let_go,
+                regrouped(&kept.groups, &groups),
+            );
+            kept.let_go = false;
             kept.groups = groups;
             // GPUI ended the drag: the tab was let go away from the list, or
             // Escape put it back.
@@ -766,6 +1034,7 @@ impl TabDrag {
                 kept.held = None;
             }
             let mut scrolling = false;
+            let mut ends = HashMap::new();
             let carried = kept.held.as_mut().and_then(|held| {
                 // A tab that closed while it was carried lands nowhere.
                 let from = rows.iter().position(|row| *row == Row::Tab(held.tab))?;
@@ -779,19 +1048,45 @@ impl TabDrag {
                 let corner = pointer - held.grip;
                 let last = held.drawn_at.unwrap_or(from);
                 let landing = slots.landing(corner, pointer, from, last);
-                let to = landing.map(|(to, _)| to);
+                let own = slots.splits.iter().position(|split| split.holds(from));
+                let bands = bands(&slots.splits, from, whole);
+                // Between rows, and not onto one, it may land in a split.
+                let (to, onto, into) = match landing {
+                    Some((to, None)) => {
+                        let lean = slots.lean(corner, from, to);
+                        let was = (last, held.drawn_at.map_or(own, |_| held.drawn_into));
+                        let (to, into) = split_landing(&bands, to, lean, was);
+                        (Some(to), None, into)
+                    }
+                    Some((to, onto)) => (Some(to), onto, None),
+                    // Too far to the side, it is where it was.
+                    None => (None, None, own),
+                };
                 held.strayed |= to != Some(from) || slots.away(corner, from);
                 let to = to.unwrap_or(from);
                 held.drawn_at = Some(to);
+                held.drawn_into = into;
+                ends = drawn_ends(&bands, rows, from, to, into);
+                let into = into.and_then(|split| {
+                    let (beside, after) = beside_in(rows, from, to, *bands.get(split)?)?;
+                    Some(InSplit {
+                        split,
+                        beside,
+                        after,
+                    })
+                });
                 Some(Carried {
                     tab: held.tab,
                     from,
                     to,
-                    onto: landing.and_then(|(_, onto)| onto),
+                    onto,
                     strayed: held.strayed,
+                    own,
+                    into,
+                    whole,
                 })
             });
-            (carried, travelling, scrolling)
+            (carried, travelling, scrolling, ends)
         });
         // A pointer that rests near an end moves nothing that would have the
         // list drawn again: it asks for the frame that scrolls on.
@@ -803,12 +1098,24 @@ impl TabDrag {
             carried,
             travelling,
             slots: slots.clone(),
+            ends,
         }
     }
 
     /// Whether a tab of the list is carried.
     pub fn is_on(&self) -> bool {
         self.carried.is_some()
+    }
+
+    /// Where `row` is drawn among the rows of a split, `own` being where it
+    /// stands in its own: while a tab is carried, the place it would land
+    /// at stands in the split it would join, and a split it leaves closes
+    /// up without it.
+    pub fn split_end(&self, row: Row, own: Option<SplitEnd>) -> Option<SplitEnd> {
+        match self.carried {
+            Some(_) => self.ends.get(&row).copied(),
+            None => own,
+        }
     }
 
     /// Whether `tab` is the one carried: it is under the pointer, and its
@@ -884,6 +1191,7 @@ impl TabDrag {
                     held_off: [1.; 2],
                     scrolled_at: None,
                     drawn_at: None,
+                    drawn_into: None,
                 };
                 kept.update(cx, |kept, cx| {
                     kept.held = Some(held);
@@ -909,7 +1217,11 @@ impl TabDrag {
         let carried = self.carried;
         let let_go = Rc::new(move |window: &mut Window, cx: &mut App| {
             // A button let go with no tab of this list carried is not ours.
-            let Some(held) = kept.update(cx, |kept, _| kept.held.take()) else {
+            let Some(held) = kept.update(cx, |kept, _| {
+                let held = kept.held.take();
+                kept.let_go = held.is_some();
+                held
+            }) else {
                 return;
             };
             let landed = match carried.filter(|carried| carried.tab == held.tab) {
@@ -1317,6 +1629,9 @@ mod tests {
             to,
             onto: None,
             strayed,
+            own: None,
+            into: None,
+            whole: false,
         }
     }
 
@@ -1433,5 +1748,239 @@ mod tests {
     #[test]
     fn the_tabs_travel_when_one_was_pinned() {
         assert!(travels(false, true));
+    }
+
+    /// The splits of seven rows: a tab, a split of three with room, a tab,
+    /// and a split of two taken as full.
+    const SPLITS: [SplitRows; 2] = [
+        SplitRows {
+            first: 1,
+            count: 3,
+            room: true,
+        },
+        SplitRows {
+            first: 5,
+            count: 2,
+            room: false,
+        },
+    ];
+
+    #[test]
+    fn the_rows_of_a_split_close_up_on_the_place_of_the_tab_carried() {
+        // The first row carried: every split is one row nearer.
+        assert_eq!(
+            bands(&SPLITS, 0, false),
+            [
+                Band {
+                    start: 0,
+                    end: 3,
+                    joins: true
+                },
+                Band {
+                    start: 4,
+                    end: 6,
+                    joins: false
+                }
+            ]
+        );
+        // A row of the full split: it goes back among its own.
+        let carried = bands(&SPLITS, 6, false);
+        assert_eq!(
+            carried[0],
+            Band {
+                start: 1,
+                end: 4,
+                joins: true
+            }
+        );
+        assert_eq!(
+            carried[1],
+            Band {
+                start: 5,
+                end: 6,
+                joins: true
+            }
+        );
+        // With Alt, a split moves whole: none takes a tab.
+        assert!(bands(&SPLITS, 2, true).iter().all(|band| !band.joins));
+    }
+
+    #[test]
+    fn a_tab_carried_between_rows_of_a_split_lands_in_it() {
+        let bands = bands(&SPLITS, 0, false);
+        // Between the first and second rows of the split with room.
+        assert_eq!(split_landing(&bands, 1, 0.5, (1, None)), (1, Some(0)));
+        assert_eq!(split_landing(&bands, 2, 0.1, (2, Some(0))), (2, Some(0)));
+    }
+
+    #[test]
+    fn a_tab_kept_out_of_a_full_split_lands_at_its_nearer_end() {
+        // The full split is the rows from 4 to 6, with the carried tab's
+        // place: 5 is between its two rows.
+        let bands = bands(&SPLITS, 0, false);
+        assert_eq!(split_landing(&bands, 5, 0.2, (5, None)), (4, None));
+        assert_eq!(split_landing(&bands, 5, 0.8, (5, None)), (6, None));
+        // Near the middle, it stays at the end it was drawn at.
+        assert_eq!(split_landing(&bands, 5, 0.45, (6, None)), (6, None));
+        assert_eq!(split_landing(&bands, 5, 0.55, (4, None)), (4, None));
+    }
+
+    #[test]
+    fn a_tab_at_an_end_of_a_split_goes_in_when_it_leans_towards_its_rows() {
+        let bands = bands(&SPLITS, 0, false);
+        // After the last row of the split with room: in while it leans up.
+        assert_eq!(split_landing(&bands, 3, 0.1, (2, Some(0))), (3, Some(0)));
+        assert_eq!(split_landing(&bands, 3, 0.9, (4, None)), (3, None));
+        // Before its first row: in while it leans down.
+        assert_eq!(split_landing(&bands, 0, 0.9, (0, None)), (0, Some(0)));
+        assert_eq!(split_landing(&bands, 0, 0.1, (0, None)), (0, None));
+        // Next to a full split, never in it.
+        assert_eq!(split_landing(&bands, 4, 0.9, (4, None)), (4, None));
+        assert_eq!(split_landing(&bands, 6, 0.1, (6, None)), (6, None));
+    }
+
+    #[test]
+    fn a_tab_at_its_place_at_the_end_of_its_split_stays_in_it_until_pulled_away() {
+        // The last of the split with room, at its place.
+        let bands = bands(&SPLITS, 3, false);
+        let own = (3, Some(0));
+        assert_eq!(split_landing(&bands, 3, 0.5, own), (3, Some(0)));
+        // A little lower, still in it.
+        assert_eq!(split_landing(&bands, 3, 0.6, own), (3, Some(0)));
+        // Pulled past where it changes by more than the stick, out of it.
+        assert_eq!(split_landing(&bands, 3, 0.7, own), (3, None));
+        // Back, it stays out until it leans in as far.
+        assert_eq!(split_landing(&bands, 3, 0.4, (3, None)), (3, None));
+        assert_eq!(split_landing(&bands, 3, 0.3, (3, None)), (3, Some(0)));
+    }
+
+    #[test]
+    fn between_two_splits_a_tab_goes_in_the_one_it_leans_towards() {
+        let splits = [
+            SplitRows {
+                first: 0,
+                count: 2,
+                room: true,
+            },
+            SplitRows {
+                first: 2,
+                count: 2,
+                room: true,
+            },
+        ];
+        // The last row carried, to the place between the two splits.
+        let bands = bands(&splits, 4, false);
+        assert_eq!(split_landing(&bands, 2, 0.1, (1, Some(0))), (2, Some(0)));
+        assert_eq!(split_landing(&bands, 2, 0.5, (3, None)), (2, None));
+        assert_eq!(split_landing(&bands, 2, 0.9, (3, Some(1))), (2, Some(1)));
+    }
+
+    fn tab(id: u64) -> Row {
+        Row::Tab(TabId::from_u64(id))
+    }
+
+    #[test]
+    fn the_place_of_a_tab_carried_into_a_split_is_drawn_in_its_rows() {
+        let rows: Vec<Row> = (0..7).map(tab).collect();
+        let bands = bands(&SPLITS, 0, false);
+        // The first row carried between the second and third of the split.
+        let ends = drawn_ends(&bands, &rows, 0, 2, Some(0));
+        assert_eq!(ends.get(&tab(1)), Some(&SplitEnd::First));
+        assert_eq!(ends.get(&tab(0)), Some(&SplitEnd::Middle));
+        assert_eq!(ends.get(&tab(2)), Some(&SplitEnd::Middle));
+        assert_eq!(ends.get(&tab(3)), Some(&SplitEnd::Last));
+        assert_eq!(ends.get(&tab(5)), Some(&SplitEnd::First));
+        assert_eq!(ends.get(&tab(4)), None);
+        // Beside it: its place is drawn out of the split.
+        let ends = drawn_ends(&bands, &rows, 0, 3, None);
+        assert_eq!(ends.get(&tab(0)), None);
+        assert_eq!(ends.get(&tab(3)), Some(&SplitEnd::Last));
+    }
+
+    #[test]
+    fn a_split_left_with_one_row_is_drawn_as_none() {
+        let rows: Vec<Row> = (0..7).map(tab).collect();
+        // The last of the full split carried away from it.
+        let bands = bands(&SPLITS, 6, false);
+        let ends = drawn_ends(&bands, &rows, 6, 4, None);
+        assert_eq!(ends.get(&tab(5)), None);
+        assert_eq!(ends.get(&tab(6)), None);
+        // Put back before the other, the two are drawn as one.
+        let ends = drawn_ends(&bands, &rows, 6, 5, Some(1));
+        assert_eq!(ends.get(&tab(6)), Some(&SplitEnd::First));
+        assert_eq!(ends.get(&tab(5)), Some(&SplitEnd::Last));
+    }
+
+    #[test]
+    fn a_tab_landing_in_a_split_goes_beside_the_row_before_its_place() {
+        let rows: Vec<Row> = (0..7).map(tab).collect();
+        let bands = bands(&SPLITS, 0, false);
+        let id = TabId::from_u64;
+        // Between the first two of the split: after the first; after the
+        // last of them, after it.
+        assert_eq!(beside_in(&rows, 0, 1, bands[0]), Some((id(1), true)));
+        assert_eq!(beside_in(&rows, 0, 3, bands[0]), Some((id(3), true)));
+        // Before them all: before the first.
+        assert_eq!(beside_in(&rows, 0, 0, bands[0]), Some((id(1), false)));
+        // A row of the split carried to its start, from below.
+        let own = super::bands(&SPLITS, 3, false);
+        assert_eq!(beside_in(&rows, 3, 1, own[0]), Some((id(1), false)));
+    }
+
+    #[test]
+    fn a_tab_leans_by_how_far_past_its_place_it_is() {
+        assert_eq!(lean_in(&COLUMN, 2, 3, 140.), 0.5);
+        assert_eq!(lean_in(&COLUMN, 2, 3, 140. - 16.5), 0.);
+        assert_eq!(lean_in(&COLUMN, 2, 3, 140. + 8.25), 0.75);
+        assert_eq!(lean_in(&COLUMN, 2, 4, 400.), 1.);
+    }
+
+    fn in_split(own: Option<usize>, into: Option<usize>, to: usize, whole: bool) -> Carried {
+        Carried {
+            own,
+            into: into.map(|split| InSplit {
+                split,
+                beside: TabId::from_u64(3),
+                after: true,
+            }),
+            whole,
+            ..carried(2, to, true)
+        }
+    }
+
+    #[test]
+    fn a_tab_let_go_in_a_split_joins_it_and_one_let_go_out_of_its_own_leaves() {
+        let tab = TabId::from_u64(7);
+        let beside = TabId::from_u64(3);
+        assert_eq!(
+            in_split(None, Some(1), 4, false).release(),
+            Some(Landed::IntoSplit {
+                tab,
+                beside,
+                after: true
+            })
+        );
+        // Of its own split, at another place in it.
+        assert_eq!(
+            in_split(Some(1), Some(1), 3, false).release(),
+            Some(Landed::IntoSplit {
+                tab,
+                beside,
+                after: true
+            })
+        );
+        // Back at its place in it: nothing.
+        assert_eq!(in_split(Some(1), Some(1), 2, false).release(), None);
+        // Out of it, even at its place.
+        assert_eq!(
+            in_split(Some(1), None, 2, false).release(),
+            Some(Landed::OutOfSplit { tab, to: 2 })
+        );
+        // With Alt, the split moves whole.
+        assert_eq!(
+            in_split(Some(1), None, 5, true).release(),
+            Some(Landed::Moved { tab, to: 5 })
+        );
+        assert_eq!(in_split(Some(1), None, 2, true).release(), None);
     }
 }

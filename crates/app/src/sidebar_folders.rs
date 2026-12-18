@@ -181,9 +181,35 @@ pub fn items(tabs: Vec<TabFace>, pinned: Option<&Pinned>, under_menu: bool) -> V
 pub fn landed(items: &[Row], rows: &[PinnedRow], pinned_tabs: usize) -> crate::tab_drag::Place {
     let items = items.to_vec();
     let rows = rows.to_vec();
+    // What a tab let go at the position `to` among the rows asks for.
+    let moved = move |tab: TabId, to: usize, items: &[Row], rows: &[PinnedRow]| {
+        let from = items.iter().position(|row| *row == Row::Tab(tab))?;
+        if from < rows.len() {
+            // Among the pinned rows: after the row above where it was let
+            // go.
+            let others: Vec<PinnedRow> = rows
+                .iter()
+                .filter(|row| !matches!(row, PinnedRow::Tab { id, .. } if *id == tab))
+                .cloned()
+                .collect();
+            let place = browser_core::place_between(&others, to);
+            Some(Intent::Folder(FolderAsk::Place(tab, place)))
+        } else {
+            // Among the others, which follow every pinned tab.
+            Some(Intent::MoveTab(tab, to - rows.len() + pinned_tabs))
+        }
+    };
     std::rc::Rc::new(move |landed| {
         use crate::tab_drag::Landed;
         match landed {
+            Landed::IntoSplit { tab, beside, after } => {
+                Some(Intent::SplitBeside(tab, beside, after))
+            }
+            Landed::OutOfSplit { tab, to } => Some(Intent::OutOfSplit(
+                tab,
+                moved(tab, to, &items, &rows).map(Box::new),
+            )),
+            Landed::Moved { tab, to } => moved(tab, to, &items, &rows),
             Landed::Clicked(tab) => Some(Intent::Activate(tab)),
             Landed::Onto { tab, row } => match items.get(row)? {
                 Row::Folder(folder) => Some(Intent::Folder(FolderAsk::Place(
@@ -198,23 +224,6 @@ pub fn landed(items: &[Row], rows: &[PinnedRow], pinned_tabs: usize) -> crate::t
                 }
                 Row::Tab(_) => None,
             },
-            Landed::Moved { tab, to } => {
-                let from = items.iter().position(|row| *row == Row::Tab(tab))?;
-                if from < rows.len() {
-                    // Among the pinned rows: after the row above where it
-                    // was let go.
-                    let others: Vec<PinnedRow> = rows
-                        .iter()
-                        .filter(|row| !matches!(row, PinnedRow::Tab { id, .. } if *id == tab))
-                        .cloned()
-                        .collect();
-                    let place = browser_core::place_between(&others, to);
-                    Some(Intent::Folder(FolderAsk::Place(tab, place)))
-                } else {
-                    // Among the others, which follow every pinned tab.
-                    Some(Intent::MoveTab(tab, to - rows.len() + pinned_tabs))
-                }
-            }
         }
     })
 }

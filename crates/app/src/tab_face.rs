@@ -49,6 +49,8 @@ pub struct TabFace {
     /// Where the tab stands in its split, if it is in one: the tabs of a
     /// split are listed together, and drawn as one.
     pub split: Option<SplitEnd>,
+    /// Its split has room for another tab.
+    pub split_room: bool,
     /// The tab is in the page area beside the active one.
     pub beside: bool,
     /// Where the tab is among those of its space, counted from 0.
@@ -83,7 +85,9 @@ impl TabFace {
             .map(|(position, tab)| {
                 let mut face = Self::of(tab, session.active_id(), icons);
                 face.position = position;
-                face.split = session.split_of(tab.id()).map(|split| {
+                let split = session.split_of(tab.id());
+                face.split_room = split.is_some_and(|split| split.has_room());
+                face.split = split.map(|split| {
                     let tabs: Vec<TabId> = split.tabs().collect();
                     match tabs.iter().position(|in_split| *in_split == tab.id()) {
                         Some(0) => SplitEnd::First,
@@ -150,6 +154,7 @@ impl TabFace {
             under_menu: false,
             keyed: false,
             split: None,
+            split_room: false,
             beside: false,
             position: 0,
             sound: None,
