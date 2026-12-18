@@ -17,12 +17,13 @@ in it. The folder's name is the mod's id.
 
 ```
 mods/
+  AGENTS.md
+  navi.d.ts
   more-search/
     mod.json
 ```
 
-**Settings → Mods → Open folder** shows the folder, and makes it the first
-time. The profile is in:
+**Settings → Mods → Open folder** shows the folder. The profile is in:
 
 | System  | Folder                                      |
 | ------- | ------------------------------------------- |
@@ -31,12 +32,27 @@ time. The profile is in:
 
 A folder without a `mod.json` is not a mod and is left alone.
 
+Navi writes two files beside the mods each time it starts, for the version
+that runs:
+
+- `AGENTS.md`: this guide, with a short part before it on how to work in
+  the folder. An agent asked to write a mod there finds it first.
+- `navi.d.ts`: the TypeScript declarations of the module a view imports,
+  with every command and icon named. Start a view's script with
+  `// @ts-check` and `/// <reference path="../navi.d.ts" />`, and put
+  `/** @param {import("navi").Cx} cx */` above `render(cx)`, for an editor
+  to complete and check it.
+
+Both are written again at each start: edits to them are lost. Notes of your
+own go in `AGENTS.local.md`, which Navi never touches.
+
 ## Editing a mod
 
-There is nothing to install or to reload. The folder is read when the
-browser starts, when its window comes back to the front, and when the Mods
-section of the settings is shown: edit the file in your editor, come back to
-the browser, and the change is in force.
+There is nothing to install or to reload. The browser watches the folder:
+save a file in your editor and the change is in force within a second,
+without leaving the editor. The folder is also read when the browser
+starts, when its window comes back to the front, and when the Mods section
+of the settings is shown.
 
 When a `mod.json` cannot be followed, nothing breaks:
 
@@ -48,6 +64,22 @@ When a `mod.json` cannot be followed, nothing breaks:
 A manifest is followed whole or not at all. One search engine that cannot be
 used refuses the whole file, with a message that names it: half a mod is not
 what you wrote.
+
+### From a terminal
+
+The program checks a mod without opening a window:
+
+```
+navi check mods/more-search
+```
+
+It reads the manifest as the browser does, starts each of the mod's views
+and draws it once, in a window of one tab, then prints `ok` or what is
+wrong, and ends with 1 when something is. `navi status` lists the mods of
+the profile, the shipped ones first, with whether each is on and what is
+wrong with it: its manifest, or the view that stopped in the running
+browser. On Windows, as Navi is installed, the program is `navi.exe` in
+its folder.
 
 ## The manifest
 
@@ -80,6 +112,24 @@ what you wrote.
 Only `name` is required. A word the manifest does not have, such as a
 misspelled `serach`, refuses the file: it is more likely a mistake than
 meant.
+
+### `navi`: the versions it is for
+
+```json
+"navi": ">=0.2"
+```
+
+The versions of Navi the mod works with, written as Cargo writes version
+requirements: `">=0.2"`, `">=0.2, <0.4"`. It is optional, and read before
+the rest of the manifest. A mod that needs a later Navi is refused, with
+its mod saying so in **Settings → Mods** and in `mod.error`:
+
+```
+Needs Navi 0.3 or later. This is 0.2.0.
+```
+
+Write `>=`. A bare `"0.2"` means `^0.2`, which before 1.0 takes 0.2 and
+not 0.3.
 
 ### `search`: sites to search
 
@@ -208,7 +258,7 @@ The commands:
 `open-dev-tools`, `view-source`, `toggle-blocking`, `show-blocking`,
 `go-to-prompt`, `keep-peek`, `close-peek`, `show-history`, `show-downloads`,
 `fill-password`, `show-passwords`, `open-settings`, `show-commands`, `next-space`, `previous-space`, `new-space`,
-`rename-space`, `delete-space`, and with arguments `open`, `select-tab`,
+`rename-space`, `delete-space`, `restart-in-safe-mode`, and with arguments `open`, `select-tab`,
 `show-space`.
 
 ### `commands`: commands of the mod
@@ -281,9 +331,9 @@ own, and so do the frames of that site inside other pages. A rule of the
 page that says `!important` wins over one of yours that does not: write
 `!important` where yours must hold.
 
-A page takes the styles as it loads: a stylesheet you change is followed by
-the pages loaded after you come back to the browser, and a page already
-open has it once it is reloaded. A stylesheet longer than 1 MiB is not
+A page takes the styles as it loads, and the pages already open take a
+stylesheet you change as soon as you save it: the old one goes, the new
+one comes, with no reload. A stylesheet longer than 1 MiB is not
 read, and the mod then says it is missing.
 
 ### `scripts`: what sites do
@@ -309,9 +359,9 @@ run it again: watch the page for what you look for, with a
 
 The page's developer tools (**Ctrl+Shift+I**, **Cmd+Option+I** on a Mac) show
 the script as `navi-mod://<your mod's folder>/<file>`, with its own lines:
-its errors, and what it logs, are found there. As for styles, a script you
-change runs in the pages loaded after you come back to the browser, and one
-longer than 1 MiB is not read.
+its errors, and what it logs, are found there. A script you change runs in the
+pages loaded after you save it: a page already open keeps the script it
+ran until it is reloaded. One longer than 1 MiB is not read.
 
 ### `themes`: the browser's colours
 
@@ -590,14 +640,14 @@ block says so where it was, with the mod's name, and a click on it shows
 **Settings → Mods**, where its mod says why, with the line of the script:
 
 ```
-Its sidebar view stopped: line 12: TypeError: item: there is no prop "lable": item takes icon, label, detail, active, onClick
+The sidebar view stopped: line 12: TypeError: item: there is no prop "lable": item takes icon, label, detail, active, onClick
 ```
 
 The same words are in `mod.error` beside the manifest. A part with a prop
 it does not have, or a value of the wrong kind, throws where it is made, so
-the line is one of the call that made it. Save the script, come back to the
-browser, and the view starts again: a view starts again whenever its script
-or its props change, and its store is kept.
+the line is one of the call that made it. Save the script and the view
+starts again: a view starts again whenever its script or its props
+change, and its store is kept.
 
 Each window runs a view on its own, so a view with a timer runs it once in
 each window.
@@ -622,7 +672,7 @@ each window runs both, apart. They share the mod's store, so a timer started
 in one is seen in the other. When one stops, its mod says which:
 
 ```
-Its new tab view stopped: line 4: ReferenceError: tab is not defined
+The new tab view stopped: line 4: ReferenceError: tab is not defined
 ```
 
 ## The shipped mods
@@ -662,6 +712,21 @@ off, except a shipped one that shows itself, as `focus-timer` does: it waits
 for you to turn it on. With every search engine
 turned off, a search still goes to DuckDuckGo: the browser is never left
 without a place to search.
+
+## Safe mode
+
+A mod that goes wrong can take keys away, or fill the sidebar with a view
+that stops. Safe mode starts Navi with none of your mods and none of your
+changes in **Settings → Shortcuts**: the shipped mods and the keys Navi
+comes with only. Start it in one of three ways:
+
+- hold Shift while Navi starts;
+- start it with `--safe-mode`, as `navi --safe-mode`;
+- run **Restart in safe mode** from the command palette.
+
+Nothing is changed by it: your mods stay in their folder, unread, and your
+keys stay in the settings. While it lasts, a button with a warning sign
+sits beside the downloads. Click it to restart normally.
 
 ## What a mod is trusted with
 

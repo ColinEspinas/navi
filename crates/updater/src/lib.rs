@@ -11,5 +11,5 @@
 pub mod install;
 pub mod release;
 
-pub use install::{Install, Lock, NO_UPDATE, NotUpdatable, QUIT_WAIT, Updates};
+pub use install::{AFTER_QUIT, Install, Lock, NO_UPDATE, NotUpdatable, QUIT_WAIT, Updates};
 pub use release::{Digest, Package, Platform, Release, Unreadable, Version};

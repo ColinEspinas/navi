@@ -1196,6 +1196,7 @@ mod tests {
         Command::ShowPrivacyReport,
         // The downloads panel has the key browsers teach for downloads.
         Command::ShowAllDownloads,
+        Command::RestartInSafeMode,
     ];
 
     #[test]

@@ -27,7 +27,9 @@
     first[MARK] = null;
     if (styles) {
       try {
-        adopt(styles);
+        // Marked, for the styles to be replaced while the document is
+        // shown: see restyle.js.
+        adopt(styles).naviModStyles = true;
       } catch (_) {
         // The user's styles are theirs to get right: hiding goes on.
       }

@@ -325,6 +325,7 @@ mod tests {
                 Suggestion::Run(Command::ReloadFresh),
                 Suggestion::Run(Command::ResetZoom),
                 Suggestion::Run(Command::ShowPrivacyReport),
+                Suggestion::Run(Command::RestartInSafeMode),
             ]
         );
         assert_eq!(

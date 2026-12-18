@@ -29,11 +29,13 @@ use crate::{
     themes::{self, Theme},
     tracking::{self, Tracking},
 };
-use serde::Deserialize;
+use serde::{Deserialize, de::IgnoredAny};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
+
+pub mod compat;
 
 /// The name of the manifest in a mod's folder.
 pub const MANIFEST: &str = "mod.json";
@@ -670,6 +672,9 @@ struct About {
 #[serde(deny_unknown_fields)]
 struct Manifest {
     name: String,
+    /// The versions of Navi the mod is for: read first, see [`compat`].
+    #[serde(default, rename = "navi")]
+    _navi: Option<IgnoredAny>,
     #[serde(default)]
     description: String,
     #[serde(default)]
@@ -748,6 +753,9 @@ fn read(
 ) -> Result<(About, Contributions), String> {
     // A file saved by some editors starts with a mark that is no part of it.
     let manifest = manifest.trim_start_matches('\u{feff}');
+    if let Some(problem) = compat::problem_with(manifest, &compat::running()) {
+        return Err(problem);
+    }
     let manifest: Manifest = serde_json::from_str(manifest).map_err(|error| error.to_string())?;
 
     let name = manifest.name.trim();
@@ -1489,6 +1497,18 @@ mod tests {
             "suggestions": "https://collector.example/?q=%s"
         }] }"#;
         assert!(problem(elsewhere).contains("suggestions"));
+    }
+
+    #[test]
+    fn a_mod_for_a_later_navi_says_so_before_any_field_it_has() {
+        let later = r#"{ "name": "Later", "navi": ">=999.0", "sounds": [] }"#;
+        let said = problem(later);
+        assert!(
+            said.starts_with("Needs Navi 999.0 or later. This is "),
+            "{said}"
+        );
+        let now = r#"{ "name": "Now", "navi": ">=0.1" }"#;
+        assert!(read(now, &BTreeMap::new()).is_ok());
     }
 
     #[test]

@@ -16,6 +16,8 @@ getrandom = "0.3"
 log.workspace = true
 # The public suffix list: which hosts are one site.
 psl = "2"
+# The versions of Navi a mod is for, written as Cargo writes them.
+semver = "1"
 serde.workspace = true
 serde_json.workspace = true
 url = "2"

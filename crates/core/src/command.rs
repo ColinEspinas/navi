@@ -116,6 +116,9 @@ pub enum Command {
     ShowPrivacyReport,
     /// Shows every download, on a page of its own.
     ShowAllDownloads,
+    /// Quits, and starts again with none of the user's mods and none of
+    /// their changes to the keys, until the next normal start.
+    RestartInSafeMode,
 }
 
 impl Command {
@@ -173,6 +176,7 @@ impl Command {
         Command::ShowPrivacyReport,
         Command::OpenSettings,
         Command::ShowCommands,
+        Command::RestartInSafeMode,
     ];
 
     /// The command a file or a script names: as the commands are written
@@ -250,6 +254,7 @@ impl Command {
             Command::ShowMods => "Mods",
             Command::ShowPrivacyReport => "Privacy report",
             Command::ShowAllDownloads => "All downloads",
+            Command::RestartInSafeMode => "Restart in safe mode",
         }
     }
 }
