@@ -95,6 +95,7 @@ mod tab_menu;
 mod tab_name;
 mod tab_strip;
 mod tab_switcher;
+mod timing;
 mod top_bar;
 mod translate_button;
 mod translation;
@@ -145,6 +146,7 @@ pub fn run() -> i32 {
     if let Some(code) = engine::run_subprocess() {
         return code;
     }
+    timing::begin();
     logging::init();
     // Asked for as it starts: Shift is let go soon after.
     let safe_mode = safe_mode::asked();
@@ -171,6 +173,7 @@ pub fn run() -> i32 {
         Held::Running(lock) => lock,
         Held::HandedOver => return 0,
     };
+    timing::reached(timing::Step::ProfileOpened);
     // The addresses the system gives the browser to open, on macOS: a link
     // another program opened, at the start and while it runs. They wait for
     // the window, which takes them as it takes what it was started with.
@@ -312,6 +315,7 @@ fn start(
         }
         Err(error) => return Err(error.into()),
     };
+    timing::reached(timing::Step::EngineStarted);
     // The browser holds its profile alone now. What a separate space left
     // behind that no space keeps, deleted while the engine held its files
     // in the last run, goes before any page opens.
