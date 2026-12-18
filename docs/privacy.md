@@ -61,9 +61,12 @@ function that cleans an address.
   takes, no prediction (no DNS lookup, connection, fetch or rendering ahead
   of the user), and sites that declare one owner kept apart. Chromium's own
   traffic was already off: sync, updates of its parts, the pings of links,
-  the measurements it sends its maker. Chromium installs no extension,
-  not even one another program names for Chrome in the system's registry;
-  its own PDF viewer still works.
+  the measurements it sends its maker. Chromium installs no extension the
+  user did not add, not even one another program names for Chrome in the
+  system's registry (`disable-default-apps`); its own PDF viewer still
+  works. The user adds extensions from the Chrome Web Store, through
+  Chrome's own dialog, which names what each may do, or from a folder on
+  `chrome://extensions` in its developer mode.
 - `browser_core::tracking` is the pure part of cleaning an address: the
   names of the tracking parameters, and `clean`, which gives the address
   without them and touches nothing else in it. The engine asks it, through
@@ -79,6 +82,38 @@ and Chromium taking each preference. Not watched: the reports, prediction,
 and the partitioned cache, which show only in what does not happen. With
 `BROWSER_LOG=debug` the engine logs the features it asked for and, for each
 preference, whether Chromium knows it, took it, and what it holds afterwards.
+
+Extensions (on Windows) are the user's to add, and can change what is
+described here:
+
+- An extension with the `privacy`, `proxy` or `contentSettings`
+  permission can set the preferences above, or send the pages through a
+  proxy. What an extension sets stands over what the browser sets, in
+  Chromium, for as long as the extension is on: the browser cannot set its
+  own back, and does not try to. It is not silent: the extensions' list by
+  the address says **Overrides privacy** under an extension that set one,
+  read from what Chromium keeps of it (`preferences`,
+  `incognito_preferences` and `regular_only_preferences` of the
+  extension in the profile), and **Can change privacy** under one that has
+  the permission; the debug log names the preference Chromium refused to
+  set. Removed or turned off, its settings go and the browser's come back
+  at the next start. Watched: an extension that set WebRTC to name every
+  address was named in the list, the browser's setting was refused while it
+  was there and back once it was removed.
+- The blocker and the cleaning of addresses are the engine's own, apart
+  from the extensions' rules: an extension can refuse more, never let
+  through what the blocker refused.
+- Private windows and private tabs are in Chrome's off-the-record storage
+  of the profile. An extension runs there only if the user allowed it in
+  private on `chrome://extensions`, as in Chrome: watched, uBlock Origin
+  Lite refused a request of its lists in a page of the profile and not in a
+  private one, and Dark Reader changed a private page only once allowed.
+  An extension allowed there that does not ask to run apart in private
+  (`"incognito": "split"`) keeps one state for both, in the profile, as
+  in Chrome: what it learns in a private window it may keep.
+- An extension reads and changes the pages its permissions name, which may
+  be every page, logins included: that is what Chrome's dialog says when it
+  is added.
 
 ## Translating pages
 

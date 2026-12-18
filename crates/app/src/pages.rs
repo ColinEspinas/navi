@@ -59,6 +59,8 @@ pub struct Pages {
     /// for each thing it may have there.
     overlays: [Option<Overlay>; Over::COUNT],
     inert: bool,
+    /// Where the popup of an extension goes, as the engine was told.
+    popup: Option<(Rect, Corners)>,
     /// The pages of the web panels, by the id drawn for each.
     panels: HashSet<TabId>,
     /// The one shown beside the page, at [`PANEL_PLACE`].
@@ -141,6 +143,7 @@ impl Pages {
             corners: Corners::default(),
             overlays: [None; Over::COUNT],
             inert: false,
+            popup: None,
             panels: HashSet::new(),
             panel: None,
         }
@@ -328,6 +331,51 @@ impl Pages {
     /// The window the pages are in, as the engine knows it.
     pub fn host(&self) -> HostWindow {
         self.host
+    }
+
+    /// Opens the popup of an extension, `url`, over the pages, with the
+    /// storage of the private pages or the profile's. It is seen once it is
+    /// given a place: see [`Pages::place_popup`].
+    pub fn open_popup(&mut self, url: &str, private: bool) {
+        let storage = if private {
+            Storage::Private
+        } else {
+            Storage::Profile
+        };
+        self.popup = None;
+        self.engine.open_extension_popup(self.host, url, storage);
+    }
+
+    pub fn close_popup(&mut self) {
+        self.popup = None;
+        self.engine.close_extension_popup(self.host);
+    }
+
+    /// Where the popup of an extension goes: `bounds` in the window, at
+    /// the window's scale, its corners rounded by `radius`. With `None` it
+    /// is not seen.
+    pub fn place_popup(&mut self, place: Option<(Bounds<Pixels>, Pixels)>, scale: f32) {
+        let device = |length: Pixels| (f32::from(length) * scale).round() as i32;
+        let popup = place.map(|(bounds, radius)| {
+            let area = Rect {
+                x: device(bounds.origin.x),
+                y: device(bounds.origin.y),
+                width: device(bounds.size.width),
+                height: device(bounds.size.height),
+            };
+            let radius = device(radius);
+            let corners = Corners {
+                top_left: radius,
+                top_right: radius,
+                bottom_right: radius,
+                bottom_left: radius,
+            };
+            (area, corners)
+        });
+        if self.popup != popup {
+            self.popup = popup;
+            self.engine.set_extension_popup_area(self.host, popup);
+        }
     }
 
     /// Whether pages leave the mouse to the shell: see [`Pages::set_inert`].

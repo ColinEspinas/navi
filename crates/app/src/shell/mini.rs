@@ -210,7 +210,8 @@ fn fate(command: Command, peeking: bool, app: bool) -> Fate {
         | Command::OpenSession
         | Command::ShowSessions
         | Command::ToggleNotes
-        | Command::NewNote => Fate::Front,
+        | Command::NewNote
+        | Command::ShowExtensions => Fate::Front,
     }
 }
 

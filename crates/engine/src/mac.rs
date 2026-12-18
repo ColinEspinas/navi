@@ -377,6 +377,11 @@ pub fn page_gone(page: PageId) {
 }
 
 /// What CEF is told to make a page's browser in: its holder, all of it.
+///
+/// In Alloy's style, unlike on Windows: CEF makes a page in a view the
+/// application gives in that style whatever it is asked, as Chrome's style
+/// is not supported in such a view on macOS (CEF issue 3294). So pages run
+/// no extension here.
 pub fn page_window(_host: HostWindow, page: PageId) -> WindowInfo {
     let window = WindowInfo {
         runtime_style: RuntimeStyle::ALLOY,
@@ -396,6 +401,23 @@ pub fn page_window(_host: HostWindow, page: PageId) -> WindowInfo {
             height: bounds.size.height as i32,
         },
     )
+}
+
+/// Chrome makes no window of its own here: the pages are in Alloy's style.
+pub fn put_away(_window: *mut c_void) {}
+
+/// No extension runs in a page here (see [`page_window`]): none has a
+/// popup to show.
+pub fn popup_window(_host: HostWindow) -> Option<WindowInfo> {
+    None
+}
+
+/// There is no popup to place: see [`popup_window`].
+pub fn place_popup(
+    _window: *mut c_void,
+    _host: HostWindow,
+    _area: Option<(crate::Rect, crate::Corners)>,
+) {
 }
 
 /// What CEF is told to make a hidden page of the engine's in, which no

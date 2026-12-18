@@ -187,6 +187,9 @@ pub enum Command {
     ShowAutofill,
     /// Shows the mods, on a page of their own.
     ShowMods,
+    /// Shows the extensions, on Chrome's page of them, where they are
+    /// added, turned off and removed.
+    ShowExtensions,
     /// Shows the mods, with the field that adds one from a link.
     AddMod,
     /// Shows what the blocker kept out, on a page of its own.
@@ -363,6 +366,7 @@ impl Command {
         Command::ShowPasswords,
         Command::ShowAutofill,
         Command::ShowMods,
+        Command::ShowExtensions,
         Command::AddMod,
         Command::ShowPrivacyReport,
         Command::ToggleChat,
@@ -400,6 +404,12 @@ impl Command {
 
     pub fn named(name: &str) -> Option<Command> {
         serde_json::from_value(serde_json::Value::String(name.to_string())).ok()
+    }
+
+    /// Whether the command can be run here: extensions run on Windows only,
+    /// where pages are made in Chrome's style.
+    pub fn is_offered(self) -> bool {
+        self != Command::ShowExtensions || cfg!(windows)
     }
 
     /// Where the command is listed among the others, as the shortcuts of
@@ -506,6 +516,7 @@ impl Command {
             Command::ShowPasswords => "Passwords",
             Command::ShowAutofill => "Addresses and cards",
             Command::ShowMods => "Mods",
+            Command::ShowExtensions => "Extensions",
             Command::AddMod => "Add mod",
             Command::ShowPrivacyReport => "Privacy report",
             Command::ShowAllDownloads => "All downloads",

@@ -10,17 +10,18 @@ use crate::{
 use cef::{BrowserHost, ImplBrowserHost, RuntimeStyle, WindowInfo, sys};
 use std::ffi::c_void;
 use windows_sys::Win32::{
-    Foundation::HWND,
+    Foundation::{HWND, POINT},
     Graphics::Gdi::{
-        CombineRgn, CreateEllipticRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, HRGN,
-        RGN_DIFF, RGN_OR, SetWindowRgn,
+        ClientToScreen, CombineRgn, CreateEllipticRgn, CreateRectRgn, CreateRoundRectRgn,
+        DeleteObject, HRGN, RGN_DIFF, RGN_OR, SetWindowRgn,
     },
     UI::{
         Input::KeyboardAndMouse::{EnableWindow, GetActiveWindow, SetFocus},
         WindowsAndMessaging::{
-            DestroyWindow, HWND_BOTTOM, HWND_TOP, IsWindow, SW_HIDE, SWP_NOACTIVATE,
-            SWP_SHOWWINDOW, SetParent, SetWindowPos, ShowWindow, WS_EX_NOACTIVATE,
-            WS_EX_TOOLWINDOW, WS_VISIBLE,
+            DestroyWindow, GA_ROOT, GetAncestor, HWND_BOTTOM, HWND_TOP, IsWindow, SW_HIDE,
+            SWP_NOACTIVATE, SWP_NOSIZE, SWP_SHOWWINDOW, SetParent, SetWindowPos, ShowWindow,
+            WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
+            WS_VISIBLE,
         },
     },
 };
@@ -46,10 +47,11 @@ pub fn page_view(_page: PageId) -> Option<crate::PageView> {
 pub fn page_gone(_page: PageId) {}
 
 /// What CEF is told to make a page's browser in: a child of the host
-/// window.
+/// window, in Chrome's style. Only that style runs extensions; in a window
+/// the application gives, CEF draws none of Chrome's own toolbar or tabs.
 pub fn page_window(host: HostWindow, _page: PageId) -> WindowInfo {
     let window = WindowInfo {
-        runtime_style: RuntimeStyle::ALLOY,
+        runtime_style: RuntimeStyle::CHROME,
         ..Default::default()
     }
     .set_as_child(sys::HWND(host_handle(host).cast()), &cef::Rect::default());
@@ -58,6 +60,56 @@ pub fn page_window(host: HostWindow, _page: PageId) -> WindowInfo {
     WindowInfo {
         style: window.style & !WS_VISIBLE,
         ..window
+    }
+}
+
+/// What CEF is told to make an extension's popup in: a window of its own,
+/// without a frame, that the host window owns, hidden until it is placed,
+/// in Alloy's style.
+///
+/// A child of the host window would be under all the shell draws, and the
+/// shell draws where a popup goes: under the address field, often over the
+/// sidebar. An owned window is over its owner, and goes with it when it is
+/// minimised. In Chrome's style the popup would be a tab of a window of
+/// its own, and the extension would take it for the tab it is to act on.
+pub fn popup_window(host: HostWindow) -> Option<WindowInfo> {
+    Some(WindowInfo {
+        runtime_style: RuntimeStyle::ALLOY,
+        style: WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
+        // No button of its own in the taskbar.
+        ex_style: WS_EX_TOOLWINDOW,
+        parent_window: sys::HWND(host_handle(host).cast()),
+        ..Default::default()
+    })
+}
+
+/// Moves, shows, cuts or hides the window of an extension's popup, which
+/// `host` owns: `area` is in the host window's client area.
+pub fn place_popup(window: *mut c_void, host: HostWindow, area: Option<(Rect, Corners)>) {
+    let window: HWND = window.cast();
+    let Some((area, corners)) = area.filter(|(area, _)| area.width > 0 && area.height > 0) else {
+        // SAFETY: `window` is a live window of this thread.
+        unsafe { ShowWindow(window, SW_HIDE) };
+        return;
+    };
+    let mut origin = POINT {
+        x: area.x,
+        y: area.y,
+    };
+    // SAFETY: both windows are live windows of this thread; the region is
+    // created here and `SetWindowRgn` takes ownership of it.
+    unsafe {
+        ClientToScreen(host_handle(host), &mut origin);
+        SetWindowRgn(window, rounded(&area, &corners), 1);
+        SetWindowPos(
+            window,
+            HWND_TOP,
+            origin.x,
+            origin.y,
+            area.width,
+            area.height,
+            SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        );
     }
 }
 
@@ -203,6 +255,29 @@ fn rounded(area: &Rect, corners: &Corners) -> HRGN {
             DeleteObject(round);
         }
         region
+    }
+}
+
+/// Hides the top-level window that holds `window`, a browser's: one of
+/// Chrome's own, never to be seen. It is also put out of every screen, for
+/// Chrome may show it again before it is closed.
+pub fn put_away(window: *mut c_void) {
+    // SAFETY: the calls accept any handle value; `window` belongs to this
+    // thread when it exists.
+    unsafe {
+        let top = GetAncestor(window.cast(), GA_ROOT);
+        if !top.is_null() {
+            ShowWindow(top, SW_HIDE);
+            SetWindowPos(
+                top,
+                HWND_BOTTOM,
+                -32000,
+                -32000,
+                0,
+                0,
+                SWP_NOACTIVATE | SWP_NOSIZE,
+            );
+        }
     }
 }
 

@@ -7,11 +7,20 @@
 pub const REQUEST: i32 = 2;
 
 /// The colours of the document's root and of its body, as the page computes
-/// them, separated by a bar. A document paints its root's background behind
-/// everything, and its body's when the root has none.
+/// them, then the colour of the canvas under them, separated by bars. A
+/// document paints its root's background behind everything, its body's when
+/// the root has none, and the canvas when neither has one: white, or
+/// Chromium's dark grey for a document that uses a dark colour scheme, by
+/// its style or by its `color-scheme` meta element.
 const EXPRESSION: &str = "(() => { const color = element => element ? \
      getComputedStyle(element).backgroundColor : ''; \
-     return color(document.documentElement) + '|' + color(document.body); })()";
+     const meta = document.querySelector('meta[name=\"color-scheme\" i]'); \
+     const styled = getComputedStyle(document.documentElement).colorScheme; \
+     const scheme = styled !== 'normal' ? styled : meta ? meta.content : ''; \
+     const dark = /\\bdark\\b/.test(scheme) && (!/\\blight\\b/.test(scheme) \
+     || matchMedia('(prefers-color-scheme: dark)').matches); \
+     return color(document.documentElement) + '|' + color(document.body) + '|' \
+     + (dark ? 'rgb(18, 18, 18)' : 'rgb(255, 255, 255)'); })()";
 
 /// The message that asks a page for its background.
 pub fn request() -> String {
@@ -87,6 +96,14 @@ mod tests {
     fn a_page_may_name_no_colour() {
         assert_eq!(read(&answer("rgba(0, 0, 0, 0)|rgba(0, 0, 0, 0)")), Ok(None));
         assert_eq!(read(&answer("|")), Ok(None));
+    }
+
+    #[test]
+    fn a_page_without_colour_shows_its_canvas() {
+        assert_eq!(
+            read(&answer("rgba(0, 0, 0, 0)|rgba(0, 0, 0, 0)|rgb(18, 18, 18)")),
+            Ok(Some([18, 18, 18]))
+        );
     }
 
     #[test]

@@ -12,6 +12,7 @@
 use crate::{
     address_field::AddressField,
     downloads_button::DownloadsButton,
+    extensions_panel::ExtensionsButton,
     mod_view::ModViews,
     navigation::{self, NavButtons},
     sidebar,
@@ -69,6 +70,8 @@ pub struct TopBar {
     downloads: Option<DownloadsButton>,
     /// The button of a version that is ready, after the downloads.
     update: Option<UpdateButton>,
+    /// The extensions, after the address and before the downloads.
+    extensions: Option<ExtensionsButton>,
     /// The views of mods in the toolbar, last of the buttons.
     views: Option<Entity<ModViews>>,
     tabs: Option<TabStrip>,
@@ -96,7 +99,7 @@ impl TopBar {
 
     /// The width a strip of tabs may take in the bar of `top`, across a
     /// window `window_width` wide, with `tools` buttons after the address
-    /// (the downloads, a version that is ready), after the `leading` room
+    /// (the extensions, the downloads, a version that is ready), after the `leading` room
     /// of the system's own buttons.
     pub fn room_for_tabs(top: Top, window_width: Pixels, tools: usize, leading: f32) -> Pixels {
         let width = f32::from(window_width);
@@ -125,6 +128,7 @@ impl TopBar {
             address: None,
             downloads: None,
             update: None,
+            extensions: None,
             views: None,
             tabs: None,
             controls: controls.into_any_element(),
@@ -147,6 +151,12 @@ impl TopBar {
     /// Gives the bar the address to hold, with the buttons beside it.
     pub fn address(mut self, navigation: NavButtons, field: AddressField) -> Self {
         self.address = Some((navigation, field));
+        self
+    }
+
+    /// Gives the bar the extensions to hold, after the address.
+    pub fn extensions(mut self, extensions: Option<ExtensionsButton>) -> Self {
+        self.extensions = extensions.map(ExtensionsButton::end);
         self
     }
 
@@ -196,6 +206,7 @@ impl RenderOnce for TopBar {
             address,
             downloads,
             update,
+            extensions,
             views,
             tabs,
             controls,
@@ -217,6 +228,7 @@ impl RenderOnce for TopBar {
                     .gap(px(GAP))
                     .children(navigation)
                     .child(div().flex_1().min_w_0().children(field))
+                    .children(extensions)
                     .children(downloads)
                     .children(update)
                     .children(views)
@@ -238,6 +250,7 @@ impl RenderOnce for TopBar {
                         .gap(px(GAP))
                         .children(navigation)
                         .child(div().flex_1().min_w_0().children(field))
+                        .children(extensions)
                         .children(downloads)
                         .children(update)
                         .children(views),
@@ -254,6 +267,10 @@ impl RenderOnce for TopBar {
                                 .w(px(field_width))
                                 .mx(px(GAP))
                                 .children(field),
+                        )
+                        .children(
+                            extensions
+                                .map(|extensions| div().flex_none().mr(px(GAP)).child(extensions)),
                         )
                         .children(
                             downloads

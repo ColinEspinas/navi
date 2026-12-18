@@ -250,6 +250,7 @@ pub fn commands(input: &str, palette: &[PaletteEntry], limit: usize) -> Vec<Sugg
         .iter()
         // The palette does not offer to open itself.
         .filter(|command| **command != Command::ShowCommands)
+        .filter(|command| command.is_offered())
         .filter(|command| names(command.label(), &query))
         .map(|command| Suggestion::Run(*command));
     let mods = palette
@@ -615,7 +616,10 @@ mod tests {
     #[test]
     fn the_palette_lists_every_command_until_one_is_named() {
         let all = commands("", &[], usize::MAX);
-        assert_eq!(all.len(), Command::LISTED.len() - 1);
+        let offered = Command::LISTED
+            .iter()
+            .filter(|command| command.is_offered());
+        assert_eq!(all.len(), offered.count() - 1);
         assert!(!all.contains(&Suggestion::Run(Command::ShowCommands)));
         assert_eq!(
             commands("re", &[], usize::MAX),

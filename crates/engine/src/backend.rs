@@ -11,10 +11,11 @@ use crate::{
     DownloadEnd, DownloadEvent, DownloadId, Edit, Editable, Event, FetchError, FetchId, FormFill,
     Hider, Hiding, HostWindow, KeyPress, Leaving, LoadFailure, LoginFrame, MediaControl,
     MoreHiding, Overlay, PageEvent, PageId, PageLook, Permission, PermissionAnswer,
-    PermissionRequestId, Pointed, Rect, RequestFilter, ResourceKind, ResourceRequest, Scripter,
-    SignInRequestId, SiteRules, Sound, StartError, Stoppage, Storage, Styler, Zoom,
+    PermissionRequestId, Pointed, PopupEvent, Rect, RequestFilter, ResourceKind, ResourceRequest,
+    Scripter, SignInRequestId, SiteRules, Sound, StartError, Stoppage, Storage, Styler, Zoom,
     app_link::is_app_link,
-    autofill_forms, background, clearing, dev_tools, hiding, keys, languages,
+    autofill_forms, background, chrome_ui, clearing, dev_tools, extension_popup, extensions,
+    hiding, keys, languages,
     layout::{Arrangement, Placement},
     links, local_files, login_forms,
     menu_keys::MenuKeys,
@@ -44,6 +45,8 @@ use std::{
 /// starts afresh at each start.
 pub const LOG: &str = "engine.log";
 
+/// The folder of the profile in which Chromium keeps what sites store.
+pub(crate) const STORAGE: &str = "default";
 /// The switch the browser is started with to open an installed app, as
 /// Chromium writes it without its dashes: see `on_already_running_app_relaunch`.
 const APP_SWITCH: &str = "app";
@@ -65,6 +68,15 @@ pub enum Op {
         unseen: bool,
     },
     Close(PageId),
+    /// An extension's popup to open over the pages of a window.
+    OpenPopup {
+        host: HostWindow,
+        url: String,
+        storage: Storage,
+    },
+    ClosePopup(HostWindow),
+    /// The extensions the user added are to be told.
+    ListExtensions,
     /// Move a page, made already, to another window of the application.
     Move(PageId, HostWindow),
     /// The pages to make the visible ones of a window, at their places
@@ -547,6 +559,9 @@ struct State {
     downloads: HashMap<DownloadId, Download>,
     /// How pages look where they have not decided for themselves.
     look: PageLook,
+    /// The folder of the profile where Chromium keeps what sites store, once
+    /// the engine started.
+    storage: Option<PathBuf>,
     /// What the application asked of the pages of each of its windows.
     arrangements: HashMap<HostWindow, Arrangement>,
     reserved_keys: HashSet<KeyPress>,
@@ -629,6 +644,34 @@ pub(crate) fn send_page(page: PageId, event: PageEvent) {
     send(Event::Page(page, event));
 }
 
+/// An address to open in a tab of the application's, which Chrome would
+/// have opened in a window of its own.
+pub(crate) fn open_in_tab(url: String, private: bool) {
+    send(Event::Shown { url, private });
+}
+
+pub(crate) fn send_popup(host: HostWindow, event: PopupEvent) {
+    send(Event::Popup(host, event));
+}
+
+/// A browser other than a page's was made: the engine waits for it to
+/// close before it stops.
+pub(crate) fn browser_born() {
+    state(|state| state.live_browsers += 1);
+}
+
+/// A browser counted by [`browser_born`] closed.
+pub(crate) fn browser_gone() {
+    state(|state| state.live_browsers = state.live_browsers.saturating_sub(1));
+}
+
+/// The window of a browser that finished closing, to be destroyed from the
+/// pump.
+pub(crate) fn doom_window(window: isize) {
+    state(|state| state.doomed_windows.push(window));
+    wake_now();
+}
+
 fn wake_now() {
     send(Event::Wake {
         delay: Duration::ZERO,
@@ -698,10 +741,14 @@ pub fn start(config: &Config, events: UnboundedSender<Event>) -> Result<(), Star
     let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
     #[cfg(target_os = "macos")]
     platform::prepare_application();
+    chrome_ui::forget_sessions(&config.profile_dir);
     let args = Args::new();
     let mut app = EngineApp::new();
     let path = |path: &std::path::Path| CefString::from(path.to_string_lossy().as_ref());
-    let background = opaque(config.look.background);
+    // What a page is drawn on before its document, and under a document that
+    // names no background. A page in Chrome's style takes it from here and
+    // not from its own settings (see `open`).
+    let background = opaque(DOCUMENT_BACKGROUND);
     let settings = Settings {
         // The helper processes run in Chromium's sandbox. On Windows only
         // where the process was started by the sandbox's launcher, as the
@@ -712,7 +759,7 @@ pub fn start(config: &Config, events: UnboundedSender<Event>) -> Result<(), Star
         root_cache_path: path(&config.profile_dir),
         // Without a cache path of its own, CEF keeps cookies and site data in
         // memory only and forgets them when the application closes.
-        cache_path: path(&config.profile_dir.join("default")),
+        cache_path: path(&config.profile_dir.join(STORAGE)),
         // Tabs are restored between runs, so the sessions of their sites are
         // too. Each separate storage is made the same.
         persist_session_cookies: storages::PERSIST_SESSION_COOKIES,
@@ -736,7 +783,10 @@ pub fn start(config: &Config, events: UnboundedSender<Event>) -> Result<(), Star
             StartError::Failed
         });
     }
-    state(|state| state.look = config.look);
+    state(|state| {
+        state.look = config.look;
+        state.storage = Some(config.profile_dir.join(STORAGE));
+    });
     Ok(())
 }
 
@@ -744,7 +794,7 @@ pub fn start(config: &Config, events: UnboundedSender<Event>) -> Result<(), Star
 const DOCUMENT_BACKGROUND: [u8; 3] = [255, 255, 255];
 
 /// A colour as CEF writes it, fully opaque.
-fn opaque([red, green, blue]: [u8; 3]) -> u32 {
+pub(crate) fn opaque([red, green, blue]: [u8; 3]) -> u32 {
     let [red, green, blue] = [red, green, blue].map(u32::from);
     0xFF00_0000 | red << 16 | green << 8 | blue
 }
@@ -768,6 +818,8 @@ pub fn stop(clearing: Option<crate::Clearing>) -> bool {
     let Some(browsers) = browsers else {
         return clearing.is_none();
     };
+    extension_popup::close_all();
+    chrome_ui::close_windows();
     refuse_permissions(|_| true);
     cancel_sign_ins(|_| true);
     end_dialogs(|_| true);
@@ -813,6 +865,11 @@ pub fn stop(clearing: Option<crate::Clearing>) -> bool {
         log::debug!("cleared at quit in {:?}", started.elapsed());
     }
     shutdown();
+    if let Some(storage) = state(|state| state.storage.take())
+        && let Some(storages) = storage.parent()
+    {
+        chrome_ui::forget_sessions(storages);
+    }
     cleared
 }
 
@@ -1168,6 +1225,14 @@ fn carry_out(op: Op) {
         Op::HideAbove(host) => {
             state(|state| state.arrangements.entry(host).or_default().above = None);
             lay_out();
+        }
+        Op::OpenPopup { host, url, storage } => extension_popup::open(host, &url, storage),
+        Op::ClosePopup(host) => extension_popup::close(host),
+        Op::ListExtensions => {
+            let listed = state(|state| state.storage.clone())
+                .map(|storage| extensions::list(&storage))
+                .unwrap_or_default();
+            send(Event::Extensions(listed));
         }
         Op::SetOverlays(host, overlays) => {
             state(|state| state.arrangements.entry(host).or_default().overlays = overlays);
@@ -1550,6 +1615,11 @@ fn open(page: PageId, host: HostWindow, url: &str, storage: Storage, unseen: boo
     // white.
     let settings = BrowserSettings {
         background_color: opaque(DOCUMENT_BACKGROUND),
+        // A page in Chrome's style would show where a link goes, and how
+        // far it is zoomed, in bubbles of Chrome's own, over the
+        // application's window: neither is shown.
+        chrome_status_bubble: cef::State::DISABLED,
+        chrome_zoom_bubble: cef::State::DISABLED,
         ..Default::default()
     };
     let mut context = context_of(storage);
@@ -2068,7 +2138,7 @@ wrap_dev_tools_message_observer! {
 
         fn on_dev_tools_method_result(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             message_id: c_int,
             success: c_int,
             result: Option<&[u8]>,
@@ -2088,6 +2158,9 @@ wrap_dev_tools_message_observer! {
             let Some(Ok(color)) = result.map(background::read) else {
                 return;
             };
+            if let (Some(browser), Some(color)) = (browser, color) {
+                paint_behind(browser, color);
+            }
             let page = self.page;
             let changed = state(|state| {
                 state
@@ -2099,6 +2172,22 @@ wrap_dev_tools_message_observer! {
                 send_page(page, PageEvent::Background(color));
             }
         }
+    }
+}
+
+/// Paints `color` behind a page in Chrome's style. Chrome leaves such a page
+/// transparent wherever its document draws nothing, over a window of its own
+/// that it paints in its theme's colour: what the document expects to show
+/// there, its background or its canvas, is painted there instead. A page in
+/// Alloy's style has no such window, and draws its canvas itself.
+fn paint_behind(browser: &mut Browser, color: [u8; 3]) {
+    let Some(view) = browser_view_get_for_browser(Some(browser)) else {
+        return;
+    };
+    let color = opaque(color);
+    view.set_background_color(color);
+    if let Some(window) = view.window() {
+        window.set_background_color(color);
     }
 }
 
@@ -2434,11 +2523,10 @@ const QUIET_SWITCHES: &[&str] = &[
     "disable-sync",
     "no-pings",
     "no-default-browser-check",
-    // The browser has no extensions: Chromium installs none, not even those
-    // another program on the computer names for Chrome in the system's
-    // registry. Its own parts made as extensions, the PDF viewer among
-    // them, still load.
-    "disable-extensions",
+    // Chromium installs no extension the user did not add: none another
+    // program on the computer names for Chrome in the system's registry or
+    // in its folders, and none of those Chrome comes with.
+    "disable-default-apps",
 ];
 
 /// The switch by which CEF hands every request to sign in to
@@ -2489,6 +2577,12 @@ wrap_browser_process_handler! {
     struct EngineProcessHandler;
 
     impl BrowserProcessHandler {
+        /// What a browser Chrome makes by itself is given: see
+        /// `chrome_ui::ChromeWindows`.
+        fn default_client(&self) -> Option<Client> {
+            Some(chrome_ui::ChromeWindows::new())
+        }
+
         /// A renderer is started: it is told where nothing plays by itself
         /// before its first document. Those that run already are told by a
         /// message when that changes. See `site_rules`.
@@ -2602,6 +2696,10 @@ wrap_client! {
 
         fn context_menu_handler(&self) -> Option<ContextMenuHandler> {
             Some(PageMenus::new(self.page))
+        }
+
+        fn command_handler(&self) -> Option<CommandHandler> {
+            Some(chrome_ui::ChromeCommands::new())
         }
 
         fn audio_handler(&self) -> Option<AudioHandler> {
@@ -2815,6 +2913,15 @@ wrap_download_handler! {
             let (Some(item), Some(callback)) = (download_item, callback) else {
                 return 0;
             };
+            let page_url = browser
+                .as_deref()
+                .and_then(Browser::main_frame)
+                .map(|frame| CefString::from(&frame.url()).to_string())
+                .unwrap_or_default();
+            if extensions::is_from_web_store(&CefString::from(&item.original_url()).to_string(), &page_url) {
+                log::debug!("the extension asked in {page_url} is left to Chrome to add");
+                return 0;
+            }
             let id = DownloadId(item.id());
             state(|state| {
                 state.downloads.entry(id).or_default().place = Some(callback.clone());
@@ -3001,8 +3108,11 @@ wrap_life_span_handler! {
         }
 
         fn on_after_created(&self, browser: Option<&mut Browser>) {
-            let Some(browser) = browser.cloned() else { return };
+            let Some(mut browser) = browser.cloned() else { return };
             let page = self.page;
+            // Until the page says what it shows, the canvas of a document
+            // that names no background.
+            paint_behind(&mut browser, DOCUMENT_BACKGROUND);
             let answers = browser.host().and_then(|host| {
                 host.add_dev_tools_message_observer(Some(&mut PageAnswers::new(page)))
             });

@@ -1454,6 +1454,7 @@ mod tests {
         Command::ShowPasswords,
         Command::ShowAutofill,
         Command::ShowMods,
+        Command::ShowExtensions,
         Command::AddMod,
         Command::ShowPrivacyReport,
         // "Downloads" has the key browsers teach for them.

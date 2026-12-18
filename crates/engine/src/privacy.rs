@@ -232,6 +232,9 @@ fn profile_preferences(spelled: &[String]) -> Vec<(&'static str, Setting<'_>)> {
         Setting::Number(i32::from(BLOCK_THIRD_PARTY_COOKIES.load(Ordering::Relaxed))),
     ));
     preferences.push((crate::languages::SPELLED, Setting::List(spelled)));
+    if crate::EXTENSIONS {
+        preferences.extend_from_slice(crate::chrome_ui::PREFERENCES);
+    }
     preferences
 }
 
@@ -551,7 +554,13 @@ mod tests {
         let spelled = vec!["fr".to_string()];
         let given = profile_preferences(&spelled);
         let names: Vec<&str> = given.iter().map(|(name, _)| *name).collect();
-        assert_eq!(names, PROFILE_PREFERENCES);
+        let chrome = crate::chrome_ui::PREFERENCES.iter().map(|(name, _)| *name);
+        let expected: Vec<&str> = PROFILE_PREFERENCES
+            .iter()
+            .copied()
+            .chain(chrome.filter(|_| crate::EXTENSIONS))
+            .collect();
+        assert_eq!(names, expected);
         // Those that follow the user's choices, as they are now.
         assert!(given.iter().any(
             |(name, setting)| *name == COOKIE_CONTROLS && matches!(setting, Setting::Number(_))

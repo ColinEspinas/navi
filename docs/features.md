@@ -943,8 +943,8 @@ version see the [README](../README.md); for how it is built, see
   Navi never sees or keeps a master password, and runs the tools with
   arguments of its own only. Bitwarden logins that ask for the master
   password again are left out. Navi saves to its own store only.
-- Browser extensions, password managers' among them, are not supported:
-  Navi has mods instead, and no mod can reach the passwords.
+- No mod can reach the passwords. An extension of a password manager can
+  be added (see Extensions), and then reads the pages as it does in Chrome.
 - Passkeys are left to the sites and the system: Navi adds nothing to them.
 
 ## Addresses and cards
@@ -1236,6 +1236,44 @@ version see the [README](../README.md); for how it is built, see
   profile's mods with their state and problems. Neither opens a window.
 - [mods.md](mods.md) is the guide for writing one.
 
+## Extensions
+
+On Windows, Chrome's extensions run in the pages, as in Chrome. Not on
+macOS: see [architecture.md](architecture.md).
+
+- Added from the Chrome Web Store: its **Add to Chrome** button works,
+  though the store says to switch to Chrome, and Chrome's own dialog asks
+  the user and names what the extension may do. Nothing is saved to the
+  downloads.
+- Kept in the profile, and turned on, off or removed on Chrome's page of
+  them, `chrome://extensions`, which the command **Extensions** opens.
+- A button after back, forward and reload lists them with their icons. A
+  row opens the extension's popup under the button, or its options in a
+  tab when it has no popup; an extension that is off says so. A popup is
+  as large as its page asks; one whose page gives no width, as
+  Bitwarden's outside Chrome, is 380 pixels wide. The popup closes with
+  `Escape`, a click elsewhere, or when the window moves. A tab or a page it
+  opens, its options included, opens in a tab.
+- An extension that set a preference of the browser, which then stands
+  over the browser's own for as long as the extension is on, says
+  **Overrides privacy** in the list; one that may set them says **Can
+  change privacy**. See [privacy.md](privacy.md).
+- In a private window, or a private tab, an extension runs only if it is
+  allowed there on Chrome's page, and the list shows only those.
+- A separate space is a profile of its own in Chromium, with extensions of
+  its own: one added in another space does not run in its tabs, and one
+  added there runs only there. Not yet watched.
+- Watched working: uBlock Origin Lite (its popup, its rules refusing
+  requests, its settings page) and Dark Reader (added from the store, its
+  popup, its pages turned dark, its switch, its help opened in a tab).
+- What does not work as in Chrome: the extension is not let into the page
+  when its button is pressed (`activeTab`), so one that relies on it alone
+  cannot act on the page from its popup; an extension that looks for the
+  page only in windows of Chrome's "normal" kind finds none (Dark Reader's
+  switch for one site says "about:"); the Web Store's page still says to
+  switch to Chrome. An extension's own items in the page's menu were not
+  checked.
+
 ## Claude and AI tools
 
 - Claude Code, Claude Desktop and other MCP clients can control the browser
@@ -1442,9 +1480,9 @@ version see the [README](../README.md); for how it is built, see
 
 ## Not built yet
 
-Not built yet: a layout's window material (blur), which is read but not
-drawn; asking macOS that it is the user before a password or a card number is
-shown; Linux.
+Not built yet: extensions on macOS; a layout's window material (blur),
+which is read but not drawn; asking macOS that it is the user before a
+password or a card number is shown; Linux.
 On macOS the menus are the system's own, as its users expect of every
 application; on Windows and Linux they are the browser's, as they are in
 the browsers of those systems.
