@@ -1124,6 +1124,13 @@ impl TabDrag {
         self.carried.is_some_and(|carried| carried.tab == tab)
     }
 
+    /// The tab carried with the whole of its split, Alt held, if one is.
+    pub fn carries_whole_split(&self) -> Option<TabId> {
+        self.carried
+            .filter(|carried| carried.whole)
+            .map(|carried| carried.tab)
+    }
+
     /// The row the carried tab would be let go onto, by its position among
     /// the rows as they were before the tab was taken.
     pub fn onto(&self) -> Option<usize> {

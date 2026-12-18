@@ -57,6 +57,8 @@ use fndn::{
     motion::{self, Present, Timing, faded, mix},
     tokens,
 };
+use std::{collections::HashMap, rc::Rc};
+
 use gpui::{
     AnyElement, App, AppContext as _, Axis, ClickEvent, ElementId, EmptyView, Entity, FocusHandle,
     FontWeight, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, RenderOnce,
@@ -656,6 +658,15 @@ impl RenderOnce for Sidebar {
                 cx,
             ))
         });
+        // The tabs of each split, in their order, for a split carried whole
+        // to be drawn whole under the pointer.
+        let splits = split_faces(tabs.iter().filter_map(|row| row.item.tab()));
+        // The others of a split carried whole by one of its tabs go with it.
+        let whole_along: Vec<TabId> = drag
+            .carries_whole_split()
+            .and_then(|tab| splits.get(&tab))
+            .map(|faces| faces.iter().map(|face| face.id).collect())
+            .unwrap_or_default();
         drag.arrange(&mut tabs, |row| !row.leaving);
         // A tab picked with others, carried, takes them along.
         let carrying_picked = tabs
@@ -753,13 +764,24 @@ impl RenderOnce for Sidebar {
                     // While a tab is carried, the rows of a split close up
                     // on its place, or open to take it in.
                     face.split = drag.split_end(Row::Tab(face.id), face.split);
-                    face.carried_along = carrying_picked && face.picked;
+                    face.carried_along = (carrying_picked && face.picked)
+                        || (whole_along.contains(&face.id) && !drag.carries(face.id));
+                    let mates = splits.get(&face.id).cloned();
                     let tab = Present {
                         item: face,
                         presence: shown,
                         leaving,
                     };
-                    let row = tab_row(tab, fold, is_onto, &drag, on_intent.clone(), window, cx);
+                    let row = tab_row(
+                        tab,
+                        mates,
+                        fold,
+                        is_onto,
+                        &drag,
+                        on_intent.clone(),
+                        window,
+                        cx,
+                    );
                     // A tab a folder holds is a level further in.
                     div()
                         .relative()
@@ -1195,10 +1217,68 @@ fn in_split(row: Stateful<gpui::Div>, end: Option<SplitEnd>, cx: &App) -> Statef
     row.child(outline)
 }
 
+/// The tabs of each split among `faces`, in the order of the list, by each
+/// of its tabs: a split's tabs follow each other, from its first to its last.
+fn split_faces<'a>(
+    faces: impl IntoIterator<Item = &'a TabFace>,
+) -> HashMap<TabId, Rc<Vec<TabFace>>> {
+    let mut splits = HashMap::new();
+    let mut open: Vec<TabFace> = Vec::new();
+    for face in faces {
+        match face.split {
+            Some(SplitEnd::First) => open = vec![face.clone()],
+            Some(SplitEnd::Middle) if !open.is_empty() => open.push(face.clone()),
+            Some(SplitEnd::Last) if !open.is_empty() => {
+                open.push(face.clone());
+                let split = Rc::new(std::mem::take(&mut open));
+                for face in split.iter() {
+                    splits.insert(face.id, split.clone());
+                }
+            }
+            _ => open.clear(),
+        }
+    }
+    splits
+}
+
 /// A tab as it is carried under the pointer: its row, lifted off the list.
-fn carried(tab: &TabFace, fold: Fold, window: &mut Window, cx: &mut App) -> AnyElement {
+/// With Alt held, which carries the whole of its split, the split's rows
+/// together, in their outline.
+fn carried(
+    tab: &TabFace,
+    mates: Option<&[TabFace]>,
+    fold: Fold,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     let colors = cx.theme().colors();
     let shadows = cx.theme().shadows();
+    let whole = mates.filter(|mates| mates.len() > 1 && window.modifiers().alt);
+    let rows: Vec<AnyElement> = match whole {
+        Some(mates) => mates
+            .iter()
+            .map(|mate| {
+                let row = row(
+                    mate.key("tab-carried-whole"),
+                    mate.icon(GLYPH, window, cx),
+                    mate.title.clone(),
+                    fold,
+                );
+                in_split(row, mate.split, cx).into_any_element()
+            })
+            .collect(),
+        None => vec![
+            row(
+                tab.key("tab-carried"),
+                tab.icon(GLYPH, window, cx),
+                tab.title.clone(),
+                fold,
+            )
+            // Picked with others, it says how many it carries.
+            .children(tab.carried_count())
+            .into_any_element(),
+        ],
+    };
     div()
         // As wide as the rows of the list.
         .w(px(fold.width() - 2. * PADDING))
@@ -1210,16 +1290,7 @@ fn carried(tab: &TabFace, fold: Fold, window: &mut Window, cx: &mut App) -> AnyE
         .text_size(px(tokens::TEXT_SM))
         .font_weight(FontWeight::MEDIUM)
         .text_color(colors.ink)
-        .child(
-            row(
-                tab.key("tab-carried"),
-                tab.icon(GLYPH, window, cx),
-                tab.title.clone(),
-                fold,
-            )
-            // Picked with others, it says how many it carries.
-            .children(tab.carried_count()),
-        )
+        .children(rows)
         .into_any_element()
 }
 
@@ -1261,6 +1332,8 @@ fn split_rows(rows: impl IntoIterator<Item = (Option<SplitEnd>, bool)>) -> Vec<S
 
 fn tab_row(
     tab: Present<TabFace>,
+    // The tabs of its split, itself among them, when it is in one.
+    mates: Option<Rc<Vec<TabFace>>>,
     fold: Fold,
     // A carried tab would be let go onto it.
     onto: bool,
@@ -1379,7 +1452,7 @@ fn tab_row(
     };
     let grip = drag.grip(tab.key("tab-grip"), id, buttons, {
         let tab = tab.clone();
-        move |window, cx| carried(&tab, fold, window, cx)
+        move |window, cx| carried(&tab, mates.as_deref().map(Vec::as_slice), fold, window, cx)
     });
 
     row(tab.key("tab"), leading, tab.title.clone(), fold)
