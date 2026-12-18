@@ -17,6 +17,48 @@ pub struct Entry {
     pub enabled: bool,
     /// It is the chosen one of a set: the system marks it.
     pub chosen: bool,
+    /// The groups of the sub-menu it opens; none when it opens none.
+    pub sub_menu: Vec<Vec<Entry>>,
+}
+
+/// What was chosen in a menu the system showed: only where the system
+/// shows menus for the shell is one ever chosen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub enum Chosen {
+    /// The entry at this line, counted through the groups.
+    Line(usize),
+    /// The entry at `line` of the sub-menu of the entry at `of`.
+    InSubMenu { of: usize, line: usize },
+}
+
+/// How many entries a sub-menu can have: the tag of each of a menu's lines
+/// tells which it is, and those of a sub-menu count from past those of the
+/// menu, by this many for each entry before.
+#[cfg(any(target_os = "macos", test))]
+const SUB_MENU_LINES: usize = 1000;
+
+#[cfg(any(target_os = "macos", test))]
+impl Chosen {
+    /// The tag the line has, given to the system.
+    fn tag(self) -> isize {
+        let tag = match self {
+            Chosen::Line(line) => line,
+            Chosen::InSubMenu { of, line } => (of + 1) * SUB_MENU_LINES + line,
+        };
+        isize::try_from(tag).unwrap_or(isize::MAX)
+    }
+
+    /// The line of the tag the system gives back.
+    fn of_tag(tag: usize) -> Self {
+        match tag.checked_div(SUB_MENU_LINES) {
+            Some(0) | None => Chosen::Line(tag),
+            Some(of) => Chosen::InSubMenu {
+                of: of - 1,
+                line: tag % SUB_MENU_LINES,
+            },
+        }
+    }
 }
 
 /// Whether the system shows context menus for the shell.
@@ -26,8 +68,7 @@ pub fn available() -> bool {
 
 /// Shows a menu of `groups` of entries at `at` in the window, a line
 /// between two groups. What comes back, once the menu is gone, is the entry
-/// the user chose, counted through the groups, or `None` when they chose
-/// none.
+/// the user chose, or `None` when they chose none.
 ///
 /// `None` at once where the system shows no menus for the shell, and for a
 /// window it cannot show one in.
@@ -35,7 +76,7 @@ pub fn pop_up(
     window: &Window,
     at: Point<Pixels>,
     groups: Vec<Vec<Entry>>,
-) -> Option<oneshot::Receiver<Option<usize>>> {
+) -> Option<oneshot::Receiver<Option<Chosen>>> {
     #[cfg(target_os = "macos")]
     {
         mac::pop_up(window, at, groups)
@@ -49,7 +90,7 @@ pub fn pop_up(
 
 #[cfg(target_os = "macos")]
 mod mac {
-    use super::Entry;
+    use super::{Chosen, Entry};
     use futures::channel::oneshot;
     use gpui::{Pixels, Point, Window};
     use objc2::{
@@ -71,21 +112,21 @@ mod mac {
         view: *mut AnyObject,
         at: (f64, f64),
         groups: Vec<Vec<Entry>>,
-        chosen: oneshot::Sender<Option<usize>>,
+        chosen: oneshot::Sender<Option<Chosen>>,
     }
 
     thread_local! {
         /// The menu to show next: one at a time, as the user asks for them.
         static ASKED: RefCell<Option<Asked>> = const { RefCell::new(None) };
         /// What was chosen in the menu being shown.
-        static CHOSEN: Cell<Option<usize>> = const { Cell::new(None) };
+        static CHOSEN: Cell<Option<Chosen>> = const { Cell::new(None) };
     }
 
     pub fn pop_up(
         window: &Window,
         at: Point<Pixels>,
         groups: Vec<Vec<Entry>>,
-    ) -> Option<oneshot::Receiver<Option<usize>>> {
+    ) -> Option<oneshot::Receiver<Option<Chosen>>> {
         // The handle of the system's, not the toolkit's own of that name.
         let handle = HasWindowHandle::window_handle(window).ok()?;
         let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
@@ -153,36 +194,7 @@ mod mac {
         // every object is asked what its class answers; and the menu is
         // kept until the call that shows it returns.
         unsafe {
-            let menu: Retained<AnyObject> = msg_send![class!(NSMenu), new];
-            // The shell says what can be chosen, not the system.
-            let _: () = msg_send![&*menu, setAutoenablesItems: false];
-            let no_key = NSString::new();
-            let mut line = 0isize;
-            for (group, entries) in asked.groups.iter().enumerate() {
-                if group > 0 {
-                    let rule: Retained<AnyObject> = msg_send![class!(NSMenuItem), separatorItem];
-                    let _: () = msg_send![&*menu, addItem: &*rule];
-                }
-                for entry in entries {
-                    let title = NSString::from_str(&entry.label);
-                    let item: Allocated<AnyObject> = msg_send![class!(NSMenuItem), alloc];
-                    let item: Retained<AnyObject> = msg_send![
-                        item,
-                        initWithTitle: &*title,
-                        action: sel!(chose:),
-                        keyEquivalent: &*no_key,
-                    ];
-                    let _: () = msg_send![&*item, setTarget: this];
-                    let _: () = msg_send![&*item, setTag: line];
-                    let _: () = msg_send![&*item, setEnabled: entry.enabled];
-                    // NSControlStateValueOn: the system's check mark.
-                    if entry.chosen {
-                        let _: () = msg_send![&*item, setState: 1_isize];
-                    }
-                    let _: () = msg_send![&*menu, addItem: &*item];
-                    line += 1;
-                }
-            }
+            let menu = menu_of(this, &asked.groups, None);
             // The shell counts from the top of the window; the view, as the
             // system has it, from the bottom.
             let Some(view) = asked.view.as_ref() else {
@@ -202,6 +214,73 @@ mod mac {
         let _ = asked.chosen.send(CHOSEN.take());
     }
 
+    /// A menu of `groups`, the sub-menu of the entry at `of` when it is
+    /// one: its lines call `target` back with their tags.
+    ///
+    /// # Safety
+    ///
+    /// On the main thread, `target` a live object that answers `chose:`.
+    unsafe fn menu_of(
+        target: &AnyObject,
+        groups: &[Vec<Entry>],
+        of: Option<usize>,
+    ) -> Retained<AnyObject> {
+        // SAFETY: as the caller says; every object is asked what its class
+        // answers.
+        unsafe {
+            let menu: Retained<AnyObject> = msg_send![class!(NSMenu), new];
+            // The shell says what can be chosen, not the system.
+            let _: () = msg_send![&*menu, setAutoenablesItems: false];
+            let no_key = NSString::new();
+            let mut line = 0usize;
+            for (group, entries) in groups.iter().enumerate() {
+                if group > 0 {
+                    let rule: Retained<AnyObject> = msg_send![class!(NSMenuItem), separatorItem];
+                    let _: () = msg_send![&*menu, addItem: &*rule];
+                }
+                for entry in entries {
+                    let title = NSString::from_str(&entry.label);
+                    let item: Allocated<AnyObject> = msg_send![class!(NSMenuItem), alloc];
+                    let opens = !entry.sub_menu.is_empty() && of.is_none();
+                    let item: Retained<AnyObject> = if opens {
+                        msg_send![
+                            item,
+                            initWithTitle: &*title,
+                            action: std::ptr::null::<u8>(),
+                            keyEquivalent: &*no_key,
+                        ]
+                    } else {
+                        msg_send![
+                            item,
+                            initWithTitle: &*title,
+                            action: sel!(chose:),
+                            keyEquivalent: &*no_key,
+                        ]
+                    };
+                    let chosen = match of {
+                        Some(of) => Chosen::InSubMenu { of, line },
+                        None => Chosen::Line(line),
+                    };
+                    if opens {
+                        let sub_menu = menu_of(target, &entry.sub_menu, Some(line));
+                        let _: () = msg_send![&*item, setSubmenu: &*sub_menu];
+                    } else {
+                        let _: () = msg_send![&*item, setTarget: target];
+                        let _: () = msg_send![&*item, setTag: chosen.tag()];
+                    }
+                    let _: () = msg_send![&*item, setEnabled: entry.enabled];
+                    // NSControlStateValueOn: the system's check mark.
+                    if entry.chosen {
+                        let _: () = msg_send![&*item, setState: 1_isize];
+                    }
+                    let _: () = msg_send![&*menu, addItem: &*item];
+                    line += 1;
+                }
+            }
+            menu
+        }
+    }
+
     /// A line of the menu was chosen: the system says so before the call
     /// that shows the menu returns.
     extern "C" fn chose(_: &AnyObject, _: Sel, item: *mut AnyObject) {
@@ -212,6 +291,24 @@ mod mac {
                 None => return,
             }
         };
-        CHOSEN.set(usize::try_from(line).ok());
+        CHOSEN.set(usize::try_from(line).ok().map(Chosen::of_tag));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Chosen;
+
+    #[test]
+    fn a_line_and_a_line_of_a_sub_menu_are_told_apart_by_their_tags() {
+        for chosen in [
+            Chosen::Line(0),
+            Chosen::Line(12),
+            Chosen::InSubMenu { of: 0, line: 0 },
+            Chosen::InSubMenu { of: 7, line: 3 },
+        ] {
+            let tag = usize::try_from(chosen.tag()).expect("a tag is positive");
+            assert_eq!(Chosen::of_tag(tag), chosen);
+        }
     }
 }

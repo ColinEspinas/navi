@@ -147,12 +147,15 @@ fn fate(command: Command, peeking: bool, app: bool) -> Fate {
         | Command::NewMiniWindow
         | Command::RestartInSafeMode
         | Command::InstallSiteAsApp
+        | Command::KeepSiteAwake
         | Command::SummarizePeek
         // What is added goes in a new note: the window shows no notes.
         | Command::AddPageToNotes
         | Command::ExportNotes => Fate::Here,
         Command::DuplicateTab
         | Command::TogglePinned
+        // Its page is no tab of a list to group.
+        | Command::GroupTab
         | Command::ToggleFavorite
         | Command::PutTabToSleep
         | Command::MoveTabEarlier
@@ -199,6 +202,7 @@ fn fate(command: Command, peeking: bool, app: bool) -> Fate {
         | Command::ClearBrowsingData
         | Command::ShowApps
         | Command::ShowWelcome
+        | Command::ShowWhatsNew
         // A mini window has no space of its own to save or open into.
         | Command::SaveSession
         | Command::OpenSession

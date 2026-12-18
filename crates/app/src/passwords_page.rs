@@ -983,7 +983,7 @@ impl Render for PasswordsPage {
             }
         }
         children.extend(self.dialogs(&view).map(IntoElement::into_any_element));
-        built_in_page::column("passwords-page", children)
+        built_in_page::column(window, cx, "passwords-page", children)
     }
 }
 

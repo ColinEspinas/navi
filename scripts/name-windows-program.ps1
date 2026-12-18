@@ -1,13 +1,17 @@
 # Gives a Windows program the name and the version Windows shows for it: in
 # the Task Manager, the firewall's questions, the file's properties. It
-# replaces the program's version information, whatever it had.
+# replaces the program's version information, whatever it had; and, given an
+# icon, its icons, the first of which the Explorer, the taskbar and the
+# browser's windows show.
 #
-#   scripts/name-windows-program.ps1 -Program dist/Navi/navi.exe -Name Navi -Version 0.1.0
+#   scripts/name-windows-program.ps1 -Program dist/Navi/navi.exe -Name Navi -Version 0.1.0 -Icon crates/app/assets/icon/navi.ico
 param(
     [Parameter(Mandatory)] [string]$Program,
     [Parameter(Mandatory)] [string]$Name,
     # Up to four numbers: 0.1.0, or 1.2.3.4.
-    [Parameter(Mandatory)] [string]$Version
+    [Parameter(Mandatory)] [string]$Version,
+    # An .ico file.
+    [string]$Icon
 )
 
 $ErrorActionPreference = "Stop"
@@ -33,6 +37,11 @@ public static class ProgramVersion {
     delegate bool LanguageFound(IntPtr module, IntPtr type, IntPtr name, ushort language, IntPtr param);
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool EnumResourceLanguages(IntPtr module, IntPtr type, IntPtr name, LanguageFound found, IntPtr param);
+    delegate bool NameFound(IntPtr module, IntPtr type, IntPtr name, IntPtr param);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool EnumResourceNames(IntPtr module, IntPtr type, NameFound found, IntPtr param);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool UpdateResource(IntPtr update, IntPtr type, string name, ushort language, byte[] data, uint size);
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     static extern IntPtr BeginUpdateResource(string file, bool deleteExisting);
     [DllImport("kernel32.dll", SetLastError = true)]
@@ -71,6 +80,71 @@ public static class ProgramVersion {
                 if (!UpdateResource(update, Version, First, language, null, 0)) throw new Win32Exception();
             }
             if (!UpdateResource(update, Version, First, English, info, (uint)info.Length)) throw new Win32Exception();
+            written = true;
+        } finally {
+            if (!EndUpdateResource(update, !written) && written) throw new Win32Exception();
+        }
+    }
+
+    static readonly IntPtr IconPicture = (IntPtr)3;
+    static readonly IntPtr IconGroup = (IntPtr)14;
+
+    // Replaces the program's icons with those of the .ico file: its pictures,
+    // then their group, the program's first, as number 1.
+    public static void WriteIcon(string program, string icon) {
+        byte[] file = File.ReadAllBytes(icon);
+        if (BitConverter.ToUInt16(file, 0) != 0 || BitConverter.ToUInt16(file, 2) != 1) throw new InvalidDataException("not an icon: " + icon);
+        int count = BitConverter.ToUInt16(file, 4);
+
+        // The icons the program has, to be removed: by number, or by name.
+        var had = new List<Tuple<IntPtr, object, ushort>>();
+        IntPtr module = LoadLibraryEx(program, IntPtr.Zero, 0x2 | 0x20);
+        if (module == IntPtr.Zero) throw new Win32Exception();
+        try {
+            foreach (IntPtr type in new[] { IconPicture, IconGroup }) {
+                EnumResourceNames(module, type, (m, t, name, p) => {
+                    object kept = ((ulong)name >> 16) == 0 ? (object)(int)name : Marshal.PtrToStringUni(name);
+                    EnumResourceLanguages(m, t, name, (m2, t2, n2, language, p2) => { had.Add(Tuple.Create(type, kept, language)); return true; }, IntPtr.Zero);
+                    return true;
+                }, IntPtr.Zero);
+            }
+        } finally {
+            FreeLibrary(module);
+        }
+
+        var group = new MemoryStream();
+        var writer = new BinaryWriter(group);
+        writer.Write((ushort)0);
+        writer.Write((ushort)1);
+        writer.Write((ushort)count);
+        var pictures = new List<byte[]>();
+        for (int i = 0; i < count; i++) {
+            int entry = 6 + 16 * i;
+            int length = BitConverter.ToInt32(file, entry + 8);
+            int offset = BitConverter.ToInt32(file, entry + 12);
+            var picture = new byte[length];
+            Array.Copy(file, offset, picture, 0, length);
+            pictures.Add(picture);
+            // The file's entry, its offset replaced by the picture's number.
+            writer.Write(file, entry, 12);
+            writer.Write((ushort)(i + 1));
+        }
+        byte[] directory = group.ToArray();
+
+        IntPtr update = BeginUpdateResource(program, false);
+        if (update == IntPtr.Zero) throw new Win32Exception();
+        bool written = false;
+        try {
+            foreach (var old in had) {
+                bool removed = old.Item2 is int
+                    ? UpdateResource(update, old.Item1, (IntPtr)(int)old.Item2, old.Item3, null, 0)
+                    : UpdateResource(update, old.Item1, (string)old.Item2, old.Item3, null, 0);
+                if (!removed) throw new Win32Exception();
+            }
+            for (int i = 0; i < pictures.Count; i++) {
+                if (!UpdateResource(update, IconPicture, (IntPtr)(i + 1), English, pictures[i], (uint)pictures[i].Length)) throw new Win32Exception();
+            }
+            if (!UpdateResource(update, IconGroup, First, English, directory, (uint)directory.Length)) throw new Win32Exception();
             written = true;
         } finally {
             if (!EndUpdateResource(update, !written) && written) throw new Win32Exception();
@@ -143,3 +217,7 @@ public static class ProgramVersion {
 
 [ProgramVersion]::Write((Resolve-Path $Program).Path, $Name, $Version)
 "named {0}: {1} {2}" -f $Program, $Name, $Version
+if ($Icon) {
+    [ProgramVersion]::WriteIcon((Resolve-Path $Program).Path, (Resolve-Path $Icon).Path)
+    "gave {0} the icon {1}" -f $Program, $Icon
+}

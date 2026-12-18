@@ -44,6 +44,10 @@ pub enum Command {
     RenameTab,
     /// Pins the active tab, or unpins it when it is pinned.
     TogglePinned,
+    /// Puts the active tab in a new group of the tabs that are not pinned,
+    /// or a pinned tab in a new folder, and has the user name it in its
+    /// row. With tabs picked together, it puts them all in it.
+    GroupTab,
     /// Makes the active tab a favorite, shown in every space, or takes it
     /// out of the favorites when it is one.
     ToggleFavorite,
@@ -113,7 +117,8 @@ pub enum Command {
     /// it: its history, its cookies and site data in every storage, its
     /// permissions.
     ForgetSite,
-    /// Shows the files kept from pages, or puts them away.
+    /// Shows the files kept from pages beside the page, or puts them away;
+    /// on their page where a page has the whole window.
     ShowDownloads,
     /// Has the blocker leave the site of the active tab alone, or stop
     /// leaving it alone.
@@ -204,6 +209,9 @@ pub enum Command {
     /// Offers to install the site of the page in view as an app: one that
     /// opens in a window of its own, from the system's menu of programs.
     InstallSiteAsApp,
+    /// Keeps the tabs of the site in view from sleeping by themselves, or
+    /// lets them sleep again when they were kept awake.
+    KeepSiteAwake,
     /// Shows the installed apps, on a page of their own.
     ShowApps,
     /// Keeps the page in view as a picture: an area of it drawn over it,
@@ -215,6 +223,8 @@ pub enum Command {
     /// Shows the welcome a new profile opens on again: bringing tabs from
     /// another browser, the default browser, the layout.
     ShowWelcome,
+    /// Shows what changed in each version, on a page of its own.
+    ShowWhatsNew,
     /// Asks for a name and keeps the tabs of the space shown, or of every
     /// space of the window, as a saved session, to open again later.
     SaveSession,
@@ -285,6 +295,7 @@ impl Command {
         Command::DuplicateTab,
         Command::RenameTab,
         Command::TogglePinned,
+        Command::GroupTab,
         Command::ToggleFavorite,
         Command::PutTabToSleep,
         Command::ToggleMuted,
@@ -354,11 +365,13 @@ impl Command {
         Command::AddPageToNotes,
         Command::ExportNotes,
         Command::InstallSiteAsApp,
+        Command::KeepSiteAwake,
         Command::ShowApps,
         Command::OpenSettings,
         Command::ShowSiteSettings,
         Command::ShowCommands,
         Command::ShowWelcome,
+        Command::ShowWhatsNew,
         Command::RestartInSafeMode,
     ];
 
@@ -394,22 +407,21 @@ impl Command {
         match self {
             NewTab | NewPrivateTab | CloseTab | ReopenClosedTab | NextTab | PreviousTab
             | RecentTab | RecentTabBack | MoveTabEarlier | MoveTabLater | DuplicateTab
-            | RenameTab | TogglePinned | ToggleFavorite | PutTabToSleep | ToggleMuted
-            | SelectTab(_) | SelectLastTab | KeepPeek | ClosePeek | SummarizePeek | ShowArchive
-            | SaveSession | OpenSession => CommandGroup::Tabs,
+            | RenameTab | TogglePinned | GroupTab | ToggleFavorite | PutTabToSleep
+            | ToggleMuted | SelectTab(_) | SelectLastTab | KeepPeek | ClosePeek | SummarizePeek
+            | ShowArchive | SaveSession | OpenSession => CommandGroup::Tabs,
             NextSpace | PreviousSpace | NewSpace | RenameSpace | DeleteSpace | NewFolder
             | NewLiveFolder => CommandGroup::Spaces,
             EditAddress | CopyAddress | Back | Forward | Reload | ReloadFresh | Stop | ZoomIn
             | ZoomOut | ResetZoom | Print | CapturePage | ShareQrCode | FindInPage | FindNext
             | FindPrevious | ReaderView | TranslatePage | RestyleSite | PictureInPicture
             | FillPassword | GoToPrompt | ViewSource | ToggleBlocking | ShowBlocking
-            | ShowSiteSettings | ForgetSite | InstallSiteAsApp | AddWebPanel | AddPageToNotes => {
-                CommandGroup::Page
-            }
+            | ShowSiteSettings | ForgetSite | InstallSiteAsApp | KeepSiteAwake | AddWebPanel
+            | AddPageToNotes => CommandGroup::Page,
             NewPrivateWindow | NewMiniWindow | OpenInSpace | SplitView | UnsplitView
             | ToggleSidebar | FocusNextArea | FocusPreviousArea | FocusSidebar
             | ToggleFullScreen | ToggleChat | ShowCommands => CommandGroup::Window,
-            ToggleNotes | NewNote | ExportNotes => CommandGroup::Tools,
+            ToggleNotes | NewNote | ExportNotes | ShowWelcome | ShowWhatsNew => CommandGroup::Tools,
             // What is left opens a page or a panel of the browser's own.
             _ => CommandGroup::Tools,
         }
@@ -434,6 +446,7 @@ impl Command {
             Command::DuplicateTab => "Duplicate tab",
             Command::RenameTab => "Rename tab",
             Command::TogglePinned => "Pin or unpin tab",
+            Command::GroupTab => "New group with tab",
             Command::ToggleFavorite => "Toggle favorite",
             Command::PutTabToSleep => "Put tab to sleep",
             Command::ToggleMuted => "Mute or unmute tab",
@@ -500,10 +513,12 @@ impl Command {
             Command::ReaderView => "Reader view",
             Command::TranslatePage => "Translate page",
             Command::InstallSiteAsApp => "Install this site as an app",
+            Command::KeepSiteAwake => "Keep this site awake",
             Command::ShowApps => "Apps",
             Command::CapturePage => "Capture page",
             Command::ShareQrCode => "Share as QR code",
             Command::ShowWelcome => "Show welcome",
+            Command::ShowWhatsNew => "What's new",
             Command::SaveSession => "Save tabs as session…",
             Command::OpenSession => "Open session…",
             Command::ShowSessions => "Saved sessions",
@@ -535,5 +550,6 @@ mod tests {
         assert_eq!(Command::ToggleSidebar.group(), CommandGroup::Window);
         assert_eq!(Command::ShowHistory.group(), CommandGroup::Tools);
         assert_eq!(Command::OpenSettings.group(), CommandGroup::Tools);
+        assert_eq!(Command::ShowWhatsNew.group(), CommandGroup::Tools);
     }
 }

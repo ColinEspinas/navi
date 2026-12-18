@@ -8,6 +8,7 @@
 
 mod address_field;
 mod agent;
+mod aimed_tab;
 mod app_links;
 mod app_menu;
 mod appearance;
@@ -31,8 +32,9 @@ mod command_bar;
 mod context_menu;
 mod default_browser;
 mod dialog_prompt;
+mod downloads_button;
+mod downloads_list;
 mod downloads_page;
-mod downloads_panel;
 mod extensions_panel;
 mod failed_page;
 mod favorites_grid;
@@ -109,6 +111,7 @@ mod updating;
 mod user_check;
 mod web_app_install;
 mod welcome_page;
+mod whats_new;
 mod window_controls;
 mod window_placement;
 

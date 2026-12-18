@@ -10,16 +10,16 @@ A desktop web browser with a minimal interface, driven from the keyboard, that i
 The browser's own interface: everything in the window that is not a page.
 _Avoid_: chrome, UI, frontend
 
-**Main window**:
-The window the browser starts with, whose **Session** is kept and comes back at the next start. With it closed and another window open, the next link given to the browser opens a main window again, and it is kept until then: that link, `Ctrl+Shift+T` from the other window or the history page's "Recently closed" bring it back whole. Should the browser quit before, the next start opens it as a quit from it would have, as the setting to reopen tabs says. It is the one window that is ever reopened so.
-_Avoid_: first window, primary window
+**Window**:
+A window of the browser that shows the spaces, one at a time, any of them. The spaces, their **Pinned tabs** and the **Favorites** are the same in every window; its other tabs are its own, opened in it or brought to it. A **Page** is in one window at a time: going to a pinned tab or a favorite another window shows brings it, with its page, to this one. A tab goes to another window from its menu, or dragged there; dragged out of every window, it opens in a new one. Closed while another window stays open, a window goes, whole, among what was closed: its own tabs, the space it showed, its splits and its place on the screen. `Ctrl+Shift+T`, the command bar or the history page's "Recently closed" bring it back as it was. The windows open when the browser quits open again at the next start, each where it was.
+_Avoid_: main window, normal window, browser window, frame
 
 **Private window**:
 Another window of the same browser, opened by the user, in which every tab is a **Private tab**. Nothing of it is kept, and it closes with its last tab. The browser quits when its last window closes, whichever it is.
 _Avoid_: incognito window, private mode, private browsing
 
 **Mini window**:
-A small window on one page, with a bar instead of the **Sidebar**: where a link another program hands over opens, unless the settings say a new tab or a **Space** claims its site. Its page can be opened in the **Main window** as a tab of the space shown there; otherwise it goes when the window closes. Nothing of it is kept.
+A small window on one page, with a bar instead of the **Sidebar**: where a link another program hands over opens, unless the settings say a new tab or a **Space** claims its site. Its page can be opened in the **Window** last in front, as a tab of the space shown there; otherwise it goes when the window closes. Nothing of it is kept.
 _Avoid_: Little Arc, popup, quick look
 
 **Web panel**:
@@ -27,11 +27,11 @@ A site the user keeps at hand in a column beside the page, whatever **Tab** is i
 _Avoid_: side panel, sidebar app, web app
 
 **Installed app**:
-A site the user installed to use as a program of its own: it has a shortcut in the system's list of programs, and opens in an app window, a **Mini window** of a kind with the app's icon and its own bar, kept apart by the taskbar. Its scope (its manifest's, or its site's origin) is what stays in the window; links the user follows to other sites open in the **Main window**. It shares the profile's sign-ins unless it was given its own. The list of apps is kept in the profile, apart from the **Session**.
+A site the user installed to use as a program of its own: it has a shortcut in the system's list of programs, and opens in an app window, a **Mini window** of a kind with the app's icon and its own bar, kept apart by the taskbar. Its scope (its manifest's, or its site's origin) is what stays in the window; links the user follows to other sites open in the **Window** last in front. It shares the profile's sign-ins unless it was given its own. The list of apps is kept in the profile, apart from the **Session**.
 _Avoid_: PWA, web app, site app
 
 **Sidebar**:
-The column of the shell that lists the tabs of the **Space** shown and, unless the layout puts it at the top, shows where they are. At its foot, the marks of the window's spaces.
+The column of the shell that lists the tabs of the **Space** shown and, unless the layout puts it at the top, shows where they are. At its foot, the marks of the spaces.
 _Avoid_: tab bar, panel, drawer
 
 **Rail**:
@@ -95,6 +95,10 @@ _Avoid_: discarded tab, suspended tab, unloaded tab
 The one tab the user is on: its page is shown, and in a **Split** it is the **Focused side**, the one the keys, the address field and the commands are about. There is none when no tab is open, nor when the browser started with its pinned tabs alone and the user has not gone to one yet.
 _Avoid_: current tab, selected tab, focused tab
 
+**Tab selection**:
+The tabs of the **Space** shown that the user picked together in the **Sidebar** or the **Tab strip**, with `Ctrl` or `Shift` and a click, to act on at once: a tab's menu, a key's command about one tab and a drag of one of them are about all of them. It is the window's, not kept, and starts with the **Active tab**; the active tab alone is none. It is not the active tab, which stays one.
+_Avoid_: multi-select, selected tabs (for the active one), highlighted tabs
+
 **Private tab**:
 A tab that leaves nothing behind: its visits are not in the **History**, the **Session** does not keep it, and what sites store for it is kept apart from the other tabs' and gone when the last private tab closes. What it opens is private too. It is never a **Pinned tab**.
 _Avoid_: incognito tab, guest
@@ -116,7 +120,7 @@ A tab the user chose to keep at hand, with a **Pinned address** to come back to.
 _Avoid_: favourite, bookmark, sticky tab
 
 **Favorite**:
-A tab of no **Space**, shown as a site icon in a grid above the **Pinned tabs**, the same in every space. Going to another space leaves it open as it was: it is the **Active tab** of whichever space it was gone to from. Like a pinned tab it has a **Pinned address** and goes back to it, asleep, when it is closed. A **Private tab** is never one. The **Session** keeps them apart from the spaces.
+A tab of no **Space**, shown as a site icon in a grid above the **Pinned tabs**, the same in every space and every **Window**. Going to another space leaves it open as it was: it is the **Active tab** of whichever space it was gone to from. Like a pinned tab it has a **Pinned address** and goes back to it, asleep, when it is closed. A **Private tab** is never one. The **Session** keeps them apart from the spaces.
 _Avoid_: essential, pinned tab (it is not one), bookmark, shortcut
 
 **Archive**:
@@ -127,9 +131,17 @@ _Avoid_: recently closed, trash, tab graveyard
 The address a **Pinned tab** was pinned on, which it goes back to when it is closed. The tab can go elsewhere meanwhile; the user can then take it back, or make where it is its pinned address.
 _Avoid_: saved URL, home address
 
+**Unread count**:
+How much waits unread in the page of a **Pinned tab** or a **Favorite**, as the page's title tells it ("(3) Inbox"), or only that something new waits: shown at the end of its row or on its tile, and taken out of the title shown there. Asleep, a tab keeps the count its page told last.
+_Avoid_: badge, notification count, unread badge
+
 **Folder**:
-A named group of a space's **Pinned tabs**, among them in their order, which can hold other folders. It is open or closed, and stays as the user left it: a closed folder hides its tabs from the lists, but the one in view. Deleting a folder closes the tabs it holds. A folder holds only pinned tabs; the other tabs are never in one.
+A named group of a space's **Pinned tabs**, among them in their order, which can hold other folders. It is open or closed, and stays as the user left it: a closed folder hides its tabs from the lists, but the one in view. Deleting a folder closes the tabs it holds. A folder holds only pinned tabs; the other tabs are in **Groups**.
 _Avoid_: bookmark folder, tab group, collection
+
+**Group**:
+A named group of a space's tabs that are not pinned, among them in their order: the **Folder** of those tabs, drawn and opened, closed and renamed as a folder is. It holds tabs only, never another group, and is never empty: it goes with its last tab, and stays while one is left. Its tabs are tabs like the others, archived and closed as they are; closing the group closes them, each to be reopened. Pinning a group makes it a folder, with its name.
+_Avoid_: tab group (in code and docs), stack, cluster
 
 **Live folder**:
 A folder of a space that fills itself from a site's feed (RSS, Atom or JSON Feed): it lists the newest **Feed items** of the feed, fetched again every so often, over the **Pinned tabs**. It holds no tab, and is not among the pinned tabs' **Folders**: opening an item opens a tab of the space. A private window has none.
@@ -191,8 +203,16 @@ _Avoid_: start page, home page, blank page
 The **Built-in page** a new **Profile** opens on, once: a few short steps, each skippable, to **Import** from another browser, make this the default browser, and pick a **Layout** and a theme. It ends on a new tab. A command shows it again.
 _Avoid_: onboarding, first-run wizard, setup assistant, tour
 
+**What's new**:
+The **Built-in page** that tells what each **Release** changed, the newest first, from the **Release notes**. The first start after an **Update** offers it in a **Notice**; it never opens by itself.
+_Avoid_: changelog, release page, update tour
+
+**Release notes**:
+What a **Release** changed, written before it is published: for each change a title, one plain line, and a picture when there is one. They are a file of the repository, built into the browser.
+_Avoid_: changelog, patch notes
+
 **Session**:
-The user's spaces and their tabs: in each space, the tabs' order, which of them are pinned and in which **Folders**, and which one is active; the **Favorites**; and which space is shown. It is restored when the browser starts again.
+The user's spaces and their tabs, and the windows that show them. What every window shares: the spaces, their pinned tabs and **Folders**, and the **Favorites**. What each **Window** has of its own: where it is on the screen, the space it shows, and in each space its own tabs, their order, and the tab active there. It is restored when the browser starts again.
 _Avoid_: window state, workspace
 
 **Saved session**:
@@ -200,11 +220,11 @@ Tabs the user saved under a name to open again later: those of the **Space** sho
 _Avoid_: tab group, workspace, snapshot, collection
 
 **Space**:
-A set of tabs of their own in a window, under a name and a mark: its pinned tabs, its other tabs, and the tab that is active in it. A window shows one space at a time, and its lists show that space's tabs alone; a tab the user opens goes into it. Going to another space leaves the pages of the one left as they are. Deleting a space closes its tabs, and a window keeps its last space. A **Private window** has no spaces: its tabs are one set.
+A set of tabs under a name and a mark: its pinned tabs, which every **Window** shows, and in each window the tabs of its own opened there, and the tab active there. A window shows one space at a time, and its lists show that space's tabs alone; a tab the user opens goes into it, in that window. Two windows may show the same space. Going to another space leaves the pages of the one left as they are. Deleting a space closes its tabs, in every window; the last space is kept. A **Private window** has no spaces: its tabs are one set.
 _Avoid_: workspace, profile, tab group, container
 
 **Space mark**:
-What a space is known by at a glance: an icon chosen among a few, tinted with the colour the user gave the space if they gave it one. The marks of a window's spaces stand at the foot of the sidebar, and go from one space to another.
+What a space is known by at a glance: an icon chosen among a few, tinted with the colour the user gave the space if they gave it one. The marks of the spaces stand at the foot of the sidebar, and go from one space to another.
 _Avoid_: space icon, emoji, avatar
 
 **Separate space**:
@@ -248,7 +268,7 @@ A short prefix such as `!w` that sends a search to a particular search engine. T
 _Avoid_: keyword search, shortcut
 
 **Suggestion**:
-One row the command bar offers for the text typed: go to its destination, switch to an open tab, reopen a tab or the **Main window** that was closed, return to a page visited before, or run a command.
+One row the command bar offers for the text typed: go to its destination, switch to an open tab, reopen a tab or a **Window** that was closed, return to a page visited before, or run a command.
 _Avoid_: completion, result, autocomplete
 
 **Search suggestion**:
@@ -271,7 +291,7 @@ The bar that floats over a corner of the page while the user looks for a text in
 _Avoid_: search bar, find box, find toolbar
 
 **Notice**:
-A few words told for a moment over a corner of the page about what was just done: the page's new zoom, that its address was copied, or that a download began or ended. When what was done closed the tab it is told over, it is told over what is in view in its place, a **Built-in page** among them.
+A few words told for a moment over a corner of the page about what was just done: the page's new zoom, that its address was copied, or that a download began or ended. When what was done closed the tab it is told over, it is told over what is in view in its place, a **Built-in page** among them. One with something to do about it has a button for it and one that closes it; one about the window, as that it was updated, is told over whatever is in view.
 _Avoid_: toast, badge, snackbar
 
 **Capture**:

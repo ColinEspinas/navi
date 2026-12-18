@@ -13,7 +13,9 @@
 //! A tab that goes to a space that keeps what sites store elsewhere loads
 //! again there, and the user is told.
 
+use super::{About, Menu};
 use super::{NOTICE_TIME, Shell};
+use crate::context_menu::{Action, Item};
 use crate::{
     command_bar::Listing,
     space_bar::Trigger,
@@ -268,30 +270,113 @@ impl Shell {
     /// is told; one with downloads under way is not moved, for they would
     /// stop.
     pub(super) fn move_tab_to_space(&mut self, tab: TabId, space: SpaceId, cx: &mut Context<Self>) {
-        let Some(moving) = self.session.tab(tab) else {
+        let Some(after) = self.storage_moved(&[tab], space, cx) else {
             return;
         };
-        let before = pages::storage_of(&self.session, moving);
-        let storage = self.session.space(space).and_then(|space| space.storage());
-        let after = match (before, storage) {
-            (PageStorage::Private, _) => PageStorage::Private,
-            (_, Some(storage)) => PageStorage::Separate(storage),
-            (_, None) => PageStorage::Profile,
-        };
-        let reloads = before != after && self.pages.has_page(tab);
-        if reloads && self.pages.is_downloading(tab) {
-            return self.tell_in_view("Can't move a tab while it downloads", cx);
-        }
         self.session.move_to_space(tab, space);
-        if reloads {
-            let text = match (after, self.session.space(space)) {
-                (PageStorage::Separate(_), Some(space)) => {
-                    format!("Reloaded with the sign-ins of “{}”", space.name())
-                }
-                _ => "Reloaded with the shared sign-ins".to_string(),
+        self.tell_reloaded(after, space, cx);
+    }
+
+    /// Moves the split `tab` is in to another space, whole, as
+    /// [`move_tab_to_space`](Self::move_tab_to_space) moves one tab: none
+    /// of it moves while one of its pages that would load again downloads.
+    pub(super) fn move_split_to_space(
+        &mut self,
+        tab: TabId,
+        space: SpaceId,
+        cx: &mut Context<Self>,
+    ) {
+        let tabs: Vec<TabId> = match self.session.split_of(tab) {
+            Some(split) => split.tabs().collect(),
+            None => return self.move_tab_to_space(tab, space, cx),
+        };
+        let Some(after) = self.storage_moved(&tabs, space, cx) else {
+            return;
+        };
+        self.session.move_split_to_space(tab, space);
+        self.tell_reloaded(after, space, cx);
+    }
+
+    /// Asks, in a menu at `at`, whether the split `tab` is in goes to
+    /// `space` with it, or the tab alone.
+    pub(super) fn ask_how_split_moves(
+        &mut self,
+        tab: TabId,
+        space: SpaceId,
+        at: gpui::Point<gpui::Pixels>,
+    ) {
+        let Some(name) = self
+            .session
+            .space(space)
+            .map(|space| space.name().to_string())
+        else {
+            return;
+        };
+        self.menu = Some(Menu {
+            groups: vec![vec![
+                Item::new(
+                    format!("Move the split to {name}"),
+                    Action::MoveSplitToSpace(space),
+                ),
+                Item::new("Move only this tab", Action::MoveTabAloneToSpace(space)),
+            ]],
+            about: About::Tab(tab),
+            at,
+            highlighted: None,
+            sub: None,
+        });
+    }
+
+    /// Where the pages of `tabs` keep what sites store once they are in
+    /// `space`, when one of them that runs loads again for it: `None`, and
+    /// the user told why, when such a one downloads and none may move.
+    fn storage_moved(
+        &mut self,
+        tabs: &[TabId],
+        space: SpaceId,
+        cx: &mut Context<Self>,
+    ) -> Option<Option<PageStorage>> {
+        let storage = self.session.space(space).and_then(|space| space.storage());
+        let mut reloaded = None;
+        for tab in tabs {
+            let Some(moving) = self.session.tab(*tab) else {
+                continue;
             };
-            self.tell_in_view(text, cx);
+            let before = pages::storage_of(&self.session, moving);
+            let after = match (before, storage) {
+                (PageStorage::Private, _) => PageStorage::Private,
+                (_, Some(storage)) => PageStorage::Separate(storage),
+                (_, None) => PageStorage::Profile,
+            };
+            if before != after && self.pages.has_page(*tab) {
+                if self.pages.is_downloading(*tab) {
+                    self.tell_in_view("Can't move a tab while it downloads", cx);
+                    return None;
+                }
+                reloaded = Some(after);
+            }
         }
+        Some(reloaded)
+    }
+
+    /// Tells the user the pages moved to `space` loaded again, with the
+    /// sign-ins they now have, when they did.
+    fn tell_reloaded(
+        &mut self,
+        after: Option<PageStorage>,
+        space: SpaceId,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(after) = after else {
+            return;
+        };
+        let text = match (after, self.session.space(space)) {
+            (PageStorage::Separate(_), Some(space)) => {
+                format!("Reloaded with the sign-ins of “{}”", space.name())
+            }
+            _ => "Reloaded with the shared sign-ins".to_string(),
+        };
+        self.tell_in_view(text, cx);
     }
 
     /// Has the space of `tab` claim the site of its address, or no longer,
@@ -322,7 +407,7 @@ impl Shell {
     }
 
     /// Tells `text` over what is in view, for a moment.
-    fn tell_in_view(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+    pub(super) fn tell_in_view(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         let tab = self.session.in_view_id();
         self.tell_for(tab, text, None, None, NOTICE_TIME, cx);
     }

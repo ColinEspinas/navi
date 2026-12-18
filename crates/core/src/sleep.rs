@@ -10,7 +10,10 @@
 //! however long it is unseen (it plays sound, it films) is for the browser
 //! to say: the clock asks.
 
-use crate::session::{Session, Tab, TabId};
+use crate::{
+    session::{Session, Tab, TabId},
+    site_settings::SiteSettings,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -64,12 +67,18 @@ impl SleepAfter {
 /// The active tab of a space left is not seen until the space is shown
 /// again. A built-in page holds nothing that sleep would give back. A peek
 /// is not a tab: it has no sleep of its own, and stays over its tab when
-/// that one sleeps.
-pub fn may_sleep(session: &Session) -> impl Iterator<Item = TabId> + '_ {
+/// that one sleeps. A tab of a site the user keeps awake, in `sites`, never
+/// goes to sleep by itself.
+pub fn may_sleep<'a>(
+    session: &'a Session,
+    sites: &'a SiteSettings,
+) -> impl Iterator<Item = TabId> + 'a {
     let shown = session.shown_tabs();
     session
         .all_tabs()
-        .filter(move |tab| tab.has_page() && !shown.contains(&tab.id()))
+        .filter(move |tab| {
+            tab.has_page() && !shown.contains(&tab.id()) && !sites.kept_awake(tab.url())
+        })
         .map(Tab::id)
 }
 
@@ -221,7 +230,7 @@ mod tests {
         session.put_to_sleep(asleep);
         let active = session.open("https://example.net/", Placement::End, true);
         let peek = session.peek(site, "https://example.edu/").expect("a peek");
-        let may: Vec<TabId> = may_sleep(&session).collect();
+        let may: Vec<TabId> = may_sleep(&session, &SiteSettings::default()).collect();
         assert_eq!(may, [site]);
         assert!(
             ![settings, asleep, active, peek]
@@ -231,8 +240,28 @@ mod tests {
 
         // Left, the active tab may sleep; the one gone to may not.
         session.activate(site);
-        let may: Vec<TabId> = may_sleep(&session).collect();
+        let may: Vec<TabId> = may_sleep(&session, &SiteSettings::default()).collect();
         assert_eq!(may, [active]);
+    }
+
+    #[test]
+    fn the_tabs_of_a_site_kept_awake_never_sleep_by_themselves() {
+        use crate::{Placement, site_settings::SiteChoices};
+        let mut session = Session::new();
+        let mail = session.open("https://mail.example.com/inbox", Placement::End, true);
+        let other = session.open("https://example.org/", Placement::End, true);
+        session.open("https://example.net/", Placement::End, true);
+        let mut sites = SiteSettings::default();
+        sites.set(
+            "https://mail.example.com/",
+            SiteChoices {
+                keep_awake: true,
+                ..SiteChoices::default()
+            },
+        );
+        let may: Vec<TabId> = may_sleep(&session, &sites).collect();
+        assert_eq!(may, [other]);
+        assert!(!may.contains(&mail));
     }
 
     #[test]
@@ -244,7 +273,10 @@ mod tests {
         let other = session.open("https://example.net/", Placement::End, true);
         session.split(left, right);
         session.activate(right);
-        assert_eq!(may_sleep(&session).collect::<Vec<_>>(), [other]);
+        assert_eq!(
+            may_sleep(&session, &SiteSettings::default()).collect::<Vec<_>>(),
+            [other]
+        );
     }
 
     #[test]
@@ -258,11 +290,17 @@ mod tests {
         let there = session.open("https://example.com/", Placement::End, true);
         session.move_to_space(there, space);
         // The tab moved is the active one of its space, which is not shown.
-        assert_eq!(may_sleep(&session).collect::<Vec<_>>(), [there]);
+        assert_eq!(
+            may_sleep(&session, &SiteSettings::default()).collect::<Vec<_>>(),
+            [there]
+        );
 
         // Shown, its space has it seen, and the one left does not.
         session.show_space(space);
-        assert_eq!(may_sleep(&session).collect::<Vec<_>>(), [here]);
+        assert_eq!(
+            may_sleep(&session, &SiteSettings::default()).collect::<Vec<_>>(),
+            [here]
+        );
     }
 
     #[test]
@@ -273,10 +311,13 @@ mod tests {
         let first = session.open("https://example.org/", Placement::End, true);
         let second = session.open("https://example.com/", Placement::End, false);
         let mut clock = SleepClock::default();
-        clock.follow(may_sleep(&session), start);
+        clock.follow(may_sleep(&session, &SiteSettings::default()), start);
         // The first tab is in view for two hours, then left.
         session.activate(second);
-        clock.follow(may_sleep(&session), start + 2 * HOUR);
+        clock.follow(
+            may_sleep(&session, &SiteSettings::default()),
+            start + 2 * HOUR,
+        );
         let none = |_| false;
         assert!(clock.due(start + 2 * HOUR, HOUR, none).is_empty());
         assert_eq!(clock.due(start + 3 * HOUR, HOUR, none), [first]);

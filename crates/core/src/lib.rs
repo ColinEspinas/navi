@@ -48,11 +48,14 @@ pub mod sleep;
 pub mod space;
 pub mod store;
 pub mod suggest;
+pub mod tab_selection;
 pub mod themes;
 pub mod tracking;
 pub mod translation;
+pub mod unread;
 pub mod web_apps;
 pub mod web_panels;
+pub mod whats_new;
 
 pub use built_in::BuiltIn;
 pub use command::Command;
@@ -63,8 +66,9 @@ pub use key_context::KeyContext;
 pub use keymap::{Chord, KeyChanges, KeyQuery, Keyboard, Keymap, NotGivable};
 pub use permissions::Permissions;
 pub use session::{
-    Arrangement, Edge, FolderId, GridShares, NEW_FOLDER, PinnedPlace, PinnedRow, Placement,
-    Session, Space, SpaceId, Split, Tab, TabId, TabIds, place_between,
+    Arrangement, Edge, FolderId, GridShares, JoinRefusal, NEW_FOLDER, NEW_GROUP, OutlinePlace,
+    OutlineRow, Placement, Session, Space, SpaceId, Split, Tab, TabId, TabIds, place_between,
 };
 pub use settings::Settings;
 pub use space::{SpaceColor, SpaceIcon, StorageId};
+pub use tab_selection::{Pick, TabSelection};

@@ -12,6 +12,10 @@
 //! them, a letter to the next one that starts with it, Enter or Space takes
 //! the one they are on, and Escape closes the menu.
 //!
+//! An item can hold a sub-menu ([`Item::sub_menu`]), which opens beside it
+//! when it is pointed at or taken, or with the right arrow, and closes with
+//! the left arrow or Escape. Its actions are counted by themselves, from 0.
+//!
 //! The menu is drawn by the browser, as menus are in the browsers of the
 //! systems that have no one look for them. It keeps the ways of the system
 //! it runs on all the same: see [`ASKED_ON_PRESS`].
@@ -21,10 +25,12 @@ use browser_core::{Command, SpaceId};
 use engine::Edit;
 use fndn::{MenuItem, MenuKey, MenuPanel, menu_key};
 use gpui::{
-    App, DispatchPhase, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseUpEvent, ParentElement, Pixels, Point, RenderOnce, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, prelude::FluentBuilder as _,
+    App, Bounds, DispatchPhase, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseUpEvent, ParentElement, Pixels, Point, RenderOnce,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, canvas, div,
+    prelude::FluentBuilder as _,
 };
+use std::{cell::Cell, rc::Rc};
 
 /// Whether a menu is asked for as the pointer's other button goes down,
 /// rather than as it comes up: the way of the system, which fndn knows.
@@ -34,6 +40,8 @@ pub const ASKED_ON_PRESS: bool = MenuPanel::ASKED_ON_PRESS;
 /// tab, those of a page's to the page it was asked in.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
+    /// Opens the sub-menu of its item: no action of its own.
+    OpenSubMenu,
     /// Opens an address in a new tab, behind the one in view.
     Open(String),
     /// Shows an address in a peek, over the page the menu is about.
@@ -70,8 +78,6 @@ pub enum Action {
     /// Takes the favorite out of the favorites: it becomes a tab of the
     /// space shown.
     RemoveFromFavorites,
-    /// Keeps the site of the tab as a web panel, and opens it.
-    AddAsPanel,
     /// Adds this text of the tab's page, quoted, with a link to the page,
     /// to the note open or a new one; or the link alone, with no text.
     AddToNotes(Option<String>),
@@ -85,8 +91,6 @@ pub enum Action {
     PanelMobile(bool),
     /// Takes the web panel the menu is about away.
     RemovePanel,
-    /// Offers to install the site of the tab as an app.
-    InstallAsApp,
     /// Opens the address of the app window's page in the main window.
     OpenAppInBrowser,
     /// Asks whether to uninstall the app of the window, and does.
@@ -96,6 +100,9 @@ pub enum Action {
     /// Mutes the tab, or lets it be heard again.
     ToggleMuted,
     CloseTab,
+    /// Closes a pinned tab for good, which its close button puts back to
+    /// its pinned address.
+    UnpinAndClose,
     /// Closes every tab but this one and the pinned ones.
     CloseOtherTabs,
     /// Shows the tab beside the active one, in a split, and moves to it.
@@ -105,8 +112,13 @@ pub enum Action {
     Unsplit,
     /// The tab leaves its split, which the others stay in.
     LeaveSplit,
-    /// Moves the tab to this space, after the tabs of its kind there.
+    /// Moves the tab to this space, after the tabs of its kind there. A tab
+    /// in a split asks first whether its split goes with it.
     MoveToSpace(SpaceId),
+    /// Moves the split the tab is in to this space, whole.
+    MoveSplitToSpace(SpaceId),
+    /// Moves the tab alone to this space, out of its split.
+    MoveTabAloneToSpace(SpaceId),
     /// Has the space of the tab claim the site of its address, its links
     /// from outside opening there, or no longer when `false`.
     ClaimSite(bool),
@@ -120,14 +132,24 @@ pub enum Action {
     RenameTab,
     /// Takes back the name the user gave the tab.
     ResetTabName,
-    /// Goes to the tab, and lays the layer that captures its page over it.
-    CaptureTab,
-    /// Goes to the tab, and shows the QR code of its address.
-    ShareTabAsQrCode,
     /// Changes the name of the folder the menu is about, in its row.
     RenameFolder,
     /// Deletes the folder the menu is about, and closes its tabs.
     DeleteFolder,
+    /// Puts the tab in a new group, or a pinned tab in a new folder, and
+    /// has the user name it; on tabs picked together, all of them.
+    GroupTab,
+    /// Takes the tab out of its group, to stand after it.
+    RemoveFromGroup,
+    /// Makes the group the menu is about a folder of the pinned tabs.
+    PinGroup,
+    /// Takes the tabs of the group the menu is about out of it, where it
+    /// stood, and the group goes.
+    Ungroup,
+    /// Closes the tabs of the group the menu is about, and the group goes.
+    CloseGroup,
+    /// Opens a tab in a new group, and has the user name the group.
+    NewGroup,
     /// Does this to the live folder the menu is about.
     Live(crate::sidebar_live::LiveAction),
 }
@@ -144,6 +166,16 @@ pub struct Item {
     /// the one.
     pub radio: Option<bool>,
     pub action: Action,
+    /// The groups of the sub-menu it opens, when it opens one.
+    pub sub_menu: Option<Vec<Vec<Item>>>,
+}
+
+/// A sub-menu open in a menu: the item that opened it, counted through the
+/// menu's groups, and the action of the sub-menu the highlight is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OpenSubMenu {
+    pub of: usize,
+    pub highlighted: Option<usize>,
 }
 
 impl Item {
@@ -154,7 +186,24 @@ impl Item {
             enabled: true,
             radio: None,
             action,
+            sub_menu: None,
         }
+    }
+
+    /// An item that opens a sub-menu of `groups`: it can be taken while
+    /// one of them can.
+    pub fn sub_menu(label: impl Into<SharedString>, groups: Vec<Vec<Item>>) -> Self {
+        let enabled = groups.iter().flatten().any(|item| item.enabled);
+        Self {
+            sub_menu: Some(groups),
+            ..Self::new(label, Action::OpenSubMenu)
+        }
+        .enabled(enabled)
+    }
+
+    /// The action of its sub-menu at `line`, counted through its groups.
+    pub fn in_sub_menu(&self, line: usize) -> Option<&Item> {
+        self.sub_menu.iter().flatten().flatten().nth(line)
     }
 
     pub fn keys(mut self, keys: Option<impl Into<SharedString>>) -> Self {
@@ -206,14 +255,40 @@ fn typed(items: &[&Item], from: Option<usize>, letter: char) -> Option<usize> {
 }
 
 /// What a key means to an open menu whose highlight is on `highlighted`,
-/// as fndn's menu has it. `None` for a key that is not the menu's. A key
-/// of the menu may have nothing to do: Enter with the highlight nowhere, a
-/// letter no action starts with.
+/// with `sub` open in it, as fndn's menu has it. `None` for a key that is
+/// not the menu's. A key of the menu may have nothing to do: Enter with the
+/// highlight nowhere, a letter no action starts with.
 pub fn keyed(
     event: &KeyDownEvent,
     items: &[&Item],
     highlighted: Option<usize>,
+    sub: Option<OpenSubMenu>,
 ) -> Option<Option<Intent>> {
+    let pressed = event.keystroke.key.as_str();
+    if let Some(sub) = sub {
+        let of = items.get(sub.of)?;
+        let sub_items: Vec<&Item> = of.sub_menu.iter().flatten().flatten().collect();
+        return match pressed {
+            "left" | "escape" => Some(Some(Intent::CloseSubMenu)),
+            "right" => Some(None),
+            _ => {
+                let key = menu_key(event, &actions(&sub_items), sub.highlighted)?;
+                Some(key.map(|key| match key {
+                    MenuKey::Point(to) => Intent::PointInSubMenu(to),
+                    MenuKey::Choose(line) => Intent::ChooseInSubMenu { of: sub.of, line },
+                    MenuKey::Dismiss => Intent::CloseSubMenu,
+                }))
+            }
+        };
+    }
+    if pressed == "right" {
+        let opens = highlighted.filter(|at| {
+            items
+                .get(*at)
+                .is_some_and(|item| item.sub_menu.is_some() && item.enabled)
+        });
+        return Some(opens.map(Intent::ChooseInMenu));
+    }
     let key = menu_key(event, &actions(items), highlighted)?;
     Some(key.map(|key| match key {
         MenuKey::Point(to) => Intent::PointInMenu(to),
@@ -226,6 +301,7 @@ pub fn keyed(
 pub struct ContextMenu {
     groups: Vec<Vec<Item>>,
     highlighted: Option<usize>,
+    sub: Option<OpenSubMenu>,
     /// The menu is open: one that is leaving takes neither keys nor presses.
     open: bool,
     focus: Option<FocusHandle>,
@@ -245,16 +321,59 @@ impl ContextMenu {
         Self {
             groups,
             highlighted,
+            sub: None,
             open,
             focus,
             on_intent,
         }
     }
+
+    /// Has `sub` open in the menu.
+    pub fn sub_menu(mut self, sub: Option<OpenSubMenu>) -> Self {
+        self.sub = sub;
+        self
+    }
+}
+
+/// The line of a menu for `item`, as fndn draws it.
+fn line(item: &Item) -> MenuItem {
+    let line = MenuItem::new(item.label.clone())
+        .keys(item.keys.clone())
+        .disabled(!item.enabled);
+    match item.radio {
+        Some(chosen) => line.radio(chosen),
+        None => line,
+    }
+}
+
+/// The panel of `groups`, a rule between two of them.
+fn panel_of(id: &'static str, groups: &[Vec<Item>]) -> MenuPanel {
+    let mut panel = MenuPanel::new(id);
+    for (at, group) in groups.iter().enumerate() {
+        if at > 0 {
+            panel = panel.separator();
+        }
+        for item in group {
+            panel = panel.item(line(item));
+        }
+    }
+    panel
 }
 
 impl RenderOnce for ContextMenu {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let open = self.open;
+        // Where the sub-menu open was last laid out: a press there is in the
+        // menu, though not in the panel.
+        let sub_bounds = window
+            .use_keyed_state("context-sub-menu-bounds", cx, |_, _| {
+                Rc::new(Cell::new(None::<Bounds<Pixels>>))
+            })
+            .read(cx)
+            .clone();
+        if self.sub.is_none() {
+            sub_bounds.set(None);
+        }
         let intent = |on_intent: &IntentHandler| {
             let on_intent = on_intent.clone();
             move |intent: Intent, window: &mut Window, cx: &mut App| {
@@ -267,9 +386,10 @@ impl RenderOnce for ContextMenu {
             let tell = intent(&self.on_intent);
             let items: Vec<Item> = self.groups.iter().flatten().cloned().collect();
             let highlighted = self.highlighted;
+            let sub = self.sub;
             move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
                 let items: Vec<&Item> = items.iter().collect();
-                let Some(intent) = keyed(event, &items, highlighted) else {
+                let Some(intent) = keyed(event, &items, highlighted, sub) else {
                     return;
                 };
                 // A key of the menu goes no further, whatever it did.
@@ -281,18 +401,51 @@ impl RenderOnce for ContextMenu {
         };
 
         let mut panel = MenuPanel::new("context-menu-panel").highlighted(self.highlighted);
-        for (at, group) in self.groups.into_iter().enumerate() {
+        let mut action = 0;
+        for (at, group) in self.groups.iter().enumerate() {
             if at > 0 {
                 panel = panel.separator();
             }
             for item in group {
-                let line = MenuItem::new(item.label)
-                    .keys(item.keys)
-                    .disabled(!item.enabled);
-                panel = panel.item(match item.radio {
-                    Some(chosen) => line.radio(chosen),
-                    None => line,
-                });
+                let mut row = line(item);
+                if let Some(groups) = &item.sub_menu {
+                    let shown = self.sub.filter(|sub| sub.of == action).map(|sub| {
+                        let of = sub.of;
+                        let point = intent(&self.on_intent);
+                        let choose = intent(&self.on_intent);
+                        let leave = intent(&self.on_intent);
+                        let measured = sub_bounds.clone();
+                        div()
+                            .id("context-sub-menu")
+                            .relative()
+                            .on_hover(move |hovered, window, cx| {
+                                if !*hovered {
+                                    leave(Intent::PointInSubMenu(None), window, cx);
+                                }
+                            })
+                            .child(
+                                panel_of("context-sub-menu-panel", groups)
+                                    .highlighted(sub.highlighted)
+                                    .on_point(move |line, window, cx| {
+                                        point(Intent::PointInSubMenu(Some(line)), window, cx)
+                                    })
+                                    .on_choose(move |line, window, cx| {
+                                        choose(Intent::ChooseInSubMenu { of, line }, window, cx)
+                                    }),
+                            )
+                            .child(
+                                canvas(
+                                    move |bounds, _, _| measured.set(Some(bounds)),
+                                    |_, _, _, _| {},
+                                )
+                                .absolute()
+                                .inset_0(),
+                            )
+                    });
+                    row = row.opens(shown);
+                }
+                panel = panel.item(row);
+                action += 1;
             }
         }
         let point = intent(&self.on_intent);
@@ -311,8 +464,13 @@ impl RenderOnce for ContextMenu {
                 }
             })
             .when(open, |menu| {
-                menu.on_mouse_down_out(move |_, window, cx| {
-                    dismiss(Intent::DismissMenu, window, cx)
+                menu.on_mouse_down_out(move |event, window, cx| {
+                    let in_sub_menu = sub_bounds
+                        .get()
+                        .is_some_and(|bounds| bounds.contains(&event.position));
+                    if !in_sub_menu {
+                        dismiss(Intent::DismissMenu, window, cx)
+                    }
                 })
                 // The menu's button on the menu is the menu's, not that of
                 // what lies under it: see [`asked_under`]. Heard as that
@@ -455,15 +613,10 @@ mod tests {
 
     #[test]
     fn the_keys_of_a_menu_are_told_from_the_others() {
-        let key = |name: &'static str| KeyDownEvent {
-            keystroke: gpui::Keystroke::parse(name).expect("a key"),
-            is_held: false,
-            prefer_character_input: false,
-        };
         let item = |label: &'static str| Item::new(label, Action::CloseTab);
         let items = [item("Reload"), item("Close")];
         let items: Vec<&Item> = items.iter().collect();
-        let keyed = |name: &'static str, highlighted| keyed(&key(name), &items, highlighted);
+        let keyed = |name: &'static str, highlighted| keyed(&key(name), &items, highlighted, None);
         assert_eq!(
             keyed("down", None),
             Some(Some(Intent::PointInMenu(Some(0))))
@@ -479,6 +632,58 @@ mod tests {
         // Not the menu's: an arrow that means nothing in it, a chord.
         assert_eq!(keyed("left", None), None);
         assert_eq!(keyed("ctrl-c", None), None);
+    }
+
+    fn key(name: &'static str) -> KeyDownEvent {
+        KeyDownEvent {
+            keystroke: gpui::Keystroke::parse(name).expect("a key"),
+            is_held: false,
+            prefer_character_input: false,
+        }
+    }
+
+    #[test]
+    fn the_right_arrow_opens_a_sub_menu_and_the_left_one_closes_it() {
+        let items = [
+            Item::new("Copy address", Action::CloseTab),
+            Item::sub_menu(
+                "Move to",
+                vec![vec![
+                    Item::new("Work", Action::CloseTab),
+                    Item::new("Play", Action::CloseTab),
+                ]],
+            ),
+        ];
+        let items: Vec<&Item> = items.iter().collect();
+        let closed = |name: &'static str, highlighted| keyed(&key(name), &items, highlighted, None);
+        assert_eq!(
+            closed("right", Some(1)),
+            Some(Some(Intent::ChooseInMenu(1)))
+        );
+        // On an action with no sub-menu, the arrow does nothing.
+        assert_eq!(closed("right", Some(0)), Some(None));
+        let open = |name: &'static str, highlighted| {
+            let sub = OpenSubMenu { of: 1, highlighted };
+            keyed(&key(name), &items, Some(1), Some(sub))
+        };
+        assert_eq!(
+            open("down", Some(0)),
+            Some(Some(Intent::PointInSubMenu(Some(1))))
+        );
+        assert_eq!(open("p", None), Some(Some(Intent::PointInSubMenu(Some(1)))));
+        assert_eq!(
+            open("enter", Some(1)),
+            Some(Some(Intent::ChooseInSubMenu { of: 1, line: 1 }))
+        );
+        assert_eq!(open("left", Some(0)), Some(Some(Intent::CloseSubMenu)));
+        assert_eq!(open("escape", Some(0)), Some(Some(Intent::CloseSubMenu)));
+    }
+
+    #[test]
+    fn a_sub_menu_can_be_opened_when_one_of_its_actions_can_be_taken() {
+        let item = |enabled| Item::new("", Action::CloseTab).enabled(enabled);
+        assert!(Item::sub_menu("Move to", vec![vec![item(false), item(true)]]).enabled);
+        assert!(!Item::sub_menu("Move to", vec![vec![item(false)]]).enabled);
     }
 
     #[test]

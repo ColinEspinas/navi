@@ -52,6 +52,9 @@ impl ParentElement for Card {
 impl RenderOnce for Card {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.theme().colors();
+        // A card with nothing under its header has no rule under it: the
+        // rule would lie on the card's own edge.
+        let alone = self.children.is_empty();
         div()
             .flex()
             .flex_col()
@@ -62,7 +65,8 @@ impl RenderOnce for Card {
                 card.child(
                     CardHeader::new(title)
                         .when_some(self.description, CardHeader::description)
-                        .when(self.danger, CardHeader::danger),
+                        .when(self.danger, CardHeader::danger)
+                        .when(alone, CardHeader::unruled),
                 )
             })
             .children(self.children)
@@ -81,6 +85,8 @@ pub struct CardHeader {
     description: Option<SharedString>,
     keys: Option<SharedString>,
     danger: bool,
+    /// No rule under it: nothing follows it in its card.
+    unruled: bool,
 }
 
 impl CardHeader {
@@ -90,6 +96,7 @@ impl CardHeader {
             description: None,
             keys: None,
             danger: false,
+            unruled: false,
         }
     }
 
@@ -102,6 +109,12 @@ impl CardHeader {
     /// the end of the header.
     pub fn keys(mut self, keys: impl Into<SharedString>) -> Self {
         self.keys = Some(keys.into());
+        self
+    }
+
+    /// Nothing follows the header in its card: no rule under it.
+    pub fn unruled(mut self) -> Self {
+        self.unruled = true;
         self
     }
 
@@ -122,8 +135,9 @@ impl RenderOnce for CardHeader {
             .gap(px(tokens::SPACE_2))
             .py(px(10.))
             .px(px(tokens::SPACE_3))
-            .border_b_1()
-            .border_color(colors.line)
+            .when(!self.unruled, |header| {
+                header.border_b_1().border_color(colors.line)
+            })
             .child(
                 div()
                     .flex_1()

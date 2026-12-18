@@ -52,8 +52,8 @@ use crate::{
     command_bar::{CommandBar, CommandBarEvent, Listing},
     context_menu::{self, Action, ContextMenu},
     dialog_prompt::{self, DialogPrompt, DialogPromptEvent, Heard, Question},
+    downloads_button::DownloadsButton,
     downloads_page::DownloadsPage,
-    downloads_panel::DownloadsButton,
     extensions_panel::{self, Extensions, ExtensionsButton},
     failed_page::FailedPage,
     favorites_grid::FavoriteAsk,
@@ -92,7 +92,7 @@ use crate::{
     window_controls::{self, window_controls},
 };
 use browser_core::{
-    BuiltIn, Command, Invocation, Keymap, Placement, Session, Settings, SpaceId, Tab, TabId,
+    BuiltIn, Chord, Command, Invocation, Keymap, Placement, Session, Settings, SpaceId, Tab, TabId,
     address,
     calendar::Clock,
     downloads::DownloadState,
@@ -133,6 +133,7 @@ mod capturing;
 mod chat;
 mod clearing;
 mod compact;
+mod downloads;
 mod favorites;
 mod folders;
 mod helping;
@@ -144,10 +145,12 @@ mod live_folders;
 mod logins;
 mod mini;
 mod notes;
+mod picking;
 mod put_aside;
 mod reader;
 mod restyle;
 mod settings_places;
+mod side_band;
 mod spaces;
 mod switching;
 mod tab_names;
@@ -229,6 +232,41 @@ const NOTICE_TIME: Duration = Duration::from_millis(1500);
 /// toasts do.
 const MOD_NOTICE_TIME: Duration = Duration::from_millis(3000);
 const MOD_TOAST_TIME: Duration = Duration::from_millis(5000);
+/// How long a notice of the browser's about the window stays: it comes as
+/// the window opens, while the user's eyes are still on their pages.
+const WINDOW_NOTICE_TIME: Duration = Duration::from_millis(10_000);
+/// How long after the main window opens it tells of an update: once its
+/// pages are drawn, so that the notice is not lost among them.
+/// The entries of a menu of `groups`, as the system shows them.
+fn system_entries(groups: &[Vec<context_menu::Item>]) -> Vec<Vec<system_menu::Entry>> {
+    groups
+        .iter()
+        .map(|group| {
+            group
+                .iter()
+                .map(|item| system_menu::Entry {
+                    label: item.label.to_string(),
+                    enabled: item.enabled,
+                    chosen: item.radio == Some(true),
+                    sub_menu: item
+                        .sub_menu
+                        .as_deref()
+                        .map(system_entries)
+                        .unwrap_or_default(),
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// How long the highlight of a menu waits, the pointer gone from an item
+/// whose sub-menu is open to another, before it follows: the pointer may be
+/// on its way across to the sub-menu.
+const SUB_MENU_GRACE: Duration = Duration::from_millis(250);
+
+const UPDATE_TOLD_AFTER: Duration = Duration::from_millis(1500);
+/// The version that runs, as the profile notes it.
+const RUNNING_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// What was just done about a tab's page, told over it for a moment: its
 /// new zoom, or that its address was copied.
@@ -245,18 +283,31 @@ struct PageNotice {
     /// Which notice this is: each one starts the wait over.
     turn: u64,
     showing: bool,
-    /// What a mod's view offers to do about it: the label of its button,
-    /// and the views to tell when it is pressed, of which the mod's.
-    action: Option<(SharedString, gpui::WeakEntity<ModViews>, String)>,
+    /// What it offers to do about it: the label of its button, and what
+    /// the button does.
+    action: Option<(SharedString, NoticeDoes)>,
+    /// It is about the window and not a page: it is told over whatever is
+    /// in view, and stays as the user goes from tab to tab.
+    of_window: bool,
+}
+
+/// What the button of a notice does.
+enum NoticeDoes {
+    /// Tells the views of a mod, of which the mod's, that it was pressed.
+    Mod(gpui::WeakEntity<ModViews>, String),
+    /// Runs a command of the browser's.
+    Run(Command),
 }
 
 impl PageNotice {
     /// Whether it is told over `in_view`, the tab in view, if any: over its
     /// own tab, or over what took the place of its tab, gone since it was
     /// told. A page that asks before it closes goes only once it agreed,
-    /// after the notice was told.
+    /// after the notice was told. One about the window is over any.
     fn is_over(&self, in_view: Option<TabId>, session: &Session) -> bool {
-        self.tab == in_view || self.tab.is_some_and(|tab| session.tab(tab).is_none())
+        self.of_window
+            || self.tab == in_view
+            || self.tab.is_some_and(|tab| session.tab(tab).is_none())
     }
 }
 
@@ -312,6 +363,9 @@ impl Forgetting {
 pub enum Intent {
     Run(Command),
     Activate(TabId),
+    /// This tab of the list was clicked, with the keys held that say how
+    /// it is picked: see [`browser_core::TabSelection`].
+    PickTab(TabId, browser_core::Pick),
     Close(TabId),
     /// Move this tab to this position among the tabs, counted from 0.
     MoveTab(TabId, usize),
@@ -322,6 +376,13 @@ pub enum Intent {
     ResizeSplit(TabId, Vec<f32>),
     /// Something about a split: see [`split::SplitAsk`].
     Split(split::SplitAsk),
+    /// Put the first tab in the split of the second, just before it, or
+    /// after it when true: a tab let go among the rows of a split. See
+    /// [`browser_core::Session::join_split_beside`].
+    SplitBeside(TabId, TabId, bool),
+    /// Take this tab out of its split, then do what follows, if anything:
+    /// a tab of a split let go out of its rows.
+    OutOfSplit(TabId, Option<Box<Intent>>),
     /// Give the sidebar its own width again, and open it.
     ResetSidebarWidth,
     /// Go to this address, in the active tab.
@@ -376,7 +437,9 @@ pub enum Intent {
     /// Put a copy of the shipped mod with this id among the user's, to be
     /// changed, and show it.
     CopyShippedMod(String),
-    /// The pointer was pressed outside the panel of the downloads.
+    /// The downloads button was pressed: the card drops from it.
+    ShowDownloadsCard,
+    /// The pointer was pressed outside the card of the downloads.
     DismissDownloads,
     /// Open the panel of the extensions, or close it.
     ToggleExtensions,
@@ -385,6 +448,11 @@ pub enum Intent {
     /// Show the popup of the extension of this id, or its settings when it
     /// has none.
     OpenExtension(String),
+    /// Show the downloads beside the page, or their page where there is no
+    /// room: "See all downloads" in the card.
+    OpenDownloadsPanel,
+    /// Put the downloads beside the page away.
+    CloseDownloadsPanel,
     /// Stop receiving this file.
     CancelDownload(browser_core::downloads::DownloadId),
     /// Pause this download.
@@ -421,13 +489,26 @@ pub enum Intent {
     ControlMedia(TabId, MediaControl),
     /// Open the menu of the window's spaces, at this place of the window.
     OpenSpacesMenu(Point<Pixels>),
+    /// Open the menu of the sidebar, asked for beside its rows, at this
+    /// place of the window.
+    OpenSidebarMenu(Point<Pixels>),
     /// Move this tab to this space, after the tabs of its kind there.
     MoveToSpace(TabId, SpaceId),
     /// The highlight of the open menu goes to this action, or leaves.
     PointInMenu(Option<usize>),
-    /// Take this action of the open menu.
+    /// Take this action of the open menu: open its sub-menu, when it has
+    /// one.
     ChooseInMenu(usize),
     DismissMenu,
+    /// The highlight of the sub-menu open goes to this action, or leaves.
+    PointInSubMenu(Option<usize>),
+    /// Take the action at `line` of the sub-menu of the item `of`.
+    ChooseInSubMenu {
+        of: usize,
+        line: usize,
+    },
+    /// Close the sub-menu open: the highlight goes back to its item.
+    CloseSubMenu,
     /// Forget what was decided about the permissions of this site.
     ForgetPermissions(String),
     /// Forget what was decided about the permissions of every site.
@@ -482,9 +563,11 @@ enum Keyboard {
     Chat,
     /// The notes beside the page.
     Notes,
+    /// The downloads beside the page.
+    Downloads,
     /// A panel that comes from a button by the address, as the site's or
-    /// the downloads': it keeps the keys while it is open, and gives them
-    /// back to what had them as it closes.
+    /// the card of the downloads: it keeps the keys while it is open, and
+    /// gives them back to what had them as it closes.
     Panel,
     /// The rows of the sidebar: see [`crate::sidebar_keys`].
     Sidebar,
@@ -499,6 +582,8 @@ struct Menu {
     groups: Vec<Vec<context_menu::Item>>,
     /// The action the highlight is on, counted through the groups.
     highlighted: Option<usize>,
+    /// The sub-menu open in it.
+    sub: Option<context_menu::OpenSubMenu>,
 }
 
 /// What a menu is about.
@@ -506,6 +591,9 @@ struct Menu {
 enum About {
     /// A tab, pointed at among the tabs.
     Tab(TabId),
+    /// Tabs picked together, in the order of the list: the menu of a tab
+    /// pointed at among them.
+    Tabs(Vec<TabId>),
     /// A place in this tab's page. The menu goes when that page is no
     /// longer the one in view.
     Page(TabId),
@@ -515,8 +603,10 @@ enum About {
     Field(Entity<TextField>),
     /// The spaces of the window.
     Spaces,
-    /// A folder of the pinned tabs.
+    /// A folder of the pinned tabs, or a group of the others.
     Folder(browser_core::FolderId),
+    /// The sidebar, beside its rows.
+    Sidebar,
     /// A live folder.
     LiveFolder(browser_core::session::live_folders::LiveFolderId),
     /// A web panel, by its id in the list.
@@ -546,9 +636,11 @@ impl Menu {
     fn tab(&self) -> Option<TabId> {
         match self.about {
             About::Tab(tab) | About::Page(tab) => Some(tab),
-            About::Field(_)
+            About::Tabs(_)
+            | About::Field(_)
             | About::Spaces
             | About::Folder(_)
+            | About::Sidebar
             | About::LiveFolder(_)
             | About::WebPanel(_)
             | About::App => None,
@@ -561,6 +653,19 @@ impl Menu {
 
     fn item(&self, action: usize) -> Option<&context_menu::Item> {
         self.groups.iter().flatten().nth(action)
+    }
+
+    /// Puts the highlight on `action`, or nowhere, and opens its sub-menu
+    /// when it has one: another sub-menu closes.
+    fn point(&mut self, action: Option<usize>) {
+        let action = action.filter(|at| self.item(*at).is_some_and(|item| item.enabled));
+        self.highlighted = action;
+        self.sub = action
+            .filter(|at| self.item(*at).is_some_and(|item| item.sub_menu.is_some()))
+            .map(|of| context_menu::OpenSubMenu {
+                of,
+                highlighted: None,
+            });
     }
 }
 
@@ -607,6 +712,8 @@ pub struct Shell {
     /// The chat with Claude beside the page.
     chat_ui: chat::ChatUi,
     notes_ui: notes::NotesUi,
+    /// The panel of the downloads beside the page.
+    downloads_ui: downloads::DownloadsUi,
     /// What the user is asked about the spaces, while it is up.
     spaces: spaces::SpaceQuestions,
     folders: folders::FolderQuestions,
@@ -620,6 +727,9 @@ pub struct Shell {
     installing: installed_app::Installing,
     /// What the command bar lists, while it is open.
     bar: Option<Listing>,
+    /// The new tab "Split view" opened beside the tab in view, for the
+    /// command bar opened in it to fill: see [`Shell::filling`].
+    split_blank: Option<TabId>,
     /// What the search engine suggests for the text in the command bar, for
     /// a user who has it asked.
     search_suggestions: SearchSuggestions,
@@ -630,9 +740,10 @@ pub struct Shell {
     page_focus: FocusHandle,
     /// What has the keys while they are among the sidebar's buttons.
     sidebar_focus: FocusHandle,
-    /// Round the notes and the chat beside the page: Tab goes through the
-    /// controls inside the one that has the keys.
+    /// Round the notes, the downloads and the chat beside the page: Tab
+    /// goes through the controls inside the one that has the keys.
     notes_focus: FocusHandle,
+    downloads_focus: FocusHandle,
     chat_focus: FocusHandle,
     /// The control of a page the shell draws that had the keys before a
     /// dialog, a menu or the bar took them.
@@ -640,6 +751,20 @@ pub struct Shell {
     /// The row of the sidebar the keys are on, while the sidebar has them,
     /// and where it was among the rows: see [`crate::sidebar_keys`].
     sidebar_keys: Option<(crate::sidebar_keys::Spot, usize)>,
+    /// Where the pointer was when the sidebar's keys last moved over its
+    /// rows: once it moved, it leads, and the row of the keys wears no ring
+    /// and is not what a key's command about one tab acts on (see
+    /// [`crate::aimed_tab`]).
+    keys_led_at: Option<Point<Pixels>>,
+    /// The tabs picked together in the list, to act on at once: see
+    /// [`picking`].
+    selection: browser_core::TabSelection,
+    /// The selection was last changed by a key (Escape left it): the tabs
+    /// look picked or not at once.
+    selection_by_keys: bool,
+    /// A tab picked with others is carried over the page area, and whether
+    /// they would make a split of their own there: see [`split_drop`].
+    picked_over_page: Option<bool>,
     sidebar_folded: bool,
     /// The sidebar, or the bar at the top, kept out of the way until the
     /// pointer reaches its edge, as the layout may have it.
@@ -663,7 +788,7 @@ pub struct Shell {
     /// The tab each download under way was asked for in, of the downloads
     /// begun in this window.
     downloading: HashMap<DownloadId, TabId>,
-    /// The panel of the downloads is open.
+    /// The card of the downloads, under their button, is open.
     downloads_open: bool,
     /// The extensions, and their panel.
     extensions: Extensions,
@@ -683,8 +808,16 @@ pub struct Shell {
     asking_settled: bool,
     /// The context menu, while one is open.
     menu: Option<Menu>,
+    /// The action of the menu the pointer went to while a sub-menu was open,
+    /// which the highlight goes to after a moment, unless the pointer went
+    /// on into the sub-menu: see [`SUB_MENU_GRACE`].
+    menu_switch: Option<usize>,
     /// The menu last shown, kept while it leaves.
     menu_last: Option<Menu>,
+    /// Where the page a mod shows is scrolled to.
+    mod_page_scroll: gpui::ScrollHandle,
+    /// Pinned tabs to close for good once their pages agree to close.
+    closing_for_good: HashSet<TabId>,
     /// The system shows the menu that is open, where it has menus of its
     /// own: the shell draws none and waits for what is chosen in it.
     menu_with_system: bool,
@@ -798,6 +931,7 @@ impl Shell {
         let engine = shared.engine().clone();
         let mut app = None;
         let mut welcomed = false;
+        let mut updated = false;
         let session = match kind {
             // An app's window starts where the app does.
             WindowKind::App(id) => {
@@ -826,8 +960,10 @@ impl Shell {
                     let mut session = shared
                         .profile()
                         .load_session(shared.settings().restore_tabs, shared.tab_ids());
-                    // A new profile opens on the welcome.
+                    // A new profile opens on the welcome; one the browser
+                    // was updated on is told so, once.
                     welcomed = welcoming::greet(&mut session, shared.profile());
+                    updated = shared.profile().take_update(RUNNING_VERSION) && !welcomed;
                     session
                 }
             },
@@ -1069,16 +1205,23 @@ impl Shell {
             agent_ui: agent::AgentUi::default(),
             chat_ui: chat::ChatUi::default(),
             notes_ui: notes::NotesUi::default(),
+            downloads_ui: downloads::DownloadsUi::default(),
             bar: None,
+            split_blank: None,
             search_suggestions: SearchSuggestions::default(),
             focus_handle: cx.focus_handle(),
             keyboard: None,
             page_focus,
             sidebar_focus: cx.focus_handle(),
             notes_focus: cx.focus_handle(),
+            downloads_focus: cx.focus_handle(),
             chat_focus: cx.focus_handle(),
             keys_before: None,
             sidebar_keys: None,
+            keys_led_at: None,
+            selection: browser_core::TabSelection::default(),
+            selection_by_keys: false,
+            picked_over_page: None,
             sidebar_folded: false,
             compact: compact::Compact::default(),
             switching: switching::Switching::default(),
@@ -1098,7 +1241,10 @@ impl Shell {
             asked_last: None,
             asking_settled: false,
             menu: None,
+            menu_switch: None,
             menu_last: None,
+            mod_page_scroll: gpui::ScrollHandle::new(),
+            closing_for_good: HashSet::new(),
             menu_with_system: false,
             menu_focus: cx.focus_handle(),
             prompt_focus,
@@ -1147,11 +1293,39 @@ impl Shell {
         } else {
             shell.settle(window, cx);
         }
+        if updated {
+            cx.spawn(async move |shell, cx| {
+                cx.background_executor().timer(UPDATE_TOLD_AFTER).await;
+                // The window may have closed meanwhile.
+                let _ = shell.update(cx, |shell, cx| {
+                    shell.tell_window_notice(
+                        format!("Updated to {RUNNING_VERSION}"),
+                        "What's new",
+                        Command::ShowWhatsNew,
+                        cx,
+                    );
+                });
+            })
+            .detach();
+        }
         shell
     }
 
     /// Runs a command, whatever asked for it.
     pub fn run(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+        self.run_on(command, None, window, cx);
+    }
+
+    /// Runs a command, one about one tab on `aimed` in place of the active
+    /// tab when it is given: the tab its key pointed at (see
+    /// [`crate::aimed_tab`]).
+    fn run_on(
+        &mut self,
+        command: Command,
+        aimed: Option<TabId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         log::debug!("running {command:?}");
         // A mini window runs what is about its page, and leaves the rest to
         // the main window.
@@ -1159,13 +1333,15 @@ impl Shell {
             return;
         }
         let active = self.session.active_id();
+        // The tab a command about one tab acts on.
+        let target = aimed.or(active);
         // A command about the page is about the one the user is on: the
         // peek, when the active tab has one over it.
         let in_view = self.session.in_view_id();
         // A command leaves the blocker's panel, unless it is the panel's own.
         let panel = self.blocking_panel.take();
         let site_panel = self.site_panel.take();
-        // So it does the panel of the downloads.
+        // So it does the card of the downloads.
         let downloads_were_open = std::mem::take(&mut self.downloads_open);
         // And that of the extensions.
         self.close_extensions();
@@ -1261,15 +1437,18 @@ impl Shell {
                 self.bar = None;
             }
             Command::CopyAddress => {
-                // A built-in page has no address to give to anyone.
-                let page = self
-                    .session
-                    .in_view()
-                    .filter(|tab| tab.has_page())
-                    .map(|tab| (tab.id(), tab.url().to_string()));
-                if let Some((tab, url)) = page {
+                // A built-in page has no address to give to anyone. A tab
+                // pointed at gives its own, asleep too, as from its menu.
+                let page = match aimed.and_then(|tab| self.session.tab(tab)) {
+                    Some(tab) => Some(tab).filter(|tab| tab.built_in().is_none()),
+                    None => self.session.in_view().filter(|tab| tab.has_page()),
+                }
+                .map(|tab| tab.url().to_string());
+                if let Some(url) = page {
                     cx.write_to_clipboard(ClipboardItem::new_string(url));
-                    self.tell(tab, "Link copied", cx);
+                    // Told over the page in view: a tab out of view, pointed at,
+                    // would have it told over nothing.
+                    self.tell_in_view("Link copied", cx);
                 }
                 self.bar = None;
             }
@@ -1308,12 +1487,18 @@ impl Shell {
             Command::ShowExtensions => self.show_address(engine::EXTENSIONS_PAGE),
             Command::ShowApps => self.show(BuiltIn::Apps),
             Command::ShowWelcome => self.show_welcome(cx),
+            Command::ShowWhatsNew => self.show(BuiltIn::WhatsNew),
             Command::SaveSession | Command::OpenSession | Command::ShowSessions => {
                 self.run_put_aside(command, cx)
             }
             Command::InstallSiteAsApp => {
                 if let Some(tab) = self.session.in_view_id() {
                     return self.offer_install(tab, window, cx);
+                }
+            }
+            Command::KeepSiteAwake => {
+                if let Some(tab) = in_view {
+                    self.toggle_kept_awake(tab, cx);
                 }
             }
             Command::AddWebPanel => {
@@ -1346,6 +1531,8 @@ impl Shell {
                 if self.tab_on(BuiltIn::Downloads).is_none() {
                     self.downloads_page.update(cx, DownloadsPage::reset);
                 }
+                // The page has the list: the panel beside it would repeat it.
+                self.put_downloads_away();
                 // The page says which files are gone since.
                 self.browser
                     .update(cx, |browser, cx| browser.look_for_downloads(cx));
@@ -1372,8 +1559,8 @@ impl Shell {
                 self.show(BuiltIn::Archive);
             }
             // What is closed is what is in view: a peek before the tab it
-            // is over.
-            Command::CloseTab => match in_view {
+            // is over. A tab pointed at is closed itself.
+            Command::CloseTab => match aimed.or(in_view) {
                 Some(tab) => self.close_tab(tab),
                 None => self.bar = None,
             },
@@ -1428,20 +1615,35 @@ impl Shell {
                 }
             }
             Command::DuplicateTab => {
-                if let Some(tab) = active {
+                if let Some(tab) = target {
                     self.duplicate(tab);
                 }
                 self.bar = None;
             }
             Command::RenameTab => {
                 self.bar = None;
-                if let Some(tab) = active {
-                    self.rename_tab(tab, None, cx);
+                // A tab pointed at with no row to be named in (a favorite,
+                // a tab of the strip) has its card stand by the pointer, or
+                // by the row the keys are on.
+                let at = aimed.map(|_| match self.keyed_row(window) {
+                    Some(_) => self.menu_place(),
+                    None => window.mouse_position(),
+                });
+                if let Some(tab) = target {
+                    self.rename_tab(tab, at, cx);
                 }
             }
+            Command::GroupTab => {
+                if let Some(tab) = target {
+                    self.group_tabs(&[tab], cx);
+                }
+                self.bar = None;
+            }
             Command::TogglePinned => {
-                let pinned = self.session.active().map(|tab| tab.is_pinned());
-                match (active, pinned) {
+                let pinned = target
+                    .and_then(|tab| self.session.tab(tab))
+                    .map(|tab| tab.is_pinned());
+                match (target, pinned) {
                     (Some(tab), Some(true)) => self.session.unpin(tab),
                     (Some(tab), Some(false)) => self.session.pin(tab),
                     _ => {}
@@ -1449,7 +1651,7 @@ impl Shell {
                 self.bar = None;
             }
             Command::ToggleMuted => {
-                if let Some(tab) = active {
+                if let Some(tab) = target {
                     self.toggle_muted(tab);
                 }
                 self.bar = None;
@@ -1459,11 +1661,13 @@ impl Shell {
                 self.bar = None;
             }
             Command::ToggleFavorite => {
-                self.toggle_favorite();
+                if let Some(tab) = target {
+                    self.toggle_favorite(tab);
+                }
                 self.bar = None;
             }
             Command::PutTabToSleep => {
-                if let Some(tab) = active {
+                if let Some(tab) = target {
                     self.put_tab_to_sleep(tab, cx);
                 }
                 self.bar = None;
@@ -1473,7 +1677,7 @@ impl Shell {
                 return self.split_with_new_tab(window, cx);
             }
             Command::UnsplitView => {
-                if let Some(tab) = active {
+                if let Some(tab) = target {
                     self.session.unsplit(tab);
                 }
                 self.bar = None;
@@ -1490,7 +1694,7 @@ impl Shell {
             }
             Command::FocusNextArea => return self.focus_area(true, window, cx),
             Command::FocusPreviousArea => return self.focus_area(false, window, cx),
-            Command::FocusSidebar => self.focus_sidebar(cx),
+            Command::FocusSidebar => self.focus_sidebar(window, cx),
             Command::ToggleFullScreen => self.toggle_full_screen(window, cx),
             Command::Back => self.with_page(Pages::go_back),
             Command::Forward => self.with_page(Pages::go_forward),
@@ -1504,8 +1708,15 @@ impl Shell {
                     return self.run(Command::FindInPage, window, cx);
                 }
             }
-            Command::Reload => self.with_page(|pages, tab| pages.reload(tab, false)),
-            Command::ReloadFresh => self.with_page(|pages, tab| pages.reload(tab, true)),
+            Command::Reload | Command::ReloadFresh => {
+                let fresh = command == Command::ReloadFresh;
+                match aimed {
+                    // A tab asleep has nothing loaded to load again.
+                    Some(tab) if self.pages.has_page(tab) => self.pages.reload(tab, fresh),
+                    Some(_) => {}
+                    None => self.with_page(|pages, tab| pages.reload(tab, fresh)),
+                }
+            }
             Command::ZoomIn => self.with_page(|pages, tab| pages.zoom(tab, Zoom::In)),
             Command::ZoomOut => self.with_page(|pages, tab| pages.zoom(tab, Zoom::Out)),
             Command::ResetZoom => self.with_page(|pages, tab| pages.zoom(tab, Zoom::Reset)),
@@ -1534,13 +1745,11 @@ impl Shell {
                 }
                 self.bar = None;
             }
+            // The downloads beside the page, as Chrome's key opens its
+            // list; the card under the button is the pointer's.
             Command::ShowDownloads => {
-                self.downloads_open = !downloads_were_open;
-                if self.downloads_open {
-                    self.browser
-                        .update(cx, |browser, cx| browser.look_for_downloads(cx));
-                }
                 self.bar = None;
+                self.toggle_downloads(window, cx);
             }
             Command::NextSpace
             | Command::PreviousSpace
@@ -1580,10 +1789,21 @@ impl Shell {
                 self.session.activate(tab);
                 self.sidebar_keys_follow(tab, cx);
             }
+            Intent::PickTab(tab, pick) => return self.pick_tab(tab, pick, window, cx),
             Intent::Close(tab) => self.close_tab(tab),
-            Intent::MoveTab(tab, position) => self.session.move_to(tab, position),
+            // A tab let go among the tabs: those picked with it come along.
+            Intent::MoveTab(tab, position) => {
+                self.land_carried(tab, |session| session.move_to(tab, position));
+            }
             Intent::ResizeSplit(tab, shares) => self.session.resize_split(tab, &shares),
-            Intent::Split(asked) => self.on_split(asked),
+            Intent::Split(asked) => self.on_split(asked, cx),
+            Intent::SplitBeside(tab, beside, after) => self.split_beside(tab, beside, after, cx),
+            Intent::OutOfSplit(tab, then) => {
+                self.session.take_out_of_split(tab);
+                if let Some(then) = then {
+                    return self.handle(*then, window, cx);
+                }
+            }
             Intent::ResetSidebarWidth => {
                 self.sidebar_folded = false;
                 self.sidebar_dragged = None;
@@ -1604,12 +1824,16 @@ impl Shell {
             Intent::DismissSitePanel => self.site_panel = None,
             Intent::ResetSiteZoom => self.with_page(|pages, tab| pages.zoom(tab, Zoom::Reset)),
             Intent::ChangeSite(url, choices) => {
+                let before = self.browser.read(cx).site_settings().choices(&url);
                 self.browser.update(cx, |browser, cx| {
                     browser.set_site_choices(&url, choices, cx)
                 });
                 // What the page already loaded stays as it is: it is loaded
-                // again, under the new choices.
-                self.with_page(|pages, tab| pages.reload(tab, false));
+                // again, under the new choices, when they count only from
+                // a load.
+                if before.reload_for(&choices) {
+                    self.with_page(|pages, tab| pages.reload(tab, false));
+                }
             }
             Intent::SetPermission(url, permission, decision) => {
                 self.browser.update(cx, |browser, cx| {
@@ -1665,6 +1889,12 @@ impl Shell {
             Intent::CopyShippedMod(id) => self
                 .browser
                 .update(cx, |browser, cx| browser.copy_shipped_mod(&id, cx)),
+            Intent::ShowDownloadsCard => {
+                self.downloads_open = true;
+                // The card says which files are gone since.
+                self.browser
+                    .update(cx, |browser, cx| browser.look_for_downloads(cx));
+            }
             Intent::DismissDownloads => self.downloads_open = false,
             Intent::ToggleExtensions => {
                 if self.extensions.is_open() {
@@ -1677,6 +1907,12 @@ impl Shell {
             }
             Intent::DismissExtensions => self.close_extensions(),
             Intent::OpenExtension(id) => self.open_extension(&id, cx),
+            Intent::OpenDownloadsPanel => {
+                self.downloads_open = false;
+                // From the card, the keys go with it, as they were there.
+                self.open_downloads(true, window, cx);
+            }
+            Intent::CloseDownloadsPanel => self.put_downloads_away(),
             // The list says it stopped when the engine does.
             Intent::CancelDownload(download) => self
                 .browser
@@ -1704,7 +1940,11 @@ impl Shell {
                     .find(|one| one.id() == download && one.has_file())
                     .map(|one| one.path().to_path_buf());
                 match file {
-                    Some(file) if file.exists() => cx.open_with_system(&file),
+                    Some(file) if file.exists() => {
+                        cx.open_with_system(&file);
+                        // The card was for finding it.
+                        self.downloads_open = false;
+                    }
                     // Gone since it was last looked for: the list is to
                     // say so, rather than nothing opening.
                     Some(_) => self
@@ -1738,67 +1978,109 @@ impl Shell {
             Intent::TabName(asked) => return self.on_tab_name(asked, window, cx),
             Intent::ToggleMuted(tab) => self.toggle_muted(tab),
             Intent::ControlMedia(tab, control) => self.control_media(tab, control),
+            Intent::OpenSidebarMenu(at) => self.open_sidebar_menu(at),
             Intent::OpenSpacesMenu(at) => {
                 self.menu = Some(Menu {
                     about: About::Spaces,
                     at,
                     groups: space_bar::menu(&Spaces::of(&self.session)),
                     highlighted: None,
+                    sub: None,
                 });
             }
             Intent::PointInMenu(action) => {
-                if let Some(menu) = &mut self.menu {
-                    // Only what can be taken is pointed at.
-                    menu.highlighted =
-                        action.filter(|at| menu.item(*at).is_some_and(|item| item.enabled));
+                let Some(menu) = &mut self.menu else {
+                    return;
+                };
+                match (menu.sub, action) {
+                    // The pointer left the menu, perhaps for its sub-menu.
+                    (Some(_), None) => {}
+                    (Some(sub), Some(at)) if sub.of == at => self.menu_switch = None,
+                    // Gone to another action, perhaps on its way to the
+                    // sub-menu: the highlight goes after a moment.
+                    (Some(_), Some(at)) => {
+                        self.menu_switch = Some(at);
+                        cx.spawn_in(window, async move |shell, cx| {
+                            cx.background_executor().timer(SUB_MENU_GRACE).await;
+                            // Fails only when the browser is closing.
+                            let _ = shell.update(cx, |shell, cx| {
+                                if shell.menu_switch == Some(at) {
+                                    shell.menu_switch = None;
+                                    if let Some(menu) = &mut shell.menu {
+                                        menu.point(Some(at));
+                                    }
+                                    cx.notify();
+                                }
+                            });
+                        })
+                        .detach();
+                    }
+                    (None, action) => menu.point(action),
                 }
             }
+            Intent::PointInSubMenu(line) => {
+                self.menu_switch = None;
+                if let Some(menu) = &mut self.menu
+                    && let Some(sub) = &mut menu.sub
+                {
+                    let of = menu.groups.iter().flatten().nth(sub.of);
+                    sub.highlighted = line.filter(|line| {
+                        of.and_then(|of| of.in_sub_menu(*line))
+                            .is_some_and(|item| item.enabled)
+                    });
+                    menu.highlighted = Some(sub.of);
+                }
+            }
+            Intent::CloseSubMenu => {
+                self.menu_switch = None;
+                if let Some(menu) = &mut self.menu
+                    && let Some(sub) = menu.sub.take()
+                {
+                    menu.highlighted = Some(sub.of);
+                }
+            }
+            Intent::ChooseInSubMenu { of, line } => {
+                self.menu_switch = None;
+                let chosen = self.menu.take().and_then(|menu| {
+                    let item = menu
+                        .item(of)?
+                        .in_sub_menu(line)
+                        .filter(|item| item.enabled)?;
+                    let action = item.action.clone();
+                    Some((menu.about, action))
+                });
+                return self.take_menu_choice(chosen, window, cx);
+            }
             Intent::ChooseInMenu(action) => {
+                self.menu_switch = None;
+                // An item that opens a sub-menu opens it, the highlight on
+                // its first action, as the keys would have it.
+                if let Some(menu) = &mut self.menu
+                    && let Some(groups) = menu
+                        .item(action)
+                        .filter(|item| item.enabled)
+                        .and_then(|item| item.sub_menu.as_ref())
+                {
+                    let highlighted = context_menu::first(groups);
+                    menu.highlighted = Some(action);
+                    menu.sub = Some(context_menu::OpenSubMenu {
+                        of: action,
+                        highlighted,
+                    });
+                    cx.notify();
+                    return;
+                }
                 let chosen = self.menu.take().and_then(|menu| {
                     let item = menu.item(action).filter(|item| item.enabled)?;
                     let action = item.action.clone();
                     Some((menu.about, action))
                 });
-                match chosen {
-                    Some((About::Tab(tab) | About::Page(tab), action)) => {
-                        return self.take(tab, action, window, cx);
-                    }
-                    // A field's menu offers what is done to its text, and
-                    // no more.
-                    Some((About::Field(field), Action::Edit(edit))) => {
-                        let edit = match edit {
-                            Edit::Cut => Some(TextEdit::Cut),
-                            Edit::Copy => Some(TextEdit::Copy),
-                            Edit::Paste => Some(TextEdit::Paste),
-                            Edit::SelectAll => Some(TextEdit::SelectAll),
-                            // A field's menu offers neither.
-                            Edit::Undo | Edit::Redo => None,
-                        };
-                        if let Some(edit) = edit {
-                            field.update(cx, |field, cx| field.edit(edit, window, cx));
-                        }
-                    }
-                    Some((About::Spaces, Action::ShowSpace(space))) => {
-                        self.session.show_space(space);
-                        self.bar = None;
-                    }
-                    Some((About::Spaces, Action::Run(command))) => {
-                        return self.run(command, window, cx);
-                    }
-                    Some((About::Folder(folder), action)) => {
-                        return self.take_on_folder(folder, action, window, cx);
-                    }
-                    Some((About::LiveFolder(folder), action)) => {
-                        return self.take_on_live_folder(folder, action, window, cx);
-                    }
-                    Some((About::WebPanel(panel), action)) => {
-                        return self.take_on_web_panel(panel, action, window, cx);
-                    }
-                    Some((About::App, action)) => return self.take_on_app(action, window, cx),
-                    Some((About::Field(_) | About::Spaces, _)) | None => {}
-                }
+                return self.take_menu_choice(chosen, window, cx);
             }
-            Intent::DismissMenu => self.menu = None,
+            Intent::DismissMenu => {
+                self.menu_switch = None;
+                self.menu = None;
+            }
             Intent::ChooseAnswer(choice) => {
                 if let Some((_, chosen)) = &mut self.answering {
                     *chosen = choice;
@@ -1820,12 +2102,35 @@ impl Shell {
                 self.session.show_space(space);
                 self.bar = None;
             }
-            Intent::MoveToSpace(tab, space) => self.move_tab_to_space(tab, space, cx),
+            // A tab let go on a space's mark takes those picked with it.
+            // A tab of a split, alone, asks whether the split goes with it,
+            // unless Alt carried the whole split.
+            Intent::MoveToSpace(tab, space) => match self.picked_with(tab) {
+                None if self.session.split_of(tab).is_some() => {
+                    if window.modifiers().alt {
+                        self.move_split_to_space(tab, space, cx);
+                    } else {
+                        self.ask_how_split_moves(tab, space, window.mouse_position());
+                    }
+                }
+                _ => {
+                    for tab in self.carried_with(tab) {
+                        self.move_tab_to_space(tab, space, cx);
+                    }
+                }
+            },
             Intent::AnswerPasswordOffer(number, answer) => {
                 self.answer_password_offer(number, answer, cx)
             }
             Intent::AnswerAutofillOffer(number, answer) => {
                 self.answer_autofill_offer(number, answer, cx)
+            }
+            // A tab let go among the favorites takes those picked with it,
+            // in their order.
+            Intent::Favorite(FavoriteAsk::Place(tab, at)) => {
+                for (offset, tab) in self.carried_with(tab).into_iter().enumerate() {
+                    self.on_favorite(FavoriteAsk::Place(tab, at.map(|at| at + offset)));
+                }
             }
             Intent::Favorite(asked) => self.on_favorite(asked),
             Intent::Archive(asked) => self.on_archive(asked, cx),
@@ -2348,10 +2653,14 @@ impl Shell {
                 self.typing = None;
                 // Nor in the sidebar.
                 self.sidebar_keys = None;
-                // Nor in the chat, nor in the notes.
-                if self.chat_ui.has_keys() || self.notes_ui.has_keys() {
+                // Nor in the chat, the notes or the downloads.
+                if self.chat_ui.has_keys()
+                    || self.notes_ui.has_keys()
+                    || self.downloads_ui.has_keys()
+                {
                     self.chat_ui.let_go_of_keys();
                     self.notes_ui.let_go_of_keys();
+                    self.downloads_ui.let_go_of_keys();
                     self.keyboard = None;
                 }
                 // The page under a peek is looked at, not used: the keys
@@ -2512,6 +2821,9 @@ impl Shell {
                 // Nothing plays in a page that is gone.
                 self.media_page_gone(tab);
                 match self.quitting.closed(tab) {
+                    Closed::OnItsOwn if self.closing_for_good.remove(&tab) => {
+                        self.session.close_pinned(tab);
+                    }
                     Closed::OnItsOwn => {
                         if !self.fell_asleep(tab, window, cx) {
                             self.session.close(tab);
@@ -2528,7 +2840,10 @@ impl Shell {
                 self.waiting
                     .retain(|waiting| waiting.request != Waited::Dialog(request));
             }
-            PageEvent::StayedOpen => self.stayed_awake(tab, cx),
+            PageEvent::StayedOpen => {
+                self.closing_for_good.remove(&tab);
+                self.stayed_awake(tab, cx);
+            }
             PageEvent::Capturing { video, audio } => self.capturing(tab, video || audio),
             PageEvent::Sound(sound) => {
                 self.media_found(tab, sound);
@@ -2548,13 +2863,20 @@ impl Shell {
                 {
                     return self.settle(window, cx);
                 }
+                // Escape the page made nothing of leaves the tabs picked
+                // together.
+                let escape =
+                    press.key == "escape" && !(press.ctrl || press.shift || press.alt || press.cmd);
+                if escape && self.leave_selection(cx) {
+                    return self.settle(window, cx);
+                }
                 let contexts = self.key_contexts(true);
                 let command = self
                     .keymap(cx)
                     .action_for(&keys::chord_of_press(&press), &contexts)
                     .cloned();
                 if let Some(command) = command {
-                    return self.invoke(&command, window, cx);
+                    return self.invoke_key(&command, window, cx);
                 }
             }
             PageEvent::OpenRequested { url, background } => {
@@ -2838,16 +3160,22 @@ impl Shell {
         if self.typing != in_view {
             self.typing = None;
         }
+        // The tabs picked together are those still listed in the space
+        // shown.
+        self.keep_selection();
         // A menu goes with what it is about, and closes for the command
         // bar.
         let gone = self.menu.as_ref().is_some_and(|menu| match menu.about {
             About::Tab(tab) => self.bar.is_some() || self.session.tab(tab).is_none(),
+            About::Tabs(ref tabs) => {
+                self.bar.is_some() || tabs.iter().all(|tab| self.session.tab(*tab).is_none())
+            }
             // A page that is not shown, another being in view or this one
             // having stopped working, has no place to have a menu at.
             About::Page(tab) => self.bar.is_some() || shown != Some(tab),
             // The command bar's own field has a menu as any other has.
             About::Field(_) => false,
-            About::Spaces | About::App => self.bar.is_some(),
+            About::Spaces | About::Sidebar | About::App => self.bar.is_some(),
             About::Folder(folder) => self.bar.is_some() || self.session.folder(folder).is_none(),
             About::LiveFolder(folder) => {
                 self.bar.is_some() || self.session.live_folder(folder).is_none()
@@ -3046,6 +3374,7 @@ impl Shell {
     /// gone. The browser ends with its last window.
     fn closing(&mut self, window: &Window, cx: &mut Context<Self>) {
         crate::link_drop::forget_window(window);
+        crate::aimed_tab::forget_window(window);
         self.save(cx);
         if !self.closing_ends_browser(cx) {
             for download in std::mem::take(&mut self.downloading).into_keys() {
@@ -3259,8 +3588,25 @@ impl Shell {
     /// was done in it may be lost has them asked first, and its tab stays
     /// until they agree: see [`Pages::close_if_agreed`].
     fn close_tab(&mut self, tab: TabId) {
-        // The peek over a tab goes with it, and goes first: what the tab's
-        // page asks before it closes is asked where the peek was.
+        if !self.page_closes_first(tab) {
+            self.session.close(tab);
+        }
+    }
+
+    /// Closes `tab`, pinned, for good: see [`Session::close_pinned`].
+    fn close_tab_for_good(&mut self, tab: TabId) {
+        if self.page_closes_first(tab) {
+            self.closing_for_good.insert(tab);
+        } else {
+            self.session.close_pinned(tab);
+        }
+    }
+
+    /// Has the page of `tab` close before its tab does, once it agrees,
+    /// when it has one: says whether it was asked. The peek over a tab
+    /// goes with it, and goes first: what the tab's page asks before it
+    /// closes is asked where the peek was.
+    fn page_closes_first(&mut self, tab: TabId) -> bool {
         if let Some(peek) = self.session.peek_over(tab).map(Tab::id) {
             self.session.close(peek);
         }
@@ -3268,9 +3614,7 @@ impl Shell {
             .session
             .tab(tab)
             .is_some_and(|tab| tab.has_working_page());
-        if !(has_page && self.pages.close_if_agreed(tab)) {
-            self.session.close(tab);
-        }
+        has_page && self.pages.close_if_agreed(tab)
     }
 
     /// What the page in view waits on the user for: the oldest of it,
@@ -3481,7 +3825,57 @@ impl Shell {
             at: self.pages.in_window(tab, pointed.at),
             groups,
             highlighted,
+            sub: None,
         });
+    }
+
+    /// Does what was chosen in a menu: `chosen` is what the menu was about
+    /// and the action taken, or nothing when nothing could be taken.
+    fn take_menu_choice(
+        &mut self,
+        chosen: Option<(About, Action)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match chosen {
+            Some((About::Tab(tab) | About::Page(tab), action)) => {
+                self.take(tab, action, window, cx)
+            }
+            Some((About::Tabs(tabs), action)) => self.take_on_picked(tabs, action, window, cx),
+            // A field's menu offers what is done to its text, and
+            // no more.
+            Some((About::Field(field), Action::Edit(edit))) => {
+                let edit = match edit {
+                    Edit::Cut => Some(TextEdit::Cut),
+                    Edit::Copy => Some(TextEdit::Copy),
+                    Edit::Paste => Some(TextEdit::Paste),
+                    Edit::SelectAll => Some(TextEdit::SelectAll),
+                    // A field's menu offers neither.
+                    Edit::Undo | Edit::Redo => None,
+                };
+                if let Some(edit) = edit {
+                    field.update(cx, |field, cx| field.edit(edit, window, cx));
+                }
+            }
+            Some((About::Spaces, Action::ShowSpace(space))) => {
+                self.session.show_space(space);
+                self.bar = None;
+            }
+            Some((About::Spaces, Action::Run(command))) => self.run(command, window, cx),
+            Some((About::Folder(folder), action)) => {
+                self.take_on_folder(folder, action, window, cx)
+            }
+            Some((About::Sidebar, Action::Run(command))) => self.run(command, window, cx),
+            Some((About::Sidebar, Action::NewGroup)) => self.new_group(cx),
+            Some((About::LiveFolder(folder), action)) => {
+                self.take_on_live_folder(folder, action, window, cx)
+            }
+            Some((About::WebPanel(panel), action)) => {
+                self.take_on_web_panel(panel, action, window, cx)
+            }
+            Some((About::App, action)) => self.take_on_app(action, window, cx),
+            Some((About::Field(_) | About::Spaces | About::Sidebar, _)) | None => {}
+        }
     }
 
     /// Has the system show the menu that is open, where it has menus of its
@@ -3494,20 +3888,7 @@ impl Shell {
         let Some(menu) = &self.menu else {
             return;
         };
-        let groups = menu
-            .groups
-            .iter()
-            .map(|group| {
-                group
-                    .iter()
-                    .map(|item| system_menu::Entry {
-                        label: item.label.to_string(),
-                        enabled: item.enabled,
-                        chosen: item.radio == Some(true),
-                    })
-                    .collect()
-            })
-            .collect();
+        let groups = system_entries(&menu.groups);
         let Some(chosen) = system_menu::pop_up(window, menu.at, groups) else {
             return;
         };
@@ -3518,7 +3899,10 @@ impl Shell {
             let _ = shell.update_in(cx, |shell, window, cx| {
                 shell.menu_with_system = false;
                 let intent = match chosen {
-                    Some(line) => Intent::ChooseInMenu(line),
+                    Some(system_menu::Chosen::Line(line)) => Intent::ChooseInMenu(line),
+                    Some(system_menu::Chosen::InSubMenu { of, line }) => {
+                        Intent::ChooseInSubMenu { of, line }
+                    }
                     None => Intent::DismissMenu,
                 };
                 shell.handle(intent, window, cx);
@@ -3527,33 +3911,28 @@ impl Shell {
         .detach();
     }
 
-    /// Opens the menu of a tab, where the user pointed at it.
+    /// Opens the menu of a tab, where the user pointed at it: of all the
+    /// tabs picked with it, when it is picked with others.
     fn open_tab_menu(&mut self, tab: TabId, at: Point<Pixels>) {
+        if self.open_picked_menu(tab, at) {
+            return;
+        }
+        // Muting goes with putting to sleep: what is done to the tab's page
+        // as it runs on.
+        let muted = self.pages.has_page(tab).then(|| self.is_muted(tab));
         let Some(groups) = self
             .session
             .tab(tab)
-            .map(|tab| tab_menu::groups(&self.session, tab))
+            .map(|tab| tab_menu::groups(&self.session, tab, muted))
         else {
             return;
         };
-        // Muting goes with putting to sleep: what is done to the tab's page
-        // as it runs on.
-        let mut groups = groups;
-        if self.pages.has_page(tab)
-            && let Some(last) = groups.last_mut()
-        {
-            last.insert(0, tab_menu::sound(self.is_muted(tab)));
-        }
-        // Capturing and sharing come before putting to sleep and closing.
-        if let Some(about) = self.session.tab(tab) {
-            let at = groups.len().saturating_sub(1);
-            groups.insert(at, tab_menu::sharing(about));
-        }
         self.menu = Some(Menu {
             about: About::Tab(tab),
             at,
             groups,
             highlighted: None,
+            sub: None,
         });
     }
 
@@ -3587,6 +3966,7 @@ impl Shell {
             at: asked.at,
             groups,
             highlighted,
+            sub: None,
         });
     }
 
@@ -3600,6 +3980,8 @@ impl Shell {
     /// Takes an action of a menu about `tab`.
     fn take(&mut self, tab: TabId, action: Action, window: &mut Window, cx: &mut Context<Self>) {
         match action {
+            // An item that opens a sub-menu is never taken itself.
+            Action::OpenSubMenu => {}
             Action::Open(url) => {
                 self.session.open(url, Placement::OpenedBy(tab), false);
             }
@@ -3607,7 +3989,9 @@ impl Shell {
             Action::Download(url) => self.pages.download(tab, &url),
             Action::Copy { text, told } => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
-                self.tell(tab, told, cx);
+                // Told over the page in view, as a tab out of view, whose
+                // menu it was, would have it told over nothing.
+                self.tell_in_view(told, cx);
             }
             Action::Search(text) => {
                 let url = self.browser.read(cx).search().chosen().url_for(&text);
@@ -3636,7 +4020,22 @@ impl Shell {
             Action::SleepTab => self.put_tab_to_sleep(tab, cx),
             Action::ToggleMuted => self.toggle_muted(tab),
             Action::CloseTab => self.close_tab(tab),
-            Action::MoveToSpace(space) => self.move_tab_to_space(tab, space, cx),
+            Action::UnpinAndClose => self.close_tab_for_good(tab),
+            Action::MoveToSpace(space) => {
+                // A tab in a split asks first, where its menu was.
+                if self.session.split_of(tab).is_some() {
+                    let at = self
+                        .menu_last
+                        .as_ref()
+                        .filter(|menu| matches!(menu.about, About::Tab(about) if about == tab))
+                        .map_or_else(|| window.mouse_position(), |menu| menu.at);
+                    self.ask_how_split_moves(tab, space, at);
+                } else {
+                    self.move_tab_to_space(tab, space, cx);
+                }
+            }
+            Action::MoveSplitToSpace(space) => self.move_split_to_space(tab, space, cx),
+            Action::MoveTabAloneToSpace(space) => self.move_tab_to_space(tab, space, cx),
             Action::ClaimSite(claim) => self.claim_site(tab, claim, cx),
             Action::BackToPinned => self.session.back_to_pin(tab),
             Action::PinHere => self.session.pin_here(tab),
@@ -3650,15 +4049,19 @@ impl Shell {
                 self.rename_tab(tab, at, cx);
             }
             Action::ResetTabName => self.session.reset_tab_name(tab),
-            Action::CaptureTab => self.capture_tab(tab, cx),
-            Action::ShareTabAsQrCode => self.share_tab_as_qr_code(tab, cx),
-            // Offered by the menu of a folder only.
-            Action::RenameFolder | Action::DeleteFolder => {}
+            Action::GroupTab => self.group_tabs(&[tab], cx),
+            Action::RemoveFromGroup => self.session.remove_from_group(tab),
+            // Offered by the menu of a folder or a group, or of the
+            // sidebar, only.
+            Action::RenameFolder
+            | Action::DeleteFolder
+            | Action::PinGroup
+            | Action::Ungroup
+            | Action::CloseGroup
+            | Action::NewGroup => {}
             // Offered by the menu of a live folder only.
             Action::Live(_) => {}
-            Action::AddAsPanel => return self.add_web_panel_of(tab, window, cx),
             Action::AddToNotes(quote) => return self.add_to_notes(tab, quote, window, cx),
-            Action::InstallAsApp => return self.offer_install(tab, window, cx),
             // Offered by the menu of an app window only.
             Action::OpenAppInBrowser | Action::UninstallApp => {}
             // Offered by the menu of a web panel only.
@@ -3724,6 +4127,9 @@ impl Shell {
         }
         if self.bar.is_none() && self.notes_ui.has_keys() {
             return Keyboard::Notes;
+        }
+        if self.bar.is_none() && self.downloads_ui.has_keys() {
+            return Keyboard::Downloads;
         }
         if self.bar.is_none() && self.sidebar_keys.is_some() {
             return Keyboard::Sidebar;
@@ -3829,6 +4235,10 @@ impl Shell {
                 self.pages.take_keyboard();
                 self.give_notes_keys(window, cx);
             }
+            Keyboard::Downloads => {
+                self.pages.take_keyboard();
+                self.give_downloads_keys(window, cx);
+            }
         }
         // The keys that went elsewhere than a menu or a question asked
         // from the sidebar leave its rows.
@@ -3859,6 +4269,41 @@ impl Shell {
     /// Tells the user the zoom their page was just given, for a moment.
     fn tell_zoom(&mut self, tab: TabId, zoom: f32, cx: &mut Context<Self>) {
         self.tell(tab, format!("{}%", (zoom * 100.).round() as u32), cx);
+    }
+
+    /// Keeps the tabs of the site of `tab` from sleeping by themselves, or
+    /// lets them sleep again: a choice of its site settings.
+    fn keep_awake(&mut self, tab: TabId, keep: bool, cx: &mut Context<Self>) {
+        if let Some(url) = self.session.tab(tab).map(|tab| tab.url().to_string()) {
+            let mut choices = self.browser.read(cx).site_settings().choices(&url);
+            choices.keep_awake = keep;
+            self.browser.update(cx, |browser, cx| {
+                browser.set_site_choices(&url, choices, cx)
+            });
+        }
+    }
+
+    /// Keeps the site of `tab` awake, or lets it sleep again when it was
+    /// kept awake, and says which. Only a site of the web has tabs to keep
+    /// awake; a private tab leaves nothing of its site in the profile.
+    fn toggle_kept_awake(&mut self, tab: TabId, cx: &mut Context<Self>) {
+        let Some(about) = self.session.tab(tab) else {
+            return;
+        };
+        let url = about.url().to_string();
+        let web = url.starts_with("https://") || url.starts_with("http://");
+        if !web || about.built_in().is_some() || about.is_private() {
+            return self.tell(tab, "Only a site's tabs can be kept awake", cx);
+        }
+        let keep = !self.browser.read(cx).site_settings().kept_awake(&url);
+        self.keep_awake(tab, keep, cx);
+        let site = browser_core::space::site_to_claim(&url)
+            .unwrap_or_else(|| browser_core::address::display(&url).to_string());
+        let told = match keep {
+            true => format!("{site} stays awake"),
+            false => format!("{site} can sleep again"),
+        };
+        self.tell(tab, told, cx);
     }
 
     /// Tells `text` over the page of `tab` for a moment, in place of what
@@ -3895,8 +4340,7 @@ impl Shell {
         let action = action.map(|label| {
             (
                 SharedString::from(label.to_string()),
-                views.downgrade(),
-                id.to_string(),
+                NoticeDoes::Mod(views.downgrade(), id.to_string()),
             )
         });
         let time = if action.is_some() {
@@ -3921,7 +4365,35 @@ impl Shell {
         tab: Option<TabId>,
         text: impl Into<SharedString>,
         keys: Option<SharedString>,
-        action: Option<(SharedString, gpui::WeakEntity<ModViews>, String)>,
+        action: Option<(SharedString, NoticeDoes)>,
+        time: Duration,
+        cx: &mut Context<Self>,
+    ) {
+        self.tell_notice(tab, text, keys, action, false, time, cx);
+    }
+
+    /// Tells a notice of the browser's about the window, over
+    /// whatever is in view, with a button that runs `command`.
+    fn tell_window_notice(
+        &mut self,
+        text: impl Into<SharedString>,
+        label: &'static str,
+        command: Command,
+        cx: &mut Context<Self>,
+    ) {
+        let action = Some((SharedString::from(label), NoticeDoes::Run(command)));
+        let tab = self.session.in_view_id();
+        self.tell_notice(tab, text, None, action, true, WINDOW_NOTICE_TIME, cx);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn tell_notice(
+        &mut self,
+        tab: Option<TabId>,
+        text: impl Into<SharedString>,
+        keys: Option<SharedString>,
+        action: Option<(SharedString, NoticeDoes)>,
+        of_window: bool,
         time: Duration,
         cx: &mut Context<Self>,
     ) {
@@ -3936,6 +4408,7 @@ impl Shell {
             turn,
             showing: true,
             action,
+            of_window,
         });
         cx.notify();
         cx.spawn(async move |shell, cx| {
@@ -3981,6 +4454,7 @@ impl Shell {
                     now: now(),
                     palette: &palette,
                     closed_window: shared.closed_window(),
+                    filling: self.filling(),
                 };
                 let rows = suggest::suggestions(&text, &sources, SUGGESTIONS);
                 self.ask_search_engine(&text, cx);
@@ -4281,6 +4755,9 @@ impl Shell {
             CommandBarEvent::Chosen(Suggestion::SwitchToTab { tab, .. }) => {
                 self.session.activate(*tab)
             }
+            CommandBarEvent::Chosen(Suggestion::PutInSplit { tab, .. }) => {
+                self.fill_split_blank(*tab, cx)
+            }
             CommandBarEvent::Chosen(Suggestion::Go(destination)) => self.go(&destination.url()),
             CommandBarEvent::Chosen(Suggestion::Visited { url, .. }) => self.go(url),
             CommandBarEvent::Chosen(Suggestion::Run(command)) => {
@@ -4350,7 +4827,7 @@ impl Shell {
             return;
         };
         let items: Vec<&context_menu::Item> = menu.groups.iter().flatten().collect();
-        match context_menu::keyed(event, &items, menu.highlighted) {
+        match context_menu::keyed(event, &items, menu.highlighted, menu.sub) {
             Some(intent) => {
                 cx.stop_propagation();
                 if let Some(intent) = intent {
@@ -4365,18 +4842,58 @@ impl Shell {
         }
     }
 
+    /// Whether the keys that edit text are for what has the keys: a text
+    /// field of the shell, or a page, which undoes and pastes as it
+    /// pleases. Only elsewhere (the sidebar, a button, nothing in
+    /// particular) may they run a command.
+    fn edits_text_here(&self, window: &Window) -> bool {
+        fndn::editing_text(window) || matches!(self.keyboard, Some(Keyboard::Page(_)))
+    }
+
+    /// Undo, from the system's menu or its key on a Mac: the page that has
+    /// the keyboard undoes, and a text field of the shell keeps it to
+    /// itself. Anywhere else, the key does what the keymap says, as at
+    /// another keyboard: it reopens the tab closed last.
+    fn undo_asked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(tab) = self.session.active_id()
+            && self.pages.has_keyboard(tab, window, cx)
+        {
+            return self.pages.edit(tab, Edit::Undo);
+        }
+        if self.edits_text_here(window) {
+            return;
+        }
+        let undo = Chord::primary("z", browser_core::Keyboard::here());
+        let contexts = self.key_contexts(false);
+        if let Some(command) = self.keymap(cx).action_for(&undo, &contexts).cloned() {
+            self.invoke_key(&command, window, cx);
+        }
+    }
+
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         // The rows of the sidebar hear their keys before the commands do.
         if self.sidebar_key(event, window, cx) {
             cx.stop_propagation();
             return;
         }
+        // Escape, with no page to have it, leaves the tabs picked together.
+        let escape = event.keystroke.key == "escape" && !event.keystroke.modifiers.modified();
+        if escape && self.keyboard == Some(Keyboard::Shell) && self.leave_selection(cx) {
+            cx.stop_propagation();
+            return;
+        }
+        // So does the panel of the downloads its Escape.
+        if self.downloads_key(event) {
+            cx.stop_propagation();
+            return self.settle(window, cx);
+        }
         let contexts = self.key_contexts(false);
-        let command = keys::chord_of_keystroke(&event.keystroke)
+        let command = keys::chord_of_keystroke(&event.keystroke, cx)
+            .filter(|chord| !(keys::edits_text(chord) && self.edits_text_here(window)))
             .and_then(|chord| self.keymap(cx).action_for(&chord, &contexts).cloned());
         if let Some(command) = command {
             cx.stop_propagation();
-            self.invoke(&command, window, cx);
+            self.invoke_key(&command, window, cx);
         } else if self.tab_through(event, window, cx) {
             cx.stop_propagation();
         }
@@ -4389,6 +4906,8 @@ impl Render for Shell {
         let colors = cx.theme().colors();
         // The lists of tabs say where they are as they are drawn.
         crate::link_drop::forget_lists(window);
+        // So do the tabs, for a key to find the one under the pointer.
+        crate::aimed_tab::forget_drawn(window);
         self.note_tab_in_use();
         // The window as its layout has it, with the views of mods that
         // layout and the tabs ask for running.
@@ -4667,20 +5186,33 @@ impl Render for Shell {
                 text: notice.text.clone(),
                 keys: notice.keys.clone(),
                 showing: notice.showing,
-                action: notice.action.as_ref().map(|(label, views, id)| {
+                action: notice.action.as_ref().map(|(label, does)| {
                     let turn = notice.turn;
                     let shell = cx.weak_entity();
-                    let (views, id) = (views.clone(), id.clone());
-                    NoticeAction {
-                        label: label.clone(),
-                        run: Rc::new({
+                    let run: crate::page_area::NoticeHandler = match does {
+                        NoticeDoes::Mod(views, id) => {
+                            let (views, id) = (views.clone(), id.clone());
                             let shell = shell.clone();
-                            move |_, cx| {
+                            Rc::new(move |_, cx| {
                                 let _ = views.update(cx, |views, cx| views.toast_action(&id, cx));
                                 let _ =
                                     shell.update(cx, |shell, cx| shell.put_notice_away(turn, cx));
-                            }
-                        }),
+                            })
+                        }
+                        NoticeDoes::Run(command) => {
+                            let command = *command;
+                            let shell = shell.clone();
+                            Rc::new(move |window, cx| {
+                                let _ = shell.update(cx, |shell, cx| {
+                                    shell.put_notice_away(turn, cx);
+                                    shell.run(command, window, cx);
+                                });
+                            })
+                        }
+                    };
+                    NoticeAction {
+                        label: label.clone(),
+                        run,
                         close: Rc::new({
                             let shell = shell.clone();
                             move |_, cx| {
@@ -4728,7 +5260,7 @@ impl Render for Shell {
             let on_intent = on_intent.clone();
             self.browser.update(cx, |browser, cx| {
                 downloads_page.update(cx, |page, cx| {
-                    page.show(browser.downloads(), on_intent, cx);
+                    page.show(browser.downloads(), None, on_intent, cx);
                 });
             });
         }
@@ -5040,6 +5572,9 @@ impl Render for Shell {
             Some((_, Some(BuiltIn::Welcome))) => {
                 Content::BuiltIn(self.welcome_page(shared, on_intent.clone()))
             }
+            Some((_, Some(BuiltIn::WhatsNew))) => {
+                Content::BuiltIn(crate::whats_new::WhatsNewPage::new().into_any_element())
+            }
             Some((tab, Some(BuiltIn::NoSuchPage))) => Content::BuiltIn(
                 crate::no_such_page::NoSuchPage::new(tab.url(), on_intent.clone())
                     .into_any_element(),
@@ -5077,11 +5612,12 @@ impl Render for Shell {
                 .into_any_element(),
             ),
         };
-        let mut faces = TabFace::all(&self.session, shared.icons());
+        let mut faces = TabFace::all(&self.session, shared.icons(), shared.site_settings());
         self.mark_sound(&mut faces);
         let media_row = self.media_row(shared.icons());
         let spaces = Spaces::of(&self.session);
-        let mut favorite_faces = TabFace::favorites(&self.session, shared.icons());
+        let mut favorite_faces =
+            TabFace::favorites(&self.session, shared.icons(), shared.site_settings());
         for face in faces.iter_mut().chain(&mut favorite_faces) {
             face.under_menu = menu_open;
         }
@@ -5092,6 +5628,14 @@ impl Render for Shell {
         }
         for face in &mut favorite_faces {
             face.keyed = keyed == Some(Spot::Favorite(face.id));
+        }
+        // The tabs picked together look so, and one of them carried takes
+        // the others along.
+        let picked = self.selection.in_order(&self.pickable());
+        for face in &mut faces {
+            face.picked = picked.contains(&face.id);
+            face.carries = if face.picked { picked.len() } else { 1 };
+            face.picked_at_once = self.selection_by_keys;
         }
         // A tab is named in its row while the sidebar shows its rows.
         let rows_shown = frame.sidebar.is_some()
@@ -5207,11 +5751,12 @@ impl Render for Shell {
             .collect();
         // The tabs a closed folder holds are listed in neither the sidebar
         // nor the strip.
-        let mut outline = self.pinned_outline();
+        let mut outline = self.outline();
         outline.keyed = match keyed {
             Some(Spot::Folder(folder)) => Some(folder),
             _ => None,
         };
+        outline.unread = self.folders_unread(&outline, &faces);
         let strip_faces = crate::sidebar_folders::listed(&faces, &outline);
         let mut live_folders = self.live_faces(cx);
         for folder in &mut live_folders {
@@ -5223,7 +5768,7 @@ impl Render for Shell {
         let sidebar = frame.sidebar.map(|side| {
             Sidebar::new(faces.clone(), keymap, on_intent.clone())
                 .favorites(favorite_faces.clone())
-                .pinned(outline.clone())
+                .outline(outline.clone())
                 .live_folders(live_folders.clone())
                 .media(media_row.clone())
                 .links_over(self.links_over.clone())
@@ -5234,9 +5779,21 @@ impl Render for Shell {
                 .toolbar_views(sidebar_views)
                 .lights(side == Side::Left && lights > 0. && docked.is_some())
                 // The window's buttons are at its top right corner: a bar
-                // that holds them runs over a sidebar on the right, and
-                // over one that lies over the page.
-                .under_top_bar(side == Side::Right || docked.is_none())
+                // that holds them runs over a sidebar on the right. One that
+                // lies over the page is a card under that bar, with an edge
+                // of its own all round: it keeps its room at the top.
+                .under_top_bar(side == Side::Right && docked.is_some())
+                .floating(docked.is_none())
+                // Docked, it runs to the window's foot, past the page's,
+                // and on the left beside the bar at the top, which the
+                // page starts under.
+                .page_span(
+                    match docked {
+                        Some(Side::Left) => TopBar::height(frame.top),
+                        _ => 0.,
+                    },
+                    if docked.is_some() { GUTTER } else { 0. },
+                )
                 .keys(self.sidebar_focus.clone(), keyed == Some(Spot::NewTab))
         });
         let (top_bar, sidebar) = match (frame.top, sidebar) {
@@ -5388,6 +5945,7 @@ impl Render for Shell {
         } else {
             let panel = self.web_panel_column(true, window, cx);
             let notes = self.notes_column(true, window, cx);
+            let downloads = self.downloads_column(true, on_intent.clone(), window, cx);
             let chat = self.chat_column(window, cx);
             let strip = self.web_panel_strip(cx);
             let page_row = div()
@@ -5408,6 +5966,7 @@ impl Render for Shell {
                 )
                 .children(panel)
                 .children(notes)
+                .children(downloads)
                 .children(chat)
                 .children(strip)
                 .when(docked != Some(Side::Right), |row| row.child(gutter()));
@@ -5510,7 +6069,7 @@ impl Render for Shell {
             .on_key_down(cx.listener(Self::key_down))
             // What a Mac's menu bar asks of the page the user is in.
             .on_action(cx.listener(|shell, _: &app_menu::Undo, window, cx| {
-                shell.edit_page(Edit::Undo, window, cx);
+                shell.undo_asked(window, cx);
             }))
             .on_action(cx.listener(|shell, _: &app_menu::Redo, window, cx| {
                 shell.edit_page(Edit::Redo, window, cx);
@@ -5550,7 +6109,8 @@ impl Render for Shell {
                             menu_open,
                             (!menu.is_of_field()).then(|| self.menu_focus.clone()),
                             on_menu_intent,
-                        );
+                        )
+                        .sub_menu(self.menu.as_ref().and_then(|menu| menu.sub));
                         // While it is open nothing else is under the pointer:
                         // no row lights up behind it and no tooltip comes.
                         deferred(

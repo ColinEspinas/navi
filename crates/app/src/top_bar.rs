@@ -11,7 +11,7 @@
 
 use crate::{
     address_field::AddressField,
-    downloads_panel::DownloadsButton,
+    downloads_button::DownloadsButton,
     mod_view::ModViews,
     navigation::{self, NavButtons},
     sidebar,

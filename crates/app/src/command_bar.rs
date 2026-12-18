@@ -243,6 +243,11 @@ impl CommandBar {
                 title.clone(),
                 format!("Switch to tab · {}", address::display(url)),
             ),
+            Suggestion::PutInSplit { title, url, .. } => (
+                IconName::Browsers,
+                title.clone(),
+                format!("Put in split view · {}", address::display(url)),
+            ),
             Suggestion::Visited { title, url } => {
                 let shown = address::display(url).to_string();
                 if title.is_empty() {
@@ -376,6 +381,7 @@ fn command_icon(command: Command) -> IconName {
         Command::DuplicateTab => IconName::Copy,
         Command::RenameTab => IconName::PencilLine,
         Command::TogglePinned => IconName::PushPin,
+        Command::GroupTab => IconName::Stack,
         Command::ToggleFavorite => IconName::Star,
         Command::PutTabToSleep => IconName::Moon,
         Command::ToggleMuted => IconName::SpeakerSlash,
@@ -437,10 +443,12 @@ fn command_icon(command: Command) -> IconName {
         Command::ReaderView => IconName::Article,
         Command::TranslatePage => IconName::Translate,
         Command::InstallSiteAsApp => IconName::Monitor,
+        Command::KeepSiteAwake => IconName::Sun,
         Command::ShowApps => IconName::Cube,
         Command::CapturePage => IconName::Camera,
         Command::ShareQrCode => IconName::ShareNetwork,
         Command::ShowWelcome => IconName::RocketLaunch,
+        Command::ShowWhatsNew => IconName::Star,
         Command::SaveSession | Command::OpenSession | Command::ShowSessions => {
             IconName::BookmarkSimple
         }

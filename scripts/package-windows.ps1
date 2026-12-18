@@ -57,7 +57,7 @@ New-Item -ItemType Directory -Force $To | Out-Null
 $program = Join-Path $To "navi.exe"
 Copy-Item $launcher $program
 Copy-Item $browser $To
-& (Join-Path $PSScriptRoot "name-windows-program.ps1") -Program $program -Name "Navi" -Version $version
+& (Join-Path $PSScriptRoot "name-windows-program.ps1") -Program $program -Name "Navi" -Version $version -Icon (Join-Path $PSScriptRoot "../crates/app/assets/icon/navi.ico")
 foreach ($file in $files) {
     $source = Join-Path $engine $file
     if (Test-Path $source) {

@@ -1,106 +1,84 @@
-//! The downloads page: every file the user downloaded, the newest first,
-//! to find one again, open it, show it in its folder, stop it, download it
-//! again or remove it from the list. The panel under the downloads button
-//! shows the same list, shorter.
+//! The downloads with room to look through them: the page at
+//! `about:downloads`, and the panel beside the page that `Ctrl+J` opens.
+//! Both are this view, made for one place or the other, and draw the list
+//! of [`crate::downloads_list`], as the card under the downloads button
+//! does: one list, the same rows and buttons wherever it is.
 //!
-//! The page holds what the user typed to narrow the list and a copy of the
+//! The view holds what the user typed to narrow the list and a copy of the
 //! downloads as the shell last gave it. It changes nothing itself: each
-//! button asks the shell, as the panel's do.
+//! button asks the shell.
 
 use crate::{
-    built_in_page, downloads_panel,
+    built_in_page,
+    downloads_list::{self, Fit, Row},
     shell::{Intent, IntentHandler},
+    tab_face::tool,
 };
-use browser_core::{
-    Downloads, address,
-    downloads::{Download, DownloadId, DownloadState},
-};
+use browser_core::{Command, Downloads};
 use fndn::{
-    ActiveTheme as _, Button, ButtonSize, ButtonVariant, Card, CardBody, EmptyState,
-    EmptyStateSize, Icon, IconName, InputGroup, PageHeader, Progress, ProgressSize, Shape,
-    TextField, TextFieldEvent, tokens,
+    ActiveTheme as _, Button, ButtonSize, ButtonVariant, Card, CardBody, Icon, IconName,
+    InputGroup, PageHeader, Shape, TextField, TextFieldEvent, tokens,
 };
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Entity, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
-const GLYPH: f32 = 20.;
-
-/// One download, as the page shows it.
-#[derive(Clone, Debug, PartialEq)]
-struct Row {
-    id: DownloadId,
-    name: SharedString,
-    /// The site it came from, when that is known.
-    site: Option<SharedString>,
-    status: SharedString,
-    state: DownloadState,
-    /// How far it has come, when that can be said.
-    progress: Option<f32>,
-    /// Its file is where it was saved, to be opened or shown there.
-    has_file: bool,
-    /// It ended without its file, and can be fetched again.
-    again: bool,
-    /// It is being received, and can be paused.
-    pausable: bool,
-    /// It waits, and can go on from what arrived.
-    resumable: bool,
-}
-
-impl Row {
-    fn of(download: &Download) -> Self {
-        Self {
-            id: download.id(),
-            name: download.name().into(),
-            site: download
-                .url()
-                .map(|url| address::site_of(url).to_string().into()),
-            status: download.status().into(),
-            state: download.state(),
-            progress: download.progress(),
-            has_file: download.has_file(),
-            again: download.again().is_some(),
-            pausable: download.can_pause(),
-            resumable: download.can_resume(),
-        }
-    }
-}
+/// The head of the panel, as tall as the notes' and the chat's.
+const HEAD: f32 = 44.;
 
 pub struct DownloadsPage {
+    /// Where the view is: the page or the panel. Never the card.
+    fit: Fit,
     search: Entity<TextField>,
     /// Every download, as the shell last gave them.
     rows: Vec<Row>,
     on_intent: Option<IntentHandler>,
+    /// The keys of the command that opens and closes the panel.
+    shortcut: Option<SharedString>,
 }
 
 impl DownloadsPage {
+    /// The page at `about:downloads`.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::made(Fit::Page, window, cx)
+    }
+
+    /// The panel beside the page.
+    pub fn panel(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::made(Fit::Panel, window, cx)
+    }
+
+    fn made(fit: Fit, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| TextField::new(window, cx).placeholder("Search downloads"));
         cx.subscribe(&search, |_, _, event, cx| match event {
             TextFieldEvent::Changed => cx.notify(),
         })
         .detach();
         Self {
+            fit,
             search,
             rows: Vec::new(),
             on_intent: None,
+            shortcut: None,
         }
     }
 
-    /// Shows the downloads as they are now. The page is drawn again only
+    /// Shows the downloads as they are now. The view is drawn again only
     /// when something of them changed.
     pub fn show(
         &mut self,
         downloads: &Downloads,
+        shortcut: Option<SharedString>,
         on_intent: IntentHandler,
         cx: &mut Context<Self>,
     ) {
         self.on_intent = Some(on_intent);
-        let rows: Vec<Row> = downloads.iter().map(Row::of).collect();
-        if rows != self.rows {
+        let rows = downloads_list::rows(downloads);
+        if rows != self.rows || shortcut != self.shortcut {
             self.rows = rows;
+            self.shortcut = shortcut;
             cx.notify();
         }
     }
@@ -110,7 +88,7 @@ impl DownloadsPage {
         self.search.update(cx, |search, cx| search.set_text("", cx));
     }
 
-    /// What a button of a row asks the shell for.
+    /// What a button asks the shell for.
     fn send(&self, intent: Intent) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
         let on_intent = self.on_intent.clone();
         move |_, window, cx| {
@@ -120,133 +98,29 @@ impl DownloadsPage {
         }
     }
 
-    fn row(&self, row: &Row, divided: bool, window: &mut Window, cx: &mut App) -> AnyElement {
-        let colors = cx.theme().colors();
-        let id = row.id as usize;
-        let under_way = row.state.is_under_way();
-        let small = |name: (&'static str, usize), icon: IconName, tip: &'static str| {
-            Button::new(name)
-                .icon(icon)
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::Xs)
-                .shape(Shape::Rounded)
-                .muted()
-                .tooltip(tip, None::<SharedString>)
-        };
-        let reveal = (row.state == DownloadState::Saved).then(|| {
-            small(
-                ("reveal-download", id),
-                IconName::FolderOpen,
-                "Show in folder",
-            )
-            .disabled(!row.has_file)
-            .on_click(self.send(Intent::RevealDownload(row.id)))
-        });
-        // A download being received pauses; one that waits goes on.
-        let pause = row.pausable.then(|| {
-            small(("pause-download", id), IconName::Pause, "Pause")
-                .on_click(self.send(Intent::PauseDownload(row.id)))
-        });
-        let resume = row.resumable.then(|| {
-            small(("resume-download", id), IconName::Play, "Resume")
-                .on_click(self.send(Intent::ResumeDownload(row.id)))
-        });
-        let again = row.again.then(|| {
-            small(
-                ("download-again", id),
-                IconName::ArrowClockwise,
-                "Download again",
-            )
-            .on_click(self.send(Intent::DownloadAgain(row.id)))
-        });
-        let dismiss = if under_way {
-            small(("cancel-download", id), IconName::X, "Cancel download")
-                .on_click(self.send(Intent::CancelDownload(row.id)))
-        } else {
-            small(("forget-download", id), IconName::X, "Remove from list")
-                .on_click(self.send(Intent::ForgetDownload(row.id)))
-        };
-        // The name opens the file, as a link would, while it is there.
-        let name = div()
-            .id(("download-name", id))
-            .min_w_0()
-            .truncate()
-            .font_weight(FontWeight::MEDIUM)
-            .when(!under_way && !row.has_file, |name| {
-                name.text_color(colors.ink_2)
-            })
-            .when(row.has_file, |name| {
-                fndn::focus::pressable(
-                    name,
-                    &("download-name", id).into(),
-                    tokens::RADIUS_CHIP,
-                    window,
-                    cx,
-                )
-                .cursor_pointer()
-                .hover(|name| name.underline())
-                .on_click(self.send(Intent::OpenDownload(row.id)))
-            })
-            .child(row.name.clone());
-        let about: SharedString = match &row.site {
-            Some(site) => format!("{site} · {}", row.status).into(),
-            None => row.status.clone(),
-        };
-        CardBody::new()
-            .divided(divided)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(tokens::SPACE_3))
-                    .child(
-                        Icon::new(downloads_panel::glyph(&row.name))
-                            .size(px(GLYPH))
-                            .color(colors.ink_3),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_w_0()
-                            .gap(px(tokens::SPACE_1))
-                            .child(name)
-                            .when(under_way, |column| {
-                                column.child(
-                                    Progress::new(("download-progress", id), row.progress)
-                                        .size(ProgressSize::Sm),
-                                )
-                            })
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(tokens::TEXT_XS))
-                                    .text_color(colors.ink_2)
-                                    .child(about),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .gap(px(2.))
-                            .children(reveal)
-                            .children(pause)
-                            .children(resume)
-                            .children(again)
-                            .child(dismiss),
-                    ),
-            )
-            .into_any_element()
+    /// The downloads the user looks for, with what they typed.
+    fn shown(&self, cx: &App) -> (Vec<&Row>, bool) {
+        let query = self.search.read(cx).text().to_string();
+        let searchable = downloads_list::searchable(self.rows.len(), &query);
+        // What was typed counts while its field shows.
+        let query = if searchable { query } else { String::new() };
+        let shown = self.rows.iter().filter(|row| row.matches(&query)).collect();
+        (shown, searchable)
     }
-}
 
-impl Render for DownloadsPage {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let any_ended = self.rows.iter().any(|row| !row.state.is_under_way());
-        // With no downloads at all, there is nothing to clear or search.
+    fn rows(&self, shown: &[&Row], window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+        let Some(on_intent) = self.on_intent.clone() else {
+            return Vec::new();
+        };
+        shown
+            .iter()
+            .map(|row| downloads_list::row(row, self.fit, &on_intent, window, cx))
+            .collect()
+    }
+
+    fn page(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let any_ended = self.rows.iter().any(Row::has_ended);
+        // With no downloads at all, there is nothing to clear.
         let empty = self.rows.is_empty();
         let mut header = PageHeader::new("Downloads");
         if !empty {
@@ -262,72 +136,152 @@ impl Render for DownloadsPage {
                     .on_click(self.send(Intent::ClearDownloads)),
             );
         }
-        let search = InputGroup::new("downloads-search", self.search.clone())
-            .start(IconName::MagnifyingGlass);
-        let query = self.search.read(cx).text().to_string();
-        let shown: Vec<&Row> = self
-            .rows
-            .iter()
-            .filter(|row| matches(&row.name, row.site.as_deref(), &query))
-            .collect();
+        let (shown, searchable) = self.shown(cx);
         let list = if shown.is_empty() {
-            let (title, hint) = if empty {
-                ("No downloads", "Files you download appear here.")
-            } else {
-                ("No downloads match", "Try another word.")
-            };
             Card::new()
-                .child(
-                    CardBody::new().child(
-                        EmptyState::new(title)
-                            .hint(hint)
-                            .icon(IconName::DownloadSimple)
-                            .size(EmptyStateSize::Block),
-                    ),
-                )
+                .child(CardBody::new().child(downloads_list::empty(!empty, Fit::Page)))
                 .into_any_element()
         } else {
             let last = shown.len() - 1;
             Card::new()
                 .children(
-                    shown
+                    self.rows(&shown, window, cx)
                         .into_iter()
                         .enumerate()
-                        .map(|(place, row)| self.row(row, place < last, window, cx)),
+                        .map(|(place, row)| CardBody::new().divided(place < last).child(row)),
                 )
                 .into_any_element()
         };
+        let search = searchable.then(|| {
+            InputGroup::new("downloads-search", self.search.clone())
+                .start(IconName::MagnifyingGlass)
+                .into_any_element()
+        });
         built_in_page::column(
+            window,
+            cx,
             "downloads-page",
-            if empty {
-                vec![header.into_any_element(), list]
-            } else {
-                vec![header.into_any_element(), search.into_any_element(), list]
-            },
+            [header.into_any_element()]
+                .into_iter()
+                .chain(search)
+                .chain([list])
+                .collect(),
         )
+        .into_any_element()
+    }
+
+    fn panel_view(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors();
+        let any_ended = self.rows.iter().any(Row::has_ended);
+        let head = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(tokens::SPACE_1))
+            .h(px(HEAD))
+            .pl(px(tokens::SPACE_3))
+            .pr(px(tokens::SPACE_2))
+            .child(
+                Icon::new(IconName::DownloadSimple)
+                    .size(px(15.))
+                    .color(colors.ink_2),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .pl(px(tokens::SPACE_1))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Downloads"),
+            )
+            .child(
+                tool("downloads-panel-page", IconName::ArrowSquareOut)
+                    .tooltip("Open as page", None::<SharedString>)
+                    .on_click(self.send(Intent::Run(Command::ShowAllDownloads))),
+            )
+            .child(
+                tool("downloads-panel-close", IconName::X)
+                    .tooltip("Close", self.shortcut.clone())
+                    .on_click(self.send(Intent::CloseDownloadsPanel)),
+            );
+        let (shown, searchable) = self.shown(cx);
+        let search = searchable.then(|| {
+            div()
+                .flex_none()
+                .px(px(tokens::SPACE_2))
+                .pb(px(tokens::SPACE_2))
+                .child(
+                    InputGroup::new("downloads-panel-search", self.search.clone())
+                        .start(IconName::MagnifyingGlass),
+                )
+        });
+        let body = if shown.is_empty() {
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .justify_center()
+                .px(px(tokens::SPACE_4))
+                .pb(px(HEAD))
+                .child(downloads_list::empty(!self.rows.is_empty(), Fit::Panel))
+                .into_any_element()
+        } else {
+            div()
+                .id("downloads-panel-list")
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .gap(px(tokens::SPACE_3))
+                .px(px(tokens::SPACE_3))
+                .pt(px(tokens::SPACE_1))
+                .pb(px(tokens::SPACE_3))
+                .children(self.rows(&shown, window, cx))
+                .into_any_element()
+        };
+        // Under the list, as under the card's: what clears what has ended.
+        let foot = any_ended.then(|| {
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .px(px(tokens::SPACE_3))
+                .py(px(tokens::SPACE_2))
+                .border_t_1()
+                .border_color(colors.line_soft)
+                .child(
+                    Button::new("downloads-panel-clear")
+                        .label("Clear list")
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Sm)
+                        .tooltip("Your files stay on your computer", None::<SharedString>)
+                        .on_click(self.send(Intent::ClearDownloads)),
+                )
+        });
+        div()
+            .id("downloads-panel")
+            .flex()
+            .flex_col()
+            .size_full()
+            .min_w_0()
+            .rounded(px(tokens::RADIUS_CARD))
+            .bg(colors.surface)
+            .overflow_hidden()
+            .text_size(px(tokens::TEXT_SM))
+            .text_color(colors.ink)
+            .child(head)
+            .children(search)
+            .child(body)
+            .children(foot)
+            .into_any_element()
     }
 }
 
-/// Whether a download named `name`, from `site`, is one of those the user
-/// looks for with `query`: every word of it is in the one or the other.
-fn matches(name: &str, site: Option<&str>, query: &str) -> bool {
-    let within = format!("{name} {}", site.unwrap_or_default()).to_lowercase();
-    query
-        .to_lowercase()
-        .split_whitespace()
-        .all(|word| within.contains(word))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::matches;
-
-    #[test]
-    fn a_download_is_found_by_its_name_or_its_site() {
-        assert!(matches("Report.pdf", Some("example.com"), ""));
-        assert!(matches("Report.pdf", Some("example.com"), "report"));
-        assert!(matches("Report.pdf", Some("example.com"), "EXAMPLE pdf"));
-        assert!(!matches("Report.pdf", Some("example.com"), "invoice"));
-        assert!(!matches("Report.pdf", None, "example"));
+impl Render for DownloadsPage {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        match self.fit {
+            Fit::Panel => self.panel_view(window, cx),
+            Fit::Page | Fit::Card => self.page(window, cx),
+        }
     }
 }

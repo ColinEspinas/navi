@@ -279,7 +279,7 @@ impl SessionsPage {
 }
 
 impl RenderOnce for SessionsPage {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let header = PageHeader::new("Saved sessions")
             .description("Tabs you saved to open again later.")
             .action(
@@ -310,7 +310,7 @@ impl RenderOnce for SessionsPage {
         for face in &self.sessions {
             children.push(self.card(face, cx));
         }
-        built_in_page::column("sessions-page", children)
+        built_in_page::column(window, cx, "sessions-page", children)
     }
 }
 

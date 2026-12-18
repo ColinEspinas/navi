@@ -172,7 +172,7 @@ pub const PLACES: &[Place] = &[
         section: Section::General,
         card: Some("Tabs"),
         name: "Put tabs to sleep",
-        words: &["sleeping tabs", "memory", "unload"],
+        words: &["sleeping tabs", "memory", "unload", "keep awake"],
     },
     Place {
         section: Section::General,

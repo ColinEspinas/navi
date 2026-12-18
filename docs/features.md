@@ -32,7 +32,9 @@ version see the [README](../README.md); for how it is built, see
   sidebar in over the page, which is not resized; it slides away 300 ms
   after the pointer left it, but not while one of its menus, the command
   bar its address opened, a panel, a dialog or a drag is under way. The
-  toggle sidebar key (`Ctrl+Shift+B`) shows and hides it at once. In the
+  toggle sidebar key (`Ctrl+S` as in Arc, or `Ctrl+Shift+B`; `⌘S` on a
+  Mac) shows and hides it at once; a page that saves with `Ctrl+S` keeps
+  it. In the
   tab strip and the compact row, "Hide the top bar" does the same with the
   bar at the top, from the window's top edge. Under reduced motion it fades
   instead of sliding.
@@ -43,8 +45,10 @@ version see the [README](../README.md); for how it is built, see
   letting go of `Ctrl` goes there. Escape puts the list away, Enter goes at
   once, and a click on a row goes to it. Only the favorites and the tabs of
   the space shown are listed. Settings → General → Tabs can have it go to the next tab of
-  the list instead; `Ctrl+Page Down` and `Ctrl+Page Up` always do. On a Mac
-  it is Control-Tab, as in Safari and Chrome.
+  the list instead; `Ctrl+Page Down` and `Ctrl+Page Up` always do, and so
+  do `Alt+Shift+↓` and `Alt+Shift+↑`, as Arc's `Ctrl+Alt` arrows (`⌥⌘↓`
+  and `⌥⌘↑` on a Mac, as in Arc). On a Mac it is Control-Tab, as in Safari
+  and Chrome.
 - The tabs are in the order the user gives them: a tab is dragged to another
   place among the others, in the sidebar or in the strip, and the others make
   room where it would land. Let go away from the tabs, it stays where it was,
@@ -67,14 +71,21 @@ version see the [README](../README.md); for how it is built, see
   the next awake tab is shown. Its row in the sidebar has a pin, and the
   close button in its place while the tab is awake or somewhere else. Gone
   elsewhere, its menu offers "Back to pinned address" and "Pin this
-  address". Closing the other tabs leaves it as it is. A tab is moved among
+  address". "Unpin and close" in its menu closes it for good; reopened,
+  it comes back pinned where it was. "Unpin" makes it an ordinary tab. Its
+  close button says "Back to pinned page" when hovered. Closing the other
+  tabs leaves it as it is. A tab is moved among
   those of its kind only, and a new tab opens after the pinned ones. The
   pinned tabs come back at every start, for a user who starts without their
   other tabs too.
 - Folders: the pinned tabs of a space can be put in folders, which hold
-  folders too, and stand for bookmarks. "New folder" makes one after the
-  pinned tabs of the space and has its name changed at once in its row;
-  letting a pinned tab go onto another makes a folder of the two. A pinned tab
+  folders too, and stand for bookmarks. "New folder" (in the command bar
+  and the sidebar's menu) makes one after the pinned tabs of the space;
+  "Move to" → "New folder" in a pinned tab's menu makes one where the tab
+  stands, with it; "New folder with 3 tabs" in the menu of pinned tabs
+  picked together makes one where the first stands, with all of them; and
+  letting a pinned tab go onto another makes a folder of the two. Each way,
+  the new folder's name is changed at once in its row. A pinned tab
   dragged over the middle of a folder goes into it, at its end; between two
   rows it goes after the row above, first in an open folder; past the last
   pinned row it goes out of every folder, last. A click opens or closes a
@@ -85,6 +96,43 @@ version see the [README](../README.md); for how it is built, see
   next tab, but the tab in view, which stays listed under it. In the
   sidebar each level is 26px further in, with a hairline down it; in the
   rail the levels close up. Folders cannot be dragged yet.
+- Drop target: while a tab is carried over the middle of a row it would be
+  let go onto (its middle half; the quarters at either end land it between
+  rows), the row is washed with the accent, edged with a 1px accent line,
+  and says what letting go does at its end, in small accent text: "New
+  folder" on a pinned tab, "New group" on another tab, "Add to group" on a
+  tab of a group or a group's row, "Add to folder" on a folder's row. Both
+  fade in and out over 150ms. The rail has no room for the words.
+- Groups: the tabs that are not pinned can be put in named groups, which
+  are their folders: a group's row is a folder's, with its caret, its name
+  and the hairline down its tabs, and opens, closes and is renamed as a
+  folder is. A group holds tabs only. It is made with "Move to" → "New
+  group" in a tab's menu (and the command "New group with tab", which has
+  no key), where the tab stands; with "Group 3 tabs" in the menu of tabs picked together,
+  where the first stands, all of them in their order; by letting a tab go
+  onto another, a group of the two where the second stood; or with "New
+  group" in the sidebar's menu, which opens a new tab in a new group after
+  the others. Each way, its name ("New group" until then) is changed at
+  once in its row. Let go onto a tab of a group, or a group's row, a tab
+  joins that group; between two of its tabs it is in it; past its last
+  row, at the top. A tab opened from a tab of a group joins it; one the
+  user opens goes last, in none. "Remove from group" in a grouped tab's
+  menu puts it right after its group. A group's menu has "Rename", "Pin
+  group", "Ungroup" (its tabs stay where they are, the group goes) and
+  "Close group", which closes its tabs with no question, each to be
+  reopened as a closed tab is, in its group when that still stands. A
+  group stays while one tab is left, and goes with its last. Its tabs
+  sleep, are archived and close as the others do. A tab pinned out of a
+  group leaves it; "Pin group" pins all of its tabs and makes it a folder
+  after the pinned tabs, with its name and as open as it was, a private
+  tab of it staying among the others (a private window has no "Pin
+  group"). A closed group hides its tabs from the sidebar, the strip and
+  the keys, but the tab in view. Moving a tab with the keys carries a
+  group of one tab along with it. Groups are saved with the session, and a
+  session saved before there were groups loads as it was.
+- The sidebar's menu: the other button beside the rows (under the last
+  one, or on the room that pushes the spaces down) asks for "New folder"
+  and "New group".
 - Live folders: a folder of a space that fills itself from a site's feed.
   "New live folder" (in the command bar, the space's menu and a folder's
   menu) asks for an address: a feed's, or a site's, whose page is read for
@@ -151,12 +199,16 @@ version see the [README](../README.md); for how it is built, see
   pages as they were. "New space" and "Rename space" ask for a name, an icon
   and a colour; "Delete space" closes the space's tabs, asking first when it
   has some, and they can be reopened as any closed tab. A window keeps its
-  last space. A tab goes to another space from its menu, or by being
-  dragged onto that space's mark in the sidebar. `Alt+Shift+Right` and
-  `Alt+Shift+Left` (`⌃⌥→` and `⌃⌥←` on a Mac) go to the next and previous
-  space, as Arc's `Ctrl+Alt` arrows do; a page that has its own use for them,
-  as a code editor, keeps them. New, rename and delete have no key; a mod
-  can give them some. A private window has no spaces: its
+  last space. A tab goes to another space from its menu ("Move to"), or by being
+  dragged onto that space's mark in the sidebar. A tab in a split asks, in
+  a small menu, whether its split goes too (it arrives there whole, laid
+  out as it was) or the tab alone; dragged with `Alt`, the split goes
+  without asking. `Alt+Shift+Right` and
+  `Alt+Shift+Left` (`⌥⌘→` and `⌥⌘←` on a Mac, as in Arc, or `⌃⌥→` and
+  `⌃⌥←`) go to the next and previous space, as Arc's `Ctrl+Alt` arrows do;
+  a page that has its own use for them, as a code editor, keeps them.
+  `Alt+1` to `Alt+9` (`⌃1` to `⌃9` on a Mac) go to a space by its place, as
+  in Arc. New, rename and delete have no key; a mod can give them some. A private window has no spaces: its
   tabs are one set. A session saved before there were spaces comes back as
   one space.
 - Favorites: a grid of site icons at the top of the sidebar, above the
@@ -175,9 +227,31 @@ version see the [README](../README.md); for how it is built, see
   the list, where it is let go, or from its menu ("Remove from
   favorites"), which puts it in the space shown after the pinned tabs. A
   private tab is never one, and a private window shows none.
+- Unread counts, as Arc and Search show them: a pinned tab or a favorite
+  whose page says in its title how much waits unread shows it. Read
+  (`browser_core::unread`): a count in brackets first ("(3) WhatsApp",
+  "(20+) Facebook", "[3] Inbox"), a dot first for something new with no
+  number ("• Discord"), "3 unread" anywhere ("Inbox · 3 unread", "(12
+  unread messages)"), a count in brackets last ("Telegram (3)"), and on
+  Gmail, Yahoo Mail, Outlook, Fastmail and Proton Mail a count after the
+  folder's name ("Inbox (1,234) - … - Gmail"). Not read, as a count could
+  be something else there: a year ("Dune (2021)"), a number in brackets in
+  the middle of a title on other sites ("Untitled document (1) - Google
+  Docs"), "(1/3)", "(007)", zero. A pinned tab's row shows the count at its
+  end, where the pin is, as fndn's sidebar rows show one (the close button
+  takes its place under the pointer), and its title without it; past 99 it
+  is "99+". A favorite's tile has it boxed in its top right corner. A closed
+  folder adds up what its tabs have, as a live folder shows a dot for its
+  unread posts. Something new with no number is that same dot, and in the
+  rail and the tab strip, where only the icon shows, a dot over its corner
+  says there is something. A tab that is not pinned shows its title as it
+  is, count and all. A tab asleep keeps the count its page told last,
+  faded as its icon is: no page is loaded to know more, so it is as of
+  when the tab last slept, and a pinned tab closed back to its pinned
+  address forgets it. Site settings turn it off for a site.
 - Web panels, as Vivaldi's and Edge's: a site kept at hand beside the
   page, whatever tab is in view. "Add this site as a panel" in the command
-  bar, "Add as panel" in a tab's menu, or the **+** under the panels adds
+  bar, or the **+** under the panels, adds
   the page in view. The panels' icons stand in a narrow strip on the right
   of the page; pressing one opens its panel in a column beside the page
   (400 pixels wide until its edge is dragged, from 320 to 720, the width
@@ -228,9 +302,9 @@ version see the [README](../README.md); for how it is built, see
   says so; one with a download under way is not moved. Saved passwords,
   history and the site permissions are the same in every space.
 - Sites a space claims: the same card has "Sites to open here", sites typed
-  with commas between them (`github.com, figma.com`), and a tab's menu has
-  "Always open github.com here" (and "Stop opening github.com here") when
-  the window has other spaces. A link of a claimed site that another program
+  with commas between them (`github.com, figma.com`), and a tab's menu has,
+  under "Move to", "Always open github.com here" (and "Stop opening
+  github.com here") when the window has other spaces. A link of a claimed site that another program
   hands over, and a new tab sent to one, open in the space that claims it;
   a site claims its subdomains, and when two spaces claim the same address,
   the one that names it most closely wins, then the first. A site is
@@ -239,10 +313,62 @@ version see the [README](../README.md); for how it is built, see
   anywhere. This is Arc's "Air Traffic Control", made simpler.
 - A tab's menu: the other button on a tab, in the sidebar or in the strip,
   opens the same kind of menu for that tab, which need not be the one in
-  view: reload it, duplicate it, pin or unpin it, add it to favorites,
-  copy its address, move it to another space, put it to sleep, close it,
-  or close every other tab that is not pinned. The tab in view is
-  duplicated with `Ctrl+Shift+K` too, as in Edge.
+  view. It holds what is done to a tab often: copy its address, duplicate
+  it, rename it; pin or unpin it, add it to favorites, split it, take it
+  out of its group, and "Move to", a sub-menu with the other spaces, a new
+  group (a new folder for a pinned tab) and its site claimed for its
+  space; mute it while its page plays, put it to sleep; close it, or close
+  every other tab that is not pinned. What cannot be done to the tab is
+  not shown. What is done now and then is in the command bar: reloading,
+  capturing, sharing as a QR code, adding as a panel, installing as an
+  app, keeping its site awake. The tab in view is duplicated with
+  `Ctrl+Shift+K` too, as in Edge.
+- A key for one tab acts on the tab pointed at, as in Arc: with the pointer
+  on a tab's row in the sidebar, on a favorite or on a tab of the strip,
+  the keys of "Close tab", "Duplicate tab", "Rename tab", "Pin or unpin
+  tab", "Toggle favorite", "Put tab to sleep", "Mute or unmute tab",
+  "Unsplit view", "Reload", "Reload without cache" and "Copy page address"
+  act on that tab rather than the one in view. While the sidebar's rows
+  have the keys, the row wearing the ring is the one pointed at. With the
+  pointer elsewhere, and from the command bar or a menu, they act on the
+  tab in view. The rules are in [keyboard.md](keyboard.md).
+- Picking several tabs, as in Arc and Zen: a click with `Ctrl` held (`Cmd`
+  on a Mac) on a tab's row in the sidebar, or on a tab of the strip, picks
+  it, or lets it go again; the first tab picked is picked with the tab in
+  view. A click with `Shift` held picks the tabs from the last one clicked
+  to that one, in the order the list shows them, through the open folders;
+  with `Ctrl` and `Shift`, those join the tabs picked already. Neither goes
+  to the tab. The tabs picked are washed with the accent, the tab in view
+  among them keeping its fill. A plain click on a tab lets them all go, and
+  goes to it; so does Escape, and so does going to another space. A tab
+  that closes, goes to another space, becomes a favorite or is hidden in a
+  folder that closes is let go; the tab in view alone is no selection. The
+  favorites are not picked. Nothing of it is kept. On a tab picked with
+  others:
+  - Its menu is about all of them: "Copy addresses" (one a line),
+    "Duplicate", "Pin" (or "Unpin" when all are pinned), "Add to
+    favorites", "Open in split view", "Group 3 tabs" (or "New folder with 3
+    tabs" when all are pinned; neither when they are of both kinds), "Move
+    to" each other space, "Mute" (or "Unmute" when all are muted), "Put to
+    sleep", "Close 3 tabs". "Open in
+    split view" shows two to four tabs of one kind in a split of their
+    own, in their order; more are refused with a notice. A tab that is not
+    picked has its own menu, as before.
+  - The keys of "Close tab", "Duplicate tab", "Pin or unpin tab", "New
+    group with tab", "Toggle favorite" (which adds them), "Put tab to sleep", "Mute or unmute tab",
+    "Reload", "Reload without cache" and "Copy page address" act on all of
+    them when the tab they would act on, pointed at or in view, is one of
+    them. "Rename tab" and "Unsplit view" stay about that tab alone.
+  - Dragged, it takes the others along: they turn faint, and the tab
+    carried shows how many go. Let go among the tabs, they stand together
+    where it lands, in their order: next to a pinned tab they are pinned,
+    in its folder, and next to another they are unpinned (a private tab is
+    never pinned, and stays where it was). Let go on a space's mark, they
+    all go to that space; among the favorites, they all become favorites.
+    Over the page area, two to four tabs of one kind are shown in a split
+    of their own, the tinted frame covering the whole area while they are
+    carried; more, or tabs of both kinds, are refused with a notice. A
+    selection is not let go into one pane of a split.
 - Renaming a tab, as in Arc and Zen: "Rename" in a tab's menu, a double
   click on its row, or the "Rename tab" command for the tab in view. In the
   sidebar the row becomes the field, the name all selected; Enter keeps it,
@@ -275,6 +401,13 @@ version see the [README](../README.md); for how it is built, see
   tab, awake or asleep. "Put tab to sleep", in the command bar or a tab's
   menu, puts one to sleep at once; the tab in view goes to the one after it
   first. One that would lose something stays awake, and says so.
+- A site can be kept awake: "Keep tabs awake" in its site settings, or
+  "Keep this site awake" in the command bar, for the site of the tab in
+  view (run again, it lets the site sleep).
+  Its tabs then never go to sleep by themselves, in any space or window;
+  the user can still put one to sleep, and one asleep wakes as any other
+  when it is gone to. It is kept with the site's other settings, in the
+  profile; a private tab's site is not kept awake.
 - Tabs are archived by themselves: a tab not seen for as long as Settings →
   General → "Archive tabs after" says (never, 12 hours, a day, a week or a
   month) is closed and kept in the archive. A new profile archives after a
@@ -321,13 +454,27 @@ version see the [README](../README.md); for how it is built, see
   tab's menu shows that tab at the end of the split in view, or on the
   right of the tab in view; "Split with new tab" in the menu of the tab in
   view, or the "Split view" command (`Alt+Shift+V`), shows a new tab there,
-  with the command bar open in it. A tab dragged from the sidebar or the
-  tab strip over the page joins the tabs in view at the edge it is let go
-  nearest: at their side from the left or the right, over or under them
-  from the top or the bottom. While it is carried, a tinted frame shows
-  where its pane would be, gliding from edge to edge (only fading with
-  reduced motion); a fourth tab let go across a line of three makes the
-  grid, and over a full split nothing is shown. Two open from the tab that
+  with the command bar open in it. The bar offers the tabs of the space
+  that can go in that pane first ("Put in split view"; not the tabs
+  already in the split, the favorites, nor the tabs of the other kind,
+  pinned or not), and narrows them as the user types: choosing one puts
+  it in the pane, and the new tab goes, leaving nothing to reopen. A tab
+  of another split leaves it. Typing an address or a search opens it in
+  the new tab as before. A tab dragged from the sidebar or the
+  tab strip over the page joins the tabs in view, as in Arc and Zen, by
+  the edge of the pane it is let go nearest: over a page alone, at its
+  side from the left or the right, over or under it from the top or the
+  bottom; over a pane of a split, beside that pane on that side, along
+  the split's line (the left or right half of a pane in a row, the top or
+  bottom of one in a column), or at that end of the split across it. A
+  fourth tab let go across a line of three makes the grid. A tab of the
+  split moves to where it is let go, and in a grid changes places with
+  the pane it is let go on; a tab of another split leaves it. While it is
+  carried, a tinted frame shows where its pane would be, gliding from
+  place to place (only fading with reduced motion). Where it cannot join
+  nothing is shown, and letting it go there says why: the split is full,
+  a favorite can't be split, a tab of another space or of the other kind
+  (pinned or not) can't join. Two open from the tab that
   was alone, and close back to one, in one move; each page is put in its
   place once its frame is there. A divider between each two panes resizes
   them, down to a size a page can still be read in, and a double click on
@@ -336,8 +483,24 @@ version see the [README](../README.md); for how it is built, see
   the keys, the address field, zoom, find, the commands and a peek are its
   own, and a press in another pane moves there. Going to any of its tabs
   shows them all; going to another tab leaves the split as it is. They
-  stand together in the sidebar and the tab strip, framed as one, and move
-  together. "Remove from split view" in the menu of a tab of a split of
+  stand together in the sidebar and the tab strip, framed as one, in the
+  order of their panes. In the sidebar, a tab of the split dragged to
+  another place among its rows moves its pane there, with its size; a tab
+  of the space dragged in between two of them, or to either end of them
+  leaning towards them, joins the split there, a tab of another split
+  leaving it: the empty place where it would land opens inside the frame,
+  and the frame closes up again when it is carried back out. A split that
+  is full keeps its frame shut, and a tab let go over it lands before or
+  after it, by the end nearer. A tab of the split dragged out of its rows
+  leaves it, the others staying together while they are two or more; the
+  tab the user is on stays the one they are on. Among the pinned tabs, the
+  middle of a split's row still makes a folder, as any pinned row's does.
+  A tab of a split that is closed and reopened goes back in it, beside the
+  tab it stood by, or makes the split again with that tab when the split
+  ended.
+  With `Alt` (`⌥` on a Mac) held, the drag moves the whole split instead,
+  as dragging in the tab strip and "Move tab earlier" and "Move tab later"
+  do. "Remove from split view" in the menu of a tab of a split of
   three or more takes that tab out and leaves the others together, a grid
   becoming a row; "Unsplit view" in the menu of any, or the "Unsplit view"
   command (`Alt+Shift+U`), shows them one at a time again. Closing one,
@@ -542,8 +705,8 @@ version see the [README](../README.md); for how it is built, see
   panel's switch turns off, **Share** saves as a `.zip` in the downloads,
   and the bin deletes. A restyle covers the site's subdomains, as any
   mod's styles do.
-- Capture: the **Capture page** command, `Ctrl+Shift+S` (`⌘⇧S` on a Mac)
-  or **Capture** in a tab's menu lays a layer over the page, dimmed, with a
+- Capture: the **Capture page** command, or `Ctrl+Shift+S` (`⌘⇧S` on a
+  Mac), lays a layer over the page, dimmed, with a
   crosshair: dragging over it marks an area, with its size in pixels beside
   it, which is captured when the button is let go. The bar at its top
   captures what of the page is in view, or the whole page from its top,
@@ -553,7 +716,7 @@ version see the [README](../README.md); for how it is built, see
   folder, listed with the downloads, then **Show** finds it in its folder;
   **Copy** puts it on the clipboard. Nothing is kept of a picture that is
   not saved, and one saved from a private tab is not listed.
-- Share as QR code: the command, or the item in a tab's menu, shows the
+- Share as QR code: the command shows the
   page's address as a QR code in a card at the page's corner, the address
   under it; **Save image** keeps it as a PNG in the Downloads folder. Only a
   web address (`http` or `https`) is shared so, and one too long for a
@@ -565,13 +728,17 @@ version see the [README](../README.md); for how it is built, see
   which the session restores and the history does not keep.
 - The usual keys while a page has the keyboard: close, reopen, next and
   previous tab, tab by number, back, forward, reload, zoom, print, developer
-  tools. A page that has its own use for `Ctrl+P`, `Ctrl+D`, `Ctrl+U`,
-  `Ctrl+O`, `Ctrl+Shift+K`, `Ctrl+Shift+S`, Escape or the keys that find
-  keeps it.
+  tools. A page that has its own use for `Ctrl+S`, `Ctrl+P`, `Ctrl+D`,
+  `Ctrl+U`, `Ctrl+O`, `Ctrl+Shift+K`, `Ctrl+Shift+S`, Escape or the keys
+  that find keeps it. Every key is listed in [keyboard.md](keyboard.md),
+  with where it comes from.
   While a page loads, the button that reloads stops it instead; on a Mac
   `⌘.` stops it too. A PC has no key for it: Escape closes the peek.
-- A PC gives with `Alt+Shift` what a Mac gives with `⌃⌥` (split view, the
-  spaces): `Ctrl+Alt` is `AltGr` on many keyboards.
+- A PC gives with `Alt+Shift` what a Mac gives with `⌃⌥` (split view,
+  picture in picture) and what Arc gives with `Ctrl+Alt` (the arrows that
+  go from tab to tab and space to space): `Ctrl+Alt` is `AltGr` on many
+  keyboards. On AZERTY the number row's keys give `Ctrl+1` to `Ctrl+9` as
+  their digits.
 - Everything works without a mouse. `F6` and `Shift+F6` give the keys to
   the next or previous area (the page, the sidebar's rows, the address);
   `Alt+Shift+T` (`⌘⌥S` on a Mac) gives them to the sidebar. There the
@@ -608,7 +775,8 @@ version see the [README](../README.md); for how it is built, see
   to, when what played ends or when its page goes.
 - Picture in picture: a page's own button works, and the video plays on in
   a window of its own over the others. "Picture in picture" in the command
-  bar does it for the page in view, with no button of the page: the largest
+  bar, or `Alt+Shift+P` (`⌃⌥P` on a Mac), does it for the page in view,
+  with no button of the page: the largest
   video that plays, in the page or in a frame of the page's site (a video
   embedded from another site is out of reach). The command run again, or
   the window's own button, brings it back.
@@ -648,7 +816,9 @@ version see the [README](../README.md); for how it is built, see
   settings, set for the site's origins in every request context the pages
   use; autoplay, "Block sound" (Chromium's rule: what plays by itself
   starts muted) or "Block" (nothing starts before the user interacts with
-  the page, by a script run in each document of the site); and Ask, Allow
+  the page, by a script run in each document of the site); whether its
+  tabs are kept awake (see the tabs that sleep); the unread count on its
+  pinned tabs and favorites, on or off; and Ask, Allow
   or Block for notifications, the camera, the microphone and the location,
   the decisions the prompt keeps. A change to JavaScript, pop-ups or
   autoplay loads the page again. "Clear site data" asks once more in place,
@@ -799,11 +969,24 @@ version see the [README](../README.md); for how it is built, see
 ## Downloads
 
 - Downloads: a file a page gives is saved in the Downloads folder, under a
-  name that takes no other file's place. A button beside the address shows
-  how far the files have come, and its list (`Ctrl+J`) says the size and the
-  time left of each, pauses, resumes or stops one, or shows one in its
-  folder. A tab opened for
-  a file alone closes by itself. The list is kept between runs, in
+  name that takes no other file's place. A tab opened for a file alone
+  closes by itself.
+- The list of downloads is one list, shown three ways: in a card that drops
+  from the button beside the address, which shows how far the files have
+  come; in a panel beside the page, as wide as a web panel and resized the
+  same way ("Downloads", `Ctrl+J`, `⌥⌘L` on a Mac, as in Chrome and Safari;
+  "See all downloads" in the card); and on a page of its own
+  (`about:downloads`, "All downloads", or the panel's button). Each row
+  says the size and the time left, or how it ended, and the site it came
+  from; its name opens the file with the program the system has for it, and
+  its buttons pause, resume or stop it, show the file in its folder, fetch
+  it again or take it out of the list. "Clear list" takes out every one that
+  ended; the files stay. With six downloads or more, a field narrows the
+  list by name or site. The panel takes the place of a web panel or the
+  notes, and has the keys when a key opened it: `Tab` goes through it,
+  Escape gives the keys back to the page and the panel stays; `Ctrl+J`
+  again puts it away. Where a page has the whole window, `Ctrl+J` opens the
+  page instead. The list is kept between runs, in
   `downloads.json` in the profile: the last hundred downloads, with where
   their files are and how they ended. Where one came from is kept only while
   it is needed: for one that ended without its file, and never for a private
@@ -847,7 +1030,10 @@ version see the [README](../README.md); for how it is built, see
   action under the highlight. In a menu the arrows move, Home and End go to
   the first and the last action, a letter goes to the next action that
   starts with it, Enter or Space takes the action and Escape closes the
-  menu. A menu closes when the window is no longer the one in front, or is
+  menu. An action with a caret opens a sub-menu beside it, when the pointer
+  rests on it or Right is pressed; Left or Escape closes it. The pointer
+  can cross other actions on its way to the sub-menu for a quarter of a
+  second without closing it. A menu closes when the window is no longer the one in front, or is
   made another size.
 - The browser's own text fields (the command bar, the find bar, the search
   of the history, what a prompt asks to be typed) have the menu of a field
@@ -1129,7 +1315,9 @@ macOS: see [architecture.md](architecture.md).
   from other apps open in** chooses between **A small window** and **A new
   tab**: a new profile starts with the small window, a profile from before
   it with the new tab. "New mini window" in the command bar opens one on
-  nothing yet, its command bar open; it has no key, which a mod can give.
+  nothing yet, its command bar open; on a Mac `⌥⌘N` does, as Arc's. A PC
+  has no key for it, as Arc there has no Little Arc and its key would hold
+  `Ctrl+Alt`, which is `AltGr`; one can be given in the settings.
 - On macOS the system gives links to the running browser the same way,
   whether they start it or come while it runs.
 - Settings → General → Startup says whether Navi is the default browser,
@@ -1140,8 +1328,7 @@ macOS: see [architecture.md](architecture.md).
 
 ## Installed apps
 
-- "Install this site as an app" in the command bar, or **Install as app…**
-  in a tab's menu, opens a card for the site of the tab: its icon, a
+- "Install this site as an app" in the command bar opens a card for the site of the tab: its icon, a
   **Name** field and **Separate sign-ins**, then **Install**. Private tabs
   and the browser's own pages cannot be installed. The name offered is the
   web app manifest's `name` (or `short_name`), else the page's title. The
@@ -1192,6 +1379,25 @@ macOS: see [architecture.md](architecture.md).
 - The profile, the mods and the settings are never touched. A build made
   by hand, an application still in its disk image, or one in a folder it
   may not write to says so and does not update.
+
+## What's new
+
+- `about:whats-new` tells what each version changed, the newest first: a
+  card with the version and its date, and for each change a title, one
+  plain line and, when there is one, a picture with rounded corners. The
+  versions before it are folded under **Earlier versions**, each opened by
+  its row.
+- The first start after an update tells "Updated to 0.2.0" over the page
+  in view for ten seconds, with a **What's new** button that opens the
+  page. It is told once, in the main window, a second and a half after it
+  opens, and stays as the user goes from tab to tab. A new profile is not
+  told: the welcome covers it. The profile keeps the version that last ran
+  on it in `last-version.json`; one that has none was last run by a
+  version that kept none, and is told.
+- "What's new" in the command palette shows the page, and so does **What's
+  new** beside the version in **Settings → General → Updates**.
+- The notes are `crates/app/assets/whats-new/releases.json`, the pictures
+  beside it, built into the browser: see [releasing.md](releasing.md).
 
 ## Importing from another browser
 

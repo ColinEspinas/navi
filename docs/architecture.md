@@ -24,7 +24,9 @@ A few rules hold the design together:
   function `browser_core::pages::plan`.
 - **One path for every key.** A key becomes a `Chord` whether it came from the
   UI toolkit or from a page, the keymap turns it into a `Command`, and
-  `Shell::run` runs it.
+  `Shell::run` runs it. A key's command about one tab is given the tab the
+  user points at, when it is not the active one (`crate::aimed_tab`), or
+  every tab picked with it (`browser_core::tab_selection`).
 - **The engine is asked, never driven.** Every request to the engine is queued
   and carried out when the engine is pumped from the top of the event loop, so
   the shell can call it from anywhere. Placing the visible page is the one

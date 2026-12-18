@@ -8,12 +8,15 @@
 //! the rows narrow to squares. The page beside it follows its edge. The rows
 //! share one highlight that glides with the pointer; the active tab's row is
 //! filled, and a row that is pressed takes the same fill. A tab that opens
-//! makes its room, and one that closes gives it back.
+//! makes its room, and one that closes gives it back. A click with `Ctrl`
+//! or `Shift` held picks tabs together (see [`browser_core::TabSelection`]):
+//! their rows are washed with the accent.
 //! The pinned tabs come first, and a hairline rules them off from the others
 //! while there are both. A pinned tab's row has a pin where the others have
 //! their close button. A tab is dragged to another place among those of its
 //! kind, as [`tab_drag`](crate::tab_drag) has it: the others make room where
-//! it would land.
+//! it would land. The rows of a split are framed as one; a tab carried in
+//! among them has its place framed with them, and goes in the split there.
 //!
 //! The favorites stand over the tabs, the same in every space: see
 //! [`favorites_grid`].
@@ -30,18 +33,18 @@
 use crate::{
     address_field::AddressField,
     context_menu,
-    downloads_panel::DownloadsButton,
+    downloads_button::DownloadsButton,
     favorites_grid,
     link_drop::{self, LinksOver},
     media_row::{self, MediaRow},
     mod_view::ModViews,
     navigation::{self, NavButtons, shortcut},
     shell::{Intent, IntentHandler},
-    sidebar_folders::{self, Item, Pinned},
+    sidebar_folders::{self, Item, Onto, Outline},
     sidebar_live::{self, LiveFace},
     space_bar::{self, SpaceBar, Spaces},
-    tab_drag::{self, Group, Row, Slots, TabDrag},
-    tab_face::{SplitEnd, TOOL, TabFace, tool},
+    tab_drag::{self, Group, Row, Slots, SplitRows, TabDrag},
+    tab_face::{SplitEnd, TOOL, TabFace, pick_of, tool},
     tab_name::{self, TabNameAsk},
     tab_strip::{moved, scroll_showing},
     update_button::UpdateButton,
@@ -50,15 +53,17 @@ use crate::{
 use browser_core::{Command, Keymap, TabId, settings::Side};
 use fndn::{
     ActiveTheme as _, Button, ButtonSize, ButtonVariant, Elevated as _, GlideList, Icon, IconName,
-    Kbd, KbdVariant, Shape, TextField, Tooltip, elevation, focus_ring,
+    Kbd, Shape, TextField, Tooltip, elevation, focus_ring,
     motion::{self, Present, Timing, faded, mix},
     tokens,
 };
+use std::{collections::HashMap, rc::Rc};
+
 use gpui::{
     AnyElement, App, AppContext as _, Axis, ClickEvent, ElementId, EmptyView, Entity, FocusHandle,
-    FontWeight, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, RenderOnce,
-    ScrollHandle, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window,
-    div, point, prelude::FluentBuilder as _, px,
+    FontWeight, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels,
+    Point, RenderOnce, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Window, anchored, deferred, div, point, prelude::FluentBuilder as _, px,
 };
 
 /// The widths of the sidebar: open as it comes, the least and the most the
@@ -86,6 +91,8 @@ const GLYPH_BOX: f32 = 20.;
 pub(crate) const GLYPH: f32 = 16.;
 /// The close button of a tab's row: the smallest of fndn's buttons.
 const CLOSE: f32 = 24.;
+/// The room between the icon, the title and the buttons of a row.
+const ITEM_GAP: f32 = 6.;
 /// The pin of a pinned tab's row, which stands where a close button would:
 /// as large as that button's glyph.
 const PIN: f32 = 14.;
@@ -99,6 +106,11 @@ pub struct Sidebar {
     /// A bar runs above the sidebar, which then needs no room of its own at
     /// the top.
     under_top_bar: bool,
+    /// It lies over the page, as a card of its own: see [`Sidebar::floating`].
+    floating: bool,
+    /// How far below its top and above its foot the page beside it starts
+    /// and ends: its edge's handle keeps to the page's side.
+    page_span: (f32, f32),
     /// The system's own window buttons are over the sidebar's top left
     /// corner: it keeps their room free above what it holds.
     lights: bool,
@@ -119,8 +131,8 @@ pub struct Sidebar {
     tabs: Vec<TabFace>,
     /// The favorites, over the tabs of every space.
     favorites: Vec<TabFace>,
-    /// The outline of the pinned tabs, with their folders.
-    pinned: Option<Pinned>,
+    /// The outlines of the tabs, with their folders and groups.
+    outline: Option<Outline>,
     /// The live folders of the space shown, over the pinned tabs.
     live_folders: Vec<LiveFace>,
     /// Links dragged over the window, which land among the tabs.
@@ -275,6 +287,8 @@ impl Sidebar {
     pub fn new(tabs: Vec<TabFace>, keymap: &Keymap, on_intent: IntentHandler) -> Self {
         Self {
             under_top_bar: false,
+            floating: false,
+            page_span: (0., 0.),
             lights: false,
             folded: false,
             width: WIDTH,
@@ -285,7 +299,7 @@ impl Sidebar {
             update: None,
             tabs,
             favorites: Vec::new(),
-            pinned: None,
+            outline: None,
             live_folders: Vec::new(),
             links_over: None,
             toggle: shortcut(keymap, Command::ToggleSidebar),
@@ -348,6 +362,23 @@ impl Sidebar {
         self
     }
 
+    /// It lies over the page, as a card with its own edge: its corners
+    /// are rounded as the card's, and the room above its first row and
+    /// below its last is as wide as the room beside the buttons there,
+    /// which the rail centres, so that they sit as far from each edge of the
+    /// card's corners.
+    pub fn floating(mut self, floating: bool) -> Self {
+        self.floating = floating;
+        self
+    }
+
+    /// The page beside it starts `top` below the sidebar's top and ends
+    /// `bottom` above its foot.
+    pub fn page_span(mut self, top: f32, bottom: f32) -> Self {
+        self.page_span = (top, bottom);
+        self
+    }
+
     /// The system draws its own window buttons over the sidebar's top left
     /// corner: the sidebar keeps their room free above what it holds.
     pub fn lights(mut self, lights: bool) -> Self {
@@ -388,10 +419,10 @@ impl Sidebar {
         self
     }
 
-    /// The outline of the pinned tabs, with their folders: without it, the
-    /// pinned tabs are listed as they come.
-    pub fn pinned(mut self, pinned: Pinned) -> Self {
-        self.pinned = Some(pinned);
+    /// The outlines of the tabs, with their folders and groups: without
+    /// them, the tabs are listed as they come, the pinned ones first.
+    pub fn outline(mut self, outline: Outline) -> Self {
+        self.outline = Some(outline);
         self
     }
 
@@ -425,6 +456,8 @@ impl RenderOnce for Sidebar {
         let colors = cx.theme().colors();
         let Self {
             under_top_bar,
+            floating,
+            page_span,
             lights,
             folded,
             width,
@@ -435,7 +468,7 @@ impl RenderOnce for Sidebar {
             update,
             tabs,
             favorites,
-            pinned,
+            outline,
             live_folders,
             links_over,
             toggle,
@@ -523,7 +556,9 @@ impl RenderOnce for Sidebar {
                 div()
                     .flex_none()
                     .opacity(fold.copy)
-                    .child(Kbd::new(keys).variant(KbdVariant::Plain)),
+                    // Keycaps, as the command bar and the new tab page
+                    // show the keys.
+                    .child(Kbd::new(keys)),
             )
         })
         .when(new_tab_keyed, |row| {
@@ -534,7 +569,7 @@ impl RenderOnce for Sidebar {
         // Every pinned tab of the space, those a closed folder holds too.
         let pinned_tabs = tabs.iter().filter(|tab| tab.pinned).count();
         let under_menu = tabs.iter().any(|tab| tab.under_menu);
-        let items = sidebar_folders::items(tabs, pinned.as_ref(), under_menu);
+        let items = sidebar_folders::items(tabs, outline.as_ref(), under_menu);
         // The order the rows are in, which a drag changes only when its tab
         // is let go, and that of the tabs among them.
         let rows_in_order: Vec<Row> = items.iter().map(Item::row).collect();
@@ -544,6 +579,21 @@ impl RenderOnce for Sidebar {
             .map(|tab| tab.id)
             .collect();
         let pinned_rows = items.iter().filter(|item| item.pinned()).count();
+        let grouped = outline.as_ref().is_some_and(Outline::has_groups);
+        // Among groups, links land by where the rows' tabs are.
+        let link_positions = match grouped {
+            true => sidebar_folders::link_positions(&items[pinned_rows..], pinned_tabs),
+            false => Vec::new(),
+        };
+        // What letting a carried tab go onto each row would do.
+        let onto_labels: HashMap<Row, &'static str> = items
+            .iter()
+            .map(|item| (item.row(), item.onto_label()))
+            .collect();
+        let splits = split_rows(items.iter().map(|item| {
+            item.tab()
+                .map_or((None, false), |face| (face.split, face.split_room))
+        }));
         // Each space has its own list: going to another changes all of it
         // at once, and its tabs turn in.
         let turn = spaces.as_ref().map_or(space_bar::Turn::STILL, |spaces| {
@@ -597,9 +647,17 @@ impl RenderOnce for Sidebar {
             // Links that land first among the others open after every
             // pinned tab.
             others_from: pinned_tabs,
-            // With folders, a pinned tab let go onto another row makes a
-            // folder of the two, or goes into that folder.
-            onto: pinned.is_some().then_some(0),
+            link_positions,
+            // A pinned tab let go onto another row makes a folder of the
+            // two, or goes into that folder; another tab makes a group, or
+            // goes into that group.
+            onto: match outline.is_some() {
+                true => vec![0, 1],
+                false => Vec::new(),
+            },
+            // A tab let go among the rows of a split goes in it, and one
+            // of a split let go out of them leaves it.
+            splits,
         };
         let drag = TabDrag::of("sidebar-drag", &rows_in_order, &slots, window, cx);
         link_drop::keep_list(&slots);
@@ -616,7 +674,21 @@ impl RenderOnce for Sidebar {
                 cx,
             ))
         });
+        // The tabs of each split, in their order, for a split carried whole
+        // to be drawn whole under the pointer.
+        let splits = split_faces(tabs.iter().filter_map(|row| row.item.tab()));
+        // The others of a split carried whole by one of its tabs go with it.
+        let whole_along: Vec<TabId> = drag
+            .carries_whole_split()
+            .and_then(|tab| splits.get(&tab))
+            .map(|faces| faces.iter().map(|face| face.id).collect())
+            .unwrap_or_default();
         drag.arrange(&mut tabs, |row| !row.leaving);
+        // A tab picked with others, carried, takes them along.
+        let carrying_picked = tabs
+            .iter()
+            .filter_map(|row| row.item.tab())
+            .any(|tab| tab.picked && drag.carries(tab.id));
         // The row a carried tab would be let go onto.
         let onto = drag.onto().and_then(|row| rows_in_order.get(row).copied());
 
@@ -627,6 +699,12 @@ impl RenderOnce for Sidebar {
             .map(|row| (row.item.pinned(), row.presence))
             .collect();
         let Rows { tops, rule } = rows(&drawn);
+        // Where the rows end, the one that opens a tab among them: the
+        // sidebar's menu is asked for past it.
+        let rows_end = tops
+            .last()
+            .zip(drawn.last())
+            .map_or(0., |(top, (_, presence))| top + PITCH * presence);
         let last = tabs.len().saturating_sub(1);
         let place = tabs
             .iter()
@@ -691,7 +769,13 @@ impl RenderOnce for Sidebar {
             // How far from its place the row is, while a drag has the rows
             // travel to theirs.
             let offset = drag.offset(key("tab-place"), top, window, cx);
-            let is_onto = onto == Some(item.item.row());
+            let is_onto = Onto {
+                now: onto == Some(item.item.row()),
+                says: onto_labels
+                    .get(&item.item.row())
+                    .copied()
+                    .unwrap_or_default(),
+            };
             let Present {
                 item,
                 presence: shown,
@@ -699,14 +783,28 @@ impl RenderOnce for Sidebar {
             } = item;
             let row = match item {
                 _ if view.is_some_and(|view| !view.is_near(top)) => div().into_any_element(),
-                Item::Tab { face, .. } if drag.carries(face.id) => landing_place(cx),
-                Item::Tab { face, depth } => {
+                // Its place stands in the split it would go in.
+                Item::Tab { face, .. } if drag.carries(face.id) => {
+                    let end = drag.split_end(Row::Tab(face.id), None);
+                    in_split(landing_place(face.key("tab-landing"), cx), end, cx).into_any_element()
+                }
+                Item::Tab { mut face, depth } => {
+                    // While a tab is carried, the rows of a split close up
+                    // on its place, or open to take it in.
+                    face.split = drag.split_end(Row::Tab(face.id), face.split);
+                    face.carried_along = (carrying_picked && face.picked)
+                        || (whole_along.contains(&face.id) && !drag.carries(face.id));
+                    let mates = splits.get(&face.id).cloned();
                     let tab = Present {
                         item: face,
                         presence: shown,
                         leaving,
                     };
-                    let row = tab_row(tab, fold, is_onto, &drag, on_intent.clone(), window, cx);
+                    let around = Around {
+                        onto: is_onto,
+                        mates,
+                    };
+                    let row = tab_row(tab, around, fold, &drag, on_intent.clone(), window, cx);
                     // A tab a folder holds is a level further in.
                     div()
                         .relative()
@@ -749,6 +847,18 @@ impl RenderOnce for Sidebar {
         // Room that pushes what follows to the foot leaves the list only
         // the room its tabs need.
         let spaced = blocks.iter().any(|block| matches!(block, Block::Spacer));
+        let rows_end = rows_end + if new_tab_in_list { PITCH } else { 0. };
+        // Past the rows, the other button asks for the sidebar's menu.
+        let beside_rows = {
+            let (scroll, on_intent) = (scroll.clone(), on_intent.clone());
+            move |at: Point<Pixels>, window: &mut Window, cx: &mut App| {
+                let list = scroll.bounds();
+                let along = f32::from(at.y - list.top() - scroll.offset().y);
+                if along >= rows_end {
+                    on_intent(Intent::OpenSidebarMenu(at), window, cx);
+                }
+            }
+        };
         let list = drag.landing_on(
             div()
                 .id("tabs")
@@ -760,6 +870,7 @@ impl RenderOnce for Sidebar {
                 .overflow_y_scroll()
                 .track_scroll(&scroll)
                 .relative()
+                .map(|list| context_menu::asking(list, under_menu, beside_rows))
                 .child(
                     div()
                         .relative()
@@ -773,7 +884,7 @@ impl RenderOnce for Sidebar {
             on_intent.clone(),
             sidebar_folders::landed(
                 &rows_in_order,
-                pinned.as_ref().map_or(&[], |pinned| &pinned.rows),
+                outline.as_ref().unwrap_or(&Outline::default()),
                 pinned_tabs,
             ),
         );
@@ -828,12 +939,18 @@ impl RenderOnce for Sidebar {
                         .room(inside)
                         .into_any_element()
                 }),
-                Block::Spacer => Some(
-                    div()
+                // Beside the rows, the other button asks for the
+                // sidebar's menu.
+                Block::Spacer => Some({
+                    let on_intent = on_intent.clone();
+                    let spacer = div()
                         .id(ElementId::named_usize("sidebar-spacer", at))
-                        .flex_1()
-                        .into_any_element(),
-                ),
+                        .flex_1();
+                    context_menu::asking(spacer, under_menu, move |at, window, cx| {
+                        on_intent(Intent::OpenSidebarMenu(at), window, cx)
+                    })
+                    .into_any_element()
+                }),
                 // The views keep their width while the sidebar folds, and
                 // fade as its texts do: a rail has no room for them.
                 Block::Views(views) => (fold.copy > 0.).then(|| {
@@ -859,6 +976,13 @@ impl RenderOnce for Sidebar {
             .h_full()
             .p(px(PADDING))
             .when(under_top_bar, |sidebar| sidebar.pt(px(0.)))
+            .when(floating, |sidebar| {
+                sidebar
+                    .py(px(PADDING + TOOL_INSET))
+                    // Its fill is clipped to a rectangle only: rounded, it
+                    // leaves the page in view past the card's corners.
+                    .rounded(px(tokens::RADIUS_CARD))
+            })
             .when_some(keys, |sidebar, keys| sidebar.track_focus(&keys))
             .gap(px(tokens::SPACE_2))
             .overflow_hidden()
@@ -876,30 +1000,53 @@ impl RenderOnce for Sidebar {
                         - tokens::SPACE_2))
             }))
             .children(placed)
-            .child(edge(side, resizing, on_intent.clone(), window, cx))
+            .child(edge(
+                side,
+                resizing,
+                page_span,
+                on_intent.clone(),
+                window,
+                cx,
+            ))
     }
 }
 
 /// The sidebar's inner edge, which resizes it: a band as wide as its
-/// padding, with a hairline in its middle that shows under the pointer,
-/// darkening as fndn's splitter does, and takes the accent at once while
-/// it is dragged. The pages follow the edge as it moves: they are put in
+/// padding, with fndn's splitter handle along it. The pages follow the edge as it moves: they are put in
 /// the room the shell gives them each frame. A double click gives the
 /// sidebar its own width again.
+/// How long the pointer rests on the sidebar's edge before the edge says
+/// what a double click does: about as long as a tooltip waits.
+const EDGE_HINT_REST: std::time::Duration = std::time::Duration::from_millis(700);
+
 fn edge(
     side: Side,
     resizing: bool,
+    page_span: (f32, f32),
     on_intent: IntentHandler,
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement {
-    let colors = cx.theme().colors();
-    let (hovered, on_hover) = motion::hover("sidebar-edge", window, cx);
-    let rule = if resizing {
-        colors.accent
-    } else {
-        faded(colors.ink_3, hovered)
-    };
+    let (hovered, on_hover) =
+        motion::hover_after("sidebar-edge", fndn::SplitterHandle::REST, window, cx);
+    // The double click is said where it is done, as nothing else shows it,
+    // once the pointer has rested a while longer. Not with GPUI's tooltip,
+    // which stays when the pointer goes onto a page, a window of its own:
+    // this follows the pointer as the handle does, and goes with it.
+    let (hinted, on_hint) = motion::hover_after("sidebar-edge-hint", EDGE_HINT_REST, window, cx);
+    let hint =
+        (hinted > 0. && !resizing).then(|| {
+            let at = window.mouse_position();
+            deferred(anchored().position(at).snap_to_window().child(
+                div().opacity(hinted).child(Tooltip::build(
+                    "Double-click to reset width",
+                    None,
+                    cx,
+                )),
+            ))
+            .with_priority(1)
+        });
+    let grip = fndn::SplitterHandle::upright(hovered, resizing).span(page_span.0, page_span.1);
     div()
         .id("sidebar-edge")
         .absolute()
@@ -911,16 +1058,12 @@ fn edge(
             Side::Right => band.left_0(),
         })
         .cursor_col_resize()
-        .on_hover(on_hover)
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .left(px((EDGE - 1.) / 2.))
-                .w(px(1.))
-                .bg(rule),
-        )
+        .on_hover(move |hovering, window, cx| {
+            on_hover(hovering, window, cx);
+            on_hint(hovering, window, cx);
+        })
+        .child(grip)
+        .children(hint)
         .on_drag(SidebarEdge, |_, _, _, cx| cx.new(|_| EmptyView))
         .on_click(move |event, window, cx| {
             if event.click_count() == 2 {
@@ -1056,7 +1199,7 @@ pub(crate) fn row(
         .items_center()
         .h(px(ROW_HEIGHT))
         .px(px(ROW_INSET))
-        .gap(px(6.))
+        .gap(px(ITEM_GAP))
         .rounded(px(ROW_RADIUS))
         .overflow_hidden()
         .cursor_pointer()
@@ -1116,10 +1259,68 @@ fn in_split(row: Stateful<gpui::Div>, end: Option<SplitEnd>, cx: &App) -> Statef
     row.child(outline)
 }
 
+/// The tabs of each split among `faces`, in the order of the list, by each
+/// of its tabs: a split's tabs follow each other, from its first to its last.
+fn split_faces<'a>(
+    faces: impl IntoIterator<Item = &'a TabFace>,
+) -> HashMap<TabId, Rc<Vec<TabFace>>> {
+    let mut splits = HashMap::new();
+    let mut open: Vec<TabFace> = Vec::new();
+    for face in faces {
+        match face.split {
+            Some(SplitEnd::First) => open = vec![face.clone()],
+            Some(SplitEnd::Middle) if !open.is_empty() => open.push(face.clone()),
+            Some(SplitEnd::Last) if !open.is_empty() => {
+                open.push(face.clone());
+                let split = Rc::new(std::mem::take(&mut open));
+                for face in split.iter() {
+                    splits.insert(face.id, split.clone());
+                }
+            }
+            _ => open.clear(),
+        }
+    }
+    splits
+}
+
 /// A tab as it is carried under the pointer: its row, lifted off the list.
-fn carried(tab: &TabFace, fold: Fold, window: &mut Window, cx: &mut App) -> AnyElement {
+/// With Alt held, which carries the whole of its split, the split's rows
+/// together, in their outline.
+fn carried(
+    tab: &TabFace,
+    mates: Option<&[TabFace]>,
+    fold: Fold,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     let colors = cx.theme().colors();
     let shadows = cx.theme().shadows();
+    let whole = mates.filter(|mates| mates.len() > 1 && window.modifiers().alt);
+    let rows: Vec<AnyElement> = match whole {
+        Some(mates) => mates
+            .iter()
+            .map(|mate| {
+                let row = row(
+                    mate.key("tab-carried-whole"),
+                    mate.icon(GLYPH, window, cx),
+                    mate.title.clone(),
+                    fold,
+                );
+                in_split(row, mate.split, cx).into_any_element()
+            })
+            .collect(),
+        None => vec![
+            row(
+                tab.key("tab-carried"),
+                tab.icon(GLYPH, window, cx),
+                tab.title.clone(),
+                fold,
+            )
+            // Picked with others, it says how many it carries.
+            .children(tab.carried_count())
+            .into_any_element(),
+        ],
+    };
     div()
         // As wide as the rows of the list.
         .w(px(fold.width() - 2. * PADDING))
@@ -1131,30 +1332,58 @@ fn carried(tab: &TabFace, fold: Fold, window: &mut Window, cx: &mut App) -> AnyE
         .text_size(px(tokens::TEXT_SM))
         .font_weight(FontWeight::MEDIUM)
         .text_color(colors.ink)
-        .child(row(
-            tab.key("tab-carried"),
-            tab.icon(GLYPH, window, cx),
-            tab.title.clone(),
-            fold,
-        ))
+        .children(rows)
         .into_any_element()
 }
 
 /// The place a carried tab would land at, kept empty for it: the fill of the
 /// current item, with no tab on it.
-fn landing_place(cx: &App) -> AnyElement {
+fn landing_place(id: ElementId, cx: &App) -> Stateful<gpui::Div> {
     div()
+        .id(id)
+        .relative()
         .h(px(ROW_HEIGHT))
         .rounded(px(ROW_RADIUS))
         .bg(cx.theme().colors().hover_2)
-        .into_any_element()
+}
+
+/// The rows of the splits among rows that are each told by where they
+/// stand in their split, if in one, and whether it has room: each split's
+/// tabs follow each other, from its first to its last.
+fn split_rows(rows: impl IntoIterator<Item = (Option<SplitEnd>, bool)>) -> Vec<SplitRows> {
+    let mut splits = Vec::new();
+    let mut first = None;
+    for (at, (end, room)) in rows.into_iter().enumerate() {
+        match end {
+            Some(SplitEnd::First) => first = Some(at),
+            Some(SplitEnd::Middle) => {}
+            Some(SplitEnd::Last) => {
+                if let Some(first) = first.take() {
+                    splits.push(SplitRows {
+                        first,
+                        count: at + 1 - first,
+                        room,
+                    });
+                }
+            }
+            None => first = None,
+        }
+    }
+    splits
+}
+
+/// What is around a tab's row in the list, as it is drawn.
+struct Around {
+    /// What a carried tab let go onto it would do.
+    onto: Onto,
+    /// The tabs of its split, itself among them, when it is in one.
+    mates: Option<Rc<Vec<TabFace>>>,
 }
 
 fn tab_row(
     tab: Present<TabFace>,
+    around: Around,
     fold: Fold,
-    // A carried tab would be let go onto it.
-    onto: bool,
     drag: &TabDrag,
     on_intent: IntentHandler,
     window: &mut Window,
@@ -1164,6 +1393,7 @@ fn tab_row(
     let Present {
         item: tab, leaving, ..
     } = tab;
+    let Around { onto, mates } = around;
     let id = tab.id;
 
     // Each state of the row is a colour or an opacity that fades.
@@ -1183,17 +1413,30 @@ fn tab_row(
         window,
         cx,
     );
-    // The row a carried tab would be let go onto takes the fill of the
-    // place it would land at.
-    let onto = motion::follow(
-        tab.key("tab-onto"),
-        if onto { 1. } else { 0. },
+    // The row a carried tab would be let go onto is washed with the accent
+    // and says what letting it go does.
+    let onto_shown = sidebar_folders::onto_shown(tab.key("tab-onto"), onto, window, cx);
+    // A tab picked with others is washed with the accent, and drawn faint
+    // while another of them is carried, which takes it along.
+    let picked = tab.picked(window, cx);
+    let along = motion::follow(
+        tab.key("tab-carried-along"),
+        if tab.carried_along {
+            crate::tab_face::CARRIED_ALONG
+        } else {
+            1.
+        },
         Timing::FAST,
         window,
         cx,
     );
     let (hovered, on_hover) = motion::hover(tab.key("tab-hover"), window, cx);
-    let leading = tab.icon(GLYPH, window, cx);
+    // In the rail, what is unread is a dot over the icon's corner.
+    let leading = div()
+        .relative()
+        .size(px(crate::tab_face::SITE_ICON))
+        .child(tab.icon(GLYPH, window, cx))
+        .children(tab.unread_corner(1. - fold.copy, cx));
     // Named, the row is the field its name is changed in, as a folder's
     // row is.
     if let Some(field) = tab.renaming.clone().filter(|_| fold.copy > 0. && !leaving) {
@@ -1216,6 +1459,10 @@ fn tab_row(
             .size(ButtonSize::Xs)
             .shape(Shape::Rounded)
             .muted()
+            // A pinned tab's is no close button: it says what it does.
+            .when(pinned, |button| {
+                button.tooltip("Back to pinned page", None::<SharedString>)
+            })
             .on_click(move |_, window, cx| {
                 // The row under the button would take the click as its own.
                 cx.stop_propagation();
@@ -1227,6 +1474,11 @@ fn tab_row(
     let sound = tab
         .sound_button(on_intent.clone())
         .filter(|_| fold.copy > 0. && !leaving);
+    // With a sound button, the close button's place folds away while it is
+    // hidden, so the speaker stands at the row's end, where the close
+    // button would, and steps aside as the close button comes. Without one,
+    // the place stays, so the title does not move under the pointer.
+    let close_folds = sound.is_some();
     let title = tab.title.clone();
     // While a tab is carried nothing tells a title.
     let under_menu = tab.under_menu;
@@ -1246,36 +1498,57 @@ fn tab_row(
     };
     let grip = drag.grip(tab.key("tab-grip"), id, buttons, {
         let tab = tab.clone();
-        move |window, cx| carried(&tab, fold, window, cx)
+        move |window, cx| carried(&tab, mates.as_deref().map(Vec::as_slice), fold, window, cx)
     });
 
     row(tab.key("tab"), leading, tab.title.clone(), fold)
         .font_weight(FontWeight::MEDIUM)
-        .bg(mix(
-            faded(colors.hover, beside),
-            colors.hover_2,
-            active.max(onto),
+        .bg(sidebar_folders::onto_fill(
+            TabFace::picked_fill(
+                mix(faded(colors.hover, beside), colors.hover_2, active),
+                picked,
+                cx,
+            ),
+            onto_shown,
+            cx,
         ))
-        .text_color(mix(colors.ink_2, colors.ink, active.max(beside)))
+        .text_color(mix(
+            colors.ink_2,
+            colors.ink,
+            active.max(beside).max(picked),
+        ))
+        .when(along < 1., |row| row.opacity(along))
         .map(|row| in_split(row, tab.split, cx))
         .when(tab.keyed, |row| {
             row.child(crate::sidebar_keys::ring(ROW_RADIUS, cx))
         })
+        // A key's command about one tab acts on the tab under the pointer.
+        .child(crate::aimed_tab::mark(id))
         // Pressed, the row darkens, as fndn's rows do.
         .active(|row| row.bg(colors.hover_2))
         .on_hover(on_hover)
         .children(tab.tidied_mark(fold.copy, cx))
+        .children(sidebar_folders::onto_says(onto, onto_shown, fold, cx))
+        .children(sidebar_folders::onto_edge(onto_shown, cx))
         .children(sound.map(|sound| div().flex_none().opacity(fold.copy).child(sound)))
-        // A pinned tab's row has a pin where a close button would be. One
-        // that has something to put back has the button too, in the pin's
-        // place, on the active row and under the pointer.
+        // A pinned tab's row has a pin where a close button would be, or
+        // what its page says is unread. One that has something to put back
+        // has the button too, in the pin's place, on the active row and
+        // under the pointer.
         .when(fold.copy > 0. && pinned, |row| {
             let button = hovered.max(active) * f32::from(u8::from(closes && !leaving));
+            let resting = fold.copy * (1. - button);
             row.child(
                 div()
                     .relative()
                     .flex_none()
-                    .child(pin(fold.copy * (1. - button), cx))
+                    .child(match tab.unread_mark() {
+                        Some(mark) => div()
+                            .opacity(resting)
+                            .child(crate::tab_face::unread_end(mark, cx))
+                            .into_any_element(),
+                        None => pin(resting, cx).into_any_element(),
+                    })
                     .when(button > 0., |place| {
                         place.child(
                             div()
@@ -1290,22 +1563,32 @@ fn tab_row(
         })
         // The close button shows on the active row and under the pointer.
         .when(fold.copy > 0. && !pinned && !leaving, |row| {
+            let shown = hovered.max(active);
             row.child(
                 div()
                     .flex_none()
-                    .opacity(hovered.max(active) * fold.copy)
+                    .opacity(shown * fold.copy)
+                    .when(close_folds, |place| {
+                        place
+                            .w(px(CLOSE * shown))
+                            // It stands against the speaker, the row's gap
+                            // taken back: two buttons of one kind, side by side.
+                            .ml(px(-ITEM_GAP))
+                            .overflow_hidden()
+                    })
                     .child(close()),
             )
         })
         .when(!leaving, |row| {
-            // A second click names the tab, in its row.
+            // A second click names the tab, in its row. With `Ctrl` or
+            // `Shift` held, a click picks it with others.
             let activate = {
                 let on_intent = on_intent.clone();
                 move |event: &ClickEvent, window: &mut Window, cx: &mut App| match event
                     .click_count()
                 {
                     2 => on_intent(Intent::TabName(TabNameAsk::Rename(id, None)), window, cx),
-                    _ => on_intent(Intent::Activate(id), window, cx),
+                    _ => on_intent(Intent::PickTab(id, pick_of(event, cx)), window, cx),
                 }
             };
             row.when(hinted, |row| {
@@ -1470,5 +1753,36 @@ mod tests {
         // Without both kinds no hairline is in the way.
         assert_eq!(groups(0, 3)[1].first, 0.);
         assert_eq!(groups(2, 0)[1].first, 2. * PITCH);
+    }
+
+    #[test]
+    fn the_rows_of_each_split_run_from_its_first_to_its_last() {
+        use SplitEnd::{First, Last, Middle};
+        let splits = split_rows([
+            (None, false),
+            (Some(First), true),
+            (Some(Middle), true),
+            (Some(Last), true),
+            (Some(First), false),
+            (Some(Last), false),
+            (None, false),
+        ]);
+        assert_eq!(
+            splits,
+            [
+                SplitRows {
+                    first: 1,
+                    count: 3,
+                    room: true
+                },
+                SplitRows {
+                    first: 4,
+                    count: 2,
+                    room: false
+                }
+            ]
+        );
+        // A split whose first row is not listed is no split to land in.
+        assert_eq!(split_rows([(Some(Middle), true), (Some(Last), true)]), []);
     }
 }

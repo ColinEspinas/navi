@@ -1,7 +1,7 @@
 //! The rows the command bar offers for what is typed.
 
 use crate::{
-    BuiltIn, Command, History, Session, TabId,
+    BuiltIn, Command, History, Session, Tab, TabId,
     address::{self, Destination, Search},
     closed_window::ClosedWindow,
     history::Timestamp,
@@ -11,6 +11,9 @@ use crate::{
 
 /// How many open tabs are offered at most, so that they never crowd out the rest.
 const TABS_OFFERED: usize = 3;
+/// How many open tabs are offered at most for the pane of a split before
+/// anything is typed: a screenful of the bar.
+const TABS_OFFERED_FOR_PANE: usize = 6;
 /// How many commands are offered among the places to go.
 const COMMANDS_OFFERED: usize = 2;
 /// A command is offered among the places to go once this much of its name is typed.
@@ -36,6 +39,10 @@ pub struct Sources<'a> {
     /// The main window, closed while the browser runs on: offered among
     /// what was closed, to reopen whole.
     pub closed_window: Option<&'a ClosedWindow>,
+    /// The new tab of a split the bar is open in, for the user to say what
+    /// goes in its pane: the open tabs offered are those that may go there
+    /// (see [`Session::tabs_for_pane`]), and choosing one puts it there.
+    pub filling: Option<TabId>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -45,6 +52,13 @@ pub enum Suggestion {
     Go(Destination),
     /// Switch to a tab that is already open.
     SwitchToTab {
+        tab: TabId,
+        title: String,
+        url: String,
+    },
+    /// Put a tab that is already open in the pane of a split the bar is
+    /// open in: see [`Sources::filling`].
+    PutInSplit {
         tab: TabId,
         title: String,
         url: String,
@@ -87,6 +101,7 @@ pub fn suggestions(input: &str, sources: &Sources, limit: usize) -> Vec<Suggesti
         now,
         palette,
         closed_window,
+        filling,
     } = *sources;
     let query = input.trim().to_lowercase();
     let mut rows = Vec::new();
@@ -99,19 +114,36 @@ pub fn suggestions(input: &str, sources: &Sources, limit: usize) -> Vec<Suggesti
         rows.push(Suggestion::Go(destination));
     }
 
-    if !query.is_empty() {
+    if let Some(blank) = filling {
+        // The tabs that may go in the pane, all of them before anything is
+        // typed: they are what the user most likely wants there.
+        let offered = if query.is_empty() {
+            TABS_OFFERED_FOR_PANE
+        } else {
+            TABS_OFFERED
+        };
+        let matching_tabs = session
+            .tabs_for_pane(blank)
+            .into_iter()
+            .filter_map(|tab| session.tab(tab))
+            .filter(|tab| answers(tab, &query))
+            .take(offered);
+        for tab in matching_tabs {
+            offered_urls.push(tab.url().to_string());
+            rows.push(Suggestion::PutInSplit {
+                tab: tab.id(),
+                title: tab.label().to_string(),
+                url: tab.url().to_string(),
+            });
+        }
+    } else if !query.is_empty() {
         // The tabs of every space: going to one in another space shows it.
         let matching_tabs = session
             .all_tabs()
             .filter(|tab| Some(tab.id()) != session.active_id())
             // A new tab page is nowhere to go back to.
             .filter(|tab| tab.built_in() != Some(BuiltIn::NewTab))
-            // By the name the user gave it too.
-            .filter(|tab| {
-                tab.label().to_lowercase().contains(&query)
-                    || tab.title().to_lowercase().contains(&query)
-                    || address::display(tab.url()).to_lowercase().contains(&query)
-            })
+            .filter(|tab| answers(tab, &query))
             .take(TABS_OFFERED);
         for tab in matching_tabs {
             offered_urls.push(tab.url().to_string());
@@ -149,6 +181,14 @@ pub fn suggestions(input: &str, sources: &Sources, limit: usize) -> Vec<Suggesti
     }
     rows.truncate(limit);
     rows
+}
+
+/// Whether an open tab answers `query`: by the name the user gave it, its
+/// title or its address. Every tab answers nothing typed.
+fn answers(tab: &Tab, query: &str) -> bool {
+    tab.label().to_lowercase().contains(query)
+        || tab.title().to_lowercase().contains(query)
+        || address::display(tab.url()).to_lowercase().contains(query)
 }
 
 /// What was closed that `query` names, the main window first, then the
@@ -257,6 +297,7 @@ mod tests {
             now,
             palette: &[],
             closed_window: None,
+            filling: None,
         };
         super::suggestions(input, &sources, limit)
     }
@@ -267,6 +308,7 @@ mod tests {
                 Suggestion::Go(Destination::Address(_)) => "address",
                 Suggestion::Go(Destination::Search { .. }) => "search",
                 Suggestion::SwitchToTab { .. } => "tab",
+                Suggestion::PutInSplit { .. } => "tab for the split",
                 Suggestion::Visited { .. } => "visited",
                 Suggestion::Run(_) | Suggestion::Entry(_) => "command",
                 Suggestion::Setting(_) => "setting",
@@ -353,6 +395,7 @@ mod tests {
                 now: NOW,
                 palette: &[],
                 closed_window: Some(&window),
+                filling: None,
             };
             super::suggestions(input, &sources, 8)
         };
@@ -483,6 +526,7 @@ mod tests {
             now: NOW,
             palette: &[],
             closed_window: None,
+            filling: None,
         };
         assert_eq!(
             super::suggestions("rust book", &sources, 8),
@@ -599,9 +643,45 @@ mod tests {
             now: NOW,
             palette: &palette,
             closed_window: None,
+            filling: None,
         };
         let rows = super::suggestions("check ma", &sources, 8);
         assert_eq!(kinds(&rows), ["search", "command"]);
         assert!(matches!(&rows[1], Suggestion::Entry(entry) if entry.title == "Check mail"));
+    }
+
+    #[test]
+    fn the_bar_of_a_new_pane_offers_the_tabs_that_may_go_there() {
+        let mut session = Session::new();
+        let docs = session.open("https://docs.example/", Placement::End, true);
+        let mail = session.open("https://mail.example/", Placement::End, true);
+        let blank = session.open(BuiltIn::NewTab.url(), Placement::End, true);
+        session.split(docs, blank);
+        let history = history(&["https://mail.example/inbox"]);
+        let search = crate::mods::Mods::shipped().search("ddg");
+        let sources = |filling| Sources {
+            session: &session,
+            history: &history,
+            search: &search,
+            now: NOW,
+            palette: &[],
+            closed_window: None,
+            filling,
+        };
+        // Before anything is typed, the tab that is not in the split.
+        let rows = super::suggestions("", &sources(Some(blank)), 8);
+        assert_eq!(kinds(&rows), ["tab for the split", "visited"]);
+        assert!(matches!(&rows[0], Suggestion::PutInSplit { tab, .. } if *tab == mail));
+        // Typed, what answers comes after what the text says.
+        let rows = super::suggestions("mail", &sources(Some(blank)), 8);
+        assert_eq!(kinds(&rows), ["search", "tab for the split", "visited"]);
+        assert!(
+            super::suggestions("docs", &sources(Some(blank)), 8)
+                .iter()
+                .all(|row| !matches!(row, Suggestion::PutInSplit { .. }))
+        );
+        // Elsewhere, the same tab is one to switch to.
+        let rows = super::suggestions("mail", &sources(None), 8);
+        assert_eq!(kinds(&rows), ["search", "tab", "visited"]);
     }
 }

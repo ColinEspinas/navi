@@ -721,6 +721,7 @@ impl Shell {
                     at,
                     groups: live_folder_menu(unread),
                     highlighted: None,
+                    sub: None,
                 });
             }
             LiveAsk::Open { folder, item, go } => {

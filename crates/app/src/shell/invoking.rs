@@ -11,7 +11,11 @@
 //! Which keys apply depends on where the window is: see [`KeyContext`].
 
 use super::Shell;
-use browser_core::{Invocation, KeyContext, Placement};
+use crate::{
+    aimed_tab::{self, Keys},
+    sidebar_keys::Spot,
+};
+use browser_core::{Invocation, KeyContext, Placement, TabId};
 use gpui::{App, Context, Window};
 use std::collections::HashSet;
 
@@ -48,6 +52,58 @@ impl Shell {
             }
         }
         self.settle(window, cx);
+    }
+
+    /// Runs what a key asked for: as [`invoke`](Self::invoke), a command
+    /// about one tab acting on the tab the user points at, by the sidebar's
+    /// keys or the pointer (see [`crate::aimed_tab`]).
+    pub(super) fn invoke_key(
+        &mut self,
+        invocation: &Invocation,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let aimed = match invocation {
+            Invocation::Command(command) if aimed_tab::follows(*command) => self.aimed_tab(window),
+            _ => None,
+        };
+        // On a tab picked with others, it acts on all of them. A peek over
+        // the tab in view is what such a key is about first.
+        let active = self.session.active_id();
+        let peeking = aimed.is_none() && self.session.in_view_id() != active;
+        let picked = match invocation {
+            Invocation::Command(command) if !peeking => {
+                let order = self.pickable();
+                aimed_tab::spread(*command, aimed.or(active), &self.selection.in_order(&order))
+                    .map(|tabs| (*command, tabs))
+            }
+            _ => None,
+        };
+        if let Some((command, tabs)) = picked {
+            return self.run_on_picked(command, tabs, window, cx);
+        }
+        match (invocation, aimed) {
+            // The row of a tab that is gone, still drawn as it leaves: the
+            // key has nothing to act on.
+            (_, Some(tab)) if self.session.tab(tab).is_none() => {}
+            (Invocation::Command(command), Some(tab)) => {
+                self.run_on(*command, Some(tab), window, cx);
+            }
+            _ => self.invoke(invocation, window, cx),
+        }
+    }
+
+    /// The tab a key's command about one tab acts on in place of the
+    /// active tab, if it is another.
+    fn aimed_tab(&self, window: &Window) -> Option<TabId> {
+        // The row of the sidebar's keys counts while it wears the ring: the
+        // pointer has not moved since the keys last did.
+        let keys = match self.keyed_row(window) {
+            None => Keys::Away,
+            Some(Spot::Tab(tab) | Spot::Favorite(tab)) => Keys::OnTab(*tab),
+            Some(_) => Keys::OnOther,
+        };
+        aimed_tab::aimed(keys, aimed_tab::pointed(window), self.session.active_id())
     }
 
     /// Has the views of the mod here that listen run its command `name`,

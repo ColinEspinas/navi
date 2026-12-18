@@ -144,6 +144,7 @@ impl AddressField {
             Some((Some(page @ BuiltIn::Apps), _)) => (IconName::Cube, page.title()),
             Some((Some(page @ BuiltIn::Sessions), _)) => (IconName::BookmarkSimple, page.title()),
             Some((Some(page @ BuiltIn::Welcome), _)) => (IconName::RocketLaunch, page.title()),
+            Some((Some(page @ BuiltIn::WhatsNew), _)) => (IconName::Star, page.title()),
             Some((Some(BuiltIn::ModPage), _)) => (IconName::Package, tab.map_or("", Tab::title)),
             Some((None, url)) => (
                 // No lock where nothing was reached: the address alone

@@ -439,8 +439,14 @@ impl Shell {
         cx.defer(move |cx| browser::open_in_main_window(&browser, urls, cx));
     }
 
-    /// Opens the menu of an app's window, at `at`.
-    fn open_app_menu(&mut self, at: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
+    /// Opens the menu of an app's window, at `at`. It settles the shell,
+    /// which leaves the page the pointer no more: the menu lies over it.
+    fn open_app_menu(
+        &mut self,
+        at: gpui::Point<gpui::Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let has_page = self
             .session
             .active()
@@ -456,8 +462,9 @@ impl Shell {
                 vec![Item::new("Uninstall…", Action::UninstallApp)],
             ],
             highlighted: None,
+            sub: None,
         });
-        cx.notify();
+        self.settle(window, cx);
     }
 
     /// The bar of an app's window: the app's icon and the page's title,
@@ -491,8 +498,10 @@ impl Shell {
         let nav = NavButtons::new(in_view, shared.keymap(), on_intent);
         let menu = tool("app-menu", IconName::DotsThree)
             .tooltip("App menu", None::<SharedString>)
-            .on_click(move |event: &ClickEvent, _, cx| {
-                let _ = shell.update(cx, |shell, cx| shell.open_app_menu(event.position(), cx));
+            .on_click(move |event: &ClickEvent, window, cx| {
+                let _ = shell.update(cx, |shell, cx| {
+                    shell.open_app_menu(event.position(), window, cx)
+                });
             });
         let icon = match &app.icon {
             Some(icon) => img(icon.clone())

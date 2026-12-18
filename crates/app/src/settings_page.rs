@@ -49,12 +49,12 @@ use browser_core::{
 use choices::{Choices, window_picture};
 use fndn::{
     ActiveTheme as _, Button, ButtonSize, ButtonVariant, Collapsible, GlideList, Icon, IconName,
-    InputGroup, Mode, SegmentedControl, Select, Shape, Switch, TextField, tokens,
+    InputGroup, Mode, ScrollArea, SegmentedControl, Select, Shape, Switch, Tabs, TextField, tokens,
 };
 use gpui::{
     AnyElement, App, ClickEvent, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement as _, RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, div, prelude::FluentBuilder as _, px,
+    Window, canvas, div, prelude::FluentBuilder as _, px,
 };
 use group::Group;
 
@@ -76,6 +76,9 @@ const TITLE_HEIGHT: f32 = 28.;
 const FIRST_CARD: f32 = TOP + TITLE_HEIGHT + tokens::SPACE_4;
 /// Between the list of sections and the cards.
 const GUTTER: f32 = 2. * tokens::SPACE_4;
+/// The narrowest the cards read well at: a page narrower than the section
+/// list, the gutter and this sets the list above the cards.
+const LEAST_CARDS: f32 = 400.;
 /// What the settings are sorted by. Each section is at an address of its
 /// own, which the tab of the settings is on.
 pub use browser_core::settings_sections::Section;
@@ -470,7 +473,8 @@ impl SettingsPage {
                     SettingRow::new(
                         "Put tabs to sleep",
                         "Unload tabs you haven't used for this long. Tabs playing sound, \
-                         downloading or holding typed text stay loaded.",
+                         downloading or holding typed text stay loaded, and so do sites you \
+                         keep awake.",
                         sleep,
                     ),
                     SettingRow::new(
@@ -598,11 +602,25 @@ impl SettingsPage {
             ),
             _ => None,
         };
+        let on_intent = self.on_intent.clone();
+        let whats_new = Button::new("whats-new")
+            .label("What's new")
+            .variant(ButtonVariant::Ghost)
+            .size(ButtonSize::Sm)
+            .shape(Shape::Rounded)
+            .on_click(move |_, window, cx| {
+                on_intent(Intent::Run(Command::ShowWhatsNew), window, cx)
+            });
         let mut rows = vec![
             SettingRow::new(
                 format!("Navi {}", updater::Version::current()),
                 status.says(),
-                div().children(action),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(tokens::SPACE_2))
+                    .child(whats_new)
+                    .children(action),
             )
             .problem(status.problem()),
         ];
@@ -1045,7 +1063,7 @@ impl SettingsPage {
     }
 
     /// The row of the downloads: how many are remembered, and the button
-    /// that has them forgotten, as the panel of the downloads does.
+    /// that has them forgotten, as the list of the downloads does.
     fn downloads(&self) -> SettingRow {
         let remembered = self.downloads_remembered;
         let on_intent = self.on_intent.clone();
@@ -1394,89 +1412,152 @@ impl RenderOnce for SettingsPage {
             );
         }
 
-        // The section list stays where it is; the cards beside it scroll.
-        div()
+        // The section list: the page's title over the sections, which the
+        // arrows go through.
+        let side = div()
             .flex()
-            .justify_center()
+            .flex_col()
+            .gap(px(tokens::SPACE_4))
+            .child(
+                div()
+                    .h(px(TITLE_HEIGHT))
+                    .text_size(px(tokens::TEXT_XL))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Settings"),
+            )
+            .child(
+                div()
+                    .on_key_down(move |event, window, cx| {
+                        if event.keystroke.modifiers.modified() {
+                            return;
+                        }
+                        let at = Section::ALL
+                            .iter()
+                            .position(|listed| *listed == section)
+                            .unwrap_or(0);
+                        let Some(to) =
+                            fndn::focus::arrowed(&event.keystroke.key, at, Section::ALL.len())
+                        else {
+                            return;
+                        };
+                        cx.stop_propagation();
+                        on_intent(Intent::ShowSettingsSection(Section::ALL[to]), window, cx);
+                    })
+                    .child(sections),
+            );
+
+        // How wide the page is, as it was last drawn: a page too narrow for
+        // the list beside the cards, a pane of a split above all, has the
+        // list above them, scrolling with them.
+        let measured = window.use_keyed_state("settings-page-width", cx, |_, _| 0f32);
+        let page_width = *measured.read(cx);
+        let narrow = page_width > 0.
+            && page_width
+                < SECTIONS_WIDTH + GUTTER + LEAST_CARDS + 2. * built_in_page::COLUMN_MARGIN;
+        let measure = canvas(
+            move |bounds, _, cx| {
+                let width = f32::from(bounds.size.width);
+                measured.update(cx, |measured, cx| {
+                    if (*measured - width).abs() > 0.5 {
+                        *measured = width;
+                        cx.notify();
+                    }
+                });
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full();
+
+        // The page scrolls under the pointer wherever it is, with the bar at
+        // the window's edge; beside the cards, the section list stays where
+        // it is, laid over the room the cards leave it.
+        let width = SECTIONS_WIDTH + GUTTER + COLUMN_WIDTH + 2. * built_in_page::COLUMN_MARGIN;
+        let row = || {
+            div()
+                .flex()
+                .gap(px(GUTTER))
+                // Its margins are those of the other pages' column.
+                .w(px(width))
+                .max_w_full()
+                .px(px(built_in_page::COLUMN_MARGIN))
+        };
+        let column = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .gap(px(tokens::SPACE_4))
+            .pb(px(48.))
+            .children(cards);
+        let (content, side) = if narrow {
+            // Above the cards, the sections are fndn's tabs, in a row: a
+            // list of them would push the cards down a screen.
+            let at = Section::ALL
+                .iter()
+                .position(|listed| *listed == section)
+                .unwrap_or(0);
+            let tabs = Section::ALL.into_iter().fold(
+                Tabs::new("settings-section-tabs", at).on_change({
+                    let on_intent = self.on_intent.clone();
+                    move |to, window, cx| {
+                        if let Some(shown) = Section::ALL.get(to) {
+                            on_intent(Intent::ShowSettingsSection(*shown), window, cx);
+                        }
+                    }
+                }),
+                |tabs, shown| tabs.tab(shown.label()),
+            );
+            let content = div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .px(px(built_in_page::COLUMN_MARGIN))
+                .pt(px(TOP))
+                .gap(px(tokens::SPACE_4))
+                .child(
+                    div()
+                        .h(px(TITLE_HEIGHT))
+                        .text_size(px(tokens::TEXT_XL))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("Settings"),
+                )
+                .child(tabs)
+                .child(column);
+            (content, None)
+        } else {
+            let content = div().flex().justify_center().child(
+                row()
+                    .child(div().flex_none().w(px(SECTIONS_WIDTH)))
+                    // The first card stands level with the first section.
+                    .child(column.pt(px(FIRST_CARD))),
+            );
+            (content, Some(side))
+        };
+        let cards = div()
+            .id("settings-cards")
+            .size_full()
+            .overflow_y_scroll()
+            .child(content)
+            .child(fndn::focus::keep_in_view(self.scroll.handle()));
+        div()
+            .relative()
             .size_full()
             .bg(colors.page)
             .text_size(px(tokens::TEXT_MD))
+            .child(measure)
             .child(
-                div()
-                    .flex()
-                    .gap(px(GUTTER))
-                    // Its margins are those of the other pages' column.
-                    .w(px(SECTIONS_WIDTH
-                        + GUTTER
-                        + COLUMN_WIDTH
-                        + 2. * built_in_page::COLUMN_MARGIN))
-                    .max_w_full()
-                    .h_full()
-                    .px(px(built_in_page::COLUMN_MARGIN))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_none()
-                            .w(px(SECTIONS_WIDTH))
-                            .pt(px(TOP))
-                            .gap(px(tokens::SPACE_4))
-                            .child(
-                                div()
-                                    .h(px(TITLE_HEIGHT))
-                                    .text_size(px(tokens::TEXT_XL))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child("Settings"),
-                            )
-                            .child(
-                                div()
-                                    .on_key_down(move |event, window, cx| {
-                                        if event.keystroke.modifiers.modified() {
-                                            return;
-                                        }
-                                        let at = Section::ALL
-                                            .iter()
-                                            .position(|listed| *listed == section)
-                                            .unwrap_or(0);
-                                        let Some(to) = fndn::focus::arrowed(
-                                            &event.keystroke.key,
-                                            at,
-                                            Section::ALL.len(),
-                                        ) else {
-                                            return;
-                                        };
-                                        cx.stop_propagation();
-                                        on_intent(
-                                            Intent::ShowSettingsSection(Section::ALL[to]),
-                                            window,
-                                            cx,
-                                        );
-                                    })
-                                    .child(sections),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .id("settings-cards")
-                            .track_scroll(self.scroll.handle())
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .overflow_y_scroll()
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(tokens::SPACE_4))
-                                    // The first card stands level with the
-                                    // first section.
-                                    .pt(px(FIRST_CARD))
-                                    .pb(px(48.))
-                                    .children(cards),
-                            )
-                            .child(fndn::focus::keep_in_view(self.scroll.handle())),
-                    ),
+                ScrollArea::element("settings-scroll", cards)
+                    .tracking(self.scroll.handle())
+                    .fill(),
             )
+            .children(side.map(|side| {
+                div().absolute().inset_0().flex().justify_center().child(
+                    row()
+                        .h_full()
+                        .child(side.flex_none().w(px(SECTIONS_WIDTH)).pt(px(TOP))),
+                )
+            }))
     }
 }
 

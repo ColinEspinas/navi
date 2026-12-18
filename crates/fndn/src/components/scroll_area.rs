@@ -46,6 +46,10 @@ enum Content {
 pub struct ScrollArea {
     id: ElementId,
     content: Content,
+    /// The handle the element is scrolled by, when the caller keeps one.
+    handle: Option<ScrollHandle>,
+    /// The area fills what holds it.
+    fill: bool,
 }
 
 impl ScrollArea {
@@ -54,6 +58,8 @@ impl ScrollArea {
         Self {
             id: id.into(),
             content: Content::List(Box::new(list)),
+            handle: None,
+            fill: false,
         }
     }
 
@@ -62,7 +68,24 @@ impl ScrollArea {
         Self {
             id: id.into(),
             content: Content::Element(element),
+            handle: None,
+            fill: false,
         }
+    }
+
+    /// The element is scrolled by `handle`, which the caller keeps: to
+    /// scroll it back to the top, or bring something into view. A list
+    /// keeps its own.
+    pub fn tracking(mut self, handle: &ScrollHandle) -> Self {
+        self.handle = Some(handle.clone());
+        self
+    }
+
+    /// The area takes all the room of what holds it, a page's height above
+    /// all, rather than its region's size.
+    pub fn fill(mut self) -> Self {
+        self.fill = true;
+        self
     }
 }
 
@@ -93,10 +116,13 @@ impl RenderOnce for ScrollArea {
                 (list.track_scroll(&handle).into_any_element(), base)
             }
             Content::Element(element) => {
-                let handle = window
-                    .use_keyed_state(part("handle"), cx, |_, _| ScrollHandle::new())
-                    .read(cx)
-                    .clone();
+                let handle = match self.handle {
+                    Some(handle) => handle,
+                    None => window
+                        .use_keyed_state(part("handle"), cx, |_, _| ScrollHandle::new())
+                        .read(cx)
+                        .clone(),
+                };
                 (element.track_scroll(&handle).into_any_element(), handle)
             }
         };
@@ -251,6 +277,7 @@ impl RenderOnce for ScrollArea {
             .flex_col()
             .min_h_0()
             .min_w_0()
+            .when(self.fill, |area| area.size_full())
             .child(content)
             .child(listener)
             .children(bar_part)
