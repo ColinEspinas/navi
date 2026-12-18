@@ -10,8 +10,12 @@ use browser_core::{
     store,
 };
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 /// The directory the browser keeps its data in, among those of the user's
@@ -38,6 +42,8 @@ pub struct Profile {
     /// The profile was made by this start: the main window opens on the
     /// welcome, once.
     welcome_due: AtomicBool,
+    /// What each file was last written with, by its name: see `save`.
+    written: Mutex<HashMap<String, Written>>,
 }
 
 impl Profile {
@@ -74,6 +80,7 @@ impl Profile {
             directory,
             for_trying,
             welcome_due: AtomicBool::new(new),
+            written: Mutex::default(),
         })
     }
 
@@ -302,11 +309,88 @@ impl Profile {
 
     /// Writes one of the profile's files. Failing to is reported and not
     /// fatal: the browser keeps working with what it has in memory.
+    ///
+    /// A file is not written again with what it holds: the session is saved
+    /// after most of what the user does, often with nothing kept changed.
+    /// A file changed or removed since it was written is written again.
     fn save<T: serde::Serialize>(&self, name: &str, value: &T) {
-        if let Err(error) = store::save(&self.directory.join(name), value) {
+        let began = std::time::Instant::now();
+        let path = self.directory.join(name);
+        let text = match serde_json::to_string_pretty(value) {
+            Ok(text) => text,
+            Err(error) => {
+                log::error!("{name} could not be saved: {error:#}");
+                return;
+            }
+        };
+        let holds = Written::of(&text);
+        let mut written = self
+            .written
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if written
+            .get(name)
+            .is_some_and(|written| written.is_on_disk(&holds, &path))
+        {
+            return;
+        }
+        if let Err(error) = store::write_whole(&path, text.as_bytes()) {
             log::error!("{name} could not be saved: {error:#}");
+            written.remove(name);
+            return;
+        }
+        written.insert(name.to_string(), holds.at(&path));
+        // How often and how much is written: see docs/performance.md.
+        log::debug!(
+            "{name} saved: {} bytes in {:.2} ms",
+            text.len(),
+            began.elapsed().as_secs_f64() * 1000.
+        );
+    }
+}
+
+/// What a file of the profile was last written with, and how it was left.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Written {
+    /// A digest of what was written.
+    digest: u64,
+    /// When the file was last changed, and how long it was, once written.
+    /// `None` until it was.
+    left: Option<(std::time::SystemTime, u64)>,
+}
+
+impl Written {
+    /// What `text` would be written as.
+    fn of(text: &str) -> Self {
+        use std::hash::{Hash as _, Hasher as _};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        text.hash(&mut hasher);
+        Self {
+            digest: hasher.finish(),
+            left: None,
         }
     }
+
+    /// The same, written to `path` just now.
+    fn at(self, path: &Path) -> Self {
+        Self {
+            left: left(path),
+            ..self
+        }
+    }
+
+    /// Whether the file at `path` still holds what `holds` would write:
+    /// it was written with it, and not changed since.
+    fn is_on_disk(&self, holds: &Self, path: &Path) -> bool {
+        self.digest == holds.digest && self.left.is_some() && self.left == left(path)
+    }
+}
+
+/// When the file at `path` was last changed, and how long it is, if it is
+/// there.
+fn left(path: &Path) -> Option<(std::time::SystemTime, u64)> {
+    let file = std::fs::metadata(path).ok()?;
+    Some((file.modified().ok()?, file.len()))
 }
 
 /// The profile in `data`, the system's directory for application data,
@@ -374,6 +458,7 @@ mod tests {
             directory: folder.path().to_path_buf(),
             for_trying: true,
             welcome_due: AtomicBool::new(false),
+            written: Mutex::default(),
         };
         // A new profile keeps none.
         assert_eq!(profile.kept_storages(), Some(Vec::new()));
@@ -386,6 +471,33 @@ mod tests {
         assert_eq!(profile.kept_storages(), None);
         // Left where it is, for the session to be loaded from.
         assert!(folder.path().join("session.json").is_file());
+    }
+
+    #[test]
+    fn a_file_is_written_again_only_when_what_it_holds_changed_or_it_was_touched() {
+        let folder = tempfile::tempdir().expect("folder");
+        let profile = Profile::at(folder.path().to_path_buf(), true).expect("profile");
+        let path = folder.path().join("settings.json");
+        let mut settings = Settings::default();
+        profile.save_settings(&settings);
+        let first = left(&path).expect("written");
+
+        // The same again: the file is left as it is.
+        profile.save_settings(&settings);
+        assert_eq!(left(&path), Some(first));
+
+        // Something else: written.
+        settings.restore_tabs = !settings.restore_tabs;
+        profile.save_settings(&settings);
+        assert_eq!(profile.load_settings().restore_tabs, settings.restore_tabs);
+
+        // Changed by someone else, or removed: written again, as it was.
+        fs::write(&path, "{}").expect("file");
+        profile.save_settings(&settings);
+        assert_eq!(profile.load_settings().restore_tabs, settings.restore_tabs);
+        fs::remove_file(&path).expect("removed");
+        profile.save_settings(&settings);
+        assert_eq!(profile.load_settings().restore_tabs, settings.restore_tabs);
     }
 
     #[test]
@@ -431,6 +543,7 @@ mod tests {
             directory: folder.path().to_path_buf(),
             for_trying: true,
             welcome_due: AtomicBool::new(false),
+            written: Mutex::default(),
         };
         let engine = profile.engine_directory();
         fs::create_dir_all(&engine).expect("folder");
