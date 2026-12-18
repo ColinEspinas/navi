@@ -1,11 +1,12 @@
 //! What the user brings from another browser installed: Arc's spaces and
 //! pinned tabs, the bookmarks of the browsers made on Chromium and of
-//! Firefox, and their history.
+//! Firefox, their history, and the addresses they fill forms with.
 //!
 //! A bookmark becomes a pinned tab, asleep until it is gone to, in a folder
-//! named for where the other browser kept it. Passwords and cookies are
-//! never read here: the logins have a path of their own, from a file the
-//! user exports.
+//! named for where the other browser kept it. Passwords, cards and cookies
+//! are never read here: the logins have a path of their own, from a file
+//! the user exports, and the other two are encrypted with keys only that
+//! browser may use.
 //!
 //! [`detect`] finds the browsers and their profiles under the folders the
 //! system keeps programs' data in, given as [`Roots`]; [`read`] reads what
@@ -14,12 +15,15 @@
 
 mod arc;
 mod chromium;
+mod chromium_addresses;
 mod detect;
 mod firefox;
+mod firefox_addresses;
 mod sqlite;
 
 use crate::{
     SpaceColor, SpaceIcon,
+    autofill::Address,
     history::{History, Visited},
     session::{PinnedTree, Session, SpaceId},
 };
@@ -98,16 +102,19 @@ impl Profile {
                 spaces: self.sidebar.as_ref().is_some_and(|file| file.is_file()),
                 bookmarks: false,
                 history: has("History"),
+                addresses: has("Web Data"),
             },
             Engine::Chromium => Bring {
                 spaces: false,
                 bookmarks: has("Bookmarks"),
                 history: has("History"),
+                addresses: has("Web Data"),
             },
             Engine::Firefox => Bring {
                 spaces: false,
                 bookmarks: has("places.sqlite"),
                 history: has("places.sqlite"),
+                addresses: has("autofill-profiles.json"),
             },
         }
     }
@@ -129,11 +136,13 @@ pub struct Bring {
     pub spaces: bool,
     pub bookmarks: bool,
     pub history: bool,
+    /// The addresses it fills forms with.
+    pub addresses: bool,
 }
 
 impl Bring {
     pub fn any(self) -> bool {
-        self.spaces || self.bookmarks || self.history
+        self.spaces || self.bookmarks || self.history || self.addresses
     }
 
     /// What of `self` `other` has too.
@@ -142,6 +151,7 @@ impl Bring {
             spaces: self.spaces && other.spaces,
             bookmarks: self.bookmarks && other.bookmarks,
             history: self.history && other.history,
+            addresses: self.addresses && other.addresses,
         }
     }
 }
@@ -165,6 +175,9 @@ pub struct Imported {
     /// A folder for each place the browser keeps bookmarks in.
     pub bookmarks: Vec<PinnedTree>,
     pub history: Vec<Visited>,
+    /// The addresses, the one used last first: the browser adds them to
+    /// those it fills forms with, as [`take_in`] does not.
+    pub addresses: Vec<Address>,
 }
 
 /// What an import added.
@@ -174,6 +187,7 @@ pub struct Counts {
     pub favorites: usize,
     pub tabs: usize,
     pub pages: usize,
+    pub addresses: usize,
 }
 
 impl Counts {
@@ -195,6 +209,9 @@ impl Counts {
         }
         if self.pages > 0 {
             parts.push(plural(self.pages, "page of history", "pages of history"));
+        }
+        if self.addresses > 0 {
+            parts.push(plural(self.addresses, "address", "addresses"));
         }
         match parts.as_slice() {
             [] => "Nothing to import".to_string(),
@@ -220,6 +237,9 @@ pub fn read(profile: &Profile, bring: Bring) -> Result<Imported> {
             if bring.history {
                 imported.history = chromium::history(&profile.dir.join("History"))?;
             }
+            if bring.addresses {
+                imported.addresses = chromium_addresses::addresses(&profile.dir.join("Web Data"))?;
+            }
         }
         Engine::Chromium => {
             if bring.bookmarks {
@@ -229,6 +249,9 @@ pub fn read(profile: &Profile, bring: Bring) -> Result<Imported> {
             if bring.history {
                 imported.history = chromium::history(&profile.dir.join("History"))?;
             }
+            if bring.addresses {
+                imported.addresses = chromium_addresses::addresses(&profile.dir.join("Web Data"))?;
+            }
         }
         Engine::Firefox => {
             let places = profile.dir.join("places.sqlite");
@@ -237,6 +260,10 @@ pub fn read(profile: &Profile, bring: Bring) -> Result<Imported> {
             }
             if bring.history {
                 imported.history = firefox::history(&places)?;
+            }
+            if bring.addresses {
+                let file = std::fs::read_to_string(profile.dir.join("autofill-profiles.json"))?;
+                imported.addresses = firefox_addresses::addresses(&file)?;
             }
         }
     }
@@ -318,6 +345,7 @@ mod tests {
                 visits: 3,
                 last_visit: 100,
             }],
+            addresses: Vec::new(),
         };
         let counts = take_in(imported, &mut session, into, &mut history, 200);
         assert_eq!(
@@ -326,7 +354,8 @@ mod tests {
                 spaces: 1,
                 favorites: 1,
                 tabs: 3,
-                pages: 1
+                pages: 1,
+                addresses: 0,
             }
         );
         assert_eq!(session.spaces().len(), 2);
@@ -379,6 +408,7 @@ mod tests {
             favorites: 0,
             tabs,
             pages,
+            addresses: 0,
         };
         assert_eq!(counts(0, 0, 0).told(), "Nothing to import");
         assert_eq!(counts(0, 1, 0).told(), "Imported 1 pinned tab");

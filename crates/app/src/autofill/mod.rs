@@ -65,6 +65,23 @@ impl Autofill {
         saved
     }
 
+    /// Saves the addresses another browser kept, those not saved already.
+    /// How many were saved: none when they couldn't be.
+    pub fn take_in_addresses(&mut self, addresses: Vec<Address>, cx: &mut Context<Self>) -> usize {
+        if addresses.is_empty() {
+            return 0;
+        }
+        let saved = self
+            .store
+            .take_in_addresses(addresses, seconds_now())
+            .unwrap_or_else(|error| {
+                log::error!("the addresses imported were not saved: {error:#}");
+                0
+            });
+        cx.notify();
+        saved
+    }
+
     pub fn replace_address(
         &mut self,
         id: EntryId,

@@ -543,6 +543,9 @@ fn offered(offers: Bring) -> String {
     if offers.history {
         parts.push("history");
     }
+    if offers.addresses {
+        parts.push("addresses");
+    }
     let said = match parts.as_slice() {
         [] => String::new(),
         [one] => (*one).to_string(),
@@ -756,14 +759,16 @@ mod tests {
             spaces: true,
             bookmarks: false,
             history: true,
+            addresses: false,
         };
         assert_eq!(offered(arc), "Spaces, favorites and history");
         let chrome = Bring {
             spaces: false,
             bookmarks: true,
             history: true,
+            addresses: true,
         };
-        assert_eq!(offered(chrome), "Bookmarks and history");
+        assert_eq!(offered(chrome), "Bookmarks, history and addresses");
         let bookmarks = Bring {
             bookmarks: true,
             ..Bring::default()

@@ -379,3 +379,23 @@ fn an_address_is_titled_by_its_name_and_described_by_its_place() {
     assert_eq!(street_only.title(), "1 Rue de Rivoli");
     assert_eq!(street_only.description(), "Paris");
 }
+
+#[test]
+fn addresses_another_browser_kept_are_saved_once() -> Result<()> {
+    let mut store = AutofillStore::in_memory();
+    let home = Address {
+        name: "Ada Lovelace".into(),
+        city: "Paris".into(),
+        ..Address::default()
+    };
+    store.save_address(home.clone(), None, 1)?;
+    let work = Address {
+        name: "Ada Lovelace".into(),
+        organization: "Analytical".into(),
+        ..Address::default()
+    };
+    let added = store.take_in_addresses(vec![home, work.clone(), work, Address::default()], 2)?;
+    assert_eq!(added, 1);
+    assert_eq!(store.addresses().len(), 2);
+    Ok(())
+}

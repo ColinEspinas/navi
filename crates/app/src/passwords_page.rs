@@ -36,8 +36,8 @@ use fndn::{
 };
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Entity, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div,
+    InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Render,
+    SharedString, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div,
     prelude::FluentBuilder as _, px,
 };
 
@@ -68,6 +68,8 @@ pub struct PasswordsPage {
     /// The dialog that connects a manager, or unlocks it.
     connecting: Entity<Connecting>,
     confirming: Option<Confirm>,
+    /// What the last import came to.
+    imported: Option<String>,
     /// The managers were checked since the page was opened.
     checked: bool,
 }
@@ -96,6 +98,7 @@ impl PasswordsPage {
             search,
             connecting,
             confirming: None,
+            imported: None,
             checked: false,
         }
     }
@@ -299,12 +302,18 @@ impl PasswordsPage {
         let side = self.passwords.read(cx).side(id);
         let (hint, problem, action) = match &side.state {
             State::Ready => (
-                format!(
-                    "{} · encrypted on this computer",
-                    logins(side.entries.len())
+                self.imported.clone().unwrap_or_else(|| {
+                    format!(
+                        "{} · encrypted on this computer",
+                        logins(side.entries.len())
+                    )
+                }),
+                None,
+                Some(
+                    small_button("import-logins", "Import…")
+                        .on_click(Self::on(view, |view, _, cx| view.import(cx)))
+                        .into_any_element(),
                 ),
-                None,
-                None,
             ),
             State::Problem(problem) => (
                 "Encrypted on this computer".to_string(),
@@ -323,6 +332,55 @@ impl PasswordsPage {
             }
         };
         SettingRow::new(id.name(), hint, div().children(action)).problem(problem)
+    }
+
+    /// Asks for a file of logins another browser or password manager
+    /// exported, and adds them to those on this device.
+    fn import(&mut self, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Import".into()),
+        });
+        cx.spawn(async move |view, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let read = cx
+                .background_executor()
+                .spawn({
+                    let path = path.clone();
+                    async move { std::fs::read_to_string(path).map(zeroize::Zeroizing::new) }
+                })
+                .await;
+            let said = match read {
+                Ok(csv) => {
+                    let Ok(importing) = view.update(cx, |view, cx| {
+                        view.passwords
+                            .update(cx, |passwords, cx| passwords.import_local(csv, cx))
+                    }) else {
+                        return;
+                    };
+                    match importing.await {
+                        Ok(imported) => format!(
+                            "{} Delete the file now: anyone can read it.",
+                            imported.says()
+                        ),
+                        Err(error) => format!("Nothing was imported: {error:#}"),
+                    }
+                }
+                Err(error) => format!("Couldn't read {}: {error}", path.display()),
+            };
+            let _ = view.update(cx, |view, cx| {
+                view.imported = Some(said);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// The copies of the file of the logins on this device set aside, as it
@@ -392,7 +450,11 @@ impl PasswordsPage {
                     "Unlock your password manager to see them.",
                 )
             } else if any(|side| side.state == State::Ready) {
-                empty("No logins yet", "Logins you save show here.")
+                empty(
+                    "No logins yet",
+                    "Logins you save show here. To bring them from another browser, export them \
+                     to a file there and import it here.",
+                )
             } else {
                 empty("No logins to show", "Set up your password manager above.")
             };
