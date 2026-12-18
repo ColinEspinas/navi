@@ -43,7 +43,7 @@ pub const BITWARDEN_SETUP: &str = "https://bitwarden.com/help/cli/";
 /// Where the setup of `id`'s tool is documented.
 pub fn setup_guide(id: ManagerId) -> &'static str {
     match id {
-        ManagerId::OnePassword => ONE_PASSWORD_SETUP,
+        ManagerId::OnePassword | ManagerId::Local => ONE_PASSWORD_SETUP,
         ManagerId::Bitwarden => BITWARDEN_SETUP,
     }
 }
@@ -160,6 +160,11 @@ impl Connecting {
     /// Opens the dialog for `manager`: to connect it, or to unlock it when
     /// it is connected.
     pub fn open(&mut self, manager: ManagerId, cx: &mut Context<Self>) {
+        // The logins on this device have nothing to connect or unlock: the
+        // dialog is for the managers reached through a tool.
+        if manager == ManagerId::Local {
+            return;
+        }
         self.leave_step();
         self.open = true;
         self.focused = None;
@@ -251,7 +256,7 @@ impl Connecting {
                     cx,
                 );
             }
-            ManagerId::OnePassword => {
+            ManagerId::OnePassword | ManagerId::Local => {
                 if !self.connecting
                     && let Some(account) = self.passwords.read(cx).one_password_account()
                 {
@@ -349,8 +354,10 @@ impl Connecting {
             },
             (_, ManagerId::Bitwarden) => Stage::BitwardenSignIn,
             (Stage::AddAccount, _) => Stage::AddAccount,
-            (_, ManagerId::OnePassword) if self.account.is_none() => Stage::AddAccount,
-            (_, ManagerId::OnePassword) => Stage::Failed,
+            (_, ManagerId::OnePassword | ManagerId::Local) if self.account.is_none() => {
+                Stage::AddAccount
+            }
+            (_, ManagerId::OnePassword | ManagerId::Local) => Stage::Failed,
         };
         if problem == Problem::NotInstalled {
             self.problem = None;
@@ -430,7 +437,7 @@ impl Connecting {
                     cx,
                 );
             }
-            ManagerId::OnePassword => self.finish(session, None, cx),
+            ManagerId::OnePassword | ManagerId::Local => self.finish(session, None, cx),
         }
     }
 
@@ -588,15 +595,21 @@ impl Connecting {
             Stage::Approving => return None,
             Stage::Asks(Question::Password) => match (self.manager, email) {
                 (ManagerId::Bitwarden, _) => "Enter your master password.".into(),
-                (ManagerId::OnePassword, Some(email)) => format!("Enter the password of {email}."),
-                (ManagerId::OnePassword, None) => "Enter your 1Password password.".into(),
+                (ManagerId::OnePassword | ManagerId::Local, Some(email)) => {
+                    format!("Enter the password of {email}.")
+                }
+                (ManagerId::OnePassword | ManagerId::Local, None) => {
+                    "Enter your 1Password password.".into()
+                }
             },
             Stage::Asks(Question::Code(Code::TwoStep)) => match self.manager {
                 ManagerId::Bitwarden => {
                     "Enter the code from your authenticator app, or the one sent to your email."
                         .into()
                 }
-                ManagerId::OnePassword => "Enter the code from your authenticator app.".into(),
+                ManagerId::OnePassword | ManagerId::Local => {
+                    "Enter the code from your authenticator app.".into()
+                }
             },
             Stage::Asks(Question::Code(Code::NewDevice)) => {
                 format!("{name} sent a code to your email to confirm this device.")

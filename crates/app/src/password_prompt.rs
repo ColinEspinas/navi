@@ -26,8 +26,11 @@ pub const RADIUS: f32 = tokens::RADIUS_CARD;
 const GLYPH: f32 = 16.;
 /// How a password is shown in the prompt: never as it is.
 const HIDDEN: &str = "••••••••";
-/// The width of a manager's segment, when the user chooses between two.
+/// The widest a place's segment is, when the user chooses between them.
 const SEGMENT_WIDTH: f32 = 136.;
+/// The room the segments share: the prompt's width, less its body's
+/// insets and the control's own.
+const SEGMENTS_ROOM: f32 = WIDTH - 2. * tokens::SPACE_4 - 8.;
 
 /// Told where the prompt is in the window each time it is drawn.
 pub type BoundsHandler = Rc<dyn Fn(Bounds<Pixels>, &mut Window, &mut App)>;
@@ -43,6 +46,9 @@ pub struct Offered {
     /// Where the login can go, and how each place is named: one when the
     /// offer is to update the login a manager has.
     pub to: Vec<(ManagerId, SharedString)>,
+    /// The place of `to` chosen as the prompt opens: where the user saved
+    /// last.
+    pub chosen: usize,
     /// The manager has a password under this name for this site, and the
     /// offer is to change it.
     pub update: bool,
@@ -112,11 +118,11 @@ impl RenderOnce for PasswordPrompt {
         };
         // Which of two managers the user chose: the prompt's own, for this
         // offer.
-        let chosen = window.use_keyed_state(
-            ("password-prompt-to", self.offered.number as usize),
-            cx,
-            |_, _| 0usize,
-        );
+        let chosen =
+            window.use_keyed_state(("password-prompt-to", self.offered.number as usize), cx, {
+                let chosen = self.offered.chosen;
+                move |_, _| chosen
+            });
         let at = (*chosen.read(cx)).min(self.offered.to.len().saturating_sub(1));
         let to = self.offered.to.get(at).map(|(manager, _)| *manager);
         let place = match self.offered.to.as_slice() {
@@ -124,7 +130,9 @@ impl RenderOnce for PasswordPrompt {
             several => {
                 let control = several.iter().fold(
                     SegmentedControl::new("password-prompt-manager", at)
-                        .segment_width(px(SEGMENT_WIDTH))
+                        .segment_width(
+                            px((SEGMENTS_ROOM / several.len() as f32).min(SEGMENT_WIDTH)),
+                        )
                         .shape(Shape::Rounded),
                     |control, (manager, _)| control.option(manager.name()),
                 );
@@ -221,6 +229,7 @@ mod tests {
             site: "example.com".into(),
             username: "ada".into(),
             to: vec![(ManagerId::OnePassword, "1Password · Private".into())],
+            chosen: 0,
             update: false,
         };
         assert_eq!(question(&offered), "Save password for example.com?");

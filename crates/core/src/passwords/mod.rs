@@ -1,21 +1,20 @@
-//! The passwords of the browser's user, as their password manager keeps
-//! them: 1Password or Bitwarden, reached through the tool each publishes
-//! for the command line (`op`, `bw`). The browser keeps no password of its
-//! own: it lists what the manager has for a page, without passwords, asks
-//! the manager for the one the user chose as it fills it, and saves a new
-//! login in the manager.
+//! The passwords of the browser's user: kept on this device, in a sealed
+//! file of the profile, or in their password manager, 1Password or
+//! Bitwarden, reached through the tool each publishes for the command line
+//! (`op`, `bw`). The browser lists what each has for a page, without
+//! passwords, asks for the one the user chose as it fills it, and saves a
+//! new login where the user says.
 //!
-//! [`manager`] is the seam: one [`manager::Manager`] interface for both,
-//! over a [`manager::Runner`] that runs the tool, which the application
-//! gives and tests replace. [`sign_in`] signs in through the tool, which
-//! asks for codes on the way. [`one_password`] and [`bitwarden`] are the two
-//! managers. [`legacy`] reads the file of logins older versions kept in the
-//! profile, for the user to move them into their manager.
+//! [`manager`] is the seam: one [`manager::Manager`] interface for all
+//! three, over a [`manager::Runner`] that runs the tools, which the
+//! application gives and tests replace. [`local`] keeps the logins on this
+//! device. [`sign_in`] signs in through a tool, which asks for codes on
+//! the way. [`one_password`] and [`bitwarden`] are the two managers.
 //!
 //! Nothing here knows of pages or windows. Mods never reach any of it.
 
 pub mod bitwarden;
-pub mod legacy;
+pub mod local;
 pub mod manager;
 pub mod one_password;
 pub mod origin;
