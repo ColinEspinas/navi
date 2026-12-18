@@ -642,6 +642,15 @@ impl RenderOnce for Sidebar {
             kept.revealing = revealing && (room <= 0. || scrolled != showing || !settled);
         });
 
+        // While the list is still, a row far out of view takes its room with
+        // nothing in it: with hundreds of tabs, drawing every row made each
+        // frame several times longer. While rows come, go or are carried, and
+        // while the list glides, every row is drawn, for none to be caught
+        // still when it comes into view.
+        let still =
+            settled && !revealing && scrolled == showing && !drag.is_on() && links_over.is_none();
+        let view = still.then_some(View { scrolled, room });
+
         let mut list = GlideList::new("tab-list", px(ROW_HEIGHT))
             .gap(px(ROW_GAP))
             .radius(px(ROW_RADIUS));
@@ -668,6 +677,7 @@ impl RenderOnce for Sidebar {
                 leaving,
             } = item;
             let row = match item {
+                _ if view.is_some_and(|view| !view.is_near(top)) => div().into_any_element(),
                 Item::Tab { face, .. } if drag.carries(face.id) => landing_place(cx),
                 Item::Tab { face, depth } => {
                     let tab = Present {
@@ -899,6 +909,25 @@ fn edge(
 /// list: fndn's separator, with the same space on each side.
 fn rule_room() -> f32 {
     f32::from(GlideList::rule_room(px(ROW_GAP)))
+}
+
+/// What of the list of tabs is in view.
+#[derive(Clone, Copy)]
+struct View {
+    /// How far down the list is scrolled.
+    scrolled: f32,
+    /// How tall the room the list shows is; 0 before it was first drawn.
+    room: f32,
+}
+
+impl View {
+    /// Whether the row that starts `top` down the list is near enough to
+    /// what is in view to be drawn: in it, or within a room's height of it.
+    /// Every row is, before the room is known.
+    fn is_near(self, top: f32) -> bool {
+        self.room <= 0.
+            || (top + PITCH >= self.scrolled - self.room && top <= self.scrolled + 2. * self.room)
+    }
 }
 
 /// Where the rows of the tabs are in the list.
@@ -1310,6 +1339,29 @@ mod tests {
     /// A pinned tab and one that is not, each with all of its room.
     const PINNED: (bool, f32) = (true, 1.);
     const OTHER: (bool, f32) = (false, 1.);
+
+    #[test]
+    fn the_rows_drawn_are_those_in_view_and_a_room_around_it() {
+        let view = View {
+            scrolled: 1000.,
+            room: 300.,
+        };
+        // In view, and a room's height above and below it.
+        assert!(view.is_near(1000.));
+        assert!(view.is_near(1299.));
+        assert!(view.is_near(700. - PITCH + 1.));
+        assert!(view.is_near(1600.));
+        // Farther: its room only.
+        assert!(!view.is_near(700. - PITCH - 1.));
+        assert!(!view.is_near(1601.));
+        assert!(!view.is_near(0.));
+        // Before the list was first drawn, every row is.
+        let unknown = View {
+            scrolled: 0.,
+            room: 0.,
+        };
+        assert!(unknown.is_near(100_000.));
+    }
 
     #[test]
     fn the_sidebar_is_as_wide_as_the_user_made_it_within_its_bounds() {
