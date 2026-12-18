@@ -8,14 +8,14 @@
 //! made with the pointer.
 
 use crate::{
-    ActiveTheme as _, Elevated as _, Shape, elevation,
+    ActiveTheme as _, Elevated as _, Shape, elevation, focus,
     motion::{self, Timing, mix},
     tokens,
 };
 use gpui::{
-    App, ElementId, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px, relative,
+    App, ElementId, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
+    ParentElement as _, Pixels, RenderOnce, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px, relative,
 };
 use std::{rc::Rc, sync::Arc};
 
@@ -104,6 +104,27 @@ impl RenderOnce for SegmentedControl {
             cx,
         );
 
+        // One place in the order of the keys, the chosen option's, as a
+        // group of radio buttons has: the arrows choose another.
+        let keys = focus::handle(&self.id, self.on_change.is_some(), window, cx);
+        let ring = focus::shows(&keys, window);
+        let total = self.options.len();
+        let selected = self.selected;
+        let on_arrow = self.on_change.clone().map(|on_change| {
+            move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
+                if event.keystroke.modifiers.modified() {
+                    return;
+                }
+                let Some(to) = arrowed(event.keystroke.key.as_str(), selected, total) else {
+                    return;
+                };
+                cx.stop_propagation();
+                if to != selected {
+                    on_change(to, window, cx);
+                }
+            }
+        });
+
         let options: Vec<_> = self
             .options
             .into_iter()
@@ -138,12 +159,24 @@ impl RenderOnce for SegmentedControl {
                     .when_some(on_change.filter(|_| !chosen), |option, on_change| {
                         option.on_click(move |_, window, cx| on_change(index, window, cx))
                     })
+                    .when(chosen, |option| {
+                        option
+                            .relative()
+                            .track_focus(&keys)
+                            .on_mouse_down(MouseButton::Left, |_, window, _| {
+                                window.prevent_default()
+                            })
+                            .when(ring, |option| {
+                                option.child(focus::ring(thumb_radius, colors.accent))
+                            })
+                    })
                     .child(label)
             })
             .collect();
 
         div()
             .id(self.id)
+            .when_some(on_arrow, |track, on_arrow| track.on_key_down(on_arrow))
             .flex()
             .flex_none()
             .when(fill, |track| track.w_full())
@@ -172,5 +205,39 @@ impl RenderOnce for SegmentedControl {
                     )
                     .children(options),
             )
+    }
+}
+
+/// The option an arrow, Home or End chooses from `selected`, of `total`:
+/// the next or the previous around the ends, the first or the last. `None`
+/// for any other key.
+pub(crate) fn arrowed(key: &str, selected: usize, total: usize) -> Option<usize> {
+    if total == 0 {
+        return None;
+    }
+    let selected = selected.min(total - 1);
+    Some(match key {
+        "right" | "down" => (selected + 1) % total,
+        "left" | "up" => (selected + total - 1) % total,
+        "home" => 0,
+        "end" => total - 1,
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_arrows_go_from_option_to_option_around_the_ends() {
+        assert_eq!(arrowed("right", 0, 3), Some(1));
+        assert_eq!(arrowed("down", 2, 3), Some(0));
+        assert_eq!(arrowed("left", 0, 3), Some(2));
+        assert_eq!(arrowed("up", 1, 3), Some(0));
+        assert_eq!(arrowed("home", 2, 3), Some(0));
+        assert_eq!(arrowed("end", 0, 3), Some(2));
+        assert_eq!(arrowed("enter", 0, 3), None);
+        assert_eq!(arrowed("right", 0, 0), None);
     }
 }

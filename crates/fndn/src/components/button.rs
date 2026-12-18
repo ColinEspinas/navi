@@ -11,20 +11,17 @@
 
 use crate::{
     ActiveTheme as _, Elevated as _, Icon, IconName, ProgressRing, Tooltip, css_shadow, elevation,
+    focus,
     motion::{self, faded, mix},
     tokens,
 };
 use gpui::{
-    App, BoxShadow, ClickEvent, ElementId, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, RenderOnce, Rgba, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, point, prelude::FluentBuilder as _, px,
+    App, BoxShadow, ClickEvent, ElementId, FocusHandle, FontWeight, InteractiveElement as _,
+    IntoElement, MouseButton, ParentElement as _, RenderOnce, Rgba, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, point, prelude::FluentBuilder as _,
+    px,
 };
 use std::sync::Arc;
-
-/// The focus ring: a line of the accent this wide, this far out of what
-/// has the keys.
-const FOCUS_LINE: f32 = 2.;
-const FOCUS_OUT: f32 = 2.;
 
 const CLEAR: Rgba = Rgba {
     r: 0.,
@@ -143,6 +140,8 @@ pub struct Button {
     shrinks: bool,
     disabled: bool,
     focused: bool,
+    tab_stop: bool,
+    keys: Option<FocusHandle>,
     open: bool,
     progress: Option<f32>,
     tooltip: Option<(SharedString, Option<SharedString>)>,
@@ -163,6 +162,8 @@ impl Button {
             shrinks: false,
             disabled: false,
             focused: false,
+            tab_stop: true,
+            keys: None,
             open: false,
             progress: None,
             tooltip: None,
@@ -221,9 +222,27 @@ impl Button {
     }
 
     /// The keys go to this button: it wears the system's focus ring. For
-    /// the keyboard only, never for a press of the pointer.
+    /// the keyboard only, never for a press of the pointer. A button that
+    /// has the keys itself (see [`crate::focus`]) wears it without being
+    /// told.
     pub fn focused(mut self, focused: bool) -> Self {
         self.focused = focused;
+        self
+    }
+
+    /// Leaves the button out of the order Tab goes through, for a button
+    /// the keys reach another way, as the close button of a row the arrows
+    /// go to. It is in the order unless told otherwise, while it can be
+    /// pressed.
+    pub fn tab_stop(mut self, stop: bool) -> Self {
+        self.tab_stop = stop;
+        self
+    }
+
+    /// The keys' place the button takes, when its caller keeps it: a menu
+    /// gives the keys back to its button as it closes.
+    pub fn keys(mut self, handle: &FocusHandle) -> Self {
+        self.keys = Some(handle.clone());
         self
     }
 
@@ -262,7 +281,7 @@ impl Button {
 }
 
 impl RenderOnce for Button {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.theme().colors();
         let shadows = cx.theme().shadows();
         let square = self.label.is_none();
@@ -297,9 +316,30 @@ impl RenderOnce for Button {
         };
 
         let ring = ElementId::NamedChild(Arc::new(self.id.clone()), "ring".into());
+        // A button that does nothing takes no keys.
+        let reachable = self.tab_stop && !self.disabled && self.on_click.is_some();
+        // Keys its caller keeps are the caller's to hear.
+        let kept = self.keys.is_some();
+        let keys = match self.keys.take() {
+            Some(keys) => keys.tab_stop(reachable),
+            None => focus::handle(&self.id, reachable, window, cx),
+        };
+        let focused = self.focused || focus::shows(&keys, window);
 
         div()
             .id(self.id)
+            .track_focus(&keys)
+            // A press of the pointer leaves the keys where they were.
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            // Enter and Space press the button as they come up; going down,
+            // they reach nothing around it, as a dialog that Enter submits.
+            .when(reachable && !kept, |button| {
+                button.on_key_down(|event, _, cx| {
+                    if focus::presses(event) {
+                        cx.stop_propagation();
+                    }
+                })
+            })
             .relative()
             .flex()
             .map(|button| {
@@ -396,19 +436,8 @@ impl RenderOnce for Button {
             })
             // The ring follows the button's corners, and is neither faded
             // nor part of the button's shape.
-            .when(self.focused && !self.disabled, |button| {
-                let out = px(-(FOCUS_OUT + FOCUS_LINE));
-                button.child(
-                    div()
-                        .absolute()
-                        .top(out)
-                        .bottom(out)
-                        .left(out)
-                        .right(out)
-                        .rounded(px(radius + FOCUS_OUT + FOCUS_LINE))
-                        .border(px(FOCUS_LINE))
-                        .border_color(colors.accent),
-                )
+            .when(focused && !self.disabled, |button| {
+                button.child(focus::ring(radius, colors.accent))
             })
             .when_some(self.tooltip, |button, (label, shortcut)| {
                 button.tooltip(move |_, cx| Tooltip::build(label.clone(), shortcut.clone(), cx))

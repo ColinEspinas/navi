@@ -407,7 +407,7 @@ impl RenderOnce for Menu {
         let pointed = window.use_keyed_state(part("pointed"), cx, |_, _| None::<usize>);
         // What has the keys: the button, and the panel while it is open.
         let focus = window.use_keyed_state(part("focus"), cx, |_, cx| {
-            (cx.focus_handle(), cx.focus_handle())
+            (cx.focus_handle().tab_stop(true), cx.focus_handle())
         });
         let (button_focus, panel_focus): (FocusHandle, FocusHandle) = focus.read(cx).clone();
         let is_open = *open.read(cx);
@@ -458,10 +458,15 @@ impl RenderOnce for Menu {
         // The button wears the focus ring when the keys came to it from
         // the keyboard, as the panel closed.
         let ring = !is_open && button_focus.is_focused(window) && window.last_input_was_keyboard();
-        let trigger = self.trigger.open(is_open).focused(ring).on_click({
-            let toggle = set_open(!is_open, None, false);
-            move |_, window, cx| toggle(window, cx)
-        });
+        let trigger = self
+            .trigger
+            .open(is_open)
+            .focused(ring)
+            .keys(&button_focus)
+            .on_click({
+                let toggle = set_open(!is_open, None, false);
+                move |_, window, cx| toggle(window, cx)
+            });
         let button_keys = {
             let (set_open, actions) = (set_open.clone(), actions.clone());
             move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
@@ -564,7 +569,7 @@ impl RenderOnce for Menu {
             .id(self.id.clone())
             .relative()
             .flex_none()
-            .track_focus(&button_focus)
+            // The button has the keys: those it makes nothing of come here.
             .on_key_down(button_keys)
             .child(trigger)
             .when_some(panel, |menu, panel| {

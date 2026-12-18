@@ -12,14 +12,14 @@
 use crate::{
     ActiveTheme as _, Elevated as _, GlideList, Icon, IconName, OptionRow,
     components::input_group::focus_ring,
-    elevation,
+    elevation, focus,
     motion::{self, Timing, mix},
     tokens,
 };
 use gpui::{
-    App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, RenderOnce,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, anchored, canvas, deferred,
-    div, point, prelude::FluentBuilder as _, px,
+    App, ClickEvent, ElementId, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
+    ParentElement as _, Pixels, RenderOnce, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, anchored, canvas, deferred, div, point, prelude::FluentBuilder as _, px,
 };
 use std::{rc::Rc, sync::Arc};
 
@@ -91,13 +91,68 @@ impl RenderOnce for Select {
             |name: &'static str| ElementId::NamedChild(Arc::new(self.id.clone()), name.into());
         let open = window.use_keyed_state(part("open"), cx, |_, _| false);
         let is_open = *open.read(cx);
-        let set_open = move |to: bool| {
-            let open = open.clone();
-            move |_: &mut Window, cx: &mut App| {
-                open.update(cx, |open, cx| {
-                    *open = to;
-                    cx.notify();
-                })
+        // The option the highlight is on while the list is open from the
+        // keyboard: the keys stay on the trigger, and move it.
+        let pointed = window.use_keyed_state(part("pointed"), cx, |_, _| None::<usize>);
+        let keyed_open = open.clone();
+        let set_open = {
+            let pointed = pointed.clone();
+            move |to: bool| {
+                let (open, pointed) = (open.clone(), pointed.clone());
+                move |_: &mut Window, cx: &mut App| {
+                    pointed.update(cx, |pointed, _| *pointed = None);
+                    open.update(cx, |open, cx| {
+                        *open = to;
+                        cx.notify();
+                    })
+                }
+            }
+        };
+        let keys = focus::handle(&self.id, self.on_change.is_some(), window, cx);
+        let ringed = focus::shows(&keys, window);
+        let total = self.options.len();
+        let selected = self.selected;
+        let on_key = {
+            let (pointed, open, on_change) = (pointed.clone(), keyed_open, self.on_change.clone());
+            move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
+                let at = *pointed.read(cx);
+                let key = event.keystroke.key.as_str();
+                let set = |to: Option<usize>, open_to: bool, cx: &mut App| {
+                    pointed.update(cx, |pointed, _| *pointed = to);
+                    open.update(cx, |open, cx| {
+                        *open = open_to;
+                        cx.notify();
+                    });
+                };
+                // Tab, either way, closes the list and goes on.
+                if is_open && key == "tab" {
+                    return set(None, false, cx);
+                }
+                if event.keystroke.modifiers.modified() || total == 0 {
+                    return;
+                }
+                match (is_open, key) {
+                    (false, "enter" | "space" | "down" | "up") => {
+                        set(Some(selected.min(total - 1)), true, cx)
+                    }
+                    (true, "down") => {
+                        set(Some(at.map_or(0, |at| (at + 1).min(total - 1))), true, cx)
+                    }
+                    (true, "up") => set(Some(at.map_or(0, |at| at.saturating_sub(1))), true, cx),
+                    (true, "home") => set(Some(0), true, cx),
+                    (true, "end") => set(Some(total - 1), true, cx),
+                    (true, "enter" | "space") => {
+                        set(None, false, cx);
+                        if let (Some(at), Some(on_change)) = (at, &on_change)
+                            && at != selected
+                        {
+                            on_change(at, window, cx);
+                        }
+                    }
+                    (true, "escape") => set(None, false, cx),
+                    _ => return,
+                }
+                cx.stop_propagation();
             }
         };
 
@@ -122,7 +177,9 @@ impl RenderOnce for Select {
         );
         let (hovered, on_hover) = motion::hover(part("hover"), window, cx);
 
-        let (fill, shadow) = if is_open {
+        // A trigger wears the ring while it is open, and while it has the
+        // keys from the keyboard.
+        let (fill, shadow) = if is_open || ringed {
             (
                 colors.surface,
                 focus_ring(colors.accent, colors.accent_tint),
@@ -143,6 +200,9 @@ impl RenderOnce for Select {
         };
         let trigger = div()
             .id(part("trigger"))
+            .track_focus(&keys)
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .on_key_down(on_key)
             .flex()
             .items_center()
             .justify_between()
@@ -165,7 +225,12 @@ impl RenderOnce for Select {
             })
             .on_click({
                 let toggle = set_open(!is_open);
-                move |_, window, cx| toggle(window, cx)
+                move |event, window, cx| {
+                    // Its keys open and close it themselves.
+                    if !matches!(event, ClickEvent::Keyboard(_)) {
+                        toggle(window, cx)
+                    }
+                }
             })
             .child(match value {
                 Some(value) => div().min_w_0().truncate().child(value),
@@ -187,11 +252,28 @@ impl RenderOnce for Select {
 
         let list = (shown > 0.).then(|| {
             let close = set_open(false);
-            let rows = self.options.iter().enumerate().fold(
-                GlideList::new(part("options"), px(OptionRow::HEIGHT_MD))
-                    .radius(px(OptionRow::RADIUS))
-                    .max_height(px(MAX_LIST_HEIGHT - 8.)),
-                |list, (index, label)| {
+            let list = GlideList::new(part("options"), px(OptionRow::HEIGHT_MD))
+                .radius(px(OptionRow::RADIUS))
+                .max_height(px(MAX_LIST_HEIGHT - 8.));
+            // Opened from the keyboard, the highlight is where the keys put
+            // it, and the pointer moves it too.
+            let list = match *pointed.read(cx) {
+                Some(at) => list.highlighted(Some(at)).on_point({
+                    let pointed = pointed.clone();
+                    move |row, _, cx| {
+                        pointed.update(cx, |pointed, cx| {
+                            *pointed = Some(row);
+                            cx.notify();
+                        })
+                    }
+                }),
+                None => list,
+            };
+            let rows = self
+                .options
+                .iter()
+                .enumerate()
+                .fold(list, |list, (index, label)| {
                     let chosen = index == self.selected;
                     let on_change = self.on_change.clone();
                     let close = close.clone();
@@ -211,8 +293,7 @@ impl RenderOnce for Select {
                                 }
                             }),
                     )
-                },
-            );
+                });
             // Drawn after everything else, so over it, and kept inside the
             // window: a list near the bottom edge opens upward.
             deferred(

@@ -10,6 +10,7 @@
 mod assets;
 mod components;
 mod elevated;
+pub mod focus;
 mod icon;
 pub mod motion;
 mod theme;
