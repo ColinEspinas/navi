@@ -919,9 +919,12 @@ impl Shell {
         .detach();
         // The control that had the keys is no longer drawn, as a page
         // another tab replaced: they are given anew, or they would go
-        // nowhere.
-        cx.on_focus_lost(window, |shell, window, cx| shell.give_keyboard(window, cx))
-            .detach();
+        // nowhere. GPUI draws no frame for what moves the keys then.
+        cx.on_focus_lost(window, |shell, window, cx| {
+            shell.give_keyboard(window, cx);
+            window.on_next_frame(|window, _| window.refresh());
+        })
+        .detach();
         // The keys leave the permission prompt when something else of the
         // shell's takes them, a press beside it for instance.
         let prompt_focus = cx.focus_handle();

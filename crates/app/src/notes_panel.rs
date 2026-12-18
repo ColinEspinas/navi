@@ -77,6 +77,9 @@ pub struct NotesPanel {
     deleted: Option<Note>,
     forget_deleted: Option<Task<()>>,
     list_scroll: ScrollHandle,
+    /// Has the keys on a list with no notes, which has no search to type
+    /// in: Tab goes on to what the panel offers.
+    keys: FocusHandle,
 }
 
 impl EventEmitter<NotesEvent> for NotesPanel {}
@@ -84,6 +87,7 @@ impl EventEmitter<NotesEvent> for NotesPanel {}
 impl Focusable for NotesPanel {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         match self.view {
+            View::List if self.store.read(cx).notes().is_empty() => self.keys.clone(),
             View::List => self.search.focus_handle(cx),
             View::Draft | View::Note(_) => self.editor.focus_handle(cx),
         }
@@ -117,6 +121,7 @@ impl NotesPanel {
             deleted: None,
             forget_deleted: None,
             list_scroll: ScrollHandle::new(),
+            keys: cx.focus_handle(),
         }
     }
 
@@ -761,6 +766,7 @@ impl Render for NotesPanel {
         };
         div()
             .id("notes")
+            .track_focus(&self.keys)
             .flex()
             .flex_col()
             .size_full()
