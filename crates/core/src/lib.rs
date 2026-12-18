@@ -18,6 +18,7 @@ pub mod key_context;
 pub mod keymap;
 pub mod languages;
 pub mod layouts;
+pub mod media;
 pub mod mod_commands;
 pub mod mod_network;
 pub mod mods;

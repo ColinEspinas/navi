@@ -16,9 +16,10 @@
 //!   kept for them is still there under the tab's name;
 //! * its page waits on the user, for a dialog, a sign-in or a permission
 //!   they have not seen yet;
-//! * its page plays sound. Chromium does not say when a page does: the page
-//!   is asked at the moment its tab is due (see [`Engine::listen`]), and one
-//!   that cannot be told about stays awake rather than be cut short;
+//! * its page plays sound. One the window knows sounds stays awake without
+//!   asking (see [`super::media`]); otherwise the page is asked at the
+//!   moment its tab is due (see [`Engine::listen`]), and one that cannot be
+//!   told about stays awake rather than be cut short;
 //! * its page would have the user asked before it is left, having been
 //!   given something they may lose. It is closed so that it says so instead
 //!   of asking (see [`Engine::close_page_quietly`]), and stays as it was.
@@ -216,6 +217,7 @@ impl Shell {
     /// that is known without asking its page.
     fn kept_awake(&self, tab: TabId) -> bool {
         self.sleeping.capturing.contains(&tab)
+            || self.sounds(tab)
             || self.pages.is_downloading(tab)
             || self.waiting.iter().any(|waiting| waiting.tab == tab)
             || self.asking.iter().any(|asking| asking.tab == tab)

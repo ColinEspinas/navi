@@ -28,9 +28,10 @@
 //! the time of a transition (see [`fndn::motion`]).
 //!
 //! The tabs of the window go to sleep once unseen for a while: see
-//! [`sleeping`].
+//! [`sleeping`]. What plays in them is in [`media`].
 
 mod layout_views;
+mod media;
 mod sleeping;
 mod split;
 
@@ -92,8 +93,8 @@ use browser_core::{
 };
 use engine::{
     Dialog, DialogAnswer, DialogRequestId, DownloadEvent, DownloadId, Edit, Editable, Engine,
-    FetchError, FetchId, HostWindow, Leaving, LoadFailure, PageEvent, PageId, Permission,
-    PermissionAnswer, PermissionRequestId, Pointed, SignInRequestId, Stoppage, Zoom,
+    FetchError, FetchId, HostWindow, Leaving, LoadFailure, MediaControl, PageEvent, PageId,
+    Permission, PermissionAnswer, PermissionRequestId, Pointed, SignInRequestId, Stoppage, Zoom,
 };
 use fndn::{
     ActiveTheme as _, AlertDialog, TextEdit, TextField, TextFieldMenu,
@@ -325,6 +326,10 @@ pub enum Intent {
     ChooseAnswer(Choice),
     /// Open the menu of this tab, at this place of the window.
     OpenTabMenu(TabId, Point<Pixels>),
+    /// Mute this tab, or let it be heard again.
+    ToggleMuted(TabId),
+    /// Have the media of this tab's page play or pause.
+    ControlMedia(TabId, MediaControl),
     /// Open the menu of the window's spaces, at this place of the window.
     OpenSpacesMenu(Point<Pixels>),
     /// Move this tab to this space, after the tabs of its kind there.
@@ -558,6 +563,8 @@ pub struct Shell {
     save_scheduled: bool,
     /// What the window keeps to put its tabs to sleep.
     sleeping: Sleeping,
+    /// What plays in the window's tabs.
+    media: media::WindowMedia,
     /// What the window offers of saved logins over its pages.
     logins: logins::Logins,
     /// The views mods add to the sidebar.
@@ -817,6 +824,7 @@ impl Shell {
             window_title: String::new(),
             save_scheduled: false,
             sleeping: Sleeping::default(),
+            media: media::WindowMedia::default(),
             logins: logins::Logins::default(),
         };
         if shell.session.active().is_none() || shell.session.is_private() {
@@ -1022,6 +1030,16 @@ impl Shell {
                     (Some(tab), Some(false)) => self.session.pin(tab),
                     _ => {}
                 }
+                self.bar = None;
+            }
+            Command::ToggleMuted => {
+                if let Some(tab) = active {
+                    self.toggle_muted(tab);
+                }
+                self.bar = None;
+            }
+            Command::PictureInPicture => {
+                self.with_page(|pages, tab| pages.picture_in_picture(tab, true));
                 self.bar = None;
             }
             Command::PutTabToSleep => {
@@ -1231,6 +1249,8 @@ impl Shell {
                 self.answer_permission(request, answer, cx)
             }
             Intent::OpenTabMenu(tab, at) => self.open_tab_menu(tab, at),
+            Intent::ToggleMuted(tab) => self.toggle_muted(tab),
+            Intent::ControlMedia(tab, control) => self.control_media(tab, control),
             Intent::OpenSpacesMenu(at) => {
                 self.menu = Some(Menu {
                     about: About::Spaces,
@@ -1805,25 +1825,34 @@ impl Shell {
             // the page a script opened. Closed because the browser is
             // closing, it leaves its tab: see [`Quitting`].
             // One closed for its tab to sleep leaves it too, asleep.
-            PageEvent::Closed => match self.quitting.closed(tab) {
-                Closed::OnItsOwn => {
-                    if !self.fell_asleep(tab, window, cx) {
-                        self.session.close(tab);
+            PageEvent::Closed => {
+                // Nothing plays in a page that is gone.
+                self.media_page_gone(tab);
+                match self.quitting.closed(tab) {
+                    Closed::OnItsOwn => {
+                        if !self.fell_asleep(tab, window, cx) {
+                            self.session.close(tab);
+                        }
+                    }
+                    Closed::Kept => self.session.put_to_sleep(tab),
+                    Closed::Last => {
+                        self.session.put_to_sleep(tab);
+                        return self.quit(window, cx);
                     }
                 }
-                Closed::Kept => self.session.put_to_sleep(tab),
-                Closed::Last => {
-                    self.session.put_to_sleep(tab);
-                    return self.quit(window, cx);
-                }
-            },
+            }
             PageEvent::DialogWithdrawn(request) => {
                 self.waiting
                     .retain(|waiting| waiting.request != Waited::Dialog(request));
             }
             PageEvent::StayedOpen => self.stayed_awake(tab, cx),
             PageEvent::Capturing { video, audio } => self.capturing(tab, video || audio),
-            PageEvent::Sound(sound) => self.sleep_heard(tab, sound, cx),
+            PageEvent::Sound(sound) => {
+                self.media_found(tab, sound);
+                self.sleep_heard(tab, sound, cx);
+            }
+            PageEvent::Media(media) => self.media_told(tab, media, cx),
+            PageEvent::Audible => self.media_heard(tab, cx),
             PageEvent::KeyPressed(press) => {
                 if self.login_list_key(&press, window, cx) {
                     return self.settle(window, cx);
@@ -2014,6 +2043,10 @@ impl Shell {
         });
         let closed = self.pages.sync(&self.session);
         self.pages.attach_views(window, cx);
+        for page in &closed {
+            self.media_page_gone(pages::tab_of(*page));
+        }
+        self.media_follow_view(cx);
         self.forget_logins_of_closed_tabs();
         let mut last_closed = false;
         for page in closed {
@@ -2759,6 +2792,14 @@ impl Shell {
         else {
             return;
         };
+        // Muting goes with putting to sleep: what is done to the tab's page
+        // as it runs on.
+        let mut groups = groups;
+        if self.pages.has_page(tab)
+            && let Some(last) = groups.last_mut()
+        {
+            last.insert(0, tab_menu::sound(self.is_muted(tab)));
+        }
         self.menu = Some(Menu {
             about: About::Tab(tab),
             at,
@@ -2842,6 +2883,7 @@ impl Shell {
             Action::PinTab => self.session.pin(tab),
             Action::UnpinTab => self.session.unpin(tab),
             Action::SleepTab => self.put_tab_to_sleep(tab, cx),
+            Action::ToggleMuted => self.toggle_muted(tab),
             Action::CloseTab => self.close_tab(tab),
             Action::MoveToSpace(space) => self.session.move_to_space(tab, space),
             Action::SplitWith => return self.split_with(tab, window, cx),
@@ -4020,6 +4062,8 @@ impl Render for Shell {
             ),
         };
         let mut faces = TabFace::all(&self.session, shared.icons());
+        self.mark_sound(&mut faces);
+        let media_row = self.media_row(shared.icons());
         let spaces = Spaces::of(&self.session);
         for face in &mut faces {
             face.under_menu = menu_open;
@@ -4109,6 +4153,7 @@ impl Render for Shell {
             .collect();
         let sidebar = frame.sidebar.map(|side| {
             Sidebar::new(faces.clone(), keymap, on_intent.clone())
+                .media(media_row.clone())
                 .links_over(self.links_over.clone())
                 .spaces(spaces.clone())
                 .folded(self.sidebar_folded)

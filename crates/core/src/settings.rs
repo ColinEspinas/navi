@@ -28,6 +28,9 @@ pub struct Settings {
     pub motion: Motion,
     /// How long an awake tab may go unseen before it is put to sleep.
     pub sleep_tabs_after: SleepAfter,
+    /// Whether a video that plays goes into picture in picture when its tab
+    /// is left, and comes back when it is gone back to.
+    pub picture_in_picture_on_leave: bool,
     /// The bang of the engine a plain search goes to.
     search: String,
     /// Whether that engine is asked what it suggests for what is typed in
@@ -101,6 +104,7 @@ impl Default for Settings {
             theme: None,
             motion: Motion::default(),
             sleep_tabs_after: SleepAfter::default(),
+            picture_in_picture_on_leave: false,
             search: "ddg".to_string(),
             mods_off: BTreeSet::new(),
             mods_on: BTreeSet::new(),

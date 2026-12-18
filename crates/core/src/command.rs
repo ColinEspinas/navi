@@ -32,6 +32,12 @@ pub enum Command {
     /// gone to first, or the one before when it is the last. A page that
     /// would lose what was done in it stays awake.
     PutTabToSleep,
+    /// Mutes the sound of the active tab, or lets it be heard again. Its
+    /// page plays on.
+    ToggleMuted,
+    /// Shows the video that plays in the page in view in picture in
+    /// picture, in a window of its own over the others, or brings it back.
+    PictureInPicture,
     /// Shows the active tab side by side with a new tab, whose command bar
     /// opens: the two make a split. A tab of a split is split no further.
     SplitView,
@@ -137,6 +143,8 @@ impl Command {
         Command::DuplicateTab,
         Command::TogglePinned,
         Command::PutTabToSleep,
+        Command::ToggleMuted,
+        Command::PictureInPicture,
         Command::SplitView,
         Command::UnsplitView,
         Command::NextSpace,
@@ -213,6 +221,8 @@ impl Command {
             Command::DuplicateTab => "Duplicate tab",
             Command::TogglePinned => "Pin or unpin tab",
             Command::PutTabToSleep => "Put tab to sleep",
+            Command::ToggleMuted => "Mute or unmute tab",
+            Command::PictureInPicture => "Picture in picture",
             Command::SplitView => "Split view",
             Command::UnsplitView => "Unsplit view",
             Command::SelectTab(_) => "Go to tab",

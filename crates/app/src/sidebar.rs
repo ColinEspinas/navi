@@ -29,6 +29,7 @@ use crate::{
     context_menu,
     downloads_panel::DownloadsButton,
     link_drop::{self, LinksOver},
+    media_row::{self, MediaRow},
     mod_view::ModViews,
     navigation::{self, NavButtons, shortcut},
     shell::{Intent, IntentHandler},
@@ -120,6 +121,8 @@ pub struct Sidebar {
     blocks: Vec<Block>,
     /// The views of mods among the buttons at its top.
     toolbar_views: Option<Entity<ModViews>>,
+    /// What plays in a tab out of view, over the spaces at the foot.
+    media: Option<MediaRow>,
     on_intent: IntentHandler,
 }
 
@@ -260,6 +263,7 @@ impl Sidebar {
             new_space: shortcut(keymap, Command::NewSpace),
             blocks: Block::shipped(),
             toolbar_views: None,
+            media: None,
             on_intent,
         }
     }
@@ -274,6 +278,11 @@ impl Sidebar {
     /// [`crate::mod_view`].
     pub fn toolbar_views(mut self, views: Option<Entity<ModViews>>) -> Self {
         self.toolbar_views = views;
+        self
+    }
+
+    pub fn media(mut self, media: Option<MediaRow>) -> Self {
+        self.media = media;
         self
     }
 
@@ -370,6 +379,7 @@ impl RenderOnce for Sidebar {
             new_space,
             blocks,
             toolbar_views,
+            media,
             on_intent,
         } = self;
         let run = |command: Command| {
@@ -623,8 +633,18 @@ impl RenderOnce for Sidebar {
         let mut field = field.map(IntoElement::into_any_element);
         let mut list = Some(list.into_any_element());
         let mut spaces = spaces.filter(|spaces| spaces.switcher);
-        let mut placed: Vec<AnyElement> = Vec::with_capacity(blocks.len());
+        // What plays out of view stands over the spaces, or at the foot
+        // when the layout has none.
+        let mut media = media_row::foot(media, fold.copy, on_intent.clone(), window, cx);
+        let foot_at = blocks
+            .iter()
+            .position(|block| matches!(block, Block::Spaces))
+            .unwrap_or(blocks.len());
+        let mut placed: Vec<AnyElement> = Vec::with_capacity(blocks.len() + 1);
         for (at, block) in blocks.into_iter().enumerate() {
+            if at == foot_at {
+                placed.extend(media.take());
+            }
             let part = match block {
                 Block::Toolbar => tools.take(),
                 Block::Address => field.take(),
@@ -660,6 +680,7 @@ impl RenderOnce for Sidebar {
             };
             placed.extend(part);
         }
+        placed.extend(media);
 
         div()
             .id("sidebar")
@@ -990,25 +1011,27 @@ fn tab_row(
                 on_intent(Intent::Close(id), window, cx);
             })
     };
+    // While the page sounds, or the tab is muted, a button says so and
+    // mutes it or lets it be heard.
+    let sound = tab
+        .sound_button(on_intent.clone())
+        .filter(|_| fold.copy > 0. && !leaving);
     let title = tab.title.clone();
     // While a tab is carried nothing tells a title.
     let under_menu = tab.under_menu;
     let hinted = !under_menu && !drag.is_on();
-    // The row is dragged by all of it but its close button, which a pinned
-    // tab's row does not have.
-    let grip = drag.grip(
-        tab.key("tab-grip"),
-        id,
-        if fold.copy > 0. && !pinned {
-            ROW_INSET + CLOSE
-        } else {
-            0.
-        },
-        {
-            let tab = tab.clone();
-            move |window, cx| carried(&tab, fold, window, cx)
-        },
-    );
+    // The row is dragged by all of it but its buttons: the close button,
+    // which a pinned tab's row does not have, and the sound's.
+    // A pinned row's pin takes a close button's room.
+    let buttons = match (fold.copy > 0. && !pinned, sound.is_some()) {
+        (_, true) => ROW_INSET + 2. * CLOSE,
+        (true, false) => ROW_INSET + CLOSE,
+        (false, false) => 0.,
+    };
+    let grip = drag.grip(tab.key("tab-grip"), id, buttons, {
+        let tab = tab.clone();
+        move |window, cx| carried(&tab, fold, window, cx)
+    });
 
     row(tab.key("tab"), leading, tab.title.clone(), fold)
         .font_weight(FontWeight::MEDIUM)
@@ -1018,6 +1041,7 @@ fn tab_row(
         // Pressed, the row darkens, as fndn's rows do.
         .active(|row| row.bg(colors.hover_2))
         .on_hover(on_hover)
+        .children(sound.map(|sound| div().flex_none().opacity(fold.copy).child(sound)))
         // A pinned tab is not closed by a slip of the pointer: its row has
         // a pin where a close button would be.
         .when(fold.copy > 0. && pinned, |row| {
