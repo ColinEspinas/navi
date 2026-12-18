@@ -26,6 +26,8 @@ pub mod mods;
 pub mod pages;
 pub mod passwords;
 pub mod permissions;
+pub mod reader;
+pub mod restyle;
 pub mod search_suggestions;
 pub mod session;
 pub mod settings;

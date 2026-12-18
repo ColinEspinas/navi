@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Daily Front - All the news, all the time</title>
+<style>
+  body { margin: 0; font: 14px/1.4 Verdana, sans-serif; color: #111; background: #fafafa; }
+  .promo-banner { background: #ffde59; padding: 14px 24px; font-weight: bold; text-align: center; }
+  .top-nav { display: flex; gap: 16px; background: #c00; padding: 10px 24px; }
+  .top-nav a { color: #fff; text-decoration: none; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr 1fr 280px; gap: 16px; padding: 16px 24px; }
+  .story { background: #fff; border: 1px solid #ddd; padding: 12px; }
+  .story h3 { margin: 0 0 6px; font-size: 16px; }
+  .teaser { margin: 0; color: #555; }
+  .ad-slot { background: repeating-linear-gradient(45deg, #eee, #eee 10px, #ddd 10px, #ddd 20px); height: 250px; display: flex; align-items: center; justify-content: center; color: #888; }
+  .cookie-notice { position: fixed; left: 16px; right: 16px; bottom: 16px; background: #222; color: #fff; padding: 16px; display: flex; justify-content: space-between; align-items: center; }
+  .cookie-notice button { background: #fff; border: 0; padding: 8px 14px; }
+</style>
+</head>
+<body>
+<div class="promo-banner">Subscribe now: 3 months for 1 euro!</div>
+<nav class="top-nav"><a href="#">World</a><a href="#">Politics</a><a href="#">Sport</a><a href="#">Money</a><a href="#">Weather</a><a href="#">Games</a></nav>
+<div class="grid">
+  <div class="story"><h3><a href="#">Storm closes the harbour for a second day</a></h3><p class="teaser">Ferries stay in port as winds reach 110 km/h.</p></div>
+  <div class="story"><h3><a href="#">Council votes on the new tram line</a></h3><p class="teaser">The route would link the station to the university.</p></div>
+  <div class="story"><h3><a href="#">Local team wins at last</a></h3><p class="teaser">A late goal ends a run of nine defeats.</p></div>
+  <aside class="ad-slot" id="right-rail-ad">Advertisement</aside>
+  <div class="story"><h3><a href="#">Prices at the pump fall again</a></h3><p class="teaser">The third drop in a month.</p></div>
+  <div class="story"><h3><a href="#">What to watch this weekend</a></h3><p class="teaser">Our picks, from a heist film to a slow documentary.</p></div>
+  <div class="story"><h3><a href="#">Quiz: how well do you know the coast?</a></h3><p class="teaser">Ten questions, no prizes.</p></div>
+  <div class="story"><h3><a href="#">Five recipes with leeks</a></h3><p class="teaser">Cheap, quick and in season.</p></div>
+</div>
+<ul class="most-read">
+  <li><a href="#">Most read: the bakery that never closes</a></li>
+  <li><a href="#">Most read: a fox in the town hall</a></li>
+  <li><a href="#">Most read: ten photos of the storm</a></li>
+</ul>
+<div class="cookie-notice" id="cookie-notice"><span>We use cookies to improve your experience.</span><button>Accept all</button></div>
+</body>
+</html>

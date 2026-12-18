@@ -601,6 +601,7 @@ const MAC_KEYS: &[(&str, Command)] = &[
     ("ctrl-shift-a", Command::GoToPrompt),
     ("cmd-,", Command::OpenSettings),
     ("cmd-shift-l", Command::FillPassword),
+    ("cmd-alt-r", Command::ReaderView),
     ("escape", Command::ClosePeek),
     ("cmd-o", Command::KeepPeek),
 ];
@@ -660,6 +661,7 @@ const PC_KEYS: &[(&str, Command)] = &[
     ("ctrl-o", Command::KeepPeek),
     ("ctrl-,", Command::OpenSettings),
     ("ctrl-shift-l", Command::FillPassword),
+    ("alt-shift-r", Command::ReaderView),
 ];
 
 /// The user's own changes to which key runs which command, made in the
@@ -1206,6 +1208,7 @@ mod tests {
         // The downloads panel has the key browsers teach for downloads.
         Command::ShowAllDownloads,
         Command::RestartInSafeMode,
+        Command::RestyleSite,
     ];
 
     #[test]

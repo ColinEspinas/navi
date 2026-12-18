@@ -6,6 +6,7 @@
 use crate::dns::SecureDns;
 use crate::layouts::{self, Arranged, OptionValue, OptionValues, WindowLayout};
 use crate::mods::{Mods, Switched};
+use crate::reader::ReaderLook;
 use crate::sleep::SleepAfter;
 use crate::{
     KeyChanges,
@@ -104,6 +105,8 @@ pub struct Settings {
     /// The AI tools the user allowed to control the browser, by the name
     /// each gives itself: they are not asked again.
     ai_clients: BTreeSet<String>,
+    /// How the user likes reader view set.
+    pub reader: ReaderLook,
 }
 
 impl Default for Settings {
@@ -140,6 +143,7 @@ impl Default for Settings {
             keys: KeyChanges::default(),
             ai_control: false,
             ai_clients: BTreeSet::new(),
+            reader: ReaderLook::default(),
         }
     }
 }

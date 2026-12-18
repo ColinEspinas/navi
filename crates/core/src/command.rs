@@ -133,6 +133,12 @@ pub enum Command {
     /// Quits, and starts again with none of the user's mods and none of
     /// their changes to the keys, until the next normal start.
     RestartInSafeMode,
+    /// Opens the panel that restyles the site of the page in view, or
+    /// closes it: parts hidden, colours, font, CSS, kept as a mod.
+    RestyleSite,
+    /// Shows the article of the page in view alone, set for reading, or
+    /// leaves it.
+    ReaderView,
 }
 
 impl Command {
@@ -168,6 +174,8 @@ impl Command {
         Command::FindInPage,
         Command::FindNext,
         Command::FindPrevious,
+        Command::ReaderView,
+        Command::RestyleSite,
         Command::ToggleSidebar,
         Command::ToggleFullScreen,
         Command::Back,
@@ -279,6 +287,8 @@ impl Command {
             Command::ShowPrivacyReport => "Privacy report",
             Command::ShowAllDownloads => "All downloads",
             Command::RestartInSafeMode => "Restart in safe mode",
+            Command::RestyleSite => "Restyle this site",
+            Command::ReaderView => "Reader view",
         }
     }
 }
