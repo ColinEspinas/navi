@@ -2,8 +2,9 @@
 //!
 //! A track on the control height scale, with one thumb that glides to the
 //! chosen segment: 28px segments in a 32px track. The segments are equal in
-//! width (fndn's `fill`), so the thumb needs no measuring and does not slide
-//! in on first paint. It glides to a choice made from the keyboard as to one
+//! width, so the thumb needs no measuring and does not slide in on first
+//! paint: each as wide as it is told, or, filling (fndn's `fill`), a share
+//! of the width the control is given. It glides to a choice made from the keyboard as to one
 //! made with the pointer.
 
 use crate::{
@@ -14,7 +15,7 @@ use crate::{
 use gpui::{
     App, ElementId, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
     RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    prelude::FluentBuilder as _, px, relative,
 };
 use std::{rc::Rc, sync::Arc};
 
@@ -30,6 +31,7 @@ pub struct SegmentedControl {
     options: Vec<SharedString>,
     selected: usize,
     segment_width: Pixels,
+    fill: bool,
     shape: Shape,
     on_change: Option<ChangeHandler>,
 }
@@ -42,6 +44,7 @@ impl SegmentedControl {
             options: Vec::new(),
             selected,
             segment_width: px(76.),
+            fill: false,
             shape: Shape::default(),
             on_change: None,
         }
@@ -56,6 +59,13 @@ impl SegmentedControl {
     /// longest.
     pub fn segment_width(mut self, width: Pixels) -> Self {
         self.segment_width = width;
+        self
+    }
+
+    /// Fills the width it is given, its segments sharing it equally: for a
+    /// control on a row of its own, as in a form.
+    pub fn fill(mut self) -> Self {
+        self.fill = true;
         self
     }
 
@@ -85,6 +95,7 @@ impl RenderOnce for SegmentedControl {
         // Concentric: the thumb's corners are the track's less the padding.
         let thumb_radius = (radius - PADDING).max(0.);
         let segment_width = f32::from(self.segment_width);
+        let (fill, count) = (self.fill, self.options.len().max(1) as f32);
         let place = motion::follow(
             part("thumb"),
             self.selected as f32,
@@ -109,10 +120,12 @@ impl RenderOnce for SegmentedControl {
                 div()
                     .id(key)
                     .flex()
-                    .flex_none()
+                    .map(|option| match fill {
+                        true => option.flex_1(),
+                        false => option.flex_none().w(px(segment_width)),
+                    })
                     .items_center()
                     .justify_center()
-                    .w(px(segment_width))
                     .h(px(SEGMENT_HEIGHT))
                     .whitespace_nowrap()
                     .text_color(if chosen {
@@ -133,6 +146,7 @@ impl RenderOnce for SegmentedControl {
             .id(self.id)
             .flex()
             .flex_none()
+            .when(fill, |track| track.w_full())
             .p(px(PADDING))
             .rounded(px(radius))
             .bg(colors.field)
@@ -142,12 +156,15 @@ impl RenderOnce for SegmentedControl {
                 div()
                     .relative()
                     .flex()
+                    .when(fill, |segments| segments.w_full())
                     .child(
                         div()
                             .absolute()
                             .top_0()
-                            .left(px(segment_width * place))
-                            .w(px(segment_width))
+                            .map(|thumb| match fill {
+                                true => thumb.left(relative(place / count)).w(relative(1. / count)),
+                                false => thumb.left(px(segment_width * place)).w(px(segment_width)),
+                            })
                             .h(px(SEGMENT_HEIGHT))
                             .rounded(px(thumb_radius))
                             .bg(colors.surface)

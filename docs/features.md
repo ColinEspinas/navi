@@ -10,12 +10,17 @@ version see the [README](../README.md); for how it is built, see
 
 - Tabs in a sidebar that folds to a rail, with site icons and loading state.
   The icons are kept in the profile: after a restart, tabs asleep, favorites
-  and web panels show theirs before their pages load.
+  and web panels show theirs before their pages load. A site whose icon is
+  not known shows a globe, wherever it is drawn.
   The row that opens a tab is the last of the list, under the tabs.
 - The sidebar is made wider or narrower by its inner edge, between 180 and
   480 pixels; the pages follow it as it moves. Dragged near the rail it
   folds, and a double click on the edge gives it its own width again. The
   width is kept.
+- The main window opens where it was left: on the same display, as large,
+  maximized if it was. A display unplugged since, or a place off the
+  screen, has it open in sight: in the middle of the main display, or
+  moved and made smaller to fit its own.
 - Four layouts: the tabs in a sidebar on the left or on the right, a tab
   strip over a bar with the address, or one compact row with both. With a
   sidebar, the address can have a bar of its own at the top. The layouts
@@ -89,9 +94,14 @@ version see the [README](../README.md); for how it is built, see
   (`browser_core::feeds`), with their CDATA, entities, relative links and
   loosely written dates. The folder lists the newest 10 posts (5 or 25 by
   choice) over the pinned tabs, as rows like asleep tabs: the post's title,
-  the icon of its site, and a dot while it is unread. A click opens the post
-  in a new tab of the space, at the end, and marks it read; a middle click
-  opens it behind. A closed folder shows a dot when it holds unread posts.
+  the icon of its site, and a dot while it is unread. A site no page gave
+  an icon for has one fetched, once a run and without cookies: its
+  `/favicon.ico`, else the icon its feed names (Atom `icon`, RSS `image`,
+  JSON Feed `favicon` or `icon`), else the one its home page names in its
+  head; a picture is then kept in the profile as a page's icon is. A click
+  opens the post in a new tab of the space, at the end, and marks it read;
+  a middle click opens it behind. A closed folder shows a dot when it holds
+  unread posts.
   Its menu: "Mark all as read", "Refresh", "Edit feed" (its name, address,
   how often it is fetched and how many posts it lists), "Delete". The feeds
   are fetched a few seconds after the window opens when they are due, and
@@ -451,7 +461,9 @@ version see the [README](../README.md); for how it is built, see
   site, title, author and the minutes it takes to read, then its text and
   pictures. Its bar sets the font (sans or serif), the size, the width of
   the lines and the colours (light, sepia, dark, or as the browser is);
-  what is set there is kept for every page. Escape, Close, the button or
+  what is set there is kept for every page. In a page too narrow for the
+  bar's row (a split, a small window), the size stays in the bar and the
+  rest goes into the menu of its "…" button. Escape, Close, the button or
   the command again leave it. The address and the history stay the page's,
   and going to another page leaves it too.
 - Translate: a page in a language the user does not read (see the languages

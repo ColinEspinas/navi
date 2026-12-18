@@ -22,6 +22,7 @@ use crate::{
     page_area::{AreaHandler, Content, PageArea},
     page_calls,
     pages::{self, PANEL_PLACE},
+    site_icons,
     tab_face::{SITE_ICON, TOOL, tool},
 };
 use browser_core::{
@@ -29,12 +30,12 @@ use browser_core::{
     web_panels::{LEAST_WIDTH, MOST_WIDTH, WebPanel},
 };
 use engine::{DialogAnswer, KeyPress, PageEvent, PermissionAnswer, Sound};
-use fndn::{ActiveTheme as _, Icon, IconName, Tooltip, motion, tokens};
+use fndn::{ActiveTheme as _, IconName, Tooltip, motion, tokens};
 use gpui::{
     AnyElement, AppContext as _, Context, DragMoveEvent, Empty, FontWeight,
-    InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _, Pixels, Point,
-    SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Task, Window,
-    div, img, prelude::FluentBuilder as _, px,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Task, Window, div, prelude::FluentBuilder as _,
+    px,
 };
 use serde_json::json;
 use std::{
@@ -681,17 +682,7 @@ impl Shell {
                     .items_center()
                     .justify_center()
                     .size(px(TOOL))
-                    .child(match icon {
-                        Some(icon) => img(icon)
-                            .size(px(SITE_ICON))
-                            .rounded(px(3.))
-                            .object_fit(ObjectFit::Contain)
-                            .into_any_element(),
-                        None => Icon::new(IconName::Globe)
-                            .size(px(SITE_ICON))
-                            .color(colors.ink_3)
-                            .into_any_element(),
-                    }),
+                    .child(site_icons::mark(icon, SITE_ICON, cx)),
             )
             .child(
                 div()
@@ -888,17 +879,7 @@ impl Shell {
                 let id = panel.id;
                 let open = self.web_panels.open == Some(id);
                 let name = panel.name().to_string();
-                let icon = match icons.get(panel.site()).cloned() {
-                    Some(icon) => img(icon)
-                        .size(px(SITE_ICON))
-                        .rounded(px(3.))
-                        .object_fit(ObjectFit::Contain)
-                        .into_any_element(),
-                    None => Icon::new(IconName::Globe)
-                        .size(px(SITE_ICON))
-                        .color(colors.ink_3)
-                        .into_any_element(),
-                };
+                let icon = site_icons::mark(icons.get(panel.site()).cloned(), SITE_ICON, cx);
                 let tile = div()
                     .id(("web-panel-tile", id))
                     .flex()

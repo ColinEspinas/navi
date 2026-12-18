@@ -116,17 +116,21 @@ enum Stop {
     Separate,
     /// The field of the sites it claims.
     Sites,
+    /// The button that creates the space, or saves it.
+    Save,
 }
 
 impl Stop {
-    /// Where Tab goes from here, or Shift-Tab when `back`.
+    /// Where Tab goes from here, or Shift-Tab when `back`: through the card
+    /// as it reads, from the icon and the name to the button, and round.
     fn next(self, back: bool) -> Stop {
         match (self, back) {
             (Stop::Icon, false) | (Stop::Colors, true) | (Stop::Icons, false) => Stop::Name,
             (Stop::Name, false) | (Stop::Separate, true) => Stop::Colors,
             (Stop::Colors, false) | (Stop::Sites, true) => Stop::Separate,
-            (Stop::Separate, false) | (Stop::Icon, true) => Stop::Sites,
-            (Stop::Sites, false) | (Stop::Name, true) | (Stop::Icons, true) => Stop::Icon,
+            (Stop::Separate, false) | (Stop::Save, true) => Stop::Sites,
+            (Stop::Sites, false) | (Stop::Icon, true) => Stop::Save,
+            (Stop::Save, false) | (Stop::Name, true) | (Stop::Icons, true) => Stop::Icon,
         }
     }
 }
@@ -383,6 +387,7 @@ impl SpacePopover {
                 self.separate = !self.separate;
                 cx.notify();
             }
+            (Stop::Save, "space") if plain => self.close(true, cx),
             (_, "enter") if plain => self.close(true, cx),
             _ => {}
         }
@@ -688,6 +693,7 @@ impl Render for SpacePopover {
             .variant(ButtonVariant::Primary)
             .size(ButtonSize::Xs)
             .shape(Shape::Rounded)
+            .focused(stop == Stop::Save)
             .on_click(cx.listener(|card, _: &ClickEvent, _, cx| card.close(true, cx)));
         let colors = div()
             .flex()
@@ -744,7 +750,7 @@ mod tests {
     fn tab_goes_round_the_card_both_ways() {
         let mut stop = Stop::Icon;
         let mut seen = Vec::new();
-        for _ in 0..5 {
+        for _ in 0..6 {
             seen.push(stop);
             stop = stop.next(false);
         }
@@ -754,6 +760,7 @@ mod tests {
             Stop::Colors,
             Stop::Separate,
             Stop::Sites,
+            Stop::Save,
         ];
         assert_eq!(seen, round);
         assert_eq!(stop, Stop::Icon);

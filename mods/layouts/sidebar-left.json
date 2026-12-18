@@ -14,8 +14,8 @@
   "options": {
     "address_on_top": {
       "kind": "switch",
-      "label": "Address bar at the top",
-      "description": "Show the address above the page. Tabs stay in the sidebar.",
+      "label": "Address at the top",
+      "description": "The address gets a bar above the page. Tabs stay in the sidebar.",
       "default": false,
       "set": { "on": { "window": { "top": "address" } } }
     },

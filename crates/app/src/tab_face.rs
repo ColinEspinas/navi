@@ -6,15 +6,15 @@
 //! in every layout.
 
 use crate::shell::{Intent, IntentHandler};
-use crate::site_icons::SiteIcons;
+use crate::site_icons::{self, SiteIcons};
 use browser_core::{BuiltIn, Session, Tab, TabId, address, media::Sound};
 use fndn::{
     ActiveTheme as _, Button, ButtonSize, ButtonVariant, Icon, IconName, Shape, Spinner,
     motion::{self, Timing},
 };
 use gpui::{
-    App, ElementId, Image, IntoElement, ObjectFit, ParentElement as _, SharedString, Styled as _,
-    StyledImage as _, Window, div, img, prelude::FluentBuilder as _, px,
+    App, ElementId, Image, IntoElement, ParentElement as _, SharedString, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use std::sync::Arc;
 
@@ -212,16 +212,14 @@ impl TabFace {
             window,
             cx,
         );
+        // A page of the web is drawn as its site is everywhere; one of the
+        // browser's own, or a private tab, by its glyph.
         let icon = match &self.icon {
-            Some(icon) => img(icon.clone())
-                .size(px(SITE_ICON))
-                .rounded(px(3.))
-                .object_fit(ObjectFit::Contain)
-                .into_any_element(),
-            None => Icon::new(self.glyph)
+            None if self.glyph != IconName::Globe => Icon::new(self.glyph)
                 .size(px(glyph))
                 .color(colors.ink_3)
                 .into_any_element(),
+            icon => site_icons::mark(icon.clone(), SITE_ICON, cx),
         };
         let centered = || div().flex().items_center().justify_center();
         let resting = if self.asleep { ASLEEP } else { 1. };

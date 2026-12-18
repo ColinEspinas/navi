@@ -104,6 +104,7 @@ mod user_check;
 mod web_app_install;
 mod welcome_page;
 mod window_controls;
+mod window_placement;
 
 use blocking::Guard;
 use browser::Browser;

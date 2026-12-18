@@ -4,7 +4,7 @@
 //! sites they go to most. It shows what it is given and reports what the user
 //! asks for as an [`Intent`].
 
-use crate::site_icons::SiteIcons;
+use crate::site_icons::{self, SiteIcons};
 use crate::{
     command_bar,
     mod_view::ModViews,
@@ -18,9 +18,9 @@ use fndn::{
     tokens,
 };
 use gpui::{
-    App, ElementId, Entity, FontWeight, Image, InteractiveElement as _, IntoElement, ObjectFit,
-    ParentElement as _, RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _,
-    StyledImage as _, Window, div, img, prelude::FluentBuilder as _, px, relative,
+    App, ElementId, Entity, Image, InteractiveElement as _, IntoElement, ParentElement as _,
+    RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px, relative,
 };
 use std::sync::Arc;
 
@@ -221,26 +221,7 @@ impl Site {
         let colors = cx.theme().colors();
         let key = |name: &'static str| ElementId::NamedInteger(name.into(), index as u64);
         let (hovered, on_hover) = motion::hover(key("site-hover"), window, cx);
-        let icon = match self.icon {
-            Some(icon) => img(icon)
-                .size(px(SITE_ICON))
-                .rounded(px(4.))
-                .object_fit(ObjectFit::Contain)
-                .into_any_element(),
-            // Until its icon is known, a site is told by its first letter.
-            None => div()
-                .text_size(px(tokens::TEXT_MD))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(colors.ink_2)
-                .child(SharedString::from(
-                    self.name
-                        .chars()
-                        .next()
-                        .map(|letter| letter.to_uppercase().to_string())
-                        .unwrap_or_default(),
-                ))
-                .into_any_element(),
-        };
+        let icon = site_icons::mark(self.icon, SITE_ICON, cx);
         let (url, page) = (self.url, self.page);
         div()
             .id(key("site"))

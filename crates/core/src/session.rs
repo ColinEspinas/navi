@@ -541,6 +541,27 @@ pub struct SessionSnapshot {
     /// favorites has none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub favorites: Vec<TabSnapshot>,
+    /// Where the main window was on the screen. Not the session's own: the
+    /// window it was in, saved with it. A session saved before it was has
+    /// none, and the window opens in the middle of the screen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<WindowPlacement>,
+}
+
+/// Where a window was on the screen, for it to open there again: its
+/// display, its frame in the system's coordinates, and whether it filled
+/// the screen, maximized (its frame is then the one it goes back to).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WindowPlacement {
+    /// The display it was on, as the system names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display: Option<String>,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    #[serde(default)]
+    pub maximized: bool,
 }
 
 /// What is saved of a space.
@@ -620,6 +641,8 @@ struct SavedSession {
     shown: usize,
     #[serde(default)]
     favorites: Vec<TabSnapshot>,
+    #[serde(default)]
+    window: Option<WindowPlacement>,
     /// The tabs of a session saved before there were spaces.
     #[serde(default)]
     tabs: Vec<TabSnapshot>,
@@ -635,12 +658,14 @@ impl From<SavedSession> for SessionSnapshot {
                 spaces: saved.spaces,
                 shown: saved.shown,
                 favorites: saved.favorites,
+                window: saved.window,
             };
         }
         Self {
             spaces: vec![SpaceSnapshot::first(saved.tabs, saved.active)],
             shown: 0,
             favorites: saved.favorites,
+            window: saved.window,
         }
     }
 }
@@ -907,6 +932,7 @@ impl Session {
             spaces: spaces.collect(),
             shown: self.shown_index(),
             favorites: self.favorites.iter().map(Tab::saved).collect(),
+            window: None,
         }
     }
 
@@ -2192,7 +2218,29 @@ mod tests {
             spaces: vec![SpaceSnapshot::first(tabs, active)],
             shown: 0,
             favorites: Vec::new(),
+            window: None,
         }
+    }
+
+    #[test]
+    fn where_the_window_was_is_saved_with_the_session_and_read_back() {
+        let mut snapshot = saved_session(vec![saved("https://kept.example", false)], Some(0));
+        snapshot.window = Some(WindowPlacement {
+            display: Some("display".into()),
+            x: 10.,
+            y: 20.,
+            width: 1000.,
+            height: 700.,
+            maximized: true,
+        });
+        let file = serde_json::to_string(&snapshot).expect("written");
+        let read: SessionSnapshot = serde_json::from_str(&file).expect("read back");
+        assert_eq!(read, snapshot);
+        // A session saved before has none, and the session itself keeps none.
+        let read: SessionSnapshot =
+            serde_json::from_str(r#"{ "spaces": [], "shown": 0 }"#).expect("read");
+        assert_eq!(read.window, None);
+        assert_eq!(Session::restore(snapshot).snapshot().window, None);
     }
 
     #[test]
