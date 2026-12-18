@@ -514,6 +514,53 @@ version see the [README](../README.md); for how it is built, see
   Navi has mods instead, and no mod can reach the passwords.
 - Passkeys are left to the sites and the system: Navi adds nothing to them.
 
+## Addresses and cards
+
+- Saved addresses hold a name, an organization, the street (in lines), the
+  city, the region, the postal code, the country, a phone and an email.
+  Saved cards hold the name on the card, its number and its expiry: never
+  its security code, which is not read from forms either.
+- Filling: when the user goes into a field of a form that asks for an
+  address or a card, with a press or a key, the list of saved addresses or
+  cards opens under it, its last row opening their page. Choosing one fills
+  every field of that part of the form (a shipping and a billing address
+  are two parts) as typing would, lists included, so the page's scripts
+  hear it; a field that already holds something is left as it is, but
+  for the one the user is in, and the security code is left to them. Down, Up, Enter and Escape work as in the
+  login list. Typing in the field closes the list. A card number shows as
+  "Visa •••• 4242" in the list: the number itself goes only into the page.
+- Reading a form: the fields' `autocomplete` attributes first, which name
+  what each asks for (`shipping street-address`, `cc-number`), then their
+  name, id, label and placeholder, read as words in English, French,
+  German and Spanish. A form is taken as an address
+  only when it asks three parts of one (two when the page says so), and as
+  a card only when it asks for a card number: a sign-in, a newsletter, a
+  search or a coupon field brings no list.
+- Saving: when the user sends a form with an address (a street and a city
+  or postal code) or a card number, a prompt over the page's corner offers
+  to save it ("Save this card?", "Save this address?"), or to update the
+  one saved when it adds to it: the same card with a later expiry, the
+  same street and postal code with a phone or an email more. A card is
+  offered first, then the address. "Never for this site" is remembered
+  for addresses and cards apart, and listed on their page. A private tab
+  or window never offers to save, and may fill. "Offer to save addresses"
+  and "Offer to save cards" on the page turn the prompt off.
+- The page "Addresses and cards" (`about:autofill`, the command of that
+  name, Settings > Privacy > Passwords and autofill, or the list's last
+  row) lists, adds, changes and deletes them (deleting asks first). A card
+  number shows in full only after Windows Hello confirms it is the user,
+  and changing a card asks the same; on macOS, and where Windows Hello is
+  not set up, the browser asks in a dialog of its own, which stops a slip
+  but not someone at a computer left unlocked.
+- They are kept in `autofill.vault` in the profile, encrypted
+  (XChaCha20-Poly1305) under a random key of their own that the system
+  keeps for the user's account (the Credential Manager on Windows, the
+  keychain on macOS), apart from the passwords' key. A file that cannot be
+  decrypted is set aside and never overwritten, and the page says so.
+- A form whose fields are in frames of their own, as some payment forms
+  put each card field in a frame of the payment provider, is filled only
+  in the frame of the field the user went into.
+
 ## Downloads
 
 - Downloads: a file a page gives is saved in the Downloads folder, under a
@@ -787,7 +834,8 @@ version see the [README](../README.md); for how it is built, see
 
 Not built yet: a layout's window material (blur), which is read but not
 drawn; changing the keymap from the settings, which a mod does for now;
-asking macOS that it is the user before a password is shown; Linux.
+asking macOS that it is the user before a password or a card number is
+shown; Linux.
 On macOS the menus are the system's own, as its users expect of every
 application; on Windows and Linux they are the browser's, as they are in
 the browsers of those systems.

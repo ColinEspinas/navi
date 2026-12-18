@@ -395,6 +395,7 @@ fn command_icon(command: Command) -> IconName {
         Command::NewFolder => IconName::Folder,
         Command::ImportFromBrowser => IconName::DownloadSimple,
         Command::FillPassword | Command::ShowPasswords => IconName::Lock,
+        Command::ShowAutofill => IconName::CreditCard,
         Command::ShowMods => IconName::Package,
         Command::AddMod => IconName::PlusCircle,
         Command::ToggleChat => IconName::Sparkle,

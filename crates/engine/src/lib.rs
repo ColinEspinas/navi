@@ -61,6 +61,8 @@
 compile_error!("the engine supports Windows and macOS so far");
 
 mod app_link;
+mod autofill;
+mod autofill_forms;
 mod backend;
 pub use backend::{LOG, trusted_site};
 mod background;
@@ -611,6 +613,45 @@ pub struct LoginFrame {
     pub origin: String,
 }
 
+/// A field of a form, as its page describes it: what the engine tells of
+/// the fields of a form the user went into, never what is in them, for the
+/// shell to read what each asks for. Every text is cut to 200 characters.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FormField {
+    /// An `<input>`'s type (`text`, `email`, `tel`...), or `select`, or
+    /// `textarea`.
+    pub kind: String,
+    /// Its `autocomplete` attribute.
+    pub autocomplete: String,
+    pub name: String,
+    pub id: String,
+    /// The text of its label, or what `aria-label` says.
+    pub label: String,
+    pub placeholder: String,
+    /// The most characters it takes, when the page says.
+    pub max_length: Option<u32>,
+}
+
+/// What to fill in one field of a form: see [`Engine::fill_form`].
+#[derive(Clone, PartialEq, Eq)]
+pub struct FormFill {
+    /// The field's place among the fields told with
+    /// [`PageEvent::FormFieldEntered`].
+    pub index: usize,
+    /// What may go in it, the best first: a field of text takes the first,
+    /// a list the first of its options that reads as one of them.
+    pub values: Vec<String>,
+}
+
+impl fmt::Debug for FormFill {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // What goes in it may be a card's number.
+        f.debug_struct("FormFill")
+            .field("index", &self.index)
+            .finish_non_exhaustive()
+    }
+}
+
 /// What the user pointed at in a page when they asked for its menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pointed {
@@ -1073,6 +1114,27 @@ pub enum PageEvent {
     SignedIn {
         at: LoginFrame,
         login: Credentials,
+    },
+    /// The user went into a field of a form that may ask for an address or
+    /// a card, in the page or in a frame of it, with a press or a key: the
+    /// field at `focused` among `fields`, those of its form. Told for the
+    /// documents of the web alone. See [`Engine::fill_form`] for what may
+    /// follow.
+    FormFieldEntered {
+        at: LoginFrame,
+        fields: Vec<FormField>,
+        focused: usize,
+        /// Where the field is, as [`PageEvent::LoginFieldEntered`] says.
+        bounds: Rect,
+    },
+    /// The field told by [`PageEvent::FormFieldEntered`] is no longer
+    /// where it was, or the user left it or typed in it.
+    FormFieldLeft,
+    /// The user sent a form of a page, or of a frame of it: its fields and
+    /// what was in each. Nothing of it is kept by the engine.
+    FormSent {
+        at: LoginFrame,
+        fields: Vec<(FormField, String)>,
     },
 }
 
@@ -1780,6 +1842,20 @@ impl Engine {
     /// by itself.
     pub fn fill_login(&self, page: PageId, at: &LoginFrame, login: Credentials) {
         backend::ask(backend::Op::FillLogin(page, at.clone(), login));
+    }
+
+    /// Fills the form the user was last in, in the frame `at` names, with
+    /// `fills`: each field named by its place among those told with
+    /// [`PageEvent::FormFieldEntered`], as if typed, so that the page's
+    /// scripts hear it. A field the user filled already is left as it is,
+    /// but the one they are in. Nothing is filled when the document of that
+    /// frame is no longer of `at`'s origin, which is checked by the browser
+    /// and again in the frame.
+    ///
+    /// To be asked only for what the user chose: the engine fills nothing
+    /// by itself.
+    pub fn fill_form(&self, page: PageId, at: &LoginFrame, fills: Vec<FormFill>) {
+        backend::ask(backend::Op::FillForm(page, at.clone(), fills));
     }
 
     /// Calls `method` of the developer tools protocol in a page, with

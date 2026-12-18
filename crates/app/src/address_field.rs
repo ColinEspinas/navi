@@ -111,6 +111,7 @@ impl AddressField {
             }
             Some((Some(page @ BuiltIn::Archive), _)) => (IconName::Stack, page.title()),
             Some((Some(page @ BuiltIn::Passwords), _)) => (IconName::Lock, page.title()),
+            Some((Some(page @ BuiltIn::Autofill), _)) => (IconName::CreditCard, page.title()),
             Some((Some(page @ BuiltIn::Mods), _)) => (IconName::Package, page.title()),
             Some((Some(page @ BuiltIn::PrivacyReport), _)) => (IconName::ChartBar, page.title()),
             Some((Some(page @ BuiltIn::Downloads), _)) => (IconName::DownloadSimple, page.title()),

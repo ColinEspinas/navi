@@ -57,7 +57,7 @@ function that cleans an address.
   went on; example.org loaded over HTTPS; localhost left alone.
   Preferences:
   nothing typed in forms kept to be offered again, nor addresses or cards
-  (the browser offers its own saved logins), third-party cookies refused, WebRTC limited to the route the page itself
+  (the browser offers its own saved logins, addresses and cards), third-party cookies refused, WebRTC limited to the route the page itself
   takes, no prediction (no DNS lookup, connection, fetch or rendering ahead
   of the user), and sites that declare one owner kept apart. Chromium's own
   traffic was already off: sync, updates of its parts, the pings of links,
@@ -179,6 +179,18 @@ What is not covered, and what it costs:
   reach. The browser listens on a pipe (Windows) or a socket (macOS, Linux)
   only the user's account can open, and asks for a secret kept in the
   profile. See [ai-tools.md](ai-tools.md#what-keeps-it-safe).
+- Saved addresses and cards stay on the computer, in `autofill.vault` in
+  the profile, encrypted under a key of their own the system keeps for the
+  user's account; a copy of the profile alone does not open them. A card's
+  security code is never kept, nor read from a form. To list them the
+  forms' script tells the browser what each field asks for (its kind,
+  `autocomplete`, name, id, label and placeholder), never what is in it;
+  what the fields hold is told only when the user sends the form, to offer
+  to save it, and is dropped when they say no. A page learns an address or
+  a card only when the user chooses it in the list, and only the frame
+  whose field they went into, at the origin it had then. Private tabs never
+  offer to save. A card number is shown in full only after the system
+  confirms it is the user (Windows Hello). Mods cannot reach them.
 - The chat with Claude sends nothing until the user sends a message. It
   then sends the message, the text of the page in view (unless its chip is
   off) and of the tabs named with `@`, through the user's own Claude Code

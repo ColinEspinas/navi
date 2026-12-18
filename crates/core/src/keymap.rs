@@ -1209,6 +1209,7 @@ mod tests {
         Command::NewFolder,
         Command::ImportFromBrowser,
         Command::ShowPasswords,
+        Command::ShowAutofill,
         Command::ShowMods,
         Command::AddMod,
         Command::ShowPrivacyReport,

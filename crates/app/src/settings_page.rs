@@ -16,6 +16,7 @@
 mod ai_tools;
 mod choices;
 mod group;
+mod saved;
 mod shortcuts;
 
 use crate::{
@@ -1193,6 +1194,7 @@ impl SettingsPage {
             self.connections(window, cx),
             self.permissions(),
             self.app_links(),
+            self.passwords_and_autofill(),
             // What the browser keeps of where you went, on this computer
             // only. Clearing is the one red-edged button: the filled red is
             // kept for the dialog, where it is decided.

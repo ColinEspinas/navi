@@ -32,6 +32,7 @@
 //! they go to the archive: see [`archiving`].
 
 mod archiving;
+mod autofill;
 mod layout_views;
 mod media;
 mod sleeping;
@@ -42,6 +43,8 @@ use crate::{
     app_links::AppLinks,
     app_menu, appearance,
     archive_page::{ArchiveAsk, ArchivePage},
+    autofill_page::AutofillPage,
+    autofill_prompt::{self, AutofillPrompt},
     blocking_panel::{self, BlockingPanel},
     browser::{self, Begun, Browser, BrowserEvent, Closing},
     command_bar::{CommandBar, CommandBarEvent, Listing},
@@ -365,6 +368,9 @@ pub enum Intent {
     ShowSpace(SpaceId),
     /// The user answered the offer to save a password with this number.
     AnswerPasswordOffer(u64, password_prompt::Answer),
+    /// The user answered the offer to save an address or a card with this
+    /// number.
+    AnswerAutofillOffer(u64, autofill_prompt::Answer),
     /// Something about the favorites.
     Favorite(FavoriteAsk),
     /// Something about the tabs the archive keeps.
@@ -482,6 +488,8 @@ pub struct Shell {
     /// The page of the saved logins, which keeps what the user is doing
     /// there from one drawing to the next.
     passwords_page: Entity<PasswordsPage>,
+    /// The page of the saved addresses and cards, as the passwords page.
+    autofill_page: Entity<AutofillPage>,
     mods_page: Entity<ModsPage>,
     downloads_page: Entity<DownloadsPage>,
     archive_page: Entity<ArchivePage>,
@@ -606,6 +614,8 @@ pub struct Shell {
     archiving: archiving::Archiving,
     /// What the window offers of saved logins over its pages.
     logins: logins::Logins,
+    /// What the window offers of saved addresses and cards over its pages.
+    forms: autofill::Forms,
     /// The restyle panel, while it is open.
     restyling: restyle::Restyling,
     /// Which pages have an article, and which show it in reader view.
@@ -720,6 +730,8 @@ impl Shell {
         .detach();
         let passwords = browser.read(cx).passwords().clone();
         let passwords_page = cx.new(|cx| PasswordsPage::new(passwords, window, cx));
+        let autofill = browser.read(cx).autofill().clone();
+        let autofill_page = cx.new(|cx| AutofillPage::new(autofill, cx));
         let mods_page = cx.new(|cx| ModsPage::new(browser.clone(), window, cx));
         let downloads_page = cx.new(|cx| DownloadsPage::new(window, cx));
         let archive_page = cx.new(|cx| ArchivePage::new(clock(), window, cx));
@@ -829,6 +841,7 @@ impl Shell {
             find_at_once: false,
             history_page,
             passwords_page,
+            autofill_page,
             mods_page,
             downloads_page,
             archive_page,
@@ -884,6 +897,7 @@ impl Shell {
             media: media::WindowMedia::default(),
             archiving: archiving::Archiving::default(),
             logins: logins::Logins::default(),
+            forms: autofill::Forms::default(),
             restyling: restyle::Restyling::default(),
             reading: reader::Reading::default(),
         };
@@ -1009,6 +1023,14 @@ impl Shell {
                     self.passwords_page.update(cx, PasswordsPage::reset);
                 }
                 self.show(BuiltIn::Passwords);
+            }
+            Command::ShowAutofill => {
+                // A page opened anew starts on the lists, every card number
+                // hidden.
+                if self.tab_on(BuiltIn::Autofill).is_none() {
+                    self.autofill_page.update(cx, AutofillPage::reset);
+                }
+                self.show(BuiltIn::Autofill);
             }
             Command::ShowMods => {
                 // Whoever looks at the mods sees them as their files are.
@@ -1429,6 +1451,9 @@ impl Shell {
             Intent::AnswerPasswordOffer(number, answer) => {
                 self.answer_password_offer(number, answer, cx)
             }
+            Intent::AnswerAutofillOffer(number, answer) => {
+                self.answer_autofill_offer(number, answer, cx)
+            }
             Intent::Favorite(asked) => self.on_favorite(asked),
             Intent::Archive(asked) => self.on_archive(asked, cx),
         }
@@ -1702,14 +1727,19 @@ impl Shell {
         }
         self.restyle_page_event(tab, &event);
         self.reader_page_event(tab, &event, cx);
-        if self.login_event(tab, private, &event, window, cx) {
+        if self.login_event(tab, private, &event, window, cx)
+            || self.form_event(tab, private, &event, window, cx)
+        {
             return;
         }
         match event {
             // Heard above, by `login_event`.
             PageEvent::LoginFieldEntered { .. }
             | PageEvent::LoginFieldLeft
-            | PageEvent::SignedIn { .. } => {}
+            | PageEvent::SignedIn { .. }
+            | PageEvent::FormFieldEntered { .. }
+            | PageEvent::FormFieldLeft
+            | PageEvent::FormSent { .. } => {}
             PageEvent::Title(title) => {
                 // Where a private tab goes is not written down.
                 if !private {
@@ -1965,7 +1995,9 @@ impl Shell {
             PageEvent::Media(media) => self.media_told(tab, media, cx),
             PageEvent::Audible => self.media_heard(tab, cx),
             PageEvent::KeyPressed(press) => {
-                if self.login_list_key(&press, window, cx) {
+                if self.login_list_key(&press, window, cx)
+                    || self.autofill_list_key(&press, window, cx)
+                {
                     return self.settle(window, cx);
                 }
                 let contexts = self.key_contexts(true);
@@ -2159,6 +2191,7 @@ impl Shell {
         }
         self.media_follow_view(cx);
         self.forget_logins_of_closed_tabs();
+        self.forget_forms_of_closed_tabs();
         let mut last_closed = false;
         for page in closed {
             self.browser.read(cx).forget_page(page, cx);
@@ -3812,6 +3845,10 @@ impl Render for Shell {
         let password_offered = self.password_prompt_in_view(window, cx);
         let on_password_prompt = self.password_prompt_bounds(cx);
         let login_list = self.login_list(window, cx);
+        // The offer to save an address or a card, after the password's.
+        let autofill_offered = self.autofill_prompt_in_view(window, cx);
+        let on_autofill_prompt = self.autofill_prompt_bounds(cx);
+        let autofill_list = self.autofill_list(window, cx);
 
         let shell = cx.weak_entity();
         // The restyle panel stands where the find bar does, when it is not.
@@ -4013,6 +4050,15 @@ impl Render for Shell {
             self.passwords_page
                 .update(cx, |page, _| page.follow(&settings, on_intent.clone()));
         }
+        // So does the page of the addresses and cards.
+        let autofill_shown = shown.iter().any(|(tab, _)| {
+            self.session.tab(*tab).and_then(Tab::built_in) == Some(BuiltIn::Autofill)
+        });
+        if autofill_shown {
+            let settings = self.browser.read(cx).settings().clone();
+            self.autofill_page
+                .update(cx, |page, _| page.follow(&settings, on_intent.clone()));
+        }
         let frame = arranged.frame;
         // The sidebar stands beside the page only while it does not hide.
         let docked = frame.sidebar.filter(|_| hidden.is_none());
@@ -4130,6 +4176,20 @@ impl Render for Shell {
                             .into_any_element(),
                             shown: *shown,
                         })
+                    })
+                    .or_else(|| {
+                        let (_, offered, shown) = autofill_offered
+                            .as_ref()
+                            .filter(|(over, _, _)| *over == tab.id())?;
+                        Some(Floating {
+                            element: AutofillPrompt::new(
+                                offered.clone(),
+                                on_intent.clone(),
+                                on_autofill_prompt.clone(),
+                            )
+                            .into_any_element(),
+                            shown: *shown,
+                        })
                     }),
                 waited: self
                     .waiting_last
@@ -4232,6 +4292,9 @@ impl Render for Shell {
             }
             Some((_, Some(BuiltIn::Passwords))) => {
                 Content::BuiltIn(self.passwords_page.clone().into_any_element())
+            }
+            Some((_, Some(BuiltIn::Autofill))) => {
+                Content::BuiltIn(self.autofill_page.clone().into_any_element())
             }
             Some((_, Some(BuiltIn::Mods))) => {
                 Content::BuiltIn(self.mods_page.clone().into_any_element())
@@ -4646,6 +4709,7 @@ impl Render for Shell {
             .children(self.overlay(frame, window, cx))
             // Under the field the user is in, over the page.
             .children(login_list)
+            .children(autofill_list)
             // Drawn after everything else, so over it, and kept inside the
             // window: a menu asked for near an edge opens inward.
             .children(

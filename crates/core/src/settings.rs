@@ -130,6 +130,11 @@ pub struct Settings {
     pub chat_model: Option<String>,
     /// The prompts the user saved, offered when they type `/` in the chat.
     chat_prompts: Vec<SavedPrompt>,
+    /// Whether the browser offers to save an address the user sends in a
+    /// form.
+    pub offer_saving_addresses: bool,
+    /// Whether the browser offers to save a card the user pays with.
+    pub offer_saving_cards: bool,
 }
 
 /// A message of the user's, saved to be sent again from the chat: its
@@ -181,6 +186,8 @@ impl Default for Settings {
             chat_with_key: false,
             chat_model: None,
             chat_prompts: Vec::new(),
+            offer_saving_addresses: true,
+            offer_saving_cards: true,
         }
     }
 }

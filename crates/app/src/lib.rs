@@ -13,6 +13,10 @@ mod app_menu;
 mod appearance;
 mod archive_page;
 mod author_guides;
+mod autofill;
+mod autofill_list;
+mod autofill_page;
+mod autofill_prompt;
 mod blocking;
 mod blocking_figures;
 mod blocking_panel;
@@ -80,6 +84,7 @@ mod tab_switcher;
 mod top_bar;
 mod update_button;
 mod updating;
+mod user_check;
 mod window_controls;
 
 use blocking::Guard;

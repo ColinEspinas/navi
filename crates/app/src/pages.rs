@@ -67,6 +67,8 @@ pub enum Over {
     SignInPrompt,
     PasswordPrompt,
     LoginList,
+    AutofillPrompt,
+    AutofillList,
     /// A notice with something to do about it, over the page's corner.
     Toast,
     /// The bar that shows an AI tool acts, and stops it.
@@ -81,7 +83,7 @@ pub enum Over {
 }
 
 impl Over {
-    const COUNT: usize = 10;
+    const COUNT: usize = 12;
 }
 
 /// The tab a page of the engine belongs to.

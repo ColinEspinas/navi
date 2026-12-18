@@ -20,6 +20,7 @@
 
 use crate::{
     appearance,
+    autofill::Autofill,
     blocking::{Blocking, Guard},
     keys,
     mod_sharing::ModSharing,
@@ -149,6 +150,8 @@ pub struct Browser {
     /// The mods added from links, checked for updates, or found in the
     /// gallery.
     mod_sharing: Entity<ModSharing>,
+    /// The saved addresses and cards.
+    autofill: Entity<Autofill>,
     /// The user asked to quit and start again on the version that is
     /// ready.
     restart_to_update: bool,
@@ -176,6 +179,10 @@ pub struct Browser {
     /// The keys a window takes from its pages for now, beyond those of the
     /// keymap: those of a list open over a page.
     held_keys: HashMap<WindowId, Vec<engine::KeyPress>>,
+    /// The keys each window holds for the list of addresses or cards it
+    /// has open over a page: apart from those of the login list, which may
+    /// be asked for at the same moment.
+    held_form_keys: HashMap<WindowId, Vec<engine::KeyPress>>,
     /// The engine keeps what private pages store, there being private tabs:
     /// those asleep find it again as they wake.
     private_storage_kept: bool,
@@ -252,6 +259,9 @@ impl Browser {
             .then(|| watch_mods(&mods, cx))
             .flatten();
         let mod_sharing = cx.new(|_| ModSharing::new(engine.clone(), profile.mods_directory()));
+        let autofill = cx.new(|_| Autofill::open(profile.directory(), profile.is_for_trying()));
+        // What the pages offer changes with the addresses and cards.
+        cx.observe(&autofill, |_, _, cx| cx.notify()).detach();
         let mut browser = Self {
             _mods_watch: mods_watch,
             history: profile.load_history(),
@@ -276,6 +286,7 @@ impl Browser {
             updating,
             passwords,
             mod_sharing,
+            autofill,
             restart_to_update: false,
             restart_in_safe_mode: None,
             trusted_anyway: HashSet::new(),
@@ -284,6 +295,7 @@ impl Browser {
             windows: Vec::new(),
             private_pages: HashMap::new(),
             held_keys: HashMap::new(),
+            held_form_keys: HashMap::new(),
             private_storage_kept: false,
             quitting: false,
             downloads_agreed: false,
@@ -410,6 +422,10 @@ impl Browser {
 
     pub fn passwords(&self) -> &Entity<Passwords> {
         &self.passwords
+    }
+
+    pub fn autofill(&self) -> &Entity<Autofill> {
+        &self.autofill
     }
 
     pub fn mod_sharing(&self) -> &Entity<ModSharing> {
@@ -598,10 +614,28 @@ impl Browser {
         }
     }
 
+    /// Has the pages leave `keys` to `window` for its list of addresses or
+    /// cards, as [`Browser::hold_keys`] for its login list.
+    pub fn hold_form_keys(&mut self, window: WindowId, keys: Vec<engine::KeyPress>) {
+        let before = if keys.is_empty() {
+            self.held_form_keys.remove(&window)
+        } else {
+            self.held_form_keys.insert(window, keys.clone())
+        };
+        if before.unwrap_or_default() != keys {
+            self.reserve_keys();
+        }
+    }
+
     /// Tells the engine the keys it takes from pages: the keymap's, and
     /// those the windows hold.
     fn reserve_keys(&self) {
-        let held = self.held_keys.values().flatten().cloned();
+        let held = self
+            .held_keys
+            .values()
+            .chain(self.held_form_keys.values())
+            .flatten()
+            .cloned();
         self.engine
             .reserve_keys(self.keymap.reserved().map(keys::press_of_chord).chain(held));
     }
@@ -995,6 +1029,7 @@ impl Browser {
         self.windows.retain(|open| open.handle != handle);
         self.private_pages.remove(&handle.window_id());
         self.hold_keys(handle.window_id(), Vec::new());
+        self.hold_form_keys(handle.window_id(), Vec::new());
         self.follow_private_tabs();
         if self.windows.is_empty() {
             self.ended = true;

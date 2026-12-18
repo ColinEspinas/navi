@@ -122,6 +122,7 @@ impl TabFace {
                 Some(BuiltIn::History) => IconName::ClockCounterClockwise,
                 Some(BuiltIn::Archive) => IconName::Stack,
                 Some(BuiltIn::Passwords) => IconName::Lock,
+                Some(BuiltIn::Autofill) => IconName::CreditCard,
                 Some(BuiltIn::Mods) => IconName::Package,
                 Some(BuiltIn::PrivacyReport) => IconName::ChartBar,
                 Some(BuiltIn::Downloads) => IconName::DownloadSimple,
