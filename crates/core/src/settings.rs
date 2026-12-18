@@ -50,6 +50,9 @@ pub struct Settings {
     /// How wide the user made the sidebar, in pixels: its own width when
     /// they never did, or put it back.
     pub sidebar_width: Option<u16>,
+    /// How wide the user made the chat beside the page, in pixels: its own
+    /// width when they never did.
+    pub chat_width: Option<u16>,
     /// Whether the browser starts with the tabs of the last time. The
     /// pinned ones come back either way.
     pub restore_tabs: bool,
@@ -123,6 +126,7 @@ impl Default for Settings {
             layout_options: BTreeMap::new(),
             address_on_top: false,
             sidebar_width: None,
+            chat_width: None,
             restore_tabs: true,
             blocking: true,
             blocked: BTreeSet::from([Category::Ads, Category::Trackers]),

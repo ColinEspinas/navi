@@ -1,8 +1,8 @@
-//! What each tool does in the browser that runs: on the tabs of its main
-//! window, through the shell, and in their pages, through the developer
-//! tools protocol.
+//! What each tool does in the browser that runs: on the tabs of a window,
+//! the main one or the one a chat is in, through the shell, and in their
+//! pages, through the developer tools protocol.
 //!
-//! This is the in-process side every way in shares: [`run`] carries out a
+//! This is the in-process side every way in shares: [`run_in`] carries out a
 //! [`ToolCall`] and says what came of it. Whoever calls it has the user's
 //! word already: [`super::service::Agent`] asks it for the clients of
 //! `navi mcp`.
@@ -21,7 +21,7 @@ use super::{
 use crate::{browser::Browser, cli, shell::Shell};
 use engine::{DevToolsCall, Engine, PageId};
 use futures::channel::oneshot;
-use gpui::{AsyncApp, Context, WeakEntity, Window};
+use gpui::{AsyncApp, Context, WeakEntity, Window, WindowHandle};
 use serde_json::{Value, json};
 use std::{
     cell::RefCell,
@@ -62,12 +62,20 @@ pub fn answered(call: DevToolsCall, result: Result<String, String>) {
 /// What a tool works with.
 struct Driver {
     browser: WeakEntity<Browser>,
+    /// The window acted on: the main window when none is named.
+    window: Option<WindowHandle<Shell>>,
     engine: Rc<Engine>,
     cx: AsyncApp,
 }
 
-/// Carries out `call` in the browser, and says what came of it.
-pub async fn run(browser: WeakEntity<Browser>, call: ToolCall, cx: &mut AsyncApp) -> ToolResult {
+/// Carries out `call` in `window`, or in the main window when none is
+/// named, and says what came of it.
+pub async fn run_in(
+    browser: WeakEntity<Browser>,
+    window: Option<WindowHandle<Shell>>,
+    call: ToolCall,
+    cx: &mut AsyncApp,
+) -> ToolResult {
     let Some(engine) = browser
         .upgrade()
         .map(|browser| cx.update(|cx| browser.read(cx).engine().clone()))
@@ -76,6 +84,7 @@ pub async fn run(browser: WeakEntity<Browser>, call: ToolCall, cx: &mut AsyncApp
     };
     let mut driver = Driver {
         browser,
+        window,
         engine,
         cx: cx.clone(),
     };
@@ -227,9 +236,10 @@ impl Driver {
         f: impl FnOnce(&mut Shell, &mut Window, &mut Context<Shell>) -> R,
     ) -> Result<R, String> {
         let browser = self.browser.upgrade().ok_or(NO_WINDOW)?;
+        let named = self.window;
         let handle = self
             .cx
-            .update(|cx| browser.read(cx).main_window())
+            .update(|cx| named.or_else(|| browser.read(cx).main_window()))
             .ok_or(NO_WINDOW)?;
         handle
             .update(&mut self.cx, f)
@@ -586,6 +596,9 @@ impl Driver {
                         .update(|cx| browser.update(cx, |browser, cx| browser.reload_mods(cx)));
                 }
                 ToolResult::text(said)
+            }
+            ToolCall::AskUser(_) => {
+                return Err("Only the chat inside the browser can ask the user.".into());
             }
             ToolCall::CheckMod { id } => {
                 let folder = self.mods_folder()?.join(mods::mod_id(&id)?);

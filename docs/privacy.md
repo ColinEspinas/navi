@@ -135,3 +135,13 @@ What is not covered, and what it costs:
   reach. The browser listens on a pipe (Windows) or a socket (macOS, Linux)
   only the user's account can open, and asks for a secret kept in the
   profile. See [ai-tools.md](ai-tools.md#what-keeps-it-safe).
+- The chat with Claude sends nothing until the user sends a message. It
+  then sends the message, the text of the page in view (unless its chip is
+  off) and of the tabs named with `@`, through the user's own Claude Code
+  to Anthropic, under the user's Claude account. What Claude reads with its
+  tools during the turn goes there too. The panel shows, under each
+  message, the tabs that went with it. Private tabs are never offered or
+  read, and private windows have no chat. Claude Code is started so that it
+  keeps no transcript on disk (`--no-session-persistence`). The browser
+  keeps the conversation in memory only, until New chat or the window
+  closes. There is no telemetry.

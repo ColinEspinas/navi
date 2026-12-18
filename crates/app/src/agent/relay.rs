@@ -23,6 +23,10 @@ use std::{
 /// How long a browser that was started is waited for.
 const START_TIMEOUT: Duration = Duration::from_secs(45);
 
+/// The variable through which the browser gives the chat it starts its
+/// token: `navi mcp` run with it is the chat's, and says so in its hello.
+pub const CHAT_TOKEN: &str = "NAVI_CHAT_TOKEN";
+
 /// What is said when the user has not allowed AI tools.
 pub const OFF: &str = "Browser control is off. Ask the user to turn on \"Allow AI tools to control the browser\" in Navi's Settings, under Claude and AI tools.";
 
@@ -35,13 +39,21 @@ pub fn serve() -> i32 {
             return 1;
         }
     };
+    let chat = std::env::var(CHAT_TOKEN)
+        .ok()
+        .filter(|token| !token.trim().is_empty());
+    let mut server = if chat.is_some() {
+        Server::for_chat()
+    } else {
+        Server::default()
+    };
     let mut relay = Relay {
         directory: profile.directory().to_path_buf(),
         profile,
+        chat,
         stream: None,
         ended: None,
     };
-    let mut server = Server::default();
     let stdin = io::stdin();
     let mut stdout = io::stdout().lock();
     for line in stdin.lock().lines() {
@@ -60,6 +72,8 @@ pub fn serve() -> i32 {
 struct Relay {
     profile: Profile,
     directory: PathBuf,
+    /// The token of the chat inside the browser that started this relay.
+    chat: Option<String>,
     /// The connection to the browser, once a tool was called.
     stream: Option<Stream>,
     /// Why the browser will not answer any more: the user stopped the
@@ -76,7 +90,10 @@ impl Relay {
             Ok(stream) => stream,
             Err(_) => {
                 // None listens: the browser isn't running, or it runs with
-                // AI tools off.
+                // AI tools off. The chat's browser is gone: none is started.
+                if self.chat.is_some() {
+                    return Err("The browser that started this chat closed.".into());
+                }
                 if !self.profile.load_settings().ai_control {
                     return Err(OFF.into());
                 }
@@ -101,7 +118,7 @@ impl Relay {
         let secret = link::read_secret(&self.directory)
             .ok_or("The browser hasn't made the key for AI tools yet. Turn on browser control in Settings.")?;
         let said = stream
-            .write(&link::hello(&secret, client))
+            .write(&link::hello(&secret, client, self.chat.as_deref()))
             .and_then(|()| stream.read())
             .map_err(|error| format!("The browser didn't answer: {error}"))?;
         match said {

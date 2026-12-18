@@ -324,6 +324,14 @@ _Avoid_: sidebar widget, block, applet
 A mod that changes how a particular site looks or behaves.
 _Avoid_: userscript, userstyle, boost
 
+**Chat**:
+The conversation with Claude in a panel on the right of the **Page area**. It runs on the user's own Claude Code and acts in its window through the browser's tools. The page in view and the tabs named with `@` go with a message. A **Private window** has no chat.
+_Avoid_: assistant, copilot, sidekick, AI panel
+
+**Shared tab**:
+A **Tab** whose page went with a message of the **Chat**: read as the tools read it, and listed under the message. Never a **Private tab**.
+_Avoid_: context, attachment
+
 ### Keeping it current
 
 **Release**:

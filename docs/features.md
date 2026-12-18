@@ -614,10 +614,19 @@ version see the [README](../README.md); for how it is built, see
   the browser"**, **Allow** or **Don't allow**. While one acts, a bar at the
   bottom of the window says **"Claude is using the browser"**, and **Stop**
   ends its connection.
-- Only the main window is reached, and of it no private tab. No tool reads
+- Outside clients reach only the main window, and the chat only its own,
+  and never a private tab. No tool reads
   cookies, passwords or the history, or changes the settings.
 - `navi mcp` starts the browser when a tool is first called and it isn't
   running.
+- **Chat with Claude** (Ctrl+E, Cmd+E on a Mac) opens a chat in a panel on
+  the right of the page, and the panel's width is remembered. It runs on
+  the user's own Claude Code, started with the browser's tools only.
+  Answers stream as Markdown and tool calls show as steps you can unfold.
+  Claude asks with **Allow** and **Deny** before it pays, posts, sends or
+  deletes. A mod Claude writes is linked to the Mods page. The page in view
+  goes with a message unless its chip is turned off, and `@` adds other
+  tabs. A private window has no chat. See [ai-tools.md](ai-tools.md#the-chat-in-the-browser).
 
 ## Starting the browser
 
