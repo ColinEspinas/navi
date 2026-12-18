@@ -379,10 +379,18 @@ wrap_load_handler! {
             frame: Option<&mut Frame>,
             _transition_type: TransitionType,
         ) {
-            let Some(frame) = frame else { return };
+            // Only Windows has the notifications script.
+            let Some(frame) = frame.filter(|_| cfg!(windows)) else {
+                return;
+            };
+            // Blink makes a document's context when it is first needed:
+            // asked for here, it is made now, and the scripts run in it.
+            let Some(mut context) = frame.v8_context() else {
+                return;
+            };
             let installer =
                 INSTALLERS.with_borrow(|installers| installers.get(&text(frame.identifier())).cloned());
-            let (Some(installer), Some(mut context)) = (installer, frame.v8_context()) else {
+            let Some(installer) = installer else {
                 return;
             };
             installer.execute_function_with_context(Some(&mut context), None, Some(&[]));

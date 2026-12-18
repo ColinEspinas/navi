@@ -765,13 +765,11 @@ impl Browser {
             Some(decision) => self.permissions.decide(url, permission, decision),
             None => self.permissions.forget(url, permission),
         }
-        // The engine keeps some answers by itself and would go on giving
-        // them without asking: what was allowed is taken back there, and
-        // asked about again, as the user now decided.
-        if decision != Some(Decision::Allowed) {
-            self.engine
-                .forget_permissions(permissions::origins_of(address::site_of(url)));
-        }
+        // The engine keeps the answers it was given and would go on giving
+        // them without asking: it forgets them, and asks again, to be
+        // answered as the user now decided.
+        self.engine
+            .forget_permissions(permissions::origins_of(address::site_of(url)));
         self.profile.save_permissions(&self.permissions);
         cx.notify();
     }
