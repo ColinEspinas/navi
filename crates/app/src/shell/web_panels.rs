@@ -483,7 +483,7 @@ impl Shell {
             Some(Invocation::Command(Command::Reload)) => self.pages.reload(page, false),
             Some(Invocation::Command(Command::ReloadFresh)) => self.pages.reload(page, true),
             Some(Invocation::Command(Command::Stop)) => self.pages.stop(page),
-            Some(invocation) => self.invoke(&invocation, window, cx),
+            Some(invocation) => self.invoke_key(&invocation, window, cx),
             None => {}
         }
         true

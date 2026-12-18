@@ -8,6 +8,7 @@
 
 mod address_field;
 mod agent;
+mod aimed_tab;
 mod app_links;
 mod app_menu;
 mod appearance;

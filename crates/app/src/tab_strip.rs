@@ -633,6 +633,8 @@ fn strip_tab(
         ))
         .cursor_pointer()
         .on_hover(on_hover)
+        // A key's command about one tab acts on the tab under the pointer.
+        .child(crate::aimed_tab::mark(id))
         .when(titled && !leaving, |tab| tab.child(close))
         .when(!leaving, |tab| {
             // A second click names the tab, in the card by the pointer:

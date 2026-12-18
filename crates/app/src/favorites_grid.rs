@@ -240,6 +240,8 @@ fn tile(
         .when(face.keyed, |tile| {
             tile.child(crate::sidebar_keys::ring(RADIUS, cx))
         })
+        // A key's command about one tab acts on the tab under the pointer.
+        .child(crate::aimed_tab::mark(id))
         .active(|tile| tile.bg(lit))
         .on_hover(on_hover)
         .when(hinted, |tile| {

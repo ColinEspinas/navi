@@ -2,7 +2,8 @@
 //! sidebar or in the tab strip.
 //!
 //! The actions are done to that tab, which may not be the one in view: none
-//! of them shows the keys of a command, which are for the tab in view.
+//! of them shows the keys of a command, which are for the tab in view or
+//! the one under the pointer (see [`crate::aimed_tab`]), not the menu's.
 //!
 //! A tab goes to another space of its window from here: the menu names each
 //! of the others.

@@ -1289,6 +1289,8 @@ fn tab_row(
         .when(tab.keyed, |row| {
             row.child(crate::sidebar_keys::ring(ROW_RADIUS, cx))
         })
+        // A key's command about one tab acts on the tab under the pointer.
+        .child(crate::aimed_tab::mark(id))
         // Pressed, the row darkens, as fndn's rows do.
         .active(|row| row.bg(colors.hover_2))
         .on_hover(on_hover)

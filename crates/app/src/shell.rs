@@ -635,6 +635,11 @@ pub struct Shell {
     /// The row of the sidebar the keys are on, while the sidebar has them,
     /// and where it was among the rows: see [`crate::sidebar_keys`].
     sidebar_keys: Option<(crate::sidebar_keys::Spot, usize)>,
+    /// Where the pointer was when the sidebar's keys last moved over its
+    /// rows: once it moved, it leads, and the row of the keys wears no ring
+    /// and is not what a key's command about one tab acts on (see
+    /// [`crate::aimed_tab`]).
+    keys_led_at: Option<Point<Pixels>>,
     sidebar_folded: bool,
     /// The sidebar, or the bar at the top, kept out of the way until the
     /// pointer reaches its edge, as the layout may have it.
@@ -1067,6 +1072,7 @@ impl Shell {
             chat_focus: cx.focus_handle(),
             keys_before: None,
             sidebar_keys: None,
+            keys_led_at: None,
             sidebar_folded: false,
             compact: compact::Compact::default(),
             switching: switching::Switching::default(),
@@ -1139,6 +1145,19 @@ impl Shell {
 
     /// Runs a command, whatever asked for it.
     pub fn run(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+        self.run_on(command, None, window, cx);
+    }
+
+    /// Runs a command, one about one tab on `aimed` in place of the active
+    /// tab when it is given: the tab its key pointed at (see
+    /// [`crate::aimed_tab`]).
+    fn run_on(
+        &mut self,
+        command: Command,
+        aimed: Option<TabId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         log::debug!("running {command:?}");
         // A mini window runs what is about its page, and leaves the rest to
         // the main window.
@@ -1146,6 +1165,8 @@ impl Shell {
             return;
         }
         let active = self.session.active_id();
+        // The tab a command about one tab acts on.
+        let target = aimed.or(active);
         // A command about the page is about the one the user is on: the
         // peek, when the active tab has one over it.
         let in_view = self.session.in_view_id();
@@ -1246,12 +1267,13 @@ impl Shell {
                 self.bar = None;
             }
             Command::CopyAddress => {
-                // A built-in page has no address to give to anyone.
-                let page = self
-                    .session
-                    .in_view()
-                    .filter(|tab| tab.has_page())
-                    .map(|tab| (tab.id(), tab.url().to_string()));
+                // A built-in page has no address to give to anyone. A tab
+                // pointed at gives its own, asleep too, as from its menu.
+                let page = match aimed.and_then(|tab| self.session.tab(tab)) {
+                    Some(tab) => Some(tab).filter(|tab| tab.built_in().is_none()),
+                    None => self.session.in_view().filter(|tab| tab.has_page()),
+                }
+                .map(|tab| (tab.id(), tab.url().to_string()));
                 if let Some((tab, url)) = page {
                     cx.write_to_clipboard(ClipboardItem::new_string(url));
                     self.tell(tab, "Link copied", cx);
@@ -1356,8 +1378,8 @@ impl Shell {
                 self.show(BuiltIn::Archive);
             }
             // What is closed is what is in view: a peek before the tab it
-            // is over.
-            Command::CloseTab => match in_view {
+            // is over. A tab pointed at is closed itself.
+            Command::CloseTab => match aimed.or(in_view) {
                 Some(tab) => self.close_tab(tab),
                 None => self.bar = None,
             },
@@ -1412,20 +1434,29 @@ impl Shell {
                 }
             }
             Command::DuplicateTab => {
-                if let Some(tab) = active {
+                if let Some(tab) = target {
                     self.duplicate(tab);
                 }
                 self.bar = None;
             }
             Command::RenameTab => {
                 self.bar = None;
-                if let Some(tab) = active {
-                    self.rename_tab(tab, None, cx);
+                // A tab pointed at with no row to be named in (a favorite,
+                // a tab of the strip) has its card stand by the pointer, or
+                // by the row the keys are on.
+                let at = aimed.map(|_| match self.keyed_row(window) {
+                    Some(_) => self.menu_place(),
+                    None => window.mouse_position(),
+                });
+                if let Some(tab) = target {
+                    self.rename_tab(tab, at, cx);
                 }
             }
             Command::TogglePinned => {
-                let pinned = self.session.active().map(|tab| tab.is_pinned());
-                match (active, pinned) {
+                let pinned = target
+                    .and_then(|tab| self.session.tab(tab))
+                    .map(|tab| tab.is_pinned());
+                match (target, pinned) {
                     (Some(tab), Some(true)) => self.session.unpin(tab),
                     (Some(tab), Some(false)) => self.session.pin(tab),
                     _ => {}
@@ -1433,7 +1464,7 @@ impl Shell {
                 self.bar = None;
             }
             Command::ToggleMuted => {
-                if let Some(tab) = active {
+                if let Some(tab) = target {
                     self.toggle_muted(tab);
                 }
                 self.bar = None;
@@ -1443,11 +1474,13 @@ impl Shell {
                 self.bar = None;
             }
             Command::ToggleFavorite => {
-                self.toggle_favorite();
+                if let Some(tab) = target {
+                    self.toggle_favorite(tab);
+                }
                 self.bar = None;
             }
             Command::PutTabToSleep => {
-                if let Some(tab) = active {
+                if let Some(tab) = target {
                     self.put_tab_to_sleep(tab, cx);
                 }
                 self.bar = None;
@@ -1457,7 +1490,7 @@ impl Shell {
                 return self.split_with_new_tab(window, cx);
             }
             Command::UnsplitView => {
-                if let Some(tab) = active {
+                if let Some(tab) = target {
                     self.session.unsplit(tab);
                 }
                 self.bar = None;
@@ -1474,7 +1507,7 @@ impl Shell {
             }
             Command::FocusNextArea => return self.focus_area(true, window, cx),
             Command::FocusPreviousArea => return self.focus_area(false, window, cx),
-            Command::FocusSidebar => self.focus_sidebar(cx),
+            Command::FocusSidebar => self.focus_sidebar(window, cx),
             Command::ToggleFullScreen => self.toggle_full_screen(window, cx),
             Command::Back => self.with_page(Pages::go_back),
             Command::Forward => self.with_page(Pages::go_forward),
@@ -1488,8 +1521,15 @@ impl Shell {
                     return self.run(Command::FindInPage, window, cx);
                 }
             }
-            Command::Reload => self.with_page(|pages, tab| pages.reload(tab, false)),
-            Command::ReloadFresh => self.with_page(|pages, tab| pages.reload(tab, true)),
+            Command::Reload | Command::ReloadFresh => {
+                let fresh = command == Command::ReloadFresh;
+                match aimed {
+                    // A tab asleep has nothing loaded to load again.
+                    Some(tab) if self.pages.has_page(tab) => self.pages.reload(tab, fresh),
+                    Some(_) => {}
+                    None => self.with_page(|pages, tab| pages.reload(tab, fresh)),
+                }
+            }
             Command::ZoomIn => self.with_page(|pages, tab| pages.zoom(tab, Zoom::In)),
             Command::ZoomOut => self.with_page(|pages, tab| pages.zoom(tab, Zoom::Out)),
             Command::ResetZoom => self.with_page(|pages, tab| pages.zoom(tab, Zoom::Reset)),
@@ -2403,7 +2443,7 @@ impl Shell {
                     .action_for(&keys::chord_of_press(&press), &contexts)
                     .cloned();
                 if let Some(command) = command {
-                    return self.invoke(&command, window, cx);
+                    return self.invoke_key(&command, window, cx);
                 }
             }
             PageEvent::OpenRequested { url, background } => {
@@ -2894,6 +2934,7 @@ impl Shell {
     /// gone. The browser ends with its last window.
     fn closing(&mut self, window: &Window, cx: &mut Context<Self>) {
         crate::link_drop::forget_window(window);
+        crate::aimed_tab::forget_window(window);
         self.save(cx);
         if !self.closing_ends_browser(cx) {
             for download in std::mem::take(&mut self.downloading).into_keys() {
@@ -4228,7 +4269,7 @@ impl Shell {
             .and_then(|chord| self.keymap(cx).action_for(&chord, &contexts).cloned());
         if let Some(command) = command {
             cx.stop_propagation();
-            self.invoke(&command, window, cx);
+            self.invoke_key(&command, window, cx);
         } else if self.tab_through(event, window, cx) {
             cx.stop_propagation();
         }
@@ -4241,6 +4282,8 @@ impl Render for Shell {
         let colors = cx.theme().colors();
         // The lists of tabs say where they are as they are drawn.
         crate::link_drop::forget_lists(window);
+        // So do the tabs, for a key to find the one under the pointer.
+        crate::aimed_tab::forget_drawn(window);
         self.note_tab_in_use();
         // The window as its layout has it, with the views of mods that
         // layout and the tabs ask for running.

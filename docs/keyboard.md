@@ -33,7 +33,39 @@ items, pinned tabs and folders, the other tabs, the new tab row.
 | `Tab`, `Shift+Tab` | The sidebar's buttons (the spaces, new space, the sidebar's toggle) |
 
 The row with the keys wears the ring inside its edge, and the list scrolls
-to it.
+to it. The ring shows while the keys lead: it goes when the pointer moves,
+and comes back when the keys go over the rows again (any key of the table
+above), not for the key of a command.
+
+## The tab a key acts on
+
+The keys of the commands about one tab act on the tab the user points at,
+rather than the one in view:
+
+| Where the user points | The tab the key acts on |
+| --- | --- |
+| The sidebar's rows have the keys, one wearing the ring | That row's tab; on a folder's row, the tab in view |
+| Otherwise, the pointer on a tab's row in the sidebar, a favorite or a tab of the strip | That tab |
+| Anywhere else | The tab in view |
+
+The commands: Close tab, Duplicate tab, Rename tab, Pin or unpin tab,
+Toggle favorite, Put tab to sleep, Mute or unmute tab, Unsplit view, Reload,
+Reload without cache, Copy page address. On the tab in view itself they do
+what they always did: `Ctrl+W` closes a peek over it first.
+
+The others act on the tab in view or the window wherever the pointer is:
+new tab, back and forward, stop, zoom, find, print, the peek's commands,
+split view (it splits the tab in view with a new tab), and moving the tab
+one place, whose row would leave the pointer on the tab that took its
+place. Chosen from the command bar or a menu, every command acts on the tab
+in view.
+
+The tab under the pointer is the one drawn under it as the key is pressed:
+rows that moved under a pointer left still (a tab closed above, or pinned
+away) give the key to the row now there, so `Ctrl+W` pressed again closes
+the next tab once the rows have closed up; a row still fading out as its
+tab closes takes nothing. On Windows a page is a
+window of its own: a pointer on the page is on no tab.
 
 ## Menus
 

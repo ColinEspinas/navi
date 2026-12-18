@@ -243,6 +243,15 @@ version see the [README](../README.md); for how it is built, see
   copy its address, move it to another space, put it to sleep, close it,
   or close every other tab that is not pinned. The tab in view is
   duplicated with `Ctrl+Shift+K` too, as in Edge.
+- A key for one tab acts on the tab pointed at, as in Arc: with the pointer
+  on a tab's row in the sidebar, on a favorite or on a tab of the strip,
+  the keys of "Close tab", "Duplicate tab", "Rename tab", "Pin or unpin
+  tab", "Toggle favorite", "Put tab to sleep", "Mute or unmute tab",
+  "Unsplit view", "Reload", "Reload without cache" and "Copy page address"
+  act on that tab rather than the one in view. While the sidebar's rows
+  have the keys, the row wearing the ring is the one pointed at. With the
+  pointer elsewhere, and from the command bar or a menu, they act on the
+  tab in view. The rules are in [keyboard.md](keyboard.md).
 - Renaming a tab, as in Arc and Zen: "Rename" in a tab's menu, a double
   click on its row, or the "Rename tab" command for the tab in view. In the
   sidebar the row becomes the field, the name all selected; Enter keeps it,
