@@ -227,6 +227,20 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        // On Windows a pointer that went onto a page, a window of its own,
+        // or out of the window, is told by no move: the window knows it
+        // lost the pointer, and is drawn again then. The pointer is no
+        // longer on it nor at the edge, and it goes as it would have.
+        if cfg!(windows)
+            && !window.is_window_hovered()
+            && (self.compact.over || self.compact.at_edge)
+        {
+            self.compact.over = false;
+            self.compact.at_edge = false;
+            self.compact.dismissed = false;
+            let in_use = self.hidden_in_use(cx);
+            self.follow_hidden(in_use, cx);
+        }
         let target = if self.compact.shown { 1. } else { 0. };
         let at_once = self.compact.at_once;
         let slide = motion::follow(

@@ -133,7 +133,16 @@ pub fn hover(
         amount: Follower::at(0.),
     });
     let timing = Timing::FAST.in_effect(cx);
+    // On Windows, when the pointer leaves the window, for a page's own
+    // window above all, the element is told nothing of it and would stay
+    // hovered until the pointer came back: the window knows, and is drawn
+    // again when it loses the pointer. Elsewhere the window's check is
+    // whether it is active, which says nothing of the pointer.
+    let in_window = !cfg!(windows) || window.is_window_hovered();
     let (amount, moving) = hover.update(cx, |hover, _| {
+        if !in_window {
+            hover.on = false;
+        }
         hover.amount.send(if hover.on { 1. } else { 0. }, timing);
         (hover.amount.value(), hover.amount.is_moving())
     });
