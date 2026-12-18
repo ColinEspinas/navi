@@ -409,5 +409,7 @@ fn command_icon(command: Command) -> IconName {
         Command::RestyleSite => IconName::PaintBrush,
         Command::ReaderView => IconName::Article,
         Command::TranslatePage => IconName::Translate,
+        Command::InstallSiteAsApp => IconName::Monitor,
+        Command::ShowApps => IconName::Cube,
     }
 }

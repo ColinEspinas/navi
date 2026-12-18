@@ -175,6 +175,11 @@ pub enum Command {
     /// Translates the page in view into the user's language, on their
     /// machine, or shows its original.
     TranslatePage,
+    /// Offers to install the site of the page in view as an app: one that
+    /// opens in a window of its own, from the system's menu of programs.
+    InstallSiteAsApp,
+    /// Shows the installed apps, on a page of their own.
+    ShowApps,
 }
 
 impl Command {
@@ -247,6 +252,8 @@ impl Command {
         Command::ShowPrivacyReport,
         Command::ToggleChat,
         Command::AddWebPanel,
+        Command::InstallSiteAsApp,
+        Command::ShowApps,
         Command::OpenSettings,
         Command::ShowSiteSettings,
         Command::ShowCommands,
@@ -348,6 +355,8 @@ impl Command {
             Command::RestyleSite => "Restyle this site",
             Command::ReaderView => "Reader view",
             Command::TranslatePage => "Translate page",
+            Command::InstallSiteAsApp => "Install this site as an app",
+            Command::ShowApps => "Apps",
         }
     }
 }

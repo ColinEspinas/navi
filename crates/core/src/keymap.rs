@@ -1229,6 +1229,9 @@ mod tests {
         Command::RestyleSite,
         // Neither Chrome nor Firefox teaches one.
         Command::TranslatePage,
+        // Chrome and Edge have none.
+        Command::InstallSiteAsApp,
+        Command::ShowApps,
     ];
 
     #[test]

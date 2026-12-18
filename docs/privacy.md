@@ -119,7 +119,9 @@ cache, service workers) in one of three places, chosen by its tab
   digits are the space's storage, random, saved with the space in
   `session.json`. Each is a Chromium profile of its own, a CEF request
   context made the first time a page of that space opens
-  (`engine::storages`).
+  (`engine::storages`). An installed app given **Separate sign-ins** has
+  one the same way, saved with the app in `apps.json`; an app without
+  them uses the profile's, and is signed in wherever the browser is.
 - Private tabs': in memory, gone with the last private tab.
 
 Each place is given the same handlers and the same preferences: the
@@ -139,7 +141,8 @@ in use to do it.
 A separate space made to share again, or deleted, has its cookies and cache
 deleted at once, and its folder once no page uses it; when the engine still
 holds a file of it, the folder goes at the next start, which deletes every
-`space-` folder that no saved space names. Turned on again, a space
+`space-` folder that no saved space or installed app names. An app
+uninstalled has its storage deleted the same way. Turned on again, a space
 gets a new, empty storage. There is no "clear browsing data" yet; when there
 is, it is to cover every storage.
 

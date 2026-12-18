@@ -132,6 +132,7 @@ mod favorites;
 mod folders;
 mod hovering;
 mod importing;
+mod installed_app;
 mod invoking;
 mod logins;
 mod mini;
@@ -408,6 +409,11 @@ pub enum Intent {
     Favorite(FavoriteAsk),
     /// Something about the tabs the archive keeps.
     Archive(ArchiveAsk),
+    /// Open the window of this installed app.
+    OpenApp(browser_core::web_apps::AppId),
+    /// Ask the user whether to uninstall this app, and uninstall it if they
+    /// agree.
+    AskToUninstallApp(browser_core::web_apps::AppId),
 }
 
 pub type IntentHandler = Rc<dyn Fn(Intent, &mut Window, &mut App)>;
@@ -464,6 +470,8 @@ enum About {
     Folder(browser_core::FolderId),
     /// A web panel, by its id in the list.
     WebPanel(u64),
+    /// The installed app of the window.
+    App,
 }
 
 /// The keys shown next to the commands of the command bar: for each
@@ -487,7 +495,11 @@ impl Menu {
     fn tab(&self) -> Option<TabId> {
         match self.about {
             About::Tab(tab) | About::Page(tab) => Some(tab),
-            About::Field(_) | About::Spaces | About::Folder(_) | About::WebPanel(_) => None,
+            About::Field(_)
+            | About::Spaces
+            | About::Folder(_)
+            | About::WebPanel(_)
+            | About::App => None,
         }
     }
 
@@ -546,6 +558,9 @@ pub struct Shell {
     spaces: spaces::SpaceQuestions,
     folders: folders::FolderQuestions,
     importing: importing::Importing,
+    /// The card that installs a site as an app, and the question before
+    /// one is uninstalled.
+    installing: installed_app::Installing,
     /// What the command bar lists, while it is open.
     bar: Option<Listing>,
     /// What the search engine suggests for the text in the command bar, for
@@ -692,7 +707,19 @@ impl Shell {
         let private = kind == WindowKind::Private;
         let shared = browser.read(cx);
         let engine = shared.engine().clone();
+        let mut app = None;
         let session = match kind {
+            // An app's window starts where the app does.
+            WindowKind::App(id) => {
+                let (session, window) = installed_app::app_session(
+                    shared.apps().get(id),
+                    shared.app_icon(id),
+                    shared.tab_ids(),
+                    &engine,
+                );
+                app = window;
+                session
+            }
             // A private window starts on a private tab of its own, ready to
             // go somewhere, and a mini window on a tab of its own.
             WindowKind::Private | WindowKind::Mini => {
@@ -878,6 +905,7 @@ impl Shell {
             spaces,
             folders,
             importing,
+            installing: installed_app::Installing::default(),
             pages: Pages::new(engine.clone(), host),
             engine,
             browser,
@@ -951,11 +979,13 @@ impl Shell {
             forms: autofill::Forms::default(),
             restyling: restyle::Restyling::default(),
             reading: reader::Reading::default(),
-            mini: mini::Mini::new(kind),
+            mini: mini::Mini::new(kind, app),
             web_panels: web_panels::WebPanelsUi::default(),
             translating: translation::Translating::default(),
         };
-        if shell.session.active().is_none() || kind != WindowKind::Main {
+        if shell.session.active().is_none()
+            || matches!(kind, WindowKind::Private | WindowKind::Mini)
+        {
             // Nothing to come back to, or nothing but the pinned tabs of a
             // user who starts without the others: ready to go somewhere.
             // So is a private window, which comes back to nothing, and a
@@ -1120,6 +1150,12 @@ impl Shell {
                     .update(cx, |page, cx| page.open_adding(window, cx));
             }
             Command::ShowPrivacyReport => self.show(BuiltIn::PrivacyReport),
+            Command::ShowApps => self.show(BuiltIn::Apps),
+            Command::InstallSiteAsApp => {
+                if let Some(tab) = self.session.in_view_id() {
+                    return self.offer_install(tab, window, cx);
+                }
+            }
             Command::AddWebPanel => {
                 self.bar = None;
                 return self.add_web_panel_in_view(window, cx);
@@ -1555,6 +1591,7 @@ impl Shell {
                     Some((About::WebPanel(panel), action)) => {
                         return self.take_on_web_panel(panel, action, window, cx);
                     }
+                    Some((About::App, action)) => return self.take_on_app(action, window, cx),
                     Some((About::Field(_) | About::Spaces, _)) | None => {}
                 }
             }
@@ -1577,6 +1614,8 @@ impl Shell {
                 .browser
                 .update(cx, |browser, cx| browser.clear_history(cx)),
             Intent::AskToForget(forgetting) => self.asking_to_forget = Some(forgetting),
+            Intent::OpenApp(id) => self.open_app(id, cx),
+            Intent::AskToUninstallApp(id) => self.installing.ask_to_uninstall(id),
             Intent::ShowSpace(space) => {
                 self.session.show_space(space);
                 self.bar = None;
@@ -2471,7 +2510,7 @@ impl Shell {
             About::Page(tab) => self.bar.is_some() || shown != Some(tab),
             // The command bar's own field has a menu as any other has.
             About::Field(_) => false,
-            About::Spaces => self.bar.is_some(),
+            About::Spaces | About::App => self.bar.is_some(),
             About::Folder(folder) => self.bar.is_some() || self.session.folder(folder).is_none(),
             About::WebPanel(panel) => self.bar.is_some() || self.web_panel_gone(panel, cx),
         });
@@ -2507,6 +2546,7 @@ impl Shell {
                 || self.spaces.is_open()
                 || self.folders.is_open()
                 || self.importing.is_open()
+                || self.installing.is_open()
                 || self.layout_views.overlay.is_some()
                 || self.agent_asking()
                 || on_dialog,
@@ -3261,6 +3301,9 @@ impl Shell {
             // Offered by the menu of a folder only.
             Action::RenameFolder | Action::DeleteFolder => {}
             Action::AddAsPanel => return self.add_web_panel_of(tab, window, cx),
+            Action::InstallAsApp => return self.offer_install(tab, window, cx),
+            // Offered by the menu of an app window only.
+            Action::OpenAppInBrowser | Action::UninstallApp => {}
             // Offered by the menu of a web panel only.
             Action::ShiftPanel { .. } | Action::PanelMobile(_) | Action::RemovePanel => {}
             Action::SplitWith => return self.split_with(tab, window, cx),
@@ -3293,7 +3336,11 @@ impl Shell {
         }
         // A question about the spaces, the folders or an import is answered
         // before anything else.
-        if self.spaces.is_open() || self.folders.is_open() || self.importing.is_open() {
+        if self.spaces.is_open()
+            || self.folders.is_open()
+            || self.importing.is_open()
+            || self.installing.is_open()
+        {
             return Keyboard::Dialog;
         }
         // The menu of a text field leaves the keys where they are.
@@ -3369,6 +3416,7 @@ impl Shell {
                 self.spaces.take_keys(window, cx);
                 self.folders.take_keys(window, cx);
                 self.importing.take_keys(window, cx);
+                self.installing.take_keys(window, cx);
             }
             Keyboard::Chat => {
                 self.pages.take_keyboard();
@@ -4532,6 +4580,17 @@ impl Render for Shell {
                 Content::BuiltIn(self.mods_page.clone().into_any_element())
             }
             Some((tab, Some(BuiltIn::ModPage))) => Content::BuiltIn(self.mod_page(tab.id(), cx)),
+            Some((_, Some(BuiltIn::Apps))) => Content::BuiltIn(
+                crate::apps_page::AppsPage::new(
+                    shared
+                        .apps()
+                        .iter()
+                        .map(|app| (app.clone(), shared.app_icon(app.id)))
+                        .collect(),
+                    on_intent.clone(),
+                )
+                .into_any_element(),
+            ),
             Some((_, Some(BuiltIn::PrivacyReport))) => Content::BuiltIn(
                 PrivacyReportPage::new(
                     shared.settings(),
@@ -4967,6 +5026,7 @@ impl Render for Shell {
             .child(self.folder_dialogs(cx))
             .child(self.tab_name_card(cx))
             .child(self.import_dialog(cx))
+            .children(self.install_dialogs(cx))
             // What AI tools do: the bar while one acts, the question before.
             .children(agent_bar)
             .child(agent_dialog)

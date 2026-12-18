@@ -82,6 +82,12 @@ pub enum Action {
     PanelMobile(bool),
     /// Takes the web panel the menu is about away.
     RemovePanel,
+    /// Offers to install the site of the tab as an app.
+    InstallAsApp,
+    /// Opens the address of the app window's page in the main window.
+    OpenAppInBrowser,
+    /// Asks whether to uninstall the app of the window, and does.
+    UninstallApp,
     /// Puts the tab to sleep: its page closes until it is gone to again.
     SleepTab,
     /// Mutes the tab, or lets it be heard again.

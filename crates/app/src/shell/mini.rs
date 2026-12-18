@@ -12,7 +12,7 @@
 //! page opens in a new tab, and the commands about tabs and about the
 //! browser's own pages.
 
-use super::{Closing, GUTTER, Shell};
+use super::{Closing, GUTTER, Shell, installed_app::AppWindow};
 use crate::{
     browser::{self, WindowKind},
     pages::Released,
@@ -39,6 +39,8 @@ const LEAVING: Duration = Duration::from_millis(300);
 #[derive(Default)]
 pub(super) struct Mini {
     on: bool,
+    /// The installed app the window is of, when it is an app's.
+    app: Option<AppWindow>,
     /// The tab the window is on: any other is the main window's.
     tab: Option<TabId>,
     /// Its page went to the main window: it closes, and nothing else of it
@@ -47,15 +49,21 @@ pub(super) struct Mini {
 }
 
 impl Mini {
-    pub(super) fn new(kind: WindowKind) -> Self {
+    pub(super) fn new(kind: WindowKind, app: Option<AppWindow>) -> Self {
         Self {
-            on: kind == WindowKind::Mini,
+            on: matches!(kind, WindowKind::Mini | WindowKind::App(_)),
+            app,
             ..Self::default()
         }
     }
 
     pub(super) fn is_on(&self) -> bool {
         self.on
+    }
+
+    /// The installed app the window is of.
+    pub(super) fn app(&self) -> Option<&AppWindow> {
+        self.app.as_ref()
     }
 
     /// Whether the window is to close once its tab is gone: a mini window
@@ -84,8 +92,10 @@ enum Fate {
 
 /// What a mini window does with `command`, with a peek over its page or
 /// not.
-fn fate(command: Command, peeking: bool) -> Fate {
+fn fate(command: Command, peeking: bool, app: bool) -> Fate {
     match command {
+        // An app's window has no address to edit, and is the app's own.
+        Command::EditAddress | Command::InstallSiteAsApp if app => Fate::Nothing,
         // With a peek open, closing and keeping are the peek's.
         Command::CloseTab | Command::ClosePeek | Command::KeepPeek if peeking => Fate::Here,
         Command::CloseTab => Fate::Close,
@@ -120,7 +130,8 @@ fn fate(command: Command, peeking: bool) -> Fate {
         | Command::RestyleSite
         | Command::NewPrivateWindow
         | Command::NewMiniWindow
-        | Command::RestartInSafeMode => Fate::Here,
+        | Command::RestartInSafeMode
+        | Command::InstallSiteAsApp => Fate::Here,
         Command::DuplicateTab
         | Command::TogglePinned
         | Command::ToggleFavorite
@@ -163,7 +174,8 @@ fn fate(command: Command, peeking: bool) -> Fate {
         | Command::RenameSpace
         | Command::DeleteSpace
         | Command::NewFolder
-        | Command::ImportFromBrowser => Fate::Main,
+        | Command::ImportFromBrowser
+        | Command::ShowApps => Fate::Main,
     }
 }
 
@@ -180,7 +192,8 @@ impl Shell {
         if !self.mini.on {
             return false;
         }
-        match fate(command, self.peek_in_view().is_some()) {
+        let app = self.mini.app.is_some();
+        match fate(command, self.peek_in_view().is_some(), app) {
             Fate::Here => false,
             Fate::Nothing => true,
             Fate::Main => {
@@ -194,6 +207,12 @@ impl Shell {
                 self.close_mini(window, cx);
                 true
             }
+            // An app's window stays: its page opens in the browser too.
+            Fate::OpenInSpace if app => {
+                self.open_app_page_in_browser(cx);
+                self.settle(window, cx);
+                true
+            }
             Fate::OpenInSpace => {
                 self.open_in_space(window, cx);
                 true
@@ -203,7 +222,7 @@ impl Shell {
 
     /// Escape with nothing left over the page of a mini window: it closes.
     pub(super) fn mini_escaped(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if !self.mini.on {
+        if !self.mini.on || self.mini.app.is_some() {
             return false;
         }
         self.close_mini(window, cx);
@@ -232,6 +251,12 @@ impl Shell {
     /// Opens `url` in a mini window: in the tab it is on while that one
     /// went nowhere yet, as it did not when it opened.
     pub(super) fn mini_open(&mut self, url: String) {
+        // An app's window goes there in its one tab.
+        if self.mini.app.is_some()
+            && let Some(tab) = self.mini_tab()
+        {
+            return self.session.navigate(tab, url);
+        }
         let blank = self
             .mini_tab()
             .filter(|tab| self.session.tab(*tab).and_then(Tab::built_in) == Some(BuiltIn::NewTab));
@@ -262,12 +287,26 @@ impl Shell {
         if others.is_empty() {
             return;
         }
-        let urls: Vec<String> = others
+        let mut urls: Vec<String> = others
             .into_iter()
             .filter_map(|tab| self.session.take_out(tab))
             .filter(|tab| tab.built_in().is_none())
             .map(|tab| tab.url().to_string())
             .collect();
+        // What an app's page opens within its scope opens in another window
+        // of the app.
+        if let Some(app) = &self.mini.app {
+            let (own, others): (Vec<String>, Vec<String>) =
+                urls.into_iter().partition(|url| app.holds(url));
+            urls = others;
+            let (browser, id) = (self.browser.clone(), app.id);
+            for url in own {
+                let browser = browser.clone();
+                cx.defer(move |cx| {
+                    browser::open_window(&browser, WindowKind::App(id), vec![url], cx)
+                });
+            }
+        }
         if let Some(own) = own {
             self.session.activate(own);
         }
@@ -372,7 +411,10 @@ impl Shell {
             .flex()
             .flex_col()
             .size_full()
-            .child(self.mini_bar(window, cx))
+            .child(match &self.mini.app {
+                Some(app) => self.app_bar(app, window, cx),
+                None => self.mini_bar(window, cx),
+            })
             .child(
                 div()
                     .flex()
@@ -474,20 +516,30 @@ mod tests {
 
     #[test]
     fn closing_and_keeping_are_the_peek_s_while_there_is_one() {
-        assert_eq!(fate(Command::CloseTab, true), Fate::Here);
-        assert_eq!(fate(Command::KeepPeek, true), Fate::Here);
-        assert_eq!(fate(Command::CloseTab, false), Fate::Close);
-        assert_eq!(fate(Command::KeepPeek, false), Fate::OpenInSpace);
-        assert_eq!(fate(Command::OpenInSpace, true), Fate::OpenInSpace);
+        assert_eq!(fate(Command::CloseTab, true, false), Fate::Here);
+        assert_eq!(fate(Command::KeepPeek, true, false), Fate::Here);
+        assert_eq!(fate(Command::CloseTab, false, false), Fate::Close);
+        assert_eq!(fate(Command::KeepPeek, false, false), Fate::OpenInSpace);
+        assert_eq!(fate(Command::OpenInSpace, true, false), Fate::OpenInSpace);
     }
 
     #[test]
     fn what_is_about_the_page_is_run_here_and_what_is_about_tabs_is_not() {
-        assert_eq!(fate(Command::Back, false), Fate::Here);
-        assert_eq!(fate(Command::FindInPage, false), Fate::Here);
-        assert_eq!(fate(Command::NextTab, false), Fate::Nothing);
-        assert_eq!(fate(Command::SplitView, false), Fate::Nothing);
-        assert_eq!(fate(Command::NewTab, false), Fate::Main);
-        assert_eq!(fate(Command::OpenSettings, false), Fate::Main);
+        assert_eq!(fate(Command::Back, false, false), Fate::Here);
+        assert_eq!(fate(Command::FindInPage, false, false), Fate::Here);
+        assert_eq!(fate(Command::NextTab, false, false), Fate::Nothing);
+        assert_eq!(fate(Command::SplitView, false, false), Fate::Nothing);
+        assert_eq!(fate(Command::NewTab, false, false), Fate::Main);
+        assert_eq!(fate(Command::OpenSettings, false, false), Fate::Main);
+    }
+
+    #[test]
+    fn an_app_s_window_keeps_to_its_page() {
+        assert_eq!(fate(Command::EditAddress, false, true), Fate::Nothing);
+        assert_eq!(fate(Command::EditAddress, false, false), Fate::Here);
+        assert_eq!(fate(Command::InstallSiteAsApp, false, true), Fate::Nothing);
+        assert_eq!(fate(Command::InstallSiteAsApp, false, false), Fate::Here);
+        assert_eq!(fate(Command::ShowApps, false, true), Fate::Main);
+        assert_eq!(fate(Command::Back, false, true), Fate::Here);
     }
 }

@@ -71,6 +71,9 @@ pub fn groups(session: &Session, tab: &Tab) -> Vec<Vec<Item>> {
         .chain([Item::new("Add to favorites", Action::AddToFavorites).enabled(!tab.is_private())])
         // A panel opens in every window, and keeps what its site stores.
         .chain([Item::new("Add as panel", Action::AddAsPanel).enabled(page && !tab.is_private())])
+        // An app keeps the site in a window and a program of its own.
+        .chain([Item::new("Install as app…", Action::InstallAsApp)
+            .enabled(!tab.is_private() && browser_core::web_apps::can_be_app(tab.url()))])
         .chain(naming(tab))
         .collect(),
         vec![
@@ -232,6 +235,7 @@ mod tests {
                     row("Open in split view", true),
                     row("Add to favorites", true),
                     row("Add as panel", true),
+                    row("Install as app…", true),
                     row("Rename", true)
                 ],
                 vec![
@@ -268,6 +272,7 @@ mod tests {
                 row("Open in split view", true),
                 row("Add to favorites", true),
                 row("Add as panel", true),
+                row("Install as app…", true),
                 row("Rename", true)
             ]
         );
@@ -316,6 +321,7 @@ mod tests {
                 row("Add to favorites", true),
                 // Nor can it be a panel: the browser draws it.
                 row("Add as panel", false),
+                row("Install as app…", false),
                 row("Rename", true)
             ]
         );
@@ -543,7 +549,7 @@ mod tests {
     #[test]
     fn a_tab_is_renamed_from_its_menu_and_its_name_taken_back_once_it_has_one() {
         let (mut session, tabs) = session_of(&["https://example.org/"]);
-        let naming = |session: &Session| shown(session, tabs[0])[0][7..].to_vec();
+        let naming = |session: &Session| shown(session, tabs[0])[0][8..].to_vec();
         assert_eq!(naming(&session), [row("Rename", true)]);
         session.rename_tab(tabs[0], "Docs");
         assert_eq!(
@@ -551,6 +557,6 @@ mod tests {
             [row("Rename", true), row("Reset name", true)]
         );
         let tab = session.tab(tabs[0]).expect("a tab");
-        assert_eq!(groups(&session, tab)[0][8].action, Action::ResetTabName);
+        assert_eq!(groups(&session, tab)[0][9].action, Action::ResetTabName);
     }
 }

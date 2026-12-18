@@ -902,6 +902,46 @@ version see the [README](../README.md); for how it is built, see
   `http` and `https` links and `.htm`, `.html` and `.xhtml` files), and
   opens the system's settings at its page, where the user chooses it.
 
+## Installed apps
+
+- "Install this site as an app" in the command bar, or **Install as app…**
+  in a tab's menu, opens a card for the site of the tab: its icon, a
+  **Name** field and **Separate sign-ins**, then **Install**. Private tabs
+  and the browser's own pages cannot be installed. The name offered is the
+  web app manifest's `name` (or `short_name`), else the page's title. The
+  icon is the manifest's best (a square one of 256 pixels or more, the
+  smallest such; else the largest), else the page's own icons, else the
+  site's icon, else the site's initial on a tile; the page draws it at 256,
+  48, 32 and 16 pixels, a small icon made larger by whole times its size so
+  that it stays sharp.
+- Installed, the app opens in a window of its own (1100 by 760), on the
+  manifest's `start_url`, or the page it was installed from. Its bar has
+  the app's icon and the page's title, Back, Forward and Reload, a menu
+  (**Open in browser**, **App settings**, **Uninstall…**) and the window's
+  buttons. The app keeps to its scope: the manifest's `scope`, else the
+  origin it starts at. A link the user follows to another site opens in
+  the main window; a page of the same site out of the scope stays, the bar
+  then naming the site. What the page opens in a new window opens in
+  another window of the app within the scope, and in the main window out
+  of it. Commands about tabs and the browser's own pages go to the main
+  window, as from a mini window; Escape does not close an app's window.
+- On Windows each app gets a shortcut in the Start menu, in **Navi Apps**
+  (**Navi Apps (profile for trying)** for a profile named by
+  `BROWSER_PROFILE`), with its icon: it starts the browser with `--app
+  <id>`. Started so while the browser runs, the app's window comes forward,
+  or opens; when it does not run, the browser starts with the app's window
+  alone. The app's windows carry the shortcut's AppUserModelID, so the
+  taskbar groups them apart from the browser, under the app's icon, and
+  pinning one pins the app. On macOS each app is a small application in
+  `~/Applications/Navi Apps` that starts the browser the same way.
+- **Separate sign-ins** gives the app cookies and site data of its own, as
+  a separate space has; otherwise it shares the browser's, and is signed in
+  wherever the browser is.
+- The **Apps** page (`about:apps`, "Apps" in the command bar, **Settings →
+  General → Apps**) lists the apps with their icon and site, **Open** and
+  **Uninstall**. Uninstalling, after a question, closes the app's windows
+  and deletes its shortcut, its icons and its own sign-ins.
+
 ## Updates
 
 - An installed browser looks for a new version half a minute after it

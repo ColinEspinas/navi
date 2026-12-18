@@ -26,6 +26,10 @@ _Avoid_: Little Arc, popup, quick look
 A site the user keeps at hand in a column beside the page, whatever **Tab** is in view: opened from its icon, in a strip of them on the right of the page. Its page is no tab's, and the **Session** knows nothing of it; the list of panels is kept in the profile.
 _Avoid_: side panel, sidebar app, web app
 
+**Installed app**:
+A site the user installed to use as a program of its own: it has a shortcut in the system's list of programs, and opens in an app window, a **Mini window** of a kind with the app's icon and its own bar, kept apart by the taskbar. Its scope (its manifest's, or its site's origin) is what stays in the window; links the user follows to other sites open in the **Main window**. It shares the profile's sign-ins unless it was given its own. The list of apps is kept in the profile, apart from the **Session**.
+_Avoid_: PWA, web app, site app
+
 **Sidebar**:
 The column of the shell that lists the tabs of the **Space** shown and, unless the layout puts it at the top, shows where they are. At its foot, the marks of the window's spaces.
 _Avoid_: tab bar, panel, drawer

@@ -24,6 +24,8 @@ pub enum BuiltIn {
     PrivacyReport,
     /// Every file the user downloaded, in full.
     Downloads,
+    /// The sites installed as apps.
+    Apps,
     /// A view of a mod shown as a page: its address names the mod and the
     /// view, as [`mod_page`] reads it.
     ModPage,
@@ -45,7 +47,7 @@ pub fn mod_page(url: &str) -> Option<(&str, &str)> {
 }
 
 impl BuiltIn {
-    const ALL: [BuiltIn; 9] = [
+    const ALL: [BuiltIn; 10] = [
         BuiltIn::NewTab,
         BuiltIn::Settings,
         BuiltIn::History,
@@ -55,6 +57,7 @@ impl BuiltIn {
         BuiltIn::Mods,
         BuiltIn::PrivacyReport,
         BuiltIn::Downloads,
+        BuiltIn::Apps,
     ];
 
     /// The built-in page at `url`, if it is the address of one.
@@ -78,6 +81,7 @@ impl BuiltIn {
             BuiltIn::Mods => "about:mods",
             BuiltIn::PrivacyReport => "about:privacy-report",
             BuiltIn::Downloads => "about:downloads",
+            BuiltIn::Apps => "about:apps",
             // Each has its own, after this.
             BuiltIn::ModPage => MOD_PAGE,
         }
@@ -94,6 +98,7 @@ impl BuiltIn {
             BuiltIn::Mods => "Mods",
             BuiltIn::PrivacyReport => "Privacy report",
             BuiltIn::Downloads => "Downloads",
+            BuiltIn::Apps => "Apps",
             BuiltIn::ModPage => "Mod",
         }
     }
@@ -118,6 +123,7 @@ mod tests {
         assert_eq!(BuiltIn::of("about:mods"), Some(BuiltIn::Mods));
         assert_eq!(BuiltIn::of("about:autofill"), Some(BuiltIn::Autofill));
         assert_eq!(BuiltIn::of("about:downloads"), Some(BuiltIn::Downloads));
+        assert_eq!(BuiltIn::of("about:apps"), Some(BuiltIn::Apps));
         assert_eq!(
             BuiltIn::of(" About:Privacy-Report "),
             Some(BuiltIn::PrivacyReport)
