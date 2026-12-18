@@ -5,7 +5,7 @@
 //! width.
 
 use crate::setting_row::SettingRow;
-use fndn::{Card, tokens};
+use fndn::{Card, ScrollArea, tokens};
 use gpui::{
     AnyElement, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, ScrollHandle,
     StatefulInteractiveElement as _, Styled as _, div, px,
@@ -23,7 +23,8 @@ pub const COLUMN_MARGIN: f32 = tokens::SPACE_6;
 pub const CONTENT_WIDTH: f32 = COLUMN_WIDTH - 2. * COLUMN_MARGIN;
 
 /// The page: `children` one under the other in the column, the page
-/// scrolling when they are taller than it.
+/// scrolling when they are taller than it, wherever the pointer is on it,
+/// with fndn's bar at the window's edge.
 pub fn column(id: impl Into<ElementId>, children: Vec<AnyElement>) -> impl IntoElement {
     column_scrolled(id, ScrollHandle::new(), children)
 }
@@ -35,9 +36,8 @@ pub fn column_scrolled(
     scroll: ScrollHandle,
     children: Vec<AnyElement>,
 ) -> impl IntoElement {
-    div()
+    let page = div()
         .id(id)
-        .track_scroll(&scroll)
         .flex()
         .flex_col()
         .items_center()
@@ -57,7 +57,10 @@ pub fn column_scrolled(
                 .children(children),
         )
         // The control the keys go to is brought into view.
-        .child(fndn::focus::keep_in_view(&scroll))
+        .child(fndn::focus::keep_in_view(&scroll));
+    ScrollArea::element("page-scroll", page)
+        .tracking(&scroll)
+        .fill()
 }
 
 /// `card` with a row for each setting, a soft line between them.

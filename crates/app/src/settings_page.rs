@@ -49,7 +49,7 @@ use browser_core::{
 use choices::{Choices, window_picture};
 use fndn::{
     ActiveTheme as _, Button, ButtonSize, ButtonVariant, Collapsible, GlideList, Icon, IconName,
-    InputGroup, Mode, SegmentedControl, Select, Shape, Switch, TextField, tokens,
+    InputGroup, Mode, ScrollArea, SegmentedControl, Select, Shape, Switch, TextField, tokens,
 };
 use gpui::{
     AnyElement, App, ClickEvent, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
@@ -1394,26 +1394,54 @@ impl RenderOnce for SettingsPage {
             );
         }
 
-        // The section list stays where it is; the cards beside it scroll.
+        // The page scrolls under the pointer wherever it is, with the bar at
+        // the window's edge; the section list stays where it is, laid over
+        // the room the cards leave it.
+        let width = SECTIONS_WIDTH + GUTTER + COLUMN_WIDTH + 2. * built_in_page::COLUMN_MARGIN;
+        let row = || {
+            div()
+                .flex()
+                .gap(px(GUTTER))
+                // Its margins are those of the other pages' column.
+                .w(px(width))
+                .max_w_full()
+                .px(px(built_in_page::COLUMN_MARGIN))
+        };
+        let cards = div()
+            .id("settings-cards")
+            .size_full()
+            .overflow_y_scroll()
+            .child(
+                div().flex().justify_center().child(
+                    row().child(div().flex_none().w(px(SECTIONS_WIDTH))).child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(tokens::SPACE_4))
+                            // The first card stands level with the first
+                            // section.
+                            .pt(px(FIRST_CARD))
+                            .pb(px(48.))
+                            .children(cards),
+                    ),
+                ),
+            )
+            .child(fndn::focus::keep_in_view(self.scroll.handle()));
         div()
-            .flex()
-            .justify_center()
+            .relative()
             .size_full()
             .bg(colors.page)
             .text_size(px(tokens::TEXT_MD))
             .child(
-                div()
-                    .flex()
-                    .gap(px(GUTTER))
-                    // Its margins are those of the other pages' column.
-                    .w(px(SECTIONS_WIDTH
-                        + GUTTER
-                        + COLUMN_WIDTH
-                        + 2. * built_in_page::COLUMN_MARGIN))
-                    .max_w_full()
-                    .h_full()
-                    .px(px(built_in_page::COLUMN_MARGIN))
-                    .child(
+                ScrollArea::element("settings-scroll", cards)
+                    .tracking(self.scroll.handle())
+                    .fill(),
+            )
+            .child(
+                div().absolute().inset_0().flex().justify_center().child(
+                    row().h_full().child(
                         div()
                             .flex()
                             .flex_col()
@@ -1454,28 +1482,8 @@ impl RenderOnce for SettingsPage {
                                     })
                                     .child(sections),
                             ),
-                    )
-                    .child(
-                        div()
-                            .id("settings-cards")
-                            .track_scroll(self.scroll.handle())
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .overflow_y_scroll()
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(tokens::SPACE_4))
-                                    // The first card stands level with the
-                                    // first section.
-                                    .pt(px(FIRST_CARD))
-                                    .pb(px(48.))
-                                    .children(cards),
-                            )
-                            .child(fndn::focus::keep_in_view(self.scroll.handle())),
                     ),
+                ),
             )
     }
 }
