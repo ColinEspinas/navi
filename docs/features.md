@@ -126,11 +126,27 @@ version see the [README](../README.md); for how it is built, see
   can give them some. A private window has no spaces: its
   tabs are one set. A session saved before there were spaces comes back as
   one space.
+- Favorites: a grid of site icons at the top of the sidebar, above the
+  pinned tabs, the same in every space; with the tabs in a strip, they
+  start the strip after the mark of the space. Each is a tab of no space:
+  going to another space leaves it open as it was, and it sleeps as any
+  tab does. It keeps the address it was made a favorite on, as a pinned tab
+  does: closing it, or middle-clicking its icon, sends it back there,
+  asleep. Its name shows when the pointer rests on it; the one in view is
+  filled, as the active row is. The grid takes as many icons in a row as
+  the sidebar is wide for, eight at most. A tab becomes a favorite by
+  being dragged into the grid (while a tab is dragged and there is no
+  favorite yet, a place for one shows), from its menu ("Add to favorites")
+  or with "Toggle favorite" in the command bar. A favorite is moved by
+  dragging it within the grid, and stops being one by being dragged into
+  the list, where it is let go, or from its menu ("Remove from
+  favorites"), which puts it in the space shown after the pinned tabs. A
+  private tab is never one, and a private window shows none.
 - A tab's menu: the other button on a tab, in the sidebar or in the strip,
   opens the same kind of menu for that tab, which need not be the one in
-  view: reload it, duplicate it, pin or unpin it, copy its address, move
-  it to another space, put it to sleep, close it, or close every other tab
-  that is not pinned. The tab in view is
+  view: reload it, duplicate it, pin or unpin it, add it to favorites,
+  copy its address, move it to another space, put it to sleep, close it,
+  or close every other tab that is not pinned. The tab in view is
   duplicated with `Ctrl+Shift+K` too, as in Edge.
 - The session is restored on start, with its spaces and the space that was
   shown; only the active tab of that space is loaded, the others stay asleep
@@ -152,6 +168,22 @@ version see the [README](../README.md); for how it is built, see
   tab, awake or asleep. "Put tab to sleep", in the command bar or a tab's
   menu, puts one to sleep at once; the tab in view goes to the one after it
   first. One that would lose something stays awake, and says so.
+- Tabs are archived by themselves: a tab not seen for as long as Settings →
+  General → "Archive tabs after" says (never, 12 hours, a day, a week or a
+  month) is closed and kept in the archive. A new profile archives after a
+  week, as Arc does after its 12 hours by default but less eagerly, since a
+  tab archived is out of sight; a profile from before the setting existed
+  keeps never, so no one's tabs close behind their back after an update.
+  Time counts by the clock, so a tab left a week when the browser was shut
+  goes at the next start. Pinned tabs, favorites, the active tab of each
+  space, private tabs, and tabs that would stay awake rather than sleep
+  (sound, a download, typed text, a dialog) are never archived; a page
+  that cannot be asked waits, as for sleep. "Archived tabs" (in the command
+  bar, the history page, or at `about:archive`) lists them by day, with
+  the tabs closed by hand too, marked "Closed", searched by name or
+  address. Each is restored, into the space it was in or the one shown if
+  that space is gone, or forgotten; the whole archive is cleared at once,
+  after asking. It keeps 30 days and 500 tabs at most.
 - Peek: a link clicked with `Shift` held, or "Peek at link" in the page's
   menu, opens in a card over the page it is on, which stays in view around
   the card, dimmed. The card names the page and its site, and has a button
@@ -215,7 +247,8 @@ version see the [README](../README.md); for how it is built, see
 - A new tab page with the sites visited most.
 - A history page (`Ctrl+H`): the pages visited, the last first, searched by
   word and narrowed to a period. A page can be forgotten on its own, or all
-  of them at once.
+  of them at once, which empties the archive too. It links to the archived
+  tabs.
 
 ## Blocking and privacy
 
@@ -687,8 +720,8 @@ version see the [README](../README.md); for how it is built, see
 - From Arc: each space, with its name, its icon when it is one of Navi's or
   an emoji Navi knows, and its colour, becomes a new space, with its pinned
   tabs and folders as Arc had them, a split's tabs one after the other.
-  Arc's favorites become a "Favorites" folder at the top of the first
-  space. Arc's history comes too.
+  Arc's favorites become favorites, after those already there, asleep;
+  one already a favorite is not brought twice. Arc's history comes too.
 - From a Chromium browser: each place its bookmarks are kept in (the
   bookmarks bar, other bookmarks, mobile bookmarks) becomes a closed folder
   of pinned tabs in the space shown, with its folders. The last 5,000 pages

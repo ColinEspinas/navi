@@ -25,7 +25,12 @@
 //! The pinned tabs of a space can be put in folders: see [`folders`]. A
 //! pinned tab keeps the address it was pinned at, its pinned address:
 //! closed, it goes back there and to sleep, and stays in its place.
+//!
+//! Some tabs are of no space: the favorites, which every space shows the
+//! same (see [`favorites`]). Each keeps a pinned address as a pinned tab
+//! does, and going to one makes it the active tab of the space shown.
 
+mod favorites;
 mod folders;
 mod split;
 
@@ -86,8 +91,14 @@ pub struct Tab {
     url: String,
     title: String,
     opener: Option<TabId>,
-    /// Where a pinned tab was pinned: none for a tab that is not.
+    /// Where a pinned tab was pinned: none for a tab that is not. A
+    /// favorite keeps its address here too.
     pinned: Option<PinnedAddress>,
+    /// The tab is a favorite: of no space, shown in all of them.
+    favorite: bool,
+    /// When the user last saw the tab, in seconds since the Unix epoch:
+    /// see [`Session::note_seen`]. None until it is first counted.
+    seen_at: Option<u64>,
     private: bool,
     awake: bool,
     loading: bool,
@@ -150,6 +161,8 @@ impl Tab {
             title: String::new(),
             opener,
             pinned: None,
+            favorite: false,
+            seen_at: None,
             private: false,
             awake,
             loading: awake && BuiltIn::of(&url).is_none(),
@@ -192,19 +205,33 @@ impl Tab {
         self.private
     }
 
+    /// Whether the tab is one of the pinned tabs of its space. A favorite,
+    /// which is of no space, is not.
     pub fn is_pinned(&self) -> bool {
-        self.pinned.is_some()
+        self.pinned.is_some() && !self.favorite
     }
 
-    /// The address a pinned tab was pinned at, which it goes back to when
-    /// it is closed. None for a tab that is not pinned.
+    /// Whether the tab is a favorite: of no space, shown in every one.
+    pub fn is_favorite(&self) -> bool {
+        self.favorite
+    }
+
+    /// The address a pinned tab or a favorite was pinned at, which it goes
+    /// back to when it is closed. None for a tab that is neither.
     pub fn pinned_address(&self) -> Option<&PinnedAddress> {
         self.pinned.as_ref()
     }
 
-    /// Whether a pinned tab is somewhere else than its pinned address.
+    /// Whether a pinned tab or a favorite is somewhere else than its pinned
+    /// address.
     pub fn is_away_from_pin(&self) -> bool {
         self.pinned.as_ref().is_some_and(|pin| pin.url != self.url)
+    }
+
+    /// When the user last saw the tab, in seconds since the Unix epoch.
+    /// None until it was first counted: see [`Session::note_seen`].
+    pub fn seen_at(&self) -> Option<u64> {
+        self.seen_at
     }
 
     /// Whether the engine is to hold a page for this tab: it is awake, and
@@ -257,6 +284,17 @@ impl Tab {
 
     pub fn can_go_forward(&self) -> bool {
         self.can_go_forward
+    }
+
+    /// What is saved of the tab.
+    fn saved(&self) -> TabSnapshot {
+        TabSnapshot {
+            url: self.url.clone(),
+            title: self.title.clone(),
+            pinned: self.is_pinned(),
+            pinned_at: self.pinned.clone(),
+            seen_at: self.seen_at,
+        }
     }
 }
 
@@ -311,6 +349,18 @@ struct ClosedTab {
     /// Where it stood among the pinned tabs, in their folders.
     place: Option<PinnedPlace>,
     space: SpaceId,
+}
+
+/// A tab that was closed, as it is told to whoever keeps closed tabs for
+/// the user to find again: see [`Session::take_left`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LeftTab {
+    /// The id the tab had.
+    pub id: TabId,
+    pub url: String,
+    pub title: String,
+    /// The name of the space it was in.
+    pub space: String,
 }
 
 /// Which space of a session a space is, while the browser runs. It is not
@@ -412,6 +462,10 @@ pub struct SessionSnapshot {
     pub spaces: Vec<SpaceSnapshot>,
     /// The position of the space shown in `spaces`.
     pub shown: usize,
+    /// The favorites, in their order. A session saved before there were
+    /// favorites has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub favorites: Vec<TabSnapshot>,
 }
 
 /// What is saved of a space.
@@ -441,6 +495,10 @@ pub struct SpaceSnapshot {
     /// then at the top, in the order of `tabs`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub outline: Vec<EntrySnapshot>,
+    /// The favorite that is the space's active tab, by its position among
+    /// the favorites saved: `active` is then none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_favorite: Option<usize>,
 }
 
 impl SpaceSnapshot {
@@ -454,6 +512,7 @@ impl SpaceSnapshot {
             active,
             splits: Vec::new(),
             outline: Vec::new(),
+            active_favorite: None,
         }
     }
 }
@@ -465,6 +524,8 @@ struct SavedSession {
     spaces: Vec<SpaceSnapshot>,
     #[serde(default)]
     shown: usize,
+    #[serde(default)]
+    favorites: Vec<TabSnapshot>,
     /// The tabs of a session saved before there were spaces.
     #[serde(default)]
     tabs: Vec<TabSnapshot>,
@@ -479,11 +540,13 @@ impl From<SavedSession> for SessionSnapshot {
             return Self {
                 spaces: saved.spaces,
                 shown: saved.shown,
+                favorites: saved.favorites,
             };
         }
         Self {
             spaces: vec![SpaceSnapshot::first(saved.tabs, saved.active)],
             shown: 0,
+            favorites: saved.favorites,
         }
     }
 }
@@ -500,6 +563,11 @@ pub struct TabSnapshot {
     /// kept one has its address for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pinned_at: Option<PinnedAddress>,
+    /// When the user last saw the tab, in seconds since the Unix epoch. A
+    /// session saved before this was kept has none: its tabs are counted
+    /// from when they come back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen_at: Option<u64>,
 }
 
 #[derive(Clone, Debug)]
@@ -514,7 +582,13 @@ pub struct Session {
     last_folder: u64,
     /// The peeks, one at most over each tab, and none over another peek.
     peeks: Vec<Peek>,
+    /// The favorites, in their order: tabs of no space.
+    favorites: Vec<Tab>,
+    /// The tabs in view when [`Session::note_seen`] last looked.
+    in_view_last: Vec<TabId>,
     closed: Vec<ClosedTab>,
+    /// The tabs closed since [`Session::take_left`] last told of them.
+    left: Vec<LeftTab>,
     ids: TabIds,
     /// Every tab of it is private: the session of a private window.
     private: bool,
@@ -548,7 +622,10 @@ impl Session {
             last_space: 1,
             last_folder: 0,
             peeks: Vec::new(),
+            favorites: Vec::new(),
+            in_view_last: Vec::new(),
             closed: Vec::new(),
+            left: Vec::new(),
             ids,
             private: false,
         }
@@ -601,6 +678,9 @@ impl Session {
     /// their pinned tabs alone and none active.
     fn bring_back_spaces(snapshot: SessionSnapshot, ids: TabIds, pinned_only: bool) -> Self {
         let mut session = Self::drawing_from(ids);
+        // The favorites come back whatever else does, asleep, as pinned
+        // tabs do.
+        let favorites = session.bring_back_favorites(snapshot.favorites);
         if snapshot.spaces.is_empty() {
             return session;
         }
@@ -636,8 +716,13 @@ impl Session {
             session.bring_back_splits(at, &saved.splits, &brought);
             session.bring_back_outline(at, &outline, &brought);
             if !pinned_only {
+                let favorite = saved
+                    .active_favorite
+                    .and_then(|at| favorites.get(at).copied());
                 let space = &mut session.spaces[at];
-                space.active = active.or_else(|| space.tabs.last().map(|tab| tab.id));
+                space.active = active
+                    .or(favorite)
+                    .or_else(|| space.tabs.last().map(|tab| tab.id));
             }
             if session.spaces.len() == 1 {
                 session.shown = id;
@@ -666,6 +751,7 @@ impl Session {
                 })
             });
             tab.title = saved.title;
+            tab.seen_at = saved.seen_at;
         }
         id
     }
@@ -681,15 +767,10 @@ impl Session {
                 name: space.name.clone(),
                 icon: space.icon,
                 color: space.color,
-                tabs: kept
-                    .iter()
-                    .map(|tab| TabSnapshot {
-                        url: tab.url.clone(),
-                        title: tab.title.clone(),
-                        pinned: tab.is_pinned(),
-                        pinned_at: tab.pinned.clone(),
-                    })
-                    .collect(),
+                tabs: kept.iter().map(|tab| tab.saved()).collect(),
+                active_favorite: space
+                    .active
+                    .and_then(|id| self.favorites.iter().position(|tab| tab.id == id)),
                 // Its position among the tabs that are saved. With a
                 // private tab active, none is: the space comes back on its
                 // last tab.
@@ -703,6 +784,7 @@ impl Session {
         SessionSnapshot {
             spaces: spaces.collect(),
             shown: self.shown_index(),
+            favorites: self.favorites.iter().map(Tab::saved).collect(),
         }
     }
 
@@ -711,8 +793,8 @@ impl Session {
         &self.shown_space().tabs
     }
 
-    /// Every tab of the session, whatever space it is in: the space shown
-    /// first, then the others in their order.
+    /// Every tab of the session, whatever space it is in: the favorites
+    /// first, then the space shown, then the others in their order.
     pub fn all_tabs(&self) -> impl Iterator<Item = &Tab> {
         let shown = self.shown_index();
         let others = self
@@ -721,17 +803,20 @@ impl Session {
             .enumerate()
             .filter(move |(at, _)| *at != shown)
             .map(|(_, space)| space);
-        std::iter::once(&self.spaces[shown])
+        let spaces = std::iter::once(&self.spaces[shown])
             .chain(others)
-            .flat_map(|space| space.tabs.iter())
+            .flat_map(|space| space.tabs.iter());
+        self.favorites.iter().chain(spaces)
     }
 
-    /// The tab named `id`, or the peek, in whichever space it is: a peek is
-    /// told from a tab by [`Session::peeked_from`].
+    /// The tab named `id`, or the peek, in whichever space it is, or among
+    /// the favorites: a peek is told from a tab by
+    /// [`Session::peeked_from`].
     pub fn tab(&self, id: TabId) -> Option<&Tab> {
         self.spaces
             .iter()
             .flat_map(|space| space.tabs.iter())
+            .chain(&self.favorites)
             .chain(self.peeks())
             .find(|tab| tab.id == id)
     }
@@ -781,6 +866,45 @@ impl Session {
 
     pub fn can_reopen(&self) -> bool {
         !self.closed.is_empty()
+    }
+
+    /// The tabs closed since this was last asked, the first closed first,
+    /// to keep where the user finds them again. A private tab is never
+    /// among them, nor a pinned tab or a favorite that went back to its
+    /// pinned address.
+    pub fn take_left(&mut self) -> Vec<LeftTab> {
+        std::mem::take(&mut self.left)
+    }
+
+    /// Counts the tabs as seen at `now`, in seconds since the Unix epoch:
+    /// those in view, and those that were the last time this was asked,
+    /// which the user saw until now. A tab not counted yet, as one that
+    /// just opened or came back with a session saved before tabs were
+    /// counted, is counted from `now` too. Asked each time the session
+    /// changes, it has each tab's [`Tab::seen_at`] say when the user last
+    /// had it in view.
+    pub fn note_seen(&mut self, now: u64) {
+        let in_view = self.shown_tabs();
+        let seen: Vec<TabId> = self.in_view_last.iter().chain(&in_view).copied().collect();
+        for tab in self
+            .spaces
+            .iter_mut()
+            .flat_map(|space| space.tabs.iter_mut())
+            .chain(self.favorites.iter_mut())
+        {
+            if tab.seen_at.is_none() || seen.contains(&tab.id) {
+                tab.seen_at = Some(now);
+            }
+        }
+        self.in_view_last = in_view;
+    }
+
+    /// Counts `tab` as seen at `now`, as one that is kept awake for a
+    /// reason of its own: it is counted again from then.
+    pub fn mark_seen(&mut self, tab: TabId, now: u64) {
+        if let Some(tab) = self.tab_mut(tab) {
+            tab.seen_at = Some(now);
+        }
     }
 
     /// Opens a private tab on `url`, as [`Session::open`] opens any other.
@@ -843,8 +967,10 @@ impl Session {
     pub fn peek(&mut self, from: TabId, url: impl Into<String>) -> Option<TabId> {
         let url = url.into();
         let over = self.peeked_from(from).unwrap_or(from);
-        let (space, position) = self.locate(over)?;
-        let under = &self.spaces[space].tabs[position];
+        let under = match self.locate(over) {
+            Some((space, position)) => &self.spaces[space].tabs[position],
+            None => self.favorites.iter().find(|tab| tab.id == over)?,
+        };
         if !under.has_page() || BuiltIn::of(&url).is_some() {
             return None;
         }
@@ -889,7 +1015,13 @@ impl Session {
     /// A pinned tab is not closed but goes back to its pinned address,
     /// asleep, where it stands: see [`Session::reset_pinned`]. It goes
     /// when it is unpinned, or when its folder is deleted.
+    ///
+    /// A favorite is not closed either: it goes back to its pinned address
+    /// and to sleep, as a pinned tab does, in every space it is in view in.
     pub fn close(&mut self, id: TabId) {
+        if self.is_favorite(id) {
+            return self.reset_favorite(id);
+        }
         if self.tab(id).is_some_and(Tab::is_pinned) && self.peeked_from(id).is_none() {
             return self.reset_pinned(id);
         }
@@ -907,7 +1039,8 @@ impl Session {
         let beside = self.taking_over_from(id);
         self.leave_split(id);
         let tab = self.spaces[space].tabs.remove(position);
-        self.keep_closed(tab, position, place, self.spaces[space].id);
+        let (from, name) = (self.spaces[space].id, self.spaces[space].name.clone());
+        self.keep_closed(tab, position, place, from, &name);
         self.tidy_pinned(space);
         match beside {
             Some(beside) if self.spaces[space].id == self.shown => self.activate(beside),
@@ -972,18 +1105,26 @@ impl Session {
     }
 
     /// Keeps what it takes to reopen a tab that was closed at `position` of
-    /// `space`, and at `place` among the pinned tabs when it was one. A
-    /// private tab is gone for good: nothing is kept to reopen it by.
+    /// `space`, named `name`, and at `place` among the pinned tabs when it
+    /// was one; it is told of by [`Session::take_left`] too. A private tab
+    /// is gone for good: nothing is kept to reopen it by.
     fn keep_closed(
         &mut self,
         tab: Tab,
         position: usize,
         place: Option<PinnedPlace>,
         space: SpaceId,
+        name: &str,
     ) {
         if tab.private {
             return;
         }
+        self.left.push(LeftTab {
+            id: tab.id,
+            url: tab.url.clone(),
+            title: tab.title.clone(),
+            space: name.to_string(),
+        });
         self.closed.push(ClosedTab {
             url: tab.url,
             title: tab.title,
@@ -1045,6 +1186,25 @@ impl Session {
         self.bring_back_place(id, &closed);
         self.activate(id);
         Some(id)
+    }
+
+    /// Brings back a tab kept since it was closed, on `url` and called
+    /// `title` until its page says otherwise: after the others of the space
+    /// named `space`, or of the space shown when there is none of that name
+    /// any more, and goes to it.
+    pub fn bring_back_left(&mut self, url: &str, title: &str, space: &str) -> TabId {
+        let at = self
+            .spaces
+            .iter()
+            .position(|held| held.name == space)
+            .unwrap_or_else(|| self.shown_index());
+        let position = self.spaces[at].tabs.len();
+        let id = self.insert(at, position, url.to_string(), None, true);
+        if let Some(tab) = self.tab_mut(id) {
+            tab.title = title.to_string();
+        }
+        self.activate(id);
+        id
     }
 
     /// Pins a tab: it goes after the tabs of its space that are pinned
@@ -1146,10 +1306,14 @@ impl Session {
     /// into view with the tab it is over: that tab is made the active one.
     /// A tab of a split comes into view with the others of it, which wake
     /// too.
+    ///
+    /// A favorite, of no space, is gone to in the space shown.
     pub fn activate(&mut self, id: TabId) {
         let id = self.peeked_from(id).unwrap_or(id);
-        let Some((space, _)) = self.locate(id) else {
-            return;
+        let space = match self.locate(id) {
+            Some((space, _)) => space,
+            None if self.is_favorite(id) => self.shown_index(),
+            None => return,
         };
         for shown in self.split_tabs_of(id) {
             if let Some(tab) = self.tab_mut(shown).filter(|tab| !tab.awake) {
@@ -1190,16 +1354,21 @@ impl Session {
         }
     }
 
-    /// The tabs of the space shown as its list has them: those a closed
-    /// folder holds are left out, save the one in view. The tabs gone to
-    /// one after the other, or by their place, are these.
+    /// The tabs of the space shown as its list has them, after the
+    /// favorites: those a closed folder holds are left out, save the one in
+    /// view. The tabs gone to one after the other, or by their place, are
+    /// these.
     pub fn listed_tabs(&self) -> Vec<TabId> {
+        let favorites = self.favorites.iter().map(|tab| tab.id);
         let pinned = self.pinned_rows().into_iter().filter_map(|row| match row {
             PinnedRow::Tab { id, .. } => Some(id),
             PinnedRow::Folder { .. } => None,
         });
         let others = self.tabs().iter().filter(|tab| !tab.is_pinned());
-        pinned.chain(others.map(|tab| tab.id)).collect()
+        favorites
+            .chain(pinned)
+            .chain(others.map(|tab| tab.id))
+            .collect()
     }
 
     /// Activates the listed tab at a position counted from 0, when there is
@@ -1219,7 +1388,7 @@ impl Session {
     }
 
     pub fn activate_last(&mut self) {
-        self.activate_at(self.tabs().len().saturating_sub(1));
+        self.activate_at(self.listed_tabs().len().saturating_sub(1));
     }
 
     /// Moves a tab to `position` among the tabs of its space, counted from
@@ -1380,6 +1549,7 @@ impl Session {
         self.spaces
             .iter_mut()
             .flat_map(|space| space.tabs.iter_mut())
+            .chain(self.favorites.iter_mut())
             .chain(self.peeks.iter_mut().map(|peek| &mut peek.tab))
             .find(|tab| tab.id == id)
     }
@@ -1446,9 +1616,11 @@ impl Session {
         let Some(space) = self.space(id) else {
             return;
         };
-        match space.active {
-            Some(active) => self.activate(active),
-            None => self.shown = id,
+        let active = space.active;
+        // Shown first: a favorite is gone to in the space shown.
+        self.shown = id;
+        if let Some(active) = active {
+            self.activate(active);
         }
     }
 
@@ -1543,7 +1715,7 @@ impl Session {
         self.peeks
             .retain(|peek| !gone.contains(&peek.over) && !gone.contains(&peek.tab.id));
         for (position, tab) in space.tabs.into_iter().enumerate() {
-            self.keep_closed(tab, position, None, id);
+            self.keep_closed(tab, position, None, id, &space.name);
         }
         if self.shown == id {
             let next = self.spaces[at.min(self.spaces.len() - 1)].id;
@@ -1629,6 +1801,7 @@ mod tests {
         SessionSnapshot {
             spaces: vec![SpaceSnapshot::first(tabs, active)],
             shown: 0,
+            favorites: Vec::new(),
         }
     }
 
@@ -2244,6 +2417,7 @@ mod tests {
             title: String::new(),
             pinned,
             pinned_at: None,
+            seen_at: None,
         }
     }
 

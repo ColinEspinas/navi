@@ -37,6 +37,7 @@ use crate::{
 use browser_core::{
     Downloads, History, Keymap, Permissions, Settings, TabIds,
     address::Search,
+    archive::Archive,
     downloads::{DownloadId, DownloadState},
     layouts::Arranged,
     mods::ViewPlace,
@@ -112,6 +113,11 @@ pub struct Browser {
     settings: Settings,
     history: History,
     history_unsaved: bool,
+    /// The tabs that left the windows, to be found again.
+    archive: Archive,
+    archive_unsaved: bool,
+    /// Counts the changes to the archive, which its page shows.
+    archive_revision: u64,
     /// Counts the changes to what the history page shows: the history and
     /// the icons of its sites.
     visits_revision: u64,
@@ -250,6 +256,9 @@ impl Browser {
             _mods_watch: mods_watch,
             history: profile.load_history(),
             history_unsaved: false,
+            archive: profile.load_archive(),
+            archive_unsaved: false,
+            archive_revision: 0,
             visits_revision: 0,
             permissions: profile.load_permissions(),
             downloads: profile.load_downloads(),
@@ -664,10 +673,41 @@ impl Browser {
         said
     }
 
+    /// Forgets the pages visited, and the tabs the archive kept with them:
+    /// both say where the user went.
     pub fn clear_history(&mut self, cx: &mut Context<Self>) {
         self.history.clear();
         self.history_changed();
+        self.archive.clear();
+        self.archive_changed();
         cx.notify();
+    }
+
+    /// The tabs that left the windows.
+    pub fn archive(&self) -> &Archive {
+        &self.archive
+    }
+
+    /// Changes each time the archive does.
+    pub fn archive_revision(&self) -> u64 {
+        self.archive_revision
+    }
+
+    /// Changes the archive as  does, and gives back what it says.
+    pub fn change_archive<R>(
+        &mut self,
+        change: impl FnOnce(&mut Archive) -> R,
+        cx: &mut Context<Self>,
+    ) -> R {
+        let said = change(&mut self.archive);
+        self.archive_changed();
+        cx.notify();
+        said
+    }
+
+    fn archive_changed(&mut self) {
+        self.archive_unsaved = true;
+        self.archive_revision += 1;
     }
 
     /// The history is not what was saved, nor what its page shows.
@@ -892,10 +932,13 @@ impl Browser {
         .detach();
     }
 
-    /// Writes the history to the profile, if it changed.
+    /// Writes the history and the archive to the profile, if they changed.
     pub fn save(&mut self) {
         if std::mem::take(&mut self.history_unsaved) {
             self.profile.save_history(&self.history);
+        }
+        if std::mem::take(&mut self.archive_unsaved) {
+            self.profile.save_archive(&self.archive);
         }
     }
 

@@ -6,6 +6,7 @@
 //! what is now true, so all of it is tested without a window.
 
 pub mod address;
+pub mod archive;
 pub mod blocking;
 pub mod built_in;
 pub mod calendar;

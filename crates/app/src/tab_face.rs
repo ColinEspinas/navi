@@ -88,6 +88,22 @@ impl TabFace {
             .collect()
     }
 
+    /// The faces of the session's favorites, in their order: each closes
+    /// back to its pinned address, as a pinned tab does.
+    pub fn favorites(session: &Session, icons: &HashMap<String, Arc<Image>>) -> Vec<Self> {
+        session
+            .favorites()
+            .iter()
+            .enumerate()
+            .map(|(position, tab)| {
+                let mut face = Self::of(tab, session.active_id(), icons);
+                face.position = position;
+                face.resets = tab.is_awake() || tab.is_away_from_pin();
+                face
+            })
+            .collect()
+    }
+
     /// The face of `tab`, or of a peek, which has one as a tab has.
     pub fn of(tab: &Tab, active: Option<TabId>, icons: &HashMap<String, Arc<Image>>) -> Self {
         Self {
@@ -104,6 +120,7 @@ impl TabFace {
                 Some(BuiltIn::NewTab) => IconName::AppWindow,
                 Some(BuiltIn::Settings) => IconName::Gear,
                 Some(BuiltIn::History) => IconName::ClockCounterClockwise,
+                Some(BuiltIn::Archive) => IconName::Stack,
                 Some(BuiltIn::Passwords) => IconName::Lock,
                 Some(BuiltIn::Mods) => IconName::Package,
                 Some(BuiltIn::PrivacyReport) => IconName::ChartBar,

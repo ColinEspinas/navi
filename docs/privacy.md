@@ -123,6 +123,14 @@ What is not covered, and what it costs:
   asked on its own, and nothing is sent but the requests themselves: no
   identifier, no version, no list of mods. As for updates, the requests
   carry no cookies and go through the system's proxy.
+- Archived tabs: each tab closed, by hand or because it went unseen, is
+  written to `archive.json` in the profile with its address, its title,
+  the name of its space, when it was closed and why. Only web and file
+  addresses are kept, never a private tab's or a private window's. It is
+  kept 30 days and 500 tabs at most, the oldest going first; the archive
+  page forgets one or all of them, and clearing the history empties it
+  too. It stays on the machine. For the archive to close tabs, the session
+  keeps when each tab was last seen.
 - Sites are told the languages listed in the system, which tells them a
   little of who reads: the settings can have every site told English
   instead. Either way a page's scripts are told the same as its server.

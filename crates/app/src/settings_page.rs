@@ -30,6 +30,7 @@ use crate::{
 use browser_core::{
     Command, Keymap, Permissions, Settings,
     address::{Search, SearchEngine},
+    archive::ArchiveAfter,
     blocking::{Category, Region, SiteRule},
     calendar::Clock,
     dns::{DnsServer, SecureDns},
@@ -396,6 +397,19 @@ impl SettingsPage {
                 |select, choice| select.option(choice.label()),
             )
             .on_change(self.change(|settings, choice| settings.ctrl_tab = CtrlTab::ALL[choice]));
+        let archive = ArchiveAfter::ALL
+            .iter()
+            .fold(
+                Select::new(
+                    "archive-tabs-after",
+                    position(&ArchiveAfter::ALL, self.settings.archive_tabs_after),
+                    px(SELECT_WIDTH),
+                ),
+                |select, after| select.option(after.label()),
+            )
+            .on_change(self.change(|settings, choice| {
+                settings.archive_tabs_after = ArchiveAfter::ALL[choice]
+            }));
         vec![
             card(
                 Group::new().title("Startup"),
@@ -433,6 +447,12 @@ impl SettingsPage {
                             self.settings.picture_in_picture_on_leave,
                         )
                         .on_change(move |on, window, cx| picture(usize::from(on), window, cx)),
+                    ),
+                    SettingRow::new(
+                        "Archive tabs after",
+                        "Close tabs you haven't used for this long. Find them in Archived \
+                         tabs. Pinned tabs and favorites stay.",
+                        archive,
                     ),
                 ],
             ),
@@ -504,7 +524,7 @@ impl SettingsPage {
         let on_intent = self.on_intent.clone();
         SettingRow::new(
             "Import from another browser",
-            "Spaces, pinned tabs, bookmarks and history from Arc, Chrome, Firefox and others.",
+            "Spaces, favorites, pinned tabs, bookmarks and history from Arc, Chrome, Firefox and others.",
             Button::new("import-from-browser")
                 .label("Import")
                 .size(ButtonSize::Sm)

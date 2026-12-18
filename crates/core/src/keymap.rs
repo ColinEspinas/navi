@@ -1213,6 +1213,9 @@ mod tests {
         // The downloads panel has the key browsers teach for downloads.
         Command::ShowAllDownloads,
         Command::RestartInSafeMode,
+        // Arc has none for either.
+        Command::ToggleFavorite,
+        Command::ShowArchive,
     ];
 
     #[test]

@@ -99,6 +99,14 @@ _Avoid_: active pane, current side
 A tab the user chose to keep at hand, with a **Pinned address** to come back to. Each space has its own. The pinned tabs come before the others in the list, in **Folders** or not, and come back each time the browser starts, whether or not the rest of the session does. One that is not open costs nothing: it is asleep until it is gone to. Closing it does not take it away: it goes back to its pinned address, asleep, where it is. Pinned tabs in folders are what other browsers call bookmarks.
 _Avoid_: favourite, bookmark, sticky tab
 
+**Favorite**:
+A tab of no **Space**, shown as a site icon in a grid above the **Pinned tabs**, the same in every space. Going to another space leaves it open as it was: it is the **Active tab** of whichever space it was gone to from. Like a pinned tab it has a **Pinned address** and goes back to it, asleep, when it is closed. A **Private tab** is never one. The **Session** keeps them apart from the spaces.
+_Avoid_: essential, pinned tab (it is not one), bookmark, shortcut
+
+**Archive**:
+The tabs that were closed, by the user or by the browser because they went unseen for the time the settings say, kept for 30 days and 500 tabs at most to be restored into their space. **Pinned tabs**, **Favorites**, private tabs and the active tab of a space are never closed for it. It is not the **History**: it keeps tabs, not every page visited, and clearing the history empties it too.
+_Avoid_: recently closed, trash, tab graveyard
+
 **Pinned address**:
 The address a **Pinned tab** was pinned on, which it goes back to when it is closed. The tab can go elsewhere meanwhile; the user can then take it back, or make where it is its pinned address.
 _Avoid_: saved URL, home address
@@ -108,7 +116,7 @@ A named group of a space's **Pinned tabs**, among them in their order, which can
 _Avoid_: bookmark folder, tab group, collection
 
 **Import**:
-Bringing what another browser on the computer keeps into this one: its spaces and pinned tabs, its bookmarks as **Folders** of pinned tabs in a space, and its **History**. Never its passwords or cookies. What is brought is added; nothing is replaced.
+Bringing what another browser on the computer keeps into this one: its spaces and pinned tabs, its **Favorites**, its bookmarks as **Folders** of pinned tabs in a space, and its **History**. Never its passwords or cookies. What is brought is added; nothing is replaced.
 _Avoid_: migration, sync
 
 **Muted tab**:
@@ -140,7 +148,7 @@ The built-in page a tab starts on, before it has gone anywhere. It is also what 
 _Avoid_: start page, home page, blank page
 
 **Session**:
-The user's spaces and their tabs: in each space, the tabs' order, which of them are pinned and in which **Folders**, and which one is active; and which space is shown. It is restored when the browser starts again.
+The user's spaces and their tabs: in each space, the tabs' order, which of them are pinned and in which **Folders**, and which one is active; the **Favorites**; and which space is shown. It is restored when the browser starts again.
 _Avoid_: window state, workspace
 
 **Space**:
