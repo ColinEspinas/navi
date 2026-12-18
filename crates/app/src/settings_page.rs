@@ -394,6 +394,7 @@ impl SettingsPage {
                 )]
                 .into_iter()
                 .chain(self.default_browser_row())
+                .chain([self.import_row()])
                 .collect(),
             ),
             card(
@@ -466,6 +467,22 @@ impl SettingsPage {
             hint,
             div().children(action),
         ))
+    }
+
+    /// The way to bring what another browser has.
+    fn import_row(&self) -> SettingRow {
+        let on_intent = self.on_intent.clone();
+        SettingRow::new(
+            "Import from another browser",
+            "Spaces, pinned tabs, bookmarks and history from Arc, Chrome, Firefox and others.",
+            Button::new("import-from-browser")
+                .label("Import")
+                .size(ButtonSize::Sm)
+                .shape(Shape::Rounded)
+                .on_click(move |_, window, cx| {
+                    on_intent(Intent::Run(Command::ImportFromBrowser), window, cx)
+                }),
+        )
     }
 
     /// The version that runs, and how it is kept up to date.

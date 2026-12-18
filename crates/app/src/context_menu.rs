@@ -79,6 +79,14 @@ pub enum Action {
     MoveToSpace(SpaceId),
     /// Shows this space in the window.
     ShowSpace(SpaceId),
+    /// Takes the pinned tab back to its pinned address.
+    BackToPinned,
+    /// Makes the address the pinned tab is at its pinned address.
+    PinHere,
+    /// Changes the name of the folder the menu is about, in its row.
+    RenameFolder,
+    /// Deletes the folder the menu is about, and closes its tabs.
+    DeleteFolder,
 }
 
 /// One action of a menu, as it is shown.

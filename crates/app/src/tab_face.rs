@@ -44,6 +44,11 @@ pub struct TabFace {
     pub split: Option<SplitEnd>,
     /// The tab is in the page area beside the active one.
     pub beside: bool,
+    /// Where the tab is among those of its space, counted from 0.
+    pub position: usize,
+    /// The tab is pinned, and closing it would put it back to sleep at its
+    /// pinned address: it is awake, or somewhere else.
+    pub resets: bool,
 }
 
 /// Where a tab stands among the tabs of its split, in the list.
@@ -61,8 +66,10 @@ impl TabFace {
         session
             .tabs()
             .iter()
-            .map(|tab| {
+            .enumerate()
+            .map(|(position, tab)| {
                 let mut face = Self::of(tab, session.active_id(), icons);
+                face.position = position;
                 face.split = session.split_of(tab.id()).map(|split| {
                     let tabs: Vec<TabId> = split.tabs().collect();
                     match tabs.iter().position(|in_split| *in_split == tab.id()) {
@@ -104,9 +111,11 @@ impl TabFace {
             active: active == Some(tab.id()),
             loading: tab.is_loading(),
             asleep: !tab.is_awake(),
+            resets: tab.is_pinned() && (tab.is_awake() || tab.is_away_from_pin()),
             under_menu: false,
             split: None,
             beside: false,
+            position: 0,
         }
     }
 

@@ -76,6 +76,16 @@ pub fn groups(session: &Session, tab: &Tab) -> Vec<Vec<Item>> {
     if !spaces.is_empty() {
         groups.insert(1, spaces);
     }
+    // A pinned tab gone elsewhere goes back, or stays pinned where it is.
+    if tab.is_away_from_pin() {
+        groups.insert(
+            1,
+            vec![
+                Item::new("Back to pinned address", Action::BackToPinned),
+                Item::new("Pin this address", Action::PinHere),
+            ],
+        );
+    }
     groups
 }
 
