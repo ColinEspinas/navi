@@ -32,7 +32,9 @@ version see the [README](../README.md); for how it is built, see
   sidebar in over the page, which is not resized; it slides away 300 ms
   after the pointer left it, but not while one of its menus, the command
   bar its address opened, a panel, a dialog or a drag is under way. The
-  toggle sidebar key (`Ctrl+Shift+B`) shows and hides it at once. In the
+  toggle sidebar key (`Ctrl+S` as in Arc, or `Ctrl+Shift+B`; `⌘S` on a
+  Mac) shows and hides it at once; a page that saves with `Ctrl+S` keeps
+  it. In the
   tab strip and the compact row, "Hide the top bar" does the same with the
   bar at the top, from the window's top edge. Under reduced motion it fades
   instead of sliding.
@@ -43,8 +45,10 @@ version see the [README](../README.md); for how it is built, see
   letting go of `Ctrl` goes there. Escape puts the list away, Enter goes at
   once, and a click on a row goes to it. Only the favorites and the tabs of
   the space shown are listed. Settings → General → Tabs can have it go to the next tab of
-  the list instead; `Ctrl+Page Down` and `Ctrl+Page Up` always do. On a Mac
-  it is Control-Tab, as in Safari and Chrome.
+  the list instead; `Ctrl+Page Down` and `Ctrl+Page Up` always do, and so
+  do `Alt+Shift+↓` and `Alt+Shift+↑`, as Arc's `Ctrl+Alt` arrows (`⌥⌘↓`
+  and `⌥⌘↑` on a Mac, as in Arc). On a Mac it is Control-Tab, as in Safari
+  and Chrome.
 - The tabs are in the order the user gives them: a tab is dragged to another
   place among the others, in the sidebar or in the strip, and the others make
   room where it would land. Let go away from the tabs, it stays where it was,
@@ -153,10 +157,11 @@ version see the [README](../README.md); for how it is built, see
   has some, and they can be reopened as any closed tab. A window keeps its
   last space. A tab goes to another space from its menu, or by being
   dragged onto that space's mark in the sidebar. `Alt+Shift+Right` and
-  `Alt+Shift+Left` (`⌃⌥→` and `⌃⌥←` on a Mac) go to the next and previous
-  space, as Arc's `Ctrl+Alt` arrows do; a page that has its own use for them,
-  as a code editor, keeps them. New, rename and delete have no key; a mod
-  can give them some. A private window has no spaces: its
+  `Alt+Shift+Left` (`⌥⌘→` and `⌥⌘←` on a Mac, as in Arc, or `⌃⌥→` and
+  `⌃⌥←`) go to the next and previous space, as Arc's `Ctrl+Alt` arrows do;
+  a page that has its own use for them, as a code editor, keeps them.
+  `Alt+1` to `Alt+9` (`⌃1` to `⌃9` on a Mac) go to a space by its place, as
+  in Arc. New, rename and delete have no key; a mod can give them some. A private window has no spaces: its
   tabs are one set. A session saved before there were spaces comes back as
   one space.
 - Favorites: a grid of site icons at the top of the sidebar, above the
@@ -636,13 +641,17 @@ version see the [README](../README.md); for how it is built, see
   which the session restores and the history does not keep.
 - The usual keys while a page has the keyboard: close, reopen, next and
   previous tab, tab by number, back, forward, reload, zoom, print, developer
-  tools. A page that has its own use for `Ctrl+P`, `Ctrl+D`, `Ctrl+U`,
-  `Ctrl+O`, `Ctrl+Shift+K`, `Ctrl+Shift+S`, Escape or the keys that find
-  keeps it.
+  tools. A page that has its own use for `Ctrl+S`, `Ctrl+P`, `Ctrl+D`,
+  `Ctrl+U`, `Ctrl+O`, `Ctrl+Shift+K`, `Ctrl+Shift+S`, Escape or the keys
+  that find keeps it. Every key is listed in [keyboard.md](keyboard.md),
+  with where it comes from.
   While a page loads, the button that reloads stops it instead; on a Mac
   `⌘.` stops it too. A PC has no key for it: Escape closes the peek.
-- A PC gives with `Alt+Shift` what a Mac gives with `⌃⌥` (split view, the
-  spaces): `Ctrl+Alt` is `AltGr` on many keyboards.
+- A PC gives with `Alt+Shift` what a Mac gives with `⌃⌥` (split view,
+  picture in picture) and what Arc gives with `Ctrl+Alt` (the arrows that
+  go from tab to tab and space to space): `Ctrl+Alt` is `AltGr` on many
+  keyboards. On AZERTY the number row's keys give `Ctrl+1` to `Ctrl+9` as
+  their digits.
 - Everything works without a mouse. `F6` and `Shift+F6` give the keys to
   the next or previous area (the page, the sidebar's rows, the address);
   `Alt+Shift+T` (`⌘⌥S` on a Mac) gives them to the sidebar. There the
@@ -679,7 +688,8 @@ version see the [README](../README.md); for how it is built, see
   to, when what played ends or when its page goes.
 - Picture in picture: a page's own button works, and the video plays on in
   a window of its own over the others. "Picture in picture" in the command
-  bar does it for the page in view, with no button of the page: the largest
+  bar, or `Alt+Shift+P` (`⌃⌥P` on a Mac), does it for the page in view,
+  with no button of the page: the largest
   video that plays, in the page or in a frame of the page's site (a video
   embedded from another site is out of reach). The command run again, or
   the window's own button, brings it back.
@@ -1164,7 +1174,9 @@ version see the [README](../README.md); for how it is built, see
   from other apps open in** chooses between **A small window** and **A new
   tab**: a new profile starts with the small window, a profile from before
   it with the new tab. "New mini window" in the command bar opens one on
-  nothing yet, its command bar open; it has no key, which a mod can give.
+  nothing yet, its command bar open; on a Mac `⌥⌘N` does, as Arc's. A PC
+  has no key for it, as Arc there has no Little Arc and its key would hold
+  `Ctrl+Alt`, which is `AltGr`; one can be given in the settings.
 - On macOS the system gives links to the running browser the same way,
   whether they start it or come while it runs.
 - Settings → General → Startup says whether Navi is the default browser,

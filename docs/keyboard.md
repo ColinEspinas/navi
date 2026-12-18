@@ -3,6 +3,94 @@
 Everything the browser draws can be reached and used without a mouse. This
 page lists the keys, then what was checked, surface by surface.
 
+## The browser's keys
+
+The keys the browser comes with (`crates/core/src/keymap.rs`). Where Arc has
+a key for a command, it is Arc's; otherwise Search's, then Chrome's or
+Edge's, then one of our own in the same pattern. Settings → Shortcuts
+changes any of them; a change is kept by its chord, so a key the user gave
+or took away stays theirs when the defaults move.
+
+| Command | Windows, Linux | Mac | From |
+| --- | --- | --- | --- |
+| New tab (the command bar) | `Ctrl+T` | `⌘T` | Arc |
+| Edit address | `Ctrl+L`, `Alt+D` | `⌘L` | Arc |
+| Command palette | `Ctrl+Shift+P` | `⇧⌘P` | ours |
+| Close tab | `Ctrl+W`, `Ctrl+F4` | `⌘W` | Arc |
+| Reopen closed tab | `Ctrl+Shift+T` | `⇧⌘T` | Arc |
+| Last used tab, and back | `Ctrl+Tab`, `Ctrl+Shift+Tab` | `⌃Tab`, `⌃⇧Tab` | Arc |
+| Next, previous tab | `Ctrl+Page Down`, `Ctrl+Page Up`, `Alt+Shift+↓`, `Alt+Shift+↑` | `⌥⌘↓`, `⌥⌘↑`, `⌃Page Down`, `⌃Page Up` | Arc (`Ctrl+Alt` arrows), Chrome |
+| Tab 1 to 8, last tab | `Ctrl+1` to `Ctrl+8`, `Ctrl+9` | `⌘1` to `⌘8`, `⌘9` | Arc, Chrome |
+| Space 1 to 9 | `Alt+1` to `Alt+9` | `⌃1` to `⌃9` | Arc |
+| Next, previous space | `Alt+Shift+→`, `Alt+Shift+←` | `⌥⌘→`, `⌥⌘←`, `⌃⌥→`, `⌃⌥←` | Arc |
+| Move tab earlier, later | `Ctrl+Shift+Page Up`, `Ctrl+Shift+Page Down` | the same with `⌃` | Chrome |
+| Pin or unpin tab | `Ctrl+D` | `⌘D` | Arc |
+| Duplicate tab | `Ctrl+Shift+K` | `⇧⌘K` | Edge |
+| Mute or unmute tab | `Ctrl+Shift+M` | `⇧⌘M` | ours |
+| Picture in picture | `Alt+Shift+P` | `⌃⌥P` | ours |
+| Split view, unsplit view | `Alt+Shift+V`, `Alt+Shift+U` | `⌃⌥V`, `⌃⌥U` | ours |
+| New private tab | `Ctrl+Shift+N` | `⇧⌘N` | Arc, Chrome |
+| New private window | `Alt+Shift+N` | `⌥⇧⌘N` | ours |
+| New mini window | none | `⌥⌘N` | Arc (Little Arc) |
+| Toggle sidebar | `Ctrl+S`, `Ctrl+Shift+B` | `⌘S`, `⇧⌘B` | Arc, Search |
+| Focus sidebar | `Alt+Shift+T` | `⌥⌘S` | Chrome |
+| Focus next, previous area | `F6`, `Shift+F6` | `⌥⌘]`, `⌥⌘[` | Chrome |
+| Full screen | `F11` | `⌃⌘F` | Chrome |
+| Back, forward | `Alt+←`, `Alt+→` | `⌘[`, `⌘]` | Arc |
+| Reload, without the cache | `Ctrl+R`, `F5`; `Ctrl+Shift+R`, `Ctrl+F5` | `⌘R`; `⇧⌘R` | Arc, Chrome |
+| Stop loading | none (`Esc` closes the peek) | `⌘.` | Safari, Arc |
+| Zoom in, out, reset | `Ctrl+=`, `Ctrl+-`, `Ctrl+0` | `⌘=`, `⌘-`, `⌘0` | Arc |
+| Find, next, previous | `Ctrl+F`; `F3`, `Ctrl+G`; `Shift+F3`, `Ctrl+Shift+G` | `⌘F`, `⌘G`, `⇧⌘G` | Arc, Chrome |
+| Copy page address | `Ctrl+Shift+C` | `⇧⌘C` | Arc |
+| Print | `Ctrl+P` | `⌘P` | Chrome |
+| Capture page | `Ctrl+Shift+S` | `⇧⌘S` | Edge |
+| Reader view | `Alt+Shift+R` | `⌥⌘R` | Chrome |
+| Developer tools | `F12`, `Ctrl+Shift+I` | `⌥⌘I` | Chrome |
+| View page source | `Ctrl+U` | `⌥⌘U` | Chrome |
+| History | `Ctrl+H` | `⌘Y` | Arc |
+| Downloads | `Ctrl+J` | `⇧⌘J` | Chrome |
+| Clear browsing data | `Ctrl+Shift+Delete` | `⇧⌘Backspace` | Chrome |
+| Settings | `Ctrl+,` | `⌘,` | Arc |
+| Fill password | `Ctrl+Shift+L` | `⇧⌘L` | ours |
+| Chat with Claude | `Ctrl+E` | `⌘E` | ours |
+| Notes | `Ctrl+Shift+O` | `⇧⌘O` | ours |
+| Go to page prompt | `Alt+Shift+A` | `⌃⇧A` | Chrome |
+| Keep peek as tab, close peek | `Ctrl+O`, `Esc` | `⌘O`, `Esc` | Arc |
+
+The other commands have no key until one is given: the rare ones (put a
+tab to sleep, rename a tab or a space, new space or folder, the archive,
+the sessions, translate, install as an app, the QR code), the ones that
+delete (delete space, forget site), and the pages that open from the
+settings or the command bar (passwords, mods, apps, site settings).
+
+Some chords are left alone on purpose:
+
+- `Ctrl+K` and `Ctrl+B` are web applications' (search, bold). `Ctrl+S` is
+  the sidebar's only when the page makes nothing of it: a page that saves
+  with it keeps it. So do the find keys, `Ctrl+P`, `Ctrl+D`, `Ctrl+U`,
+  `Ctrl+O`, `Ctrl+E`, `Escape`, `Ctrl+Shift+K`, `Ctrl+Shift+L`,
+  `Ctrl+Shift+M`, `Ctrl+Shift+O`, `Ctrl+Shift+S` and the `Alt+Shift`
+  arrows (an editor moves lines with them).
+- The chords that edit (`Ctrl+A`, `C`, `X`, `V`, `Z`, `Y`,
+  `Ctrl+Shift+Z`, and `Ctrl+Shift+V`, which pastes without the formatting)
+  have no command, and cannot be given one.
+- No key at a PC holds `Ctrl` and `Alt` together: that is `AltGr`, which
+  types `@`, `€`, `[`, `{` on AZERTY and QWERTZ. What a Mac gives with
+  `⌃⌥` a PC gives with `Alt+Shift`; Arc's split keys (`Ctrl+Shift+=`,
+  `Ctrl+Shift+-`) are not taken, as `=` and `-` move from layout to layout
+  (on AZERTY `-` is the key of `6`).
+- `Ctrl+N` and `Ctrl+Shift+W` are left for a new window and closing one.
+- The system's keys: `Alt+F4`, `Alt+Tab`, the Windows key; `⌘Q`, `⌘H`,
+  `⌘M`, `⌘Tab`, `⌘Space` on a Mac.
+
+A key of the number row goes by its digit on any layout: on AZERTY, `Ctrl`
+and the key of `& 1` is `Ctrl+1`, and `Ctrl+Shift` and it `Ctrl+Shift+1`,
+in a page as in the browser's own window (on Windows the platform names
+the key by its digit; on a Mac the layout's table of key equivalents
+does, as for the system's menus, where `⌘` and `&` is `⌘1`). A digit of the
+keypad held with `Alt` alone types a character by its code, and goes to no
+space.
+
 ## The areas of the window
 
 | Keys | What they do |
