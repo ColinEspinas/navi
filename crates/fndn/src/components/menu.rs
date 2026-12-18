@@ -16,13 +16,21 @@
 //! closes on a choice, so the control does not move while it shows.
 //!
 //! The panel grows with its rows and does not scroll: a menu is short.
+//!
+//! [`Menu`] is the whole of fndn's menu: a button that opens the panel
+//! under it, as the popup does, and closes it on a choice or a press
+//! anywhere else.
 
 use crate::{
-    ActiveTheme as _, Elevated as _, GlideList, Kbd, KbdVariant, OptionRow, elevation, tokens,
+    ActiveTheme as _, Button, Elevated as _, GlideList, Icon, IconName, Kbd, KbdVariant, OptionRow,
+    elevation,
+    motion::{self, Timing},
+    tokens,
 };
 use gpui::{
     App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce,
-    SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    SharedString, Styled as _, Window, anchored, deferred, div, point, prelude::FluentBuilder as _,
+    px, relative,
 };
 use std::{rc::Rc, sync::Arc};
 
@@ -35,6 +43,8 @@ pub struct MenuItem {
     disabled: bool,
     /// One of a set of which one is chosen, and whether it is the one.
     radio: Option<bool>,
+    icon: Option<IconName>,
+    danger: bool,
 }
 
 impl MenuItem {
@@ -44,7 +54,22 @@ impl MenuItem {
             keys: None,
             disabled: false,
             radio: None,
+            icon: None,
+            danger: false,
         }
+    }
+
+    /// An icon before the label. Give one to every action of a menu or to
+    /// none, so that the labels line up.
+    pub fn icon(mut self, icon: Option<IconName>) -> Self {
+        self.icon = icon;
+        self
+    }
+
+    /// The action destroys something: it is drawn in the red.
+    pub fn danger(mut self, danger: bool) -> Self {
+        self.danger = danger;
+        self
     }
 
     /// Makes the action one of a set of which one is chosen: `chosen` says
@@ -164,8 +189,17 @@ impl RenderOnce for MenuPanel {
             let row = OptionRow::new(("action", action), item.label)
                 .height(OptionRow::HEIGHT_MD)
                 .disabled(item.disabled)
+                .danger(item.danger)
                 .when_some(item.radio, |row, chosen| {
                     row.leading(radio_control(chosen, cx))
+                })
+                .when_some(item.icon, |row, icon| {
+                    let ink = if item.danger {
+                        colors.red
+                    } else {
+                        colors.ink_3
+                    };
+                    row.leading(Icon::new(icon).size(px(14.)).color(ink))
                 })
                 .when_some(item.keys, |row, keys| {
                     row.meta(Kbd::new(keys).variant(KbdVariant::Plain))
@@ -224,5 +258,142 @@ fn radio_control(chosen: bool, cx: &App) -> gpui::Div {
         control
             .border(px(HAIRLINE))
             .border_color(colors.line_strong)
+    }
+}
+
+/// The room between a menu's button and its panel.
+const GAP: f32 = 4.;
+
+type ChooseHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+
+/// fndn's menu: a button, and the panel of actions it opens under it.
+///
+/// The panel comes as fndn's popup does, with a fade from its button, and
+/// leaves with a shorter one. A choice closes it, and so does a press
+/// anywhere else. The highlight follows the pointer from row to row.
+#[derive(IntoElement)]
+pub struct Menu {
+    id: ElementId,
+    trigger: Button,
+    items: Vec<Entry>,
+    on_choose: Option<ChooseHandler>,
+}
+
+impl Menu {
+    /// A menu opened by `trigger`, which is given its click and is drawn
+    /// open while the menu is.
+    pub fn new(id: impl Into<ElementId>, trigger: Button) -> Self {
+        Self {
+            id: id.into(),
+            trigger,
+            items: Vec::new(),
+            on_choose: None,
+        }
+    }
+
+    pub fn item(mut self, item: MenuItem) -> Self {
+        self.items.push(Entry::Item(item));
+        self
+    }
+
+    /// A rule between the actions before it and those after it.
+    pub fn separator(mut self) -> Self {
+        self.items.push(Entry::Separator);
+        self
+    }
+
+    /// Called with the action chosen, counted as [`MenuPanel`] counts them.
+    pub fn on_choose(mut self, handler: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
+        self.on_choose = Some(Rc::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for Menu {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let part =
+            |name: &'static str| ElementId::NamedChild(Arc::new(self.id.clone()), name.into());
+        let open = window.use_keyed_state(part("open"), cx, |_, _| false);
+        let pointed = window.use_keyed_state(part("pointed"), cx, |_, _| None::<usize>);
+        let is_open = *open.read(cx);
+        let set_open = {
+            let pointed = pointed.clone();
+            move |to: bool| {
+                let (open, pointed) = (open.clone(), pointed.clone());
+                move |_: &mut Window, cx: &mut App| {
+                    pointed.update(cx, |pointed, _| *pointed = None);
+                    open.update(cx, |open, cx| {
+                        *open = to;
+                        cx.notify();
+                    })
+                }
+            }
+        };
+        let shown = motion::follow(
+            part("shown"),
+            if is_open { 1. } else { 0. },
+            if is_open {
+                Timing::POPUP
+            } else {
+                Timing::FAST_OUT
+            },
+            window,
+            cx,
+        );
+
+        let trigger = self.trigger.open(is_open).on_click({
+            let toggle = set_open(!is_open);
+            move |_, window, cx| toggle(window, cx)
+        });
+
+        let panel = (shown > 0.).then(|| {
+            let close = set_open(false);
+            let mut panel = MenuPanel::new(part("panel"))
+                .highlighted(*pointed.read(cx))
+                .on_point({
+                    let pointed = pointed.clone();
+                    move |action, _, cx| {
+                        pointed.update(cx, |pointed, cx| {
+                            *pointed = Some(action);
+                            cx.notify();
+                        })
+                    }
+                })
+                .on_choose({
+                    let (close, on_choose) = (close.clone(), self.on_choose.clone());
+                    move |action, window, cx| {
+                        close(window, cx);
+                        if let Some(on_choose) = &on_choose {
+                            on_choose(action, window, cx);
+                        }
+                    }
+                });
+            panel.entries = self.items;
+            // Drawn after everything else, so over it, and kept inside the
+            // window: a menu near the bottom edge opens upward.
+            deferred(
+                anchored()
+                    .snap_to_window_with_margin(px(8.))
+                    .offset(point(px(0.), px(GAP) - motion::popup_shift(shown, cx)))
+                    .child(
+                        div()
+                            .opacity(shown)
+                            .when(is_open, |panel| {
+                                panel.on_mouse_down_out(move |_, window, cx| close(window, cx))
+                            })
+                            .child(panel),
+                    ),
+            )
+            .with_priority(1)
+        });
+
+        div()
+            .id(self.id.clone())
+            .relative()
+            .flex_none()
+            .child(trigger)
+            .when_some(panel, |menu, panel| {
+                menu.child(div().absolute().left_0().top(relative(1.)).child(panel))
+            })
     }
 }
