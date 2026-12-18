@@ -40,6 +40,7 @@ mod folders;
 mod groups;
 pub mod live_folders;
 mod saved;
+mod shared;
 mod split;
 
 use crate::{
@@ -53,6 +54,7 @@ pub use folders::{
 pub use groups::NEW_GROUP;
 pub use saved::{Brought, ClosedTabView};
 use serde::{Deserialize, Serialize};
+pub use shared::Shared;
 use split::SplitPlace;
 pub use split::{Arrangement, Edge, GridShares, JoinRefusal, MOST_TABS, Split, SplitSnapshot};
 use std::{

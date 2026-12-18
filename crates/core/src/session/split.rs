@@ -250,7 +250,7 @@ impl Split {
 
     /// Lets `tab` go. Says whether the split still has two tabs or more.
     /// The tabs left share what it took, even when one is left.
-    fn let_go(&mut self, tab: TabId) -> bool {
+    pub(super) fn let_go(&mut self, tab: TabId) -> bool {
         self.panes.retain(|pane| pane.tab != tab);
         if self.arrangement == Arrangement::Grid {
             // Three in a grid would leave a hole: they stand in a row.
