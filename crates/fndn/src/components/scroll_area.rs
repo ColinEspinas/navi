@@ -36,7 +36,7 @@ const LINGER: Duration = Duration::from_millis(900);
 
 /// What scrolls: a list that makes the rows in view, or any element.
 enum Content {
-    List(UniformList),
+    List(Box<UniformList>),
     Element(Stateful<gpui::Div>),
 }
 
@@ -53,7 +53,7 @@ impl ScrollArea {
     pub fn list(id: impl Into<ElementId>, list: UniformList) -> Self {
         Self {
             id: id.into(),
-            content: Content::List(list),
+            content: Content::List(Box::new(list)),
         }
     }
 
@@ -115,7 +115,7 @@ impl RenderOnce for ScrollArea {
             let bar = bar.clone();
             cx.spawn(async move |cx| {
                 cx.background_executor().timer(LINGER).await;
-                let _ = bar.update(cx, |_, cx| cx.notify());
+                bar.update(cx, |_, cx| cx.notify());
             })
             .detach();
         }
