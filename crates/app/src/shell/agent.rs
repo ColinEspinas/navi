@@ -10,7 +10,7 @@ use crate::{
     agent::{AgentTab, Step},
     pages::{self, Over},
 };
-use browser_core::{Command, SpaceId, Tab, TabId, session::Placement};
+use browser_core::{Command, Session, SpaceId, Tab, TabId, session::Placement};
 use engine::PageId;
 use fndn::{
     ActiveTheme as _, Button, ButtonSize, ButtonVariant, Dialog, Elevated as _, Shape, elevation,
@@ -34,37 +34,48 @@ pub(super) struct AgentUi {
 /// How far over the bottom of the window the bar stands.
 const BAR_MARGIN: f32 = 16.;
 
+/// The tabs of `session` that tools may see: all but the private ones.
+fn listed(session: &Session) -> impl Iterator<Item = &Tab> {
+    session.all_tabs().filter(|tab| !tab.is_private())
+}
+
+/// The tab of `id` that tools may reach: listed, not private.
+fn reachable(session: &Session, id: u64) -> Result<&Tab, String> {
+    listed(session)
+        .find(|tab| tab.id().as_u64() == id)
+        .ok_or_else(|| format!("There is no tab {id}. Call list_tabs for the tabs there are."))
+}
+
+/// The id of `tab`, or of the active tab, when tools may reach it.
+fn target(session: &Session, tab: Option<u64>) -> Result<u64, String> {
+    match tab {
+        Some(id) => reachable(session, id).map(|tab| tab.id().as_u64()),
+        None => {
+            let active = session
+                .active()
+                .ok_or("No tab is open. Open one with open_tab.")?;
+            if active.is_private() {
+                return Err(
+                    "The tab in view is private: it can't be reached. Name another tab.".into(),
+                );
+            }
+            Ok(active.id().as_u64())
+        }
+    }
+}
+
 impl Shell {
     /// Whether this is the window AI tools reach.
     fn is_agents_window(&self, cx: &App) -> bool {
         self.browser.read(cx).main_window() == Some(self.handle)
     }
 
-    /// The tab of `id` that tools may reach: listed, not private.
     fn agent_reachable(&self, id: u64) -> Result<&Tab, String> {
-        self.session
-            .all_tabs()
-            .find(|tab| tab.id().as_u64() == id && !tab.is_private())
-            .ok_or_else(|| format!("There is no tab {id}. Call list_tabs for the tabs there are."))
+        reachable(&self.session, id)
     }
 
-    /// The id of `tab`, or of the active tab.
     fn agent_target(&self, tab: Option<u64>) -> Result<u64, String> {
-        match tab {
-            Some(id) => self.agent_reachable(id).map(|tab| tab.id().as_u64()),
-            None => {
-                let active = self
-                    .session
-                    .active()
-                    .ok_or("No tab is open. Open one with open_tab.")?;
-                if active.is_private() {
-                    return Err(
-                        "The tab in view is private: it can't be reached. Name another tab.".into(),
-                    );
-                }
-                Ok(active.id().as_u64())
-            }
-        }
+        target(&self.session, tab)
     }
 
     fn agent_listed(&self, tab: &Tab) -> AgentTab {
@@ -88,9 +99,7 @@ impl Shell {
 
     /// The tabs of the window that tools may reach.
     pub fn agent_tabs(&self) -> Vec<AgentTab> {
-        self.session
-            .all_tabs()
-            .filter(|tab| !tab.is_private())
+        listed(&self.session)
             .map(|tab| self.agent_listed(tab))
             .collect()
     }
@@ -342,7 +351,8 @@ impl Shell {
         let on_bounds = move |bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
             let scale = window.scale_factor();
             let _ = shell.update(cx, |shell, _| {
-                let overlay = Some((bounds, px(tokens::RADIUS_PILL)));
+                // The pill's own rounding: half its height.
+                let overlay = Some((bounds, bounds.size.height / 2.));
                 shell.pages.set_overlay(Over::AgentBar, overlay, scale);
             });
         };
@@ -404,5 +414,34 @@ impl Shell {
                 .justify_center()
                 .child(pill),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn private_tabs_are_never_listed_nor_reached() {
+        let mut session = Session::new();
+        let kept = session.open("https://a.example/", Placement::End, true);
+        let private = session.open_private("https://secret.example/", Placement::End, false);
+        let ids: Vec<u64> = listed(&session).map(|tab| tab.id().as_u64()).collect();
+        assert_eq!(ids, vec![kept.as_u64()]);
+        assert!(reachable(&session, kept.as_u64()).is_ok());
+        assert!(reachable(&session, private.as_u64()).is_err());
+        assert_eq!(target(&session, None), Ok(kept.as_u64()));
+        assert!(target(&session, Some(private.as_u64())).is_err());
+        // The private tab in view is not taken for the tab to act on.
+        session.activate(private);
+        assert!(target(&session, None).is_err());
+        assert_eq!(target(&session, Some(kept.as_u64())), Ok(kept.as_u64()));
+    }
+
+    #[test]
+    fn a_tab_that_is_not_there_is_refused() {
+        let session = Session::new();
+        assert!(target(&session, None).is_err());
+        assert!(reachable(&session, 42).is_err());
     }
 }

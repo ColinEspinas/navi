@@ -151,8 +151,15 @@ impl<'a> Node<'a> {
         text_of(self.0.get("name"))
     }
 
+    /// What the element holds. A password's dots are not told, nor how
+    /// many there are.
     fn value(&self) -> Option<String> {
-        text_of(self.0.get("value"))
+        let value = text_of(self.0.get("value"))?;
+        Some(if value.chars().all(|c| matches!(c, '•' | '●')) {
+            "(hidden)".to_string()
+        } else {
+            value
+        })
     }
 
     fn dom_node(&self) -> Option<i64> {
@@ -548,6 +555,22 @@ mod tests {
         );
         assert_eq!(snapshot.refs, vec![5, 6, 9, 13]);
         assert!(!snapshot.cut);
+    }
+
+    #[test]
+    fn a_password_is_read_without_its_length() {
+        let tree = json!({ "nodes": [
+            node("1", "RootWebArea", "", &["2"], None),
+            with(
+                node("2", "textbox", "Password", &[], Some(7)),
+                "value",
+                json!({ "type": "string", "value": "•••••••••••" }),
+            ),
+        ]});
+        assert_eq!(
+            write(&tree).text,
+            "[1] textbox \"Password\" = \"(hidden)\"\n"
+        );
     }
 
     #[test]

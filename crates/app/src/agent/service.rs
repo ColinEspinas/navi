@@ -54,6 +54,29 @@ enum Word {
     Stopped,
 }
 
+/// What becomes of a call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Decision {
+    Run,
+    /// It waits for the user's word.
+    Ask,
+    Refused,
+    Stopped,
+}
+
+/// What becomes of a call on a connection the user said `word` of, its
+/// client `allowed` before or not. Nothing runs unless the user allowed
+/// the client, on this connection or before, and did not stop it since.
+fn decide(word: Word, allowed: bool) -> Decision {
+    match word {
+        Word::Refused => Decision::Refused,
+        Word::Stopped => Decision::Stopped,
+        Word::Allowed => Decision::Run,
+        Word::Unasked if allowed => Decision::Run,
+        Word::Unasked | Word::Asking => Decision::Ask,
+    }
+}
+
 struct Connection {
     client: Client,
     word: Word,
@@ -350,22 +373,21 @@ impl Browser {
             }
         };
         log::debug!("AI tools: {client} calls {}", call.logged());
-        match connection.word {
-            Word::Refused => {
+        match decide(connection.word, allowed) {
+            Decision::Refused => {
                 let _ = reply.send(ended(&format!(
                     "The user didn't allow {} to control the browser.",
                     consent::display_name(&client)
                 )));
             }
-            Word::Stopped => {
+            Decision::Stopped => {
                 let _ = reply.send(ended(STOPPED));
             }
-            Word::Allowed => self.agent_run(id, call, reply, cx),
-            Word::Unasked if allowed => {
+            Decision::Run => {
                 connection.word = Word::Allowed;
                 self.agent_run(id, call, reply, cx);
             }
-            Word::Unasked | Word::Asking => {
+            Decision::Ask => {
                 connection.word = Word::Asking;
                 connection.waiting.push((call, reply));
                 if !agent.asking.contains(&id) {
@@ -471,10 +493,11 @@ impl Browser {
                     "The user didn't allow {} to control the browser.",
                     consent::display_name(&client)
                 );
+                // The connection ends once the answer is written: it is
+                // not cut before, for the client to read why.
                 for (_, reply) in waiting {
                     let _ = reply.send(ended(&why));
                 }
-                connection.cut.cut();
             }
         }
         cx.notify();
@@ -497,5 +520,35 @@ impl Browser {
             agent.stopped.insert(client);
         }
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nothing_runs_without_the_user_s_word() {
+        assert_eq!(decide(Word::Unasked, false), Decision::Ask);
+        assert_eq!(decide(Word::Asking, false), Decision::Ask);
+        // Still asking: a word given meanwhile elsewhere does not skip it.
+        assert_eq!(decide(Word::Asking, true), Decision::Ask);
+        assert_eq!(decide(Word::Unasked, true), Decision::Run);
+        assert_eq!(decide(Word::Allowed, false), Decision::Run);
+    }
+
+    #[test]
+    fn a_client_refused_or_stopped_stays_so_on_its_connection() {
+        for allowed in [false, true] {
+            assert_eq!(decide(Word::Refused, allowed), Decision::Refused);
+            assert_eq!(decide(Word::Stopped, allowed), Decision::Stopped);
+        }
+    }
+
+    #[test]
+    fn a_connection_ends_with_why() {
+        assert_eq!(ended("stopped"), json!({ "ended": "stopped" }));
+        let result = answered(&ToolResult::text("ok"));
+        assert_eq!(result["result"]["isError"], false);
     }
 }

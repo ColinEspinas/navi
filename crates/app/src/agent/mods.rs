@@ -41,7 +41,9 @@ pub fn mod_id(id: &str) -> Result<String, String> {
 pub fn relative_path(path: &str) -> Result<PathBuf, String> {
     let refused = || format!("{path:?} isn't a path inside the mod's folder.");
     let path = path.trim();
-    if path.is_empty() || path.contains('\0') || path.contains(':') {
+    // A root, a drive or a stream of a file is no place inside the folder.
+    if path.is_empty() || path.contains('\0') || path.contains(':') || path.starts_with(['/', '\\'])
+    {
         return Err(refused());
     }
     // Both slashes part a path on Windows: read it so everywhere.
