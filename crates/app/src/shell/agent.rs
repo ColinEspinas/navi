@@ -401,7 +401,10 @@ impl Shell {
                     |_, _, _| (),
                     move |bounds, (), window, cx| on_bounds(bounds, window, cx),
                 )
+                // From the pill's corner, not from inside its padding.
                 .absolute()
+                .top_0()
+                .left_0()
                 .size_full(),
             );
         Some(
