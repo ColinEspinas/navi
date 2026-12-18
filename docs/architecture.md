@@ -190,3 +190,84 @@ id, so its page goes on as it is.
 A page that is resized names its icon again, sometimes many times. The engine
 fetches an icon once for each address it is named at, and the shell keeps the
 picture it has when the same one comes back: replacing it would blink.
+
+## Pages in Chrome's style, and extensions
+
+On Windows each page is made in Chrome's style (`win32::page_window`):
+under the hood a tab of Chrome, in a window of Chrome's that CEF puts in the
+child window the shell gives. Extensions need it: in Alloy's style CEF 158
+runs none. For the same reason drawing pages off-screen, which would let the
+shell draw over them, is set aside on Windows and macOS: a page drawn
+off-screen is in Alloy's style.
+
+Chrome's style brings Chrome's interface with it, and `engine::chrome_ui`
+keeps it out:
+
+- the commands of Chrome's keys are taken and not run (`ChromeCommands`),
+  except zooming, which the page needs; the shell's keys reach it first;
+- no icon of Chrome's location bar nor button of its toolbar is made, so no
+  bubble is anchored to them;
+- the status and zoom bubbles are off in each page's settings; the
+  preferences behind the download bubble, translation, Chrome's password
+  manager and print preview are set off, so printing opens the system's
+  dialog;
+- Chrome restores its own session after a crash, in a window of its own:
+  its session files are removed from the profile before the engine starts
+  and after it stops (`forget_sessions`);
+- a page in Chrome's style is transparent where its document paints
+  nothing: the window behind it is painted the document's colour, and so is
+  the canvas of a document without a background;
+- each page is a window of one tab to Chrome, of its "popup" kind. When it
+  is to show a tab and finds no window of tabs (a tab an extension opens,
+  its options, the confirmation once one is added, which Chrome anchors to
+  a new tab page) Chrome makes one. Every browser Chrome makes by itself
+  is given `chrome_ui::ChromeWindows` (the process handler's
+  `default_client`): its window is hidden and put off every screen, what
+  it was to show is told to the application (`Event::Shown`), which opens
+  it in a tab, private or not as the window's storage, and the window is
+  closed from the loop once Chrome is done making it. Closing it at once
+  crashed Chrome, which shows the window after making it.
+
+Everything else the engine does with a page held as before: its menus,
+dialogs, prompts, downloads, file pickers, find, developer tools, popups
+into peeks, logins, the blocker, the preferences, zoom, fullscreen,
+printing, the inert pages under the shell's overlays, and the keyboard.
+
+Extensions are Chrome's, kept in the profile's storage
+(`engine/default/Extensions` and Chrome's preferences there).
+
+- **Adding.** The Chrome Web Store works: Chrome's `webstorePrivate` is
+  there, and Chrome's own dialog asks the user; there is no other way to
+  add from the store. Its package reaches CEF's download handler, which
+  leaves it to Chrome when it comes from `clients2.google.com` for a page
+  of the store (`extensions::is_from_web_store`); the other downloads go
+  on as before. `disable-extensions` is no longer passed, and
+  `disable-default-apps` keeps out the extensions the registry names for
+  Chrome and Chrome's preinstalled apps.
+- **The list.** `extensions::list` reads `extensions.settings` through
+  CEF's preferences, leaving out Chrome's component extensions, themes and
+  apps; an extension loaded from a folder has its manifest read there. Its
+  name is read in the user's language from its `_locales`, its icon is
+  the smallest of 32 pixels or more, and what it set of the browser's
+  preferences is named (see [privacy.md](privacy.md)). The shell asks for
+  it each time the panel opens.
+- **The popup** (`engine::extension_popup`) is a browser in Alloy's style
+  in a window of its own, without a frame, owned by the shell's window
+  (`win32::popup_window`), placed over the panel in screen coordinates
+  and cut to its corners. Its own window, because the shell draws above
+  every child window; Alloy's style, because in Chrome's the popup would be
+  a tab of a window of its own and `tabs.query({ active, currentWindow })`
+  would answer the popup itself. A browser in Alloy's style has no window
+  of Chrome's, so Chrome answers with the window last active, the page the
+  user is on. It takes the size its document asks for, between 25×25 and
+  800×600 as in Chrome; `Escape` closes it; it closes when the window
+  moves; a window it opens becomes a tab. Its storage is the private
+  windows' only for an extension that runs apart there (`split`), as in
+  Chrome.
+- **Not done.** `activeTab` is not granted when the user opens a popup:
+  CEF has no way to say an extension's action was used. An extension that
+  asks only for windows of the "normal" kind finds no page.
+- **macOS.** CEF cannot make a browser in Chrome's style inside an
+  `NSView` (CEF issue 3294), so pages stay in Alloy's style there and no
+  extension runs: `engine::EXTENSIONS` is false, and neither the button
+  nor the command is offered.

@@ -346,8 +346,8 @@ version see the [README](../README.md); for how it is built, see
   Navi never sees or keeps a master password, and runs the tools with
   arguments of its own only. Bitwarden logins that ask for the master
   password again are left out. Navi saves to its own store only.
-- Browser extensions, password managers' among them, are not supported:
-  Navi has mods instead, and no mod can reach the passwords.
+- No mod can reach the passwords. An extension of a password manager can
+  be added (see Extensions), and then reads the pages as it does in Chrome.
 - Passkeys are left to the sites and the system: Navi adds nothing to them.
 
 ## Downloads
@@ -467,6 +467,39 @@ version see the [README](../README.md); for how it is built, see
   does a `mod.error` beside the manifest until it is mended.
 - [mods.md](mods.md) is the guide for writing one.
 
+## Extensions
+
+On Windows, Chrome's extensions run in the pages, as in Chrome. Not on
+macOS: see [architecture.md](architecture.md).
+
+- Added from the Chrome Web Store: its **Add to Chrome** button works,
+  though the store says to switch to Chrome, and Chrome's own dialog asks
+  the user and names what the extension may do. Nothing is saved to the
+  downloads.
+- Kept in the profile, and turned on, off or removed on Chrome's page of
+  them, `chrome://extensions`, which the command **Extensions** opens.
+- A button beside the address lists them with their icons. A row opens the
+  extension's popup under the button, or its options in a tab when it has
+  no popup; an extension that is off says so. The popup closes with
+  `Escape`, a click elsewhere, or when the window moves. A tab or a page it
+  opens, its options included, opens in a tab.
+- An extension that set a preference of the browser, which then stands
+  over the browser's own for as long as the extension is on, says
+  **Overrides privacy** in the list; one that may set them says **Can
+  change privacy**. See [privacy.md](privacy.md).
+- In a private window, or a private tab, an extension runs only if it is
+  allowed there on Chrome's page, and the list shows only those.
+- Watched working: uBlock Origin Lite (its popup, its rules refusing
+  requests, its settings page) and Dark Reader (added from the store, its
+  popup, its pages turned dark, its switch, its help opened in a tab).
+- What does not work as in Chrome: the extension is not let into the page
+  when its button is pressed (`activeTab`), so one that relies on it alone
+  cannot act on the page from its popup; an extension that looks for the
+  page only in windows of Chrome's "normal" kind finds none (Dark Reader's
+  switch for one site says "about:"); the Web Store's page still says to
+  switch to Chrome. An extension's own items in the page's menu were not
+  checked.
+
 ## Starting the browser
 
 - Started with the address of a page or the path of a file, as another
@@ -498,7 +531,7 @@ version see the [README](../README.md); for how it is built, see
 
 ## Not built yet
 
-Not built yet: mods that change the layout, or add views elsewhere than the
+Not built yet: extensions on macOS; mods that change the layout, or add views elsewhere than the
 sidebar; changing the keymap from the settings, which a mod does for now;
 asking macOS that it is the user before a password is shown; Linux.
 On macOS the menus are the system's own, as its users expect of every
