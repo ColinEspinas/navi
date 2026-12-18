@@ -507,7 +507,7 @@ version see the [README](../README.md); for how it is built, see
   overwritten. A mod added this way keeps its link and the digests of its
   files in `.source.json`: **Check for update** compares them and offers the
   update through the same review, naming files the user changed since. Its
-  row also copies its link.
+  row also copies its link, to share it.
 - The **Gallery** tab lists the public GitHub repositories with the topic
   `navi-mod`, with their previews and stars, only when it is opened; **Add**
   goes through the same review. GitHub's rate limits are said plainly.

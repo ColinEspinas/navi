@@ -5,7 +5,7 @@
 //! its manifest declares are under it. A mod whose mod.json cannot be
 //! followed, or whose view stopped, says why in red. A mod is added from a
 //! link, and reviewed before anything of it is written; one added that
-//! way can be checked for an update, and its link copied.
+//! way can be checked for an update, and its link copied to share it.
 //!
 //! The page reads the browser's settings and mods as it draws, and reports
 //! each change of the settings as an [`Intent`]: the shell keeps them, and
@@ -1157,6 +1157,15 @@ impl Render for ModsPage {
             Part::Installed => {
                 let mods: Vec<Mod> = self.browser.read(cx).mods().mods().list().to_vec();
                 let yours = self.rows_of(&mods, Origin::User, window, cx);
+                let colors = cx.theme().colors();
+                let share = CardFooter::new().child(
+                    div()
+                        .text_size(px(tokens::TEXT_SM))
+                        .text_color(colors.ink_2)
+                        .child(format!(
+                            "To share a mod, publish its folder on GitHub with the topic {TOPIC}."
+                        )),
+                );
                 let yours = if yours.is_empty() {
                     Card::new()
                         .title("Your mods")
@@ -1168,11 +1177,13 @@ impl Render for ModsPage {
                                     .size(EmptyStateSize::Block),
                             ),
                         )
+                        .child(share)
                         .into_any_element()
                 } else {
                     Card::new()
                         .title("Your mods")
                         .children(yours)
+                        .child(share)
                         .into_any_element()
                 };
                 let shipped = self.rows_of(&mods, Origin::Shipped, window, cx);

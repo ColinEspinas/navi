@@ -1141,6 +1141,24 @@ with the topic `navi-mod`, most starred first, with each one's
 for ten minutes, and says so when GitHub limits how often it is asked.
 **Add** goes through the same review as a link.
 
+## Sharing a mod
+
+A mod is shared as a public GitHub repository:
+
+- `mod.json` at the root, with its files beside it;
+- `README.md`: what it does, for people who find it on GitHub;
+- `preview.png`: what it looks like, about 2:1, 2 MiB at most, shown in the
+  gallery;
+- `RECIPE.md`, if you like: how to make it again by hand or with an agent,
+  in six parts, as herdr's are: its name and preview, what you see, how it
+  behaves, what it is built from, the pitfalls, and how to tell it works;
+- the topic `navi-mod` on the repository, so the gallery lists it.
+
+A repository can hold several mods in folders: link to each folder. Give
+each release a new `version` in `mod.json`, so the review names it. The row
+of a mod you added from a link has a button that copies that link, to send
+it on.
+
 ## What a mod is trusted with
 
 A mod is a file you put there, and the browser follows it. What these
