@@ -384,7 +384,7 @@ impl Shell {
                     })
                     .ok();
             });
-            Field::new("save-session-scope-label", "Tabs", control)
+            Field::new("save-session-scope-label", "Tabs", hugging(control))
         });
         let close_after = Checkbox::new("save-session-close", ui.close_after)
             .label("Close tabs after saving")
@@ -584,7 +584,7 @@ impl Shell {
                     })
                     .ok();
             });
-            Field::new("open-session-into-label", "Open in", control)
+            Field::new("open-session-into-label", "Open in", hugging(control))
         });
         let show_all = {
             let shell = shell.clone();
@@ -646,4 +646,9 @@ impl Shell {
             .on_cancel(answer(false))
             .on_action(answer(true))
     }
+}
+
+/// `control` as wide as its choices, not as the card.
+fn hugging(control: SegmentedControl) -> gpui::Div {
+    div().flex().child(control)
 }
