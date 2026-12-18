@@ -219,6 +219,7 @@ impl RenderOnce for Select {
             .text_color(colors.ink)
             .cursor_pointer()
             .on_hover(on_hover)
+            .when(ringed, |trigger| trigger.relative().child(focus::noted()))
             // Pressed, a trigger darkens.
             .when(!is_open, |trigger| {
                 trigger.active(|style| style.bg(colors.hover_2))

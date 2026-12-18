@@ -5,9 +5,7 @@
 //! draws the panel of the selected tab under it; panels swap at once.
 
 use crate::{
-    ActiveTheme as _,
-    components::segmented_control::arrowed,
-    focus,
+    ActiveTheme as _, focus,
     motion::{self, Timing, mix},
     tokens,
 };
@@ -109,7 +107,7 @@ impl RenderOnce for Tabs {
                     return;
                 }
                 let key = event.keystroke.key.as_str();
-                let Some(to) = arrowed(key, selected, total) else {
+                let Some(to) = focus::arrowed(key, selected, total) else {
                     return;
                 };
                 cx.stop_propagation();

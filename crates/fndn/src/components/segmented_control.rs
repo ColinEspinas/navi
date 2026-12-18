@@ -115,7 +115,7 @@ impl RenderOnce for SegmentedControl {
                 if event.keystroke.modifiers.modified() {
                     return;
                 }
-                let Some(to) = arrowed(event.keystroke.key.as_str(), selected, total) else {
+                let Some(to) = focus::arrowed(event.keystroke.key.as_str(), selected, total) else {
                     return;
                 };
                 cx.stop_propagation();
@@ -205,39 +205,5 @@ impl RenderOnce for SegmentedControl {
                     )
                     .children(options),
             )
-    }
-}
-
-/// The option an arrow, Home or End chooses from `selected`, of `total`:
-/// the next or the previous around the ends, the first or the last. `None`
-/// for any other key.
-pub(crate) fn arrowed(key: &str, selected: usize, total: usize) -> Option<usize> {
-    if total == 0 {
-        return None;
-    }
-    let selected = selected.min(total - 1);
-    Some(match key {
-        "right" | "down" => (selected + 1) % total,
-        "left" | "up" => (selected + total - 1) % total,
-        "home" => 0,
-        "end" => total - 1,
-        _ => return None,
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_arrows_go_from_option_to_option_around_the_ends() {
-        assert_eq!(arrowed("right", 0, 3), Some(1));
-        assert_eq!(arrowed("down", 2, 3), Some(0));
-        assert_eq!(arrowed("left", 0, 3), Some(2));
-        assert_eq!(arrowed("up", 1, 3), Some(0));
-        assert_eq!(arrowed("home", 2, 3), Some(0));
-        assert_eq!(arrowed("end", 0, 3), Some(2));
-        assert_eq!(arrowed("enter", 0, 3), None);
-        assert_eq!(arrowed("right", 0, 0), None);
     }
 }
