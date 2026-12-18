@@ -31,6 +31,9 @@ pub enum BuiltIn {
     /// What a new profile opens on: bringing tabs from another browser,
     /// the default browser, the layout. Shown again by its command.
     Welcome,
+    /// What changed in each version, newest first: shown from the notice
+    /// an update brings, and by its command.
+    WhatsNew,
     /// A view of a mod shown as a page: its address names the mod and the
     /// view, as [`mod_page`] reads it.
     ModPage,
@@ -113,7 +116,7 @@ pub fn of_chrome(url: &str) -> Option<String> {
 }
 
 impl BuiltIn {
-    const ALL: [BuiltIn; 12] = [
+    const ALL: [BuiltIn; 13] = [
         BuiltIn::NewTab,
         BuiltIn::Settings,
         BuiltIn::History,
@@ -126,6 +129,7 @@ impl BuiltIn {
         BuiltIn::Apps,
         BuiltIn::Sessions,
         BuiltIn::Welcome,
+        BuiltIn::WhatsNew,
     ];
 
     /// The built-in page at `url`, if it is the address of one, whatever
@@ -174,6 +178,7 @@ impl BuiltIn {
             BuiltIn::Apps => "about:apps",
             BuiltIn::Sessions => "about:sessions",
             BuiltIn::Welcome => "about:welcome",
+            BuiltIn::WhatsNew => "about:whats-new",
             // Each has its own, after this.
             BuiltIn::ModPage => MOD_PAGE,
             // It is at every address that names no page.
@@ -195,6 +200,7 @@ impl BuiltIn {
             BuiltIn::Apps => "Apps",
             BuiltIn::Sessions => "Saved sessions",
             BuiltIn::Welcome => "Welcome",
+            BuiltIn::WhatsNew => "What's new",
             BuiltIn::ModPage => "Mod",
             BuiltIn::NoSuchPage => "No such page",
         }
@@ -222,6 +228,7 @@ mod tests {
         assert_eq!(BuiltIn::of("about:downloads"), Some(BuiltIn::Downloads));
         assert_eq!(BuiltIn::of("about:apps"), Some(BuiltIn::Apps));
         assert_eq!(BuiltIn::of("about:sessions"), Some(BuiltIn::Sessions));
+        assert_eq!(BuiltIn::of("About:Whats-New/"), Some(BuiltIn::WhatsNew));
         assert_eq!(
             BuiltIn::of(" About:Privacy-Report "),
             Some(BuiltIn::PrivacyReport)

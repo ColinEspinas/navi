@@ -199,6 +199,7 @@ fn fate(command: Command, peeking: bool, app: bool) -> Fate {
         | Command::ClearBrowsingData
         | Command::ShowApps
         | Command::ShowWelcome
+        | Command::ShowWhatsNew
         // A mini window has no space of its own to save or open into.
         | Command::SaveSession
         | Command::OpenSession

@@ -602,11 +602,25 @@ impl SettingsPage {
             ),
             _ => None,
         };
+        let on_intent = self.on_intent.clone();
+        let whats_new = Button::new("whats-new")
+            .label("What's new")
+            .variant(ButtonVariant::Ghost)
+            .size(ButtonSize::Sm)
+            .shape(Shape::Rounded)
+            .on_click(move |_, window, cx| {
+                on_intent(Intent::Run(Command::ShowWhatsNew), window, cx)
+            });
         let mut rows = vec![
             SettingRow::new(
                 format!("Navi {}", updater::Version::current()),
                 status.says(),
-                div().children(action),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(tokens::SPACE_2))
+                    .child(whats_new)
+                    .children(action),
             )
             .problem(status.problem()),
         ];

@@ -32,6 +32,9 @@ const PROFILE: &str = "profile";
 const NOTES: &str = "notes.json";
 /// The engine's log of the run before, beside that of this one.
 const LAST_ENGINE_LOG: &str = "engine.last.log";
+/// The version of the browser that last ran on the profile, for the next
+/// to tell whether it was updated.
+const LAST_VERSION: &str = "last-version.json";
 
 /// Names another directory to use as the profile, for trying things out
 /// without touching one's own tabs and history.
@@ -44,6 +47,10 @@ pub struct Profile {
     /// The profile was made by this start: the main window opens on the
     /// welcome, once.
     welcome_due: AtomicBool,
+    /// The profile was made by this start.
+    made_now: bool,
+    /// The version that runs was noted as the profile's last, this run.
+    version_noted: AtomicBool,
     /// What each file was last written with, by its name: see `save`.
     written: Mutex<HashMap<String, Written>>,
 }
@@ -82,6 +89,8 @@ impl Profile {
             directory,
             for_trying,
             welcome_due: AtomicBool::new(new),
+            made_now: new,
+            version_noted: AtomicBool::new(false),
             written: Mutex::default(),
         })
     }
@@ -91,6 +100,34 @@ impl Profile {
     /// there before.
     pub fn take_welcome(&self) -> bool {
         self.welcome_due.swap(false, Ordering::Relaxed)
+    }
+
+    /// Whether to tell the user the browser was updated to `running`, the
+    /// version that runs: `true` once in a run, when the profile last ran
+    /// an older version or one that kept none, never on a profile this
+    /// start made (see [`browser_core::whats_new::tells_update`]). The
+    /// first call notes `running` as the version the profile last ran.
+    pub fn take_update(&self, running: &str) -> bool {
+        /// What the file keeps.
+        #[derive(serde::Serialize, serde::Deserialize)]
+        struct LastVersion {
+            version: String,
+        }
+        if self.version_noted.swap(true, Ordering::Relaxed) {
+            return false;
+        }
+        let last = self
+            .load::<LastVersion>(LAST_VERSION)
+            .map(|last| last.version);
+        if last.as_deref() != Some(running) {
+            self.save(
+                LAST_VERSION,
+                &LastVersion {
+                    version: running.to_string(),
+                },
+            );
+        }
+        browser_core::whats_new::tells_update(last.as_deref(), running, self.made_now)
     }
 
     /// Where the web engine keeps what belongs to it: cookies, cache, site data.
@@ -518,6 +555,8 @@ mod tests {
             directory: folder.path().to_path_buf(),
             for_trying: true,
             welcome_due: AtomicBool::new(false),
+            made_now: false,
+            version_noted: AtomicBool::new(false),
             written: Mutex::default(),
         };
         // A new profile keeps none.
@@ -629,6 +668,28 @@ mod tests {
     }
 
     #[test]
+    fn an_update_is_told_once_and_never_on_a_new_profile() {
+        let folder = tempfile::tempdir().expect("folder");
+        // A new profile is welcomed, not told of an update.
+        let new = Profile::at(folder.path().to_path_buf(), true).expect("profile");
+        assert!(!new.take_update("0.1.0"));
+        write(&folder.path().join("settings.json"));
+        // The same version again: nothing.
+        let again = Profile::at(folder.path().to_path_buf(), true).expect("profile");
+        assert!(!again.take_update("0.1.0"));
+        // A later one: told once in the run, and not at the next start.
+        let updated = Profile::at(folder.path().to_path_buf(), true).expect("profile");
+        assert!(updated.take_update("0.2.0"));
+        assert!(!updated.take_update("0.2.0"));
+        let after = Profile::at(folder.path().to_path_buf(), true).expect("profile");
+        assert!(!after.take_update("0.2.0"));
+        // A profile kept by a browser that noted no version was updated.
+        fs::remove_file(folder.path().join(LAST_VERSION)).expect("removed");
+        let older = Profile::at(folder.path().to_path_buf(), true).expect("profile");
+        assert!(older.take_update("0.2.0"));
+    }
+
+    #[test]
     fn a_profile_with_a_session_or_settings_is_never_welcomed() {
         for kept in ["session.json", "settings.json"] {
             let folder = tempfile::tempdir().expect("folder");
@@ -657,6 +718,8 @@ mod tests {
             directory: folder.path().to_path_buf(),
             for_trying: true,
             welcome_due: AtomicBool::new(false),
+            made_now: false,
+            version_noted: AtomicBool::new(false),
             written: Mutex::default(),
         };
         let engine = profile.engine_directory();

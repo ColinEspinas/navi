@@ -110,6 +110,7 @@ mod updating;
 mod user_check;
 mod web_app_install;
 mod welcome_page;
+mod whats_new;
 mod window_controls;
 mod window_placement;
 

@@ -213,6 +213,8 @@ pub enum Command {
     /// Shows the welcome a new profile opens on again: bringing tabs from
     /// another browser, the default browser, the layout.
     ShowWelcome,
+    /// Shows what changed in each version, on a page of its own.
+    ShowWhatsNew,
     /// Asks for a name and keeps the tabs of the space shown, or of every
     /// space of the window, as a saved session, to open again later.
     SaveSession,
@@ -356,6 +358,7 @@ impl Command {
         Command::ShowSiteSettings,
         Command::ShowCommands,
         Command::ShowWelcome,
+        Command::ShowWhatsNew,
         Command::RestartInSafeMode,
     ];
 
@@ -400,7 +403,7 @@ impl Command {
             NewPrivateWindow | NewMiniWindow | OpenInSpace | SplitView | UnsplitView
             | ToggleSidebar | FocusNextArea | FocusPreviousArea | FocusSidebar
             | ToggleFullScreen | ToggleChat | ShowCommands => CommandGroup::Window,
-            ToggleNotes | NewNote | ExportNotes => CommandGroup::Tools,
+            ToggleNotes | NewNote | ExportNotes | ShowWelcome | ShowWhatsNew => CommandGroup::Tools,
             // What is left opens a page or a panel of the browser's own.
             _ => CommandGroup::Tools,
         }
@@ -494,6 +497,7 @@ impl Command {
             Command::CapturePage => "Capture page",
             Command::ShareQrCode => "Share as QR code",
             Command::ShowWelcome => "Show welcome",
+            Command::ShowWhatsNew => "What's new",
             Command::SaveSession => "Save tabs as session…",
             Command::OpenSession => "Open session…",
             Command::ShowSessions => "Saved sessions",
@@ -525,5 +529,6 @@ mod tests {
         assert_eq!(Command::ToggleSidebar.group(), CommandGroup::Window);
         assert_eq!(Command::ShowHistory.group(), CommandGroup::Tools);
         assert_eq!(Command::OpenSettings.group(), CommandGroup::Tools);
+        assert_eq!(Command::ShowWhatsNew.group(), CommandGroup::Tools);
     }
 }

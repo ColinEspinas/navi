@@ -1475,6 +1475,8 @@ mod tests {
         Command::ShareQrCode,
         // Seen once, on a new profile.
         Command::ShowWelcome,
+        // Shown from the notice of an update.
+        Command::ShowWhatsNew,
         // Off until the user turns summaries on; the peek's head has its
         // button.
         Command::SummarizePeek,

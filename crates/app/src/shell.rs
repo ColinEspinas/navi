@@ -231,6 +231,14 @@ const NOTICE_TIME: Duration = Duration::from_millis(1500);
 /// toasts do.
 const MOD_NOTICE_TIME: Duration = Duration::from_millis(3000);
 const MOD_TOAST_TIME: Duration = Duration::from_millis(5000);
+/// How long a notice of the browser's about the window stays: it comes as
+/// the window opens, while the user's eyes are still on their pages.
+const WINDOW_NOTICE_TIME: Duration = Duration::from_millis(10_000);
+/// How long after the main window opens it tells of an update: once its
+/// pages are drawn, so that the notice is not lost among them.
+const UPDATE_TOLD_AFTER: Duration = Duration::from_millis(1500);
+/// The version that runs, as the profile notes it.
+const RUNNING_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// What was just done about a tab's page, told over it for a moment: its
 /// new zoom, or that its address was copied.
@@ -247,18 +255,31 @@ struct PageNotice {
     /// Which notice this is: each one starts the wait over.
     turn: u64,
     showing: bool,
-    /// What a mod's view offers to do about it: the label of its button,
-    /// and the views to tell when it is pressed, of which the mod's.
-    action: Option<(SharedString, gpui::WeakEntity<ModViews>, String)>,
+    /// What it offers to do about it: the label of its button, and what
+    /// the button does.
+    action: Option<(SharedString, NoticeDoes)>,
+    /// It is about the window and not a page: it is told over whatever is
+    /// in view, and stays as the user goes from tab to tab.
+    of_window: bool,
+}
+
+/// What the button of a notice does.
+enum NoticeDoes {
+    /// Tells the views of a mod, of which the mod's, that it was pressed.
+    Mod(gpui::WeakEntity<ModViews>, String),
+    /// Runs a command of the browser's.
+    Run(Command),
 }
 
 impl PageNotice {
     /// Whether it is told over `in_view`, the tab in view, if any: over its
     /// own tab, or over what took the place of its tab, gone since it was
     /// told. A page that asks before it closes goes only once it agreed,
-    /// after the notice was told.
+    /// after the notice was told. One about the window is over any.
     fn is_over(&self, in_view: Option<TabId>, session: &Session) -> bool {
-        self.tab == in_view || self.tab.is_some_and(|tab| session.tab(tab).is_none())
+        self.of_window
+            || self.tab == in_view
+            || self.tab.is_some_and(|tab| session.tab(tab).is_none())
     }
 }
 
@@ -834,6 +855,7 @@ impl Shell {
         let engine = shared.engine().clone();
         let mut app = None;
         let mut welcomed = false;
+        let mut updated = false;
         let session = match kind {
             // An app's window starts where the app does.
             WindowKind::App(id) => {
@@ -862,8 +884,10 @@ impl Shell {
                     let mut session = shared
                         .profile()
                         .load_session(shared.settings().restore_tabs, shared.tab_ids());
-                    // A new profile opens on the welcome.
+                    // A new profile opens on the welcome; one the browser
+                    // was updated on is told so, once.
                     welcomed = welcoming::greet(&mut session, shared.profile());
+                    updated = shared.profile().take_update(RUNNING_VERSION) && !welcomed;
                     session
                 }
             },
@@ -1183,6 +1207,21 @@ impl Shell {
         } else {
             shell.settle(window, cx);
         }
+        if updated {
+            cx.spawn(async move |shell, cx| {
+                cx.background_executor().timer(UPDATE_TOLD_AFTER).await;
+                // The window may have closed meanwhile.
+                let _ = shell.update(cx, |shell, cx| {
+                    shell.tell_window_notice(
+                        format!("Updated to {RUNNING_VERSION}"),
+                        "What's new",
+                        Command::ShowWhatsNew,
+                        cx,
+                    );
+                });
+            })
+            .detach();
+        }
         shell
     }
 
@@ -1359,6 +1398,7 @@ impl Shell {
             Command::ShowPrivacyReport => self.show(BuiltIn::PrivacyReport),
             Command::ShowApps => self.show(BuiltIn::Apps),
             Command::ShowWelcome => self.show_welcome(cx),
+            Command::ShowWhatsNew => self.show(BuiltIn::WhatsNew),
             Command::SaveSession | Command::OpenSession | Command::ShowSessions => {
                 self.run_put_aside(command, cx)
             }
@@ -3957,8 +3997,7 @@ impl Shell {
         let action = action.map(|label| {
             (
                 SharedString::from(label.to_string()),
-                views.downgrade(),
-                id.to_string(),
+                NoticeDoes::Mod(views.downgrade(), id.to_string()),
             )
         });
         let time = if action.is_some() {
@@ -3983,7 +4022,35 @@ impl Shell {
         tab: Option<TabId>,
         text: impl Into<SharedString>,
         keys: Option<SharedString>,
-        action: Option<(SharedString, gpui::WeakEntity<ModViews>, String)>,
+        action: Option<(SharedString, NoticeDoes)>,
+        time: Duration,
+        cx: &mut Context<Self>,
+    ) {
+        self.tell_notice(tab, text, keys, action, false, time, cx);
+    }
+
+    /// Tells a notice of the browser's about the window, over
+    /// whatever is in view, with a button that runs `command`.
+    fn tell_window_notice(
+        &mut self,
+        text: impl Into<SharedString>,
+        label: &'static str,
+        command: Command,
+        cx: &mut Context<Self>,
+    ) {
+        let action = Some((SharedString::from(label), NoticeDoes::Run(command)));
+        let tab = self.session.in_view_id();
+        self.tell_notice(tab, text, None, action, true, WINDOW_NOTICE_TIME, cx);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn tell_notice(
+        &mut self,
+        tab: Option<TabId>,
+        text: impl Into<SharedString>,
+        keys: Option<SharedString>,
+        action: Option<(SharedString, NoticeDoes)>,
+        of_window: bool,
         time: Duration,
         cx: &mut Context<Self>,
     ) {
@@ -3998,6 +4065,7 @@ impl Shell {
             turn,
             showing: true,
             action,
+            of_window,
         });
         cx.notify();
         cx.spawn(async move |shell, cx| {
@@ -4775,20 +4843,33 @@ impl Render for Shell {
                 text: notice.text.clone(),
                 keys: notice.keys.clone(),
                 showing: notice.showing,
-                action: notice.action.as_ref().map(|(label, views, id)| {
+                action: notice.action.as_ref().map(|(label, does)| {
                     let turn = notice.turn;
                     let shell = cx.weak_entity();
-                    let (views, id) = (views.clone(), id.clone());
-                    NoticeAction {
-                        label: label.clone(),
-                        run: Rc::new({
+                    let run: crate::page_area::NoticeHandler = match does {
+                        NoticeDoes::Mod(views, id) => {
+                            let (views, id) = (views.clone(), id.clone());
                             let shell = shell.clone();
-                            move |_, cx| {
+                            Rc::new(move |_, cx| {
                                 let _ = views.update(cx, |views, cx| views.toast_action(&id, cx));
                                 let _ =
                                     shell.update(cx, |shell, cx| shell.put_notice_away(turn, cx));
-                            }
-                        }),
+                            })
+                        }
+                        NoticeDoes::Run(command) => {
+                            let command = *command;
+                            let shell = shell.clone();
+                            Rc::new(move |window, cx| {
+                                let _ = shell.update(cx, |shell, cx| {
+                                    shell.put_notice_away(turn, cx);
+                                    shell.run(command, window, cx);
+                                });
+                            })
+                        }
+                    };
+                    NoticeAction {
+                        label: label.clone(),
+                        run,
                         close: Rc::new({
                             let shell = shell.clone();
                             move |_, cx| {
@@ -5147,6 +5228,9 @@ impl Render for Shell {
             }
             Some((_, Some(BuiltIn::Welcome))) => {
                 Content::BuiltIn(self.welcome_page(shared, on_intent.clone()))
+            }
+            Some((_, Some(BuiltIn::WhatsNew))) => {
+                Content::BuiltIn(crate::whats_new::WhatsNewPage::new().into_any_element())
             }
             Some((tab, Some(BuiltIn::NoSuchPage))) => Content::BuiltIn(
                 crate::no_such_page::NoSuchPage::new(tab.url(), on_intent.clone())

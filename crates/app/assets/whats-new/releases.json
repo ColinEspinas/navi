@@ -1,0 +1,55 @@
+{
+  "releases": [
+    {
+      "version": "0.1.0",
+      "date": "2026-12-18",
+      "items": [
+        {
+          "title": "Pick tabs together",
+          "line": "Ctrl or Shift and a click picks several tabs. Their menu and a drag act on all of them.",
+          "image": ""
+        },
+        {
+          "title": "Splits in the sidebar",
+          "line": "Drag to reorder a split's tabs, join a split or leave it. Hold Alt to move the whole split.",
+          "image": ""
+        },
+        {
+          "title": "Drop a tab on a split",
+          "line": "It joins the split beside the pane you drop it on.",
+          "image": ""
+        },
+        {
+          "title": "Split view offers your tabs",
+          "line": "A new pane lists the open tabs to put beside the page.",
+          "image": ""
+        },
+        {
+          "title": "Shortcuts follow the pointer",
+          "line": "A tab's shortcut acts on the tab under the pointer, not only the active one.",
+          "image": ""
+        },
+        {
+          "title": "Arc's shortcuts",
+          "line": "Ctrl+S folds the sidebar, Alt+1–9 picks a space, Alt+Shift+↓/↑ steps through tabs. A Mac has Arc's own.",
+          "image": ""
+        },
+        {
+          "title": "Calmer resize handles",
+          "line": "They show once the pointer rests on an edge. Double-click one to reset the size.",
+          "image": ""
+        },
+        {
+          "title": "Built-in pages scroll anywhere",
+          "line": "Scroll from anywhere on the page, with a scrollbar at the window's edge.",
+          "image": ""
+        },
+        {
+          "title": "A neater capture card",
+          "line": "The picture sits inside the card's rounded edge.",
+          "image": ""
+        }
+      ]
+    }
+  ]
+}
