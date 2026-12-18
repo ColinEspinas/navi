@@ -1668,12 +1668,16 @@ impl Shell {
             Intent::DismissSitePanel => self.site_panel = None,
             Intent::ResetSiteZoom => self.with_page(|pages, tab| pages.zoom(tab, Zoom::Reset)),
             Intent::ChangeSite(url, choices) => {
+                let before = self.browser.read(cx).site_settings().choices(&url);
                 self.browser.update(cx, |browser, cx| {
                     browser.set_site_choices(&url, choices, cx)
                 });
                 // What the page already loaded stays as it is: it is loaded
-                // again, under the new choices.
-                self.with_page(|pages, tab| pages.reload(tab, false));
+                // again, under the new choices, when they count only from
+                // a load.
+                if before.reload_for(&choices) {
+                    self.with_page(|pages, tab| pages.reload(tab, false));
+                }
             }
             Intent::SetPermission(url, permission, decision) => {
                 self.browser.update(cx, |browser, cx| {
@@ -1785,7 +1789,7 @@ impl Shell {
             Intent::AnswerPermission(request, answer) => {
                 self.answer_permission(request, answer, cx)
             }
-            Intent::OpenTabMenu(tab, at) => self.open_tab_menu(tab, at),
+            Intent::OpenTabMenu(tab, at) => self.open_tab_menu(tab, at, cx),
             Intent::Folder(asked) => return self.on_folder(asked, window, cx),
             Intent::Live(asked) => return self.on_live(asked, window, cx),
             Intent::TabName(asked) => return self.on_tab_name(asked, window, cx),
@@ -3497,7 +3501,7 @@ impl Shell {
 
     /// Opens the menu of a tab, where the user pointed at it: of all the
     /// tabs picked with it, when it is picked with others.
-    fn open_tab_menu(&mut self, tab: TabId, at: Point<Pixels>) {
+    fn open_tab_menu(&mut self, tab: TabId, at: Point<Pixels>, cx: &App) {
         if self.open_picked_menu(tab, at) {
             return;
         }
@@ -3515,6 +3519,24 @@ impl Shell {
             && let Some(last) = groups.last_mut()
         {
             last.insert(0, tab_menu::sound(self.is_muted(tab)));
+        }
+        // Keeping its site awake goes after putting it to sleep.
+        let wakefulness = self.session.tab(tab).and_then(|about| {
+            let kept = self
+                .browser
+                .read(cx)
+                .site_settings()
+                .kept_awake(about.url());
+            tab_menu::wakefulness(about, kept)
+        });
+        if let Some(item) = wakefulness
+            && let Some(last) = groups.last_mut()
+        {
+            let after_sleep = last
+                .iter()
+                .position(|item| item.action == Action::SleepTab)
+                .map_or(0, |at| at + 1);
+            last.insert(after_sleep, item);
         }
         // Capturing and sharing come before putting to sleep and closing.
         if let Some(about) = self.session.tab(tab) {
@@ -3608,6 +3630,15 @@ impl Shell {
             Action::AddToFavorites => self.on_favorite(FavoriteAsk::Place(tab, None)),
             Action::RemoveFromFavorites => self.on_favorite(FavoriteAsk::Remove(tab, None)),
             Action::SleepTab => self.put_tab_to_sleep(tab, cx),
+            Action::KeepAwake(keep) => {
+                if let Some(url) = self.session.tab(tab).map(|tab| tab.url().to_string()) {
+                    let mut choices = self.browser.read(cx).site_settings().choices(&url);
+                    choices.keep_awake = keep;
+                    self.browser.update(cx, |browser, cx| {
+                        browser.set_site_choices(&url, choices, cx)
+                    });
+                }
+            }
             Action::ToggleMuted => self.toggle_muted(tab),
             Action::CloseTab => self.close_tab(tab),
             Action::MoveToSpace(space) => {

@@ -473,7 +473,8 @@ impl SettingsPage {
                     SettingRow::new(
                         "Put tabs to sleep",
                         "Unload tabs you haven't used for this long. Tabs playing sound, \
-                         downloading or holding typed text stay loaded.",
+                         downloading or holding typed text stay loaded, and so do sites you \
+                         keep awake.",
                         sleep,
                     ),
                     SettingRow::new(

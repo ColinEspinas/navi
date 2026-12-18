@@ -234,6 +234,19 @@ pub fn sound(muted: bool) -> Item {
     Item::new(if muted { "Unmute" } else { "Mute" }, Action::ToggleMuted)
 }
 
+/// The action that keeps the tab's site awake, or lets it sleep again:
+/// placed by the shell, which knows the site settings, after putting the
+/// tab to sleep. Only a site of the web has tabs to keep awake; a private
+/// tab leaves nothing of its site in the profile.
+pub fn wakefulness(tab: &Tab, kept_awake: bool) -> Option<Item> {
+    let url = tab.url();
+    let web = url.starts_with("https://") || url.starts_with("http://");
+    (web && tab.built_in().is_none() && !tab.is_private()).then(|| match kept_awake {
+        true => Item::new("Let it sleep", Action::KeepAwake(false)),
+        false => Item::new("Keep awake", Action::KeepAwake(true)),
+    })
+}
+
 /// The actions for a favorite: of every space, it moves to none and is
 /// split with none.
 fn favorite_groups(session: &Session, tab: &Tab) -> Vec<Vec<Item>> {
@@ -429,6 +442,27 @@ mod tests {
             groups[1],
             [Item::new("Move to Work", Action::MoveToSpace(work))]
         );
+    }
+
+    #[test]
+    fn a_site_of_the_web_is_kept_awake_or_let_sleep_from_its_tab() {
+        let (mut session, tabs) = session_of(&["https://example.org/", BuiltIn::Settings.url()]);
+        let private = session.open_private("https://secret.example/", Placement::End, true);
+        let item = |tab: TabId, kept: bool| {
+            let tab = session.tab(tab).expect("a tab of the session");
+            wakefulness(tab, kept).map(|item| (item.label.to_string(), item.action))
+        };
+        assert_eq!(
+            item(tabs[0], false),
+            Some(("Keep awake".to_string(), Action::KeepAwake(true)))
+        );
+        assert_eq!(
+            item(tabs[0], true),
+            Some(("Let it sleep".to_string(), Action::KeepAwake(false)))
+        );
+        // A built-in page has no site; a private tab keeps none.
+        assert_eq!(item(tabs[1], false), None);
+        assert_eq!(item(private, false), None);
     }
 
     #[test]

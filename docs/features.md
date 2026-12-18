@@ -327,6 +327,12 @@ version see the [README](../README.md); for how it is built, see
   tab, awake or asleep. "Put tab to sleep", in the command bar or a tab's
   menu, puts one to sleep at once; the tab in view goes to the one after it
   first. One that would lose something stays awake, and says so.
+- A site can be kept awake: "Keep tabs awake" in its site settings, or
+  "Keep awake" in the menu of one of its tabs ("Let it sleep" undoes it).
+  Its tabs then never go to sleep by themselves, in any space or window;
+  the user can still put one to sleep, and one asleep wakes as any other
+  when it is gone to. It is kept with the site's other settings, in the
+  profile; a private tab's menu does not offer it.
 - Tabs are archived by themselves: a tab not seen for as long as Settings →
   General → "Archive tabs after" says (never, 12 hours, a day, a week or a
   month) is closed and kept in the archive. A new profile archives after a
@@ -732,7 +738,8 @@ version see the [README](../README.md); for how it is built, see
   settings, set for the site's origins in every request context the pages
   use; autoplay, "Block sound" (Chromium's rule: what plays by itself
   starts muted) or "Block" (nothing starts before the user interacts with
-  the page, by a script run in each document of the site); and Ask, Allow
+  the page, by a script run in each document of the site); whether its
+  tabs are kept awake (see the tabs that sleep); and Ask, Allow
   or Block for notifications, the camera, the microphone and the location,
   the decisions the prompt keeps. A change to JavaScript, pop-ups or
   autoplay loads the page again. "Clear site data" asks once more in place,

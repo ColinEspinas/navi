@@ -93,6 +93,9 @@ pub enum Action {
     UninstallApp,
     /// Puts the tab to sleep: its page closes until it is gone to again.
     SleepTab,
+    /// Keeps the tabs of the tab's site from sleeping by themselves, or
+    /// lets them sleep again.
+    KeepAwake(bool),
     /// Mutes the tab, or lets it be heard again.
     ToggleMuted,
     CloseTab,

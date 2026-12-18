@@ -1,10 +1,11 @@
 //! What the user chose for a site beyond its permissions: whether its pages
-//! run JavaScript, open pop-ups by themselves, start playing by themselves.
+//! run JavaScript, open pop-ups by themselves, start playing by themselves,
+//! and whether its tabs are put to sleep.
 //!
 //! A site the user chose nothing for has the defaults: JavaScript runs,
-//! pop-ups a page opens by itself are blocked, and what plays by itself
-//! does so without sound. Only what differs from that is kept, in the
-//! profile.
+//! pop-ups a page opens by itself are blocked, what plays by itself does so
+//! without sound, and its tabs sleep as the others do. Only what differs
+//! from that is kept, in the profile.
 
 use crate::address;
 use serde::{Deserialize, Serialize};
@@ -43,6 +44,9 @@ pub struct SiteChoices {
     /// Its pages may open pop-ups by themselves.
     pub popups: bool,
     pub autoplay: Autoplay,
+    /// Its tabs never go to sleep by themselves, however long they go
+    /// unseen. The user may still put one to sleep.
+    pub keep_awake: bool,
 }
 
 impl Default for SiteChoices {
@@ -51,6 +55,7 @@ impl Default for SiteChoices {
             javascript: true,
             popups: false,
             autoplay: Autoplay::default(),
+            keep_awake: false,
         }
     }
 }
@@ -69,7 +74,17 @@ impl SiteChoices {
         if self.autoplay == Autoplay::Block {
             said.push("Autoplay blocked");
         }
+        if self.keep_awake {
+            said.push("Kept awake");
+        }
         said.join(" · ")
+    }
+
+    /// Whether going from these choices to `to` changes what a page loaded
+    /// already follows only once it loads again: JavaScript, pop-ups and
+    /// autoplay do; keeping the site awake does not.
+    pub fn reload_for(&self, to: &SiteChoices) -> bool {
+        (self.javascript, self.popups, self.autoplay) != (to.javascript, to.popups, to.autoplay)
     }
 }
 
@@ -115,6 +130,11 @@ impl SiteSettings {
     /// The sites with choices of their own, in the order of the alphabet.
     pub fn sites(&self) -> impl Iterator<Item = &str> {
         self.sites.keys().map(String::as_str)
+    }
+
+    /// Whether the tabs of the site of `url` are kept awake.
+    pub fn kept_awake(&self, url: &str) -> bool {
+        self.choices(url).keep_awake
     }
 
     /// The sites where nothing plays by itself.
@@ -185,11 +205,54 @@ mod tests {
             javascript: false,
             popups: true,
             autoplay: Autoplay::Block,
+            keep_awake: true,
         };
         assert_eq!(
             choices.summary(),
-            "JavaScript off · Pop-ups allowed · Autoplay blocked"
+            "JavaScript off · Pop-ups allowed · Autoplay blocked · Kept awake"
         );
+    }
+
+    #[test]
+    fn keeping_a_site_awake_needs_no_reload_and_the_other_choices_do() {
+        let before = SiteChoices::default();
+        let awake = SiteChoices {
+            keep_awake: true,
+            ..before
+        };
+        assert!(!before.reload_for(&awake));
+        assert!(!awake.reload_for(&before));
+        for changed in [
+            SiteChoices {
+                javascript: false,
+                ..awake
+            },
+            SiteChoices {
+                popups: true,
+                ..awake
+            },
+            SiteChoices {
+                autoplay: Autoplay::Block,
+                ..awake
+            },
+        ] {
+            assert!(awake.reload_for(&changed), "{changed:?}");
+        }
+    }
+
+    #[test]
+    fn a_site_is_kept_awake_whatever_its_page() {
+        let mut settings = SiteSettings::default();
+        settings.set(
+            "https://www.example.com/inbox",
+            SiteChoices {
+                keep_awake: true,
+                ..SiteChoices::default()
+            },
+        );
+        assert!(settings.kept_awake("https://example.com/sent"));
+        assert!(!settings.kept_awake("https://other.example/"));
+        assert_eq!(settings.sites().collect::<Vec<_>>(), ["example.com"]);
     }
 
     #[test]
@@ -224,12 +287,13 @@ mod tests {
                 javascript: false,
                 popups: true,
                 autoplay: Autoplay::Block,
+                keep_awake: true,
             },
         );
         let saved = serde_json::to_string(&settings).expect("choices that save");
         assert_eq!(
             saved,
-            r#"{"sites":{"example.com":{"javascript":false,"popups":true,"autoplay":"block"}}}"#
+            r#"{"sites":{"example.com":{"javascript":false,"popups":true,"autoplay":"block","keep-awake":true}}}"#
         );
         assert_eq!(
             serde_json::from_str::<SiteSettings>(&saved).ok(),
@@ -239,5 +303,6 @@ mod tests {
         let read: SiteSettings =
             serde_json::from_str(r#"{"sites":{"a.example":{"popups":true}}}"#).expect("loads");
         assert!(read.choices("a.example").javascript);
+        assert!(!read.kept_awake("a.example"));
     }
 }
