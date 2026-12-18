@@ -21,8 +21,9 @@ use fndn::{
     IconName, Popover, Shape, Switch, SwitchSize, tokens,
 };
 use gpui::{
-    App, IntoElement, ParentElement as _, Pixels, RenderOnce, SharedString, Styled as _, Window,
-    div, point, prelude::FluentBuilder as _, px,
+    App, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement as _,
+    Pixels, RenderOnce, SharedString, Styled as _, Window, div, point, prelude::FluentBuilder as _,
+    px,
 };
 
 /// As wide as the blocker's panel, which opens from the same field.
@@ -99,7 +100,7 @@ fn name(code: &str) -> &str {
 }
 
 impl RenderOnce for TranslateButton {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.theme().colors();
         let Self {
             here,
@@ -119,6 +120,17 @@ impl RenderOnce for TranslateButton {
             }
         };
         let toggle_panel = act(Act::TogglePanel);
+        // Pressing outside the open panel closes it, and the button is
+        // outside it: what the panel was when the button was pressed says
+        // whether releasing it opens the panel, as with the blocker's.
+        let panel_open = here.panel_open;
+        let pressed_open = window.use_keyed_state("translate-here-press", cx, |_, _| false);
+        let note_press = {
+            let pressed_open = pressed_open.clone();
+            move |_: &MouseDownEvent, _: &mut Window, cx: &mut App| {
+                pressed_open.update(cx, |was_open, _| *was_open = panel_open);
+            }
+        };
         // fndn's button inside a field, as reader view's: ghost, the
         // smallest, quiet until the pointer is on it, pressed while the page
         // is translated or its panel open.
@@ -140,7 +152,11 @@ impl RenderOnce for TranslateButton {
                     None::<SharedString>,
                 )
             })
-            .on_click(move |_, window, cx| toggle_panel(window, cx));
+            .on_click(move |_, window, cx| {
+                if !*pressed_open.read(cx) {
+                    toggle_panel(window, cx)
+                }
+            });
 
         let status: SharedString = match here.status {
             Status::Original => format!("{from} to {to}.").into(),
@@ -238,6 +254,14 @@ impl RenderOnce for TranslateButton {
             .children(rows.into_iter().flatten())
             .child(footer);
 
-        div().relative().flex_none().child(button).child(panel)
+        div()
+            .relative()
+            .flex_none()
+            .child(
+                div()
+                    .on_mouse_down(MouseButton::Left, note_press)
+                    .child(button),
+            )
+            .child(panel)
     }
 }

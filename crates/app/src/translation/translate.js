@@ -24,6 +24,9 @@
     'SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'CODE', 'PRE', 'KBD', 'SAMP',
     'TEXTAREA', 'INPUT', 'SELECT', 'OPTION', 'SVG', 'MATH', 'CANVAS', 'IFRAME',
     'VIDEO', 'AUDIO', 'OBJECT', 'EMBED', 'IMG', 'PICTURE', 'BR', 'HR', 'WBR',
+    // The title stays the page's own: the tab, the history and the session
+    // keep what the site called it.
+    'TITLE',
   ]);
   // Elements that sit inside a line of text: a unit holds them, and they
   // keep their place in its translation.
@@ -355,17 +358,6 @@
   };
 
   if (document.body) collect(document.body);
-  if (document.title) {
-    // The title is a unit of its own, out of view but read in the tab.
-    const title = document.querySelector('head > title');
-    if (title && title.firstChild && title.firstChild.nodeType === Node.TEXT_NODE) {
-      const id = ++translator.lastId;
-      const unit = { id, kind: 'text', node: title.firstChild, done: false, sent: false };
-      translator.units.set(id, unit);
-      translator.unitOf.set(unit.node, unit);
-      translator.queue.push(unit);
-    }
-  }
   mutations.observe(document.documentElement, {
     childList: true,
     subtree: true,
