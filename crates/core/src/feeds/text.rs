@@ -87,7 +87,9 @@ pub fn decode_entities(text: &str) -> String {
 
 /// `text` without its tags: what starts with `<` and a letter, `/`, `!`
 /// or `?` up to the next `>`. A `<` that starts no tag, as in "1 < 2",
-/// stays. A tag that does not end is dropped to the end.
+/// stays. A tag that does not end is dropped to the end. A tag that breaks
+/// the text, as `<br>` or `<p>`, leaves a space; one inside a word or a
+/// sentence, as `<b>`, leaves nothing.
 pub fn strip_tags(text: &str) -> String {
     let mut stripped = String::with_capacity(text.len());
     let mut rest = text;
@@ -105,9 +107,9 @@ pub fn strip_tags(text: &str) -> String {
         }
         match after.find('>') {
             Some(end) => {
-                // A tag stands between words as a space would: a line
-                // break between two words keeps them apart.
-                stripped.push(' ');
+                if breaks_text(&after[..end]) {
+                    stripped.push(' ');
+                }
                 rest = &after[end + 1..];
             }
             None => {
@@ -123,6 +125,49 @@ pub fn strip_tags(text: &str) -> String {
 /// none at either end.
 pub fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Whether the tag `inside` (what is between its `<` and `>`) breaks
+/// the text, as a line or a block does: words on each side of it stay
+/// apart.
+fn breaks_text(inside: &str) -> bool {
+    const BREAKING: &[&str] = &[
+        "br",
+        "p",
+        "div",
+        "li",
+        "ul",
+        "ol",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "hr",
+        "tr",
+        "td",
+        "th",
+        "table",
+        "blockquote",
+        "pre",
+        "section",
+        "article",
+        "header",
+        "footer",
+        "dt",
+        "dd",
+        "figure",
+        "figcaption",
+        "img",
+    ];
+    let name: String = inside
+        .trim_start_matches('/')
+        .chars()
+        .take_while(char::is_ascii_alphanumeric)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    name.is_empty() || BREAKING.contains(&name.as_str())
 }
 
 /// The words of a piece of HTML, as a row shows them: without tags, the
@@ -168,6 +213,13 @@ mod tests {
         assert_eq!(plain("line<br/>break"), "line break");
         assert_eq!(plain("  spread \n over\tlines "), "spread over lines");
         assert_eq!(plain("cut <a href"), "cut");
+        // Tags inside a sentence leave nothing: no space before a comma.
+        assert_eq!(
+            plain("Third <b>post</b>, in <i>it</i>"),
+            "Third post, in it"
+        );
+        assert_eq!(plain("<p>One</p><p>Two</p>"), "One Two");
+        assert_eq!(plain("a<!-- note -->b"), "a b");
     }
 
     #[test]
