@@ -197,6 +197,13 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // An action that moves the tabs, or makes them something else, is
+        // done with them: the selection is left. Reloading, muting or
+        // copying keeps it, to do more with the same tabs.
+        let done_with = !matches!(
+            action,
+            Action::ReloadTab | Action::ToggleMuted | Action::Copy { .. }
+        );
         match action {
             Action::ReloadTab => {
                 for tab in tabs {
@@ -294,6 +301,9 @@ impl Shell {
             }
             // The menu of tabs picked together offers no other.
             _ => {}
+        }
+        if done_with {
+            self.selection.clear();
         }
         self.settle(window, cx);
     }
