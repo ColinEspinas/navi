@@ -1,4 +1,4 @@
-//! Where the main window is on the screen, saved with its session, and
+//! Where a normal window is on the screen, saved with its session, and
 //! where it opens again at the next start: on the display it was on, as
 //! large as it was, maximized if it was, and always where it can be seen. A
 //! display unplugged since has it open in the middle of the main one.
@@ -28,7 +28,7 @@ pub fn of(window: &Window, cx: &App) -> WindowPlacement {
     }
 }
 
-/// Where the main window opens, from where it was, `placement`: on the
+/// Where a normal window opens, from where it was, `placement`: on the
 /// display it was on, kept in sight there, or else in the middle of the
 /// main display; `usual` large in the middle of it when it is not known. It
 /// is never smaller than `least`, unless the display is.

@@ -427,7 +427,7 @@ impl Shell {
     }
 
     /// Opens the address of the page of an app's window in a tab of the
-    /// main window. The app's window stays as it is.
+    /// window in front. The app's window stays as it is.
     pub(super) fn open_app_page_in_browser(&mut self, cx: &mut Context<Self>) {
         let urls: Vec<String> = self
             .session
@@ -436,7 +436,7 @@ impl Shell {
             .map(|tab| vec![tab.url().to_string()])
             .unwrap_or_default();
         let browser = self.browser.clone();
-        cx.defer(move |cx| browser::open_in_main_window(&browser, urls, cx));
+        cx.defer(move |cx| browser::open_in_front_window(&browser, urls, cx));
     }
 
     /// Opens the menu of an app's window, at `at`. It settles the shell,

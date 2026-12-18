@@ -1,0 +1,232 @@
+//! The normal windows together: the part of the session they share, which
+//! of them holds the page of each pinned tab and favorite, the order they
+//! were last in front, and what each last gave of itself to be saved.
+//!
+//! Each window keeps its own session, with a copy of the shared part. As a
+//! window settles, it claims the pinned tabs and favorites it has awake
+//! (the window that held their pages gives them up, and the pages come
+//! over), then publishes its copy when it differs from the browser's: every
+//! other normal window follows it at once. A window that follows, or gives
+//! a page up, neither claims nor publishes as it settles: it has the
+//! browser's copy already. See `docs/architecture.md`.
+
+use super::{Browser, Restored, WindowKind};
+use crate::{pages::Released, shell::Shell};
+use browser_core::{
+    TabId,
+    session::{SessionSnapshot, Shared, WindowPlacement, WindowSnapshot},
+    windows::{Holders, WindowKey},
+};
+use gpui::{App, Entity, WindowHandle, WindowId};
+use std::collections::HashMap;
+
+/// What the browser keeps of the normal windows together.
+#[derive(Default)]
+pub(super) struct Together {
+    /// The shared part in force: `None` until a normal window opened.
+    shared: Option<Shared>,
+    /// Which window holds the page of each pinned tab and favorite.
+    holders: Holders,
+    /// What each normal window open last gave of itself to be saved.
+    given: HashMap<WindowId, WindowSnapshot>,
+    /// Counts the windows coming to the front: the one with the highest
+    /// count is the one in front.
+    fronts: u64,
+    /// A window publishes, or claims: the windows it has follow or give up
+    /// their pages, and neither claim nor publish themselves meanwhile.
+    busy: bool,
+    /// The windows saved as the browser was left were opened: past this,
+    /// a normal window asked for is one more beside them.
+    opened_saved: bool,
+}
+
+impl Together {
+    /// The count of the window coming to the front now.
+    pub(super) fn next_front(&mut self) -> u64 {
+        self.fronts += 1;
+        self.fronts
+    }
+}
+
+/// The key the holders know a window by.
+fn key_of(window: WindowId) -> WindowKey {
+    WindowKey(window.as_u64())
+}
+
+impl Browser {
+    /// The shared part in force, once a normal window opened.
+    pub fn shared(&self) -> Option<&Shared> {
+        self.together.shared.as_ref()
+    }
+
+    /// Whether a window publishes or claims: see [`Together::busy`].
+    pub fn is_sharing_busy(&self) -> bool {
+        self.together.busy
+    }
+
+    /// Whether the windows saved as the browser was left were opened.
+    pub fn opened_saved_windows(&self) -> bool {
+        self.together.opened_saved
+    }
+
+    /// The window `handle` came to the front.
+    pub fn window_came_forward(&mut self, handle: WindowHandle<Shell>) {
+        let front = self.together.next_front();
+        if let Some(open) = self.windows.iter_mut().find(|open| open.handle == handle) {
+            open.front = front;
+        }
+    }
+
+    /// The normal windows open, the one last in front first.
+    pub fn normal_windows(&self) -> Vec<WindowHandle<Shell>> {
+        let mut normal: Vec<_> = self
+            .windows
+            .iter()
+            .filter(|open| open.kind == WindowKind::Normal)
+            .collect();
+        normal.sort_by_key(|open| std::cmp::Reverse(open.front));
+        normal.iter().map(|open| open.handle).collect()
+    }
+
+    /// The normal window last in front, while one is open: the window the
+    /// user is in, of those with tabs. What has no window of its own goes
+    /// there: links from other programs, the pages a mini window lets go
+    /// of, the AI tools' calls that name none.
+    pub fn front_window(&self) -> Option<WindowHandle<Shell>> {
+        self.normal_windows().first().copied()
+    }
+
+    /// The window `handle` gives what is saved of it, at `placement` on the
+    /// screen, and the session is written with it.
+    pub fn window_saved(
+        &mut self,
+        handle: WindowHandle<Shell>,
+        mut snapshot: WindowSnapshot,
+        placement: Option<WindowPlacement>,
+    ) {
+        snapshot.window = placement;
+        self.together.given.insert(handle.window_id(), snapshot);
+        self.write_session();
+    }
+
+    /// Writes the session: every normal window open, the one last in front
+    /// first, with the shared part. Nothing is written before a normal
+    /// window gave itself: the browser started for an app has none.
+    pub(super) fn write_session(&self) {
+        let Some(shared) = &self.together.shared else {
+            return;
+        };
+        let windows: Vec<WindowSnapshot> = self
+            .normal_windows()
+            .iter()
+            .filter_map(|handle| self.together.given.get(&handle.window_id()).cloned())
+            .collect();
+        if windows.is_empty() {
+            return;
+        }
+        let snapshot = SessionSnapshot::of_windows(shared, &windows, Vec::new());
+        self.profile.save_session_snapshot(&snapshot);
+    }
+
+    /// The normal window `window` closed while others stay: it holds no
+    /// page any more, and is saved no more.
+    pub(super) fn forget_window(&mut self, window: WindowId) {
+        self.together.given.remove(&window);
+        self.together.holders.release_window(key_of(window));
+    }
+
+    /// The window holding the key `key`, while it is open.
+    fn window_by_key(&self, key: WindowKey) -> Option<WindowHandle<Shell>> {
+        self.windows
+            .iter()
+            .find(|open| key_of(open.handle.window_id()) == key)
+            .map(|open| open.handle)
+    }
+}
+
+/// Opens the windows saved as the browser was left, the one in front last
+/// so that it ends in front, each where it was. The one in front opens on
+/// `launch`, and welcomes a new profile.
+pub fn open_saved_windows(browser: &Entity<Browser>, launch: Vec<String>, cx: &mut App) {
+    browser.update(cx, |browser, _| browser.together.opened_saved = true);
+    let windows = {
+        let browser = browser.read(cx);
+        let restore = browser.settings().restore_tabs;
+        browser.profile().load_windows(restore, browser.tab_ids())
+    };
+    let count = windows.len();
+    let mut launch = Some(launch);
+    for (at, (session, placement)) in windows.into_iter().enumerate().rev() {
+        let front = at == 0;
+        let restored = Restored {
+            session,
+            placement,
+            greets: front,
+        };
+        let launch = match front {
+            true => launch.take().unwrap_or_default(),
+            false => Vec::new(),
+        };
+        super::open_window_with(browser, WindowKind::Normal, launch, Some(restored), cx);
+    }
+    if count > 1 {
+        log::info!("{count} windows opened as they were left");
+    }
+}
+
+/// The window `handle` wants the pages of `wanted`, the pinned tabs and
+/// favorites it has awake: those another window holds are given up there,
+/// and handed back with what that window knew of them, for this one to
+/// take in. A page that was not handed back, not having started or pages
+/// not moving here, is made again in this window.
+pub fn claim(
+    browser: &Entity<Browser>,
+    handle: WindowHandle<Shell>,
+    wanted: &[TabId],
+    cx: &mut App,
+) -> Vec<(TabId, Released)> {
+    let key = key_of(handle.window_id());
+    let taken = browser.update(cx, |browser, _| {
+        let taken = browser.together.holders.claim(key, wanted);
+        taken
+            .into_iter()
+            .filter_map(|(tab, from)| Some((tab, browser.window_by_key(from)?)))
+            .collect::<Vec<_>>()
+    });
+    if taken.is_empty() {
+        return Vec::new();
+    }
+    browser.update(cx, |browser, _| browser.together.busy = true);
+    let mut released = Vec::new();
+    for (tab, from) in taken {
+        let given = from.update(cx, |shell, window, cx| shell.give_up_page(tab, window, cx));
+        if let Ok(Some(page)) = given {
+            released.push((tab, page));
+        }
+    }
+    browser.update(cx, |browser, _| browser.together.busy = false);
+    released
+}
+
+/// The window `handle` changed the shared part to `shared`: it is the one
+/// in force, and every other normal window follows it.
+pub fn publish(
+    browser: &Entity<Browser>,
+    handle: WindowHandle<Shell>,
+    shared: Shared,
+    cx: &mut App,
+) {
+    let others: Vec<WindowHandle<Shell>> = browser.update(cx, |browser, _| {
+        browser.together.shared = Some(shared.clone());
+        browser.together.busy = true;
+        browser
+            .normal_windows()
+            .into_iter()
+            .filter(|other| *other != handle)
+            .collect()
+    });
+    for other in others {
+        let _ = other.update(cx, |shell, window, cx| shell.follow(&shared, window, cx));
+    }
+    browser.update(cx, |browser, _| browser.together.busy = false);
+}

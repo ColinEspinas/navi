@@ -37,7 +37,7 @@ const LOAD_TIMEOUT: Duration = Duration::from_secs(20);
 /// How often a page is looked at while it is waited for.
 const POLL: Duration = Duration::from_millis(100);
 
-const NO_WINDOW: &str = "The browser has no main window open.";
+const NO_WINDOW: &str = "The browser has no window open.";
 
 /// Where the answer to a call of the protocol is sent.
 type Answer = oneshot::Sender<Result<String, String>>;
@@ -62,13 +62,13 @@ pub fn answered(call: DevToolsCall, result: Result<String, String>) {
 /// What a tool works with.
 struct Driver {
     browser: WeakEntity<Browser>,
-    /// The window acted on: the main window when none is named.
+    /// The window acted on: the window in front when none is named.
     window: Option<WindowHandle<Shell>>,
     engine: Rc<Engine>,
     cx: AsyncApp,
 }
 
-/// Carries out `call` in `window`, or in the main window when none is
+/// Carries out `call` in `window`, or in the window in front when none is
 /// named, and says what came of it.
 pub async fn run_in(
     browser: WeakEntity<Browser>,
@@ -230,7 +230,7 @@ pub enum Step {
 }
 
 impl Driver {
-    /// Runs `f` on the shell of the main window.
+    /// Runs `f` on the shell of the window acted on.
     fn shell<R>(
         &mut self,
         f: impl FnOnce(&mut Shell, &mut Window, &mut Context<Shell>) -> R,
@@ -239,7 +239,7 @@ impl Driver {
         let named = self.window;
         let handle = self
             .cx
-            .update(|cx| named.or_else(|| browser.read(cx).main_window()))
+            .update(|cx| named.or_else(|| browser.read(cx).front_window()))
             .ok_or(NO_WINDOW)?;
         handle
             .update(&mut self.cx, f)

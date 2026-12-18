@@ -16,7 +16,7 @@ pub enum Command {
     /// Opens a mini window: a small window of its own, on one page, with
     /// the command bar open to say which.
     NewMiniWindow,
-    /// Moves the page of the mini window it is run in to the main window,
+    /// Moves the page of the mini window it is run in to the window in front,
     /// as a tab of the space shown there, and closes the mini window.
     OpenInSpace,
     CloseTab,

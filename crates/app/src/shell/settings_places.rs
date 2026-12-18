@@ -41,7 +41,7 @@ impl Shell {
     }
 
     /// Opens the settings at `place`, chosen in the command bar. A mini
-    /// window has no room for them: the main window shows them, and comes
+    /// window has no room for them: the window in front shows them, and comes
     /// forward.
     pub(super) fn open_setting(
         &mut self,
@@ -52,7 +52,7 @@ impl Shell {
         if self.mini.is_on() {
             let browser = self.browser.clone();
             cx.defer(move |cx| {
-                let main = browser.read(cx).main_window();
+                let main = browser.read(cx).front_window();
                 if let Some(main) = main {
                     let _ = main.update(cx, |shell, window, cx| {
                         window.activate_window();

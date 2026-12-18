@@ -122,7 +122,7 @@ fn mobile_agent(agent: &str) -> String {
 }
 
 impl Shell {
-    /// Whether the window shows web panels: a main window does.
+    /// Whether the window shows web panels: a normal window does.
     fn shows_web_panels(&self) -> bool {
         !self.session.is_private() && !self.mini.is_on()
     }

@@ -38,7 +38,7 @@ pub(super) struct Welcoming {
     bookmarks: bool,
 }
 
-/// Opens the welcome in `session`, the main window's, when `profile` was
+/// Opens the welcome in `session`, the window in front's, when `profile` was
 /// made by this start. Says whether it did.
 pub(super) fn greet(session: &mut Session, profile: &BrowserProfile) -> bool {
     if !profile.take_welcome() {

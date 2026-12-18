@@ -91,7 +91,7 @@ pub enum Action {
     PanelMobile(bool),
     /// Takes the web panel the menu is about away.
     RemovePanel,
-    /// Opens the address of the app window's page in the main window.
+    /// Opens the address of the app window's page in the window in front.
     OpenAppInBrowser,
     /// Asks whether to uninstall the app of the window, and does.
     UninstallApp,

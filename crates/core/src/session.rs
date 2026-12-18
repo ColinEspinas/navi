@@ -582,7 +582,7 @@ pub struct SessionSnapshot {
     /// favorites has none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub favorites: Vec<TabSnapshot>,
-    /// Where the main window was on the screen. Not the session's own: the
+    /// Where the window in front was on the screen. Not the session's own: the
     /// window it was in, saved with it. A session saved before it was has
     /// none, and the window opens in the middle of the screen.
     #[serde(default, skip_serializing_if = "Option::is_none")]

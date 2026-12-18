@@ -1,5 +1,5 @@
 //! Where a link another program hands the browser opens: in a tab of the
-//! main window, or in a mini window of its own.
+//! window in front, or in a mini window of its own.
 
 use serde::{Deserialize, Serialize};
 
@@ -9,11 +9,11 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "kebab-case")]
 pub enum LinksFromApps {
     /// In a small window of its own, over the others, to be looked at and
-    /// closed, or opened in the main window: Arc's Little Arc. What a new
+    /// closed, or opened in the window in front: Arc's Little Arc. What a new
     /// profile starts with.
     #[default]
     MiniWindow,
-    /// In a new tab of the main window.
+    /// In a new tab of the window in front.
     NewTab,
 }
 

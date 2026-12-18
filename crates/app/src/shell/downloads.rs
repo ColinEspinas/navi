@@ -6,7 +6,7 @@
 //!
 //! Where a page has the whole window, there is no room beside it: the
 //! command shows the page instead. A mini window leaves the command to the
-//! main window.
+//! window in front.
 //!
 //! The panel takes the keys as it opens from a key, so that `Tab` goes
 //! through its controls; Escape gives them back to the page, and the panel

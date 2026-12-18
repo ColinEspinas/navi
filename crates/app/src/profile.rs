@@ -44,7 +44,7 @@ pub struct Profile {
     directory: PathBuf,
     /// The profile is one named for trying things out, not the user's own.
     for_trying: bool,
-    /// The profile was made by this start: the main window opens on the
+    /// The profile was made by this start: the window in front opens on the
     /// welcome, once.
     welcome_due: AtomicBool,
     /// The profile was made by this start.
@@ -198,15 +198,31 @@ impl Profile {
             .unwrap_or_else(|| self.directory.join("downloads"))
     }
 
-    /// The tabs to start with: all of them as they were left, or, for a
-    /// user who does not have their tabs brought back, the pinned ones alone.
-    /// The session of the main window, its tabs named from `ids`, as those
-    /// of the other windows are.
+    /// The tabs of the window in front to start with: all of them as they
+    /// were left, or, for a user who does not have their tabs brought back,
+    /// the pinned ones alone. Its tabs are named from `ids`, as those of
+    /// the other windows are.
     pub fn load_session(&self, restore_tabs: bool, ids: TabIds) -> Session {
         match self.load::<SessionSnapshot>("session.json") {
             Some(snapshot) if restore_tabs => Session::restore_from(snapshot, ids),
             Some(snapshot) => Session::restore_pinned_from(snapshot, ids),
             None => Session::drawing_from(ids),
+        }
+    }
+
+    /// The windows to start with, the one that was in front first, each
+    /// with where it was on the screen: with all their tabs as they were
+    /// left, or, for a user who does not have their tabs brought back,
+    /// each with the pinned tabs and the favorites alone, on the space it
+    /// showed. One window with none saved.
+    pub fn load_windows(
+        &self,
+        restore_tabs: bool,
+        ids: TabIds,
+    ) -> Vec<(Session, Option<WindowPlacement>)> {
+        match self.load::<SessionSnapshot>("session.json") {
+            Some(snapshot) => snapshot.windows(&ids, restore_tabs),
+            None => vec![(Session::drawing_from(ids), None)],
         }
     }
 
@@ -232,22 +248,14 @@ impl Profile {
         )
     }
 
-    /// Saves `session`, and with it `window`: where the main window is.
-    pub fn save_session(&self, session: &Session, window: Option<WindowPlacement>) {
-        let mut snapshot = session.snapshot();
-        snapshot.window = window;
-        self.save_session_snapshot(&snapshot);
-    }
-
-    /// Saves a session taken already, with where its window was: that of
-    /// the main window as it closed, see
-    /// [`crate::browser::Browser::keep_closed_window`].
+    /// Saves the session: every window, with where each was, and the
+    /// windows closed while the browser ran.
     pub fn save_session_snapshot(&self, snapshot: &SessionSnapshot) {
         self.save("session.json", snapshot);
     }
 
-    /// Where the main window was when its session was last saved, for it to
-    /// open there again: `None` when that is not known.
+    /// Where the window in front was when the session was last saved, for
+    /// it to open there again: `None` when that is not known.
     pub fn window_placement(&self) -> Option<WindowPlacement> {
         /// The part of the session that says it, the rest skipped.
         #[derive(serde::Deserialize)]
@@ -564,7 +572,7 @@ mod tests {
         let mut session = Session::new();
         let home = session.shown_space_id();
         session.set_storage(home, Some(browser_core::StorageId::from_u64(42)));
-        profile.save_session(&session, None);
+        profile.save_session_snapshot(&session.snapshot());
         assert_eq!(profile.kept_storages(), Some(vec![42]));
         fs::write(folder.path().join("session.json"), "not a session").expect("file");
         assert_eq!(profile.kept_storages(), None);
@@ -660,7 +668,7 @@ mod tests {
         let profile = Profile::at(folder.path().join("profile"), true).expect("profile");
         assert!(profile.directory().is_dir());
         assert!(profile.take_welcome());
-        // A second main window of the same run is not welcomed again.
+        // A second window of the same run is not welcomed again.
         assert!(!profile.take_welcome());
         // An empty folder named for it, as a test copy's, is new too.
         let empty = tempfile::tempdir().expect("folder");

@@ -82,7 +82,7 @@ impl Browser {
             .closed_window
             .as_ref()
             .map(|(closed, _)| closed)
-            .filter(|_| self.main_window().is_none())
+            .filter(|_| self.front_window().is_none())
     }
 
     /// Takes the main window closed last, for the main window that opens
@@ -98,7 +98,7 @@ impl Browser {
         if this.read(cx).closed_window().is_none() {
             return false;
         }
-        super::open_window(this, WindowKind::Main, Vec::new(), cx);
+        super::open_window(this, WindowKind::Normal, Vec::new(), cx);
         true
     }
 }

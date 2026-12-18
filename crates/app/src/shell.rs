@@ -20,7 +20,7 @@
 //! the address shown is its own, and a command about the page is run on
 //! it. A command about the tab is still about the tab.
 //!
-//! The tabs of a main window are in spaces, of which one is shown: see
+//! The tabs of a normal window are in spaces, of which one is shown: see
 //! [`Session`]. What the shell asks the user about them is in [`spaces`].
 //!
 //! The shell also knows whether the user last used the keyboard or the
@@ -156,6 +156,7 @@ mod tab_names;
 mod translation;
 mod web_panels;
 mod welcoming;
+mod windows;
 
 /// How many places to go the command bar offers.
 const SUGGESTIONS: usize = 7;
@@ -234,7 +235,7 @@ const MOD_TOAST_TIME: Duration = Duration::from_millis(5000);
 /// How long a notice of the browser's about the window stays: it comes as
 /// the window opens, while the user's eyes are still on their pages.
 const WINDOW_NOTICE_TIME: Duration = Duration::from_millis(10_000);
-/// How long after the main window opens it tells of an update: once its
+/// How long after the window in front opens it tells of an update: once its
 /// pages are drawn, so that the notice is not lost among them.
 /// The entries of a menu of `groups`, as the system shows them.
 fn system_entries(groups: &[Vec<context_menu::Item>]) -> Vec<Vec<system_menu::Entry>> {
@@ -859,7 +860,7 @@ pub struct Shell {
     save_scheduled: bool,
     /// The frames the window drew, told to the log.
     frames: crate::timing::Frames,
-    /// Where the window is on the screen, for the main window, saved with
+    /// Where the window is on the screen, for a normal window, saved with
     /// its session.
     placement: Option<browser_core::session::WindowPlacement>,
     /// What the window keeps to put its tabs to sleep.
@@ -898,12 +899,14 @@ pub struct Shell {
 }
 
 impl Shell {
-    /// The shell of a window just opened: the main window, whose tabs are
-    /// the session kept between runs, a private one, or a mini window.
+    /// The shell of a window just opened: a normal window, whose tabs are
+    /// kept between runs, as it was left when `restored` says how, a
+    /// private one, or a mini window.
     pub fn new(
         browser: Entity<Browser>,
         kind: WindowKind,
         host: HostWindow,
+        restored: Option<browser::Restored>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -912,8 +915,8 @@ impl Shell {
             .downcast::<Shell>()
             .expect("the window is the shell's");
         browser.update(cx, |browser, _| browser.window_opened(handle, kind));
-        // The main window closed in this run comes back as it was.
-        let reopened = (kind == WindowKind::Main)
+        // The normal window closed last in this run comes back as it was.
+        let reopened = (kind == WindowKind::Normal && restored.is_none())
             .then(|| browser.update(cx, |browser, _| browser.take_closed_window()))
             .flatten();
         let private = kind == WindowKind::Private;
@@ -944,18 +947,30 @@ impl Shell {
                 session.open(BuiltIn::NewTab.url(), Placement::End, true);
                 session
             }
-            WindowKind::Main => match reopened {
-                Some((closed, part)) => closed.reopened(&part, shared.tab_ids(), &[]),
-                None => {
-                    let mut session = shared
-                        .profile()
-                        .load_session(shared.settings().restore_tabs, shared.tab_ids());
+            WindowKind::Normal => match (restored, reopened) {
+                (Some(restored), _) => {
+                    let mut session = restored.session;
                     // A new profile opens on the welcome; one the browser
                     // was updated on is told so, once.
-                    welcomed = welcoming::greet(&mut session, shared.profile());
-                    updated = shared.profile().take_update(RUNNING_VERSION) && !welcomed;
+                    if restored.greets {
+                        welcomed = welcoming::greet(&mut session, shared.profile());
+                        updated = shared.profile().take_update(RUNNING_VERSION) && !welcomed;
+                    }
                     session
                 }
+                (None, Some((closed, part))) => {
+                    // The shared part as it is now, when other windows
+                    // are open.
+                    let part = shared.shared().cloned().unwrap_or(part);
+                    closed.reopened(&part, shared.tab_ids(), &[])
+                }
+                // One more window beside those open.
+                (None, None) => match shared.shared() {
+                    Some(part) => Session::sharing(part, shared.tab_ids()),
+                    None => shared
+                        .profile()
+                        .load_session(shared.settings().restore_tabs, shared.tab_ids()),
+                },
             },
         };
         let welcoming = welcoming::Welcoming::new(&session, welcomed, shared.is_default_browser());
@@ -1076,6 +1091,10 @@ impl Shell {
         // to the front: hand it on to who had it.
         cx.observe_window_activation(window, |shell, window, cx| {
             if window.is_window_active() {
+                let handle = shell.handle;
+                shell
+                    .browser
+                    .update(cx, |browser, _| browser.window_came_forward(handle));
                 shell.give_keyboard(window, cx);
                 // A mod edited in another program is followed once the
                 // user is back, and so is the browser they chose in the
@@ -1093,7 +1112,7 @@ impl Shell {
         })
         .detach();
         // Nor does it stay where it was asked for while the window is made
-        // another size under it. Where the main window is now is saved.
+        // another size under it. Where a normal window is now is saved.
         cx.observe_window_bounds(window, |shell, window, cx| {
             if shell.menu.take().is_some() {
                 cx.notify();
@@ -1250,7 +1269,7 @@ impl Shell {
             window_title: String::new(),
             save_scheduled: false,
             frames: crate::timing::Frames::default(),
-            placement: matches!(kind, WindowKind::Main)
+            placement: matches!(kind, WindowKind::Normal)
                 .then(|| crate::window_placement::of(window, cx)),
             sleeping: Sleeping::default(),
             media: media::WindowMedia::default(),
@@ -1311,7 +1330,7 @@ impl Shell {
     ) {
         log::debug!("running {command:?}");
         // A mini window runs what is about its page, and leaves the rest to
-        // the main window.
+        // the window in front.
         if self.mini_runs(command, window, cx) {
             return;
         }
@@ -2765,15 +2784,15 @@ impl Shell {
         self.settle(window, cx);
     }
 
-    /// Writes the session and the history to the profile. The session of a
-    /// private window is kept nowhere, nor is a mini window's.
+    /// Gives the browser what is kept of the window, which writes it with
+    /// the other windows, and writes the history to the profile. Nothing of
+    /// a private window is kept, nor of a mini window.
     fn save(&mut self, cx: &mut Context<Self>) {
-        let kept = !self.session.is_private() && !self.mini.is_on();
-        let session = kept.then_some(&self.session);
-        let placement = self.placement.clone();
+        let snapshot = self.shares().then(|| self.session.window_snapshot());
+        let (handle, placement) = (self.handle, self.placement.clone());
         self.browser.update(cx, |browser, _| {
-            if let Some(session) = session {
-                browser.profile().save_session(session, placement);
+            if let Some(snapshot) = snapshot {
+                browser.window_saved(handle, snapshot, placement);
             }
             browser.save();
         });
@@ -2891,6 +2910,9 @@ impl Shell {
         // A mini window keeps to its one tab, before pages are made for
         // others.
         self.mini_keeps_one_tab(cx);
+        // The pages of the pinned tabs and favorites it has awake come
+        // here, and the other windows follow what it changed of them.
+        self.share(cx);
         // Said before the pages are made: what a private tab's page is
         // refused is not written down.
         let private = self

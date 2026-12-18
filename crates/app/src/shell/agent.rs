@@ -1,8 +1,8 @@
-//! The main window as AI tools reach it: its tabs and spaces, which the
+//! The window in front as AI tools reach it: its tabs and spaces, which the
 //! tools of [`crate::agent`] act on, the question the user is asked before
 //! a client acts the first time, and the bar that shows that one acts.
 //!
-//! Only the main window is reached, and of it no private tab: what is
+//! Only the normal window in front is reached, and of it no private tab: what is
 //! private is never listed, read or acted on.
 
 use super::Shell;
@@ -67,7 +67,7 @@ fn target(session: &Session, tab: Option<u64>) -> Result<u64, String> {
 impl Shell {
     /// Whether this is the window AI tools reach.
     fn is_agents_window(&self, cx: &App) -> bool {
-        self.browser.read(cx).main_window() == Some(self.handle)
+        self.browser.read(cx).front_window() == Some(self.handle)
     }
 
     fn agent_reachable(&self, id: u64) -> Result<&Tab, String> {
