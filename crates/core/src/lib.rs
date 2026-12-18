@@ -38,6 +38,7 @@ pub mod sealed;
 pub mod search_suggestions;
 pub mod session;
 pub mod settings;
+pub mod settings_sections;
 pub mod site_additions;
 pub mod site_settings;
 pub mod sleep;

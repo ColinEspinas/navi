@@ -73,7 +73,7 @@ use crate::{
     privacy_report_page::PrivacyReportPage,
     quitting::{Closed, Quitting},
     search_suggestions::{self, SearchSuggestions},
-    settings_page::{BlockingReport, Section, SettingsPage},
+    settings_page::{BlockingReport, Section, SettingsPage, SettingsScroll},
     sidebar::{self, Sidebar, SidebarEdge},
     sign_in_prompt::{self, SignInPrompt, SignInPromptEvent},
     site_panel::SitePanel,
@@ -142,6 +142,7 @@ mod logins;
 mod mini;
 mod reader;
 mod restyle;
+mod settings_places;
 mod spaces;
 mod switching;
 mod tab_names;
@@ -672,9 +673,9 @@ pub struct Shell {
     split_view: split::SplitView,
     /// The link under the pointer in a page.
     hovering: hovering::Hovering,
-    /// The section of the settings last on show: the settings are found as
-    /// they were left.
-    settings_section: Section,
+    /// Where the settings are scrolled: they are found as they were left.
+    /// Their section is the one the address of their tab names.
+    settings_scroll: SettingsScroll,
     window_title: String,
     save_scheduled: bool,
     /// What the window keeps to put its tabs to sleep.
@@ -1004,7 +1005,7 @@ impl Shell {
             peek_under: None,
             split_view: split::SplitView::default(),
             hovering: hovering::Hovering::default(),
-            settings_section: Section::default(),
+            settings_scroll: SettingsScroll::default(),
             window_title: String::new(),
             save_scheduled: false,
             sleeping: Sleeping::default(),
@@ -1512,7 +1513,7 @@ impl Shell {
                 }
             }
             Intent::ShowSettingsSection(section) => {
-                self.settings_section = section;
+                self.show_settings(section, None);
                 // Whoever looks at the mods sees them as their files are.
                 self.browser
                     .update(cx, |browser, cx| browser.reload_mods(cx));
@@ -3644,7 +3645,9 @@ impl Shell {
             Listing::Commands => {
                 // The name of a command is not a search.
                 self.search_suggestions.forget();
-                suggest::commands(&text, &palette, usize::MAX)
+                let mut rows = suggest::commands(&text, &palette, usize::MAX);
+                rows.extend(suggest::settings(&text, usize::MAX));
+                rows
             }
         };
         self.command_bar.update(cx, |bar, cx| {
@@ -3940,6 +3943,10 @@ impl Shell {
             CommandBarEvent::Chosen(Suggestion::Entry(entry)) => {
                 self.bar = None;
                 return self.invoke(&entry.runs, window, cx);
+            }
+            CommandBarEvent::Chosen(Suggestion::Setting(place)) => {
+                self.bar = None;
+                return self.open_setting(place, window, cx);
             }
         }
         self.bar = None;
@@ -4597,39 +4604,43 @@ impl Render for Shell {
                 waited: None,
             },
             Some((tab, None)) => site_content(tab, notice, !self.pages.has_started(tab.id())),
-            Some((_, Some(BuiltIn::Settings))) => Content::BuiltIn(
-                SettingsPage::new(
-                    self.settings_section,
-                    shared.settings(),
-                    shared.mods().mods(),
-                    BlockingReport::of(shared.blocking().read(cx), &clock()),
-                    shared.permissions(),
-                    keymap,
-                    on_intent.clone(),
+            Some((tab, Some(BuiltIn::Settings))) => {
+                let section = Section::of_url(tab.url()).unwrap_or_default();
+                Content::BuiltIn(
+                    SettingsPage::new(
+                        section,
+                        shared.settings(),
+                        shared.mods().mods(),
+                        BlockingReport::of(shared.blocking().read(cx), &clock()),
+                        shared.permissions(),
+                        keymap,
+                        on_intent.clone(),
+                    )
+                    .scroll(self.settings_scroll.of(tab.id(), section))
+                    .base_keymap(shared.base_keymap())
+                    .site_settings(shared.site_settings())
+                    .pages_remembered(shared.history().len())
+                    .stopped_views(shared.mods().stopped_views().clone())
+                    .updates(shared.updating().read(cx).status().clone())
+                    .default_browser(shared.is_default_browser())
+                    .downloads_remembered(shared.downloads().ended())
+                    .translations(crate::settings_page::TranslationReport::of(
+                        shared.translations().read(cx),
+                    ))
+                    .ai_tools(crate::settings_page::AiTools {
+                        setup: crate::agent::setup_line(
+                            shared
+                                .profile()
+                                .is_for_trying()
+                                .then(|| shared.profile().directory()),
+                        ),
+                        connected: shared.agent().connected(),
+                        problem: shared.agent().problem().map(str::to_string),
+                        chat_key: crate::chat::ApiKeyStore::of(shared.profile()),
+                    })
+                    .into_any_element(),
                 )
-                .base_keymap(shared.base_keymap())
-                .site_settings(shared.site_settings())
-                .pages_remembered(shared.history().len())
-                .stopped_views(shared.mods().stopped_views().clone())
-                .updates(shared.updating().read(cx).status().clone())
-                .default_browser(shared.is_default_browser())
-                .downloads_remembered(shared.downloads().ended())
-                .translations(crate::settings_page::TranslationReport::of(
-                    shared.translations().read(cx),
-                ))
-                .ai_tools(crate::settings_page::AiTools {
-                    setup: crate::agent::setup_line(
-                        shared
-                            .profile()
-                            .is_for_trying()
-                            .then(|| shared.profile().directory()),
-                    ),
-                    connected: shared.agent().connected(),
-                    problem: shared.agent().problem().map(str::to_string),
-                    chat_key: crate::chat::ApiKeyStore::of(shared.profile()),
-                })
-                .into_any_element(),
-            ),
+            }
             Some((_, Some(BuiltIn::History))) => {
                 Content::BuiltIn(self.history_page.clone().into_any_element())
             }
@@ -4663,6 +4674,10 @@ impl Render for Shell {
             Some((_, Some(BuiltIn::Welcome))) => {
                 Content::BuiltIn(self.welcome_page(shared, on_intent.clone()))
             }
+            Some((tab, Some(BuiltIn::NoSuchPage))) => Content::BuiltIn(
+                crate::no_such_page::NoSuchPage::new(tab.url(), on_intent.clone())
+                    .into_any_element(),
+            ),
             Some((_, Some(BuiltIn::PrivacyReport))) => Content::BuiltIn(
                 PrivacyReportPage::new(
                     shared.settings(),

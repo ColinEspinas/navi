@@ -251,6 +251,15 @@ impl CommandBar {
                     (IconName::ClockCounterClockwise, title.clone(), shown)
                 }
             }
+            // A setting says where it is: a section is in the settings.
+            Suggestion::Setting(place) => (
+                crate::settings_page::section_icon(place.section),
+                place.name.to_string(),
+                match place.card {
+                    None => "Settings".to_string(),
+                    Some(_) => format!("Settings · {}", place.section.label()),
+                },
+            ),
         };
         OptionRow::new(("suggestion", index), text)
             .height(ROW_HEIGHT)

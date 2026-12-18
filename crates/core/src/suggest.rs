@@ -5,6 +5,7 @@ use crate::{
     address::{self, Destination, Search},
     history::Timestamp,
     mod_commands::PaletteEntry,
+    settings_sections::{self, Place},
 };
 
 /// How many open tabs are offered at most, so that they never crowd out the rest.
@@ -13,6 +14,9 @@ const TABS_OFFERED: usize = 3;
 const COMMANDS_OFFERED: usize = 2;
 /// A command is offered among the places to go once this much of its name is typed.
 const COMMAND_QUERY_LENGTH: usize = 2;
+/// How many places of the settings are offered among the places to go,
+/// after the commands, once as much is typed as for a command.
+const SETTINGS_OFFERED: usize = 2;
 
 /// What suggestions are made from.
 pub struct Sources<'a> {
@@ -45,6 +49,8 @@ pub enum Suggestion {
     /// Run what a row a mod adds runs: one of its commands, or an entry of
     /// its palette.
     Entry(PaletteEntry),
+    /// Open the settings on a section, at the card of a setting.
+    Setting(&'static Place),
 }
 
 /// The places to go for `input`, at most `limit` of them, best first. A
@@ -94,6 +100,7 @@ pub fn suggestions(input: &str, sources: &Sources, limit: usize) -> Vec<Suggesti
 
     if query.chars().count() >= COMMAND_QUERY_LENGTH {
         rows.extend(commands(&query, palette, COMMANDS_OFFERED));
+        rows.extend(settings(&query, SETTINGS_OFFERED));
     }
 
     for visited in history.matching(&query, now, limit) {
@@ -129,6 +136,16 @@ pub fn commands(input: &str, palette: &[PaletteEntry], limit: usize) -> Vec<Sugg
         .filter(|entry| entry.answers(&query))
         .map(|entry| Suggestion::Entry(entry.clone()));
     browser.chain(mods).take(limit).collect()
+}
+
+/// The sections and the settings of the settings page that `input` names,
+/// at most `limit` of them: see [`settings_sections::find`]. None when
+/// nothing is typed.
+pub fn settings(input: &str, limit: usize) -> Vec<Suggestion> {
+    settings_sections::find(input, limit)
+        .into_iter()
+        .map(Suggestion::Setting)
+        .collect()
 }
 
 /// Whether every word typed starts a word of `label`.
@@ -185,8 +202,31 @@ mod tests {
                 Suggestion::SwitchToTab { .. } => "tab",
                 Suggestion::Visited { .. } => "visited",
                 Suggestion::Run(_) | Suggestion::Entry(_) => "command",
+                Suggestion::Setting(_) => "setting",
             })
             .collect()
+    }
+
+    #[test]
+    fn a_setting_being_named_is_offered_after_the_commands() {
+        use crate::settings_sections::Section;
+        let rows = suggestions("shortcuts", &Session::new(), &History::new(), NOW, 8);
+        assert_eq!(kinds(&rows), ["search", "setting"]);
+        assert!(matches!(
+            rows[1],
+            Suggestion::Setting(place) if place.section == Section::Shortcuts && place.card.is_none()
+        ));
+        let rows = suggestions("privacy", &Session::new(), &History::new(), NOW, 8);
+        assert_eq!(kinds(&rows), ["search", "command", "setting"]);
+        let rows = suggestions("theme", &Session::new(), &History::new(), NOW, 8);
+        assert!(matches!(
+            rows[1],
+            Suggestion::Setting(place) if place.card == Some("Appearance")
+        ));
+        // Too little typed to mean a setting.
+        let rows = suggestions("t", &Session::new(), &History::new(), NOW, 8);
+        assert_eq!(kinds(&rows), ["search"]);
+        assert!(settings("", usize::MAX).is_empty());
     }
 
     #[test]

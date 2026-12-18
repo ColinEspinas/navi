@@ -136,6 +136,7 @@ impl TabFace {
                 Some(BuiltIn::Apps) => IconName::Cube,
                 Some(BuiltIn::Welcome) => IconName::RocketLaunch,
                 Some(BuiltIn::ModPage) => IconName::Package,
+                Some(BuiltIn::NoSuchPage) => IconName::File,
                 None => IconName::Globe,
             },
             pinned: tab.is_pinned(),
