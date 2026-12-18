@@ -11,6 +11,7 @@ pub mod autofill;
 pub mod blocking;
 pub mod built_in;
 pub mod calendar;
+pub mod clearing;
 pub mod command;
 pub mod dns;
 pub mod downloads;

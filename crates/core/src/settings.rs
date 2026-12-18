@@ -4,6 +4,7 @@
 //! takes its default, so a file written by an older version still loads.
 
 use crate::archive::ArchiveAfter;
+use crate::clearing::ClearOnQuit;
 use crate::dns::SecureDns;
 use crate::layouts::{self, Arranged, OptionValue, OptionValues, WindowLayout};
 use crate::links_from_apps::LinksFromApps;
@@ -145,6 +146,9 @@ pub struct Settings {
     pub offer_saving_addresses: bool,
     /// Whether the browser offers to save a card the user pays with.
     pub offer_saving_cards: bool,
+    /// What is cleared each time the browser quits: nothing unless the
+    /// user says.
+    pub clear_on_quit: ClearOnQuit,
 }
 
 /// A message of the user's, saved to be sent again from the chat: its
@@ -200,6 +204,7 @@ impl Default for Settings {
             chat_prompts: Vec::new(),
             offer_saving_addresses: true,
             offer_saving_cards: true,
+            clear_on_quit: ClearOnQuit::default(),
         }
     }
 }

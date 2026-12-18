@@ -168,6 +168,30 @@ impl History {
         self.entries.clear();
     }
 
+    /// Every page remembered, in no particular order.
+    pub fn entries(&self) -> impl Iterator<Item = &Visited> {
+        self.entries.iter()
+    }
+
+    /// Forgets the pages last visited since `since`, in seconds since the
+    /// Unix epoch, or every page when it is `None`. A page visited before
+    /// and again since goes whole: only its last visit is known. Tells how
+    /// many went.
+    pub fn forget_since(&mut self, since: Option<u64>) -> usize {
+        let before = self.entries.len();
+        self.entries
+            .retain(|entry| !crate::clearing::is_within(entry.last_visit, since));
+        before - self.entries.len()
+    }
+
+    /// Forgets every page of `site`. Tells how many went.
+    pub fn forget_site(&mut self, site: &str) -> usize {
+        let before = self.entries.len();
+        self.entries
+            .retain(|entry| !crate::clearing::is_of_site(&entry.url, site));
+        before - self.entries.len()
+    }
+
     fn forget_least_useful(&mut self, now: Timestamp) {
         self.entries
             .sort_by(|a, b| usefulness(b, now).total_cmp(&usefulness(a, now)));
@@ -458,6 +482,51 @@ mod tests {
         let before = history.clone();
         history.forget("https://example.com/other");
         assert_eq!(history, before);
+    }
+
+    #[test]
+    fn only_the_pages_visited_in_the_span_are_forgotten() {
+        let mut history = history(&[
+            ("https://old.example/", "Old", NOW - 3 * DAY),
+            ("https://recent.example/", "Recent", NOW - 600),
+            ("https://edge.example/", "Edge", NOW - 3600),
+        ]);
+        assert_eq!(history.forget_since(Some(NOW - 3600)), 2);
+        assert_eq!(
+            urls(&history.matching("", NOW, 10)),
+            ["https://old.example/"]
+        );
+        // A page visited long ago and again lately goes with its last visit.
+        history.record_visit("https://old.example/", NOW);
+        assert_eq!(history.forget_since(Some(NOW - 60)), 1);
+        assert!(history.is_empty());
+    }
+
+    #[test]
+    fn the_whole_of_the_time_forgets_every_page() {
+        let mut history = history(&[
+            ("https://a.example/", "", NOW - 300 * DAY),
+            ("https://b.example/", "", NOW),
+        ]);
+        assert_eq!(history.forget_since(None), 2);
+        assert!(history.is_empty());
+    }
+
+    #[test]
+    fn forgetting_a_site_forgets_its_pages_alone() {
+        let mut history = history(&[
+            ("https://www.example.com/a", "", NOW),
+            ("http://example.com/b", "", NOW),
+            ("https://mail.example.com/", "", NOW),
+            ("https://other.example/", "", NOW),
+        ]);
+        assert_eq!(history.forget_site("example.com"), 2);
+        let mut left: Vec<&str> = history.entries().map(|entry| entry.url.as_str()).collect();
+        left.sort_unstable();
+        assert_eq!(
+            left,
+            ["https://mail.example.com/", "https://other.example/"]
+        );
     }
 
     #[test]

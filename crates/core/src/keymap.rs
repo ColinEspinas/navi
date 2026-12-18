@@ -599,6 +599,7 @@ const MAC_KEYS: &[(&str, Command)] = &[
     ("cmd-alt-u", Command::ViewSource),
     ("cmd-shift-p", Command::ShowCommands),
     ("cmd-y", Command::ShowHistory),
+    ("cmd-shift-backspace", Command::ClearBrowsingData),
     ("cmd-shift-j", Command::ShowDownloads),
     ("ctrl-shift-a", Command::GoToPrompt),
     ("cmd-,", Command::OpenSettings),
@@ -658,6 +659,7 @@ const PC_KEYS: &[(&str, Command)] = &[
     ("ctrl-u", Command::ViewSource),
     ("ctrl-shift-p", Command::ShowCommands),
     ("ctrl-h", Command::ShowHistory),
+    ("ctrl-shift-delete", Command::ClearBrowsingData),
     ("ctrl-j", Command::ShowDownloads),
     ("alt-shift-a", Command::GoToPrompt),
     ("escape", Command::ClosePeek),
@@ -1225,6 +1227,8 @@ mod tests {
         Command::ToggleFavorite,
         Command::ShowArchive,
         Command::RestyleSite,
+        // One that deletes, and is asked first.
+        Command::ForgetSite,
     ];
 
     #[test]

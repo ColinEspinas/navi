@@ -74,6 +74,11 @@ impl Decision {
 pub struct Permissions {
     /// What was decided, by site as [`address::site_of`] names them.
     sites: BTreeMap<String, BTreeMap<Permission, Decision>>,
+    /// When the user last decided something for each site, in seconds
+    /// since the Unix epoch: unknown of what a version that did not say
+    /// kept. Clearing a span of time forgets the sites decided in it.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    decided: BTreeMap<String, u64>,
 }
 
 impl Permissions {
@@ -126,6 +131,36 @@ impl Permissions {
         }
     }
 
+    /// As [`Permissions::decide`], at `now`, in seconds since the Unix
+    /// epoch.
+    pub fn decide_at(&mut self, url: &str, permission: Permission, decision: Decision, now: u64) {
+        self.decide(url, permission, decision);
+        let site = address::site_of(url);
+        if !site.is_empty() {
+            self.decided.insert(site.to_string(), now);
+        }
+    }
+
+    /// Forgets what the user decided for the sites they last decided for
+    /// since `since`, in seconds since the Unix epoch, or for every site
+    /// when it is `None`. A site not known to have been decided for since
+    /// is kept. Tells which sites were forgotten.
+    pub fn forget_since(&mut self, since: Option<u64>) -> Vec<String> {
+        let forgotten: Vec<String> = self
+            .sites()
+            .filter(|site| match (since, self.decided.get(*site)) {
+                (None, _) => true,
+                (Some(since), Some(at)) => *at >= since,
+                (Some(_), None) => false,
+            })
+            .map(str::to_string)
+            .collect();
+        for site in &forgotten {
+            self.forget_site(site);
+        }
+        forgotten
+    }
+
     /// Forgets what the user decided about `permission` for the site of
     /// `url`: they are asked again.
     pub fn forget(&mut self, url: &str, permission: Permission) {
@@ -134,6 +169,7 @@ impl Permissions {
             decisions.remove(&permission);
             if decisions.is_empty() {
                 self.sites.remove(site);
+                self.decided.remove(site);
             }
         }
     }
@@ -141,11 +177,13 @@ impl Permissions {
     /// Forgets all the user decided for `site`.
     pub fn forget_site(&mut self, site: &str) {
         self.sites.remove(site);
+        self.decided.remove(site);
     }
 
     /// Forgets every decision: the user is asked about everything again.
     pub fn forget_all(&mut self) {
         self.sites.clear();
+        self.decided.clear();
     }
 
     /// Whether the user decided nothing yet.
@@ -245,6 +283,28 @@ mod tests {
             permissions.decision("https://ads.example.com/", Camera),
             None
         );
+    }
+
+    #[test]
+    fn clearing_a_span_forgets_the_sites_decided_in_it() {
+        const NOW: u64 = 1_800_000_000;
+        let mut permissions = Permissions::default();
+        permissions.decide_at("https://old.example/", Camera, Allowed, NOW - 7200);
+        permissions.decide_at("https://new.example/", Location, Refused, NOW - 60);
+        // Decided by a version that kept no time.
+        permissions.decide("https://unknown.example/", Clipboard, Allowed);
+        let saved = serde_json::to_string(&permissions).expect("JSON");
+        let mut permissions: Permissions = serde_json::from_str(&saved).expect("read back");
+        assert_eq!(permissions.forget_since(Some(NOW - 3600)), ["new.example"]);
+        assert_eq!(
+            permissions.sites().collect::<Vec<_>>(),
+            ["old.example", "unknown.example"]
+        );
+        // Decided again now, a site is counted from now.
+        permissions.decide_at("https://old.example/", Microphone, Allowed, NOW);
+        assert_eq!(permissions.forget_since(Some(NOW - 3600)), ["old.example"]);
+        assert_eq!(permissions.forget_since(None), ["unknown.example"]);
+        assert!(permissions.is_empty());
     }
 
     #[test]

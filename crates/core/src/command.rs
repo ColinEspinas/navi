@@ -92,6 +92,14 @@ pub enum Command {
     /// Shows the tabs that were closed, by the user or because they went
     /// unseen, to bring one back.
     ShowArchive,
+    /// Asks what browsing data to clear, and over how long a time: the
+    /// history, cookies and site data, the cache, the downloads list, the
+    /// permissions.
+    ClearBrowsingData,
+    /// Asks whether to forget the site of the page in view, and forgets
+    /// it: its history, its cookies and site data in every storage, its
+    /// permissions.
+    ForgetSite,
     /// Shows the files kept from pages, or puts them away.
     ShowDownloads,
     /// Has the blocker leave the site of the active tab alone, or stop
@@ -225,6 +233,8 @@ impl Command {
         Command::ClosePeek,
         Command::ShowHistory,
         Command::ShowArchive,
+        Command::ClearBrowsingData,
+        Command::ForgetSite,
         Command::ShowDownloads,
         Command::ShowAllDownloads,
         Command::FillPassword,
@@ -307,6 +317,8 @@ impl Command {
             Command::OpenSettings => "Settings",
             Command::ShowHistory => "History",
             Command::ShowArchive => "Archived tabs",
+            Command::ClearBrowsingData => "Clear browsing data",
+            Command::ForgetSite => "Forget this site",
             Command::ShowDownloads => "Downloads",
             Command::ToggleBlocking => "Toggle blocking on this site",
             Command::ShowBlocking => "Show what's blocked",

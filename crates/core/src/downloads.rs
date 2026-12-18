@@ -56,6 +56,9 @@ pub struct Download {
     /// Where it was fetched from, to fetch it again: never known of a
     /// private tab's download.
     url: Option<String>,
+    /// When it began, in seconds since the Unix epoch: unknown of those
+    /// kept by a version that did not say.
+    began: Option<u64>,
 }
 
 impl Download {
@@ -188,6 +191,9 @@ struct Kept {
     /// it is needed for, to fetch it again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     url: Option<String>,
+    /// When it began, in seconds since the Unix epoch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    began: Option<u64>,
 }
 
 /// The downloads the user made, newest first: those of this run, and those
@@ -223,6 +229,7 @@ impl Downloads {
                 },
                 gone: false,
                 url: kept.url,
+                began: kept.began,
             })
             .collect();
         let mut downloads = Self { list };
@@ -247,6 +254,7 @@ impl Downloads {
                         DownloadState::Saved => None,
                         _ => download.url.clone(),
                     },
+                    began: download.began,
                 })
                 .collect(),
         }
@@ -299,9 +307,18 @@ impl Downloads {
                 state: DownloadState::Receiving,
                 gone: false,
                 url: None,
+                began: None,
             },
         );
         self.forget_oldest();
+    }
+
+    /// Says when a download began, in seconds since the Unix epoch: the
+    /// list is cleared by the time downloads began.
+    pub fn began_at(&mut self, id: DownloadId, at: u64) {
+        if let Some(download) = self.list.iter_mut().find(|download| download.id == id) {
+            download.began = Some(at);
+        }
     }
 
     /// Says where a download being received is fetched from, so that it
@@ -349,6 +366,23 @@ impl Downloads {
     pub fn forget(&mut self, id: DownloadId) {
         self.list
             .retain(|download| download.id != id || download.state == DownloadState::Receiving);
+    }
+
+    /// Forgets the downloads that have ended and began since `since`, in
+    /// seconds since the Unix epoch, or all those that have ended when it
+    /// is `None`. One not known to have begun since is kept. Their files
+    /// stay. Tells how many went.
+    pub fn forget_since(&mut self, since: Option<u64>) -> usize {
+        let before = self.list.len();
+        self.list.retain(|download| {
+            let within = match (since, download.began) {
+                (None, _) => true,
+                (Some(since), Some(began)) => began >= since,
+                (Some(_), None) => false,
+            };
+            download.state == DownloadState::Receiving || !within
+        });
+        before - self.list.len()
     }
 
     /// Forgets the downloads that have ended. Their files stay.
@@ -642,6 +676,34 @@ mod tests {
     }
 
     #[test]
+    fn clearing_a_span_forgets_the_downloads_that_began_in_it() {
+        const NOW: u64 = 1_800_000_000;
+        let mut downloads = Downloads::new();
+        for (id, name, began) in [
+            (1, "old.txt", Some(NOW - 7200)),
+            (2, "recent.txt", Some(NOW - 60)),
+            (3, "unknown.txt", None),
+        ] {
+            downloads.begin(id, directory().join(name));
+            if let Some(began) = began {
+                downloads.began_at(id, began);
+            }
+            downloads.end(id, DownloadState::Saved);
+        }
+        // When each began is kept from one start to the next.
+        let mut downloads = restarted(&downloads);
+        downloads.begin(4, directory().join("receiving.txt"));
+        downloads.began_at(4, NOW);
+        assert_eq!(downloads.forget_since(Some(NOW - 3600)), 1);
+        let names: Vec<String> = downloads.iter().map(Download::name).collect();
+        assert_eq!(names, ["receiving.txt", "unknown.txt", "old.txt"]);
+        // The whole of the time forgets whatever ended, known or not.
+        assert_eq!(downloads.forget_since(None), 2);
+        let names: Vec<String> = downloads.iter().map(Download::name).collect();
+        assert_eq!(names, ["receiving.txt"]);
+    }
+
+    #[test]
     fn the_downloads_being_received_come_along_together() {
         let mut downloads = Downloads::new();
         assert_eq!(downloads.progress(), None);
@@ -907,6 +969,7 @@ mod tests {
             size: Some(KB),
             state: DownloadState::Saved,
             url: None,
+            began: None,
         };
         let snapshot = DownloadsSnapshot {
             downloads: (0..DOWNLOADS_KEPT + 20)

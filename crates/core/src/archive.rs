@@ -267,6 +267,23 @@ impl Archive {
         self.tabs.clear();
     }
 
+    /// Forgets the tabs that left since `since`, in seconds since the Unix
+    /// epoch, or every tab when it is `None`. Tells how many went.
+    pub fn forget_since(&mut self, since: Option<u64>) -> usize {
+        let before = self.tabs.len();
+        self.tabs
+            .retain(|tab| !crate::clearing::is_within(tab.at, since));
+        before - self.tabs.len()
+    }
+
+    /// Forgets the tabs that were on a page of `site`. Tells how many went.
+    pub fn forget_site(&mut self, site: &str) -> usize {
+        let before = self.tabs.len();
+        self.tabs
+            .retain(|tab| !crate::clearing::is_of_site(&tab.url, site));
+        before - self.tabs.len()
+    }
+
     /// The tabs `query` finds, by the day they left on where the user is,
     /// the last day first and the last tab first in each.
     pub fn days(&self, query: &str, clock: &Clock) -> Vec<Day<'_>> {
@@ -413,6 +430,29 @@ mod tests {
         assert!(!archive.prune(NOW));
         assert!(archive.prune(NOW + 30 * DAY));
         assert!(archive.is_empty());
+    }
+
+    #[test]
+    fn clearing_a_span_forgets_the_tabs_that_left_in_it() {
+        let mut archive = Archive::new();
+        archive.keep(left("https://a.example/"), Why::Closed, NOW - 2 * DAY);
+        archive.keep(left("https://b.example/"), Why::Unseen, NOW - 600);
+        archive.keep(left("https://www.a.example/other"), Why::Closed, NOW);
+        assert_eq!(archive.forget_since(Some(NOW - 3600)), 2);
+        let urls: Vec<&str> = archive.tabs().iter().map(|tab| tab.url.as_str()).collect();
+        assert_eq!(urls, ["https://a.example/"]);
+        assert_eq!(archive.forget_since(None), 1);
+        assert!(archive.is_empty());
+    }
+
+    #[test]
+    fn forgetting_a_site_forgets_its_tabs_alone() {
+        let mut archive = Archive::new();
+        archive.keep(left("https://a.example/"), Why::Closed, NOW);
+        archive.keep(left("https://b.example/"), Why::Closed, NOW);
+        archive.keep(left("https://www.a.example/other"), Why::Closed, NOW);
+        assert_eq!(archive.forget_site("a.example"), 2);
+        assert_eq!(archive.tabs()[0].url, "https://b.example/");
     }
 
     #[test]
