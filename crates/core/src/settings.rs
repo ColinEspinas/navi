@@ -121,6 +121,11 @@ pub struct Settings {
     ai_clients: BTreeSet<String>,
     /// How the user likes reader view set.
     pub reader: ReaderLook,
+    /// Whether the browser offers to save an address the user sends in a
+    /// form.
+    pub offer_saving_addresses: bool,
+    /// Whether the browser offers to save a card the user pays with.
+    pub offer_saving_cards: bool,
 }
 
 impl Default for Settings {
@@ -161,6 +166,8 @@ impl Default for Settings {
             ai_control: false,
             ai_clients: BTreeSet::new(),
             reader: ReaderLook::default(),
+            offer_saving_addresses: true,
+            offer_saving_cards: true,
         }
     }
 }

@@ -136,6 +136,8 @@ pub enum Command {
     FillPassword,
     /// Shows the saved logins, on a page of their own.
     ShowPasswords,
+    /// Shows the saved addresses and cards, on a page of their own.
+    ShowAutofill,
     /// Shows the mods, on a page of their own.
     ShowMods,
     /// Shows the mods, with the field that adds one from a link.
@@ -218,6 +220,7 @@ impl Command {
         Command::ShowAllDownloads,
         Command::FillPassword,
         Command::ShowPasswords,
+        Command::ShowAutofill,
         Command::ShowMods,
         Command::AddMod,
         Command::ShowPrivacyReport,
@@ -307,6 +310,7 @@ impl Command {
             Command::ImportFromBrowser => "Import from a browser",
             Command::FillPassword => "Fill password",
             Command::ShowPasswords => "Passwords",
+            Command::ShowAutofill => "Addresses and cards",
             Command::ShowMods => "Mods",
             Command::AddMod => "Add mod",
             Command::ShowPrivacyReport => "Privacy report",
