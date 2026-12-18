@@ -1310,10 +1310,11 @@ fn heard(page: PageId, browser: Option<&mut Browser>, message: &[u8]) -> bool {
             }
         }),
     }
-    if let Some(host) = browser.and_then(|browser| browser.host()) {
-        for message in send {
-            host.send_dev_tools_message(Some(message.as_bytes()));
-        }
+    // Sent once this message has been heard: sent from here, an answer
+    // could come back while the observers are still being told of it.
+    if let Some(browser) = browser.filter(|_| !send.is_empty()) {
+        let mut task = SendLater::new(browser.clone(), send);
+        post_task(ThreadId::UI, Some(&mut task));
     }
     if let Some(sound) = heard.sound {
         log::debug!("{page:?} is heard: {sound:?}");
@@ -3227,6 +3228,25 @@ impl PendingSignIn {
                 Some(&CefString::from(password.as_str())),
             ),
             None => self.callback.cancel(),
+        }
+    }
+}
+
+// Sends messages of the developer tools protocol to a page, from CEF's own
+// loop rather than from where they were written.
+wrap_task! {
+    struct SendLater {
+        browser: Browser,
+        messages: Vec<String>,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            if let Some(host) = self.browser.host() {
+                for message in &self.messages {
+                    host.send_dev_tools_message(Some(message.as_bytes()));
+                }
+            }
         }
     }
 }
