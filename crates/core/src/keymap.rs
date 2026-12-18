@@ -1212,6 +1212,7 @@ mod tests {
         Command::RenameSpace,
         Command::DeleteSpace,
         Command::NewFolder,
+        Command::NewLiveFolder,
         Command::ImportFromBrowser,
         Command::ShowPasswords,
         Command::ShowAutofill,

@@ -38,6 +38,7 @@ use crate::{
     navigation::{self, NavButtons, shortcut},
     shell::{Intent, IntentHandler},
     sidebar_folders::{self, Item, Pinned},
+    sidebar_live::{self, LiveFace},
     space_bar::{self, SpaceBar, Spaces},
     tab_drag::{self, Group, Row, Slots, TabDrag},
     tab_face::{SplitEnd, TOOL, TabFace, tool},
@@ -120,6 +121,8 @@ pub struct Sidebar {
     favorites: Vec<TabFace>,
     /// The outline of the pinned tabs, with their folders.
     pinned: Option<Pinned>,
+    /// The live folders of the space shown, over the pinned tabs.
+    live_folders: Vec<LiveFace>,
     /// Links dragged over the window, which land among the tabs.
     links_over: Option<LinksOver>,
     toggle: Option<SharedString>,
@@ -278,6 +281,7 @@ impl Sidebar {
             tabs,
             favorites: Vec::new(),
             pinned: None,
+            live_folders: Vec::new(),
             links_over: None,
             toggle: shortcut(keymap, Command::ToggleSidebar),
             new_tab: shortcut(keymap, Command::NewTab),
@@ -375,6 +379,13 @@ impl Sidebar {
         self
     }
 
+    /// The live folders, shown over the pinned tabs: see
+    /// [`crate::sidebar_live`].
+    pub fn live_folders(mut self, folders: Vec<LiveFace>) -> Self {
+        self.live_folders = folders;
+        self
+    }
+
     /// The favorites, shown over the tabs: see [`crate::favorites_grid`].
     pub fn favorites(mut self, favorites: Vec<TabFace>) -> Self {
         self.favorites = favorites;
@@ -409,6 +420,7 @@ impl RenderOnce for Sidebar {
             tabs,
             favorites,
             pinned,
+            live_folders,
             links_over,
             toggle,
             new_tab,
@@ -742,6 +754,9 @@ impl RenderOnce for Sidebar {
             cx,
         );
 
+        let mut live_folders =
+            sidebar_live::list(live_folders, fold, on_intent.clone(), window, cx);
+
         // Each part where the layout places it, once.
         let mut tools = Some(tools.into_any_element());
         let mut field = field.map(IntoElement::into_any_element);
@@ -765,6 +780,7 @@ impl RenderOnce for Sidebar {
                 // The favorites come first: they are of every space.
                 Block::Tabs => {
                     placed.extend(favorites.take());
+                    placed.extend(live_folders.take());
                     list.take()
                 }
                 Block::NewTab => new_tab_row.take().map(|row| {

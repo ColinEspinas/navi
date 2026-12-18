@@ -140,6 +140,9 @@ pub enum Command {
     /// Makes a folder at the end of the pinned tabs of the space shown,
     /// and asks for its name.
     NewFolder,
+    /// Asks for the address of a feed, or of a site that has one, and
+    /// makes a live folder of it after the others of the space shown.
+    NewLiveFolder,
     /// Brings the pinned tabs, the bookmarks or the history of another
     /// browser installed, chosen in a dialog.
     ImportFromBrowser,
@@ -219,6 +222,7 @@ impl Command {
         Command::RenameSpace,
         Command::DeleteSpace,
         Command::NewFolder,
+        Command::NewLiveFolder,
         Command::ImportFromBrowser,
         Command::EditAddress,
         Command::CopyAddress,
@@ -349,6 +353,7 @@ impl Command {
             Command::RenameSpace => "Rename space",
             Command::DeleteSpace => "Delete space",
             Command::NewFolder => "New folder",
+            Command::NewLiveFolder => "New live folder",
             Command::ImportFromBrowser => "Import from a browser",
             Command::FillPassword => "Fill password",
             Command::ShowPasswords => "Passwords",
