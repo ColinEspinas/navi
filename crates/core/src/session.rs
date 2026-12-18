@@ -42,6 +42,7 @@ pub mod live_folders;
 mod saved;
 mod shared;
 mod split;
+mod window;
 
 use crate::{
     BuiltIn, address,
@@ -64,6 +65,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
 };
+pub use window::{WindowSnapshot, WindowSpaceSnapshot};
 
 /// How many closed tabs can be reopened.
 const CLOSED_TABS_KEPT: usize = 25;
@@ -94,6 +96,11 @@ pub struct TabIds(Arc<AtomicU64>);
 impl TabIds {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A source that names no tab `last` or before it.
+    fn past(last: TabId) -> Self {
+        Self(Arc::new(AtomicU64::new(last.0)))
     }
 
     /// An id no tab drawn from this source had before.
@@ -416,6 +423,9 @@ struct ClosedTab {
     place: Option<OutlinePlace>,
     /// Where it stood in its split, when it was in one.
     split: Option<SplitPlace>,
+    /// When it was closed, in seconds since the Unix epoch, once it was
+    /// told: see [`Session::date_closed`].
+    closed_at: Option<u64>,
     space: SpaceId,
 }
 
@@ -555,6 +565,13 @@ impl Space {
 ///
 /// A session saved before there were spaces has its tabs and its active
 /// tab where the spaces are now: it is read as one space that holds them.
+///
+/// With several windows open, the one last in front is saved as one window
+/// was before there were several: its tabs and the pinned tabs together in
+/// `spaces`. The others are beside it, each with its own tabs alone, and
+/// so are the windows closed while the browser ran: see
+/// [`SessionSnapshot::of_windows`]. A session saved before there were
+/// several windows has one.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(from = "SavedSession")]
 pub struct SessionSnapshot {
@@ -570,6 +587,13 @@ pub struct SessionSnapshot {
     /// none, and the window opens in the middle of the screen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window: Option<WindowPlacement>,
+    /// The other windows that were open, from the one in front to the
+    /// one at the back.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub other_windows: Vec<WindowSnapshot>,
+    /// The windows closed while the browser ran, the last closed last.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub closed_windows: Vec<crate::closed_window::ClosedWindow>,
 }
 
 /// Where a window was on the screen, for it to open there again: its
@@ -673,6 +697,10 @@ struct SavedSession {
     favorites: Vec<TabSnapshot>,
     #[serde(default)]
     window: Option<WindowPlacement>,
+    #[serde(default)]
+    other_windows: Vec<WindowSnapshot>,
+    #[serde(default)]
+    closed_windows: Vec<crate::closed_window::ClosedWindow>,
     /// The tabs of a session saved before there were spaces.
     #[serde(default)]
     tabs: Vec<TabSnapshot>,
@@ -683,19 +711,17 @@ struct SavedSession {
 
 impl From<SavedSession> for SessionSnapshot {
     fn from(saved: SavedSession) -> Self {
-        if !saved.spaces.is_empty() {
-            return Self {
-                spaces: saved.spaces,
-                shown: saved.shown,
-                favorites: saved.favorites,
-                window: saved.window,
-            };
-        }
+        let spaces = match saved.spaces.is_empty() {
+            false => saved.spaces,
+            true => vec![SpaceSnapshot::first(saved.tabs, saved.active)],
+        };
         Self {
-            spaces: vec![SpaceSnapshot::first(saved.tabs, saved.active)],
-            shown: 0,
+            spaces,
+            shown: saved.shown,
             favorites: saved.favorites,
             window: saved.window,
+            other_windows: saved.other_windows,
+            closed_windows: saved.closed_windows,
         }
     }
 }
@@ -966,6 +992,7 @@ impl Session {
             shown: self.shown_index(),
             favorites: self.favorites.iter().map(Tab::saved).collect(),
             window: None,
+            ..Default::default()
         }
     }
 
@@ -1047,6 +1074,27 @@ impl Session {
 
     pub fn can_reopen(&self) -> bool {
         !self.closed.is_empty()
+    }
+
+    /// Dates the tabs closed since this was last asked: they were closed
+    /// at `now`, in seconds since the Unix epoch. Asked each time the
+    /// session changes, it tells when each closed tab was closed.
+    pub fn date_closed(&mut self, now: u64) {
+        for closed in self.closed.iter_mut().rev() {
+            if closed.closed_at.is_some() {
+                break;
+            }
+            closed.closed_at = Some(now);
+        }
+    }
+
+    /// When the tab closed last was closed, in seconds since the Unix
+    /// epoch: see [`Session::date_closed`]. `None` with none to reopen; a
+    /// tab not dated yet was closed just now.
+    pub fn last_closed_at(&self, now: u64) -> Option<u64> {
+        self.closed
+            .last()
+            .map(|closed| closed.closed_at.unwrap_or(now))
     }
 
     /// The tabs closed since this was last asked, the first closed first,
@@ -1370,6 +1418,7 @@ impl Session {
             pinned: tab.pinned,
             place,
             split,
+            closed_at: None,
             space,
         });
         if self.closed.len() > CLOSED_TABS_KEPT {
@@ -2445,6 +2494,7 @@ mod tests {
             shown: 0,
             favorites: Vec::new(),
             window: None,
+            ..Default::default()
         }
     }
 

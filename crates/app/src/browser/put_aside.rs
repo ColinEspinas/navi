@@ -8,13 +8,16 @@ use crate::profile::Profile;
 use browser_core::{
     closed_window::ClosedWindow,
     saved_sessions::{SavedSessionId, SavedSessions},
+    session::{SessionSnapshot, Shared},
 };
 use gpui::Context;
 
 /// The saved sessions, and the main window closed last.
 pub(super) struct PutAside {
     sessions: SavedSessions,
-    closed_window: Option<ClosedWindow>,
+    /// The main window closed last, and the part it shared with the
+    /// windows it can be reopened beside.
+    closed_window: Option<(ClosedWindow, Shared)>,
 }
 
 impl PutAside {
@@ -59,10 +62,16 @@ impl Browser {
     /// the main window would, with its tabs or with its pinned tabs alone
     /// as the settings say. Only within this run does it come back whole
     /// whatever they say.
-    pub fn keep_closed_window(&mut self, closed: ClosedWindow, cx: &mut Context<Self>) {
+    pub fn keep_closed_window(
+        &mut self,
+        closed: ClosedWindow,
+        shared: Shared,
+        cx: &mut Context<Self>,
+    ) {
         log::info!("the main window closed with {} tab(s)", closed.tab_count());
-        self.profile.save_session_snapshot(&closed.snapshot);
-        self.put_aside.closed_window = Some(closed);
+        let saved = SessionSnapshot::of_windows(&shared, &[], vec![closed.clone()]);
+        self.profile.save_session_snapshot(&saved);
+        self.put_aside.closed_window = Some((closed, shared));
         cx.notify();
     }
 
@@ -72,13 +81,14 @@ impl Browser {
         self.put_aside
             .closed_window
             .as_ref()
+            .map(|(closed, _)| closed)
             .filter(|_| self.main_window().is_none())
     }
 
     /// Takes the main window closed last, for the main window that opens
     /// now to come back as it was, whatever the settings say of the tabs a
     /// start brings back: it is the same run.
-    pub fn take_closed_window(&mut self) -> Option<ClosedWindow> {
+    pub fn take_closed_window(&mut self) -> Option<(ClosedWindow, Shared)> {
         self.put_aside.closed_window.take()
     }
 

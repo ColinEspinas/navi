@@ -581,7 +581,6 @@ mod tests {
         let pinned = session.open("https://pinned.example/", Placement::End, true);
         session.pin(pinned);
         session.open("https://a.example/", Placement::End, true);
-        let mut closed = ClosedWindow::of(&session, 1_000).expect("kept");
         let placement = WindowPlacement {
             display: None,
             x: 10.,
@@ -590,8 +589,10 @@ mod tests {
             height: 600.,
             maximized: false,
         };
-        closed.snapshot.window = Some(placement.clone());
-        profile.save_session_snapshot(&closed.snapshot);
+        let closed = ClosedWindow::of(&session, Some(placement.clone()), 1_000).expect("kept");
+        let shared = session.shared().expect("shared");
+        let saved = SessionSnapshot::of_windows(&shared, &[], vec![closed]);
+        profile.save_session_snapshot(&saved);
         // The next start, the browser having quit from the window left.
         let urls = |session: Session| -> Vec<String> {
             session

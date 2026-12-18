@@ -365,10 +365,12 @@ impl Shell {
         if self.mini.is_on() || self.closing_ends_browser(cx) {
             return;
         }
-        if let Some(mut closed) = ClosedWindow::of(&self.session, store::seconds_now()) {
-            closed.snapshot.window = self.placement.clone();
-            self.browser
-                .update(cx, |browser, cx| browser.keep_closed_window(closed, cx));
+        let placement = self.placement.clone();
+        let closed = ClosedWindow::of(&self.session, placement, store::seconds_now());
+        if let (Some(closed), Some(shared)) = (closed, self.session.shared()) {
+            self.browser.update(cx, |browser, cx| {
+                browser.keep_closed_window(closed, shared, cx)
+            });
         }
     }
 

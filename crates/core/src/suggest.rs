@@ -380,7 +380,7 @@ mod tests {
     fn the_closed_main_window_comes_first_and_is_named_by_its_spaces() {
         let mut main = Session::new();
         main.open("https://a.example/", Placement::End, true);
-        let window = ClosedWindow::of(&main, 1_000).expect("kept");
+        let window = ClosedWindow::of(&main, None, 1_000).expect("kept");
         // From a private window, which keeps no closed tab of its own.
         let mut private = Session::private(crate::TabIds::new());
         let tab = private.open("https://secret.example/", Placement::End, true);

@@ -104,6 +104,13 @@ impl Shared {
             .map(|kept| kept.id)
             .collect()
     }
+
+    /// Where to name tabs from beside the shared part's, for a session
+    /// made only to be saved: none of them is named again.
+    pub(super) fn ids_past(&self) -> TabIds {
+        let last = self.tab_ids().into_iter().max();
+        TabIds::past(last.unwrap_or(TabId(0)))
+    }
 }
 
 impl Session {

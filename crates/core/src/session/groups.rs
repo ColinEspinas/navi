@@ -852,6 +852,7 @@ mod tests {
             shown: 0,
             favorites: Vec::new(),
             window: None,
+            ..Default::default()
         };
         let session = Session::restore(snapshot);
         // The group in a group gives its tab to the group, the tab named

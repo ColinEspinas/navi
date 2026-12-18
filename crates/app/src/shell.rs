@@ -945,7 +945,7 @@ impl Shell {
                 session
             }
             WindowKind::Main => match reopened {
-                Some(closed) => closed.reopened(shared.tab_ids()),
+                Some((closed, part)) => closed.reopened(&part, shared.tab_ids(), &[]),
                 None => {
                     let mut session = shared
                         .profile()
