@@ -61,7 +61,7 @@ use gpui::{
     AnyElement, App, AppContext as _, Axis, ClickEvent, ElementId, EmptyView, Entity, FocusHandle,
     FontWeight, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, RenderOnce,
     ScrollHandle, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window,
-    div, point, prelude::FluentBuilder as _, px,
+    anchored, deferred, div, point, prelude::FluentBuilder as _, px,
 };
 
 /// The widths of the sidebar: open as it comes, the least and the most the
@@ -951,6 +951,10 @@ impl RenderOnce for Sidebar {
 /// padding, with fndn's splitter handle along it. The pages follow the edge as it moves: they are put in
 /// the room the shell gives them each frame. A double click gives the
 /// sidebar its own width again.
+/// How long the pointer rests on the sidebar's edge before the edge says
+/// what a double click does: about as long as a tooltip waits.
+const EDGE_HINT_REST: std::time::Duration = std::time::Duration::from_millis(700);
+
 fn edge(
     side: Side,
     resizing: bool,
@@ -961,6 +965,23 @@ fn edge(
 ) -> impl IntoElement {
     let (hovered, on_hover) =
         motion::hover_after("sidebar-edge", fndn::SplitterHandle::REST, window, cx);
+    // The double click is said where it is done, as nothing else shows it,
+    // once the pointer has rested a while longer. Not with GPUI's tooltip,
+    // which stays when the pointer goes onto a page, a window of its own:
+    // this follows the pointer as the handle does, and goes with it.
+    let (hinted, on_hint) = motion::hover_after("sidebar-edge-hint", EDGE_HINT_REST, window, cx);
+    let hint =
+        (hinted > 0. && !resizing).then(|| {
+            let at = window.mouse_position();
+            deferred(anchored().position(at).snap_to_window().child(
+                div().opacity(hinted).child(Tooltip::build(
+                    "Double-click to reset width",
+                    None,
+                    cx,
+                )),
+            ))
+            .with_priority(1)
+        });
     let grip = fndn::SplitterHandle::upright(hovered, resizing).span(page_span.0, page_span.1);
     div()
         .id("sidebar-edge")
@@ -973,10 +994,12 @@ fn edge(
             Side::Right => band.left_0(),
         })
         .cursor_col_resize()
-        .on_hover(on_hover)
-        // The double click is said where it is done: nothing else shows it.
-        .tooltip(|_, cx| Tooltip::build("Double-click to reset width", None, cx))
+        .on_hover(move |hovering, window, cx| {
+            on_hover(hovering, window, cx);
+            on_hint(hovering, window, cx);
+        })
         .child(grip)
+        .children(hint)
         .on_drag(SidebarEdge, |_, _, _, cx| cx.new(|_| EmptyView))
         .on_click(move |event, window, cx| {
             if event.click_count() == 2 {
@@ -1414,8 +1437,9 @@ fn tab_row(
                     .when(close_folds, |place| {
                         place
                             .w(px(CLOSE * shown))
-                            // The row's gap before it folds away with it.
-                            .ml(px(-ITEM_GAP * (1. - shown)))
+                            // It stands against the speaker, the row's gap
+                            // taken back: two buttons of one kind, side by side.
+                            .ml(px(-ITEM_GAP))
                             .overflow_hidden()
                     })
                     .child(close()),
