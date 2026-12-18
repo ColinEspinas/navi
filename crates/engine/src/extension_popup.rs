@@ -32,11 +32,12 @@ const LARGEST: cef::Size = cef::Size {
 /// it is: no popup is made to be read at such a width. Bitwarden's, with
 /// no width, reports the width of its spinner or of its longest word.
 const NARROWEST_SET: c_int = 120;
-/// The width of a popup that does not say how wide it is. Such a page fits
-/// any width, and would be drawn at the narrowest. Some size themselves
-/// only once Chrome counts them among its popups, which a page here is
-/// not, as Bitwarden's does through `chrome.extension.getViews`; this is
-/// the width its narrowest look takes.
+/// The width of a popup whose page does not say how wide it is. Such a
+/// page fits any width, and would be drawn at the narrowest. Some size
+/// themselves only once Chrome counts them among its popups, which a page
+/// here is not, as Bitwarden's does through `chrome.extension.getViews`:
+/// this is the width its narrowest look takes, the least the page is
+/// given.
 const FLUID_WIDTH: c_int = 380;
 
 /// The key that closes a popup.
@@ -56,15 +57,30 @@ struct Popup {
     fluid: bool,
 }
 
-/// Whether the popup of `host`, whose page reports `width`, does not
-/// say how wide it is: it is known once it reports a width under
-/// [`NARROWEST_SET`], and holds for as long as the popup is open.
-fn fluid(host: HostWindow, width: c_int) -> bool {
+/// Whether the page of a popup says how wide it is.
+enum Fluid {
+    No,
+    /// It was just found not to.
+    Now,
+    Already,
+}
+
+/// Whether the page of the popup of `host` says how wide it is, now that
+/// it reports a `narrow` width or not. Once it does not, that holds for as
+/// long as the popup is open.
+fn fluid(host: HostWindow, narrow: bool) -> Fluid {
     popups(|popups| {
-        popups.get_mut(&host).is_some_and(|popup| {
-            popup.fluid |= width < NARROWEST_SET;
-            popup.fluid
-        })
+        let Some(popup) = popups.get_mut(&host) else {
+            return Fluid::No;
+        };
+        match (popup.fluid, narrow) {
+            (true, _) => Fluid::Already,
+            (false, true) => {
+                popup.fluid = true;
+                Fluid::Now
+            }
+            (false, false) => Fluid::No,
+        }
     })
 }
 
@@ -266,23 +282,31 @@ wrap_display_handler! {
 
     impl DisplayHandler {
         /// The document's size, which the popup takes.
-        fn on_auto_resize(&self, _browser: Option<&mut Browser>, new_size: Option<&cef::Size>) -> c_int {
-            if let Some(size) = new_size {
-                // A page that shrinks to next to nothing fits any width: it
-                // takes one it can be read at, from then on.
-                let width = if fluid(self.host, size.width) {
-                    size.width.max(FLUID_WIDTH)
-                } else {
-                    size.width
-                };
-                backend::send_popup(
-                    self.host,
-                    PopupEvent::Sized {
-                        width: width.max(0) as u32,
-                        height: size.height.max(0) as u32,
-                    },
-                );
-            }
+        fn on_auto_resize(&self, browser: Option<&mut Browser>, new_size: Option<&cef::Size>) -> c_int {
+            let Some(size) = new_size else { return 1 };
+            let (width, height) = match fluid(self.host, size.width < NARROWEST_SET) {
+                Fluid::Already => (size.width.max(FLUID_WIDTH), size.height),
+                Fluid::Now => {
+                    // A page that shrinks to next to nothing fits any
+                    // width: it is given one it can be read at, as low as
+                    // it goes, and lays out again at it.
+                    if let Some(frame) = browser.and_then(|browser| browser.main_frame()) {
+                        let script = format!(
+                            "document.documentElement.style.minWidth = '{FLUID_WIDTH}px'"
+                        );
+                        frame.execute_java_script(Some(&CefString::from(script.as_str())), None, 0);
+                    }
+                    (FLUID_WIDTH, size.height)
+                }
+                Fluid::No => (size.width, size.height),
+            };
+            backend::send_popup(
+                self.host,
+                PopupEvent::Sized {
+                    width: width.max(0) as u32,
+                    height: height.max(0) as u32,
+                },
+            );
             1
         }
     }
