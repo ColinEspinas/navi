@@ -1077,6 +1077,7 @@ impl ModsPage {
                                 .text_size(px(tokens::TEXT_SM))
                                 .text_color(colors.ink_2)
                                 .line_clamp(2)
+                                .text_ellipsis()
                                 .child(if listing.description.is_empty() {
                                     "No description.".to_string()
                                 } else {
