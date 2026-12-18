@@ -54,4 +54,4 @@ pub use session::{
     TabIds, place_between,
 };
 pub use settings::Settings;
-pub use space::{SpaceColor, SpaceIcon};
+pub use space::{SpaceColor, SpaceIcon, StorageId};

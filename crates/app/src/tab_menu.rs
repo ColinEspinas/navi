@@ -8,7 +8,7 @@
 //! of the others.
 
 use crate::context_menu::{Action, Item};
-use browser_core::{Session, Tab};
+use browser_core::{Session, Tab, space};
 
 /// The actions for `tab`, one of the tabs of `session`, in the groups the
 /// menu rules off.
@@ -67,7 +67,7 @@ pub fn groups(session: &Session, tab: &Tab) -> Vec<Vec<Item>> {
     // The other spaces, in their order, between what is done to the tab and
     // closing it.
     let here = session.space_of(tab.id());
-    let spaces: Vec<Item> = session
+    let mut spaces: Vec<Item> = session
         .spaces()
         .iter()
         .filter(|space| Some(space.id()) != here)
@@ -79,6 +79,24 @@ pub fn groups(session: &Session, tab: &Tab) -> Vec<Vec<Item>> {
         })
         .collect();
     if !spaces.is_empty() {
+        // Its site opens in the tab's own space: from among others alone
+        // does that mean anything. Never for a private tab, which no link
+        // is sent to.
+        let site = Some(tab)
+            .filter(|tab| !tab.is_private())
+            .and_then(|tab| space::site_to_claim(tab.url()));
+        if let Some(site) = site {
+            let claimed = here
+                .and_then(|here| session.space(here))
+                .is_some_and(|here| here.claimed_sites().contains(&site));
+            spaces.push(match claimed {
+                true => Item::new(
+                    format!("Stop opening {site} here"),
+                    Action::ClaimSite(false),
+                ),
+                false => Item::new(format!("Always open {site} here"), Action::ClaimSite(true)),
+            });
+        }
         groups.insert(1, spaces);
     }
     // A pinned tab gone elsewhere goes back, or stays pinned where it is.
@@ -342,6 +360,37 @@ mod tests {
             shown(&session, tabs[0])[1],
             [row("Move to Home", true), row("Move to Play", true)]
         );
+    }
+
+    #[test]
+    fn the_site_of_a_tab_is_claimed_for_its_space_among_others() {
+        let (mut session, tabs) = session_of(&["https://www.github.com/colin"]);
+        // With one space, its links open there anyway.
+        assert_eq!(shown(&session, tabs[0]).len(), 2);
+        session
+            .add_space("Work", SpaceIcon::Code, None)
+            .expect("a session that is kept has spaces");
+        assert_eq!(
+            shown(&session, tabs[0])[1],
+            [
+                row("Move to Work", true),
+                row("Always open github.com here", true)
+            ]
+        );
+        let tab = session.tab(tabs[0]).expect("a tab of the session");
+        assert_eq!(groups(&session, tab)[1][1].action, Action::ClaimSite(true));
+        let home = session.shown_space_id();
+        session.claim_site_of(home, "https://github.com/");
+        let tab = session.tab(tabs[0]).expect("a tab of the session");
+        assert_eq!(
+            groups(&session, tab)[1][1],
+            Item::new("Stop opening github.com here", Action::ClaimSite(false))
+        );
+        // A private tab's site is not claimed, nor a built-in page's.
+        let private = session.open_private("https://example.org/", Placement::End, true);
+        assert_eq!(shown(&session, private)[1], [row("Move to Work", true)]);
+        let settings = session.open(BuiltIn::Settings.url(), Placement::End, true);
+        assert_eq!(shown(&session, settings)[1], [row("Move to Work", true)]);
     }
 
     #[test]

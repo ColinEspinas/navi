@@ -8,7 +8,7 @@
 
 use browser_core::{
     Session, TabId,
-    pages::{self, LivePages, PageOp},
+    pages::{self, LivePages, PageOp, PageStorage},
 };
 use engine::Corners;
 use engine::{
@@ -121,10 +121,11 @@ impl Pages {
         let mut closed = Vec::new();
         for op in pages::plan(session, &self.live) {
             match &op {
-                PageOp::Open { tab, url, private } => {
-                    let storage = match private {
-                        true => Storage::Private,
-                        false => Storage::Profile,
+                PageOp::Open { tab, url, storage } => {
+                    let storage = match storage {
+                        PageStorage::Profile => Storage::Profile,
+                        PageStorage::Private => Storage::Private,
+                        PageStorage::Separate(id) => Storage::Separate(id.as_u64()),
                     };
                     // The page is another one, whatever its tab had before.
                     self.views.remove(tab);
