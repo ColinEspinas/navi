@@ -37,6 +37,7 @@
 mod favorites;
 mod folders;
 pub mod live_folders;
+mod saved;
 mod split;
 
 use crate::{
@@ -46,6 +47,7 @@ use crate::{
 pub use folders::{
     EntrySnapshot, Folder, FolderId, NEW_FOLDER, PinnedPlace, PinnedRow, PinnedTree, place_between,
 };
+pub use saved::{Brought, ClosedTabView};
 use serde::{Deserialize, Serialize};
 pub use split::{Arrangement, Edge, GridShares, MOST_TABS, Split, SplitSnapshot};
 use std::sync::{

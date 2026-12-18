@@ -1245,6 +1245,10 @@ mod tests {
         Command::ShareQrCode,
         // Seen once, on a new profile.
         Command::ShowWelcome,
+        // Vivaldi has none for its sessions.
+        Command::SaveSession,
+        Command::OpenSession,
+        Command::ShowSessions,
     ];
 
     #[test]

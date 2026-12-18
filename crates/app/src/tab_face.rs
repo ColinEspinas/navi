@@ -130,6 +130,7 @@ impl TabFace {
                 Some(BuiltIn::PrivacyReport) => IconName::ChartBar,
                 Some(BuiltIn::Downloads) => IconName::DownloadSimple,
                 Some(BuiltIn::Apps) => IconName::Cube,
+                Some(BuiltIn::Sessions) => IconName::BookmarkSimple,
                 Some(BuiltIn::Welcome) => IconName::RocketLaunch,
                 Some(BuiltIn::ModPage) => IconName::Package,
                 None => IconName::Globe,

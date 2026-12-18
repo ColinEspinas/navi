@@ -417,5 +417,8 @@ fn command_icon(command: Command) -> IconName {
         Command::CapturePage => IconName::Camera,
         Command::ShareQrCode => IconName::ShareNetwork,
         Command::ShowWelcome => IconName::RocketLaunch,
+        Command::SaveSession | Command::OpenSession | Command::ShowSessions => {
+            IconName::BookmarkSimple
+        }
     }
 }

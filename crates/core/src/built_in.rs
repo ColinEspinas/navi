@@ -26,6 +26,8 @@ pub enum BuiltIn {
     Downloads,
     /// The sites installed as apps.
     Apps,
+    /// The tabs saved under a name, to open again.
+    Sessions,
     /// What a new profile opens on: bringing tabs from another browser,
     /// the default browser, the layout. Shown again by its command.
     Welcome,
@@ -50,7 +52,7 @@ pub fn mod_page(url: &str) -> Option<(&str, &str)> {
 }
 
 impl BuiltIn {
-    const ALL: [BuiltIn; 11] = [
+    const ALL: [BuiltIn; 12] = [
         BuiltIn::NewTab,
         BuiltIn::Settings,
         BuiltIn::History,
@@ -61,6 +63,7 @@ impl BuiltIn {
         BuiltIn::PrivacyReport,
         BuiltIn::Downloads,
         BuiltIn::Apps,
+        BuiltIn::Sessions,
         BuiltIn::Welcome,
     ];
 
@@ -86,6 +89,7 @@ impl BuiltIn {
             BuiltIn::PrivacyReport => "about:privacy-report",
             BuiltIn::Downloads => "about:downloads",
             BuiltIn::Apps => "about:apps",
+            BuiltIn::Sessions => "about:sessions",
             BuiltIn::Welcome => "about:welcome",
             // Each has its own, after this.
             BuiltIn::ModPage => MOD_PAGE,
@@ -104,6 +108,7 @@ impl BuiltIn {
             BuiltIn::PrivacyReport => "Privacy report",
             BuiltIn::Downloads => "Downloads",
             BuiltIn::Apps => "Apps",
+            BuiltIn::Sessions => "Saved sessions",
             BuiltIn::Welcome => "Welcome",
             BuiltIn::ModPage => "Mod",
         }
@@ -130,6 +135,7 @@ mod tests {
         assert_eq!(BuiltIn::of("about:autofill"), Some(BuiltIn::Autofill));
         assert_eq!(BuiltIn::of("about:downloads"), Some(BuiltIn::Downloads));
         assert_eq!(BuiltIn::of("about:apps"), Some(BuiltIn::Apps));
+        assert_eq!(BuiltIn::of("about:sessions"), Some(BuiltIn::Sessions));
         assert_eq!(
             BuiltIn::of(" About:Privacy-Report "),
             Some(BuiltIn::PrivacyReport)

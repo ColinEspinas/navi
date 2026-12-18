@@ -72,6 +72,7 @@ mod restyle_panel;
 mod resuming;
 mod safe_mode;
 mod search_suggestions;
+mod sessions_page;
 mod setting_row;
 mod settings_page;
 mod shell;

@@ -139,6 +139,7 @@ mod invoking;
 mod live_folders;
 mod logins;
 mod mini;
+mod put_aside;
 mod reader;
 mod restyle;
 mod spaces;
@@ -421,6 +422,8 @@ pub enum Intent {
     AskToUninstallApp(browser_core::web_apps::AppId),
     /// Something about the welcome.
     Welcome(crate::welcome_page::WelcomeAsk),
+    /// Something about the saved sessions.
+    PutAside(crate::sessions_page::SessionsAsk),
 }
 
 pub type IntentHandler = Rc<dyn Fn(Intent, &mut Window, &mut App)>;
@@ -701,6 +704,8 @@ pub struct Shell {
     layout_views: layout_views::LayoutViews,
     /// What the window keeps of being a mini window, when it is one.
     mini: mini::Mini,
+    /// The cards that save and open sessions.
+    put_aside: put_aside::PutAsideUi,
     /// The web panels beside the page.
     web_panels: web_panels::WebPanelsUi,
 }
@@ -720,6 +725,10 @@ impl Shell {
             .downcast::<Shell>()
             .expect("the window is the shell's");
         browser.update(cx, |browser, _| browser.window_opened(handle, kind));
+        // The main window closed in this run comes back as it was.
+        let reopened = (kind == WindowKind::Main)
+            .then(|| browser.update(cx, |browser, _| browser.take_closed_window()))
+            .flatten();
         let private = kind == WindowKind::Private;
         let shared = browser.read(cx);
         let engine = shared.engine().clone();
@@ -747,14 +756,17 @@ impl Shell {
                 session.open(BuiltIn::NewTab.url(), Placement::End, true);
                 session
             }
-            WindowKind::Main => {
-                let mut session = shared
-                    .profile()
-                    .load_session(shared.settings().restore_tabs, shared.tab_ids());
-                // A new profile opens on the welcome.
-                welcomed = welcoming::greet(&mut session, shared.profile());
-                session
-            }
+            WindowKind::Main => match reopened {
+                Some(closed) => closed.reopened(shared.tab_ids()),
+                None => {
+                    let mut session = shared
+                        .profile()
+                        .load_session(shared.settings().restore_tabs, shared.tab_ids());
+                    // A new profile opens on the welcome.
+                    welcomed = welcoming::greet(&mut session, shared.profile());
+                    session
+                }
+            },
         };
         let welcoming = welcoming::Welcoming::new(&session, welcomed, shared.is_default_browser());
         let shortcuts = shortcuts_of(shared.keymap());
@@ -829,6 +841,7 @@ impl Shell {
                     cx.notify();
                 }
                 HistoryPageEvent::ShowArchive => shell.run(Command::ShowArchive, window, cx),
+                HistoryPageEvent::Reopen(which) => shell.reopen_listed(*which, window, cx),
             },
         )
         .detach();
@@ -925,6 +938,7 @@ impl Shell {
         let spaces = spaces::SpaceQuestions::new(window, cx);
         let folders = folders::FolderQuestions::new(window, cx);
         let importing = importing::Importing::new(window, cx);
+        let put_aside = put_aside::PutAsideUi::new(window, cx);
         let mut shell = Self {
             session,
             mod_views,
@@ -933,6 +947,7 @@ impl Shell {
             spaces,
             folders,
             importing,
+            put_aside,
             clearing: clearing::Clearing::new(),
             welcoming,
             installing: installed_app::Installing::default(),
@@ -1183,6 +1198,9 @@ impl Shell {
             Command::ShowPrivacyReport => self.show(BuiltIn::PrivacyReport),
             Command::ShowApps => self.show(BuiltIn::Apps),
             Command::ShowWelcome => self.show_welcome(cx),
+            Command::SaveSession | Command::OpenSession | Command::ShowSessions => {
+                self.run_put_aside(command, cx)
+            }
             Command::InstallSiteAsApp => {
                 if let Some(tab) = self.session.in_view_id() {
                     return self.offer_install(tab, window, cx);
@@ -1261,9 +1279,7 @@ impl Shell {
                 }
                 self.bar = None;
             }
-            Command::ReopenClosedTab => {
-                self.session.reopen_closed();
-            }
+            Command::ReopenClosedTab => self.reopen_closed(cx),
             Command::NextTab => self.session.activate_next(),
             Command::PreviousTab => self.session.activate_previous(),
             Command::RecentTab => self.recent_tab(false, window, cx),
@@ -1664,6 +1680,7 @@ impl Shell {
             Intent::Favorite(asked) => self.on_favorite(asked),
             Intent::Archive(asked) => self.on_archive(asked, cx),
             Intent::Welcome(asked) => self.welcome_asked(asked, window, cx),
+            Intent::PutAside(asked) => self.on_put_aside(asked, cx),
         }
         self.settle(window, cx);
     }
@@ -2583,6 +2600,7 @@ impl Shell {
                 || self.importing.is_open()
                 || self.clearing.is_open()
                 || self.installing.is_open()
+                || self.put_aside.is_open()
                 || self.layout_views.overlay.is_some()
                 || self.agent_asking()
                 || self.capturing.is_selecting()
@@ -2748,6 +2766,7 @@ impl Shell {
             self.pages.close_all();
             self.close_translator();
         }
+        self.keep_closed_window(cx);
         let handle = self.handle;
         self.browser
             .update(cx, |browser, cx| browser.window_closing(handle, cx));
@@ -3386,6 +3405,7 @@ impl Shell {
             || self.folders.is_open()
             || self.importing.is_open()
             || self.installing.is_open()
+            || self.put_aside.is_open()
             || self.clearing.is_open()
         {
             return Keyboard::Dialog;
@@ -4323,10 +4343,12 @@ impl Render for Shell {
         });
         if history_shown {
             let history_page = self.history_page.clone();
+            let closed = self.closed_rows(cx);
             self.browser.update(cx, |browser, cx| {
                 history_page.update(cx, |page, cx| {
                     let (history, icons) = (browser.history(), browser.icons());
                     page.show(history, icons, browser.visits_revision(), clock(), cx);
+                    page.show_closed(closed, cx);
                 });
             });
         }
@@ -4642,6 +4664,9 @@ impl Render for Shell {
                 )
                 .into_any_element(),
             ),
+            Some((_, Some(BuiltIn::Sessions))) => {
+                Content::BuiltIn(self.sessions_page(on_intent.clone(), cx).into_any_element())
+            }
             Some((_, Some(BuiltIn::Welcome))) => {
                 Content::BuiltIn(self.welcome_page(shared, on_intent.clone()))
             }
@@ -5095,6 +5120,7 @@ impl Render for Shell {
             .child(self.import_dialog(cx))
             .child(self.clearing_dialogs(cx))
             .children(self.install_dialogs(cx))
+            .children(self.put_aside_dialogs(cx))
             // What AI tools do: the bar while one acts, the question before.
             .children(agent_bar)
             .child(agent_dialog)

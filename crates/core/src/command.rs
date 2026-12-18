@@ -200,6 +200,14 @@ pub enum Command {
     /// Shows the welcome a new profile opens on again: bringing tabs from
     /// another browser, the default browser, the layout.
     ShowWelcome,
+    /// Asks for a name and keeps the tabs of the space shown, or of every
+    /// space of the window, as a saved session, to open again later.
+    SaveSession,
+    /// Lists the saved sessions, to open one in a new space or in the
+    /// space shown, or to delete one.
+    OpenSession,
+    /// Shows the saved sessions, on a page of their own.
+    ShowSessions,
 }
 
 impl Command {
@@ -265,6 +273,9 @@ impl Command {
         Command::ClosePeek,
         Command::ShowHistory,
         Command::ShowArchive,
+        Command::SaveSession,
+        Command::OpenSession,
+        Command::ShowSessions,
         Command::ClearBrowsingData,
         Command::ForgetSite,
         Command::ShowDownloads,
@@ -389,6 +400,9 @@ impl Command {
             Command::CapturePage => "Capture page",
             Command::ShareQrCode => "Share as QR code",
             Command::ShowWelcome => "Show welcome",
+            Command::SaveSession => "Save tabs as session…",
+            Command::OpenSession => "Open session…",
+            Command::ShowSessions => "Saved sessions",
         }
     }
 }

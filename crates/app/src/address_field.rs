@@ -123,6 +123,7 @@ impl AddressField {
             Some((Some(page @ BuiltIn::PrivacyReport), _)) => (IconName::ChartBar, page.title()),
             Some((Some(page @ BuiltIn::Downloads), _)) => (IconName::DownloadSimple, page.title()),
             Some((Some(page @ BuiltIn::Apps), _)) => (IconName::Cube, page.title()),
+            Some((Some(page @ BuiltIn::Sessions), _)) => (IconName::BookmarkSimple, page.title()),
             Some((Some(page @ BuiltIn::Welcome), _)) => (IconName::RocketLaunch, page.title()),
             Some((Some(BuiltIn::ModPage), _)) => (IconName::Package, tab.map_or("", Tab::title)),
             Some((None, url)) => (
