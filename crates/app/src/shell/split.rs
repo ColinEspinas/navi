@@ -685,7 +685,37 @@ impl Shell {
         }
         self.session.join_split(active, tab, self.line_end(active));
         self.session.activate(tab);
+        self.split_blank = Some(tab);
         self.open_bar(Listing::Places, window, cx)
+    }
+
+    /// The new tab of a split the command bar is open in to say what goes
+    /// there, as "Split view" leaves it: the bar then offers the open tabs
+    /// that may go in its pane (see [`Shell::fill_split_blank`]).
+    pub(super) fn filling(&self) -> Option<TabId> {
+        self.split_blank.filter(|blank| {
+            self.bar == Some(Listing::Places)
+                && self.session.active_id() == Some(*blank)
+                && self.session.split_of(*blank).is_some()
+                && self
+                    .session
+                    .tab(*blank)
+                    .is_some_and(|tab| tab.built_in() == Some(BuiltIn::NewTab))
+        })
+    }
+
+    /// Puts `tab`, chosen in the command bar, in the pane of the new tab
+    /// the bar was open in, which goes.
+    pub(super) fn fill_split_blank(&mut self, tab: TabId, cx: &mut Context<Self>) {
+        let Some(blank) = self.filling() else {
+            return;
+        };
+        self.split_blank = None;
+        if let Err(refusal) = self.session.fill_pane(blank, tab)
+            && let Some(why) = refused(refusal)
+        {
+            self.tell(blank, why, cx);
+        }
     }
 
     /// Shows `tab` with the active tab, at the end of its split's line or

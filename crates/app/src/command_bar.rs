@@ -243,6 +243,11 @@ impl CommandBar {
                 title.clone(),
                 format!("Switch to tab · {}", address::display(url)),
             ),
+            Suggestion::PutInSplit { title, url, .. } => (
+                IconName::Browsers,
+                title.clone(),
+                format!("Put in split view · {}", address::display(url)),
+            ),
             Suggestion::Visited { title, url } => {
                 let shown = address::display(url).to_string();
                 if title.is_empty() {

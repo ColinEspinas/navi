@@ -421,23 +421,7 @@ impl Session {
         tab: TabId,
         edge: Edge,
     ) -> Result<Split, JoinRefusal> {
-        if onto == tab {
-            return Err(JoinRefusal::Nothing);
-        }
-        if self.is_favorite(onto) || self.is_favorite(tab) {
-            return Err(JoinRefusal::Favorite);
-        }
-        let (Some((space, _)), Some((other_space, _))) = (self.locate(onto), self.locate(tab))
-        else {
-            return Err(JoinRefusal::Nothing);
-        };
-        if space != other_space {
-            return Err(JoinRefusal::OtherSpace);
-        }
-        let kind = |id: TabId| self.tab(id).map(Tab::is_pinned);
-        if kind(onto) != kind(tab) {
-            return Err(JoinRefusal::OtherKind);
-        }
+        self.may_stand_with(onto, tab)?;
         match self.split_of(onto) {
             Some(split) if split.contains(tab) => Ok(split.rearranged(tab, onto, edge)),
             Some(split) if !split.has_room() => Err(JoinRefusal::Full),
@@ -487,6 +471,100 @@ impl Session {
         } else {
             Err(JoinRefusal::Nothing)
         }
+    }
+
+    /// Puts `tab` in the pane of `blank`, a tab of a split opened for the
+    /// user to say what goes there (see [`Session::tabs_for_pane`]): it
+    /// takes the place of `blank` in the split and in the list, and is the
+    /// active tab where `blank` was. A tab of another split leaves it.
+    /// `blank` goes, and nothing of it is kept to reopen: it was never
+    /// anything.
+    ///
+    /// Nothing done, and why, unless `tab` may stand there: a tab of the
+    /// space of `blank`, of its kind, not a favorite, and not in its split.
+    pub fn fill_pane(&mut self, blank: TabId, tab: TabId) -> Result<(), JoinRefusal> {
+        self.may_fill(blank, tab)?;
+        if self.split_of(tab).is_some() {
+            self.leave_split(tab);
+        }
+        let Some((space, at)) = self.locate_split(blank) else {
+            return Err(JoinRefusal::Nothing);
+        };
+        let held = &mut self.spaces[space];
+        for pane in &mut held.splits[at].panes {
+            if pane.tab == blank {
+                pane.tab = tab;
+            }
+        }
+        if let Some(from) = held.position(tab) {
+            let moved = held.tabs.remove(from);
+            let to = held.position(blank).unwrap_or(held.tabs.len());
+            held.tabs.insert(to, moved);
+        }
+        if let Some(gone) = held.position(blank) {
+            held.tabs.remove(gone);
+        }
+        let was_active = held.active == Some(blank);
+        self.peeks
+            .retain(|peek| peek.tab.id != blank && peek.over != blank);
+        self.keep_splits_together(space);
+        if was_active {
+            if self.spaces[space].id == self.shown {
+                self.activate(tab);
+            } else {
+                self.spaces[space].active = Some(tab);
+            }
+        }
+        Ok(())
+    }
+
+    /// The tabs that may be put in the pane of `blank`, a tab of a split:
+    /// see [`Session::fill_pane`]. In the order of the list; a new tab page
+    /// is not one.
+    pub fn tabs_for_pane(&self, blank: TabId) -> Vec<TabId> {
+        let Some((space, _)) = self.locate(blank) else {
+            return Vec::new();
+        };
+        self.spaces[space]
+            .tabs
+            .iter()
+            .filter(|tab| tab.built_in() != Some(crate::BuiltIn::NewTab))
+            .map(|tab| tab.id)
+            .filter(|tab| self.may_fill(blank, *tab).is_ok())
+            .collect()
+    }
+
+    /// Whether `tab` may be put in the pane of `blank`: see
+    /// [`Session::fill_pane`].
+    fn may_fill(&self, blank: TabId, tab: TabId) -> Result<(), JoinRefusal> {
+        self.may_stand_with(blank, tab)?;
+        match self.split_of(blank) {
+            Some(split) if !split.contains(tab) => Ok(()),
+            _ => Err(JoinRefusal::Nothing),
+        }
+    }
+
+    /// Whether `tab` may be in a split with `with`, room aside: two tabs of
+    /// one space, of one kind, neither a favorite.
+    fn may_stand_with(&self, with: TabId, tab: TabId) -> Result<(), JoinRefusal> {
+        if with == tab {
+            return Err(JoinRefusal::Nothing);
+        }
+        if self.is_favorite(with) || self.is_favorite(tab) {
+            return Err(JoinRefusal::Favorite);
+        }
+        let (Some((space, _)), Some((other_space, _))) = (self.locate(with), self.locate(tab))
+        else {
+            return Err(JoinRefusal::Nothing);
+        };
+        if space != other_space {
+            return Err(JoinRefusal::OtherSpace);
+        }
+        let kind = |id: TabId| self.tab(id).map(Tab::is_pinned);
+        if kind(with) != kind(tab) {
+            return Err(JoinRefusal::OtherKind);
+        }
+        Ok(())
     }
 
     /// Makes `joined`, which `tab` has joined, the split of `with`, and
@@ -1371,6 +1449,44 @@ mod tests {
         assert_eq!(tabs_of(&session, tabs[0]), [tabs[0], tabs[1], tabs[3]]);
         assert_eq!(tabs_of(&session, tabs[2]), [tabs[2], tabs[4]]);
         assert_eq!(urls(&session), ["a", "b", "d", "c", "e"]);
+    }
+
+    #[test]
+    fn a_tab_put_in_the_pane_of_a_new_tab_takes_its_place_and_the_new_tab_goes() {
+        let (mut session, tabs) = session_of(&["a", "b", "c", "d", "e"]);
+        session.split(tabs[3], tabs[4]);
+        session.activate(tabs[0]);
+        let blank = session.open(BuiltIn::NewTab.url(), Placement::OpenedBy(tabs[0]), false);
+        session.join_split(tabs[0], blank, Edge::Right);
+        session.activate(blank);
+        let pinned = session.open("f", Placement::End, false);
+        session.pin(pinned);
+        let elsewhere = session.open("g", Placement::End, false);
+        let work = session
+            .add_space("Work", SpaceIcon::Code, None)
+            .expect("a session that is kept has spaces");
+        session.move_to_space(elsewhere, work);
+        session.add_favorite(tabs[2], None);
+        // Not the tabs of the split, of the other kind, of another space,
+        // nor a favorite: those of another split may.
+        assert_eq!(session.tabs_for_pane(blank), [tabs[1], tabs[3], tabs[4]]);
+        assert_eq!(
+            session.fill_pane(blank, pinned),
+            Err(JoinRefusal::OtherKind)
+        );
+        assert_eq!(
+            session.fill_pane(blank, tabs[2]),
+            Err(JoinRefusal::Favorite)
+        );
+
+        assert_eq!(session.fill_pane(blank, tabs[3]), Ok(()));
+        assert_eq!(tabs_of(&session, tabs[0]), [tabs[0], tabs[3]]);
+        assert_eq!(session.split_of(tabs[4]), None);
+        assert_eq!(session.active_id(), Some(tabs[3]));
+        assert!(session.tab(blank).is_none());
+        // The new tab was never anything: nothing of it is kept to reopen.
+        assert!(!session.can_reopen());
+        assert_eq!(urls(&session), ["f", "a", "d", "b", "e"]);
     }
 
     #[test]

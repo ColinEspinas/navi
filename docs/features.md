@@ -321,7 +321,13 @@ version see the [README](../README.md); for how it is built, see
   tab's menu shows that tab at the end of the split in view, or on the
   right of the tab in view; "Split with new tab" in the menu of the tab in
   view, or the "Split view" command (`Alt+Shift+V`), shows a new tab there,
-  with the command bar open in it. A tab dragged from the sidebar or the
+  with the command bar open in it. The bar offers the tabs of the space
+  that can go in that pane first ("Put in split view"; not the tabs
+  already in the split, the favorites, nor the tabs of the other kind,
+  pinned or not), and narrows them as the user types: choosing one puts
+  it in the pane, and the new tab goes, leaving nothing to reopen. A tab
+  of another split leaves it. Typing an address or a search opens it in
+  the new tab as before. A tab dragged from the sidebar or the
   tab strip over the page joins the tabs in view, as in Arc and Zen, by
   the edge of the pane it is let go nearest: over a page alone, at its
   side from the left or the right, over or under it from the top or the

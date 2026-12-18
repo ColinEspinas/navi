@@ -612,6 +612,9 @@ pub struct Shell {
     installing: installed_app::Installing,
     /// What the command bar lists, while it is open.
     bar: Option<Listing>,
+    /// The new tab "Split view" opened beside the tab in view, for the
+    /// command bar opened in it to fill: see [`Shell::filling`].
+    split_blank: Option<TabId>,
     /// What the search engine suggests for the text in the command bar, for
     /// a user who has it asked.
     search_suggestions: SearchSuggestions,
@@ -1054,6 +1057,7 @@ impl Shell {
             chat_ui: chat::ChatUi::default(),
             notes_ui: notes::NotesUi::default(),
             bar: None,
+            split_blank: None,
             search_suggestions: SearchSuggestions::default(),
             focus_handle: cx.focus_handle(),
             keyboard: None,
@@ -3825,6 +3829,7 @@ impl Shell {
                     now: now(),
                     palette: &palette,
                     closed_window: shared.closed_window(),
+                    filling: self.filling(),
                 };
                 let rows = suggest::suggestions(&text, &sources, SUGGESTIONS);
                 self.ask_search_engine(&text, cx);
@@ -4124,6 +4129,9 @@ impl Shell {
             CommandBarEvent::Dismissed => {}
             CommandBarEvent::Chosen(Suggestion::SwitchToTab { tab, .. }) => {
                 self.session.activate(*tab)
+            }
+            CommandBarEvent::Chosen(Suggestion::PutInSplit { tab, .. }) => {
+                self.fill_split_blank(*tab, cx)
             }
             CommandBarEvent::Chosen(Suggestion::Go(destination)) => self.go(&destination.url()),
             CommandBarEvent::Chosen(Suggestion::Visited { url, .. }) => self.go(url),
