@@ -496,7 +496,7 @@ impl SettingsPage {
         let on_intent = self.on_intent.clone();
         SettingRow::new(
             "Import from another browser",
-            "Spaces, pinned tabs, bookmarks and history from Arc, Chrome, Firefox and others.",
+            "Spaces, favorites, pinned tabs, bookmarks and history from Arc, Chrome, Firefox and others.",
             Button::new("import-from-browser")
                 .label("Import")
                 .size(ButtonSize::Sm)
