@@ -58,7 +58,8 @@ or took away stays theirs when the defaults move.
 | Keep peek as tab, close peek | `Ctrl+O`, `Esc` | `⌘O`, `Esc` | Arc |
 
 The other commands have no key until one is given: the rare ones (put a
-tab to sleep, rename a tab or a space, new space or folder, the archive,
+tab to sleep, rename a tab or a space, new space or folder, new group with
+tab (Chrome and Edge have none for a new group), the archive,
 the sessions, translate, install as an app, the QR code), the ones that
 delete (delete space, forget site), and the pages that open from the
 settings or the command bar (passwords, mods, apps, site settings).
@@ -107,7 +108,8 @@ an app's window, which has no address and no sidebar, `F6` does nothing.
 ## The sidebar's rows
 
 The rows go in the order they are drawn: favorites, live folders and their
-items, pinned tabs and folders, the other tabs, the new tab row.
+items, pinned tabs and folders, the other tabs and their groups, the new
+tab row. A group's row takes the keys as a folder's does.
 
 | Keys | What they do |
 | --- | --- |
@@ -116,7 +118,7 @@ items, pinned tabs and folders, the other tabs, the new tab row.
 | `Space` | Show the tab and stay on the rows; open or close a folder |
 | `Right`, `Left` | Open a folder or go into it; close it or go out to it |
 | `Delete` | Close the tab |
-| `F2` | Rename the tab, folder or live folder |
+| `F2` | Rename the tab, folder, group or live folder |
 | `Shift+F10`, the menu key | The row's menu |
 | `Tab`, `Shift+Tab` | The sidebar's buttons (the spaces, new space, the sidebar's toggle) |
 
@@ -136,8 +138,9 @@ rather than the one in view:
 | Otherwise, the pointer on a tab's row in the sidebar, a favorite or a tab of the strip | That tab |
 | Anywhere else | The tab in view |
 
-The commands: Close tab, Duplicate tab, Rename tab, Pin or unpin tab,
-Toggle favorite, Put tab to sleep, Mute or unmute tab, Unsplit view, Reload,
+The commands: Close tab, Duplicate tab, Rename tab, Pin or unpin tab, New
+group with tab (a pinned tab goes in a new folder), Toggle favorite, Put
+tab to sleep, Mute or unmute tab, Unsplit view, Reload,
 Reload without cache, Copy page address. On the tab in view itself they do
 what they always did: `Ctrl+W` closes a peek over it first.
 
@@ -151,8 +154,9 @@ in view.
 When the tab a key acts on is one of the tabs picked together (with `Ctrl`
 or `Shift` and a click, see [features.md](features.md)), the key acts on
 all of them: Close tab, Duplicate tab, Pin or unpin tab (all are unpinned
-when all are pinned, otherwise all pinned), Toggle favorite (all are
-added), Put tab to sleep, Mute or unmute tab (all are heard again when all
+when all are pinned, otherwise all pinned), New group with tab (all go in
+one new group, or one new folder when the first is pinned; tabs of the
+other kind stay where they are), Toggle favorite (all are added), Put tab to sleep, Mute or unmute tab (all are heard again when all
 are muted, otherwise all muted), Reload, Reload without cache, Copy page
 address (one address a line), and Split view, which puts them in a split of their own, in their order (four at most, all pinned or all not). The tab in view counts when the pointer is on
 no tab: with tabs picked, among them the one in view, `Ctrl+W` closes them

@@ -76,9 +76,13 @@ version see the [README](../README.md); for how it is built, see
   pinned tabs come back at every start, for a user who starts without their
   other tabs too.
 - Folders: the pinned tabs of a space can be put in folders, which hold
-  folders too, and stand for bookmarks. "New folder" makes one after the
-  pinned tabs of the space and has its name changed at once in its row;
-  letting a pinned tab go onto another makes a folder of the two. A pinned tab
+  folders too, and stand for bookmarks. "New folder" (in the command bar
+  and the sidebar's menu) makes one after the pinned tabs of the space;
+  "New folder with tab" in a pinned tab's menu makes one where the tab
+  stands, with it; "New folder with 3 tabs" in the menu of pinned tabs
+  picked together makes one where the first stands, with all of them; and
+  letting a pinned tab go onto another makes a folder of the two. Each way,
+  the new folder's name is changed at once in its row. A pinned tab
   dragged over the middle of a folder goes into it, at its end; between two
   rows it goes after the row above, first in an open folder; past the last
   pinned row it goes out of every folder, last. A click opens or closes a
@@ -89,6 +93,43 @@ version see the [README](../README.md); for how it is built, see
   next tab, but the tab in view, which stays listed under it. In the
   sidebar each level is 26px further in, with a hairline down it; in the
   rail the levels close up. Folders cannot be dragged yet.
+- Drop target: while a tab is carried over the middle of a row it would be
+  let go onto (its middle half; the quarters at either end land it between
+  rows), the row is washed with the accent, edged with a 1px accent line,
+  and says what letting go does at its end, in small accent text: "New
+  folder" on a pinned tab, "New group" on another tab, "Add to group" on a
+  tab of a group or a group's row, "Add to folder" on a folder's row. Both
+  fade in and out over 150ms. The rail has no room for the words.
+- Groups: the tabs that are not pinned can be put in named groups, which
+  are their folders: a group's row is a folder's, with its caret, its name
+  and the hairline down its tabs, and opens, closes and is renamed as a
+  folder is. A group holds tabs only. It is made with "New group with tab"
+  in a tab's menu (and the command of that name, which has no key), where
+  the tab stands; with "Group 3 tabs" in the menu of tabs picked together,
+  where the first stands, all of them in their order; by letting a tab go
+  onto another, a group of the two where the second stood; or with "New
+  group" in the sidebar's menu, which opens a new tab in a new group after
+  the others. Each way, its name ("New group" until then) is changed at
+  once in its row. Let go onto a tab of a group, or a group's row, a tab
+  joins that group; between two of its tabs it is in it; past its last
+  row, at the top. A tab opened from a tab of a group joins it; one the
+  user opens goes last, in none. "Remove from group" in a grouped tab's
+  menu puts it right after its group. A group's menu has "Rename", "Pin
+  group", "Ungroup" (its tabs stay where they are, the group goes) and
+  "Close group", which closes its tabs with no question, each to be
+  reopened as a closed tab is, in its group when that still stands. A
+  group stays while one tab is left, and goes with its last. Its tabs
+  sleep, are archived and close as the others do. A tab pinned out of a
+  group leaves it; "Pin group" pins all of its tabs and makes it a folder
+  after the pinned tabs, with its name and as open as it was, a private
+  tab of it staying among the others (a private window has no "Pin
+  group"). A closed group hides its tabs from the sidebar, the strip and
+  the keys, but the tab in view. Moving a tab with the keys carries a
+  group of one tab along with it. Groups are saved with the session, and a
+  session saved before there were groups loads as it was.
+- The sidebar's menu: the other button beside the rows (under the last
+  one, or on the room that pushes the spaces down) asks for "New folder"
+  and "New group".
 - Live folders: a folder of a space that fills itself from a site's feed.
   "New live folder" (in the command bar, the space's menu and a folder's
   menu) asks for an address: a feed's, or a site's, whose page is read for
@@ -296,14 +337,16 @@ version see the [README](../README.md); for how it is built, see
   favorites are not picked. Nothing of it is kept. On a tab picked with
   others:
   - Its menu is about all of them: "Reload", "Duplicate", "Pin" (or
-    "Unpin" when all are pinned), "Copy addresses" (one a line), "Open in
+    "Unpin" when all are pinned), "Group 3 tabs" (or "New folder with 3
+    tabs" when all are pinned; off when they are of both kinds), "Copy
+    addresses" (one a line), "Open in
     split view", "Add to favorites", "Move to" each other space, "Mute" (or
     "Unmute" when all are muted), "Put to sleep", "Close 3 tabs". "Open in
     split view" shows two to four tabs of one kind in a split of their
     own, in their order; more are refused with a notice. A tab that is not
     picked has its own menu, as before.
-  - The keys of "Close tab", "Duplicate tab", "Pin or unpin tab", "Toggle
-    favorite" (which adds them), "Put tab to sleep", "Mute or unmute tab",
+  - The keys of "Close tab", "Duplicate tab", "Pin or unpin tab", "New
+    group with tab", "Toggle favorite" (which adds them), "Put tab to sleep", "Mute or unmute tab",
     "Reload", "Reload without cache" and "Copy page address" act on all of
     them when the tab they would act on, pointed at or in view, is one of
     them. "Rename tab" and "Unsplit view" stay about that tab alone.

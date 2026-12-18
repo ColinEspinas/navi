@@ -136,8 +136,12 @@ How much waits unread in the page of a **Pinned tab** or a **Favorite**, as the 
 _Avoid_: badge, notification count, unread badge
 
 **Folder**:
-A named group of a space's **Pinned tabs**, among them in their order, which can hold other folders. It is open or closed, and stays as the user left it: a closed folder hides its tabs from the lists, but the one in view. Deleting a folder closes the tabs it holds. A folder holds only pinned tabs; the other tabs are never in one.
+A named group of a space's **Pinned tabs**, among them in their order, which can hold other folders. It is open or closed, and stays as the user left it: a closed folder hides its tabs from the lists, but the one in view. Deleting a folder closes the tabs it holds. A folder holds only pinned tabs; the other tabs are in **Groups**.
 _Avoid_: bookmark folder, tab group, collection
+
+**Group**:
+A named group of a space's tabs that are not pinned, among them in their order: the **Folder** of those tabs, drawn and opened, closed and renamed as a folder is. It holds tabs only, never another group, and is never empty: it goes with its last tab, and stays while one is left. Its tabs are tabs like the others, archived and closed as they are; closing the group closes them, each to be reopened. Pinning a group makes it a folder, with its name.
+_Avoid_: tab group (in code and docs), stack, cluster
 
 **Live folder**:
 A folder of a space that fills itself from a site's feed (RSS, Atom or JSON Feed): it lists the newest **Feed items** of the feed, fetched again every so often, over the **Pinned tabs**. It holds no tab, and is not among the pinned tabs' **Folders**: opening an item opens a tab of the space. A private window has none.
