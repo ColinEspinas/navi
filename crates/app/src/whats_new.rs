@@ -1,5 +1,7 @@
 //! The "What's new" page, `about:whats-new`: what changed in each version,
-//! the newest first and whole, the older ones folded under it.
+//! the newest first and whole, the older ones folded under it. A release's
+//! features each have a card, their picture over what they do; its smaller
+//! changes are lines in one card after them.
 //!
 //! What it says is not code: it is `assets/whats-new/releases.json`, read
 //! by [`browser_core::whats_new`], with the pictures beside it, which the
@@ -8,14 +10,15 @@
 //! that is not there, or has no notes for the version being built.
 
 use crate::built_in_page;
-use browser_core::whats_new::{Item, Release, ReleaseNotes};
+use browser_core::whats_new::{Feature, Release, ReleaseNotes};
 use fndn::{
     ActiveTheme as _, Card, CardBody, Collapsible, EmptyState, EmptyStateSize, IconName,
     PageHeader, tokens,
 };
 use gpui::{
-    AnyElement, App, Image, ImageFormat, IntoElement, ObjectFit, ParentElement as _, RenderOnce,
-    SharedString, Styled as _, StyledImage as _, Window, div, img, prelude::FluentBuilder as _, px,
+    AnyElement, App, FontWeight, Image, ImageFormat, IntoElement, ObjectFit, ParentElement as _,
+    RenderOnce, SharedString, Styled as _, StyledImage as _, Window, div, img,
+    prelude::FluentBuilder as _, px,
 };
 use std::{
     collections::HashMap,
@@ -118,7 +121,7 @@ impl RenderOnce for WhatsNewPage {
                     .into_any_element(),
             ),
             Some((newest, older)) => {
-                children.push(newest_card(newest, cx));
+                children.extend(newest_cards(newest, cx));
                 if !older.is_empty() {
                     children.push(older_card(older, cx));
                 }
@@ -128,18 +131,47 @@ impl RenderOnce for WhatsNewPage {
     }
 }
 
-/// The newest release, whole: a row for each change.
-fn newest_card(release: &Release, cx: &App) -> AnyElement {
-    let last = release.items.len().saturating_sub(1);
-    Card::new()
-        .title(format!("Version {}", release.version))
-        .description(release.date_said())
-        .children(release.items.iter().enumerate().map(|(place, item)| {
-            CardBody::new()
-                .divided(place < last)
-                .child(item_view(item, cx))
-        }))
-        .into_any_element()
+/// The newest release, whole: its version and day, a card for each
+/// feature, then one with the smaller changes.
+fn newest_cards(release: &Release, cx: &App) -> Vec<AnyElement> {
+    let colors = cx.theme().colors();
+    let heading = div()
+        .flex()
+        .items_baseline()
+        .justify_between()
+        .px(px(tokens::SPACE_1))
+        .child(
+            div()
+                .text_color(colors.ink)
+                .font_weight(FontWeight::MEDIUM)
+                .child(format!("Version {}", release.version)),
+        )
+        .child(
+            div()
+                .text_size(px(tokens::TEXT_SM))
+                .text_color(colors.ink_2)
+                .child(release.date_said()),
+        );
+    let mut cards = vec![heading.into_any_element()];
+    cards.extend(release.features.iter().map(|feature| {
+        Card::new()
+            .child(CardBody::new().child(feature_view(feature, cx)))
+            .into_any_element()
+    }));
+    if !release.changes.is_empty() {
+        let title = if release.features.is_empty() {
+            "Changes"
+        } else {
+            "Also new"
+        };
+        cards.push(
+            Card::new()
+                .title(title)
+                .child(CardBody::new().child(changes_view(&release.changes, cx)))
+                .into_any_element(),
+        );
+    }
+    cards
 }
 
 /// The releases before it, each folded under its version.
@@ -164,39 +196,37 @@ fn older_card(releases: &[Release], cx: &App) -> AnyElement {
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(tokens::SPACE_4))
-                            .children(release.items.iter().map(|item| item_view(item, cx))),
+                            .gap(px(tokens::SPACE_6))
+                            .children(
+                                release
+                                    .features
+                                    .iter()
+                                    .map(|feature| feature_view(feature, cx)),
+                            )
+                            .when(!release.changes.is_empty(), |list| {
+                                list.child(changes_view(&release.changes, cx))
+                            }),
                     ),
                 )
         }))
         .into_any_element()
 }
 
-/// A change: its title, its line, and its picture under them.
-fn item_view(item: &Item, cx: &App) -> AnyElement {
+/// A feature: its picture, then its title and what it does.
+fn feature_view(feature: &Feature, cx: &App) -> AnyElement {
     let colors = cx.theme().colors();
     // A picture named that the build does not have is left out: the tests
     // keep it from happening.
-    let shown = item.image().and_then(picture);
+    let shown = feature.image().and_then(picture);
     div()
         .flex()
         .flex_col()
-        .gap(px(2.))
-        // As a setting's row has them: the title in the body's weight,
-        // what it does a size smaller.
-        .child(div().text_color(colors.ink).child(item.title.clone()))
-        .child(
-            div()
-                .text_size(px(tokens::TEXT_SM))
-                .text_color(colors.ink_2)
-                .child(item.line.clone()),
-        )
-        .when_some(shown, |row, shown| {
-            row.child(
+        .when_some(shown, |column, shown| {
+            column.child(
                 // GPUI clips to rectangles: the picture rounds its own
                 // corners, over a fill of the same shape while it loads.
                 div()
-                    .mt(px(tokens::SPACE_2))
+                    .mb(px(tokens::SPACE_4))
                     .w_full()
                     .aspect_ratio(shown.ratio)
                     .rounded(px(PICTURE_RADIUS))
@@ -209,6 +239,38 @@ fn item_view(item: &Item, cx: &App) -> AnyElement {
                     ),
             )
         })
+        .child(
+            div()
+                .text_size(px(tokens::TEXT_LG))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(colors.ink)
+                .child(feature.title.clone()),
+        )
+        .child(
+            div()
+                .mt(px(tokens::SPACE_1))
+                .text_color(colors.ink_2)
+                .line_height(px(22.))
+                .child(feature.text.clone()),
+        )
+        .into_any_element()
+}
+
+/// The smaller changes, a line each, a dot before it.
+fn changes_view(changes: &[String], cx: &App) -> AnyElement {
+    let colors = cx.theme().colors();
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(tokens::SPACE_2))
+        .children(changes.iter().map(|change| {
+            div()
+                .flex()
+                .gap(px(tokens::SPACE_2))
+                .text_color(colors.ink_2)
+                .child(div().flex_none().text_color(colors.ink_3).child("•"))
+                .child(div().flex_1().child(change.clone()))
+        }))
         .into_any_element()
 }
 

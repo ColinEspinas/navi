@@ -30,29 +30,34 @@ notes at the top of `releases`, newest first:
 
 ```json
 {
-  "version": "0.2.0",
+  "version": "0.3.0",
   "date": "2027-01-15",
-  "items": [
+  "features": [
     {
-      "title": "Pick tabs together",
-      "line": "Ctrl or Shift and a click picks several tabs.",
-      "image": "pick-tabs.png"
+      "title": "Split view",
+      "text": "Two or more pages side by side in one tab. Drag a tab onto the page, or pick tabs and choose Split.",
+      "image": "split.png"
     }
-  ]
+  ],
+  "changes": ["Ctrl+Shift+T reopens the last closed tab."]
 }
 ```
 
 - `version` is the one set in `Cargo.toml`, written as it is there,
   without a `v`. `date` is the day of the release, as `2027-01-15`.
-- Each item is one change the user will notice: a `title` of a few words,
-  and a `line`, one plain sentence of what it does. Leave out fixes no one
-  would look for. Never make Navi the subject: "Tabs open faster", not
-  "Navi now opens tabs faster".
-- `image` names a picture in the same folder, or is `""` for none. A PNG
-  or a JPEG, of 1 MB at most: it is in every download. Capture the window
-  at 100% scale on a test profile, crop it to what the item tells of, and
-  keep a width of about 1200 pixels. Every file in the folder is built into
-  the browser, so one no item names is refused.
+- `features` are the big things, each shown as a card: a `title` of a
+  few words and a `text` of two or three plain sentences that say what it
+  does and how to reach it. Never make Navi the subject: "Tabs open
+  faster", not "Navi now opens tabs faster".
+- `changes` are the smaller ones, one line each, listed under "Also
+  new". Leave out fixes no one would look for. A release needs at least
+  one feature or one change.
+- A feature's `image` names a picture in the same folder; leave it out
+  when the feature has nothing worth showing (an empty list, a bare
+  panel). A PNG or a JPEG, of 1 MB at most: it is in every download.
+  Capture the window at 100% scale on a test profile, crop it to what the
+  feature is about, and keep it at most 1200 pixels wide. Every file in
+  the folder is built into the browser, so one no feature names is refused.
 
 `cargo test -p browser whats_new` checks the file: that it reads, that the
 versions are newest first and the newest is the one in `Cargo.toml`, and

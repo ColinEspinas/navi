@@ -3,8 +3,9 @@
 //!
 //! The notes are a JSON file written by hand before each release (see
 //! `docs/releasing.md`): the releases, newest first, each with its version,
-//! its date and what changed, a title and one plain line each, with the
-//! name of a picture when there is one. [`ReleaseNotes::read`] refuses a
+//! its date and what changed: its features, each with a title, a few
+//! sentences and the name of a picture, then its smaller changes, a line
+//! each. [`ReleaseNotes::read`] refuses a
 //! file whose versions do not parse or are out of order, so that a mistake
 //! is found by the tests and never by a user.
 
@@ -39,24 +40,27 @@ pub struct Release {
     pub version: Version,
     /// The day it was published, as `2026-12-18`.
     pub date: String,
-    pub items: Vec<Item>,
+    /// What it brought that is worth a picture and a few sentences.
+    pub features: Vec<Feature>,
+    /// The smaller changes, one plain line each.
+    pub changes: Vec<String>,
 }
 
-/// One change.
+/// A feature of a release.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Item {
+pub struct Feature {
     /// What it is, in a few words.
     pub title: String,
-    /// What it does, in one plain line.
-    pub line: String,
+    /// What it does and how to reach it, in a few plain sentences.
+    pub text: String,
     /// The file name of a picture of it, in the folder of the notes; none
     /// when empty.
     #[serde(default)]
     pub image: String,
 }
 
-impl Item {
+impl Feature {
     /// The file name of its picture, if it has one.
     pub fn image(&self) -> Option<&str> {
         Some(self.image.trim()).filter(|name| !name.is_empty())
@@ -75,13 +79,17 @@ struct Written {
 struct WrittenRelease {
     version: String,
     date: String,
-    items: Vec<Item>,
+    #[serde(default)]
+    features: Vec<Feature>,
+    #[serde(default)]
+    changes: Vec<String>,
 }
 
 impl ReleaseNotes {
     /// The notes `json` holds, or what is wrong with it: a version that
-    /// does not parse, releases out of order, a date that is no day, an
-    /// item with no title or no line, a picture named with a folder.
+    /// does not parse, releases out of order, a date that is no day, a
+    /// release that tells nothing, a feature with no title or no text, an
+    /// empty change, a picture named with a folder.
     pub fn read(json: &str) -> Result<Self, String> {
         let written: Written =
             serde_json::from_str(json).map_err(|error| format!("not the notes' JSON: {error}"))?;
@@ -98,20 +106,27 @@ impl ReleaseNotes {
                     release.date
                 ));
             }
-            if release.items.is_empty() {
-                return Err(format!("{version} has no item"));
+            if release.features.is_empty() && release.changes.is_empty() {
+                return Err(format!("{version} tells of no feature and no change"));
             }
-            for item in &release.items {
-                if item.title.trim().is_empty() || item.line.trim().is_empty() {
-                    return Err(format!("{version}: an item has no title or no line"));
+            if release
+                .changes
+                .iter()
+                .any(|change| change.trim().is_empty())
+            {
+                return Err(format!("{version}: a change is empty"));
+            }
+            for feature in &release.features {
+                if feature.title.trim().is_empty() || feature.text.trim().is_empty() {
+                    return Err(format!("{version}: a feature has no title or no text"));
                 }
-                if item
+                if feature
                     .image()
                     .is_some_and(|name| name.contains(['/', '\\']) || name.starts_with('.'))
                 {
                     return Err(format!(
                         "{version}: {:?} names a folder; pictures are beside the notes",
-                        item.image
+                        feature.image
                     ));
                 }
             }
@@ -123,7 +138,8 @@ impl ReleaseNotes {
             releases.push(Release {
                 version,
                 date: release.date.trim().to_string(),
-                items: release.items,
+                features: release.features,
+                changes: release.changes,
             });
         }
         Ok(Self { releases })
@@ -134,12 +150,12 @@ impl ReleaseNotes {
         &self.releases
     }
 
-    /// Every picture named, in the order the items are.
+    /// Every picture named, in the order the features are.
     pub fn images(&self) -> impl Iterator<Item = &str> {
         self.releases
             .iter()
-            .flat_map(|release| &release.items)
-            .filter_map(Item::image)
+            .flat_map(|release| &release.features)
+            .filter_map(Feature::image)
     }
 }
 
@@ -205,14 +221,15 @@ mod tests {
         ReleaseNotes::read(&format!(r#"{{ "releases": [{releases}] }}"#))
     }
 
-    const ITEM: &str = r#"{ "title": "Splits", "line": "Drag a tab onto a split." }"#;
+    const FEATURE: &str = r#"{ "title": "Splits", "text": "Drag a tab onto a split." }"#;
 
     #[test]
     fn the_notes_are_read_newest_first() {
         let read = notes(&format!(
-            r#"{{ "version": "0.2.0", "date": "2026-12-18", "items": [{ITEM}] }},
+            r#"{{ "version": "0.2.0", "date": "2026-12-18", "features": [{FEATURE}] }},
                {{ "version": "0.1.0", "date": "2026-11-02",
-                  "items": [{{ "title": "Peek", "line": "Shift and a click.", "image": "peek.png" }}] }}"#
+                  "features": [{{ "title": "Peek", "text": "Shift and a click.", "image": "peek.png" }}],
+                  "changes": ["Tabs open faster."] }}"#
         ))
         .expect("the notes are well written");
         let versions: Vec<String> = read
@@ -221,7 +238,9 @@ mod tests {
             .map(|release| release.version.to_string())
             .collect();
         assert_eq!(versions, ["0.2.0", "0.1.0"]);
-        assert_eq!(read.releases()[0].items[0].image(), None);
+        assert_eq!(read.releases()[0].features[0].image(), None);
+        assert!(read.releases()[0].changes.is_empty());
+        assert_eq!(read.releases()[1].changes, ["Tabs open faster."]);
         assert_eq!(read.images().collect::<Vec<_>>(), ["peek.png"]);
         assert_eq!(read.releases()[0].date_said(), "18 December 2026");
         assert_eq!(read.releases()[1].date_said(), "2 November 2026");
@@ -230,7 +249,7 @@ mod tests {
     #[test]
     fn notes_out_of_order_or_unreadable_are_refused() {
         let item = |version: &str, date: &str| {
-            format!(r#"{{ "version": "{version}", "date": "{date}", "items": [{ITEM}] }}"#)
+            format!(r#"{{ "version": "{version}", "date": "{date}", "features": [{FEATURE}] }}"#)
         };
         for wrong in [
             String::new(),
@@ -249,15 +268,19 @@ mod tests {
                 item("0.1.0", "2026-12-01"),
                 item("0.1.0", "2026-12-18")
             ),
-            r#"{ "version": "0.1.0", "date": "2026-12-18", "items": [] }"#.into(),
+            r#"{ "version": "0.1.0", "date": "2026-12-18", "features": [], "changes": [] }"#.into(),
+            r#"{ "version": "0.1.0", "date": "2026-12-18", "changes": [" "] }"#.into(),
             r#"{ "version": "0.1.0", "date": "2026-12-18",
-                 "items": [{ "title": " ", "line": "Something." }] }"#
+                 "features": [{ "title": " ", "text": "Something." }] }"#
                 .into(),
             r#"{ "version": "0.1.0", "date": "2026-12-18",
-                 "items": [{ "title": "A", "line": "B", "image": "../a.png" }] }"#
+                 "features": [{ "title": "A", "text": "B", "image": "../a.png" }] }"#
                 .into(),
             r#"{ "version": "0.1.0", "date": "2026-12-18",
-                 "items": [{ "title": "A", "line": "B", "picture": "a.png" }] }"#
+                 "features": [{ "title": "A", "text": "B", "picture": "a.png" }] }"#
+                .into(),
+            r#"{ "version": "0.1.0", "date": "2026-12-18",
+                 "items": [{ "title": "A", "line": "B" }] }"#
                 .into(),
         ] {
             assert!(notes(&wrong).is_err(), "{wrong}");
