@@ -693,10 +693,31 @@ they share the store to agree on what was done. Only the views of the
 window the command was given in run it; those of the other windows see what
 it changed in the store.
 
-`cx.open(address)`: opens an `http` or `https` address in a new tab.
+`cx.open(address)`: opens an `http` or `https` address in a new tab, or
+a page of the same mod, `about:mod/<the mod's id>/<view>`: see
+[`views`](#views-views-in-other-places).
 
 ```js
 cx.open("https://example.com/agenda");
+cx.open("about:mod/reading-desk/shelf");
+```
+
+`cx.layoutOptions()`: the values of the options of the window's layout, by
+key: `true` or `false` for a switch, the value chosen for a choice. A
+view that read them is drawn again when they change. See
+[`layouts`](#layouts-layouts-of-the-window).
+
+```js
+const { side } = cx.layoutOptions();
+```
+
+`cx.openOverlay(view)` opens another view of the same mod over the window,
+one whose place is `popover` or `dialog`; `cx.closeOverlay()` closes it.
+One view is open over the window at a time. A click outside a popover, or
+Escape in a dialog, closes it too.
+
+```js
+button({ icon: "bookmark-simple", onClick: () => cx.openOverlay("list") });
 ```
 
 `cx.log(...values)`: writes to the browser's log, under the mod's id.
@@ -792,6 +813,151 @@ in one is seen in the other. When one stops, its mod says which:
 The new tab view stopped: line 4: ReferenceError: tab is not defined
 ```
 
+### `views`: views in other places
+
+```json
+"views": {
+  "note": { "script": "note.js", "place": "sidebar-top" },
+  "list-button": { "script": "list-button.js", "place": "toolbar" },
+  "list": { "script": "list.js", "place": "popover", "title": "Reading list" },
+  "shelf": { "script": "shelf.js", "place": "page", "title": "Shelf" }
+}
+```
+
+`views` gives a mod as many views as it likes, each by an id of its own
+(small letters, digits and `-`) and in a place:
+
+| `place` | Where the view shows |
+| --- | --- |
+| `sidebar-top` | At the top of the sidebar, over the tabs. |
+| `sidebar` | At the foot of the sidebar, under the tabs. `sidebar-bottom` is the same place. |
+| `new-tab` | In the new tab page, under the sites. |
+| `toolbar` | Among the buttons of the address, after the downloads: in the sidebar or in the bar at the top, wherever the layout has them. Keep it to a button or two. |
+| `popover` | Over the window, under the toolbar, when a view opens it with `cx.openOverlay`. |
+| `dialog` | In the middle of the window, over a dimmed page, when a view opens it. |
+| `page` | As the page of a tab, at `about:mod/<the mod's id>/<view>`. The tab is kept and restored as any other. |
+
+`script` and `props` are as a sidebar view has them. `title`, for a
+`page`, a `popover` or a `dialog` only, is what its tab or its top says:
+the mod's name when there is none. The `sidebar` and `new-tab` fields above
+are the same as a view of id `sidebar` or `new-tab` in that place.
+
+A view a layout names in its sidebar shows there, and not also in its own
+place: see below.
+
+### `layouts`: layouts of the window
+
+```json
+"layouts": ["desk.json"]
+```
+
+A layout is a file of the mod's folder that says where the parts of the
+window are. The layouts of every mod that is on are offered in **Settings →
+Appearance**, each with a picture, the shipped ones first; the window takes
+the one chosen at once, in every window. Its id is `<the mod's id>/<the
+file's name>`, as `reading-desk/desk`. When its mod is turned off, the
+window goes back to the shipped "Sidebar left".
+
+```json
+{
+  "name": "Reading desk",
+  "description": "The tabs on the right, the note on top, the spaces at the foot.",
+  "window": { "sidebar": "right", "top": "address" },
+  "sidebar": [
+    { "block": "toolbar" },
+    { "mod": "reading-desk", "view": "note" },
+    { "block": "tabs" },
+    { "block": "new-tab" },
+    { "block": "spacer" },
+    { "slot": "sidebar-bottom" },
+    { "block": "spaces" }
+  ],
+  "options": {
+    "side": {
+      "kind": "choice",
+      "label": "Sidebar",
+      "description": "Where the tabs are.",
+      "default": "right",
+      "choices": [
+        { "value": "left", "label": "Left" },
+        { "value": "right", "label": "Right" },
+        { "value": "none", "label": "None" }
+      ],
+      "set": {
+        "left": { "window": { "sidebar": "left" } },
+        "none": { "window": { "sidebar": "none", "top": "tabs-over-address" } }
+      }
+    },
+    "note": {
+      "kind": "switch",
+      "label": "Note",
+      "description": "Show the note at the top of the sidebar.",
+      "default": true,
+      "set": { "off": { "hide": ["reading-desk-note"] } }
+    }
+  },
+  "look": { "theme": "Paper", "font": "Inter" }
+}
+```
+
+Only `name` is required. `window` says where the sidebar is, `left`,
+`right` or `none`, and what the bar at the top holds: `none`, `address`,
+`tabs-over-address` (a strip of tabs over a bar with the address) or
+`one-row` (both in one row). Without it, the sidebar is on the left and
+the bar holds nothing.
+
+`sidebar` lists what the sidebar holds, from the top, as blocks. Each is
+one of:
+
+- `{ "block": … }`: a part of the browser's own. `toolbar` is the button that
+  folds the sidebar with those of the address and the downloads; `address`,
+  `tabs`, `new-tab` (the row that opens a tab: directly after `tabs`, it is
+  the last row of their list and scrolls with it), `spaces`, and `spacer`,
+  room that pushes what follows to the foot. Each is there once, `spacer`
+  as often as you like.
+- `{ "slot": "sidebar-top" }` or `{ "slot": "sidebar-bottom" }`: the views
+  every mod puts in that place.
+- `{ "mod": …, "view": … }`: one view of a mod, of this one or another. The
+  view defaults to `sidebar`.
+
+A block has an `id` to name it by in the options: by default its `block`,
+its `slot`, or `<mod>-<view>`. `"hidden": true` leaves it out until an
+option shows it. A sidebar holds at most 24 blocks.
+
+The address and the tabs are in one place only: when the bar at the top
+holds them, their blocks are left out of the sidebar. The tabs are always
+somewhere: a layout that would leave them nowhere is refused, and one whose
+options would has them at the end of its sidebar, or at the top without
+one.
+
+A block whose mod is not installed, is off, or has no such view is left out,
+and Settings → Appearance says, under the layout, which block needs which
+mod.
+
+`options`, at most 8, are shown under the layout once it is chosen, in the
+order they are written. Their keys are as herdr writes them: small letters,
+digits and `_`, not starting with a digit. Each has a `label`, an optional
+`description`, and a `kind`:
+
+- `switch`: on or off, `default` `true` or `false`. `set` has what `on` and
+  `off` change.
+- `choice`: 2 to 6 `choices`, each a `value` and a `label`; `default` is a
+  value. Three or fewer are shown side by side, more in a list. `set` has
+  what each value changes.
+
+What an option changes: `window` (its `sidebar` or its `top`), `hide` and
+`show`, lists of block ids. Views read the values with
+`cx.layoutOptions()`.
+
+`look` is optional: the `theme` (a theme of a mod, by its name) and the
+`font` the window takes while the layout is chosen. A theme chosen in
+Settings → Appearance wins over the layout's, and a font the system does
+not have is passed over. `material`, `solid` or `blur`, is read but not
+drawn yet.
+
+A layout that cannot be followed refuses its whole mod, which says why as
+any other mistake does.
+
 ### `network`: hosts a view reaches
 
 ```json
@@ -822,6 +988,9 @@ listed in **Settings → Mods** under "Shipped with Navi":
 
 - `search-engines`: the sites the command bar searches.
 - `clean-links`: the tracking parameters taken out of links.
+- `layouts`: the four layouts of the window: the tabs in a sidebar on the
+  left or on the right, a tab strip, and one compact row. They are written
+  as yours would be.
 - `focus-timer`: a timer in the sidebar, to work for a while and then take
   a break. It is off until you turn it on, and its script is an example of
   a view to start from. Its commands, `focus-timer.start`, `.pause` and

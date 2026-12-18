@@ -9,9 +9,16 @@ version see the [README](../README.md); for how it is built, see
 ## Tabs and layouts
 
 - Tabs in a sidebar that folds to a rail, with site icons and loading state.
+  The row that opens a tab is the last of the list, under the tabs.
+- The sidebar is made wider or narrower by its inner edge, between 180 and
+  480 pixels; the pages follow it as it moves. Dragged near the rail it
+  folds, and a double click on the edge gives it its own width again. The
+  width is kept.
 - Four layouts: the tabs in a sidebar on the left or on the right, a tab
   strip over a bar with the address, or one compact row with both. With a
-  sidebar, the address can have a bar of its own at the top.
+  sidebar, the address can have a bar of its own at the top. The layouts
+  are mods: a mod can add one, with options shown under it in the settings,
+  and its own order of what the sidebar holds.
 - The tabs are in the order the user gives them: a tab is dragged to another
   place among the others, in the sidebar or in the strip, and the others make
   room where it would land. Let go away from the tabs, it stays where it was,
@@ -445,9 +452,9 @@ version see the [README](../README.md); for how it is built, see
   and frames take with their own; scripts: a script of its folder for
   each site it names, run in that site's pages once they are read; and
   themes: colours for the browser's own interface, by the names of fndn's
-  colours, chosen in Settings → Appearance; a view in the sidebar; a
-  view in the new tab page; commands of its own; and entries of the command
-  bar that run a command with arguments ("Open my mail").
+  colours, chosen in Settings → Appearance; views; layouts of the window;
+  commands of its own; and entries of the command bar that run a command
+  with arguments ("Open my mail").
 - Keys apply anywhere, or only in a context: while a page has the keys,
   while a peek is open, or while the command bar is. A key can run a
   command with arguments (`open` an address, `select-tab` or `show-space`
@@ -458,6 +465,15 @@ version see the [README](../README.md); for how it is built, see
   listen for commands (`cx.onCommand`). When none runs, its row in the
   command bar is disabled, and a key for it says so over the page. The
   shipped focus timer has three: start, pause and reset.
+- Views show at the top or the foot of the sidebar, in the new tab page,
+  among the buttons of the address, over the window as a popover or a
+  dialog that another view opens, and as the page of a tab at
+  `about:mod/<mod>/<view>`.
+- A layout is a file of a mod: where the sidebar is, what the bar at the
+  top holds, what the sidebar holds in which order (the browser's own
+  blocks and views of mods), options (switches and choices) that change
+  those, and a theme and a font. A block whose mod is missing or off is left
+  out, and the settings say which mod it needs.
 - A view in the sidebar is a block under the tabs, drawn by a script of the
   mod's folder with the browser's own parts: rows like the tabs', text,
   buttons, switches, icons, keys, counts, rules, progress bars. It reads the
@@ -535,8 +551,8 @@ version see the [README](../README.md); for how it is built, see
 
 ## Not built yet
 
-Not built yet: mods that change the layout, or add views elsewhere than the
-sidebar; changing the keymap from the settings, which a mod does for now;
+Not built yet: a layout's window material (blur), which is read but not
+drawn; changing the keymap from the settings, which a mod does for now;
 asking macOS that it is the user before a password is shown; Linux.
 On macOS the menus are the system's own, as its users expect of every
 application; on Windows and Linux they are the browser's, as they are in
