@@ -1,9 +1,10 @@
 //! Finding out whether a page plays sound.
 //!
-//! Chromium knows when a page is heard, and CEF does not tell. So the engine
-//! asks the page, through Chromium's developer tools protocol, at the moment
-//! the application wants to know, and reads the answers here. Nothing in this
-//! file touches CEF.
+//! Chromium knows when a page is heard, and CEF tells no more than when it
+//! begins to be (see [`crate::PageEvent::Audible`]), and only for pages in
+//! Alloy's style. So the engine asks the page, through Chromium's developer
+//! tools protocol, at the moment the application wants to know, and reads
+//! the answers here. Nothing in this file touches CEF.
 //!
 //! What is looked at:
 //!

@@ -48,9 +48,10 @@ unwrap_used = "warn"
 
 # GPUI's Windows renderer with two changes, marked PATCHED in
 # vendor/gpui_renderer_d3d11/src: its content is composited in front of child
-# windows instead of behind them, and it can show one colour behind them. The
-# engine's pages are child windows: the first lets the shell draw over a page,
-# the second is what shows where a page has not drawn yet.
+# windows instead of behind them, and it can show one colour behind them, or
+# nothing, to let the window's backdrop material show. The engine's pages are
+# child windows: the first lets the shell draw over a page, the second is what
+# shows where a page has not drawn yet.
 #
 # The sys crate of QuickJS, under the scripts of mods' views, trimmed to the
 # desktop targets and with one change, marked PATCHED in

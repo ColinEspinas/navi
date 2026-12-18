@@ -566,7 +566,7 @@ mod tests {
         let folder = tempfile::tempdir().expect("a folder");
         let on = Switched {
             on: ["focus-timer".to_string()].into(),
-            off: Default::default(),
+            ..Switched::default()
         };
         let mut mods = ProfileMods::open(folder.path().join("mods"), &on, false);
         let copy = mods.copy_shipped("focus-timer").expect("a copy");

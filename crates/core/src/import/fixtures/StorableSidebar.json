@@ -1,0 +1,51 @@
+{
+  "sidebar": {
+    "containers": [
+      { "global": {} },
+      {
+        "topAppsContainerIDs": [{ "default": {} }, "top"],
+        "spaces": [
+          "s1",
+          {
+            "id": "s1",
+            "title": "Work",
+            "containerIDs": ["unpinned", "u1", "pinned", "p1"],
+            "customInfo": {
+              "iconType": { "icon": "curlybraces" },
+              "windowTheme": {
+                "background": { "single": { "_0": { "style": { "color": { "_0": {
+                  "red": 0.2, "green": 0.4, "blue": 0.9, "alpha": 1
+                } } } } } }
+              }
+            }
+          },
+          "s2",
+          {
+            "id": "s2",
+            "title": " Personal ",
+            "newContainerIDs": [{ "unpinned": { "_0": { "shared": {} } } }, "u2", { "pinned": {} }, "p2"],
+            "customInfo": { "iconType": { "emoji_v2": "🏠" } }
+          }
+        ],
+        "items": [
+          "p1", { "id": "p1", "childrenIds": ["mail", "projects"], "data": { "itemContainer": { "containerType": { "spaceItems": { "_0": "s1" } } } } },
+          "mail", { "id": "mail", "parentID": "p1", "childrenIds": [], "title": null, "data": { "tab": { "savedURL": "https://mail.example/", "savedTitle": "Mail" } } },
+          "projects", { "id": "projects", "parentID": "p1", "childrenIds": ["tracker", "docs", "split", "script"], "title": "Projects", "data": { "list": {} } },
+          "tracker", { "id": "tracker", "parentID": "projects", "childrenIds": [], "title": "My tracker", "data": { "tab": { "savedURL": "https://tracker.example/", "savedTitle": "Tracker" } } },
+          "docs", { "id": "docs", "parentID": "projects", "childrenIds": ["docs-tab"], "title": "Docs", "data": { "list": {} } },
+          "docs-tab", { "id": "docs-tab", "parentID": "docs", "childrenIds": [], "data": { "tab": { "savedURL": "https://docs.example/", "savedTitle": "Docs" } } },
+          "split", { "id": "split", "parentID": "projects", "childrenIds": ["left", "right"], "data": { "splitView": { "layoutOrientation": "horizontal" } } },
+          "left", { "id": "left", "parentID": "split", "childrenIds": [], "data": { "tab": { "savedURL": "https://left.example/", "savedTitle": "Left" } } },
+          "right", { "id": "right", "parentID": "split", "childrenIds": [], "data": { "tab": { "savedURL": "https://right.example/", "savedTitle": "Right" } } },
+          "script", { "id": "script", "parentID": "projects", "childrenIds": [], "data": { "tab": { "savedURL": "javascript:void(0)", "savedTitle": "Script" } } },
+          "u1", { "id": "u1", "childrenIds": ["loose"], "data": { "itemContainer": { "containerType": { "spaceItems": { "_0": "s1" } } } } },
+          "loose", { "id": "loose", "parentID": "u1", "childrenIds": [], "data": { "tab": { "savedURL": "https://loose.example/", "savedTitle": "Loose" } } },
+          "p2", { "id": "p2", "childrenIds": ["recipes"], "data": { "itemContainer": { "containerType": { "spaceItems": { "_0": "s2" } } } } },
+          "recipes", { "id": "recipes", "parentID": "p2", "childrenIds": [], "data": { "tab": { "savedURL": "https://recipes.example/", "savedTitle": "Recipes" } } },
+          "top", { "id": "top", "childrenIds": ["calendar"], "data": { "itemContainer": { "containerType": { "topApps": { "_0": { "default": {} } } } } } },
+          "calendar", { "id": "calendar", "parentID": "top", "childrenIds": [], "data": { "tab": { "savedURL": "https://calendar.example/", "savedTitle": "Calendar" } } }
+        ]
+      }
+    ]
+  }
+}

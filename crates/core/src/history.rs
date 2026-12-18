@@ -63,6 +63,38 @@ impl History {
         }
     }
 
+    /// Takes in pages visited in another browser. A page known already
+    /// adds their visits to its own, and keeps the later of the last
+    /// visits and a title it lacked. Only web pages are taken, and with
+    /// more than are remembered the least useful are forgotten. Tells how
+    /// many pages were taken in.
+    pub fn take_in(&mut self, visited: Vec<Visited>, now: Timestamp) -> usize {
+        let mut taken = 0;
+        for page in visited {
+            if !(page.url.starts_with("https://") || page.url.starts_with("http://")) {
+                continue;
+            }
+            taken += 1;
+            match self.entries.iter_mut().find(|entry| entry.url == page.url) {
+                Some(entry) => {
+                    entry.visits = entry.visits.saturating_add(page.visits);
+                    entry.last_visit = entry.last_visit.max(page.last_visit);
+                    if entry.title.is_empty() {
+                        entry.title = page.title;
+                    }
+                }
+                None => self.entries.push(Visited {
+                    visits: page.visits.max(1),
+                    ..page
+                }),
+            }
+        }
+        if self.entries.len() > ENTRIES_KEPT {
+            self.forget_least_useful(now);
+        }
+        taken
+    }
+
     /// Records the title of a visited page, once it is known.
     pub fn record_title(&mut self, url: &str, title: &str) {
         if let Some(entry) = self.entries.iter_mut().find(|entry| entry.url == url) {

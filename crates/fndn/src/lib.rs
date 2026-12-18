@@ -54,6 +54,7 @@ pub mod text_actions {
 }
 
 pub use components::{
+    alert::{Alert, AlertTone},
     alert_dialog::AlertDialog,
     button::{Button, ButtonSize, ButtonVariant, Shape},
     card::{Card, CardBody, CardFooter, CardHeader},
@@ -66,7 +67,8 @@ pub use components::{
     glide_list::GlideList,
     input_group::{InputGroup, focus_ring},
     kbd::{Kbd, KbdVariant},
-    menu::{Menu, MenuItem, MenuPanel},
+    menu::{Menu, MenuItem, MenuKey, MenuPanel, menu_key, step as menu_step, typed as menu_typed},
+    number_input::NumberInput,
     option_row::OptionRow,
     page_header::PageHeader,
     password_input::PasswordInput,
@@ -74,6 +76,7 @@ pub use components::{
     progress::{Progress, ProgressSize},
     progress_line::ProgressLine,
     progress_ring::{ProgressRing, RingSize},
+    scroll_area::ScrollArea,
     segmented_control::SegmentedControl,
     select::Select,
     spinner::Spinner,

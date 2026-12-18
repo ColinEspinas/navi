@@ -32,6 +32,12 @@ pub enum Command {
     /// gone to first, or the one before when it is the last. A page that
     /// would lose what was done in it stays awake.
     PutTabToSleep,
+    /// Mutes the sound of the active tab, or lets it be heard again. Its
+    /// page plays on.
+    ToggleMuted,
+    /// Shows the video that plays in the page in view in picture in
+    /// picture, in a window of its own over the others, or brings it back.
+    PictureInPicture,
     /// Shows the active tab side by side with a new tab, whose command bar
     /// opens: the two make a split. A tab of a split is split no further.
     SplitView,
@@ -104,6 +110,12 @@ pub enum Command {
     /// Deletes the space shown and closes its tabs, asking first when it
     /// has some. The last space stays.
     DeleteSpace,
+    /// Makes a folder at the end of the pinned tabs of the space shown,
+    /// and asks for its name.
+    NewFolder,
+    /// Brings the pinned tabs, the bookmarks or the history of another
+    /// browser installed, chosen in a dialog.
+    ImportFromBrowser,
     /// Fills the login form the user was last in, in the page in view,
     /// with a login saved for its origin: the list of them opens under the
     /// field, to choose from.
@@ -115,6 +127,8 @@ pub enum Command {
     /// Shows the extensions, on Chrome's page of them, where they are
     /// added, turned off and removed.
     ShowExtensions,
+    /// Shows the mods, with the field that adds one from a link.
+    AddMod,
     /// Shows what the blocker kept out, on a page of its own.
     ShowPrivacyReport,
     /// Shows every download, on a page of its own.
@@ -140,6 +154,8 @@ impl Command {
         Command::DuplicateTab,
         Command::TogglePinned,
         Command::PutTabToSleep,
+        Command::ToggleMuted,
+        Command::PictureInPicture,
         Command::SplitView,
         Command::UnsplitView,
         Command::NextSpace,
@@ -147,6 +163,8 @@ impl Command {
         Command::NewSpace,
         Command::RenameSpace,
         Command::DeleteSpace,
+        Command::NewFolder,
+        Command::ImportFromBrowser,
         Command::EditAddress,
         Command::CopyAddress,
         Command::Print,
@@ -177,6 +195,7 @@ impl Command {
         Command::ShowPasswords,
         Command::ShowMods,
         Command::ShowExtensions,
+        Command::AddMod,
         Command::ShowPrivacyReport,
         Command::OpenSettings,
         Command::ShowCommands,
@@ -223,6 +242,8 @@ impl Command {
             Command::DuplicateTab => "Duplicate tab",
             Command::TogglePinned => "Pin or unpin tab",
             Command::PutTabToSleep => "Put tab to sleep",
+            Command::ToggleMuted => "Mute or unmute tab",
+            Command::PictureInPicture => "Picture in picture",
             Command::SplitView => "Split view",
             Command::UnsplitView => "Unsplit view",
             Command::SelectTab(_) => "Go to tab",
@@ -259,10 +280,13 @@ impl Command {
             Command::NewSpace => "New space",
             Command::RenameSpace => "Rename space",
             Command::DeleteSpace => "Delete space",
+            Command::NewFolder => "New folder",
+            Command::ImportFromBrowser => "Import from a browser",
             Command::FillPassword => "Fill password",
             Command::ShowPasswords => "Passwords",
             Command::ShowMods => "Mods",
             Command::ShowExtensions => "Extensions",
+            Command::AddMod => "Add mod",
             Command::ShowPrivacyReport => "Privacy report",
             Command::ShowAllDownloads => "All downloads",
             Command::RestartInSafeMode => "Restart in safe mode",

@@ -29,11 +29,13 @@ use crate::{
     context_menu,
     downloads_panel::DownloadsButton,
     link_drop::{self, LinksOver},
+    media_row::{self, MediaRow},
     mod_view::ModViews,
     navigation::{self, NavButtons, shortcut},
     shell::{Intent, IntentHandler},
+    sidebar_folders::{self, Item, Pinned},
     space_bar::{self, SpaceBar, Spaces},
-    tab_drag::{self, Group, Slots, TabDrag},
+    tab_drag::{self, Group, Row, Slots, TabDrag},
     tab_face::{SplitEnd, TOOL, TabFace, tool},
     tab_strip::{moved, scroll_showing},
     update_button::UpdateButton,
@@ -109,6 +111,8 @@ pub struct Sidebar {
     /// The button of a version that is ready, after the downloads.
     update: Option<UpdateButton>,
     tabs: Vec<TabFace>,
+    /// The outline of the pinned tabs, with their folders.
+    pinned: Option<Pinned>,
     /// Links dragged over the window, which land among the tabs.
     links_over: Option<LinksOver>,
     toggle: Option<SharedString>,
@@ -120,6 +124,8 @@ pub struct Sidebar {
     blocks: Vec<Block>,
     /// The views of mods among the buttons at its top.
     toolbar_views: Option<Entity<ModViews>>,
+    /// What plays in a tab out of view, over the spaces at the foot.
+    media: Option<MediaRow>,
     on_intent: IntentHandler,
 }
 
@@ -190,6 +196,16 @@ impl Fold {
         open_width: WIDTH,
     };
 
+    /// How far it is open: 0 is the rail, 1 is open.
+    pub(crate) fn openness(self) -> f32 {
+        self.openness
+    }
+
+    /// How far its texts are shown.
+    pub(crate) fn copy(self) -> f32 {
+        self.copy
+    }
+
     /// How far a text has drifted towards its glyph.
     fn drift(self) -> f32 {
         tokens::MOTION_ENTER_SHIFT * (1. - self.openness)
@@ -253,6 +269,7 @@ impl Sidebar {
             downloads: None,
             update: None,
             tabs,
+            pinned: None,
             links_over: None,
             toggle: shortcut(keymap, Command::ToggleSidebar),
             new_tab: shortcut(keymap, Command::NewTab),
@@ -260,6 +277,7 @@ impl Sidebar {
             new_space: shortcut(keymap, Command::NewSpace),
             blocks: Block::shipped(),
             toolbar_views: None,
+            media: None,
             on_intent,
         }
     }
@@ -274,6 +292,11 @@ impl Sidebar {
     /// [`crate::mod_view`].
     pub fn toolbar_views(mut self, views: Option<Entity<ModViews>>) -> Self {
         self.toolbar_views = views;
+        self
+    }
+
+    pub fn media(mut self, media: Option<MediaRow>) -> Self {
+        self.media = media;
         self
     }
 
@@ -337,6 +360,13 @@ impl Sidebar {
         self
     }
 
+    /// The outline of the pinned tabs, with their folders: without it, the
+    /// pinned tabs are listed as they come.
+    pub fn pinned(mut self, pinned: Pinned) -> Self {
+        self.pinned = Some(pinned);
+        self
+    }
+
     pub fn links_over(mut self, links: Option<LinksOver>) -> Self {
         self.links_over = links;
         self
@@ -363,6 +393,7 @@ impl RenderOnce for Sidebar {
             downloads,
             update,
             tabs,
+            pinned,
             links_over,
             toggle,
             new_tab,
@@ -370,6 +401,7 @@ impl RenderOnce for Sidebar {
             new_space,
             blocks,
             toolbar_views,
+            media,
             on_intent,
         } = self;
         let run = |command: Command| {
@@ -451,10 +483,19 @@ impl RenderOnce for Sidebar {
         })
         .on_click(run(Command::NewTab));
 
-        // The order the tabs are in, which a drag changes only when its tab
-        // is let go.
-        let order: Vec<TabId> = tabs.iter().map(|tab| tab.id).collect();
-        let pinned = tabs.iter().filter(|tab| tab.pinned).count();
+        // Every pinned tab of the space, those a closed folder holds too.
+        let pinned_tabs = tabs.iter().filter(|tab| tab.pinned).count();
+        let under_menu = tabs.iter().any(|tab| tab.under_menu);
+        let items = sidebar_folders::items(tabs, pinned.as_ref(), under_menu);
+        // The order the rows are in, which a drag changes only when its tab
+        // is let go, and that of the tabs among them.
+        let rows_in_order: Vec<Row> = items.iter().map(Item::row).collect();
+        let order: Vec<TabId> = items
+            .iter()
+            .filter_map(|item| item.tab())
+            .map(|tab| tab.id)
+            .collect();
+        let pinned_rows = items.iter().filter(|item| item.pinned()).count();
         // Each space has its own list: going to another changes all of it
         // at once, and its tabs turn in.
         let turn = spaces.as_ref().map_or(space_bar::Turn::STILL, |spaces| {
@@ -464,9 +505,11 @@ impl RenderOnce for Sidebar {
             Some(spaces) => space_bar::keyed(key, spaces),
             None => key.into(),
         };
+        // A folder that opens reveals what it holds, and one that closes
+        // folds it away, as tabs that open and close come and go.
         let mut tabs = motion::presence(
             keyed("tabs-present"),
-            tabs.into_iter().map(|tab| (tab.id, tab)).collect(),
+            items.into_iter().map(|item| (item.row(), item)).collect(),
             Timing::REVEAL,
             window,
             cx,
@@ -474,8 +517,10 @@ impl RenderOnce for Sidebar {
         let settled = tabs.iter().all(|tab| tab.presence == 1.);
         let active = tabs
             .iter()
-            .find(|tab| tab.item.active && !tab.leaving)
-            .map(|tab| tab.item.id);
+            .filter(|row| !row.leaving)
+            .filter_map(|row| row.item.tab())
+            .find(|tab| tab.active)
+            .map(|tab| tab.id);
 
         // The list scrolls to show the active tab when that tab or the room
         // changes, or when the tab is moved, and not otherwise: the user may
@@ -500,9 +545,15 @@ impl RenderOnce for Sidebar {
         let slots = Slots {
             axis: Axis::Vertical,
             scroll: scroll.clone(),
-            groups: groups(pinned, order.len() - pinned),
+            groups: groups(pinned_rows, rows_in_order.len() - pinned_rows),
+            // Links that land first among the others open after every
+            // pinned tab.
+            others_from: pinned_tabs,
+            // With folders, a pinned tab let go onto another row makes a
+            // folder of the two, or goes into that folder.
+            onto: pinned.is_some().then_some(0),
         };
-        let drag = TabDrag::of("sidebar-drag", &order, &slots, window, cx);
+        let drag = TabDrag::of("sidebar-drag", &rows_in_order, &slots, window, cx);
         link_drop::keep_list(&slots);
         let link_line = links_over.as_ref().and_then(|links| {
             let landing = slots.link_landing(links.pointer)?;
@@ -517,13 +568,15 @@ impl RenderOnce for Sidebar {
                 cx,
             ))
         });
-        drag.arrange(&mut tabs, |tab| (!tab.leaving).then_some(tab.item.id));
+        drag.arrange(&mut tabs, |row| !row.leaving);
+        // The row a carried tab would be let go onto.
+        let onto = drag.onto().and_then(|row| rows_in_order.get(row).copied());
 
         // Where each tab's row is in the list: the rows have one height, so
         // no frame is needed to measure them.
         let drawn: Vec<(bool, f32)> = tabs
             .iter()
-            .map(|tab| (tab.item.pinned, tab.presence))
+            .map(|row| (row.item.pinned(), row.presence))
             .collect();
         let Rows { tops, rule } = rows(&drawn);
         let last = tabs.len().saturating_sub(1);
@@ -531,7 +584,7 @@ impl RenderOnce for Sidebar {
             .iter()
             .zip(&tops)
             .enumerate()
-            .find(|(_, (tab, _))| tab.item.active && !tab.leaving)
+            .find(|(_, (row, _))| row.item.tab().is_some_and(|tab| tab.active) && !row.leaving)
             .map(|(row, (tab, top))| {
                 // The last tab brings the row under it along: the list is
                 // then at its end, where it reads as whole.
@@ -565,20 +618,62 @@ impl RenderOnce for Sidebar {
         let mut list = GlideList::new("tab-list", px(ROW_HEIGHT))
             .gap(px(ROW_GAP))
             .radius(px(ROW_RADIUS));
-        for (row, (tab, top)) in tabs.into_iter().zip(tops).enumerate() {
+        for (row, (item, top)) in tabs.into_iter().zip(tops).enumerate() {
             // The hairline between the pinned tabs and the others.
             if let Some((_, share)) = rule.filter(|(ruled, _)| *ruled == row) {
                 list = list.rule_present(share);
             }
-            let slot = tab.item.key("tab-slot");
-            let presence = tab.presence;
+            let key = |part: &'static str| match item.item.row() {
+                Row::Tab(tab) => ElementId::NamedInteger(part.into(), tab.as_u64()),
+                Row::Folder(folder) => {
+                    ElementId::NamedInteger(format!("folder-{part}").into(), folder.as_u64())
+                }
+            };
+            let slot = key("tab-slot");
+            let presence = item.presence;
             // How far from its place the row is, while a drag has the rows
             // travel to theirs.
-            let offset = drag.offset(tab.item.key("tab-place"), top, window, cx);
-            let row = if drag.carries(tab.item.id) {
-                landing_place(cx)
-            } else {
-                tab_row(tab, fold, &drag, on_intent.clone(), window, cx)
+            let offset = drag.offset(key("tab-place"), top, window, cx);
+            let is_onto = onto == Some(item.item.row());
+            let Present {
+                item,
+                presence: shown,
+                leaving,
+            } = item;
+            let row = match item {
+                Item::Tab { face, .. } if drag.carries(face.id) => landing_place(cx),
+                Item::Tab { face, depth } => {
+                    let tab = Present {
+                        item: face,
+                        presence: shown,
+                        leaving,
+                    };
+                    let row = tab_row(tab, fold, is_onto, &drag, on_intent.clone(), window, cx);
+                    // A tab a folder holds is a level further in.
+                    div()
+                        .relative()
+                        .pl(px(sidebar_folders::indent(depth, fold)))
+                        .children(sidebar_folders::guides(depth, fold, cx))
+                        .child(row)
+                        .into_any_element()
+                }
+                Item::Folder(folder) => {
+                    let folder = Present {
+                        item: folder,
+                        presence: shown,
+                        leaving,
+                    };
+                    let carrying = drag.is_on();
+                    sidebar_folders::folder_row(
+                        folder,
+                        fold,
+                        is_onto,
+                        carrying,
+                        on_intent.clone(),
+                        window,
+                        cx,
+                    )
+                }
             };
             let row = div().relative().top(px(offset)).child(row);
             list = list.row_present(slot, row, presence);
@@ -616,6 +711,11 @@ impl RenderOnce for Sidebar {
                 )
                 .children(link_line),
             on_intent.clone(),
+            sidebar_folders::landed(
+                &rows_in_order,
+                pinned.as_ref().map_or(&[], |pinned| &pinned.rows),
+                pinned_tabs,
+            ),
         );
 
         // Each part where the layout places it, once.
@@ -623,8 +723,18 @@ impl RenderOnce for Sidebar {
         let mut field = field.map(IntoElement::into_any_element);
         let mut list = Some(list.into_any_element());
         let mut spaces = spaces.filter(|spaces| spaces.switcher);
-        let mut placed: Vec<AnyElement> = Vec::with_capacity(blocks.len());
+        // What plays out of view stands over the spaces, or at the foot
+        // when the layout has none.
+        let mut media = media_row::foot(media, fold.copy, on_intent.clone(), window, cx);
+        let foot_at = blocks
+            .iter()
+            .position(|block| matches!(block, Block::Spaces))
+            .unwrap_or(blocks.len());
+        let mut placed: Vec<AnyElement> = Vec::with_capacity(blocks.len() + 1);
         for (at, block) in blocks.into_iter().enumerate() {
+            if at == foot_at {
+                placed.extend(media.take());
+            }
             let part = match block {
                 Block::Toolbar => tools.take(),
                 Block::Address => field.take(),
@@ -660,6 +770,7 @@ impl RenderOnce for Sidebar {
             };
             placed.extend(part);
         }
+        placed.extend(media);
 
         div()
             .id("sidebar")
@@ -676,7 +787,7 @@ impl RenderOnce for Sidebar {
             // While it folds it lies over what is beside it: nothing under it
             // is under the pointer.
             .occlude()
-            .bg(colors.canvas)
+            .bg(crate::material::canvas(cx))
             // The room of the system's buttons moves the window, as the
             // title bar they would be in does.
             .children(lights.then(|| {
@@ -834,7 +945,8 @@ fn pin(opacity: f32, cx: &App) -> impl IntoElement {
 }
 
 /// A row of the sidebar: a glyph that stays where it is, and a text that
-/// fades and drifts away as the sidebar folds.
+/// fades and drifts away as the sidebar folds. A row with no text leaves its
+/// room to what is put after the glyph.
 pub(crate) fn row(
     id: impl Into<ElementId>,
     glyph: impl IntoElement,
@@ -861,7 +973,7 @@ pub(crate) fn row(
                 .size(px(GLYPH_BOX))
                 .child(glyph),
         )
-        .when(fold.copy > 0., |row| {
+        .when(fold.copy > 0. && !text.is_empty(), |row| {
             row.child(
                 div()
                     .relative()
@@ -944,6 +1056,8 @@ fn landing_place(cx: &App) -> AnyElement {
 fn tab_row(
     tab: Present<TabFace>,
     fold: Fold,
+    // A carried tab would be let go onto it.
+    onto: bool,
     drag: &TabDrag,
     on_intent: IntentHandler,
     window: &mut Window,
@@ -972,13 +1086,27 @@ fn tab_row(
         window,
         cx,
     );
+    // The row a carried tab would be let go onto takes the fill of the
+    // place it would land at.
+    let onto = motion::follow(
+        tab.key("tab-onto"),
+        if onto { 1. } else { 0. },
+        Timing::FAST,
+        window,
+        cx,
+    );
     let (hovered, on_hover) = motion::hover(tab.key("tab-hover"), window, cx);
     let leading = tab.icon(GLYPH, window, cx);
 
     let pinned = tab.pinned;
-    let close = {
-        let on_intent = on_intent.clone();
-        Button::new(tab.key("close-tab"))
+    // A pinned tab that is awake, or away from its pinned address, is put
+    // back by its close button: it keeps its place.
+    let closes = !pinned || tab.resets;
+    let close_key = tab.key("close-tab");
+    let close_asks = on_intent.clone();
+    let close = move || {
+        let on_intent = close_asks.clone();
+        Button::new(close_key.clone())
             .icon(IconName::X)
             .variant(ButtonVariant::Ghost)
             .size(ButtonSize::Xs)
@@ -990,38 +1118,67 @@ fn tab_row(
                 on_intent(Intent::Close(id), window, cx);
             })
     };
+    // While the page sounds, or the tab is muted, a button says so and
+    // mutes it or lets it be heard.
+    let sound = tab
+        .sound_button(on_intent.clone())
+        .filter(|_| fold.copy > 0. && !leaving);
     let title = tab.title.clone();
     // While a tab is carried nothing tells a title.
     let under_menu = tab.under_menu;
     let hinted = !under_menu && !drag.is_on();
-    // The row is dragged by all of it but its close button, which a pinned
-    // tab's row does not have.
-    let grip = drag.grip(
-        tab.key("tab-grip"),
-        id,
-        if fold.copy > 0. && !pinned {
-            ROW_INSET + CLOSE
+    // The row is dragged by all of it but its buttons: the close button,
+    // which a pinned tab's row has only while there is something to put
+    // back, and the sound's.
+    let buttons = if fold.copy > 0. {
+        let count = u8::from(closes) + u8::from(sound.is_some());
+        if count > 0 {
+            ROW_INSET + f32::from(count) * CLOSE
         } else {
             0.
-        },
-        {
-            let tab = tab.clone();
-            move |window, cx| carried(&tab, fold, window, cx)
-        },
-    );
+        }
+    } else {
+        0.
+    };
+    let grip = drag.grip(tab.key("tab-grip"), id, buttons, {
+        let tab = tab.clone();
+        move |window, cx| carried(&tab, fold, window, cx)
+    });
 
     row(tab.key("tab"), leading, tab.title.clone(), fold)
         .font_weight(FontWeight::MEDIUM)
-        .bg(mix(faded(colors.hover, beside), colors.hover_2, active))
+        .bg(mix(
+            faded(colors.hover, beside),
+            colors.hover_2,
+            active.max(onto),
+        ))
         .text_color(mix(colors.ink_2, colors.ink, active.max(beside)))
         .map(|row| in_split(row, tab.split, cx))
         // Pressed, the row darkens, as fndn's rows do.
         .active(|row| row.bg(colors.hover_2))
         .on_hover(on_hover)
-        // A pinned tab is not closed by a slip of the pointer: its row has
-        // a pin where a close button would be.
+        .children(sound.map(|sound| div().flex_none().opacity(fold.copy).child(sound)))
+        // A pinned tab's row has a pin where a close button would be. One
+        // that has something to put back has the button too, in the pin's
+        // place, on the active row and under the pointer.
         .when(fold.copy > 0. && pinned, |row| {
-            row.child(pin(fold.copy, cx))
+            let button = hovered.max(active) * f32::from(u8::from(closes && !leaving));
+            row.child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .child(pin(fold.copy * (1. - button), cx))
+                    .when(button > 0., |place| {
+                        place.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .opacity(button * fold.copy)
+                                .child(close()),
+                        )
+                    }),
+            )
         })
         // The close button shows on the active row and under the pointer.
         .when(fold.copy > 0. && !pinned && !leaving, |row| {
@@ -1029,7 +1186,7 @@ fn tab_row(
                 div()
                     .flex_none()
                     .opacity(hovered.max(active) * fold.copy)
-                    .child(close),
+                    .child(close()),
             )
         })
         .when(!leaving, |row| {

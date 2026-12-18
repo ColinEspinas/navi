@@ -7,6 +7,7 @@
 //! development, it is `navi-app`.
 
 mod address_field;
+mod agent;
 mod app_links;
 mod app_menu;
 mod appearance;
@@ -31,6 +32,11 @@ mod keys;
 mod link_drop;
 mod logging;
 mod login_list;
+mod material;
+mod media_row;
+mod mod_gallery;
+mod mod_install;
+mod mod_sharing;
 mod mod_view;
 mod mods_page;
 mod mods_watch;
@@ -54,6 +60,7 @@ mod setting_row;
 mod settings_page;
 mod shell;
 mod sidebar;
+mod sidebar_folders;
 mod sign_in_prompt;
 mod space_bar;
 mod space_popover;
@@ -356,6 +363,10 @@ async fn drive_engine(
                 // Only the views of mods send requests of their own.
                 Some(Event::Answered(fetch, result)) => {
                     cx.update(|cx| mod_view::answered(fetch, result, cx));
+                }
+                // Only the tools of AI agents call the developer tools.
+                Some(Event::DevToolsAnswered(call, result)) => {
+                    agent::driver::answered(call, result);
                 }
                 None => break,
             },

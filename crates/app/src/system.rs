@@ -228,6 +228,16 @@ pub fn set_page_backdrop(color: [u8; 3]) {
 #[cfg(not(windows))]
 pub fn set_page_backdrop(_color: [u8; 3]) {}
 
+/// Has the window show what is behind it where its pages have not drawn
+/// yet, in place of a colour: its backdrop material, when it has one.
+#[cfg(windows)]
+pub fn clear_page_backdrop() {
+    gpui_renderer_d3d11::clear_backdrop();
+}
+
+#[cfg(not(windows))]
+pub fn clear_page_backdrop() {}
+
 /// How many seconds the user's clock is ahead of UTC, now. The answer is
 /// also used for times past: one from before the last change of the clocks
 /// is told an hour off.

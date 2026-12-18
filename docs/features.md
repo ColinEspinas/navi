@@ -35,11 +35,30 @@ version see the [README](../README.md); for how it is built, see
 - Pinned tabs: a tab is pinned from its menu or with `Ctrl+D`, and unpinned
   the same way. The pinned tabs come first. In the sidebar a hairline rules
   them off from the others; in the strip they are narrow and show their
-  icons only. A pinned tab has no close button, though it closes as any tab
-  does from the keyboard, its menu or the middle button, and closing the
-  other tabs leaves it open. A tab is moved among those of its kind only,
-  and a new tab opens after the pinned ones. The pinned tabs come back at
-  every start, for a user who starts without their other tabs too.
+  icons only. A pinned tab keeps the address it was pinned on. Closing it,
+  from its close button, the keyboard, its menu or the middle button, does
+  not take it away: it goes back to that address, asleep, where it is, and
+  the next awake tab is shown. Its row in the sidebar has a pin, and the
+  close button in its place while the tab is awake or somewhere else. Gone
+  elsewhere, its menu offers "Back to pinned address" and "Pin this
+  address". Closing the other tabs leaves it as it is. A tab is moved among
+  those of its kind only, and a new tab opens after the pinned ones. The
+  pinned tabs come back at every start, for a user who starts without their
+  other tabs too.
+- Folders: the pinned tabs of a space can be put in folders, which hold
+  folders too, and stand for bookmarks. "New folder" makes one after the
+  pinned tabs of the space and has its name changed at once in its row;
+  letting a pinned tab go onto another makes a folder of the two. A pinned tab
+  dragged over the middle of a folder goes into it, at its end; between two
+  rows it goes after the row above, first in an open folder; past the last
+  pinned row it goes out of every folder, last. A click opens or closes a
+  folder: its caret turns, and its tabs come and go as tabs open and close.
+  A folder stays open or closed across starts. Its menu renames it or
+  deletes it, which closes the tabs it holds after asking. A closed folder
+  hides its tabs from the sidebar, the strip and the keys that go to the
+  next tab, but the tab in view, which stays listed under it. In the
+  sidebar each level is 26px further in, with a hairline down it; in the
+  rail the levels close up. Folders cannot be dragged yet.
 - Private tabs: `Ctrl+Shift+N` opens a tab that leaves nothing behind.
   Where it goes is not added to the history, the session does not keep it,
   it is not reopened once closed, and what it decides about permissions is
@@ -105,8 +124,9 @@ version see the [README](../README.md); for how it is built, see
   page plays sound, uses the camera, the microphone or the screen, downloads,
   waits on the user for a dialog, a sign-in or a permission, or would ask
   before it is left, having been given something to lose: it is looked at
-  again later. Chromium does not say when a page plays sound, so the page is
-  asked as its tab is due, in its frames from other sites too; one that
+  again later. A tab known to sound (see Sound and video) stays awake
+  without asking; otherwise the page is asked, as its tab is due, whether
+  anything in it plays, in its frames from other sites too, and one that
   cannot be told about stays awake. A built-in page has nothing to give back
   and stays as it is. A private tab sleeps as the others do, and finds what
   sites stored for it as it wakes: that is kept while there is a private
@@ -255,6 +275,47 @@ version see the [README](../README.md); for how it is built, see
   `⌘.` stops it too. A PC has no key for it: Escape closes the peek.
 - A PC gives with `Alt+Shift` what a Mac gives with `⌃⌥` (split view, the
   spaces): `Ctrl+Alt` is `AltGr` on many keyboards.
+
+## Sound and video
+
+- A tab whose page sounds has a speaker beside its title in the sidebar;
+  pressing it mutes the tab, and the speaker is struck through for as long
+  as the tab is muted, sound or not. "Mute or unmute tab" in the command
+  bar (`Ctrl+Shift+M`, `⌘⇧M` on a Mac, as in Arc) and "Mute" or "Unmute"
+  in a tab's menu do the same. A page that has its own use for the key, as
+  a call muting its microphone, keeps it. The page plays on, unaware: it is
+  its sound that is not heard. A tab stays muted as it goes from page to
+  page, and as it sleeps and wakes; not from one start to the next.
+- What sounds is told two ways. Each document of a page, in every frame,
+  says what its audio and video elements do, as they play, pause, end or
+  change their volume. And Chromium says when a page begins to be heard,
+  whatever plays it (Web Audio, a call, an element outside the document),
+  though not when that ends: such a page, whose elements say nothing of
+  sound, is looked in every three seconds until it is found silent. Pages
+  in Chrome's style, as extensions need on Windows, are not told of by
+  Chromium: what plays there outside the elements of the documents is seen
+  only when the tab is due to sleep.
+- At the foot of the sidebar, over the spaces, a row shows what plays in a
+  tab out of view: its icon, what plays and by whom as the page names it
+  (or the page's title and its site), a button that plays or pauses it and
+  one that mutes the tab. The rest of the row goes to the tab, in whichever
+  space it is. The row is for the tab where something last began to play,
+  stays while what played is paused partway, and goes when the tab is gone
+  to, when what played ends or when its page goes.
+- Picture in picture: a page's own button works, and the video plays on in
+  a window of its own over the others. "Picture in picture" in the command
+  bar does it for the page in view, with no button of the page: the largest
+  video that plays, in the page or in a frame of the page's site (a video
+  embedded from another site is out of reach). The command run again, or
+  the window's own button, brings it back.
+- "Picture in picture on leave", in Settings under General, off unless the
+  user turns it on: a video that plays goes into picture in picture when
+  its tab is left, and comes back when the tab is gone back to, as in Arc.
+  A video the page put there itself is left there.
+- The keys of the keyboard that play and pause, and the system's own media
+  controls (on Windows, the panel that shows over the volume), work as in
+  Chrome: Chromium tells the system what plays, with the title and the
+  artist the page names, and hears those keys.
 
 ## What a page asks the user
 
@@ -493,6 +554,24 @@ version see the [README](../README.md); for how it is built, see
   stands in the shipped one's place from then on.
 - The Mods section of the settings lists the user's mods and the shipped
   ones, each with what it adds and a switch. A mod that is off adds nothing.
+- A mod declares options in its manifest: switches, numbers with bounds,
+  choices and short texts. They show under the mod's row while it is on,
+  are kept in the settings, and reach its views (`cx.options()`, drawn
+  again when one changes) and its site scripts (`navi.options`). The focus
+  timer's length and its bar are options.
+- **Add mod**, on the Mods page or as the `add-mod` command, takes a link to
+  a GitHub repository or folder, or to a `.zip`. The mod is fetched into
+  memory within limits of size and number of files, its manifest is read,
+  and a review shows what it adds, the sites its scripts run on, with a
+  warning when it has scripts, the hosts its views connect to, and where it
+  comes from, before anything is written. An id already taken is offered a free one or replacement, never
+  overwritten. A mod added this way keeps its link and the digests of its
+  files in `.source.json`: **Check for update** compares them and offers the
+  update through the same review, naming files the user changed since. Its
+  row also copies its link, to share it.
+- The **Gallery** tab lists the public GitHub repositories with the topic
+  `navi-mod`, with their previews and stars, only when it is opened; **Add**
+  goes through the same review. GitHub's rate limits are said plainly.
 - The browser watches the folder: a mod file saved in another program is
   followed within a second, without a restart or coming back to the
   window. Changed styles reach the pages already open at once; a changed
@@ -553,6 +632,26 @@ macOS: see [architecture.md](architecture.md).
   switch to Chrome. An extension's own items in the page's menu were not
   checked.
 
+## Claude and AI tools
+
+- Claude Code, Claude Desktop and other MCP clients can control the browser
+  through `navi mcp`: list, open, close and switch tabs, read a page as text
+  with its elements numbered, click, type, choose, press keys, scroll, wait,
+  take a screenshot, run the command bar's commands, switch spaces, and
+  read, write and check the user's mods. [ai-tools.md](ai-tools.md) says
+  how to set it up and lists the tools.
+- Off until **Settings → General → Claude and AI tools** turns it on. The
+  card shows the line that adds Navi to Claude Code, with a Copy button, the
+  clients connected, and those allowed, each with **Forget**.
+- A client's first call waits for the user: **"Claude Code wants to control
+  the browser"**, **Allow** or **Don't allow**. While one acts, a bar at the
+  bottom of the window says **"Claude is using the browser"**, and **Stop**
+  ends its connection.
+- Only the main window is reached, and of it no private tab. No tool reads
+  cookies, passwords or the history, or changes the settings.
+- `navi mcp` starts the browser when a tool is first called and it isn't
+  running.
+
 ## Starting the browser
 
 - Started with the address of a page or the path of a file, as another
@@ -581,6 +680,31 @@ macOS: see [architecture.md](architecture.md).
 - The profile, the mods and the settings are never touched. A build made
   by hand, an application still in its disk image, or one in a folder it
   may not write to says so and does not update.
+
+## Importing from another browser
+
+- "Import from a browser", in the command palette or the general settings,
+  opens a dialog with the profiles of the browsers found on the computer:
+  Arc, Chrome, Edge, Brave, Vivaldi, Helium, Opera, Chromium, Firefox and
+  Zen, on Windows and macOS. Each says what it has to bring, ticked, and
+  the user unticks what they do not want. Passwords and cookies are never
+  brought.
+- From Arc: each space, with its name, its icon when it is one of Navi's or
+  an emoji Navi knows, and its colour, becomes a new space, with its pinned
+  tabs and folders as Arc had them, a split's tabs one after the other.
+  Arc's favorites become a "Favorites" folder at the top of the first
+  space. Arc's history comes too.
+- From a Chromium browser: each place its bookmarks are kept in (the
+  bookmarks bar, other bookmarks, mobile bookmarks) becomes a closed folder
+  of pinned tabs in the space shown, with its folders. The last 5,000 pages
+  of its history come too.
+- From Firefox or Zen: its bookmarks the same way (the toolbar, the menu,
+  other bookmarks, mobile), without its tags, and its history.
+- Only web addresses come: a bookmarklet or a browser's own page is left
+  out. A pinned tab brought in is asleep, and costs nothing until it is
+  gone to. The files are read from copies, so the other browser can be
+  running. When it is done a notice says what came: "Imported 2 spaces, 31
+  pinned tabs and 4812 pages of history".
 
 ## Not built yet
 

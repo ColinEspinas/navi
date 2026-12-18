@@ -76,7 +76,8 @@ pub fn is_for(url: &str) -> bool {
 
 /// The number of the request after `last`.
 pub fn request_after(last: i32) -> i32 {
-    if (FIRST_REQUEST..i32::MAX).contains(&last) {
+    // Under the numbers of the application's own calls.
+    if (FIRST_REQUEST..crate::dev_tools::FIRST_CALL - 1).contains(&last) {
         last + 1
     } else {
         FIRST_REQUEST
@@ -492,5 +493,9 @@ mod tests {
         assert_eq!(request_after(0), FIRST_REQUEST);
         assert_eq!(request_after(FIRST_REQUEST), FIRST_REQUEST + 1);
         assert_eq!(request_after(i32::MAX), FIRST_REQUEST);
+        assert_eq!(
+            request_after(crate::dev_tools::FIRST_CALL - 1),
+            FIRST_REQUEST
+        );
     }
 }

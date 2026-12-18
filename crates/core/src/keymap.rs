@@ -324,9 +324,10 @@ impl Keymap {
     /// print, and its own use for `ctrl-d` and `ctrl-u`. So are the two of
     /// a peek: Escape closes what a page has open before it closes the peek
     /// the page is in, and a page that opens a file with `ctrl-o` keeps it.
-    /// So are the chords that duplicate a tab, go from space to space and
-    /// fill a password: chat applications, code editors and word processors
-    /// in pages use them too.
+    /// So are the chords that duplicate a tab, go from space to space, fill
+    /// a password and mute a tab: chat applications, code editors and word
+    /// processors in pages use them too, and calls mute the microphone with
+    /// the last.
     ///
     /// On a Mac they are the ones its browsers have taught instead: given
     /// with Command, and without the function keys, which are the system's
@@ -367,6 +368,7 @@ impl Keymap {
             "ctrl-alt-right",
             "ctrl-alt-left",
             "cmd-shift-l",
+            "cmd-shift-m",
         ]
         .map(|chord| chord.parse().expect("the standard chords are well formed"))
         .to_vec();
@@ -393,6 +395,7 @@ impl Keymap {
             Chord::new("right", false, true, true),
             Chord::new("left", false, true, true),
             Chord::new("l", true, true, false),
+            Chord::new("m", true, true, false),
         ];
         keymap
     }
@@ -568,6 +571,7 @@ const MAC_KEYS: &[(&str, Command)] = &[
     ("ctrl-shift-pagedown", Command::MoveTabLater),
     ("cmd-shift-k", Command::DuplicateTab),
     ("cmd-d", Command::TogglePinned),
+    ("cmd-shift-m", Command::ToggleMuted),
     ("ctrl-alt-v", Command::SplitView),
     ("ctrl-alt-u", Command::UnsplitView),
     ("ctrl-alt-right", Command::NextSpace),
@@ -618,6 +622,7 @@ const PC_KEYS: &[(&str, Command)] = &[
     ("ctrl-shift-pagedown", Command::MoveTabLater),
     ("ctrl-shift-k", Command::DuplicateTab),
     ("ctrl-d", Command::TogglePinned),
+    ("ctrl-shift-m", Command::ToggleMuted),
     ("alt-shift-v", Command::SplitView),
     ("alt-shift-u", Command::UnsplitView),
     ("alt-shift-right", Command::NextSpace),
@@ -1186,14 +1191,18 @@ mod tests {
     /// for. Stop has one on a Mac alone.
     const KEYLESS: &[Command] = &[
         Command::PutTabToSleep,
+        Command::PictureInPicture,
         Command::ToggleBlocking,
         Command::ShowBlocking,
         Command::NewSpace,
         Command::RenameSpace,
         Command::DeleteSpace,
+        Command::NewFolder,
+        Command::ImportFromBrowser,
         Command::ShowPasswords,
         Command::ShowMods,
         Command::ShowExtensions,
+        Command::AddMod,
         Command::ShowPrivacyReport,
         // The downloads panel has the key browsers teach for downloads.
         Command::ShowAllDownloads,

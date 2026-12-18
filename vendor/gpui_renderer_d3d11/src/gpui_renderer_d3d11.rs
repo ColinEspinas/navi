@@ -16,7 +16,7 @@ use windows::Win32::Foundation::HWND;
 use directx_devices::{DirectXDevices, try_to_recover_from_device_lost};
 pub use directx_renderer::D3D11Renderer;
 // PATCHED (browser): see `Backdrop` in the renderer.
-pub use directx_renderer::set_backdrop_color;
+pub use directx_renderer::{clear_backdrop, set_backdrop_color};
 
 /// Text rendering preferences used by the D3D11 glyph shaders.
 #[derive(Clone, Copy)]

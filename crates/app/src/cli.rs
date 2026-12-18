@@ -1,6 +1,6 @@
 //! What the program does when it is asked from a terminal rather than
-//! started as the browser: `navi check <folder>` and `navi status`. Both
-//! read files and print, and start neither the engine nor a window.
+//! started as the browser: `navi check <folder>`, `navi status` and
+//! `navi mcp`. None starts the engine or a window.
 //!
 //! - `navi check <folder>` reads the mod in `folder` as the browser would,
 //!   runs each of its views once, and prints what is wrong, or `ok`. It
@@ -8,6 +8,9 @@
 //! - `navi status` lists the mods of the profile, the shipped ones first,
 //!   with whether each is on and what is wrong with it, found as `check`
 //!   finds it: what a running browser wrote may be of files since mended.
+//! - `navi mcp` serves the Model Context Protocol on standard input and
+//!   output, for AI tools to control the browser that runs (see
+//!   [`crate::agent`]).
 
 use crate::{profile::Profile, profile_mods};
 use browser_core::{
@@ -25,6 +28,7 @@ use std::{
 enum Asked {
     Check(PathBuf),
     Status,
+    Mcp,
     /// A subcommand without what it needs.
     Usage(&'static str),
 }
@@ -38,6 +42,7 @@ fn asked(arguments: &[String]) -> Option<Asked> {
         [command, folder] if command == "check" => Some(Asked::Check(PathBuf::from(folder))),
         [command, ..] if command == "check" => Some(Asked::Usage(CHECK_USAGE)),
         [command] if command == "status" => Some(Asked::Status),
+        [command] if command == "mcp" => Some(Asked::Mcp),
         _ => None,
     }
 }
@@ -46,6 +51,11 @@ fn asked(arguments: &[String]) -> Option<Asked> {
 /// ended: nothing when it is to start as the browser.
 pub fn run(arguments: &[String]) -> Option<i32> {
     let asked = asked(arguments)?;
+    // Its standard output is the protocol's, its client's pipe: the
+    // terminal is not borrowed, nor is anything else printed.
+    if asked == Asked::Mcp {
+        return Some(crate::agent::serve_mcp());
+    }
     attach_to_terminal();
     let (said, code) = match asked {
         Asked::Check(folder) => check(&folder),
@@ -54,13 +64,14 @@ pub fn run(arguments: &[String]) -> Option<i32> {
             Err(error) => (format!("the profile could not be opened: {error:#}"), 1),
         },
         Asked::Usage(usage) => (usage.to_string(), 2),
+        Asked::Mcp => unreachable!("served above"),
     };
     println!("{said}");
     Some(code)
 }
 
 /// What `navi check` says of the mod in `folder`, and how it ends.
-fn check(folder: &Path) -> (String, i32) {
+pub(crate) fn check(folder: &Path) -> (String, i32) {
     let id = folder
         .canonicalize()
         .unwrap_or_else(|_| folder.to_path_buf())
@@ -262,6 +273,8 @@ mod tests {
         assert_eq!(asked(&arguments(&["--safe-mode"])), None);
         assert_eq!(asked(&arguments(&["--type=renderer", "check"])), None);
         assert_eq!(asked(&arguments(&["status"])), Some(Asked::Status));
+        assert_eq!(asked(&arguments(&["mcp"])), Some(Asked::Mcp));
+        assert_eq!(asked(&arguments(&["mcp", "extra"])), None);
         assert_eq!(
             asked(&arguments(&["check", "mods/clock"])),
             Some(Asked::Check(PathBuf::from("mods/clock")))

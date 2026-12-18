@@ -13,11 +13,13 @@ pub mod command;
 pub mod dns;
 pub mod downloads;
 pub mod history;
+pub mod import;
 pub mod invocation;
 pub mod key_context;
 pub mod keymap;
 pub mod languages;
 pub mod layouts;
+pub mod media;
 pub mod mod_commands;
 pub mod mod_network;
 pub mod mods;
@@ -43,6 +45,9 @@ pub use invocation::Invocation;
 pub use key_context::KeyContext;
 pub use keymap::{Chord, KeyChanges, Keyboard, Keymap, NotGivable};
 pub use permissions::Permissions;
-pub use session::{Placement, Session, Space, SpaceId, Tab, TabId, TabIds};
+pub use session::{
+    FolderId, NEW_FOLDER, PinnedPlace, PinnedRow, Placement, Session, Space, SpaceId, Tab, TabId,
+    TabIds, place_between,
+};
 pub use settings::Settings;
 pub use space::{SpaceColor, SpaceIcon};
