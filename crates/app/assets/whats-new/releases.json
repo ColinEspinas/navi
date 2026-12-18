@@ -1,17 +1,52 @@
 {
   "releases": [
     {
-      "version": "0.1.0",
+      "version": "0.2.0",
       "date": "2026-12-18",
       "items": [
+        {
+          "title": "Several windows",
+          "line": "Ctrl+N opens a window with the same spaces and pinned tabs. Drag a tab to another window, or out into a new one. Ctrl+Shift+T brings back a closed window.",
+          "image": ""
+        },
+        {
+          "title": "Spaces",
+          "line": "Keep work and the rest apart, each with its own tabs and pinned tabs. A space can have its own sign-ins and claim the sites it opens.",
+          "image": ""
+        },
+        {
+          "title": "Private windows",
+          "line": "Nothing you do in one is kept once it closes.",
+          "image": ""
+        },
+        {
+          "title": "Favorites",
+          "line": "Sites you always keep at hand, shared by every space.",
+          "image": ""
+        },
+        {
+          "title": "Folders and groups",
+          "line": "Folders for pinned tabs, groups for the others. Make one from a tab’s menu, or drop a tab on another.",
+          "image": ""
+        },
+        {
+          "title": "Split view",
+          "line": "Drag a tab onto the page to show up to four side by side. Drag tabs into a split, within it and out of it in the sidebar.",
+          "image": ""
+        },
         {
           "title": "Pick tabs together",
           "line": "Ctrl or Shift and a click picks several tabs. Their menu and a drag act on all of them.",
           "image": ""
         },
         {
-          "title": "Splits in the sidebar",
-          "line": "Drag to reorder a split's tabs, join a split or leave it. Hold Alt to move the whole split.",
+          "title": "Rename tabs",
+          "line": "Give a tab a name of your own from its menu.",
+          "image": ""
+        },
+        {
+          "title": "Tabs sleep by themselves",
+          "line": "Tabs you haven’t used for a while free their memory. Keep a site awake from its settings.",
           "image": ""
         },
         {
@@ -20,53 +55,163 @@
           "image": ""
         },
         {
+          "title": "Archive of closed tabs",
+          "line": "Closed tabs are kept in an archive to find again.",
+          "image": ""
+        },
+        {
+          "title": "Ctrl+Tab in order of use",
+          "line": "Ctrl+Tab goes back through the tabs you used last.",
+          "image": ""
+        },
+        {
+          "title": "Sessions",
+          "line": "Save the open tabs as a named session and reopen it later.",
+          "image": ""
+        },
+        {
+          "title": "Arc’s shortcuts",
+          "line": "Ctrl+S folds the sidebar, Alt+1–9 picks a space, Alt+Shift+↓/↑ steps through tabs. A Mac has Arc’s own.",
+          "image": ""
+        },
+        {
+          "title": "Chrome extensions",
+          "line": "Add them from the Chrome Web Store. The puzzle button beside reload lists them and opens their popups.",
+          "image": ""
+        },
+        {
+          "title": "Your password manager fills logins",
+          "line": "Connect Bitwarden or 1Password on the Passwords page and sign in there, codes included. Logins are filled from it and saved to it.",
+          "image": ""
+        },
+        {
+          "title": "Addresses and cards",
+          "line": "Fill them from a list under the field, and save new ones. They’re kept encrypted.",
+          "image": ""
+        },
+        {
+          "title": "Translate on this computer",
+          "line": "A page in another language is translated on your machine. Its text is never sent anywhere.",
+          "image": ""
+        },
+        {
+          "title": "Reader view",
+          "line": "The article alone, with your choice of font, size, width and colours.",
+          "image": ""
+        },
+        {
+          "title": "Web panels",
+          "line": "Keep a site open in a panel beside the page.",
+          "image": ""
+        },
+        {
+          "title": "Notes beside the page",
+          "line": "Write notes in a panel next to the page you’re reading.",
+          "image": ""
+        },
+        {
+          "title": "Live folders",
+          "line": "A site’s feed fills a folder in the sidebar with its new posts.",
+          "image": ""
+        },
+        {
+          "title": "Sites as apps",
+          "line": "Install a site with its own window and shortcut. Its links to other sites open in the browser.",
+          "image": ""
+        },
+        {
+          "title": "Links from other apps",
+          "line": "A link opened from another app shows in a small window of its own.",
+          "image": ""
+        },
+        {
+          "title": "Hover a link to see it",
+          "line": "Its address shows at the bottom. Hold Shift to peek at it.",
+          "image": ""
+        },
+        {
+          "title": "Capture and QR code",
+          "line": "Save a page, or a part of it, as a picture. Share its address as a QR code.",
+          "image": ""
+        },
+        {
+          "title": "Sound and picture in picture",
+          "line": "See which tabs play sound and mute them. Control what plays from the sidebar.",
+          "image": ""
+        },
+        {
+          "title": "Page notifications",
+          "line": "Notifications from sites show as your system’s own.",
+          "image": ""
+        },
+        {
           "title": "Downloads beside the page",
-          "line": "Ctrl+J opens your downloads in a panel next to the page.",
+          "line": "Ctrl+J opens your downloads in a panel. Pause and resume them, even after a restart, and see every download on its own page.",
           "image": ""
         },
         {
-          "title": "Keep a site awake",
-          "line": "Its tabs never sleep by themselves. Turn it on in the site's settings or the command bar.",
+          "title": "Secure by default",
+          "line": "Sites open over HTTPS, and names can be looked up over HTTPS through the server you pick.",
           "image": ""
         },
         {
-          "title": "Move a split to a space",
-          "line": "Moving a tab of a split asks whether the whole split goes with it.",
+          "title": "Clear browsing data",
+          "line": "Clear a span of time, forget one site, or clear everything when you quit.",
           "image": ""
         },
         {
-          "title": "Drop a tab on a split",
-          "line": "It joins the split beside the pane you drop it on.",
+          "title": "Site settings",
+          "line": "Permissions, the blocker and more for a site, from the address field.",
           "image": ""
         },
         {
-          "title": "Split view offers your tabs",
-          "line": "A new pane lists the open tabs to put beside the page.",
+          "title": "Privacy report",
+          "line": "What the blocker stopped, by kind and by day, and the sites it stopped most.",
           "image": ""
         },
         {
-          "title": "Shortcuts follow the pointer",
-          "line": "A tab's shortcut acts on the tab under the pointer, not only the active one.",
+          "title": "Pages in Chromium’s sandbox",
+          "line": "Pages run walled off from your computer, as in Chrome.",
           "image": ""
         },
         {
-          "title": "Arc's shortcuts",
-          "line": "Ctrl+S folds the sidebar, Alt+1–9 picks a space, Alt+Shift+↓/↑ steps through tabs. A Mac has Arc's own.",
+          "title": "Chat with Claude",
+          "line": "Ctrl+E opens a chat beside the page, run by your Claude Code or your API key.",
           "image": ""
         },
         {
-          "title": "Calmer resize handles",
-          "line": "They show once the pointer rests on an edge. Double-click one to reset the size.",
+          "title": "Claude drives the browser",
+          "line": "Claude Code, Claude Desktop and other AI tools can open, read and use tabs, once you allow them in Settings.",
           "image": ""
         },
         {
-          "title": "Built-in pages scroll anywhere",
-          "line": "Scroll from anywhere on the page, with a scrollbar at the window's edge.",
+          "title": "Claude helpers",
+          "line": "Shorter tab titles, clear download names and summaries of a peeked link. Each one is off until you turn it on.",
           "image": ""
         },
         {
-          "title": "A neater capture card",
-          "line": "The picture sits inside the card's rounded edge.",
+          "title": "Mods change the layout",
+          "line": "Mods can move the tabs, theme the window and add views to the sidebar and the new tab page. Find more in the gallery on the Mods page.",
+          "image": ""
+        },
+        {
+          "title": "New settings",
+          "line": "Sections in a list, a search, and shortcuts you can change, with conflicts shown.",
+          "image": ""
+        },
+        {
+          "title": "Everything by keyboard",
+          "line": "Move between the page, the sidebar and the address bar, and through the settings, with the keys alone.",
+          "image": ""
+        },
+        {
+          "title": "Welcome",
+          "line": "A new profile starts with import, the default browser and a layout to pick.",
+          "image": ""
+        },
+        {
+          "title": "Bring your browser over",
+          "line": "Import tabs, bookmarks and history from Arc, Chrome-based browsers or Firefox.",
           "image": ""
         }
       ]
