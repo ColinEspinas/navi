@@ -180,7 +180,6 @@ impl RenderOnce for Popover {
             })
             .rounded(px(tokens::RADIUS_CARD))
             .bg(colors.surface)
-            .elevated_around(px(tokens::RADIUS_CARD), elevation(shadows.raised))
             .text_size(px(tokens::TEXT_SM))
             .text_color(colors.ink)
             .font_family(cx.theme().font_family())
@@ -199,7 +198,9 @@ impl RenderOnce for Popover {
                         .child(description),
                 )
             })
-            .children(self.children);
+            .children(self.children)
+            // Over what it holds: a footer's fill stops at the ring.
+            .elevated_around(px(tokens::RADIUS_CARD), elevation(shadows.raised));
         // Drawn after everything else, so over it, and kept inside the window.
         let shift = motion::popup_shift(shown, cx);
         let placed = match self.attached {

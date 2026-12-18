@@ -906,6 +906,7 @@ impl Render for PasswordsPage {
                 Button::new("import-passwords")
                     .icon(IconName::UploadSimple)
                     .label("Import")
+                    .variant(ButtonVariant::Secondary)
                     .size(ButtonSize::Sm)
                     .shape(Shape::Rounded)
                     .tooltip(
@@ -918,6 +919,7 @@ impl Render for PasswordsPage {
                 Button::new("export-passwords")
                     .icon(IconName::DownloadSimple)
                     .label("Export")
+                    .variant(ButtonVariant::Secondary)
                     .size(ButtonSize::Sm)
                     .shape(Shape::Rounded)
                     .tooltip("To a CSV file. It isn't encrypted.", None::<SharedString>)

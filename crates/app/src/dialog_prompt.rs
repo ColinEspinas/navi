@@ -445,7 +445,6 @@ impl Render for DialogPrompt {
             .w(px(WIDTH))
             .rounded(px(RADIUS))
             .bg(colors.surface)
-            .elevated(px(RADIUS), elevation(shadows.raised))
             .text_size(px(tokens::TEXT_SM))
             .text_color(colors.ink)
             // A press in the prompt is not one in what is under it. The
@@ -538,6 +537,8 @@ impl Render for DialogPrompt {
                             ),
                     ),
             )
+            // Over the footer: its fill stops at the ring.
+            .elevated(px(RADIUS), elevation(shadows.raised))
     }
 }
 

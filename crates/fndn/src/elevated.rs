@@ -19,6 +19,15 @@
 //! blends the two, and on a display in HDR it brightens what the ring lets
 //! through into a glaring line.
 //!
+//! So the first ring of a stack, the element's edge, is drawn inside it, and
+//! a wider ring under it reaches out past that edge by as much as it is
+//! wider: the halo of a focused field (a line of the accent and a tint of it
+//! 4px wide) shows around the field, as CSS shows it, one pixel in.
+//!
+//! The rings are drawn over the element's children, as its edge: call
+//! [`Elevated::elevated`] after the children are added, or a child with a
+//! fill of its own at the edge (a card's footer) covers the ring there.
+//!
 //! GPUI draws a shadow under the whole of its element, which the element
 //! then covers. One that shows what lies under it, as a frame around
 //! something drawn by another, would be darkened by its own shadow:
@@ -42,16 +51,11 @@ const INSIDE: f32 = 0.01;
 
 pub trait Elevated: Styled + ParentElement + Sized {
     /// Draws `shadows` around the element, whose corners are rounded by
-    /// `radius`. The rings among them are drawn on the element's own edge.
+    /// `radius`. The rings among them are drawn on the element's own edge,
+    /// over what it holds so far: call it after its children.
     fn elevated(self, radius: Pixels, shadows: Vec<BoxShadow>) -> Self {
         let (rings, others): (Vec<_>, Vec<_>) = shadows.into_iter().partition(is_ring);
-        // The first shadow of a stack is the one on top: it is drawn last.
-        rings
-            .into_iter()
-            .rev()
-            .fold(self.shadow(others), |element, ring| {
-                element.child(outline(radius, ring))
-            })
+        with_rings(self.shadow(others), radius, rings)
     }
 
     /// As [`Elevated::elevated`], for an element that shows what lies under
@@ -59,13 +63,20 @@ pub trait Elevated: Styled + ParentElement + Sized {
     /// they would darken what shows through.
     fn elevated_around(self, radius: Pixels, shadows: Vec<BoxShadow>) -> Self {
         let (rings, others): (Vec<_>, Vec<_>) = shadows.into_iter().partition(is_ring);
-        rings
-            .into_iter()
-            .rev()
-            .fold(self.child(around(radius, others)), |element, ring| {
-                element.child(outline(radius, ring))
-            })
+        with_rings(self.child(around(radius, others)), radius, rings)
     }
+}
+
+/// `element` with `rings` drawn on its edge. The first ring of a stack is
+/// the one on top: it is drawn last. It is the element's edge, which the
+/// others reach past by as much as they are wider.
+fn with_rings<E: ParentElement>(element: E, radius: Pixels, rings: Vec<BoxShadow>) -> E {
+    let Some(edge) = rings.first().map(|ring| f32::from(ring.spread_radius)) else {
+        return element;
+    };
+    rings.into_iter().rev().fold(element, |element, ring| {
+        element.child(outline(radius, ring, edge))
+    })
 }
 
 impl<E: Styled + ParentElement> Elevated for E {}
@@ -78,18 +89,32 @@ fn is_ring(shadow: &BoxShadow) -> bool {
 }
 
 /// The ring, as an outline along the inside of the box of the element it is
-/// a child of.
-fn outline(radius: Pixels, ring: BoxShadow) -> impl IntoElement {
+/// a child of, moved out past that box by as much as it is wider than the
+/// stack's `edge`.
+fn outline(radius: Pixels, ring: BoxShadow, edge: f32) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |bounds, (), window, _| {
             let scale = window.scale_factor();
-            let width = px(device_width(ring.spread_radius.into(), scale) / scale);
+            let (outset, width) = ring_on_device(ring.spread_radius.into(), edge, scale);
+            let (outset, width) = (px(outset / scale), px(width / scale));
             let nudge = px(TIE_BREAK / scale);
             let edge = Bounds::from_corners(
-                point(bounds.left() - nudge, bounds.top() - nudge),
-                point(bounds.right() - nudge, bounds.bottom() - nudge),
+                point(
+                    bounds.left() - outset - nudge,
+                    bounds.top() - outset - nudge,
+                ),
+                point(
+                    bounds.right() + outset - nudge,
+                    bounds.bottom() + outset - nudge,
+                ),
             );
+            // As CSS spreads a shadow: square corners stay square.
+            let radius = if radius > px(0.) {
+                radius + outset
+            } else {
+                radius
+            };
             window.paint_quad(quad(
                 edge,
                 radius,
@@ -249,6 +274,17 @@ fn device_width(width: f32, scale: f32) -> f32 {
     (width * scale).round().max(1.)
 }
 
+/// Where a ring `spread` wide is drawn, in device pixels at `scale`, in a
+/// stack whose edge is `edge` wide: how far out of the element's box its
+/// outer side lies, and how wide it is. The edge lies inside the box; a
+/// wider ring reaches out of it by the difference, a narrower one, hidden
+/// under the edge in CSS, stays inside.
+fn ring_on_device(spread: f32, edge: f32, scale: f32) -> (f32, f32) {
+    let width = device_width(spread, scale);
+    let outset = (width - device_width(edge, scale)).max(0.);
+    (outset, width)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -261,6 +297,23 @@ mod tests {
         assert_eq!(device_width(1., 2.), 2.);
         assert_eq!(device_width(4., 1.25), 5.);
         assert_eq!(device_width(0.5, 1.), 1., "a ring never disappears");
+    }
+
+    #[test]
+    fn the_edge_of_a_stack_lies_inside_its_element() {
+        assert_eq!(ring_on_device(1., 1., 1.), (0., 1.));
+        assert_eq!(ring_on_device(1., 1., 1.25), (0., 1.));
+        assert_eq!(ring_on_device(1., 1., 1.5), (0., 2.));
+    }
+
+    #[test]
+    fn a_wider_ring_reaches_past_the_edge_by_the_difference() {
+        // A focus halo: the accent line, and a tint of it 4px wide.
+        assert_eq!(ring_on_device(4., 1., 1.), (3., 4.));
+        assert_eq!(ring_on_device(4., 1., 1.25), (4., 5.));
+        assert_eq!(ring_on_device(4., 1., 2.), (6., 8.));
+        // A narrower ring under a wider edge stays inside.
+        assert_eq!(ring_on_device(1., 4., 1.), (0., 1.));
     }
 
     const SHAPE: Shape = Shape {
