@@ -99,6 +99,9 @@ pub enum Action {
     /// Mutes the tab, or lets it be heard again.
     ToggleMuted,
     CloseTab,
+    /// Closes a pinned tab for good, which its close button puts back to
+    /// its pinned address.
+    UnpinAndClose,
     /// Closes every tab but this one and the pinned ones.
     CloseOtherTabs,
     /// Shows the tab beside the active one, in a split, and moves to it.

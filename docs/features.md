@@ -71,7 +71,10 @@ version see the [README](../README.md); for how it is built, see
   the next awake tab is shown. Its row in the sidebar has a pin, and the
   close button in its place while the tab is awake or somewhere else. Gone
   elsewhere, its menu offers "Back to pinned address" and "Pin this
-  address". Closing the other tabs leaves it as it is. A tab is moved among
+  address". "Unpin and close" in its menu closes it for good; reopened,
+  it comes back pinned where it was. "Unpin" makes it an ordinary tab. Its
+  close button says "Back to pinned page" when hovered. Closing the other
+  tabs leaves it as it is. A tab is moved among
   those of its kind only, and a new tab opens after the pinned ones. The
   pinned tabs come back at every start, for a user who starts without their
   other tabs too.
@@ -485,6 +488,9 @@ version see the [README](../README.md); for how it is built, see
   leaves it, the others staying together while they are two or more; the
   tab the user is on stays the one they are on. Among the pinned tabs, the
   middle of a split's row still makes a folder, as any pinned row's does.
+  A tab of a split that is closed and reopened goes back in it, beside the
+  tab it stood by, or makes the split again with that tab when the split
+  ended.
   With `Alt` (`⌥` on a Mac) held, the drag moves the whole split instead,
   as dragging in the tab strip and "Move tab earlier" and "Move tab later"
   do. "Remove from split view" in the menu of a tab of a split of

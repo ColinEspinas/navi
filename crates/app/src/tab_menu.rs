@@ -83,7 +83,11 @@ pub fn groups(session: &Session, tab: &Tab) -> Vec<Vec<Item>> {
         .collect(),
         vec![
             Item::new("Put to sleep", Action::SleepTab).enabled(sleeps),
-            Item::new("Close", Action::CloseTab),
+            // A pinned tab's close button puts it back: this closes it.
+            match tab.is_pinned() {
+                true => Item::new("Unpin and close", Action::UnpinAndClose),
+                false => Item::new("Close", Action::CloseTab),
+            },
             Item::new("Close other tabs", Action::CloseOtherTabs).enabled(others),
         ],
     ];
@@ -617,8 +621,13 @@ mod tests {
         // It makes a folder, as the others make a group.
         assert_eq!(groups[0][3].label.as_ref(), "New folder with tab");
         assert_eq!(groups[0][3].action, Action::GroupTab);
-        // It is closed as any tab is.
-        assert_eq!(shown(&session, tabs[1])[1][1], row("Close", true));
+        // Its close button puts it back: its menu closes it for good.
+        assert_eq!(shown(&session, tabs[1])[1][1], row("Unpin and close", true));
+        assert_eq!(
+            shown(&session, tabs[0])[1][1],
+            row("Close", true),
+            "a tab that is not pinned is closed"
+        );
     }
 
     #[test]

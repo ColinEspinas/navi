@@ -750,6 +750,8 @@ pub struct Shell {
     menu_last: Option<Menu>,
     /// Where the page a mod shows is scrolled to.
     mod_page_scroll: gpui::ScrollHandle,
+    /// Pinned tabs to close for good once their pages agree to close.
+    closing_for_good: HashSet<TabId>,
     /// The system shows the menu that is open, where it has menus of its
     /// own: the shell draws none and waits for what is chosen in it.
     menu_with_system: bool,
@@ -1168,6 +1170,7 @@ impl Shell {
             menu: None,
             menu_last: None,
             mod_page_scroll: gpui::ScrollHandle::new(),
+            closing_for_good: HashSet::new(),
             menu_with_system: false,
             menu_focus: cx.focus_handle(),
             prompt_focus,
@@ -2567,6 +2570,9 @@ impl Shell {
                 // Nothing plays in a page that is gone.
                 self.media_page_gone(tab);
                 match self.quitting.closed(tab) {
+                    Closed::OnItsOwn if self.closing_for_good.remove(&tab) => {
+                        self.session.close_pinned(tab);
+                    }
                     Closed::OnItsOwn => {
                         if !self.fell_asleep(tab, window, cx) {
                             self.session.close(tab);
@@ -2583,7 +2589,10 @@ impl Shell {
                 self.waiting
                     .retain(|waiting| waiting.request != Waited::Dialog(request));
             }
-            PageEvent::StayedOpen => self.stayed_awake(tab, cx),
+            PageEvent::StayedOpen => {
+                self.closing_for_good.remove(&tab);
+                self.stayed_awake(tab, cx);
+            }
             PageEvent::Capturing { video, audio } => self.capturing(tab, video || audio),
             PageEvent::Sound(sound) => {
                 self.media_found(tab, sound);
@@ -3327,8 +3336,25 @@ impl Shell {
     /// was done in it may be lost has them asked first, and its tab stays
     /// until they agree: see [`Pages::close_if_agreed`].
     fn close_tab(&mut self, tab: TabId) {
-        // The peek over a tab goes with it, and goes first: what the tab's
-        // page asks before it closes is asked where the peek was.
+        if !self.page_closes_first(tab) {
+            self.session.close(tab);
+        }
+    }
+
+    /// Closes `tab`, pinned, for good: see [`Session::close_pinned`].
+    fn close_tab_for_good(&mut self, tab: TabId) {
+        if self.page_closes_first(tab) {
+            self.closing_for_good.insert(tab);
+        } else {
+            self.session.close_pinned(tab);
+        }
+    }
+
+    /// Has the page of `tab` close before its tab does, once it agrees,
+    /// when it has one: says whether it was asked. The peek over a tab
+    /// goes with it, and goes first: what the tab's page asks before it
+    /// closes is asked where the peek was.
+    fn page_closes_first(&mut self, tab: TabId) -> bool {
         if let Some(peek) = self.session.peek_over(tab).map(Tab::id) {
             self.session.close(peek);
         }
@@ -3336,9 +3362,7 @@ impl Shell {
             .session
             .tab(tab)
             .is_some_and(|tab| tab.has_working_page());
-        if !(has_page && self.pages.close_if_agreed(tab)) {
-            self.session.close(tab);
-        }
+        has_page && self.pages.close_if_agreed(tab)
     }
 
     /// What the page in view waits on the user for: the oldest of it,
@@ -3737,6 +3761,7 @@ impl Shell {
             }
             Action::ToggleMuted => self.toggle_muted(tab),
             Action::CloseTab => self.close_tab(tab),
+            Action::UnpinAndClose => self.close_tab_for_good(tab),
             Action::MoveToSpace(space) => {
                 // A tab in a split asks first, where its menu was.
                 if self.session.split_of(tab).is_some() {

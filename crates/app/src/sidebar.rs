@@ -1459,6 +1459,10 @@ fn tab_row(
             .size(ButtonSize::Xs)
             .shape(Shape::Rounded)
             .muted()
+            // A pinned tab's is no close button: it says what it does.
+            .when(pinned, |button| {
+                button.tooltip("Back to pinned page", None::<SharedString>)
+            })
             .on_click(move |_, window, cx| {
                 // The row under the button would take the click as its own.
                 cx.stop_propagation();
