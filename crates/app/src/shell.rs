@@ -4345,7 +4345,7 @@ impl Shell {
             return;
         }
         let contexts = self.key_contexts(false);
-        let command = keys::chord_of_keystroke(&event.keystroke)
+        let command = keys::chord_of_keystroke(&event.keystroke, cx)
             .and_then(|chord| self.keymap(cx).action_for(&chord, &contexts).cloned());
         if let Some(command) = command {
             cx.stop_propagation();

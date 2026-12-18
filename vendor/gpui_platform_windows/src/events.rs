@@ -1681,6 +1681,22 @@ fn parse_immutable(vkey: VIRTUAL_KEY) -> Option<String> {
     )
 }
 
+/// PATCHED (browser): a key of the number row held with Control or with
+/// Alt, not both, is named by its digit, whatever the layout types with
+/// it. On AZERTY the key of `1` types `&`, and `1` with Shift: named by
+/// what it types, Ctrl and that key was `ctrl-&`, and Ctrl+Shift and it
+/// `ctrl-1`, where the engine, as Chrome, names it `ctrl-1` and
+/// `ctrl-shift-1` from its virtual key. Control and Alt together are
+/// AltGr, which types (`@` on AZERTY's `à 0` key): that key keeps its
+/// name.
+fn shortcut_digit(vkey: VIRTUAL_KEY, modifiers: &Modifiers) -> Option<String> {
+    if !(VK_0.0..=VK_9.0).contains(&vkey.0) || modifiers.control == modifiers.alt {
+        return None;
+    }
+    let digit = u8::try_from(vkey.0).ok()?;
+    Some(char::from(digit).to_string())
+}
+
 fn parse_normal_key(
     vkey: VIRTUAL_KEY,
     lparam: LPARAM,
@@ -1688,10 +1704,12 @@ fn parse_normal_key(
 ) -> Option<(Keystroke, bool)> {
     let (key_char, prefer_character_input) = process_key(vkey, lparam.hiword());
 
-    let key = parse_immutable(vkey).or_else(|| {
-        let scan_code = lparam.hiword() & 0xFF;
-        get_keystroke_key(vkey, scan_code as u32, &mut modifiers)
-    })?;
+    let key = parse_immutable(vkey)
+        .or_else(|| shortcut_digit(vkey, &modifiers))
+        .or_else(|| {
+            let scan_code = lparam.hiword() & 0xFF;
+            get_keystroke_key(vkey, scan_code as u32, &mut modifiers)
+        })?;
 
     Some((
         Keystroke {

@@ -710,7 +710,7 @@ impl Row {
                     _ => {}
                 }
                 // A key held with the Windows key is the system's.
-                let Some(chord) = keys::chord_of_keystroke(keystroke) else {
+                let Some(chord) = keys::chord_of_keystroke(keystroke, cx) else {
                     return;
                 };
                 shared.pressed(command.clone(), chord, window, cx);
