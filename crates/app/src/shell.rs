@@ -5677,14 +5677,6 @@ impl Render for Shell {
             on_intent.clone(),
         )
         .trusted_anyway(in_view.is_some_and(|tab| shared.is_trusted_anyway(tab.url())))
-        .extensions(engine::EXTENSIONS.then(|| {
-            ExtensionsButton::new(
-                &self.extensions,
-                self.in_private_tab(),
-                on_intent.clone(),
-                self.extension_popup_bounds(cx),
-            )
-        }))
         .reader(in_view.and_then(|tab| self.reader_offered(tab.id())))
         .site_panel(in_view.filter(|tab| tab.has_page()).map(|tab| {
             SitePanel::new(
@@ -5717,7 +5709,18 @@ impl Render for Shell {
                 .is_in_safe_mode()
                 .then(|| UpdateButton::safe_mode(on_intent.clone())),
         };
-        let tools = usize::from(downloads.is_some()) + usize::from(update.is_some());
+        // The extensions have their button where they run.
+        let extensions = engine::EXTENSIONS.then(|| {
+            ExtensionsButton::new(
+                &self.extensions,
+                self.in_private_tab(),
+                on_intent.clone(),
+                self.extension_popup_bounds(cx),
+            )
+        });
+        let tools = usize::from(extensions.is_some())
+            + usize::from(downloads.is_some())
+            + usize::from(update.is_some());
         let top_bar = TopBar::new(frame.top, controls).leading(lights_on_bar);
         // The views of mods are drawn where they show something.
         let showing =
@@ -5802,6 +5805,7 @@ impl Render for Shell {
                 Some(
                     sidebar
                         .address(navigation, field)
+                        .extensions(extensions)
                         .downloads(downloads)
                         .update(update),
                 ),
@@ -5809,6 +5813,7 @@ impl Render for Shell {
             (Top::TabsOverAddress | Top::OneRow, sidebar) => (
                 top_bar
                     .address(navigation, field)
+                    .extensions(extensions)
                     .downloads(downloads)
                     .update(update)
                     .views(bar_views)
@@ -5833,6 +5838,7 @@ impl Render for Shell {
             (_, sidebar) => (
                 top_bar
                     .address(navigation, field)
+                    .extensions(extensions)
                     .downloads(downloads)
                     .update(update)
                     .views(bar_views),

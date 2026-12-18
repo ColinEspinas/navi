@@ -1,5 +1,6 @@
-//! The extensions: a button at the end of the address field, and the panel
-//! that drops from under the field with the extensions the user added.
+//! The extensions: a button among the window's tools, beside the buttons
+//! that go back and forward, and the panel that drops from it with the
+//! extensions the user added.
 //!
 //! The panel is fndn's popover over a glide list of option rows, as a menu
 //! is: each extension's icon and name, and a few words when it is off or
@@ -11,12 +12,15 @@
 //! In a private window only the extensions allowed in private windows are
 //! listed: the others do not run there.
 
-use crate::shell::{Intent, IntentHandler};
+use crate::{
+    shell::{Intent, IntentHandler},
+    tab_face::{TOOL, tool},
+};
 use browser_core::Command;
 use engine::Extension;
 use fndn::{
     Button, ButtonSize, ButtonVariant, EmptyState, GlideList, Icon, IconName, OptionRow, Popover,
-    Shape, tokens,
+    tokens,
 };
 use gpui::{
     App, Bounds, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
@@ -29,10 +33,8 @@ use std::rc::Rc;
 const LIST: f32 = 260.;
 /// How tall the list grows before it scrolls.
 const LIST_HEIGHT: f32 = 320.;
-/// What separates the panel from the field, as every popover.
+/// What separates the panel from the button, as every popover.
 const PANEL_GAP: f32 = 6.;
-/// The height of the button, fndn's smallest, as the blocker's beside it.
-const BUTTON: f32 = 24.;
 /// An extension's icon, in the row's leading cell.
 const ICON: f32 = 16.;
 /// The corners of a popup: the popover's own.
@@ -140,8 +142,10 @@ pub struct ExtensionsButton {
     rows: Vec<Extension>,
     /// The size of the popup shown, while one is.
     popup: Option<Option<(f32, f32)>>,
-    /// The panel stands at the start of the field, which is narrower than it.
-    at_start: bool,
+    /// The panel lines up with the button's end rather than its start: the
+    /// button is near the window's end.
+    end: bool,
+    opacity: f32,
     on_intent: IntentHandler,
     on_popup_bounds: PopupBoundsHandler,
 }
@@ -157,41 +161,23 @@ impl ExtensionsButton {
             open: extensions.open,
             rows: extensions.in_window(private),
             popup: extensions.popup.as_ref().map(|(_, size)| *size),
-            at_start: false,
+            end: false,
+            opacity: 1.,
             on_intent,
             on_popup_bounds,
         }
     }
 
-    pub fn is_open(&self) -> bool {
-        self.open
-    }
-
-    /// Has the panel drop from the start of the field.
-    pub fn at_start(mut self, at_start: bool) -> Self {
-        self.at_start = at_start;
+    /// Has the panel line up with the button's end.
+    pub fn end(mut self) -> Self {
+        self.end = true;
         self
     }
 
-    /// The panel, to drop from under a field `height` tall.
-    pub fn panel(&self, height: f32) -> impl IntoElement + use<> {
-        let on_intent = self.on_intent.clone();
-        let dismiss = {
-            let on_intent = on_intent.clone();
-            move |window: &mut Window, cx: &mut App| {
-                on_intent(Intent::DismissExtensions, window, cx)
-            }
-        };
-        let offset = point(px(0.), px(height + PANEL_GAP));
-        let panel = match self.popup {
-            Some(size) => popup(size, self.on_popup_bounds.clone()),
-            None => Popover::new("extensions-panel", self.open)
-                .title("Extensions")
-                .width(px(LIST + 2. * tokens::SPACE_3))
-                .child(list(self.rows.clone(), on_intent)),
-        };
-        let panel = panel.offset(offset).on_dismiss(dismiss);
-        if self.at_start { panel } else { panel.end() }
+    /// How opaque the button is: the sidebar that holds it folds.
+    pub fn opacity(mut self, opacity: f32) -> Self {
+        self.opacity = opacity;
+        self
     }
 }
 
@@ -275,30 +261,43 @@ impl RenderOnce for ExtensionsButton {
                 pressed_open.update(cx, |was_open, _| *was_open = open);
             }
         };
-        let on_intent = self.on_intent.clone();
-        // fndn's button inside a field, as the blocker's: ghost, the
-        // smallest, with a field's corners, quiet until the pointer is on
-        // it, and pressed while its panel is open.
-        let button = Button::new("extensions")
-            .icon(IconName::PuzzlePiece)
-            .variant(ButtonVariant::Ghost)
-            .size(ButtonSize::Xs)
-            .shape(Shape::Rounded)
-            .muted()
-            .open(open)
-            .when(!open, |button| {
-                button.tooltip("Extensions", None::<SharedString>)
-            })
-            .on_click(move |_, window, cx| {
+        let toggle = {
+            let on_intent = self.on_intent.clone();
+            move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
                 if !*pressed_open.read(cx) {
                     on_intent(Intent::ToggleExtensions, window, cx)
                 }
+            }
+        };
+        let button = tool("extensions", IconName::PuzzlePiece)
+            .open(open)
+            .on_click(toggle)
+            .when(!open, |button| {
+                button.tooltip("Extensions", None::<SharedString>)
             });
+        let dismiss = {
+            let on_intent = self.on_intent.clone();
+            move |window: &mut Window, cx: &mut App| {
+                on_intent(Intent::DismissExtensions, window, cx)
+            }
+        };
+        let panel = match self.popup {
+            Some(size) => popup(size, self.on_popup_bounds.clone()),
+            None => Popover::new("extensions-panel", open)
+                .title("Extensions")
+                .width(px(LIST + 2. * tokens::SPACE_3))
+                .child(list(self.rows, self.on_intent.clone())),
+        };
+        let panel = panel
+            .offset(point(px(0.), px(TOOL + PANEL_GAP)))
+            .on_dismiss(dismiss);
         div()
+            .relative()
             .flex_none()
-            .h(px(BUTTON))
+            .opacity(self.opacity)
             .on_mouse_down(MouseButton::Left, note_press)
             .child(button)
+            .child(if self.end { panel.end() } else { panel })
     }
 }
 

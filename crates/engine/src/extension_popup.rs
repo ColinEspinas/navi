@@ -28,6 +28,16 @@ const LARGEST: cef::Size = cef::Size {
     width: 800,
     height: 600,
 };
+/// A popup that reports itself narrower than this does not say how wide
+/// it is: no popup is made to be read at such a width. Bitwarden's, with
+/// no width, reports the width of its spinner or of its longest word.
+const NARROWEST_SET: c_int = 120;
+/// The width of a popup that does not say how wide it is. Such a page fits
+/// any width, and would be drawn at the narrowest. Some size themselves
+/// only once Chrome counts them among its popups, which a page here is
+/// not, as Bitwarden's does through `chrome.extension.getViews`; this is
+/// the width its narrowest look takes.
+const FLUID_WIDTH: c_int = 380;
 
 /// The key that closes a popup.
 const ESCAPE: c_int = 0x1B;
@@ -41,6 +51,21 @@ struct Popup {
     area: Option<(Rect, Corners)>,
     /// It was asked to close before CEF had made its browser.
     closing: bool,
+    /// Its page does not say how wide it is: it is drawn
+    /// [`FLUID_WIDTH`] wide.
+    fluid: bool,
+}
+
+/// Whether the popup of `host`, whose page reports `width`, does not
+/// say how wide it is: it is known once it reports a width under
+/// [`NARROWEST_SET`], and holds for as long as the popup is open.
+fn fluid(host: HostWindow, width: c_int) -> bool {
+    popups(|popups| {
+        popups.get_mut(&host).is_some_and(|popup| {
+            popup.fluid |= width < NARROWEST_SET;
+            popup.fluid
+        })
+    })
 }
 
 thread_local! {
@@ -243,10 +268,17 @@ wrap_display_handler! {
         /// The document's size, which the popup takes.
         fn on_auto_resize(&self, _browser: Option<&mut Browser>, new_size: Option<&cef::Size>) -> c_int {
             if let Some(size) = new_size {
+                // A page that shrinks to next to nothing fits any width: it
+                // takes one it can be read at, from then on.
+                let width = if fluid(self.host, size.width) {
+                    size.width.max(FLUID_WIDTH)
+                } else {
+                    size.width
+                };
                 backend::send_popup(
                     self.host,
                     PopupEvent::Sized {
-                        width: size.width.max(0) as u32,
+                        width: width.max(0) as u32,
                         height: size.height.max(0) as u32,
                     },
                 );

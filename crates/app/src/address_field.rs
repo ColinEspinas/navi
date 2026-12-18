@@ -4,8 +4,7 @@
 //! the site of the page in view, or its whole address where there is room.
 //! Pressing it opens the command bar on that address: nothing is typed in the
 //! field itself. At its end, on a page of the web, is the blocker's button,
-//! from which the blocker's panel drops, and after it the button of the
-//! extensions, from which theirs does; its glyph there opens the site's
+//! from which the blocker's panel drops; its glyph there opens the site's
 //! settings, which drop from it.
 //!
 //! It stands in the sidebar or in a bar at the top of the window, as the
@@ -14,7 +13,6 @@
 use crate::{
     blocking_figures::grouped,
     blocking_panel::BlockingPanel,
-    extensions_panel::ExtensionsButton,
     navigation::shortcut,
     shell::{Intent, IntentHandler},
     site_panel::SitePanel,
@@ -95,9 +93,6 @@ pub struct AddressField {
     private: bool,
     text: SharedString,
     blocker: Option<BlockerHere>,
-    extensions: Option<ExtensionsButton>,
-    /// The panels stand at the start of the field: it is narrower than them.
-    at_start: bool,
     /// The settings of the site of the page in view, on a page of the web.
     site: Option<SitePanel>,
     shortcut: Option<SharedString>,
@@ -171,8 +166,6 @@ impl AddressField {
                 panel: here.panel.at_start(shown == Shown::Site),
                 ..here
             }),
-            extensions: None,
-            at_start: shown == Shown::Site,
             site: None,
             shortcut: shortcut(keymap, Command::EditAddress),
             reader: None,
@@ -193,13 +186,6 @@ impl AddressField {
             self.trusted_anyway = true;
             self.glyph = IconName::WarningCircle;
         }
-        self
-    }
-
-    /// Gives the field the button of the extensions, after the blocker's.
-    pub fn extensions(mut self, extensions: Option<ExtensionsButton>) -> Self {
-        let at_start = self.at_start;
-        self.extensions = extensions.map(|button| button.at_start(at_start));
         self
     }
 
@@ -242,8 +228,6 @@ impl RenderOnce for AddressField {
             private,
             text,
             blocker,
-            extensions,
-            at_start: _,
             site,
             shortcut,
             reader,
@@ -317,7 +301,6 @@ impl RenderOnce for AddressField {
         let site_open = site.as_ref().is_some_and(SitePanel::is_open);
         let blocker_open = blocker.as_ref().is_some_and(|here| here.panel.is_open());
         let panel_open = blocker_open || site_open;
-        let extensions_open = extensions.as_ref().is_some_and(ExtensionsButton::is_open);
         let (button, panel) = match blocker {
             Some(here) => {
                 let said = if here.at_work {
@@ -374,14 +357,6 @@ impl RenderOnce for AddressField {
             None => (None, None),
         };
         let button = button.filter(|_| copy > 0.);
-        let extensions_panel = extensions.as_ref().map(|button| button.panel(height));
-        let extensions = extensions.filter(|_| copy > 0.).map(|button| {
-            div()
-                .flex_none()
-                .mr(px((height - BUTTON) / 2.))
-                .opacity(copy)
-                .child(button)
-        });
 
         // The part that opens the address for editing. The blocker's button
         // stands beside it, in the same field: the pointer on the button is
@@ -397,7 +372,7 @@ impl RenderOnce for AddressField {
             .gap(px(6.))
             .cursor_pointer()
             .on_hover(on_hover)
-            .when(!panel_open && !extensions_open, |address| {
+            .when(!panel_open, |address| {
                 address.tooltip(move |_, cx| Tooltip::build("Edit address", shortcut.clone(), cx))
             })
             .on_click(edit)
@@ -449,8 +424,7 @@ impl RenderOnce for AddressField {
             .child(address)
             .children(translate)
             .children(reader)
-            .children(button)
-            .children(extensions);
+            .children(button);
 
         // The panel drops from under the field, whatever the field's width.
         div()
@@ -460,7 +434,6 @@ impl RenderOnce for AddressField {
             .when_some(panel, |field, panel| {
                 field.child(panel.offset(point(px(0.), px(height + PANEL_GAP))))
             })
-            .children(extensions_panel)
             .when_some(site, |field, panel| {
                 field.child(panel.offset(point(px(0.), px(height + PANEL_GAP))))
             })

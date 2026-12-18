@@ -34,6 +34,7 @@ use crate::{
     address_field::AddressField,
     context_menu,
     downloads_button::DownloadsButton,
+    extensions_panel::ExtensionsButton,
     favorites_grid,
     link_drop::{self, LinksOver},
     media_row::{self, MediaRow},
@@ -128,6 +129,8 @@ pub struct Sidebar {
     downloads: Option<DownloadsButton>,
     /// The button of a version that is ready, after the downloads.
     update: Option<UpdateButton>,
+    /// The extensions, after the buttons of the address.
+    extensions: Option<ExtensionsButton>,
     tabs: Vec<TabFace>,
     /// The favorites, over the tabs of every space.
     favorites: Vec<TabFace>,
@@ -297,6 +300,7 @@ impl Sidebar {
             address: None,
             downloads: None,
             update: None,
+            extensions: None,
             tabs,
             favorites: Vec::new(),
             outline: None,
@@ -406,6 +410,13 @@ impl Sidebar {
         self
     }
 
+    /// Has the sidebar hold the extensions, after the buttons of the
+    /// address.
+    pub fn extensions(mut self, extensions: Option<ExtensionsButton>) -> Self {
+        self.extensions = extensions;
+        self
+    }
+
     /// Has the sidebar hold the downloads, beside the buttons of the address.
     pub fn downloads(mut self, downloads: Option<DownloadsButton>) -> Self {
         self.downloads = downloads;
@@ -466,6 +477,7 @@ impl RenderOnce for Sidebar {
             address,
             downloads,
             update,
+            extensions,
             tabs,
             favorites,
             outline,
@@ -524,6 +536,12 @@ impl RenderOnce for Sidebar {
                     .filter(|_| fold.copy > 0.)
                     .map(|navigation| navigation.opacity(fold.copy)),
             )
+            .children(extensions.filter(|_| fold.copy > 0.).map(|extensions| {
+                div()
+                    .flex_none()
+                    .ml(px(navigation::GAP))
+                    .child(extensions.opacity(fold.copy))
+            }))
             .children(downloads.filter(|_| fold.copy > 0.).map(|downloads| {
                 div()
                     .flex_none()

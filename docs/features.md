@@ -1219,9 +1219,11 @@ macOS: see [architecture.md](architecture.md).
   downloads.
 - Kept in the profile, and turned on, off or removed on Chrome's page of
   them, `chrome://extensions`, which the command **Extensions** opens.
-- A button beside the address lists them with their icons. A row opens the
-  extension's popup under the button, or its options in a tab when it has
-  no popup; an extension that is off says so. The popup closes with
+- A button after back, forward and reload lists them with their icons. A
+  row opens the extension's popup under the button, or its options in a
+  tab when it has no popup; an extension that is off says so. A popup is
+  as large as its page asks; one whose page gives no width, as
+  Bitwarden's outside Chrome, is 380 pixels wide. The popup closes with
   `Escape`, a click elsewhere, or when the window moves. A tab or a page it
   opens, its options included, opens in a tab.
 - An extension that set a preference of the browser, which then stands
