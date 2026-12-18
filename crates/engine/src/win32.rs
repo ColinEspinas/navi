@@ -19,7 +19,7 @@ use windows_sys::Win32::{
         Input::KeyboardAndMouse::{EnableWindow, SetFocus},
         WindowsAndMessaging::{
             DestroyWindow, HWND_BOTTOM, HWND_TOP, IsWindow, SW_HIDE, SWP_NOACTIVATE,
-            SWP_SHOWWINDOW, SetWindowPos, ShowWindow, WS_VISIBLE,
+            SWP_SHOWWINDOW, SetParent, SetWindowPos, ShowWindow, WS_VISIBLE,
         },
     },
 };
@@ -199,5 +199,22 @@ pub fn focus(host: HostWindow) {
     // SAFETY: `host` is the application's live window, on this thread.
     unsafe {
         SetFocus(host_handle(host));
+    }
+}
+
+/// Whether a page's window can go from one host window to another.
+pub const PAGES_MOVE: bool = true;
+
+/// Makes a page's window a child of another host window, hidden until it
+/// is placed there.
+pub fn adopt(window: *mut c_void, host: HostWindow) {
+    let window: HWND = window.cast();
+    // SAFETY: `window` and `host` are live windows of this thread, or
+    // `IsWindow` says the page's is gone.
+    unsafe {
+        if IsWindow(window) != 0 {
+            ShowWindow(window, SW_HIDE);
+            SetParent(window, host_handle(host));
+        }
     }
 }

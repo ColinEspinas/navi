@@ -84,6 +84,16 @@ impl Over {
     const COUNT: usize = 10;
 }
 
+/// What a window knew of a page it let go of, for the window that takes
+/// it in: see [`Pages::release`].
+#[derive(Clone, Copy, Debug)]
+pub struct Released {
+    storage: PageStorage,
+    started: bool,
+    background: Option<[u8; 3]>,
+    muted: bool,
+}
+
 /// The tab a page of the engine belongs to.
 pub fn tab_of(page: PageId) -> TabId {
     TabId::from_u64(page.0)
@@ -162,6 +172,43 @@ impl Pages {
             self.live.apply(&op);
         }
         closed
+    }
+
+    /// Lets go of the page of `tab` without closing it, for another
+    /// window to take it in with [`Pages::adopt`]: this window shows it no
+    /// more, and what it knew of it goes with it. `None` when it holds no
+    /// page of `tab`.
+    pub fn release(&mut self, tab: TabId) -> Option<Released> {
+        if !self.live.open.contains(&tab) {
+            return None;
+        }
+        let storage = self.live.storages.get(&tab).copied().unwrap_or_default();
+        // As the engine would have it once it closed: no place shows it.
+        self.live.apply(&PageOp::Close { tab });
+        self.views.remove(&tab);
+        Some(Released {
+            storage,
+            started: self.started.remove(&tab),
+            background: self.backgrounds.remove(&tab),
+            muted: self.muted.remove(&tab),
+        })
+    }
+
+    /// Takes in the page of `tab` that another window let go of, with
+    /// what that window knew of it, and has the engine move it here.
+    pub fn adopt(&mut self, tab: TabId, released: Released) {
+        self.live.open.insert(tab);
+        self.live.storages.insert(tab, released.storage);
+        if released.started {
+            self.started.insert(tab);
+        }
+        if let Some(color) = released.background {
+            self.backgrounds.insert(tab, color);
+        }
+        if released.muted {
+            self.muted.insert(tab);
+        }
+        self.engine.move_page(page_of(tab), self.host);
     }
 
     /// Puts in the window the views of the pages that have one and are

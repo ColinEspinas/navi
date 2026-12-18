@@ -1055,6 +1055,45 @@ impl Session {
         true
     }
 
+    /// Takes a tab out of the session, to go to another window's with its
+    /// page: nothing of it is kept to reopen, and the tab that takes its
+    /// place is the one that would if it were closed. A pinned tab and a
+    /// favorite stay where they are, and so does a peek: `None`.
+    pub fn take_out(&mut self, id: TabId) -> Option<Tab> {
+        let (space, position) = self.locate(id)?;
+        if self.spaces[space].tabs[position].pinned.is_some() {
+            return None;
+        }
+        self.peeks
+            .retain(|peek| peek.tab.id != id && peek.over != id);
+        let beside = self.taking_over_from(id);
+        self.leave_split(id);
+        let mut tab = self.spaces[space].tabs.remove(position);
+        // What opened it is another window's.
+        tab.opener = None;
+        self.tidy_pinned(space);
+        match beside {
+            Some(beside) if self.spaces[space].id == self.shown => self.activate(beside),
+            Some(beside) => self.spaces[space].active = Some(beside),
+            None => self.find_successor(space, id, position),
+        }
+        Some(tab)
+    }
+
+    /// Takes in a tab another window's session gave up, after the tabs of
+    /// the space shown, and makes it the active one. It keeps its id, and
+    /// so its page. A private session makes it private.
+    pub fn take_in(&mut self, mut tab: Tab) -> TabId {
+        let id = tab.id;
+        tab.private |= self.private;
+        tab.opener = None;
+        let shown = self.shown_index();
+        self.spaces[shown].tabs.push(tab);
+        self.keep_splits_together(shown);
+        self.activate(id);
+        id
+    }
+
     /// Closes a tab. When it was the active one of its space, the tab that
     /// takes its place in the list becomes active, or the one before it
     /// when it was last: woken if the space is shown, and when it is shown
@@ -3126,6 +3165,53 @@ mod tests {
         assert!(session.can_reopen());
         // Only a peek is kept.
         assert!(!session.keep(ids[1]));
+    }
+
+    #[test]
+    fn a_tab_taken_out_goes_to_another_session_with_its_id_and_leaves_nothing_to_reopen() {
+        let ids = TabIds::new();
+        let mut mini = Session::drawing_from(ids.clone());
+        let mut main = Session::drawing_from(ids);
+        main.open("https://kept.example", Placement::End, true);
+        let tab = mini.open("https://handed.example", Placement::End, true);
+        mini.update(tab, PageUpdate::Title("Handed".into()));
+        let taken = mini.take_out(tab).expect("a tab of the session");
+        assert!(mini.tabs().is_empty());
+        assert!(mini.active().is_none());
+        assert!(!mini.can_reopen());
+        assert!(mini.take_left().is_empty());
+        assert_eq!(main.take_in(taken), tab);
+        assert_eq!(
+            urls(&main),
+            ["https://kept.example", "https://handed.example"]
+        );
+        assert_eq!(main.active_id(), Some(tab));
+        let moved = main.tab(tab).expect("taken in");
+        assert_eq!(moved.title(), "Handed");
+        assert!(moved.has_page(), "it comes with its page");
+    }
+
+    #[test]
+    fn a_pinned_tab_is_not_taken_out_and_the_next_tab_takes_the_place_of_one_that_is() {
+        let (mut session, ids) = session_of(&["a", "b", "c"]);
+        session.pin(ids[0]);
+        assert!(session.take_out(ids[0]).is_none());
+        session.activate(ids[1]);
+        let taken = session.take_out(ids[1]).expect("a tab of the session");
+        assert_eq!(taken.url(), "b");
+        assert_eq!(urls(&session), ["a", "c"]);
+        assert_eq!(active_url(&session), Some("c"));
+    }
+
+    #[test]
+    fn a_private_session_makes_a_tab_it_takes_in_private() {
+        let ids = TabIds::new();
+        let mut from = Session::drawing_from(ids.clone());
+        let mut private = Session::private(ids);
+        let tab = from.open("https://a.example", Placement::End, true);
+        let taken = from.take_out(tab).expect("a tab of the session");
+        private.take_in(taken);
+        assert!(private.tab(tab).is_some_and(Tab::is_private));
     }
 
     #[test]

@@ -731,6 +731,22 @@ version see the [README](../README.md); for how it is built, see
   program does to have a link opened, the browser opens it in a new tab.
   Started while it already runs on the same profile, it starts nothing new:
   the window that is there comes forward and opens what was given.
+- Mini window, as Arc's Little Arc: while the browser runs, a link another
+  program hands over opens in a small window of its own (900 by 650,
+  centred on the screen the browser is on) that shows the page and a bar
+  above it: the site's icon, the page's title and site, **Open in
+  <space>** and the window's buttons. **Open in <space>** (or `Ctrl+O`, as
+  for a peek) makes the page a tab of the space shown in the main window,
+  as it is, with its history and what was typed in it; on macOS its address
+  opens there instead. Escape, when the page makes nothing of it, and
+  `Ctrl+W` close the window. A link the page opens in a new tab, and the
+  commands about tabs or the browser's own pages, go to the main window.
+  There may be several; none is kept for the next start. A site a space
+  claims still opens in that space. **Settings → General → Startup → Links
+  from other apps open in** chooses between **A small window** and **A new
+  tab**: a new profile starts with the small window, a profile from before
+  it with the new tab. "New mini window" in the command bar opens one on
+  nothing yet, its command bar open; it has no key, which a mod can give.
 - On macOS the system gives links to the running browser the same way,
   whether they start it or come while it runs.
 - Settings → General → Startup says whether Navi is the default browser,

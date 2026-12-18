@@ -13,6 +13,12 @@ pub enum Command {
     /// Opens a private window: another window of the browser, whose every
     /// tab is private and which closes with its last tab.
     NewPrivateWindow,
+    /// Opens a mini window: a small window of its own, on one page, with
+    /// the command bar open to say which.
+    NewMiniWindow,
+    /// Moves the page of the mini window it is run in to the main window,
+    /// as a tab of the space shown there, and closes the mini window.
+    OpenInSpace,
     CloseTab,
     ReopenClosedTab,
     NextTab,
@@ -164,6 +170,7 @@ impl Command {
         Command::NewTab,
         Command::NewPrivateTab,
         Command::NewPrivateWindow,
+        Command::NewMiniWindow,
         Command::CloseTab,
         Command::ReopenClosedTab,
         Command::NextTab,
@@ -252,6 +259,8 @@ impl Command {
             Command::NewTab => "New tab",
             Command::NewPrivateTab => "New private tab",
             Command::NewPrivateWindow => "New private window",
+            Command::NewMiniWindow => "New mini window",
+            Command::OpenInSpace => "Open in space",
             Command::CloseTab => "Close tab",
             Command::ReopenClosedTab => "Reopen closed tab",
             Command::NextTab => "Next tab",

@@ -43,7 +43,7 @@ use crate::{
     app_menu, appearance,
     archive_page::{ArchiveAsk, ArchivePage},
     blocking_panel::{self, BlockingPanel},
-    browser::{self, Begun, Browser, BrowserEvent, Closing},
+    browser::{self, Begun, Browser, BrowserEvent, Closing, WindowKind},
     command_bar::{CommandBar, CommandBarEvent, Listing},
     context_menu::{self, Action, ContextMenu},
     dialog_prompt::{self, DialogPrompt, DialogPromptEvent, Heard, Question},
@@ -127,6 +127,7 @@ mod folders;
 mod importing;
 mod invoking;
 mod logins;
+mod mini;
 mod reader;
 mod restyle;
 mod spaces;
@@ -617,14 +618,16 @@ pub struct Shell {
     /// The other views of mods the window runs: those its layout places,
     /// the pages of mods, the one open over it.
     layout_views: layout_views::LayoutViews,
+    /// What the window keeps of being a mini window, when it is one.
+    mini: mini::Mini,
 }
 
 impl Shell {
     /// The shell of a window just opened: the main window, whose tabs are
-    /// the session kept between runs, or a private one.
+    /// the session kept between runs, a private one, or a mini window.
     pub fn new(
         browser: Entity<Browser>,
-        private: bool,
+        kind: WindowKind,
         host: HostWindow,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -633,18 +636,22 @@ impl Shell {
             .window_handle()
             .downcast::<Shell>()
             .expect("the window is the shell's");
-        browser.update(cx, |browser, _| browser.window_opened(handle, private));
+        browser.update(cx, |browser, _| browser.window_opened(handle, kind));
+        let private = kind == WindowKind::Private;
         let shared = browser.read(cx);
         let engine = shared.engine().clone();
-        let session = match private {
+        let session = match kind {
             // A private window starts on a private tab of its own, ready to
-            // go somewhere.
-            true => {
-                let mut session = Session::private(shared.tab_ids());
+            // go somewhere, and a mini window on a tab of its own.
+            WindowKind::Private | WindowKind::Mini => {
+                let mut session = match private {
+                    true => Session::private(shared.tab_ids()),
+                    false => Session::drawing_from(shared.tab_ids()),
+                };
                 session.open(BuiltIn::NewTab.url(), Placement::End, true);
                 session
             }
-            false => shared
+            WindowKind::Main => shared
                 .profile()
                 .load_session(shared.settings().restore_tabs, shared.tab_ids()),
         };
@@ -886,11 +893,13 @@ impl Shell {
             logins: logins::Logins::default(),
             restyling: restyle::Restyling::default(),
             reading: reader::Reading::default(),
+            mini: mini::Mini::new(kind),
         };
-        if shell.session.active().is_none() || shell.session.is_private() {
+        if shell.session.active().is_none() || kind != WindowKind::Main {
             // Nothing to come back to, or nothing but the pinned tabs of a
             // user who starts without the others: ready to go somewhere.
-            // So is a private window, which comes back to nothing.
+            // So is a private window, which comes back to nothing, and a
+            // mini window until it is given its link.
             shell.open_bar(Listing::Places, window, cx);
         } else {
             shell.settle(window, cx);
@@ -901,6 +910,11 @@ impl Shell {
     /// Runs a command, whatever asked for it.
     pub fn run(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
         log::debug!("running {command:?}");
+        // A mini window runs what is about its page, and leaves the rest to
+        // the main window.
+        if self.mini_runs(command, window, cx) {
+            return;
+        }
         let active = self.session.active_id();
         // A command about the page is about the one the user is on: the
         // peek, when the active tab has one over it.
@@ -965,8 +979,21 @@ impl Shell {
                 // Opened from outside this window: the new one is made
                 // while nothing else is.
                 let browser = self.browser.clone();
-                cx.defer(move |cx| browser::open_window(&browser, true, Vec::new(), cx));
+                cx.defer(move |cx| {
+                    browser::open_window(&browser, WindowKind::Private, Vec::new(), cx)
+                });
             }
+            Command::NewMiniWindow => {
+                // On nothing yet: its command bar is open to say where.
+                let browser = self.browser.clone();
+                cx.defer(move |cx| {
+                    browser::open_window(&browser, WindowKind::Mini, Vec::new(), cx)
+                });
+                self.bar = None;
+            }
+            // Only a mini window has a page to open elsewhere: see
+            // `mini_runs`.
+            Command::OpenInSpace => {}
             Command::EditAddress => return self.open_bar(Listing::Places, window, cx),
             Command::FindInPage => {
                 // A page that stopped working has nothing to look in.
@@ -1072,6 +1099,8 @@ impl Shell {
                     (false, Some(peek)) => self.close_tab(peek),
                     // Then the restyle panel over the page.
                     (false, None) if self.is_restyling() => self.close_restyle(),
+                    // Then, in a mini window, the window itself.
+                    (false, None) if self.mini_escaped(window, cx) => return,
                     _ => {}
                 }
             }
@@ -1602,8 +1631,12 @@ impl Shell {
             .iter()
             .filter_map(|argument| address::of_launch(argument))
         {
-            // In the space that claims its site, if one does.
-            self.session.open_claimed(url);
+            if self.mini.is_on() {
+                self.mini_open(url);
+            } else {
+                // In the space that claims its site, if one does.
+                self.session.open_claimed(url);
+            }
             // The command bar was open to go somewhere, and this is
             // somewhere: it is not left over the page that comes.
             self.bar = None;
@@ -2019,9 +2052,10 @@ impl Shell {
     }
 
     /// Writes the session and the history to the profile. The session of a
-    /// private window is kept nowhere.
+    /// private window is kept nowhere, nor is a mini window's.
     fn save(&mut self, cx: &mut Context<Self>) {
-        let session = (!self.session.is_private()).then_some(&self.session);
+        let kept = !self.session.is_private() && !self.mini.is_on();
+        let session = kept.then_some(&self.session);
         self.browser.update(cx, |browser, _| {
             if let Some(session) = session {
                 browser.profile().save_session(session);
@@ -2139,6 +2173,9 @@ impl Shell {
     /// engine's pages, who has the keyboard, the window's title, what is
     /// drawn and, a little later, what is saved.
     fn settle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A mini window keeps to its one tab, before pages are made for
+        // others.
+        self.mini_keeps_one_tab(cx);
         // Said before the pages are made: what a private tab's page is
         // refused is not written down.
         let private = self
@@ -2174,7 +2211,8 @@ impl Shell {
         }
         // A private window closes with its last tab, as its close button
         // would: the user is asked first about the downloads it would stop.
-        if self.session.is_private()
+        // So does a mini window.
+        if (self.session.is_private() || self.mini.closes_without_tab())
             && self.session.tabs().is_empty()
             && self.downloads_at_quit == DownloadsAtQuit::NotAsked
             && self.close_asked(window, cx) == Closing::Closed
@@ -3893,7 +3931,11 @@ impl Render for Shell {
         self.pages.keep_places(shown.len());
         // What hides until the pointer reaches its edge: nothing while a
         // page has the whole screen.
-        let hidden = arranged.frame.hidden().filter(|_| !whole);
+        // A mini window has its own bar, which never hides.
+        let hidden = arranged
+            .frame
+            .hidden()
+            .filter(|_| !whole && !self.mini.is_on());
         match hidden {
             Some(_) => {
                 let in_use = self.hidden_in_use(cx);
@@ -4517,6 +4559,11 @@ impl Render for Shell {
         };
         let layout = if whole {
             div().flex().size_full().child(page)
+        } else if self.mini.is_on() {
+            div()
+                .flex()
+                .size_full()
+                .child(self.mini_layout(page, window, cx))
         } else {
             let chat = self.chat_column(window, cx);
             let page_row = div()

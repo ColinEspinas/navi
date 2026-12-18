@@ -6,6 +6,7 @@
 use crate::archive::ArchiveAfter;
 use crate::dns::SecureDns;
 use crate::layouts::{self, Arranged, OptionValue, OptionValues, WindowLayout};
+use crate::links_from_apps::LinksFromApps;
 use crate::mods::{Mods, Switched};
 use crate::reader::ReaderLook;
 use crate::recent_tabs::CtrlTab;
@@ -68,6 +69,11 @@ pub struct Settings {
     /// Whether the browser starts with the tabs of the last time. The
     /// pinned ones come back either way.
     pub restore_tabs: bool,
+    /// Where a link another program hands over opens, when no space claims
+    /// it. A new profile has the small window; one from before there was a
+    /// choice keeps the new tab it had.
+    #[serde(default = "LinksFromApps::for_existing_profiles")]
+    pub links_from_apps: LinksFromApps,
     /// Whether the blocker keeps anything out of pages.
     pub blocking: bool,
     /// What the blocker keeps out, where it is at work.
@@ -144,6 +150,7 @@ impl Default for Settings {
             sidebar_width: None,
             chat_width: None,
             restore_tabs: true,
+            links_from_apps: LinksFromApps::default(),
             blocking: true,
             blocked: BTreeSet::from([Category::Ads, Category::Trackers]),
             blocking_region: None,
@@ -564,9 +571,24 @@ mod tests {
                 appearance: Appearance::Dark,
                 // A profile from before the archive keeps its tabs.
                 archive_tabs_after: ArchiveAfter::Never,
+                // And its links keep coming to a new tab.
+                links_from_apps: LinksFromApps::NewTab,
                 ..Settings::default()
             }
         );
+    }
+
+    #[test]
+    fn a_new_profile_opens_links_from_apps_in_a_small_window_and_an_older_one_in_a_tab() {
+        assert_eq!(
+            Settings::default().links_from_apps,
+            LinksFromApps::MiniWindow
+        );
+        let older: Settings = serde_json::from_str("{}").expect("settings that load");
+        assert_eq!(older.links_from_apps, LinksFromApps::NewTab);
+        let written = serde_json::to_string(&Settings::default()).expect("written");
+        let read: Settings = serde_json::from_str(&written).expect("read");
+        assert_eq!(read.links_from_apps, LinksFromApps::MiniWindow);
     }
 
     #[test]

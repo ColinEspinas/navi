@@ -475,3 +475,10 @@ pub fn destroy(window: *mut c_void) {
 /// in its toolkit, which then moves it from the page's view: nothing is
 /// left to do here.
 pub fn focus(_host: HostWindow) {}
+
+/// Whether a page's view can go from one host window to another: not
+/// here yet, where the application puts each view in its window itself.
+pub const PAGES_MOVE: bool = false;
+
+/// Pages do not move from one window to another here: see [`PAGES_MOVE`].
+pub fn adopt(_window: *mut c_void, _host: HostWindow) {}

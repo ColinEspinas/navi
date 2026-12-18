@@ -680,6 +680,7 @@ struct WriteArgs {
 pub const REFUSED_COMMANDS: &[Command] = &[
     Command::NewPrivateTab,
     Command::NewPrivateWindow,
+    Command::NewMiniWindow,
     Command::FillPassword,
     Command::ShowPasswords,
     Command::OpenDevTools,

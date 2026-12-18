@@ -18,6 +18,10 @@ _Avoid_: first window, primary window
 Another window of the same browser, opened by the user, in which every tab is a **Private tab**. Nothing of it is kept, and it closes with its last tab. The browser quits when its last window closes, whichever it is.
 _Avoid_: incognito window, private mode, private browsing
 
+**Mini window**:
+A small window on one page, with a bar instead of the **Sidebar**: where a link another program hands over opens, unless the settings say a new tab or a **Space** claims its site. Its page can be opened in the **Main window** as a tab of the space shown there; otherwise it goes when the window closes. Nothing of it is kept.
+_Avoid_: Little Arc, popup, quick look
+
 **Sidebar**:
 The column of the shell that lists the tabs of the **Space** shown and, unless the layout puts it at the top, shows where they are. At its foot, the marks of the window's spaces.
 _Avoid_: tab bar, panel, drawer
