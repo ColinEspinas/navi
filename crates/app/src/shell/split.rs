@@ -29,8 +29,9 @@ use gpui::{
 };
 use std::cell::Cell;
 
-/// The narrowest a divider lets a pane be.
-const LEAST_WIDTH: f32 = 240.;
+/// The narrowest a divider lets a pane be, and the narrowest a web panel
+/// and the chat beside it make the page area.
+pub(super) const LEAST_WIDTH: f32 = 240.;
 /// The shortest a divider lets a pane be.
 const LEAST_HEIGHT: f32 = 160.;
 
@@ -656,6 +657,12 @@ impl Shell {
             return self.settle(window, cx);
         };
         let (active, pinned) = (active.id(), active.is_pinned());
+        // A favorite is no space's tab: there is no split for it to be in,
+        // and a new tab would only open alone.
+        if self.session.is_favorite(active) {
+            self.tell(active, "A favorite can't be split", cx);
+            return self.settle(window, cx);
+        }
         if self
             .session
             .split_of(active)

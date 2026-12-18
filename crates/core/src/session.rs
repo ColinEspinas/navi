@@ -386,6 +386,8 @@ pub struct LeftTab {
     pub id: TabId,
     pub url: String,
     pub title: String,
+    /// The name the user gave it, if they gave it one.
+    pub name: Option<String>,
     /// The name of the space it was in.
     pub space: String,
 }
@@ -1247,6 +1249,7 @@ impl Session {
             id: tab.id,
             url: tab.url.clone(),
             title: tab.title.clone(),
+            name: tab.name.clone(),
             space: name.to_string(),
         });
         self.closed.push(ClosedTab {
@@ -1318,7 +1321,13 @@ impl Session {
     /// `title` until its page says otherwise: after the others of the space
     /// named `space`, or of the space shown when there is none of that name
     /// any more, and goes to it.
-    pub fn bring_back_left(&mut self, url: &str, title: &str, space: &str) -> TabId {
+    pub fn bring_back_left(
+        &mut self,
+        url: &str,
+        title: &str,
+        name: Option<&str>,
+        space: &str,
+    ) -> TabId {
         let at = self
             .spaces
             .iter()
@@ -1328,6 +1337,7 @@ impl Session {
         let id = self.insert(at, position, url.to_string(), None, true);
         if let Some(tab) = self.tab_mut(id) {
             tab.title = title.to_string();
+            tab.name = name.and_then(tab_name);
         }
         self.activate(id);
         id

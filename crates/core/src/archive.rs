@@ -162,6 +162,9 @@ pub struct ArchivedTab {
     pub url: String,
     #[serde(default)]
     pub title: String,
+    /// The name the user gave the tab: it is listed by it, and has it back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_name: Option<String>,
     /// The name of the space it was in: it goes back there.
     #[serde(default)]
     pub space: String,
@@ -171,8 +174,12 @@ pub struct ArchivedTab {
 }
 
 impl ArchivedTab {
-    /// What to call it: its title, or its address when it had none.
+    /// What to call it: the name the user gave it, its title, or its
+    /// address when it had neither.
     pub fn name(&self) -> &str {
+        if let Some(name) = self.tab_name.as_deref() {
+            return name;
+        }
         match self.title.trim() {
             "" => crate::address::display(&self.url),
             title => title,
@@ -180,9 +187,11 @@ impl ArchivedTab {
     }
 
     /// Whether it is one of those the user looks for with `query`: every
-    /// word of it is in its title, its address or its space's name.
+    /// word of it is in its name, its title, its address or its space's
+    /// name.
     pub fn matches(&self, query: &str) -> bool {
-        let within = format!("{} {} {}", self.title, self.url, self.space).to_lowercase();
+        let named = self.tab_name.as_deref().unwrap_or_default();
+        let within = format!("{named} {} {} {}", self.title, self.url, self.space).to_lowercase();
         query
             .to_lowercase()
             .split_whitespace()
@@ -237,6 +246,7 @@ impl Archive {
                 id,
                 url: left.url,
                 title: left.title,
+                tab_name: left.name,
                 space: left.space,
                 at: now,
                 why,
@@ -314,6 +324,7 @@ mod tests {
             id: TabId::from_u64(1),
             url: url.into(),
             title: format!("Title of {url}"),
+            name: None,
             space: "Home".into(),
         }
     }
@@ -520,6 +531,36 @@ mod tests {
             assert_eq!(read, after);
             assert!(!after.label().is_empty());
         }
+    }
+
+    #[test]
+    fn a_tab_the_user_named_keeps_its_name_in_the_archive_and_back() {
+        let mut session = Session::new();
+        let named = session.open("https://a.example/", Placement::End, true);
+        session.open("https://b.example/", Placement::End, false);
+        session.rename_tab(named, "Reading");
+        session.close(named);
+        let mut archive = Archive::new();
+        for left in session.take_left() {
+            archive.keep(left, Why::Closed, NOW);
+        }
+        let kept = &archive.tabs()[0];
+        assert_eq!(kept.name(), "Reading");
+        assert!(kept.matches("reading"));
+        let json = serde_json::to_string(&archive).expect("written");
+        let read: Archive = serde_json::from_str(&json).expect("read");
+        assert_eq!(read, archive);
+        let kept = archive.tabs()[0].clone();
+        let back = session.bring_back_left(
+            &kept.url,
+            &kept.title,
+            kept.tab_name.as_deref(),
+            &kept.space,
+        );
+        assert_eq!(
+            session.tab(back).and_then(|tab| tab.name()),
+            Some("Reading")
+        );
     }
 
     #[test]

@@ -1223,6 +1223,8 @@ impl Shell {
                     (false, Some(peek)) => self.close_tab(peek),
                     // Then the restyle panel over the page.
                     (false, None) if self.is_restyling() => self.close_restyle(),
+                    // Then reader view, as its own Escape does in the page.
+                    (false, None) if self.reading_in_view() => self.toggle_reader(cx),
                     // Then, in a mini window, the window itself.
                     (false, None) if self.mini_escaped(window, cx) => return,
                     _ => {}
@@ -4930,7 +4932,17 @@ impl Render for Shell {
                 .flex_1()
                 .min_h_0()
                 .when(docked != Some(Side::Left), |row| row.child(gutter()))
-                .child(page)
+                // A web panel and the chat narrow before the page is made
+                // narrower than a pane can be: they never push the strip
+                // out of the window.
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_w(px(split::LEAST_WIDTH))
+                        .h_full()
+                        .child(page),
+                )
                 .children(panel)
                 .children(chat)
                 .children(strip)
@@ -5116,8 +5128,10 @@ impl Render for Shell {
                 let page_height = window.viewport_size().height - px(top + GUTTER);
                 let from_top = px(top) + page_height * new_tab_page::FIELD_FROM_TOP;
                 // The bar is in the middle of the page, whatever is beside it.
+                // A mini window has no sidebar, whatever the layout.
+                let mini = self.mini.is_on();
                 let beside = |side: Side| match docked {
-                    Some(at) if at == side => {
+                    Some(at) if at == side && !mini => {
                         px(Sidebar::width(self.sidebar_folded, sidebar_width) + tokens::SPACE_4)
                     }
                     _ => px(GUTTER + tokens::SPACE_4),

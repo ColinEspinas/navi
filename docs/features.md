@@ -34,8 +34,8 @@ version see the [README](../README.md); for how it is built, see
   further back in the order they were used, `Shift+Tab` one forward, and a
   list of those tabs in the middle of the window shows where it is;
   letting go of `Ctrl` goes there. Escape puts the list away, Enter goes at
-  once, and a click on a row goes to it. Only the tabs of the space shown
-  are listed. Settings → General → Tabs can have it go to the next tab of
+  once, and a click on a row goes to it. Only the favorites and the tabs of
+  the space shown are listed. Settings → General → Tabs can have it go to the next tab of
   the list instead; `Ctrl+Page Down` and `Ctrl+Page Up` always do. On a Mac
   it is Control-Tab, as in Safari and Chrome.
 - The tabs are in the order the user gives them: a tab is dragged to another
@@ -155,7 +155,8 @@ version see the [README](../README.md); for how it is built, see
   tabs sleep after unless it plays sound. Each icon's menu moves it up or
   down, has it ask sites for their mobile version ("Use mobile version"),
   or removes it. A link the panel opens in a new tab opens as a tab of the
-  window; what a panel's page would ask the user (permissions, dialogs,
+  window, and one followed with `Shift` held is peeked at over the tab in
+  view; what a panel's page would ask the user (permissions, dialogs,
   sign-ins) is refused. The panels are kept in the profile, and the chat
   with Claude opens beside an open panel. A private window and a mini
   window show none.

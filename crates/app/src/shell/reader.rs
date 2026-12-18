@@ -80,6 +80,13 @@ impl Shell {
         .detach();
     }
 
+    /// Whether the page in view shows its article alone.
+    pub(super) fn reading_in_view(&self) -> bool {
+        self.session
+            .in_view()
+            .is_some_and(|tab| self.reading.on.contains(&tab.id()))
+    }
+
     /// Shows the article of the page in view alone, or leaves reader view.
     pub(super) fn toggle_reader(&mut self, cx: &mut Context<Self>) {
         let Some(tab) = self

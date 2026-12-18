@@ -378,8 +378,15 @@ impl Shell {
                 self.session.open(url, Placement::End, !background);
                 return self.handled_by_panel(window, cx);
             }
+            // A link followed with Shift held is peeked at, as from a tab:
+            // over the tab in view, beside the panel.
             PageEvent::WindowRequested { url } => {
-                self.session.open(url, Placement::End, true);
+                match self.session.active_id() {
+                    Some(active) => self.peek(active, url),
+                    None => {
+                        self.session.open(url, Placement::End, true);
+                    }
+                }
                 return self.handled_by_panel(window, cx);
             }
             // A panel has no room to ask the user anything.
@@ -764,10 +771,13 @@ impl Shell {
         };
         let body = PageArea::new(content, on_area);
         let edge = self.web_panel_edge(resizing, window, cx);
+        // Short of room, it narrows: the page keeps its own (see the page
+        // row in the shell).
         Some(
             div()
                 .flex()
-                .flex_none()
+                .flex_shrink(1.)
+                .min_w_0()
                 .h_full()
                 .when(resizing, |column| column.cursor_col_resize())
                 // The edge follows the pointer, wherever it goes while it is
@@ -786,6 +796,9 @@ impl Shell {
                         .id(("web-panel", id))
                         .flex()
                         .flex_col()
+                        .flex_shrink(1.)
+                        .min_w_0()
+                        .overflow_hidden()
                         .w(px(width))
                         .h_full()
                         .child(head)
