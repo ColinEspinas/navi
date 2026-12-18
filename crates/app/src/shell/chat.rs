@@ -231,7 +231,8 @@ impl Shell {
             .w(px(EDGE))
             .h_full()
             .relative()
-            .bg(colors.canvas)
+            // As the gutters, which follow the window's material.
+            .bg(crate::material::canvas(cx))
             .cursor_col_resize()
             .on_hover(on_hover)
             .children(rule.map(|rule| {
