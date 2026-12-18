@@ -207,9 +207,10 @@ impl RenderOnce for PeekCard {
             .when(settled, |card| {
                 card.children(Corner::ALL.map(|corner| corner.cover(RADIUS, scrim.into())))
             })
-            .elevated_around(px(RADIUS), elevation(cx.theme().shadows().overlay))
             .child(head)
-            .child(div().flex().flex_1().min_h_0().child(peeked.body));
+            .child(div().flex().flex_1().min_h_0().child(peeked.body))
+            // Over the head: its fill stops at the ring.
+            .elevated_around(px(RADIUS), elevation(cx.theme().shadows().overlay));
 
         // The card in its place over the page, or with `None` the scrim
         // around that place: the two are laid out alike, so that one fits
