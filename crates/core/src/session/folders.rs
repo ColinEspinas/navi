@@ -1162,18 +1162,21 @@ mod tests {
                             title: String::new(),
                             pinned: true,
                             pinned_at: None,
+                            seen_at: None,
                         },
                         TabSnapshot {
                             url: "b".into(),
                             title: String::new(),
                             pinned: true,
                             pinned_at: None,
+                            seen_at: None,
                         },
                     ],
                     None,
                 )
             }],
             shown: 0,
+            favorites: Vec::new(),
         };
         let session = Session::restore(snapshot);
         // The tab named twice is listed once, and the one not named at the

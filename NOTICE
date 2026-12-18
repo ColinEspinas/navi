@@ -66,3 +66,14 @@ licensed: a part of the rules it applies on every site, and one of those it
 has for Instagram. That whatever begins with `utm_` is one of them follows
 the global rules of ClearURLs (https://github.com/ClearURLs/Rules), LGPL-3.0
 licensed.
+
+Readability
+-----------
+`vendor/readability/Readability.js` is Mozilla's Readability
+(https://github.com/mozilla/readability), version 0.6.0, Apache-2.0
+licensed, unchanged; its license is in `vendor/readability/LICENSE.md`.
+Reader view runs it in the page. `crates/core/src/reader.rs` ports its
+`isProbablyReaderable` to Rust, with the same words and thresholds.
+
+Copyright (c) 2010 Arc90 Inc, and Mozilla and the contributors to
+Readability.

@@ -13,18 +13,15 @@
 //! * no icon of Chrome's location bar and no button of its toolbar is made,
 //!   so nothing is anchored to them;
 //! * the preferences behind the bubbles that show by themselves are set off
-//!   ([`set_preferences`]).
+//!   (`PREFERENCES`, given to every profile with the privacy ones).
 
-use crate::{
-    backend, platform,
-    privacy::{Setting, set_preference},
-};
+use crate::{backend, platform, privacy::Setting};
 use cef::*;
 use std::{cell::RefCell, os::raw::c_int};
 
 /// The preferences of the profile that keep Chrome's bubbles from showing
 /// by themselves. The names are those of Chromium 158.
-const PREFERENCES: &[(&str, Setting<'static>)] = &[
+pub(crate) const PREFERENCES: &[(&str, Setting<'static>)] = &[
     // The bubble that shows each download as it starts and ends
     // (chrome/common/pref_names.h, `kDownloadBubblePartialViewEnabled`): the
     // application shows its own.
@@ -48,14 +45,6 @@ const PREFERENCES: &[(&str, Setting<'static>)] = &[
 /// `IDC_ZOOM_PLUS`, `IDC_ZOOM_NORMAL` and `IDC_ZOOM_MINUS` in the
 /// `cef_command_ids.h` of CEF 158.
 const ZOOM_COMMANDS: [c_int; 3] = [38001, 38002, 38003];
-
-/// Sets the preferences that keep Chrome's bubbles away. On the main thread,
-/// once CEF's context is there.
-pub fn set_preferences() {
-    for (name, setting) in PREFERENCES {
-        set_preference(name, *setting);
-    }
-}
 
 // Takes the commands Chrome would run for a page, and the icons and buttons
 // it would make for it.
@@ -100,9 +89,17 @@ const SESSIONS: [&str; 2] = ["Sessions", "Sessions_Encrypted"];
 /// crash Chrome opens them again by itself, in a window of its own with its
 /// own interface; and the addresses would stay on disk after the user
 /// cleared the history. The browser restores its tabs itself. Called with
-/// the profile's storage before CEF starts and after it stops.
-pub fn forget_sessions(storage: &std::path::Path) {
-    for sessions in SESSIONS.map(|folder| storage.join(folder)) {
+/// the folder of the engine's storages before CEF starts and after it
+/// stops: the profile's storage, and every separate space's.
+pub fn forget_sessions(storages: &std::path::Path) {
+    let separate = std::fs::read_dir(storages)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with("space-"))
+        .map(|entry| entry.path());
+    let every = std::iter::once(storages.join(backend::STORAGE)).chain(separate);
+    for sessions in every.flat_map(|storage| SESSIONS.map(|folder| storage.join(folder))) {
         match std::fs::remove_dir_all(&sessions) {
             Ok(()) => log::debug!("Chrome's sessions are forgotten: {}", sessions.display()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}

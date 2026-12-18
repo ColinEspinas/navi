@@ -369,6 +369,7 @@ impl Keymap {
             "ctrl-alt-left",
             "cmd-shift-l",
             "cmd-shift-m",
+            "cmd-e",
         ]
         .map(|chord| chord.parse().expect("the standard chords are well formed"))
         .to_vec();
@@ -396,6 +397,7 @@ impl Keymap {
             Chord::new("left", false, true, true),
             Chord::new("l", true, true, false),
             Chord::new("m", true, true, false),
+            Chord::new("e", true, false, false),
         ];
         keymap
     }
@@ -561,10 +563,10 @@ const MAC_KEYS: &[(&str, Command)] = &[
     ("alt-shift-cmd-n", Command::NewPrivateWindow),
     ("cmd-w", Command::CloseTab),
     ("cmd-shift-t", Command::ReopenClosedTab),
-    ("ctrl-tab", Command::NextTab),
+    ("ctrl-tab", Command::RecentTab),
     ("cmd-alt-right", Command::NextTab),
     ("ctrl-pagedown", Command::NextTab),
-    ("ctrl-shift-tab", Command::PreviousTab),
+    ("ctrl-shift-tab", Command::RecentTabBack),
     ("cmd-alt-left", Command::PreviousTab),
     ("ctrl-pageup", Command::PreviousTab),
     ("ctrl-shift-pageup", Command::MoveTabEarlier),
@@ -601,6 +603,8 @@ const MAC_KEYS: &[(&str, Command)] = &[
     ("ctrl-shift-a", Command::GoToPrompt),
     ("cmd-,", Command::OpenSettings),
     ("cmd-shift-l", Command::FillPassword),
+    ("cmd-e", Command::ToggleChat),
+    ("cmd-alt-r", Command::ReaderView),
     ("escape", Command::ClosePeek),
     ("cmd-o", Command::KeepPeek),
 ];
@@ -614,9 +618,9 @@ const PC_KEYS: &[(&str, Command)] = &[
     ("ctrl-w", Command::CloseTab),
     ("ctrl-f4", Command::CloseTab),
     ("ctrl-shift-t", Command::ReopenClosedTab),
-    ("ctrl-tab", Command::NextTab),
+    ("ctrl-tab", Command::RecentTab),
     ("ctrl-pagedown", Command::NextTab),
-    ("ctrl-shift-tab", Command::PreviousTab),
+    ("ctrl-shift-tab", Command::RecentTabBack),
     ("ctrl-pageup", Command::PreviousTab),
     ("ctrl-shift-pageup", Command::MoveTabEarlier),
     ("ctrl-shift-pagedown", Command::MoveTabLater),
@@ -660,6 +664,8 @@ const PC_KEYS: &[(&str, Command)] = &[
     ("ctrl-o", Command::KeepPeek),
     ("ctrl-,", Command::OpenSettings),
     ("ctrl-shift-l", Command::FillPassword),
+    ("ctrl-e", Command::ToggleChat),
+    ("alt-shift-r", Command::ReaderView),
 ];
 
 /// The user's own changes to which key runs which command, made in the
@@ -1032,7 +1038,10 @@ mod tests {
         );
         assert_eq!(mac.command_for(&chord("ctrl-t")), None);
         // Going from tab to tab is with Control there too.
-        assert_eq!(mac.command_for(&chord("ctrl-tab")), Some(Command::NextTab));
+        assert_eq!(
+            mac.command_for(&chord("ctrl-tab")),
+            Some(Command::RecentTab)
+        );
         // Every command with keys at one keyboard has some at the other,
         // but stop: Escape, its key at a PC, closes the peek there.
         for (keymap, other) in [(&pc, &mac), (&mac, &pc)] {
@@ -1103,7 +1112,7 @@ mod tests {
         );
         assert_eq!(
             keymap.command_for(&chord("ctrl-shift-tab")),
-            Some(Command::PreviousTab)
+            Some(Command::RecentTabBack)
         );
         assert_eq!(keymap.command_for(&chord("t")), None);
     }
@@ -1207,6 +1216,10 @@ mod tests {
         // The downloads panel has the key browsers teach for downloads.
         Command::ShowAllDownloads,
         Command::RestartInSafeMode,
+        // Arc has none for either.
+        Command::ToggleFavorite,
+        Command::ShowArchive,
+        Command::RestyleSite,
     ];
 
     #[test]

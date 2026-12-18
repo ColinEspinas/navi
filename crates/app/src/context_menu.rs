@@ -65,6 +65,11 @@ pub enum Action {
     PinTab,
     /// Unpins the tab: it goes before the tabs that are not pinned.
     UnpinTab,
+    /// Makes the tab a favorite, shown in every space.
+    AddToFavorites,
+    /// Takes the favorite out of the favorites: it becomes a tab of the
+    /// space shown.
+    RemoveFromFavorites,
     /// Puts the tab to sleep: its page closes until it is gone to again.
     SleepTab,
     /// Mutes the tab, or lets it be heard again.
@@ -79,6 +84,9 @@ pub enum Action {
     Unsplit,
     /// Moves the tab to this space, after the tabs of its kind there.
     MoveToSpace(SpaceId),
+    /// Has the space of the tab claim the site of its address, its links
+    /// from outside opening there, or no longer when `false`.
+    ClaimSite(bool),
     /// Shows this space in the window.
     ShowSpace(SpaceId),
     /// Takes the pinned tab back to its pinned address.

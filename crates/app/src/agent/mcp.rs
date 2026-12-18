@@ -10,7 +10,7 @@
 //! Listing the tools needs no browser. Calling one is the [`Runner`]'s:
 //! `navi mcp` hands it to the browser that runs.
 
-use super::tools::{TOOLS, ToolCall, ToolResult, tool};
+use super::tools::{CHAT_TOOLS, TOOLS, Tool, ToolCall, ToolResult, chat_tool, tool};
 use serde_json::{Map, Value, json};
 
 /// The revision of the specification spoken without a handshake.
@@ -74,6 +74,25 @@ pub trait Runner {
 pub struct Server {
     /// What `initialize` said: the client, and the revision agreed on.
     initialized: Option<(Client, &'static str)>,
+    /// The client is the chat inside the browser: it is given
+    /// [`CHAT_TOOLS`] too.
+    chat: bool,
+}
+
+impl Server {
+    /// The server of the chat inside the browser.
+    pub fn for_chat() -> Self {
+        Self {
+            chat: true,
+            ..Self::default()
+        }
+    }
+
+    /// The tools listed to this server's client.
+    fn tools(&self) -> Vec<Value> {
+        let chat = if self.chat { CHAT_TOOLS } else { &[] };
+        TOOLS.iter().chain(chat).map(Tool::listed).collect()
+    }
 }
 
 /// The version of the program, as the server names itself.
@@ -173,13 +192,18 @@ impl Server {
             }),
             "ping" => json!({}),
             "tools/list" => {
-                json!({ "tools": TOOLS.iter().map(|tool| tool.listed()).collect::<Vec<_>>() })
+                json!({ "tools": self.tools() })
             }
             "tools/call" => {
                 let Some(name) = params.get("name").and_then(Value::as_str) else {
                     return Some(error(id, INVALID_PARAMS, "A tool's name is missing", None));
                 };
-                if tool(name).is_none() {
+                let known = if self.chat {
+                    chat_tool(name)
+                } else {
+                    tool(name)
+                };
+                if known.is_none() {
                     return Some(error(
                         id,
                         INVALID_PARAMS,
@@ -311,6 +335,46 @@ mod tests {
         assert_eq!(called["result"]["isError"], false);
         assert_eq!(runner.calls[0].0.name, "claude-code");
         assert_eq!(runner.calls[0].1, ToolCall::ReadPage { tab: Some(4) });
+    }
+
+    #[test]
+    fn only_the_chat_s_server_can_ask_the_user() {
+        let names = |server: &mut Server| -> Vec<String> {
+            let listed = reply(
+                server,
+                &mut Echo::default(),
+                json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }),
+            );
+            listed["result"]["tools"]
+                .as_array()
+                .expect("tools")
+                .iter()
+                .map(|tool| tool["name"].as_str().unwrap_or_default().to_string())
+                .collect()
+        };
+        let outside = names(&mut Server::default());
+        assert_eq!(outside.len(), TOOLS.len());
+        assert!(!outside.iter().any(|name| name == "ask_user"));
+        let chat = names(&mut Server::for_chat());
+        assert_eq!(chat.len(), TOOLS.len() + CHAT_TOOLS.len());
+        assert!(chat.iter().any(|name| name == "ask_user"));
+        assert!(chat.iter().any(|name| name == "permission_prompt"));
+
+        let ask = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
+            "name": "ask_user", "arguments": { "question": "Pay 12 € on shop.example?" }
+        }});
+        let mut runner = Echo::default();
+        let refused = reply(&mut Server::default(), &mut runner, ask.clone());
+        assert!(refused.get("error").is_some() || refused["result"]["isError"] == true);
+        assert!(runner.calls.is_empty());
+        let asked = reply(&mut Server::for_chat(), &mut runner, ask);
+        assert_eq!(asked["result"]["content"][0]["text"], "ask_user");
+        assert_eq!(
+            runner.calls[0].1,
+            ToolCall::AskUser(super::super::tools::Ask::Action(
+                "Pay 12 € on shop.example?".into()
+            ))
+        );
     }
 
     #[test]

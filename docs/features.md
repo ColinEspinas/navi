@@ -19,6 +19,25 @@ version see the [README](../README.md); for how it is built, see
   sidebar, the address can have a bar of its own at the top. The layouts
   are mods: a mod can add one, with options shown under it in the settings,
   and its own order of what the sidebar holds.
+- Hidden sidebar (Zen's compact mode, Arc's hidden sidebar): the option
+  "Hide the sidebar" of the sidebar layouts gives the page the full width.
+  Moving the pointer to the window's edge on the sidebar's side slides the
+  sidebar in over the page, which is not resized; it slides away 300 ms
+  after the pointer left it, but not while one of its menus, the command
+  bar its address opened, a panel, a dialog or a drag is under way. The
+  toggle sidebar key (`Ctrl+Shift+B`) shows and hides it at once. In the
+  tab strip and the compact row, "Hide the top bar" does the same with the
+  bar at the top, from the window's top edge. Under reduced motion it fades
+  instead of sliding.
+- `Ctrl+Tab` goes to the tab used before, and back again with a second
+  press, as in Helium, Vivaldi and Firefox. Held, each `Tab` goes one tab
+  further back in the order they were used, `Shift+Tab` one forward, and a
+  list of those tabs in the middle of the window shows where it is;
+  letting go of `Ctrl` goes there. Escape puts the list away, Enter goes at
+  once, and a click on a row goes to it. Only the tabs of the space shown
+  are listed. Settings → General → Tabs can have it go to the next tab of
+  the list instead; `Ctrl+Page Down` and `Ctrl+Page Up` always do. On a Mac
+  it is Control-Tab, as in Safari and Chrome.
 - The tabs are in the order the user gives them: a tab is dragged to another
   place among the others, in the sidebar or in the strip, and the others make
   room where it would land. Let go away from the tabs, it stays where it was,
@@ -107,11 +126,47 @@ version see the [README](../README.md); for how it is built, see
   can give them some. A private window has no spaces: its
   tabs are one set. A session saved before there were spaces comes back as
   one space.
+- Favorites: a grid of site icons at the top of the sidebar, above the
+  pinned tabs, the same in every space; with the tabs in a strip, they
+  start the strip after the mark of the space. Each is a tab of no space:
+  going to another space leaves it open as it was, and it sleeps as any
+  tab does. It keeps the address it was made a favorite on, as a pinned tab
+  does: closing it, or middle-clicking its icon, sends it back there,
+  asleep. Its name shows when the pointer rests on it; the one in view is
+  filled, as the active row is. The grid takes as many icons in a row as
+  the sidebar is wide for, eight at most. A tab becomes a favorite by
+  being dragged into the grid (while a tab is dragged and there is no
+  favorite yet, a place for one shows), from its menu ("Add to favorites")
+  or with "Toggle favorite" in the command bar. A favorite is moved by
+  dragging it within the grid, and stops being one by being dragged into
+  the list, where it is let go, or from its menu ("Remove from
+  favorites"), which puts it in the space shown after the pinned tabs. A
+  private tab is never one, and a private window shows none.
+- Separate spaces: the card of a space (new, or its mark's "Rename space")
+  has a switch, "Separate sign-ins": what sites store for that space's tabs
+  (cookies, site data, the cache) is then its own, so a site can be signed
+  in to with one account there and another elsewhere, as Arc's profiles and
+  Firefox's containers do. Its tabs reload as the switch is turned on. Turned
+  off again, the user is asked first, and the space's sign-ins and site data
+  are deleted; so they are with the space. A tab moved into or out of a
+  separate space reloads with the sign-ins of the space it goes to, and
+  says so; one with a download under way is not moved. Saved passwords,
+  history and the site permissions are the same in every space.
+- Sites a space claims: the same card has "Sites to open here", sites typed
+  with commas between them (`github.com, figma.com`), and a tab's menu has
+  "Always open github.com here" (and "Stop opening github.com here") when
+  the window has other spaces. A link of a claimed site that another program
+  hands over, and a new tab sent to one, open in the space that claims it;
+  a site claims its subdomains, and when two spaces claim the same address,
+  the one that names it most closely wins, then the first. A site is
+  claimed by one space at a time: claiming it moves it. Links followed
+  inside a page stay where they are, and private windows are never sent
+  anywhere. This is Arc's "Air Traffic Control", made simpler.
 - A tab's menu: the other button on a tab, in the sidebar or in the strip,
   opens the same kind of menu for that tab, which need not be the one in
-  view: reload it, duplicate it, pin or unpin it, copy its address, move
-  it to another space, put it to sleep, close it, or close every other tab
-  that is not pinned. The tab in view is
+  view: reload it, duplicate it, pin or unpin it, add it to favorites,
+  copy its address, move it to another space, put it to sleep, close it,
+  or close every other tab that is not pinned. The tab in view is
   duplicated with `Ctrl+Shift+K` too, as in Edge.
 - The session is restored on start, with its spaces and the space that was
   shown; only the active tab of that space is loaded, the others stay asleep
@@ -133,6 +188,22 @@ version see the [README](../README.md); for how it is built, see
   tab, awake or asleep. "Put tab to sleep", in the command bar or a tab's
   menu, puts one to sleep at once; the tab in view goes to the one after it
   first. One that would lose something stays awake, and says so.
+- Tabs are archived by themselves: a tab not seen for as long as Settings →
+  General → "Archive tabs after" says (never, 12 hours, a day, a week or a
+  month) is closed and kept in the archive. A new profile archives after a
+  week, as Arc does after its 12 hours by default but less eagerly, since a
+  tab archived is out of sight; a profile from before the setting existed
+  keeps never, so no one's tabs close behind their back after an update.
+  Time counts by the clock, so a tab left a week when the browser was shut
+  goes at the next start. Pinned tabs, favorites, the active tab of each
+  space, private tabs, and tabs that would stay awake rather than sleep
+  (sound, a download, typed text, a dialog) are never archived; a page
+  that cannot be asked waits, as for sleep. "Archived tabs" (in the command
+  bar, the history page, or at `about:archive`) lists them by day, with
+  the tabs closed by hand too, marked "Closed", searched by name or
+  address. Each is restored, into the space it was in or the one shown if
+  that space is gone, or forgotten; the whole archive is cleared at once,
+  after asking. It keeps 30 days and 500 tabs at most.
 - Peek: a link clicked with `Shift` held, or "Peek at link" in the page's
   menu, opens in a card over the page it is on, which stays in view around
   the card, dimmed. The card names the page and its site, and has a button
@@ -196,7 +267,8 @@ version see the [README](../README.md); for how it is built, see
 - A new tab page with the sites visited most.
 - A history page (`Ctrl+H`): the pages visited, the last first, searched by
   word and narrowed to a period. A page can be forgotten on its own, or all
-  of them at once.
+  of them at once, which empties the archive too. It links to the archived
+  tabs.
 
 ## Blocking and privacy
 
@@ -262,6 +334,27 @@ version see the [README](../README.md); for how it is built, see
   chosen, and to add the word to the dictionary. The words are checked on
   the computer: none is sent anywhere. Spelling is checked in the languages
   of the system, or in English alone: see the languages below.
+- Reader view: a page that has an article, as Readability judges it, gets
+  a button in the address field; it, the **Reader view** command, or
+  `Alt+Shift+R` (`⌘⌥R` on a Mac) shows the article alone over the page: its
+  site, title, author and the minutes it takes to read, then its text and
+  pictures. Its bar sets the font (sans or serif), the size, the width of
+  the lines and the colours (light, sepia, dark, or as the browser is);
+  what is set there is kept for every page. Escape, Close, the button or
+  the command again leave it. The address and the history stay the page's,
+  and going to another page leaves it too.
+- Restyle this site: the command opens a panel over the page's corner that
+  changes how the site looks, without code. **Hide parts** picks parts of
+  the page under the pointer, outlined with their name, and each click
+  hides one, until **Done** or Escape; the hidden parts are listed, latest
+  first, each with a button that shows it again. The colours can be the
+  site's, dark, sepia or of more contrast, with a tint of eight hues; the
+  font sans, serif or mono, at 70 % to 200 %. **Edit CSS** opens the
+  site's stylesheet in the system's editor for CSS. Each change shows at
+  once and is kept as a mod of the user's, `restyle-<site>`, which the
+  panel's switch turns off, **Share** saves as a `.zip` in the downloads,
+  and the bin deletes. A restyle covers the site's subdomains, as any
+  mod's styles do.
 - `Ctrl+Shift+C` copies the address of the page. That, and a page's new zoom,
   is told for a moment over the page's corner.
 - `Ctrl+U` opens the source of the page, or of a file, in a tab next to it.
@@ -554,6 +647,10 @@ version see the [README](../README.md); for how it is built, see
   stands in the shipped one's place from then on.
 - The Mods section of the settings lists the user's mods and the shipped
   ones, each with what it adds and a switch. A mod that is off adds nothing.
+- A restyle made in the restyle panel is a mod like the others, written by
+  the browser: `restyle-<site>`, with a `mod.json` and `restyle.css`. It is
+  listed, turned off, shared and left out in safe mode as any mod is. See
+  [mods.md](mods.md#restyles).
 - A mod declares options in its manifest: switches, numbers with bounds,
   choices and short texts. They show under the mod's row while it is on,
   are kept in the settings, and reach its views (`cx.options()`, drawn
@@ -621,6 +718,9 @@ macOS: see [architecture.md](architecture.md).
   change privacy**. See [privacy.md](privacy.md).
 - In a private window, or a private tab, an extension runs only if it is
   allowed there on Chrome's page, and the list shows only those.
+- A separate space is a profile of its own in Chromium, with extensions of
+  its own: one added in another space does not run in its tabs, and one
+  added there runs only there. Not yet watched.
 - Watched working: uBlock Origin Lite (its popup, its rules refusing
   requests, its settings page) and Dark Reader (added from the store, its
   popup, its pages turned dark, its switch, its help opened in a tab).
@@ -647,10 +747,23 @@ macOS: see [architecture.md](architecture.md).
   the browser"**, **Allow** or **Don't allow**. While one acts, a bar at the
   bottom of the window says **"Claude is using the browser"**, and **Stop**
   ends its connection.
-- Only the main window is reached, and of it no private tab. No tool reads
+- Outside clients reach only the main window, and the chat only its own,
+  and never a private tab. No tool reads
   cookies, passwords or the history, or changes the settings.
 - `navi mcp` starts the browser when a tool is first called and it isn't
   running.
+- **Chat with Claude** (Ctrl+E, Cmd+E on a Mac) opens a chat in a panel on
+  the right of the page, and the panel's width is remembered. It runs on
+  the user's own Claude Code, started with the browser's tools only, or on
+  the user's Anthropic API key, kept by the system, with a choice of
+  model. The field grows to eight lines: Enter sends, Shift+Enter starts a
+  new line. A sent message can be saved as a prompt, and `/` offers the
+  saved prompts again; the settings rename and delete them.
+  Answers stream as Markdown and tool calls show as steps you can unfold.
+  Claude asks with **Allow** and **Deny** before it pays, posts, sends or
+  deletes. A mod Claude writes is linked to the Mods page. The page in view
+  goes with a message unless its chip is turned off, and `@` adds other
+  tabs. A private window has no chat. See [ai-tools.md](ai-tools.md#the-chat-in-the-browser).
 
 ## Starting the browser
 
@@ -692,8 +805,8 @@ macOS: see [architecture.md](architecture.md).
 - From Arc: each space, with its name, its icon when it is one of Navi's or
   an emoji Navi knows, and its colour, becomes a new space, with its pinned
   tabs and folders as Arc had them, a split's tabs one after the other.
-  Arc's favorites become a "Favorites" folder at the top of the first
-  space. Arc's history comes too.
+  Arc's favorites become favorites, after those already there, asleep;
+  one already a favorite is not brought twice. Arc's history comes too.
 - From a Chromium browser: each place its bookmarks are kept in (the
   bookmarks bar, other bookmarks, mobile bookmarks) becomes a closed folder
   of pinned tabs in the space shown, with its folders. The last 5,000 pages

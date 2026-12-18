@@ -47,6 +47,73 @@ not ask again; the card lists the clients allowed, each with **Forget**.
 handshake and list of tools by itself, and starts Navi (a normal window)
 when a tool is first called, if control is on.
 
+## The chat in the browser
+
+**Chat with Claude** (Ctrl+E, Cmd+E on a Mac, or the command bar) opens a
+panel on the right of the page. You can drag its edge to make it wider or
+narrower, and double-click the edge to reset the width. The chat runs on
+your own Claude Code when `claude` is installed and signed in, or on an
+Anthropic API key of yours (see below). With neither, the panel links to
+the install guide and to the key's setting. See
+[ADR 0002](adr/0002-chat-through-claude-code.md) for how it works and why.
+
+- **Enter** sends, **Shift+Enter** starts a new line, and **Escape** gives
+  the keys back to the page. The field grows to eight lines, then scrolls.
+  Nothing is sent while an input method is composing.
+- The page in view goes with your message. Its chip above the field turns
+  that off. Type `@` to add other open tabs. The chips stay on one line:
+  long titles are cut short, and past two named tabs a **+N** chip counts
+  the rest. Each message shows the tabs that went with it. When the tab in
+  view is private, the chip says so and the suggestions are hidden.
+- **Saved prompts**: the bookmark under a message you sent saves it as a
+  prompt, named from its first words. Type `/` at the start of the field to
+  pick one; it fills the field. Rename or delete them in **Settings →
+  General → Claude and AI tools**. They are kept with the profile's
+  settings.
+- Tool calls show as short steps, such as "Read the page" or "Clicked
+  “Send”". Click a step to see what the browser answered. When there are
+  three or more steps in a row, they fold under one line.
+- Before it pays, posts, sends a message or deletes something, Claude asks
+  in the chat with **Allow** and **Deny**.
+- When Claude writes a mod, the turn ends with a line naming the mod and
+  an **Open mods** button. The browser picks the change up within a second.
+- **Stop** ends the turn, and **New chat** starts over with a new
+  conversation.
+
+The chat doesn't need **Allow AI tools to control the browser**: that
+setting is for programs outside the browser. Claude Code is started with
+the browser's tools only, through a temporary MCP config. None of its own
+file or shell tools are given, and none of your other MCP servers are
+loaded. Nothing is added to your Claude Code config, and Claude Code saves
+no transcript of the chat. The chat acts in its own window, and a private
+window has no chat.
+
+To try it on a cheaper model, start the browser with `NAVI_CHAT_MODEL`
+set, for example `NAVI_CHAT_MODEL=haiku`. It names the model on both
+paths.
+
+### With an API key
+
+Without Claude Code, or if you'd rather be billed on an API account, open
+**Settings → General → Claude and AI tools**, paste a key from the
+[Claude Console](https://platform.claude.com/) under **API key** and
+select **Save**. Turn on **Use an API key instead** to use it even where
+Claude Code is installed. **Model** picks Claude Sonnet 5.5 (the default),
+Opus 5.5 or Haiku 5.5.
+
+- The key is kept by the system: Windows Credential Manager (entry
+  "Navi Claude API key"), or the keychain on macOS. It is never written to
+  the profile's files or to the log. **Remove** deletes it.
+- The browser sends the conversation to `api.anthropic.com` itself,
+  through its own network stack (the system's proxy, none of your
+  cookies), and streams the answer into the panel.
+- Claude gets the same tools as `navi mcp` and the chat's `ask_user`. They
+  run in the browser, in the chat's window, exactly as on the Claude Code
+  path; private tabs stay out of reach.
+- Errors are said plainly in the panel: a refused key, a rate limit, no
+  credit left, Anthropic busy or unreachable. If Claude declines a
+  request, the turn ends saying so, and the next message starts afresh.
+
 ## The tools
 
 Tabs are named by the ids `list_tabs` gives; a tool that takes `tab` acts on
@@ -84,8 +151,12 @@ script. A number names an element until the page is read again.
 
 ## What keeps it safe
 
-- **Off by default.** Nothing listens until the switch is on; turning it off
-  stops listening and ends every connection.
+- **Off by default.** Nothing listens until the switch is on or a chat is
+  open. Turning the switch off ends every connection from outside, and
+  outside programs are refused while it is off, even while a chat runs.
+- **The chat is known by its token.** Each conversation has a random token,
+  which reaches its `navi mcp` through the environment. Only a connection
+  with a live token skips the question and is given `ask_user`.
 - **Only the user's account.** `navi mcp` reaches the browser over a named
   pipe on Windows, which only the user's account may open and no other
   machine reaches, and a Unix socket only the user may open elsewhere. Each

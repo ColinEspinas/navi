@@ -8,11 +8,14 @@
 //! of the others.
 
 use crate::context_menu::{Action, Item};
-use browser_core::{Session, Tab};
+use browser_core::{Session, Tab, space};
 
 /// The actions for `tab`, one of the tabs of `session`, in the groups the
 /// menu rules off.
 pub fn groups(session: &Session, tab: &Tab) -> Vec<Vec<Item>> {
+    if tab.is_favorite() {
+        return favorite_groups(session, tab);
+    }
     // A built-in page is shown once and has no address to give.
     let page = tab.built_in().is_none();
     // A private tab is not kept, so there is nothing to pin.
@@ -52,6 +55,8 @@ pub fn groups(session: &Session, tab: &Tab) -> Vec<Vec<Item>> {
             )
             .enabled(page),
             split,
+            // Nor to keep in every space.
+            Item::new("Add to favorites", Action::AddToFavorites).enabled(!tab.is_private()),
         ],
         vec![
             Item::new("Put to sleep", Action::SleepTab).enabled(sleeps),
@@ -62,7 +67,7 @@ pub fn groups(session: &Session, tab: &Tab) -> Vec<Vec<Item>> {
     // The other spaces, in their order, between what is done to the tab and
     // closing it.
     let here = session.space_of(tab.id());
-    let spaces: Vec<Item> = session
+    let mut spaces: Vec<Item> = session
         .spaces()
         .iter()
         .filter(|space| Some(space.id()) != here)
@@ -74,6 +79,24 @@ pub fn groups(session: &Session, tab: &Tab) -> Vec<Vec<Item>> {
         })
         .collect();
     if !spaces.is_empty() {
+        // Its site opens in the tab's own space: from among others alone
+        // does that mean anything. Never for a private tab, which no link
+        // is sent to.
+        let site = Some(tab)
+            .filter(|tab| !tab.is_private())
+            .and_then(|tab| space::site_to_claim(tab.url()));
+        if let Some(site) = site {
+            let claimed = here
+                .and_then(|here| session.space(here))
+                .is_some_and(|here| here.claimed_sites().contains(&site));
+            spaces.push(match claimed {
+                true => Item::new(
+                    format!("Stop opening {site} here"),
+                    Action::ClaimSite(false),
+                ),
+                false => Item::new(format!("Always open {site} here"), Action::ClaimSite(true)),
+            });
+        }
         groups.insert(1, spaces);
     }
     // A pinned tab gone elsewhere goes back, or stays pinned where it is.
@@ -93,6 +116,44 @@ pub fn groups(session: &Session, tab: &Tab) -> Vec<Vec<Item>> {
 /// which knows whether the tab is muted, before putting it to sleep.
 pub fn sound(muted: bool) -> Item {
     Item::new(if muted { "Unmute" } else { "Mute" }, Action::ToggleMuted)
+}
+
+/// The actions for a favorite: of every space, it moves to none and is
+/// split with none.
+fn favorite_groups(session: &Session, tab: &Tab) -> Vec<Vec<Item>> {
+    let page = tab.built_in().is_none();
+    // The tab in view sleeps once another is gone to: a favorite is of no
+    // space whose next tab would be.
+    let sleeps = tab.has_page() && session.active_id() != Some(tab.id());
+    let mut groups = vec![
+        vec![
+            Item::new("Reload", Action::ReloadTab).enabled(tab.has_page()),
+            Item::new("Duplicate", Action::DuplicateTab).enabled(page),
+            Item::new("Remove from favorites", Action::RemoveFromFavorites),
+            Item::new(
+                "Copy address",
+                Action::Copy {
+                    text: tab.url().to_string(),
+                    told: "Link copied",
+                },
+            )
+            .enabled(page),
+        ],
+        vec![
+            Item::new("Put to sleep", Action::SleepTab).enabled(sleeps),
+            Item::new("Close", Action::CloseTab),
+        ],
+    ];
+    if tab.is_away_from_pin() {
+        groups.insert(
+            1,
+            vec![
+                Item::new("Back to pinned address", Action::BackToPinned),
+                Item::new("Pin this address", Action::PinHere),
+            ],
+        );
+    }
+    groups
 }
 
 #[cfg(test)]
@@ -140,7 +201,8 @@ mod tests {
                     row("Duplicate", true),
                     row("Pin", true),
                     row("Copy address", true),
-                    row("Open in split view", true)
+                    row("Open in split view", true),
+                    row("Add to favorites", true)
                 ],
                 vec![
                     row("Put to sleep", true),
@@ -173,7 +235,8 @@ mod tests {
                 row("Duplicate", true),
                 row("Pin", true),
                 row("Copy address", true),
-                row("Open in split view", true)
+                row("Open in split view", true),
+                row("Add to favorites", true)
             ]
         );
         // Nor anything to put to sleep.
@@ -217,7 +280,8 @@ mod tests {
                 row("Duplicate", false),
                 row("Pin", true),
                 row("Copy address", false),
-                row("Open in split view", true)
+                row("Open in split view", true),
+                row("Add to favorites", true)
             ]
         );
         // It has nothing to give back by sleeping.
@@ -299,6 +363,37 @@ mod tests {
     }
 
     #[test]
+    fn the_site_of_a_tab_is_claimed_for_its_space_among_others() {
+        let (mut session, tabs) = session_of(&["https://www.github.com/colin"]);
+        // With one space, its links open there anyway.
+        assert_eq!(shown(&session, tabs[0]).len(), 2);
+        session
+            .add_space("Work", SpaceIcon::Code, None)
+            .expect("a session that is kept has spaces");
+        assert_eq!(
+            shown(&session, tabs[0])[1],
+            [
+                row("Move to Work", true),
+                row("Always open github.com here", true)
+            ]
+        );
+        let tab = session.tab(tabs[0]).expect("a tab of the session");
+        assert_eq!(groups(&session, tab)[1][1].action, Action::ClaimSite(true));
+        let home = session.shown_space_id();
+        session.claim_site_of(home, "https://github.com/");
+        let tab = session.tab(tabs[0]).expect("a tab of the session");
+        assert_eq!(
+            groups(&session, tab)[1][1],
+            Item::new("Stop opening github.com here", Action::ClaimSite(false))
+        );
+        // A private tab's site is not claimed, nor a built-in page's.
+        let private = session.open_private("https://example.org/", Placement::End, true);
+        assert_eq!(shown(&session, private)[1], [row("Move to Work", true)]);
+        let settings = session.open(BuiltIn::Settings.url(), Placement::End, true);
+        assert_eq!(shown(&session, settings)[1], [row("Move to Work", true)]);
+    }
+
+    #[test]
     fn a_tab_is_split_with_the_active_one_and_the_active_one_with_a_new_tab() {
         let (mut session, tabs) = session_of(&["a", "b", "c"]);
         let split_item = |session: &Session, tab: TabId| shown(session, tab)[0][4].clone();
@@ -334,5 +429,55 @@ mod tests {
             shown(&session, tabs[0])[0][4],
             row("Open in split view", false)
         );
+    }
+
+    #[test]
+    fn a_favorite_is_taken_out_of_the_favorites_and_moves_to_no_space() {
+        let (mut session, tabs) = session_of(&["https://example.org/", "https://example.com/"]);
+        session
+            .add_space("Work", SpaceIcon::Code, None)
+            .expect("a session that is kept has spaces");
+        session.add_favorite(tabs[0], None);
+        assert_eq!(
+            shown(&session, tabs[0]),
+            [
+                vec![
+                    row("Reload", true),
+                    row("Duplicate", true),
+                    row("Remove from favorites", true),
+                    row("Copy address", true)
+                ],
+                vec![row("Put to sleep", true), row("Close", true)],
+            ]
+        );
+        let tab = session.tab(tabs[0]).expect("a favorite");
+        assert_eq!(
+            groups(&session, tab)[0][2].action,
+            Action::RemoveFromFavorites
+        );
+        // In view, it has no tab of its own space to give its place to.
+        session.activate(tabs[0]);
+        assert_eq!(shown(&session, tabs[0])[1][0], row("Put to sleep", false));
+        // Gone elsewhere, it goes back to the address it keeps.
+        session.navigate(tabs[0], "https://example.org/elsewhere");
+        assert_eq!(
+            shown(&session, tabs[0])[1],
+            [
+                row("Back to pinned address", true),
+                row("Pin this address", true)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_private_tab_is_not_offered_to_be_a_favorite() {
+        let (mut session, _) = session_of(&["https://example.org/"]);
+        let private = session.open_private("https://example.com/", Placement::End, true);
+        assert_eq!(
+            shown(&session, private)[0][5],
+            row("Add to favorites", false)
+        );
+        let tab = session.tab(private).expect("a tab");
+        assert_eq!(groups(&session, tab)[0][5].action, Action::AddToFavorites);
     }
 }

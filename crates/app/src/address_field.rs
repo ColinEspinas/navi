@@ -84,6 +84,9 @@ pub struct AddressField {
     /// The panels stand at the start of the field: it is narrower than them.
     at_start: bool,
     shortcut: Option<SharedString>,
+    /// The page has an article: `Some(true)` while it shows it alone.
+    reader: Option<bool>,
+    reader_shortcut: Option<SharedString>,
     height: f32,
     /// How opaque what is written in it is, and how far it has drifted
     /// towards its start: the sidebar folds over it.
@@ -111,6 +114,7 @@ impl AddressField {
             Some((Some(page @ BuiltIn::History), _)) => {
                 (IconName::ClockCounterClockwise, page.title())
             }
+            Some((Some(page @ BuiltIn::Archive), _)) => (IconName::Stack, page.title()),
             Some((Some(page @ BuiltIn::Passwords), _)) => (IconName::Lock, page.title()),
             Some((Some(page @ BuiltIn::Mods), _)) => (IconName::Package, page.title()),
             Some((Some(page @ BuiltIn::PrivacyReport), _)) => (IconName::ChartBar, page.title()),
@@ -144,6 +148,8 @@ impl AddressField {
             extensions: None,
             at_start: shown == Shown::Site,
             shortcut: shortcut(keymap, Command::EditAddress),
+            reader: None,
+            reader_shortcut: shortcut(keymap, Command::ReaderView),
             height,
             copy: 1.,
             drift: 0.,
@@ -169,6 +175,13 @@ impl AddressField {
         self
     }
 
+    /// Offers reader view for the page, which has an article, at the end
+    /// of the field: `Some(true)` while the page shows it alone.
+    pub fn reader(mut self, reader: Option<bool>) -> Self {
+        self.reader = reader;
+        self
+    }
+
     /// Fades what is written in the field to `copy` and moves it `drift`
     /// towards its start, as the sidebar that holds it folds.
     pub fn folding(mut self, copy: f32, drift: f32) -> Self {
@@ -190,6 +203,8 @@ impl RenderOnce for AddressField {
             extensions,
             at_start: _,
             shortcut,
+            reader,
+            reader_shortcut,
             height,
             copy,
             drift,
@@ -203,6 +218,36 @@ impl RenderOnce for AddressField {
             }
         };
 
+        let has_blocker = blocker.is_some() && copy > 0.;
+        // Reader view, before the blocker's button: as quiet, and pressed
+        // while the page shows its article alone.
+        let reader = reader.filter(|_| copy > 0.).map(|on| {
+            let on_intent = on_intent.clone();
+            div()
+                .flex_none()
+                .when(!has_blocker, |reader| reader.mr(px((height - BUTTON) / 2.)))
+                .opacity(copy)
+                .child(
+                    Button::new("reader-view")
+                        .icon(IconName::Article)
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Xs)
+                        .shape(Shape::Rounded)
+                        .muted()
+                        .open(on)
+                        .tooltip(
+                            if on {
+                                "Leave reader view"
+                            } else {
+                                "Reader view"
+                            },
+                            reader_shortcut,
+                        )
+                        .on_click(move |_, window, cx| {
+                            on_intent(Intent::Run(Command::ReaderView), window, cx)
+                        }),
+                )
+        });
         // The open panel stands where a tooltip would.
         let extensions_open = extensions.as_ref().is_some_and(ExtensionsButton::is_open);
         let panel_open = blocker.as_ref().is_some_and(|here| here.panel.is_open());
@@ -344,6 +389,7 @@ impl RenderOnce for AddressField {
             .bg(mix(colors.inset, colors.hover, hovered))
             .text_color(colors.ink_2)
             .child(address)
+            .children(reader)
             .children(button)
             .children(extensions);
 

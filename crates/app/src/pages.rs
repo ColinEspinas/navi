@@ -8,7 +8,7 @@
 
 use browser_core::{
     Session, TabId,
-    pages::{self, LivePages, PageOp},
+    pages::{self, LivePages, PageOp, PageStorage},
 };
 use engine::Corners;
 use engine::{
@@ -73,10 +73,17 @@ pub enum Over {
     Toast,
     /// The bar that shows an AI tool acts, and stops it.
     AgentBar,
+    /// The sidebar, or the bar at the top, that hid until the pointer
+    /// reached its edge.
+    Revealed,
+    /// The list of the tabs Ctrl+Tab goes through.
+    TabSwitcher,
+    /// The restyle panel, over the page's corner.
+    Restyle,
 }
 
 impl Over {
-    const COUNT: usize = 7;
+    const COUNT: usize = 10;
 }
 
 /// The tab a page of the engine belongs to.
@@ -117,10 +124,11 @@ impl Pages {
         let mut closed = Vec::new();
         for op in pages::plan(session, &self.live) {
             match &op {
-                PageOp::Open { tab, url, private } => {
-                    let storage = match private {
-                        true => Storage::Private,
-                        false => Storage::Profile,
+                PageOp::Open { tab, url, storage } => {
+                    let storage = match storage {
+                        PageStorage::Profile => Storage::Profile,
+                        PageStorage::Private => Storage::Private,
+                        PageStorage::Separate(id) => Storage::Separate(id.as_u64()),
                     };
                     // The page is another one, whatever its tab had before.
                     self.views.remove(tab);

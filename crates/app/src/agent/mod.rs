@@ -26,7 +26,9 @@ pub mod tools;
 
 pub use consent::display_name;
 pub use driver::{AgentTab, Step};
-pub use service::Agent;
+pub use relay::CHAT_TOKEN;
+pub use service::{Agent, Asks, ChatLink, answered};
+pub use tools::{Ask, ToolCall};
 
 /// Serves `navi mcp` until its client leaves, and says how it ended.
 pub fn serve_mcp() -> i32 {

@@ -8,14 +8,15 @@ use super::{
     link::{self, Cut, Endpoint, Listener, Stream},
     mcp::Client,
     relay,
-    tools::{ToolCall, ToolResult},
+    tools::{Ask, ToolCall, ToolResult},
 };
-use crate::browser::Browser;
+use crate::{browser::Browser, shell::Shell};
 use futures::{StreamExt as _, channel::mpsc};
-use gpui::{Context, Task};
+use gpui::{App, Context, Task, WindowHandle};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
+    rc::Rc,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -30,6 +31,8 @@ enum Heard {
         id: u64,
         client: Client,
         cut: Cut,
+        /// The token it gave as the chat inside the browser.
+        chat: Option<String>,
     },
     Call {
         id: u64,
@@ -87,6 +90,22 @@ struct Connection {
     last_call: Option<Instant>,
     /// Calls waiting for the user's word.
     waiting: Vec<(ToolCall, sync_mpsc::Sender<Value>)>,
+    /// The chat inside the browser this is the connection of, by its
+    /// token: it acts in that chat's window, asks in it, and needs no
+    /// other word from the user than the message they sent.
+    chat: Option<String>,
+}
+
+/// Where a chat puts the questions its Claude asks the user, each with
+/// where its answer goes.
+pub type Asks = Rc<dyn Fn(Ask, sync_mpsc::Sender<Value>, &mut App)>;
+
+/// A chat inside the browser, as the AI tools know it: the token its
+/// `navi mcp` gives, the window it acts in, and where it asks the user.
+pub struct ChatLink {
+    pub token: String,
+    pub window: WindowHandle<Shell>,
+    pub asks: Asks,
 }
 
 /// The AI tools that reach the browser, while the user allows it.
@@ -104,6 +123,8 @@ pub struct Agent {
     stopped: HashSet<String>,
     /// Why the browser couldn't listen, for the settings to say.
     problem: Option<String>,
+    /// The chats inside the browser that run now.
+    chats: Vec<ChatLink>,
 }
 
 impl Agent {
@@ -122,7 +143,9 @@ impl Agent {
         self.connections
             .values()
             .find(|connection| {
-                connection.word == Word::Allowed
+                // The chat shows itself that it acts, with its own Stop.
+                connection.chat.is_none()
+                    && connection.word == Word::Allowed
                     && (connection.busy > 0
                         || connection
                             .last_call
@@ -136,7 +159,10 @@ impl Agent {
         let mut names: Vec<String> = self
             .connections
             .values()
-            .filter(|connection| !matches!(connection.word, Word::Refused | Word::Stopped))
+            .filter(|connection| {
+                connection.chat.is_none()
+                    && !matches!(connection.word, Word::Refused | Word::Stopped)
+            })
             .map(|connection| consent::display_name(&connection.client.name))
             .collect();
         names.sort();
@@ -149,14 +175,32 @@ impl Agent {
         self.problem.as_deref()
     }
 
-    fn cut_all(&mut self, why: &str) {
-        for (_, connection) in self.connections.drain() {
+    /// Ends the connections `which` picks, telling each call that waits
+    /// why.
+    fn cut(&mut self, why: &str, which: impl Fn(&Connection) -> bool) {
+        let cut: Vec<u64> = self
+            .connections
+            .iter()
+            .filter(|(_, connection)| which(connection))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in cut {
+            let Some(connection) = self.connections.remove(&id) else {
+                continue;
+            };
             for (_, reply) in connection.waiting {
                 let _ = reply.send(ended(why));
             }
             connection.cut.cut();
+            self.asking.retain(|asked| *asked != id);
         }
-        self.asking.clear();
+    }
+
+    /// The chat whose token `given` is, of those running.
+    fn chat_of(&self, given: &str) -> Option<&ChatLink> {
+        self.chats
+            .iter()
+            .find(|chat| link::same_secret(given, &chat.token))
     }
 }
 
@@ -165,7 +209,8 @@ fn ended(why: &str) -> Value {
     json!({ "ended": why })
 }
 
-fn answered(result: &ToolResult) -> Value {
+/// The answer to a call, as the connection writes it to `navi mcp`.
+pub fn answered(result: &ToolResult) -> Value {
     json!({ "result": result.to_mcp() })
 }
 
@@ -206,8 +251,17 @@ fn serve(
         name: text("name"),
         version: text("version"),
     };
+    let chat = hello
+        .pointer("/hello/chat")
+        .and_then(Value::as_str)
+        .map(str::to_string);
     if heard
-        .unbounded_send(Heard::Opened { id, client, cut })
+        .unbounded_send(Heard::Opened {
+            id,
+            client,
+            cut,
+            chat,
+        })
         .is_err()
         || stream.write(&json!({ "welcome": true })).is_err()
     {
@@ -244,18 +298,23 @@ fn serve(
 }
 
 impl Browser {
-    /// Listens for AI tools while the settings allow them, and lets go of
-    /// them when they no longer do.
+    /// Listens for AI tools while the settings allow them, or a chat inside
+    /// the browser runs, and lets go of them when neither does. With the
+    /// settings' switch off, the AI tools outside the browser are let go.
     pub fn follow_ai_control(&mut self, cx: &mut Context<Self>) {
-        let on = self.settings().ai_control;
-        if !on {
+        let outside = self.settings().ai_control;
+        if !outside {
+            self.agent_mut()
+                .cut(relay::OFF, |connection| connection.chat.is_none());
+        }
+        if !outside && self.agent().chats.is_empty() {
             let agent = self.agent_mut();
             if agent.listener.take().is_some() {
                 log::info!("AI tools: no longer listening");
             }
             agent._hearing = None;
             agent.problem = None;
-            agent.cut_all(relay::OFF);
+            agent.cut(relay::OFF, |_| true);
             cx.notify();
             return;
         }
@@ -307,18 +366,39 @@ impl Browser {
 
     fn agent_heard(&mut self, heard: Heard, cx: &mut Context<Self>) {
         match heard {
-            Heard::Opened { id, client, cut } => {
-                log::info!("AI tools: {} {} connected", client.name, client.version);
+            Heard::Opened {
+                id,
+                client,
+                cut,
+                chat,
+            } => {
+                // A chat of this browser's is known by its token alone: a
+                // token that is no running chat's leaves the client one
+                // like any other.
+                let chat = chat
+                    .and_then(|given| self.agent().chat_of(&given).map(|chat| chat.token.clone()));
+                log::info!(
+                    "AI tools: {} {} connected{}",
+                    client.name,
+                    client.version,
+                    if chat.is_some() { " for the chat" } else { "" }
+                );
                 self.agent_mut().connections.insert(
                     id,
                     Connection {
                         client,
-                        word: Word::Unasked,
+                        // The user's message is their word.
+                        word: if chat.is_some() {
+                            Word::Allowed
+                        } else {
+                            Word::Unasked
+                        },
                         cut,
                         limiter: Limiter::new(Instant::now()),
                         busy: 0,
                         last_call: None,
                         waiting: Vec::new(),
+                        chat,
                     },
                 );
             }
@@ -373,6 +453,50 @@ impl Browser {
             }
         };
         log::debug!("AI tools: {client} calls {}", call.logged());
+        let chat = connection.chat.clone();
+        match (chat, call) {
+            // The chat asks the user in its own panel.
+            (Some(token), ToolCall::AskUser(ask)) => {
+                let asks = agent.chat_of(&token).map(|chat| chat.asks.clone());
+                match asks {
+                    Some(asks) => asks(ask, reply, cx),
+                    None => {
+                        let _ = reply.send(ended("The chat closed."));
+                    }
+                }
+            }
+            (Some(_), call) => self.agent_run(id, call, reply, cx),
+            // Only the chat is given the tool that asks.
+            (None, ToolCall::AskUser(_)) => {
+                let _ = reply.send(answered(&ToolResult::error(
+                    "There is no tool named \"ask_user\".",
+                )));
+            }
+            // Outside programs reach the browser only while the user allows
+            // them in the settings: it may listen for a chat alone.
+            (None, _) if !self.settings().ai_control => {
+                let _ = reply.send(ended(relay::OFF));
+            }
+            (None, call) => self.agent_decide(id, call, allowed, reply, cx),
+        }
+    }
+
+    /// Carries out the call of a client outside the browser, or has it wait
+    /// for the user's word.
+    fn agent_decide(
+        &mut self,
+        id: u64,
+        call: ToolCall,
+        allowed: bool,
+        reply: sync_mpsc::Sender<Value>,
+        cx: &mut Context<Self>,
+    ) {
+        let agent = self.agent_mut();
+        let Some(connection) = agent.connections.get_mut(&id) else {
+            let _ = reply.send(ended("The connection ended."));
+            return;
+        };
+        let client = connection.client.name.clone();
         match decide(connection.word, allowed) {
             Decision::Refused => {
                 let _ = reply.send(ended(&format!(
@@ -409,12 +533,17 @@ impl Browser {
         reply: sync_mpsc::Sender<Value>,
         cx: &mut Context<Self>,
     ) {
-        if let Some(connection) = self.agent_mut().connections.get_mut(&id) {
+        let agent = self.agent_mut();
+        let mut window = None;
+        if let Some(connection) = agent.connections.get_mut(&id) {
             connection.busy += 1;
             connection.last_call = Some(Instant::now());
+            // The chat acts in its own window.
+            window = connection.chat.clone();
         }
+        let window = window.and_then(|token| agent.chat_of(&token).map(|chat| chat.window));
         cx.spawn(async move |browser, cx| {
-            let result = driver::run(browser.clone(), call, cx).await;
+            let result = driver::run_in(browser.clone(), window, call, cx).await;
             let _ = browser.update(cx, |browser, cx| {
                 let stopped = match browser.agent_mut().connections.get_mut(&id) {
                     Some(connection) => {
@@ -509,7 +638,8 @@ impl Browser {
         let agent = self.agent_mut();
         let mut stopped = Vec::new();
         for connection in agent.connections.values_mut() {
-            if connection.word == Word::Allowed {
+            // The chat is stopped from its own panel.
+            if connection.word == Word::Allowed && connection.chat.is_none() {
                 connection.word = Word::Stopped;
                 connection.cut.cut();
                 stopped.push(connection.client.name.clone());
@@ -520,6 +650,24 @@ impl Browser {
             agent.stopped.insert(client);
         }
         cx.notify();
+    }
+
+    /// A chat inside the browser starts: the `navi mcp` it runs is known by
+    /// its token, and reaches the browser whether or not the settings
+    /// allow AI tools from outside.
+    pub fn chat_started(&mut self, chat: ChatLink, cx: &mut Context<Self>) {
+        self.agent_mut().chats.push(chat);
+        self.follow_ai_control(cx);
+    }
+
+    /// A chat inside the browser ended: its connections end with it.
+    pub fn chat_ended(&mut self, token: &str, cx: &mut Context<Self>) {
+        let agent = self.agent_mut();
+        agent.chats.retain(|chat| chat.token != token);
+        agent.cut("The chat ended.", |connection| {
+            connection.chat.as_deref() == Some(token)
+        });
+        self.follow_ai_control(cx);
     }
 }
 

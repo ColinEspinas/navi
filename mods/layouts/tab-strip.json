@@ -1,5 +1,14 @@
 {
   "name": "Tab strip",
   "description": "Tabs in a strip over a bar with the address, as browsers long had them.",
-  "window": { "sidebar": "none", "top": "tabs-over-address" }
+  "window": { "sidebar": "none", "top": "tabs-over-address" },
+  "options": {
+    "autohide": {
+      "kind": "switch",
+      "label": "Hide the top bar",
+      "description": "The page takes the full height. Move the pointer to the top of the window to show the bar over it.",
+      "default": false,
+      "set": { "on": { "window": { "autohide": true } } }
+    }
+  }
 }

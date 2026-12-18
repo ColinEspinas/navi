@@ -18,6 +18,13 @@
       "description": "Show the address above the page. Tabs stay in the sidebar.",
       "default": false,
       "set": { "on": { "window": { "top": "address" } } }
+    },
+    "autohide": {
+      "kind": "switch",
+      "label": "Hide the sidebar",
+      "description": "The page takes the full width. Move the pointer to the window's edge to show the sidebar over it.",
+      "default": false,
+      "set": { "on": { "window": { "autohide": true } } }
     }
   }
 }

@@ -24,12 +24,15 @@
 //! shows that tab whole. In between, the user scrolls it where they like,
 //! and it scrolls under a tab that is carried near an end of it.
 //!
+//! The favorites come before every tab, the same in every space, a square
+//! tile each: see [`favorites_grid`](crate::favorites_grid).
+//!
 //! The tabs are those of the space shown, and turn in when another space is,
 //! as in the sidebar: see [`space_bar`](crate::space_bar). The strip starts
 //! with the mark of that space, which opens the menu of the spaces.
 
 use crate::{
-    context_menu,
+    context_menu, favorites_grid,
     link_drop::{self, LinksOver},
     navigation::shortcut,
     shell::{Intent, IntentHandler},
@@ -77,6 +80,8 @@ const _: () = assert!(PINNED < TITLED_FROM);
 #[derive(IntoElement)]
 pub struct TabStrip {
     tabs: Vec<TabFace>,
+    /// The favorites, before the tabs of every space.
+    favorites: Vec<TabFace>,
     /// Links dragged over the window, which land among the tabs.
     links_over: Option<LinksOver>,
     /// The spaces of the window: the tabs are those of the space shown.
@@ -97,12 +102,19 @@ impl TabStrip {
     ) -> Self {
         Self {
             tabs,
+            favorites: Vec::new(),
             links_over: None,
             spaces: None,
             room,
             new_tab: shortcut(keymap, Command::NewTab),
             on_intent,
         }
+    }
+
+    /// The favorites, shown before the tabs: see [`crate::favorites_grid`].
+    pub fn favorites(mut self, favorites: Vec<TabFace>) -> Self {
+        self.favorites = favorites;
+        self
     }
 
     pub fn links_over(mut self, links: Option<LinksOver>) -> Self {
@@ -214,12 +226,20 @@ impl RenderOnce for TabStrip {
         let colors = cx.theme().colors();
         let Self {
             tabs,
+            favorites,
             links_over,
             spaces,
             room,
             new_tab,
             on_intent,
         } = self;
+        // The favorites take their room first, a square tile each.
+        let favorites_room = match favorites.len() {
+            0 => 0.,
+            count => count as f32 * (HEIGHT + tokens::SPACE_1) - tokens::SPACE_1 + tokens::SPACE_2,
+        };
+        let room = room - px(favorites_room);
+        let favorites = favorites_grid::strip(favorites, HEIGHT, on_intent.clone(), window, cx);
         let active = tabs.iter().find(|tab| tab.active).map(|tab| tab.id);
         // The order the tabs are in, which a drag changes only when its tab
         // is let go.
@@ -406,6 +426,10 @@ impl RenderOnce for TabStrip {
             .items_center()
             .text_size(px(tokens::TEXT_SM))
             .children(switcher.map(|switcher| div().flex_none().mr(px(GAP)).child(switcher)))
+            .children(
+                favorites
+                    .map(|favorites| div().flex_none().mr(px(tokens::SPACE_2)).child(favorites)),
+            )
             .child(
                 div()
                     .relative()

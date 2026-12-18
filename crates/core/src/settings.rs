@@ -3,9 +3,12 @@
 //! Settings are kept in the profile. A setting missing from the saved file
 //! takes its default, so a file written by an older version still loads.
 
+use crate::archive::ArchiveAfter;
 use crate::dns::SecureDns;
 use crate::layouts::{self, Arranged, OptionValue, OptionValues, WindowLayout};
 use crate::mods::{Mods, Switched};
+use crate::reader::ReaderLook;
+use crate::recent_tabs::CtrlTab;
 use crate::sleep::SleepAfter;
 use crate::{
     KeyChanges,
@@ -31,6 +34,15 @@ pub struct Settings {
     /// Whether a video that plays goes into picture in picture when its tab
     /// is left, and comes back when it is gone back to.
     pub picture_in_picture_on_leave: bool,
+    /// Where Ctrl+Tab goes: to the tab used before, or to the next one of
+    /// the list.
+    pub ctrl_tab: CtrlTab,
+    /// How long a tab may go unseen before it is closed and kept in the
+    /// archive. A new profile has a week; one from before there was an
+    /// archive has never, so that no tab it kept goes without the user
+    /// asking.
+    #[serde(default = "ArchiveAfter::for_existing_profiles")]
+    pub archive_tabs_after: ArchiveAfter,
     /// The bang of the engine a plain search goes to.
     search: String,
     /// Whether that engine is asked what it suggests for what is typed in
@@ -50,6 +62,9 @@ pub struct Settings {
     /// How wide the user made the sidebar, in pixels: its own width when
     /// they never did, or put it back.
     pub sidebar_width: Option<u16>,
+    /// How wide the user made the chat beside the page, in pixels: its own
+    /// width when they never did.
+    pub chat_width: Option<u16>,
     /// Whether the browser starts with the tabs of the last time. The
     /// pinned ones come back either way.
     pub restore_tabs: bool,
@@ -104,6 +119,25 @@ pub struct Settings {
     /// The AI tools the user allowed to control the browser, by the name
     /// each gives itself: they are not asked again.
     ai_clients: BTreeSet<String>,
+    /// How the user likes reader view set.
+    pub reader: ReaderLook,
+    /// Whether the chat uses the user's API key, kept by the system, even
+    /// where Claude Code is installed. Without Claude Code it uses the key
+    /// either way.
+    pub chat_with_key: bool,
+    /// The model the chat asks for with the key, by id: the chat's own
+    /// choice when none.
+    pub chat_model: Option<String>,
+    /// The prompts the user saved, offered when they type `/` in the chat.
+    chat_prompts: Vec<SavedPrompt>,
+}
+
+/// A message of the user's, saved to be sent again from the chat: its
+/// name, and what it says.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedPrompt {
+    pub name: String,
+    pub text: String,
 }
 
 impl Default for Settings {
@@ -114,6 +148,8 @@ impl Default for Settings {
             motion: Motion::default(),
             sleep_tabs_after: SleepAfter::default(),
             picture_in_picture_on_leave: false,
+            ctrl_tab: CtrlTab::default(),
+            archive_tabs_after: ArchiveAfter::default(),
             search: "ddg".to_string(),
             mods_off: BTreeSet::new(),
             mods_on: BTreeSet::new(),
@@ -123,6 +159,7 @@ impl Default for Settings {
             layout_options: BTreeMap::new(),
             address_on_top: false,
             sidebar_width: None,
+            chat_width: None,
             restore_tabs: true,
             blocking: true,
             blocked: BTreeSet::from([Category::Ads, Category::Trackers]),
@@ -140,6 +177,10 @@ impl Default for Settings {
             keys: KeyChanges::default(),
             ai_control: false,
             ai_clients: BTreeSet::new(),
+            reader: ReaderLook::default(),
+            chat_with_key: false,
+            chat_model: None,
+            chat_prompts: Vec::new(),
         }
     }
 }
@@ -225,6 +266,47 @@ impl Settings {
             self.ai_clients.insert(name.to_string());
         } else {
             self.ai_clients.remove(name);
+        }
+    }
+
+    /// The prompts the user saved for the chat, in the order they saved
+    /// them.
+    pub fn chat_prompts(&self) -> &[SavedPrompt] {
+        &self.chat_prompts
+    }
+
+    /// Saves `text` as a prompt, named from its first words. A prompt that
+    /// says the same is not saved twice. Gives the name it was saved under.
+    pub fn save_chat_prompt(&mut self, text: &str) -> Option<String> {
+        let text = text.trim();
+        if text.is_empty() {
+            return None;
+        }
+        if let Some(saved) = self.chat_prompts.iter().find(|saved| saved.text == text) {
+            return Some(saved.name.clone());
+        }
+        let name = prompt_name(text);
+        self.chat_prompts.push(SavedPrompt {
+            name: name.clone(),
+            text: text.to_string(),
+        });
+        Some(name)
+    }
+
+    /// Names the prompt at `at` anew. An empty name is not taken.
+    pub fn rename_chat_prompt(&mut self, at: usize, name: &str) {
+        let name = name.trim();
+        if let Some(saved) = self.chat_prompts.get_mut(at)
+            && !name.is_empty()
+        {
+            saved.name = name.chars().take(PROMPT_NAME_AT_MOST).collect();
+        }
+    }
+
+    /// Removes the prompt at `at`.
+    pub fn remove_chat_prompt(&mut self, at: usize) {
+        if at < self.chat_prompts.len() {
+            self.chat_prompts.remove(at);
         }
     }
 
@@ -458,6 +540,27 @@ fn layout_id<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String
     })
 }
 
+/// The longest name of a saved prompt, in characters.
+const PROMPT_NAME_AT_MOST: usize = 40;
+/// How many of its first words name a prompt saved.
+const PROMPT_NAME_WORDS: usize = 5;
+
+/// The name a prompt is saved under: its first words, on one line.
+fn prompt_name(text: &str) -> String {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let whole = words.join(" ");
+    let mut name: String = words[..words.len().min(PROMPT_NAME_WORDS)]
+        .join(" ")
+        .chars()
+        .take(PROMPT_NAME_AT_MOST)
+        .collect();
+    if name != whole {
+        name = name.trim_end_matches(['.', ',', ':', ';', ' ']).to_string();
+        name.push('…');
+    }
+    name
+}
+
 /// Which languages sites are told the user reads, and spelling is checked
 /// in: see [`crate::languages`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -534,6 +637,40 @@ mod tests {
     }
 
     #[test]
+    fn prompts_are_saved_once_named_by_their_first_words() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.save_chat_prompt("  "), None);
+        assert_eq!(
+            settings.save_chat_prompt("Summarize this page in three bullet points, please."),
+            Some("Summarize this page in three…".to_string())
+        );
+        assert_eq!(
+            settings.save_chat_prompt("Translate to French"),
+            Some("Translate to French".to_string())
+        );
+        // The same text again is the prompt already saved.
+        settings.save_chat_prompt("Translate to French");
+        assert_eq!(settings.chat_prompts().len(), 2);
+        settings.rename_chat_prompt(1, "  French ");
+        settings.rename_chat_prompt(1, "");
+        settings.rename_chat_prompt(9, "nothing");
+        assert_eq!(settings.chat_prompts()[1].name, "French");
+        settings.remove_chat_prompt(0);
+        settings.remove_chat_prompt(5);
+        assert_eq!(
+            settings.chat_prompts(),
+            &[SavedPrompt {
+                name: "French".into(),
+                text: "Translate to French".into()
+            }]
+        );
+        // They are kept with the settings.
+        let saved = serde_json::to_string(&settings).expect("JSON");
+        let loaded: Settings = serde_json::from_str(&saved).expect("settings that load");
+        assert_eq!(loaded.chat_prompts(), settings.chat_prompts());
+    }
+
+    #[test]
     fn a_file_from_an_older_version_takes_defaults_for_what_it_lacks() {
         let settings: Settings =
             serde_json::from_str(r#"{ "appearance": "dark" }"#).expect("settings that load");
@@ -541,9 +678,22 @@ mod tests {
             settings,
             Settings {
                 appearance: Appearance::Dark,
+                // A profile from before the archive keeps its tabs.
+                archive_tabs_after: ArchiveAfter::Never,
                 ..Settings::default()
             }
         );
+    }
+
+    #[test]
+    fn a_new_profile_archives_its_tabs_after_a_week_and_an_older_one_never() {
+        assert_eq!(Settings::default().archive_tabs_after, ArchiveAfter::AWeek);
+        let older: Settings = serde_json::from_str("{}").expect("settings that load");
+        assert_eq!(older.archive_tabs_after, ArchiveAfter::Never);
+        // Once saved, the choice is the user's whatever it is.
+        let written = serde_json::to_string(&Settings::default()).expect("written");
+        let read: Settings = serde_json::from_str(&written).expect("read");
+        assert_eq!(read.archive_tabs_after, ArchiveAfter::AWeek);
     }
 
     #[test]
@@ -579,7 +729,8 @@ mod tests {
             frame_of(&settings, &settings.layout),
             Frame {
                 sidebar: Some(Side::Right),
-                top: Top::Address
+                top: Top::Address,
+                autohide: false
             }
         );
         // Without a sidebar the address is at the top already.
@@ -587,7 +738,8 @@ mod tests {
             frame_of(&settings, "layouts/tab-strip"),
             Frame {
                 sidebar: None,
-                top: Top::TabsOverAddress
+                top: Top::TabsOverAddress,
+                autohide: false
             }
         );
         assert!(

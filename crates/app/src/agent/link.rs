@@ -123,9 +123,14 @@ impl Stream {
     }
 }
 
-/// The hello of a client: the secret, and who it is.
-pub fn hello(secret: &str, client: &super::mcp::Client) -> Value {
-    json!({ "hello": { "secret": secret, "client": { "name": client.name, "version": client.version } } })
+/// The hello of a client: the secret, who it is, and for the chat inside
+/// the browser, the token the browser gave the chat it started.
+pub fn hello(secret: &str, client: &super::mcp::Client, chat: Option<&str>) -> Value {
+    let mut hello = json!({ "hello": { "secret": secret, "client": { "name": client.name, "version": client.version } } });
+    if let Some(chat) = chat {
+        hello["hello"]["chat"] = json!(chat);
+    }
+    hello
 }
 
 /// Connects to the browser listening at `endpoint`. `NotFound` when none

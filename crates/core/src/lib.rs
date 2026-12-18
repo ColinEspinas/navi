@@ -6,6 +6,7 @@
 //! what is now true, so all of it is tested without a window.
 
 pub mod address;
+pub mod archive;
 pub mod blocking;
 pub mod built_in;
 pub mod calendar;
@@ -26,6 +27,9 @@ pub mod mods;
 pub mod pages;
 pub mod passwords;
 pub mod permissions;
+pub mod reader;
+pub mod recent_tabs;
+pub mod restyle;
 pub mod search_suggestions;
 pub mod session;
 pub mod settings;
@@ -50,4 +54,4 @@ pub use session::{
     TabIds, place_between,
 };
 pub use settings::Settings;
-pub use space::{SpaceColor, SpaceIcon};
+pub use space::{SpaceColor, SpaceIcon, StorageId};

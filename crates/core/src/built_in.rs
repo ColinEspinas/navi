@@ -12,6 +12,8 @@ pub enum BuiltIn {
     Settings,
     /// The pages the user visited.
     History,
+    /// The tabs that were closed, to bring one back.
+    Archive,
     /// The logins the browser saved.
     Passwords,
     /// The mods: the user's, and the ones the browser comes with.
@@ -41,10 +43,11 @@ pub fn mod_page(url: &str) -> Option<(&str, &str)> {
 }
 
 impl BuiltIn {
-    const ALL: [BuiltIn; 7] = [
+    const ALL: [BuiltIn; 8] = [
         BuiltIn::NewTab,
         BuiltIn::Settings,
         BuiltIn::History,
+        BuiltIn::Archive,
         BuiltIn::Passwords,
         BuiltIn::Mods,
         BuiltIn::PrivacyReport,
@@ -66,6 +69,7 @@ impl BuiltIn {
             BuiltIn::NewTab => "about:newtab",
             BuiltIn::Settings => "about:settings",
             BuiltIn::History => "about:history",
+            BuiltIn::Archive => "about:archive",
             BuiltIn::Passwords => "about:passwords",
             BuiltIn::Mods => "about:mods",
             BuiltIn::PrivacyReport => "about:privacy-report",
@@ -80,6 +84,7 @@ impl BuiltIn {
             BuiltIn::NewTab => "New tab",
             BuiltIn::Settings => "Settings",
             BuiltIn::History => "History",
+            BuiltIn::Archive => "Archived tabs",
             BuiltIn::Passwords => "Passwords",
             BuiltIn::Mods => "Mods",
             BuiltIn::PrivacyReport => "Privacy report",
@@ -98,6 +103,7 @@ mod tests {
         assert_eq!(BuiltIn::of("about:settings"), Some(BuiltIn::Settings));
         assert_eq!(BuiltIn::of(" About:NewTab "), Some(BuiltIn::NewTab));
         assert_eq!(BuiltIn::of("about:history"), Some(BuiltIn::History));
+        assert_eq!(BuiltIn::of("about:archive"), Some(BuiltIn::Archive));
         assert_eq!(BuiltIn::of(BuiltIn::NewTab.url()), Some(BuiltIn::NewTab));
     }
 

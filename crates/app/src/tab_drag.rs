@@ -26,7 +26,10 @@
 //! and they open there as tabs that are not pinned ([`Slots::link_landing`]).
 //!
 //! Something other than a list may take a carried tab too: the mark of a
-//! space takes it to that space ([`taking`]). The list, let go beside, puts
+//! space takes it to that space ([`taking`]), and the favorites make it
+//! one of them. A favorite is carried from the favorites ([`carry`]) and
+//! let go in a list, it leaves them for the tabs of the space shown, where
+//! links let go there would open. The list, let go beside, puts
 //! the tab back in its place, and the tab then goes. The tab carried is
 //! drawn over what would take it, so it turns faint there, showing what is
 //! under it lit.
@@ -36,7 +39,10 @@
 //! is. While it lasts it shows no tooltip, and nothing is under the pointer.
 //! Tabs are all that is carried in the window.
 
-use crate::shell::{Intent, IntentHandler};
+use crate::{
+    favorites_grid::FavoriteAsk,
+    shell::{Intent, IntentHandler},
+};
 use browser_core::{FolderId, TabId};
 use fndn::{
     ActiveTheme as _,
@@ -556,6 +562,22 @@ pub fn taking<E: InteractiveElement>(
         })
 }
 
+/// Has `element` carry `tab` when it is pressed and pulled, as a tab of a
+/// list is, with no list to make room for it: a favorite. `draw` draws it
+/// under the pointer.
+pub fn carry(
+    element: Stateful<Div>,
+    tab: TabId,
+    draw: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
+) -> Stateful<Div> {
+    let draw: Draw = Rc::new(draw);
+    element.on_drag(DraggedTab(tab), move |_, _, _, cx| {
+        cx.set_global(OverTaker(None));
+        let draw = draw.clone();
+        cx.new(|_| CarriedTab { draw })
+    })
+}
+
 /// Draws a tab as it is carried: its list knows how it looks there.
 type Draw = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 
@@ -679,6 +701,8 @@ pub struct TabDrag {
     carried: Option<Carried>,
     /// The tabs travel to their places: see [`travels`].
     travelling: bool,
+    /// Where the rows of the list are.
+    slots: Slots,
 }
 
 impl TabDrag {
@@ -745,6 +769,7 @@ impl TabDrag {
             kept,
             carried,
             travelling,
+            slots: slots.clone(),
         }
     }
 
@@ -846,6 +871,7 @@ impl TabDrag {
         on_intent: IntentHandler,
         place: Place,
     ) -> E {
+        let (strangers, slots, asks) = (self.kept.clone(), self.slots.clone(), on_intent.clone());
         let kept = self.kept.clone();
         let carried = self.carried;
         let let_go = Rc::new(move |window: &mut Window, cx: &mut App| {
@@ -868,7 +894,16 @@ impl TabDrag {
         // the button let go, which is all GPUI tells of it.
         list.on_drop::<DraggedTab>({
             let let_go = let_go.clone();
-            move |_, window, cx| let_go(window, cx)
+            move |dragged, window, cx| {
+                // A tab this list did not hold is a favorite, carried from
+                // the favorites: it joins the list where links would open.
+                if strangers.read(cx).held.is_none() {
+                    let at = slots.link_landing(window.mouse_position());
+                    let ask = FavoriteAsk::Remove(dragged.0, at.map(|at| at.position));
+                    return asks(Intent::Favorite(ask), window, cx);
+                }
+                let_go(window, cx)
+            }
         })
         .on_mouse_up_out(MouseButton::Left, {
             let kept = self.kept.clone();

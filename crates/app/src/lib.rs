@@ -11,12 +11,14 @@ mod agent;
 mod app_links;
 mod app_menu;
 mod appearance;
+mod archive_page;
 mod author_guides;
 mod blocking;
 mod blocking_figures;
 mod blocking_panel;
 mod browser;
 mod built_in_page;
+mod chat;
 mod cli;
 mod command_bar;
 mod context_menu;
@@ -26,6 +28,7 @@ mod downloads_page;
 mod downloads_panel;
 mod extensions_panel;
 mod failed_page;
+mod favorites_grid;
 mod find_bar;
 mod history_page;
 mod keys;
@@ -43,6 +46,7 @@ mod mods_watch;
 mod navigation;
 mod new_tab_page;
 mod page_area;
+mod page_calls;
 mod page_menu;
 mod pages;
 mod password_prompt;
@@ -54,6 +58,8 @@ mod privacy_report_page;
 mod profile;
 mod profile_mods;
 mod quitting;
+mod reader;
+mod restyle_panel;
 mod safe_mode;
 mod search_suggestions;
 mod setting_row;
@@ -71,6 +77,7 @@ mod tab_drag;
 mod tab_face;
 mod tab_menu;
 mod tab_strip;
+mod tab_switcher;
 mod top_bar;
 mod update_button;
 mod updating;
@@ -282,6 +289,12 @@ fn start(
         }
         Err(error) => return Err(error.into()),
     };
+    // The browser holds its profile alone now. What a separate space left
+    // behind that no space keeps, deleted while the engine held its files
+    // in the last run, goes before any page opens.
+    if let Some(kept) = profile.kept_storages() {
+        engine::sweep_storages(&profile.engine_directory(), &kept);
+    }
 
     let opened = browser::Opened {
         profile,
@@ -360,13 +373,25 @@ async fn drive_engine(
                 Some(Event::Fetched(fetch, result)) => {
                     cx.update(|cx| browser::fetched(&browser, fetch, result, cx));
                 }
-                // Only the views of mods send requests of their own.
+                // The views of mods and the chat send requests of their own.
                 Some(Event::Answered(fetch, result)) => {
-                    cx.update(|cx| mod_view::answered(fetch, result, cx));
+                    if !chat::answered(fetch, &result) {
+                        cx.update(|cx| mod_view::answered(fetch, result, cx));
+                    }
                 }
-                // Only the tools of AI agents call the developer tools.
+                // Only the chat's requests are streamed.
+                Some(Event::Received(fetch, status, bytes)) => {
+                    chat::received(fetch, status, bytes);
+                }
+                // The tools of AI agents call the developer tools, and so
+                // do the restyle panel and reader view, under numbers of
+                // their own.
                 Some(Event::DevToolsAnswered(call, result)) => {
-                    agent::driver::answered(call, result);
+                    if page_calls::is_ours(call) {
+                        page_calls::answered(call, result);
+                    } else {
+                        agent::driver::answered(call, result);
+                    }
                 }
                 None => break,
             },
