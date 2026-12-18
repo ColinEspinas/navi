@@ -1616,9 +1616,11 @@ impl Session {
         let Some(space) = self.space(id) else {
             return;
         };
-        match space.active {
-            Some(active) => self.activate(active),
-            None => self.shown = id,
+        let active = space.active;
+        // Shown first: a favorite is gone to in the space shown.
+        self.shown = id;
+        if let Some(active) = active {
+            self.activate(active);
         }
     }
 

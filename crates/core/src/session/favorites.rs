@@ -237,8 +237,20 @@ mod tests {
         assert_eq!(session.shown_space_id(), work);
         // Home kept it active as well: the same page shows there.
         session.show_space(home);
+        assert_eq!(session.shown_space_id(), home);
         assert_eq!(session.active_id(), Some(tabs[1]));
         assert!(session.tab(tabs[1]).is_some_and(Tab::has_page));
+        // Work, shown again, has it in view, and its other tab gone to
+        // there is its own.
+        let other = session.open("https://work.example/", Placement::End, false);
+        assert_eq!(session.space_of(other), Some(home));
+        session.show_space(work);
+        assert_eq!(session.shown_space_id(), work);
+        assert_eq!(session.active_id(), Some(tabs[1]));
+        assert_eq!(session.tabs().len(), 0);
+        session.show_space(home);
+        assert_eq!(session.shown_space_id(), home);
+        assert_eq!(session.tabs().len(), 2);
     }
 
     #[test]
