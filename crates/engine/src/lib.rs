@@ -293,6 +293,13 @@ pub const EXTENSIONS_PAGE: &str = "chrome://extensions";
 /// The Chrome Web Store, where extensions are added from.
 pub const WEB_STORE: &str = "https://chromewebstore.google.com/category/extensions";
 
+/// Whether `url` is a page of the Chrome Web Store. Where extensions do not
+/// run ([`EXTENSIONS`]), the store still offers to add them: the user is to
+/// be told before they try.
+pub fn is_web_store(url: &str) -> bool {
+    extensions::is_web_store(url)
+}
+
 /// An extension the user added.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Extension {
@@ -1083,6 +1090,11 @@ pub enum PageEvent {
     /// The page has the keyboard and the application did not give it: the
     /// user pressed in the page while something else had the keys.
     TookKeyboard,
+    /// The user agreed, on a page of the Chrome Web Store, to add an
+    /// extension where extensions do not run ([`EXTENSIONS`] is false): it
+    /// was not fetched, and nothing was added. The store may say nothing
+    /// of it, or that it failed: the user is the application's to tell.
+    ExtensionRefused,
     /// The page takes the whole screen, as a video does when asked to, or
     /// gives it back. The page does not resize anything itself: it fills the
     /// area the application gives it, which is the application's to make as

@@ -2919,7 +2919,17 @@ wrap_download_handler! {
                 .map(|frame| CefString::from(&frame.url()).to_string())
                 .unwrap_or_default();
             if extensions::is_from_web_store(&CefString::from(&item.original_url()).to_string(), &page_url) {
-                log::debug!("the extension asked in {page_url} is left to Chrome to add");
+                if crate::EXTENSIONS {
+                    log::debug!("the extension asked in {page_url} is left to Chrome to add");
+                } else {
+                    // The user agreed in Chrome's dialog, and nothing would
+                    // run what comes. Left to CEF, the package is not
+                    // fetched: a page in Alloy's style, the only style
+                    // where extensions do not run, cancels a download it is
+                    // not told where to put.
+                    log::info!("the extension asked in {page_url} is not added: extensions do not run here");
+                    send_page(self.page, PageEvent::ExtensionRefused);
+                }
                 return 0;
             }
             let id = DownloadId(item.id());

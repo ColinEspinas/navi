@@ -64,7 +64,12 @@ const ICON_SIZE: u32 = 32;
 /// Chrome Web Store: Chrome is left to fetch and add it. Any other file, an
 /// extension from another site among them, is downloaded as a file.
 pub fn is_from_web_store(first_url: &str, page_url: &str) -> bool {
-    first_url.starts_with(WEB_STORE_DOWNLOADS) && page_url.starts_with(WEB_STORE)
+    first_url.starts_with(WEB_STORE_DOWNLOADS) && is_web_store(page_url)
+}
+
+/// Whether `url` is a page of the Chrome Web Store.
+pub fn is_web_store(url: &str) -> bool {
+    url.starts_with(WEB_STORE)
 }
 
 /// The extensions the user added, from the profile's preferences. On the
@@ -321,6 +326,20 @@ mod tests {
         ] {
             assert!(!is_from_web_store(other, store), "{other}");
         }
+    }
+
+    #[test]
+    fn the_web_store_is_told_by_its_address() {
+        assert!(is_web_store(crate::WEB_STORE));
+        assert!(is_web_store(
+            "https://chromewebstore.google.com/detail/bitwarden/nngceckbapebfimnlniiiahkandclblb"
+        ));
+        assert!(!is_web_store(
+            "https://chromewebstore.google.com.example.com/"
+        ));
+        assert!(!is_web_store(
+            "https://example.com/?chromewebstore.google.com/"
+        ));
     }
 
     fn settings() -> Json {

@@ -312,4 +312,11 @@ Extensions are Chrome's, kept in the profile's storage
 - **macOS.** CEF cannot make a browser in Chrome's style inside an
   `NSView` (CEF issue 3294), so pages stay in Alloy's style there and no
   extension runs: `engine::EXTENSIONS` is false, and neither the button
-  nor the command is offered.
+  nor the command is offered. The store still offers to add them, and
+  Chrome's dialog still asks: the shell tells the user over the page as a
+  tab comes to the store (`shell::web_store`). If they agree in the dialog
+  anyway, the package reaches the download handler as on Windows and is
+  left to CEF, which cancels it for a page in Alloy's style; the page is
+  told `PageEvent::ExtensionRefused`, and the shell says nothing was added.
+  All of it hangs on `engine::EXTENSIONS`, and goes once pages there are in
+  Chrome's style.

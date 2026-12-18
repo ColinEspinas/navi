@@ -157,6 +157,7 @@ mod tab_carry;
 mod tab_names;
 mod translation;
 mod web_panels;
+mod web_store;
 mod welcoming;
 mod windows;
 
@@ -817,6 +818,8 @@ pub struct Shell {
     downloads_open: bool,
     /// The extensions, and their panel.
     extensions: Extensions,
+    /// The tabs on the Chrome Web Store, where extensions do not run.
+    web_store_visits: web_store::WebStoreVisits,
     /// The tab whose page has the whole screen, for a video for instance.
     full_screen: Option<TabId>,
     /// The user gave the whole screen to what is in view, whichever tab
@@ -1276,6 +1279,7 @@ impl Shell {
             downloading: HashMap::new(),
             downloads_open: false,
             extensions: Extensions::default(),
+            web_store_visits: web_store::WebStoreVisits::default(),
             full_screen: None,
             screen_given: false,
             window_filled: false,
@@ -2636,6 +2640,7 @@ impl Shell {
         self.reader_page_event(tab, &event, cx);
         self.translation_page_event(tab, &event, cx);
         self.helping_page_event(tab, &event);
+        self.web_store_page_event(tab, &event, cx);
         if self.login_event(tab, private, &event, window, cx)
             || self.form_event(tab, private, &event, window, cx)
         {
@@ -2649,6 +2654,8 @@ impl Shell {
             | PageEvent::FormFieldEntered { .. }
             | PageEvent::FormFieldLeft
             | PageEvent::FormSent { .. } => {}
+            // Heard above, by `web_store_page_event`.
+            PageEvent::ExtensionRefused => {}
             PageEvent::Title(title) => {
                 // Where a private tab goes is not written down.
                 if !private {
