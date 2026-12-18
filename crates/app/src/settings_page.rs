@@ -49,7 +49,7 @@ use browser_core::{
 use choices::{Choices, window_picture};
 use fndn::{
     ActiveTheme as _, Button, ButtonSize, ButtonVariant, Collapsible, GlideList, Icon, IconName,
-    InputGroup, Mode, ScrollArea, SegmentedControl, Select, Shape, Switch, TextField, tokens,
+    InputGroup, Mode, ScrollArea, SegmentedControl, Select, Shape, Switch, Tabs, TextField, tokens,
 };
 use gpui::{
     AnyElement, App, ClickEvent, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
@@ -1491,6 +1491,23 @@ impl RenderOnce for SettingsPage {
             .pb(px(48.))
             .children(cards);
         let (content, side) = if narrow {
+            // Above the cards, the sections are fndn's tabs, in a row: a
+            // list of them would push the cards down a screen.
+            let at = Section::ALL
+                .iter()
+                .position(|listed| *listed == section)
+                .unwrap_or(0);
+            let tabs = Section::ALL.into_iter().fold(
+                Tabs::new("settings-section-tabs", at).on_change({
+                    let on_intent = self.on_intent.clone();
+                    move |to, window, cx| {
+                        if let Some(shown) = Section::ALL.get(to) {
+                            on_intent(Intent::ShowSettingsSection(*shown), window, cx);
+                        }
+                    }
+                }),
+                |tabs, shown| tabs.tab(shown.label()),
+            );
             let content = div()
                 .flex()
                 .flex_col()
@@ -1498,7 +1515,14 @@ impl RenderOnce for SettingsPage {
                 .px(px(built_in_page::COLUMN_MARGIN))
                 .pt(px(TOP))
                 .gap(px(tokens::SPACE_4))
-                .child(side)
+                .child(
+                    div()
+                        .h(px(TITLE_HEIGHT))
+                        .text_size(px(tokens::TEXT_XL))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("Settings"),
+                )
+                .child(tabs)
                 .child(column);
             (content, None)
         } else {
