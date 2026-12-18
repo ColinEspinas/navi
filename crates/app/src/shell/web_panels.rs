@@ -557,8 +557,16 @@ impl Shell {
         }
     }
 
-    /// Opens the menu of the panel `id`, at `at` in the window.
-    fn open_web_panel_menu(&mut self, id: u64, at: Point<Pixels>, cx: &mut Context<Self>) {
+    /// Opens the menu of the panel `id`, at `at` in the window. It settles
+    /// the shell, which leaves the pages the pointer no more: the menu lies
+    /// over the panel's page, which would otherwise take its clicks.
+    fn open_web_panel_menu(
+        &mut self,
+        id: u64,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let panels = &self.browser.read(cx).settings().web_panels;
         let Some(panel) = panels.get(id) else {
             return;
@@ -581,7 +589,7 @@ impl Shell {
             ],
             highlighted: None,
         });
-        cx.notify();
+        self.settle(window, cx);
     }
 
     /// Whether the menu about the panel `id` has nothing left to be about.
@@ -810,7 +818,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (hovered, on_hover) = motion::hover("web-panel-edge", window, cx);
-        let grip = crate::resize_grip::grip(true, hovered, resizing, cx);
+        let grip = fndn::SplitterHandle::upright(hovered, resizing);
         div()
             .id("web-panel-edge")
             .flex_none()
@@ -820,7 +828,7 @@ impl Shell {
             .bg(crate::material::canvas(cx))
             .cursor_col_resize()
             .on_hover(on_hover)
-            .children(grip)
+            .child(grip)
             .on_drag(PanelEdge, |_, _, _, cx| cx.new(|_| Empty))
             .on_click(cx.listener(|shell, event: &gpui::ClickEvent, _, cx| {
                 if event.click_count() == 2 {
@@ -891,8 +899,10 @@ impl Shell {
                         }
                     });
                 let shell = shell.clone();
-                context_menu::asking(tile, under_menu, move |at, _, cx| {
-                    let _ = shell.update(cx, |shell, cx| shell.open_web_panel_menu(id, at, cx));
+                context_menu::asking(tile, under_menu, move |at, window, cx| {
+                    let _ = shell.update(cx, |shell, cx| {
+                        shell.open_web_panel_menu(id, at, window, cx)
+                    });
                 })
                 .into_any_element()
             })
