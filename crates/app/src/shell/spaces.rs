@@ -195,8 +195,10 @@ impl Shell {
                     else {
                         return self.settle(window, cx);
                     };
-                    self.keep_apart(space, &chosen.apart, cx);
+                    // Shown first: what the user is told of it is told
+                    // there.
                     self.session.show_space(space);
+                    self.keep_apart(space, &chosen.apart, cx);
                     // A space starts with no tab: the user is ready to go
                     // somewhere in it.
                     return self.open_bar(Listing::Places, window, cx);

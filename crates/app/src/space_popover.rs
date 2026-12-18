@@ -586,7 +586,7 @@ impl SpacePopover {
                         div()
                             .text_size(px(tokens::TEXT_XS))
                             .text_color(palette.ink_2)
-                            .child("Its own cookies and site data, apart from other spaces"),
+                            .child("Cookies and site data of its own"),
                     ),
             )
             .child(switch);
