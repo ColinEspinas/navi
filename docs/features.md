@@ -904,6 +904,18 @@ one: nothing goes through a terminal. The settings change only once the
 user is signed in. The dialog closes with Escape, Cancel or its close
 button, which stop the tool, and not with a click outside it.
 
+The tools, and Claude Code for the chat, are found where the user's
+terminal finds them. On macOS an application opened from the Dock or the
+Finder is given only the system's folders, so Navi asks the user's login
+shell (`$SHELL -ilc`) for its `PATH` once as it starts, away from the
+window, and runs the tools with it: a `bw` installed through npm under nvm
+finds its `node`. The shell has `NAVI_READING_PATH=1` set, for startup files
+that would rather skip slow work then. A shell that fails or takes more
+than five seconds leaves Navi's own `PATH`, with `/opt/homebrew/bin`,
+`/usr/local/bin`, `~/.local/bin`, `~/.volta/bin`, `~/.asdf/shims` and
+`~/.cargo/bin` after it. On Windows every program gets the user's `PATH`,
+and Navi's own is used.
+
 - 1Password: through `op`. The dialog asks for the account's sign-in
   address, email, Secret Key and password the first time, and for the
   password after that; the session `op` answers with stays in memory, goes

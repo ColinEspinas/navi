@@ -49,7 +49,8 @@ that they can see it on the Mods page. \
 Answer in short Markdown: a few sentences, lists where they help. Say what you did and what you found, \
 plainly, without preamble.";
 
-/// Where Claude Code is, looked for on the `PATH`, then where its
+/// Where Claude Code is, looked for on the `PATH` of the user's shell as
+/// far as it is read (see [`crate::user_path`]), then where its
 /// installers put it.
 pub fn find() -> Option<PathBuf> {
     let names: &[&str] = if cfg!(windows) {
@@ -59,20 +60,17 @@ pub fn find() -> Option<PathBuf> {
     };
     let home =
         std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
-    let mut folders: Vec<PathBuf> = std::env::var_os("PATH")
-        .map(|path| std::env::split_paths(&path).collect())
-        .unwrap_or_default();
+    // Not waited for: the chat looks from the window. Before the shell
+    // answered, the PATH has the folders of Homebrew already.
+    let mut folders: Vec<PathBuf> = std::env::split_paths(&crate::user_path::path_now()).collect();
     if let Some(home) = &home {
         folders.push(home.join(".local").join("bin"));
         folders.push(home.join(".claude").join("local"));
     }
-    if cfg!(windows) {
-        if let Some(app_data) = std::env::var_os("APPDATA") {
-            folders.push(PathBuf::from(app_data).join("npm"));
-        }
-    } else {
-        folders.push("/opt/homebrew/bin".into());
-        folders.push("/usr/local/bin".into());
+    if cfg!(windows)
+        && let Some(app_data) = std::env::var_os("APPDATA")
+    {
+        folders.push(PathBuf::from(app_data).join("npm"));
     }
     folders
         .iter()
@@ -177,6 +175,8 @@ impl Running {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        // Claude Code installed through npm is a script that `node` runs.
+        crate::user_path::give(&mut command, &crate::user_path::path_now());
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt as _;
