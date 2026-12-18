@@ -3929,6 +3929,21 @@ mod tests {
     }
 
     #[test]
+    fn another_space_is_renamed_and_marked_without_being_shown() {
+        let (mut session, spaces, _) = session_of_spaces(&[&["a"], &["b"]]);
+        session.rename_space(spaces[1], "Work");
+        session.mark_space(spaces[1], SpaceIcon::Code, Some(SpaceColor::Blue));
+        assert_eq!(session.shown_space_id(), spaces[0]);
+        assert_eq!(urls(&session), ["a"]);
+        let work = session.space(spaces[1]).expect("the space is there");
+        assert_eq!(
+            (work.name(), work.icon(), work.color()),
+            ("Work", SpaceIcon::Code, Some(SpaceColor::Blue))
+        );
+        assert_eq!(session.shown_space().name(), "Home");
+    }
+
+    #[test]
     fn showing_a_space_lists_its_tabs_and_its_active_tab() {
         let (mut session, spaces, tabs) = session_of_spaces(&[&["a", "b"], &["c", "d"]]);
         session.activate(tabs[0][0]);

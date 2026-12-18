@@ -1,5 +1,6 @@
 //! The card that names a space and gives it its mark: for a new space,
-//! before it is made, and for the space shown, to change it.
+//! before it is made, and for a space there is, to change it: the space
+//! shown, or the one whose mark's menu asked for it.
 //!
 //! It is fndn's popover, standing by the button that opened it: the button
 //! that makes a space, or the space's own mark. The command bar opens it
