@@ -5019,8 +5019,10 @@ impl Render for Shell {
                 let page_height = window.viewport_size().height - px(top + GUTTER);
                 let from_top = px(top) + page_height * new_tab_page::FIELD_FROM_TOP;
                 // The bar is in the middle of the page, whatever is beside it.
+                // A mini window has no sidebar, whatever the layout.
+                let mini = self.mini.is_on();
                 let beside = |side: Side| match docked {
-                    Some(at) if at == side => {
+                    Some(at) if at == side && !mini => {
                         px(Sidebar::width(self.sidebar_folded, sidebar_width) + tokens::SPACE_4)
                     }
                     _ => px(GUTTER + tokens::SPACE_4),
