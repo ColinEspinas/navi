@@ -1398,6 +1398,10 @@ mod tests {
         // Off until the user turns summaries on; the peek's head has its
         // button.
         Command::SummarizePeek,
+        // Vivaldi has none for its sessions.
+        Command::SaveSession,
+        Command::OpenSession,
+        Command::ShowSessions,
     ];
 
     #[test]

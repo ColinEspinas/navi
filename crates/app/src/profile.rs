@@ -204,6 +204,15 @@ impl Profile {
         self.save("archive.json", archive);
     }
 
+    /// The tabs the user saved under a name, or none.
+    pub fn load_saved_sessions(&self) -> browser_core::saved_sessions::SavedSessions {
+        self.load("sessions.json").unwrap_or_default()
+    }
+
+    pub fn save_saved_sessions(&self, sessions: &browser_core::saved_sessions::SavedSessions) {
+        self.save("sessions.json", sessions);
+    }
+
     /// What the user decided about what sites may do, or nothing.
     pub fn load_permissions(&self) -> Permissions {
         self.load("permissions.json").unwrap_or_default()

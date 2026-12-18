@@ -67,6 +67,7 @@ use std::{
 
 mod clearing;
 mod helping;
+mod put_aside;
 pub use clearing::cleared;
 
 /// How long the browser waits, as it quits, for the icons of sites to be
@@ -237,6 +238,8 @@ pub struct Browser {
     app_icons: HashMap<AppId, Arc<Image>>,
     /// The AI tools that reach the browser through `navi mcp`.
     agent: crate::agent::Agent,
+    /// The saved sessions, and the main window closed last.
+    put_aside: put_aside::PutAside,
 }
 
 impl EventEmitter<BrowserEvent> for Browser {}
@@ -312,6 +315,7 @@ impl Browser {
             apps: profile.load_apps(),
             history_unsaved: false,
             archive: profile.load_archive(),
+            put_aside: put_aside::PutAside::open(&profile),
             archive_unsaved: false,
             archive_revision: 0,
             visits_revision: 0,
@@ -1951,13 +1955,20 @@ pub fn open_in_main_window(browser: &Entity<Browser>, urls: Vec<String>, cx: &mu
 }
 
 /// Runs `command` in the main window, which comes forward: a command a
-/// mini window has no use for, about tabs or the browser's own pages.
+/// mini window has no use for, about tabs or the browser's own pages. With
+/// the main window closed, reopening what was closed reopens it.
 pub fn run_in_main_window(browser: &Entity<Browser>, command: Command, cx: &mut App) {
-    if let Some(handle) = browser.read(cx).main_window() {
-        let _ = handle.update(cx, |shell, window, cx| {
-            window.activate_window();
-            shell.run(command, window, cx);
-        });
+    match browser.read(cx).main_window() {
+        Some(handle) => {
+            let _ = handle.update(cx, |shell, window, cx| {
+                window.activate_window();
+                shell.run(command, window, cx);
+            });
+        }
+        None if command == Command::ReopenClosedTab => {
+            Browser::reopen_closed_window(browser, cx);
+        }
+        None => {}
     }
 }
 

@@ -12,9 +12,9 @@ use browser_core::{
     calendar::{Clock, Period},
 };
 use fndn::{
-    ActiveTheme as _, Button, ButtonSize, ButtonVariant, Column, EmptyState, EmptyStateSize, Icon,
-    IconName, InputGroup, Menu, MenuItem, PageHeader, Select, Shape, Table, TextField,
-    TextFieldEvent, tokens,
+    ActiveTheme as _, Button, ButtonSize, ButtonVariant, Card, CardBody, Column, EmptyState,
+    EmptyStateSize, Icon, IconName, InputGroup, Menu, MenuItem, PageHeader, Select, Shape, Table,
+    TextField, TextFieldEvent, tokens,
 };
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FontWeight, Image,
@@ -40,6 +40,30 @@ pub enum HistoryPageEvent {
     Clear,
     /// Show the tabs the archive keeps.
     ShowArchive,
+    /// Reopen this, of what was closed.
+    Reopen(Reopen),
+}
+
+/// What of the recently closed is reopened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reopen {
+    /// The tab of the window closed this many tabs before the last one.
+    Tab(usize),
+    /// The main window closed last.
+    Window,
+}
+
+/// One row of what was closed, as the page lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ClosedRow {
+    /// A tab of the window, as [`Reopen::Tab`] names it.
+    Tab {
+        back: usize,
+        label: String,
+        url: String,
+    },
+    /// The main window: "Window · 3 tabs", and the names of its spaces.
+    Window { label: String, spaces: String },
 }
 
 pub struct HistoryPage {
@@ -52,6 +76,8 @@ pub struct HistoryPage {
     clock: Clock,
     /// The rows the table shows: what of the history is left once narrowed.
     rows: Rc<[Row]>,
+    /// What was closed and can be reopened, the last first.
+    closed: Vec<ClosedRow>,
 }
 
 struct Row {
@@ -79,7 +105,95 @@ impl HistoryPage {
             icons: SiteIcons::default(),
             clock,
             rows: Rc::new([]),
+            closed: Vec::new(),
         }
+    }
+
+    /// Shows what was closed and can be reopened, the last first.
+    pub fn show_closed(&mut self, closed: Vec<ClosedRow>, cx: &mut Context<Self>) {
+        if self.closed != closed {
+            self.closed = closed;
+            cx.notify();
+        }
+    }
+
+    /// The list of what was closed: the main window, the tabs of this one.
+    fn closed_card(&self, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors();
+        let last = self.closed.len().saturating_sub(1);
+        let rows = self.closed.iter().enumerate().map(|(place, row)| {
+            let (reopen, icon, label, about) = match row {
+                ClosedRow::Tab { back, label, url } => {
+                    let site = address::site_of(url);
+                    let icon = match self.icons.get(site) {
+                        Some(icon) => img(icon.clone())
+                            .flex_none()
+                            .size(px(SITE_ICON))
+                            .rounded(px(3.))
+                            .object_fit(ObjectFit::Contain)
+                            .into_any_element(),
+                        None => Icon::new(IconName::Globe)
+                            .size(px(SITE_ICON))
+                            .color(colors.ink_3)
+                            .into_any_element(),
+                    };
+                    (Reopen::Tab(*back), icon, label.clone(), site.to_string())
+                }
+                ClosedRow::Window { label, spaces } => (
+                    Reopen::Window,
+                    Icon::new(IconName::AppWindow)
+                        .size(px(SITE_ICON))
+                        .color(colors.ink_2)
+                        .into_any_element(),
+                    label.clone(),
+                    spaces.clone(),
+                ),
+            };
+            let emit = move |cx: &mut Context<Self>| cx.emit(HistoryPageEvent::Reopen(reopen));
+            CardBody::new()
+                .divided(place < last)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(tokens::SPACE_3))
+                        .child(icon)
+                        .child(
+                            div()
+                                .id(("closed-link", place))
+                                .min_w_0()
+                                .truncate()
+                                .cursor_pointer()
+                                .hover(|title| title.underline())
+                                .on_click(cx.listener(move |_, _, _, cx| emit(cx)))
+                                .child(label),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(tokens::TEXT_XS))
+                                .text_color(colors.ink_2)
+                                .child(about),
+                        )
+                        .child(
+                            Button::new(("reopen-closed", place))
+                                .icon(IconName::ArrowCounterClockwise)
+                                .variant(ButtonVariant::Ghost)
+                                .size(ButtonSize::Xs)
+                                .shape(Shape::Rounded)
+                                .muted()
+                                .tooltip("Reopen", None::<SharedString>)
+                                .on_click(cx.listener(move |_, _, _, cx| emit(cx))),
+                        ),
+                )
+                .into_any_element()
+        });
+        Card::new()
+            .title("Recently closed")
+            .children(rows.collect::<Vec<_>>())
+            .into_any_element()
     }
 
     /// Shows the history and the icons of its sites as they are at
@@ -230,6 +344,11 @@ impl Render for HistoryPage {
                 .into_any_element()
         };
 
+        // What was closed stands over the pages visited, while nothing is
+        // looked for.
+        let looking = !self.search.read(cx).text().trim().is_empty();
+        let closed = (!self.closed.is_empty() && !looking).then(|| self.closed_card(cx));
+
         div()
             .flex()
             .flex_col()
@@ -248,6 +367,7 @@ impl Render for HistoryPage {
                     .py(px(32.))
                     .gap(px(tokens::SPACE_4))
                     .child(header)
+                    .children(closed)
                     .child(filters)
                     .child(list),
             )
