@@ -29,8 +29,9 @@ use gpui::{
 };
 use std::cell::Cell;
 
-/// The narrowest a divider lets a pane be.
-const LEAST_WIDTH: f32 = 240.;
+/// The narrowest a divider lets a pane be, and the narrowest a web panel
+/// and the chat beside it make the page area.
+pub(super) const LEAST_WIDTH: f32 = 240.;
 /// The shortest a divider lets a pane be.
 const LEAST_HEIGHT: f32 = 160.;
 

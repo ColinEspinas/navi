@@ -771,10 +771,13 @@ impl Shell {
         };
         let body = PageArea::new(content, on_area);
         let edge = self.web_panel_edge(resizing, window, cx);
+        // Short of room, it narrows: the page keeps its own (see the page
+        // row in the shell).
         Some(
             div()
                 .flex()
-                .flex_none()
+                .flex_shrink(1.)
+                .min_w_0()
                 .h_full()
                 .when(resizing, |column| column.cursor_col_resize())
                 // The edge follows the pointer, wherever it goes while it is
@@ -793,6 +796,9 @@ impl Shell {
                         .id(("web-panel", id))
                         .flex()
                         .flex_col()
+                        .flex_shrink(1.)
+                        .min_w_0()
+                        .overflow_hidden()
                         .w(px(width))
                         .h_full()
                         .child(head)

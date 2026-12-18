@@ -4828,7 +4828,17 @@ impl Render for Shell {
                 .flex_1()
                 .min_h_0()
                 .when(docked != Some(Side::Left), |row| row.child(gutter()))
-                .child(page)
+                // A web panel and the chat narrow before the page is made
+                // narrower than a pane can be: they never push the strip
+                // out of the window.
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_w(px(split::LEAST_WIDTH))
+                        .h_full()
+                        .child(page),
+                )
                 .children(panel)
                 .children(chat)
                 .children(strip)
