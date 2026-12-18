@@ -242,6 +242,11 @@ impl TabTitles {
                 HashMap::new()
             }
         };
+        log::debug!(
+            "helpers: {} of {} tab titles were given a short name",
+            names.len(),
+            asked.len()
+        );
         for (at, key) in asked.iter().enumerate() {
             self.answers.insert(key.clone(), names.get(&at).cloned());
         }

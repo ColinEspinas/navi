@@ -65,9 +65,11 @@ impl SettingsPage {
             ),
         ];
         card(
-            Group::new().title("Claude helpers").description(
-                "Run on Claude Code or your API key, as the chat does. Never in private tabs.",
-            ),
+            // The header holds a short line beside the title: the rows say
+            // what each helper sends.
+            Group::new()
+                .title("Claude helpers")
+                .description("Use the chat's Claude. Not in private tabs."),
             rows,
         )
         .into_any_element()

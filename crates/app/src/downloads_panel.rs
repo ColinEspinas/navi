@@ -36,6 +36,8 @@ const PANEL_GAP: f32 = 6.;
 const GLYPH: f32 = 20.;
 /// How tall the list grows before it scrolls: about five files.
 const LIST_HEIGHT: f32 = 320.;
+/// The side of the sparkle before a name Claude offers.
+const OFFER_GLYPH: f32 = 12.;
 
 /// One download, as the list shows it.
 struct Row {
@@ -90,40 +92,65 @@ pub fn glyph(name: &str) -> IconName {
 }
 
 /// The better name Claude offers for a saved file whose name says nothing,
-/// as the user asked in the settings: a button that renames it, and one
-/// that keeps the name it has. Nothing is renamed until they press it.
+/// as the user asked in the settings: the name on a line of its own, where
+/// it has the row's width, and under it a button that renames the file and
+/// one that keeps the name it has. Nothing is renamed until they press it.
 fn offered_name(row: &Row, on_intent: &IntentHandler, cx: &App) -> Option<gpui::Div> {
     if row.state != DownloadState::Saved || !row.has_file {
         return None;
     }
     let offered = DownloadNames::offered(row.id, cx)?;
+    let colors = cx.theme().colors();
     let ask = |asked: HelperAsk| {
         let on_intent = on_intent.clone();
         move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
             on_intent(Intent::Helper(asked), window, cx)
         }
     };
+    let quoted = format!("\u{201c}{offered}\u{201d}");
     Some(
         div()
             .flex()
-            .items_center()
+            .flex_col()
             .gap(px(tokens::SPACE_1))
+            .pt(px(tokens::SPACE_1))
             .min_w_0()
             .child(
-                Button::new(("rename-download", row.id as usize))
-                    .label(format!("Rename to \u{201c}{offered}\u{201d}"))
-                    .icon(IconName::Sparkle)
-                    .variant(ButtonVariant::Outline)
-                    .size(ButtonSize::Xs)
-                    .shrinks()
-                    .on_click(ask(HelperAsk::RenameDownload(row.id))),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(tokens::SPACE_1))
+                    .min_w_0()
+                    .text_size(px(tokens::TEXT_XS))
+                    .text_color(colors.ink)
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(colors.ink_3)
+                            .child(Icon::new(IconName::Sparkle).size(px(OFFER_GLYPH))),
+                    )
+                    .child(div().min_w_0().truncate().child(quoted.clone())),
             )
             .child(
-                Button::new(("keep-download-name", row.id as usize))
-                    .label("Keep")
-                    .variant(ButtonVariant::Ghost)
-                    .size(ButtonSize::Xs)
-                    .on_click(ask(HelperAsk::KeepDownloadName(row.id))),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(tokens::SPACE_1))
+                    .child(
+                        Button::new(("rename-download", row.id as usize))
+                            .label("Rename")
+                            .variant(ButtonVariant::Outline)
+                            .size(ButtonSize::Xs)
+                            .tooltip(format!("Rename to {quoted}"), None::<SharedString>)
+                            .on_click(ask(HelperAsk::RenameDownload(row.id))),
+                    )
+                    .child(
+                        Button::new(("keep-download-name", row.id as usize))
+                            .label("Keep name")
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::Xs)
+                            .on_click(ask(HelperAsk::KeepDownloadName(row.id))),
+                    ),
             ),
     )
 }
