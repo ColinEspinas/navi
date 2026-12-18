@@ -34,7 +34,7 @@ use crate::{
     navigation::shortcut,
     shell::{Intent, IntentHandler},
     space_bar::{self, Spaces},
-    tab_drag::{self, Group, Slots, TabDrag},
+    tab_drag::{self, Group, Landed, Row, Slots, TabDrag},
     tab_face::{SITE_ICON, SplitEnd, TOOL, TabFace, tool},
 };
 use browser_core::{Command, Keymap, TabId};
@@ -49,6 +49,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Window, div, point, prelude::FluentBuilder as _,
     px,
 };
+use std::rc::Rc;
 
 /// A tab's height, and the room it keeps at its start and, for its close
 /// button, at its end.
@@ -147,6 +148,26 @@ fn shared_width(room: f32, pinned: f32, others: f32) -> f32 {
     tab_width(room - pinned * (PINNED + GAP), others)
 }
 
+/// The position among all the tabs of its space that `tab`, let go at `to`
+/// among the tabs the strip shows, moves to: before the tab it took the
+/// place of, or after the last. `positions` are the tabs the strip shows,
+/// each with its position among all.
+fn among_all(positions: &[(TabId, usize)], tab: TabId, to: usize) -> usize {
+    let from = positions
+        .iter()
+        .find(|(id, _)| *id == tab)
+        .map_or(0, |(_, position)| *position);
+    let others: Vec<usize> = positions
+        .iter()
+        .filter(|(id, _)| *id != tab)
+        .map(|(_, position)| position - usize::from(*position > from))
+        .collect();
+    match others.get(to) {
+        Some(position) => *position,
+        None => others.last().map_or(0, |last| last + 1),
+    }
+}
+
 /// Where the tabs are for a drag when the others are `width` wide: the
 /// `pinned` ones from the start of the strip, then the `others`.
 fn groups(pinned: usize, others: usize, width: f32) -> Vec<Group> {
@@ -203,7 +224,17 @@ impl RenderOnce for TabStrip {
         // The order the tabs are in, which a drag changes only when its tab
         // is let go.
         let order: Vec<TabId> = tabs.iter().map(|tab| tab.id).collect();
+        let rows: Vec<Row> = order.iter().copied().map(Row::Tab).collect();
         let pinned = tabs.iter().filter(|tab| tab.pinned).count();
+        // Where each tab is among those of its space, some pinned ones a
+        // closed folder holds being left out of the strip.
+        let positions: Vec<(TabId, usize)> =
+            tabs.iter().map(|tab| (tab.id, tab.position)).collect();
+        let others_from = tabs
+            .iter()
+            .find(|tab| !tab.pinned)
+            .or(tabs.last())
+            .map_or(0, |tab| tab.position + usize::from(tab.pinned));
         // Each space has its own strip: going to another changes all of it
         // at once, and its tabs turn in.
         let turn = spaces.as_ref().map_or(space_bar::Turn::STILL, |spaces| {
@@ -257,8 +288,10 @@ impl RenderOnce for TabStrip {
             axis: Axis::Horizontal,
             scroll: scroll.clone(),
             groups: groups(pinned, order.len() - pinned, shared),
+            others_from,
+            onto: None,
         };
-        let drag = TabDrag::of("strip-drag", &order, &slots, window, cx);
+        let drag = TabDrag::of("strip-drag", &rows, &slots, window, cx);
         link_drop::keep_list(&slots);
         let link_line = links_over.as_ref().and_then(|links| {
             let landing = slots.link_landing(links.pointer)?;
@@ -272,7 +305,7 @@ impl RenderOnce for TabStrip {
                 cx,
             ))
         });
-        drag.arrange(&mut tabs, |tab| (!tab.leaving).then_some(tab.item.id));
+        drag.arrange(&mut tabs, |tab| !tab.leaving);
 
         let mut left = 0.;
         let mut pill = None;
@@ -355,7 +388,11 @@ impl RenderOnce for TabStrip {
                 div().flex_none().relative().left(px(offset)).child(tab)
             }))
             .children(link_line);
-        let list = drag.landing_on(list, on_intent.clone());
+        let place = Rc::new(move |landed: Landed| match landed {
+            Landed::Moved { tab, to } => Some(Intent::MoveTab(tab, among_all(&positions, tab, to))),
+            landed => landed.as_tabs(),
+        });
+        let list = drag.landing_on(list, on_intent.clone(), place);
 
         let open = {
             let on_intent = on_intent.clone();
@@ -602,6 +639,21 @@ fn strip_tab(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tab_moved_in_the_strip_lands_among_all_the_tabs_where_it_was_let_go() {
+        let tab = |id| TabId::from_u64(id);
+        // The strip shows the tabs at 0, 3, 4 and 5: two pinned ones in a
+        // closed folder are left out.
+        let shown = [(tab(1), 0), (tab(4), 3), (tab(5), 4), (tab(6), 5)];
+        // The first moved to the third place of the strip: before the tab
+        // at 5, which is at 4 without it.
+        assert_eq!(among_all(&shown, tab(1), 2), 4);
+        // The last moved to the second place: before the tab at 3.
+        assert_eq!(among_all(&shown, tab(6), 1), 3);
+        // To the end: after the last.
+        assert_eq!(among_all(&shown, tab(4), 3), 5);
+    }
 
     #[test]
     fn tabs_share_the_room_between_a_widest_and_a_narrowest() {

@@ -104,6 +104,9 @@ pub enum Command {
     /// Deletes the space shown and closes its tabs, asking first when it
     /// has some. The last space stays.
     DeleteSpace,
+    /// Makes a folder at the end of the pinned tabs of the space shown,
+    /// and asks for its name.
+    NewFolder,
     /// Fills the login form the user was last in, in the page in view,
     /// with a login saved for its origin: the list of them opens under the
     /// field, to choose from.
@@ -144,6 +147,7 @@ impl Command {
         Command::NewSpace,
         Command::RenameSpace,
         Command::DeleteSpace,
+        Command::NewFolder,
         Command::EditAddress,
         Command::CopyAddress,
         Command::Print,
@@ -249,6 +253,7 @@ impl Command {
             Command::NewSpace => "New space",
             Command::RenameSpace => "Rename space",
             Command::DeleteSpace => "Delete space",
+            Command::NewFolder => "New folder",
             Command::FillPassword => "Fill password",
             Command::ShowPasswords => "Passwords",
             Command::ShowMods => "Mods",

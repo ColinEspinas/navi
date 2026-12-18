@@ -1191,6 +1191,7 @@ mod tests {
         Command::NewSpace,
         Command::RenameSpace,
         Command::DeleteSpace,
+        Command::NewFolder,
         Command::ShowPasswords,
         Command::ShowMods,
         Command::ShowPrivacyReport,

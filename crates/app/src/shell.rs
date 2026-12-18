@@ -114,6 +114,7 @@ use std::{
     time::Duration,
 };
 
+mod folders;
 mod invoking;
 mod logins;
 mod spaces;
@@ -325,6 +326,8 @@ pub enum Intent {
     ChooseAnswer(Choice),
     /// Open the menu of this tab, at this place of the window.
     OpenTabMenu(TabId, Point<Pixels>),
+    /// Something about the folders of the pinned tabs.
+    Folder(crate::sidebar_folders::FolderAsk),
     /// Open the menu of the window's spaces, at this place of the window.
     OpenSpacesMenu(Point<Pixels>),
     /// Move this tab to this space, after the tabs of its kind there.
@@ -395,6 +398,8 @@ enum About {
     Field(Entity<TextField>),
     /// The spaces of the window.
     Spaces,
+    /// A folder of the pinned tabs.
+    Folder(browser_core::FolderId),
 }
 
 /// The keys shown next to the commands of the command bar: for each
@@ -418,7 +423,7 @@ impl Menu {
     fn tab(&self) -> Option<TabId> {
         match self.about {
             About::Tab(tab) | About::Page(tab) => Some(tab),
-            About::Field(_) | About::Spaces => None,
+            About::Field(_) | About::Spaces | About::Folder(_) => None,
         }
     }
 
@@ -467,6 +472,7 @@ pub struct Shell {
     asking_to_forget: Option<Forgetting>,
     /// What the user is asked about the spaces, while it is up.
     spaces: spaces::SpaceQuestions,
+    folders: folders::FolderQuestions,
     /// What the command bar lists, while it is open.
     bar: Option<Listing>,
     /// What the search engine suggests for the text in the command bar, for
@@ -753,12 +759,14 @@ impl Shell {
             overlay: None,
         };
         let spaces = spaces::SpaceQuestions::new(window, cx);
+        let folders = folders::FolderQuestions::new(window, cx);
         let mut shell = Self {
             session,
             mod_views,
             new_tab_views,
             layout_views,
             spaces,
+            folders,
             pages: Pages::new(engine.clone(), host),
             engine,
             browser,
@@ -1099,6 +1107,7 @@ impl Shell {
             | Command::NewSpace
             | Command::RenameSpace
             | Command::DeleteSpace => self.run_on_spaces(command, cx),
+            Command::NewFolder => self.new_folder(cx),
             Command::ShowBlocking => {
                 let page = self.session.in_view().filter(|tab| tab.has_page());
                 self.blocking_panel = match (panel, page) {
@@ -1231,6 +1240,7 @@ impl Shell {
                 self.answer_permission(request, answer, cx)
             }
             Intent::OpenTabMenu(tab, at) => self.open_tab_menu(tab, at),
+            Intent::Folder(asked) => return self.on_folder(asked, window, cx),
             Intent::OpenSpacesMenu(at) => {
                 self.menu = Some(Menu {
                     about: About::Spaces,
@@ -1277,6 +1287,9 @@ impl Shell {
                     }
                     Some((About::Spaces, Action::Run(command))) => {
                         return self.run(command, window, cx);
+                    }
+                    Some((About::Folder(folder), action)) => {
+                        return self.take_on_folder(folder, action, window, cx);
                     }
                     Some((About::Field(_) | About::Spaces, _)) | None => {}
                 }
@@ -2114,10 +2127,12 @@ impl Shell {
             // The command bar's own field has a menu as any other has.
             About::Field(_) => false,
             About::Spaces => self.bar.is_some(),
+            About::Folder(folder) => self.bar.is_some() || self.session.folder(folder).is_none(),
         });
         if gone {
             self.menu = None;
         }
+        self.forget_gone_folders();
         // The keys leave the prompt with its question, and for the command
         // bar.
         if let Some((request, _)) = self.answering {
@@ -2142,6 +2157,7 @@ impl Shell {
                 || self.downloads_open
                 || self.menu.is_some()
                 || self.spaces.is_open()
+                || self.folders.is_open()
                 || self.layout_views.overlay.is_some()
                 || on_dialog,
         );
@@ -2844,6 +2860,10 @@ impl Shell {
             Action::SleepTab => self.put_tab_to_sleep(tab, cx),
             Action::CloseTab => self.close_tab(tab),
             Action::MoveToSpace(space) => self.session.move_to_space(tab, space),
+            Action::BackToPinned => self.session.back_to_pin(tab),
+            Action::PinHere => self.session.pin_here(tab),
+            // Offered by the menu of a folder only.
+            Action::RenameFolder | Action::DeleteFolder => {}
             Action::SplitWith => return self.split_with(tab, window, cx),
             Action::Unsplit => {
                 self.session.unsplit(tab);
@@ -2864,8 +2884,9 @@ impl Shell {
     }
 
     fn keyboard_owner(&self) -> Keyboard {
-        // A question about the spaces is answered before anything else.
-        if self.spaces.is_open() {
+        // A question about the spaces or the folders is answered before
+        // anything else.
+        if self.spaces.is_open() || self.folders.is_open() {
             return Keyboard::Dialog;
         }
         // The menu of a text field leaves the keys where they are.
@@ -2936,6 +2957,7 @@ impl Shell {
             Keyboard::Dialog => {
                 self.pages.take_keyboard();
                 self.spaces.take_keys(window, cx);
+                self.folders.take_keys(window, cx);
             }
         }
         self.keyboard = Some(owner);
@@ -4107,8 +4129,13 @@ impl Render for Shell {
                 })
             })
             .collect();
+        // The tabs a closed folder holds are listed in neither the sidebar
+        // nor the strip.
+        let outline = self.pinned_outline();
+        let strip_faces = crate::sidebar_folders::listed(&faces, &outline);
         let sidebar = frame.sidebar.map(|side| {
             Sidebar::new(faces.clone(), keymap, on_intent.clone())
+                .pinned(outline.clone())
                 .links_over(self.links_over.clone())
                 .spaces(spaces.clone())
                 .folded(self.sidebar_folded)
@@ -4138,7 +4165,7 @@ impl Render for Shell {
                     .views(bar_views)
                     .tabs(
                         TabStrip::new(
-                            faces,
+                            strip_faces,
                             TopBar::room_for_tabs(
                                 frame.top,
                                 window.viewport_size().width,
@@ -4333,6 +4360,7 @@ impl Render for Shell {
             .child(self.downloads_at_quit_dialog(cx))
             .children(Forgetting::ALL.map(|forgetting| self.forgetting_dialog(forgetting, cx)))
             .child(self.space_dialogs(cx))
+            .child(self.folder_dialogs(cx))
             // A view of a mod opened over the window.
             .children(self.overlay(frame, cx))
             // Under the field the user is in, over the page.

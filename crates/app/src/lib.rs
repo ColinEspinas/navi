@@ -53,6 +53,7 @@ mod setting_row;
 mod settings_page;
 mod shell;
 mod sidebar;
+mod sidebar_folders;
 mod sign_in_prompt;
 mod space_bar;
 mod space_popover;
