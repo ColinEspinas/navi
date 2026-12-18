@@ -1,7 +1,8 @@
 //! What the user chose for the site of the page in view: its zoom, whether
 //! it runs JavaScript, opens pop-ups, starts playing by itself, whether its
-//! tabs are kept awake, and what it may use (notifications, the camera, the
-//! microphone, the location), with the button that clears what it stored.
+//! tabs are kept awake, whether its unread count shows, and what it may use
+//! (notifications, the camera, the microphone, the location), with the
+//! button that clears what it stored.
 //!
 //! The panel drops from the glyph at the start of the address field. It
 //! shows what it is given and reports each change as an [`Intent`]: the
@@ -47,8 +48,8 @@ pub const SHOWN: [Permission; 4] = [
 ];
 
 /// The rows of what the user chose for the site of `url`: JavaScript,
-/// pop-ups, autoplay, keeping its tabs awake and the permissions of
-/// [`SHOWN`]. Each change is
+/// pop-ups, autoplay, keeping its tabs awake, the unread count and the
+/// permissions of [`SHOWN`]. Each change is
 /// handed to the shell as an [`Intent`]. `id` keeps the controls of one
 /// site apart from those of another shown beside it.
 pub fn site_rows(
@@ -110,6 +111,13 @@ pub fn site_rows(
             Switch::new(format!("{id}-keep-awake"), choices.keep_awake)
                 .size(SwitchSize::Sm)
                 .on_change(switched(|choices, on| choices.keep_awake = on)),
+        ),
+        SettingRow::new(
+            "Unread count",
+            "Shown on pinned tabs and favorites.",
+            Switch::new(format!("{id}-unread-count"), choices.unread_count)
+                .size(SwitchSize::Sm)
+                .on_change(switched(|choices, on| choices.unread_count = on)),
         ),
     ];
     for permission in SHOWN {

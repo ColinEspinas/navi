@@ -11,13 +11,15 @@ use super::{About, Menu, Shell};
 use crate::{
     context_menu::{Action, Item},
     sidebar_folders::{FolderAsk, Pinned},
+    tab_face::{TabFace, UnreadMark},
 };
-use browser_core::{Command, FolderId, NEW_FOLDER};
+use browser_core::{Command, FolderId, NEW_FOLDER, PinnedRow, TabId, unread::Unread};
 use fndn::{AlertDialog, TextField};
 use gpui::{
     App, AppContext as _, Context, Entity, Focusable as _, IntoElement, ParentElement as _, Window,
     div,
 };
+use std::collections::HashMap;
 
 /// The questions the shell puts to the user about the folders, and about
 /// the name of a tab, which is changed in its row too.
@@ -105,7 +107,43 @@ impl Shell {
                 .renaming
                 .map(|folder| (folder, self.folders.name.clone())),
             keyed: None,
+            unread: HashMap::new(),
         }
+    }
+
+    /// What the pages of the tabs each folder of `pinned` holds say is
+    /// unread, as `faces` have it: added up, and faded when every one of
+    /// those pages sleeps.
+    pub(super) fn folders_unread(
+        &self,
+        pinned: &Pinned,
+        faces: &[TabFace],
+    ) -> HashMap<FolderId, UnreadMark> {
+        let marks: HashMap<TabId, UnreadMark> = faces
+            .iter()
+            .filter_map(|face| Some((face.id, face.unread_mark()?)))
+            .collect();
+        if marks.is_empty() {
+            return HashMap::new();
+        }
+        let space = self.session.shown_space();
+        pinned
+            .rows
+            .iter()
+            .filter_map(|row| {
+                let PinnedRow::Folder { folder, .. } = row else {
+                    return None;
+                };
+                let held: Vec<UnreadMark> = space
+                    .tabs_in_folder(folder.id())
+                    .iter()
+                    .filter_map(|tab| marks.get(tab).copied())
+                    .collect();
+                let unread = Unread::sum(held.iter().map(|mark| mark.unread))?;
+                let asleep = held.iter().all(|mark| mark.asleep);
+                Some((folder.id(), UnreadMark { unread, asleep }))
+            })
+            .collect()
     }
 
     /// Does what the user asked of the folders.

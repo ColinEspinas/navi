@@ -5269,11 +5269,12 @@ impl Render for Shell {
                 .into_any_element(),
             ),
         };
-        let mut faces = TabFace::all(&self.session, shared.icons());
+        let mut faces = TabFace::all(&self.session, shared.icons(), shared.site_settings());
         self.mark_sound(&mut faces);
         let media_row = self.media_row(shared.icons());
         let spaces = Spaces::of(&self.session);
-        let mut favorite_faces = TabFace::favorites(&self.session, shared.icons());
+        let mut favorite_faces =
+            TabFace::favorites(&self.session, shared.icons(), shared.site_settings());
         for face in faces.iter_mut().chain(&mut favorite_faces) {
             face.under_menu = menu_open;
         }
@@ -5404,6 +5405,7 @@ impl Render for Shell {
             Some(Spot::Folder(folder)) => Some(folder),
             _ => None,
         };
+        outline.unread = self.folders_unread(&outline, &faces);
         let strip_faces = crate::sidebar_folders::listed(&faces, &outline);
         let mut live_folders = self.live_faces(cx);
         for folder in &mut live_folders {

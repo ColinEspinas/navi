@@ -1316,7 +1316,12 @@ fn tab_row(
         cx,
     );
     let (hovered, on_hover) = motion::hover(tab.key("tab-hover"), window, cx);
-    let leading = tab.icon(GLYPH, window, cx);
+    // In the rail, what is unread is a dot over the icon's corner.
+    let leading = div()
+        .relative()
+        .size(px(crate::tab_face::SITE_ICON))
+        .child(tab.icon(GLYPH, window, cx))
+        .children(tab.unread_corner(1. - fold.copy, cx));
     // Named, the row is the field its name is changed in, as a folder's
     // row is.
     if let Some(field) = tab.renaming.clone().filter(|_| fold.copy > 0. && !leaving) {
@@ -1405,16 +1410,24 @@ fn tab_row(
         .on_hover(on_hover)
         .children(tab.tidied_mark(fold.copy, cx))
         .children(sound.map(|sound| div().flex_none().opacity(fold.copy).child(sound)))
-        // A pinned tab's row has a pin where a close button would be. One
-        // that has something to put back has the button too, in the pin's
-        // place, on the active row and under the pointer.
+        // A pinned tab's row has a pin where a close button would be, or
+        // what its page says is unread. One that has something to put back
+        // has the button too, in the pin's place, on the active row and
+        // under the pointer.
         .when(fold.copy > 0. && pinned, |row| {
             let button = hovered.max(active) * f32::from(u8::from(closes && !leaving));
+            let resting = fold.copy * (1. - button);
             row.child(
                 div()
                     .relative()
                     .flex_none()
-                    .child(pin(fold.copy * (1. - button), cx))
+                    .child(match tab.unread_mark() {
+                        Some(mark) => div()
+                            .opacity(resting)
+                            .child(crate::tab_face::unread_end(mark, cx))
+                            .into_any_element(),
+                        None => pin(resting, cx).into_any_element(),
+                    })
                     .when(button > 0., |place| {
                         place.child(
                             div()

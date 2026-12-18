@@ -19,7 +19,7 @@ use crate::{
     shell::{Intent, IntentHandler},
     sidebar::{Fold, ROW_GAP, ROW_HEIGHT, ROW_INSET, ROW_RADIUS, row},
     tab_drag::Row,
-    tab_face::TabFace,
+    tab_face::{TabFace, UnreadMark},
 };
 use browser_core::{FolderId, PinnedPlace, PinnedRow, TabId};
 use fndn::{
@@ -74,6 +74,8 @@ pub struct FolderFace {
     pub under_menu: bool,
     /// Its row has the keys of the sidebar.
     pub keyed: bool,
+    /// What the pages of the tabs it holds say is unread, all together.
+    pub unread: Option<UnreadMark>,
 }
 
 /// A row of the sidebar's list: a tab, at a level of the outline when it is
@@ -117,6 +119,8 @@ pub struct Pinned {
     pub renaming: Option<(FolderId, Entity<TextField>)>,
     /// The folder whose row has the keys of the sidebar.
     pub keyed: Option<FolderId>,
+    /// What the pages of the tabs each folder holds say is unread.
+    pub unread: HashMap<FolderId, UnreadMark>,
 }
 
 /// The rows of the sidebar, in order: the pinned ones as the outline has
@@ -168,6 +172,7 @@ pub fn items(tabs: Vec<TabFace>, pinned: Option<&Pinned>, under_menu: bool) -> V
                     .map(|(_, field)| field.clone()),
                 under_menu,
                 keyed: pinned.keyed == Some(folder.id()),
+                unread: pinned.unread.get(&folder.id()).copied(),
             })),
         }
     }
@@ -309,7 +314,19 @@ pub fn folder_row(
         .active(|row| row.bg(colors.hover_2))
         .when(folder.keyed && renaming.is_none(), |row| {
             row.child(crate::sidebar_keys::ring(ROW_RADIUS, cx))
-        });
+        })
+        // Closed, it says what its tabs have unread, as a live folder does;
+        // open, its tabs say it.
+        .children(
+            folder
+                .unread
+                .filter(|_| !folder.open && renaming.is_none() && fold.copy() > 0.)
+                .map(|mark| {
+                    div()
+                        .opacity(fold.copy())
+                        .child(crate::tab_face::unread_end(mark, cx))
+                }),
+        );
     let row = match renaming {
         // The row is then a field the keys are in: the surface and the
         // accent ring, the name where it was. Enter keeps the name, Escape

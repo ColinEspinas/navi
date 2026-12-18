@@ -456,6 +456,7 @@ impl RenderOnce for TabStrip {
 /// and its title when there is room for one, which a pinned tab never has.
 fn face(tab: &TabFace, width: f32, window: &mut Window, cx: &mut App) -> Div {
     let icon = div()
+        .relative()
         .flex_none()
         .size(px(SITE_ICON))
         .child(tab.icon(SITE_ICON, window, cx));
@@ -475,7 +476,10 @@ fn face(tab: &TabFace, width: f32, window: &mut Window, cx: &mut App) -> Div {
             .child(div().flex_1().min_w_0().truncate().child(tab.title.clone()))
             .children(tab.tidied_mark(1., cx))
     } else {
-        face.justify_center().child(icon)
+        // A pinned tab shows its icon alone: what its page says is unread
+        // is a dot over its corner.
+        face.justify_center()
+            .child(icon.children(tab.unread_corner(1., cx)))
     }
 }
 

@@ -1,20 +1,36 @@
 //! What a tab shows of itself wherever the tabs are listed: its title, the
-//! icon of its site, whether its page is loading, and whether it sounds or
-//! is muted.
+//! icon of its site, whether its page is loading, whether it sounds or is
+//! muted, and for a pinned tab or a favorite, what its page says is unread.
 //!
 //! The sidebar and the tab strip both draw from it, so a tab looks the same
 //! in every layout.
+//!
+//! What is unread is read from the page's title (see
+//! [`browser_core::unread`]), and shown only where the title is not, or not
+//! whole: on a pinned tab's row, at its end, where the pin is; on a
+//! favorite's tile; over the icon of a pinned tab in the rail and the strip.
+//! A tab that is not pinned shows its title, count and all. The count is
+//! fndn's, as its sidebar's rows have one; something new with no number is
+//! the dot a live folder's unread items have. A tab that sleeps keeps the
+//! count its page told last, faded as its icon is: no page is loaded to
+//! know more.
 
 use crate::shell::{Intent, IntentHandler};
 use crate::site_icons::{self, SiteIcons};
-use browser_core::{BuiltIn, Pick, Session, Tab, TabId, address, media::Sound};
+use browser_core::{
+    BuiltIn, Pick, Session, Tab, TabId, address,
+    media::Sound,
+    site_settings::SiteSettings,
+    unread::{self, Unread},
+};
 use fndn::{
-    ActiveTheme as _, Button, ButtonSize, ButtonVariant, Icon, IconName, Shape, Spinner,
+    ActiveTheme as _, Button, ButtonSize, ButtonVariant, Count, CountSize, Icon, IconName, Shape,
+    Spinner,
     motion::{self, Timing, mix},
 };
 use gpui::{
-    App, ClickEvent, ElementId, Image, IntoElement, ParentElement as _, Rgba, SharedString,
-    Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, ClickEvent, Div, ElementId, Image, IntoElement, ParentElement as _, Rgba,
+    SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use std::sync::Arc;
 
@@ -24,6 +40,11 @@ pub const SITE_ICON: f32 = 16.;
 const ASLEEP: f32 = 0.5;
 /// The side of the sparkle of a tab whose name Claude made.
 const TIDIED_MARK: f32 = 12.;
+/// The dot of something unread.
+const UNREAD_DOT: f32 = 6.;
+/// The box at the end of a row the unread count is in: as wide as a close
+/// button, so the titles end on one line.
+pub const UNREAD_END: f32 = 24.;
 
 #[derive(Clone)]
 pub struct TabFace {
@@ -76,6 +97,18 @@ pub struct TabFace {
     pub tidied: bool,
     /// The field its name is changed in, in its row, while it is.
     pub renaming: Option<gpui::Entity<fndn::TextField>>,
+    /// What its page's title says is unread: for a pinned tab or a
+    /// favorite alone, of a site that shows it. Its title is then without
+    /// it.
+    pub unread: Option<Unread>,
+}
+
+/// Something unread, as a row shows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UnreadMark {
+    pub unread: Unread,
+    /// Told by pages that sleep: the last they told, faded.
+    pub asleep: bool,
 }
 
 /// Where a tab stands among the tabs of its split, in the list.
@@ -87,8 +120,9 @@ pub enum SplitEnd {
 }
 
 impl TabFace {
-    /// The faces of the session's tabs, in their order.
-    pub fn all(session: &Session, icons: &SiteIcons) -> Vec<Self> {
+    /// The faces of the session's tabs, in their order, the pinned ones
+    /// with what is unread on the `sites` that show it.
+    pub fn all(session: &Session, icons: &SiteIcons, sites: &SiteSettings) -> Vec<Self> {
         let shown = session.shown_tabs();
         session
             .tabs()
@@ -96,6 +130,7 @@ impl TabFace {
             .enumerate()
             .map(|(position, tab)| {
                 let mut face = Self::of(tab, session.active_id(), icons);
+                face.read_unread(tab, sites);
                 face.position = position;
                 let split = session.split_of(tab.id());
                 face.split_room = split.is_some_and(|split| split.has_room());
@@ -114,14 +149,16 @@ impl TabFace {
     }
 
     /// The faces of the session's favorites, in their order: each closes
-    /// back to its pinned address, as a pinned tab does.
-    pub fn favorites(session: &Session, icons: &SiteIcons) -> Vec<Self> {
+    /// back to its pinned address, as a pinned tab does. Each has what is
+    /// unread on the `sites` that show it.
+    pub fn favorites(session: &Session, icons: &SiteIcons, sites: &SiteSettings) -> Vec<Self> {
         session
             .favorites()
             .iter()
             .enumerate()
             .map(|(position, tab)| {
                 let mut face = Self::of(tab, session.active_id(), icons);
+                face.read_unread(tab, sites);
                 face.position = position;
                 face.resets = tab.is_awake() || tab.is_away_from_pin();
                 face
@@ -177,7 +214,48 @@ impl TabFace {
             sound: None,
             tidied: tab.is_tidied(),
             renaming: None,
+            unread: None,
         }
+    }
+
+    /// Reads what the title of `tab`, pinned or a favorite, says is unread,
+    /// unless its site is one of `sites` that hide it. The title is then
+    /// without it, unless the user named the tab.
+    fn read_unread(&mut self, tab: &Tab, sites: &SiteSettings) {
+        if !(tab.is_pinned() || tab.is_favorite()) || !sites.choices(tab.url()).unread_count {
+            return;
+        }
+        let Some(told) = unread::told(tab.title(), address::site_of(tab.url())) else {
+            return;
+        };
+        self.unread = Some(told.unread);
+        if tab.name().is_none() {
+            self.title = told.title.into();
+        }
+    }
+
+    /// What is unread in the tab, as a row shows it.
+    pub fn unread_mark(&self) -> Option<UnreadMark> {
+        self.unread.map(|unread| UnreadMark {
+            unread,
+            asleep: self.asleep,
+        })
+    }
+
+    /// The dot of something unread over the top right corner of the tab's
+    /// icon, where the icon is all that shows of the tab: `shown` as far as
+    /// it is. It goes in a box of [`SITE_ICON`] the icon is in.
+    pub fn unread_corner(&self, shown: f32, cx: &App) -> Option<AnyElement> {
+        let mark = self.unread_mark().filter(|_| shown > 0.)?;
+        Some(
+            div()
+                .absolute()
+                .top(px(-2.))
+                .right(px(-2.))
+                .opacity(shown * resting(mark.asleep))
+                .child(unread_dot(cx))
+                .into_any_element(),
+        )
     }
 
     /// The small sparkle after the name of a tab Claude named from its long
@@ -279,7 +357,7 @@ impl TabFace {
             icon => site_icons::mark(icon.clone(), SITE_ICON, cx),
         };
         let centered = || div().flex().items_center().justify_center();
-        let resting = if self.asleep { ASLEEP } else { 1. };
+        let resting = resting(self.asleep);
         div()
             .relative()
             .size_full()
@@ -299,6 +377,41 @@ impl TabFace {
                 )
             })
     }
+}
+
+/// How opaque what stands for a tab is, its icon and what is unread in it:
+/// faded while it sleeps.
+pub fn resting(asleep: bool) -> f32 {
+    if asleep { ASLEEP } else { 1. }
+}
+
+/// The dot of something unread, in the accent: a live folder's unread
+/// items have it too.
+pub fn unread_dot(cx: &App) -> Div {
+    div()
+        .flex_none()
+        .size(px(UNREAD_DOT))
+        .rounded_full()
+        .bg(cx.theme().colors().accent)
+}
+
+/// What is unread at the end of a row, in a box as wide as a close button:
+/// the count, fndn's as its sidebar's rows have one, or the dot of
+/// something new with no number.
+pub fn unread_end(mark: UnreadMark, cx: &App) -> Div {
+    let shown = match mark.unread.badge() {
+        Some(count) => Count::new(count).size(CountSize::Sm).into_any_element(),
+        None => unread_dot(cx).into_any_element(),
+    };
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .min_w(px(UNREAD_END))
+        .h(px(UNREAD_END))
+        .opacity(resting(mark.asleep))
+        .child(shown)
 }
 
 /// How much of the accent washes a tab picked with others: the wash of
@@ -326,3 +439,65 @@ pub fn tool(id: impl Into<ElementId>, icon: IconName) -> Button {
 
 /// The side of a [`tool`].
 pub const TOOL: f32 = 28.;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use browser_core::{
+        session::{PageUpdate, Placement},
+        site_settings::SiteChoices,
+    };
+
+    /// The faces of a session of three tabs titled `title`: one pinned,
+    /// one a favorite, one neither.
+    fn faces_of(title: &str, sites: &SiteSettings) -> (Vec<TabFace>, Vec<TabFace>) {
+        let mut session = Session::new();
+        let ids: Vec<TabId> = ["pinned", "favorite", "other"]
+            .iter()
+            .map(|name| {
+                let id = session.open(format!("https://{name}.example/"), Placement::End, false);
+                session.update(id, PageUpdate::Title(title.to_string()));
+                id
+            })
+            .collect();
+        session.pin(ids[0]);
+        session.add_favorite(ids[1], None);
+        let icons = SiteIcons::default();
+        (
+            TabFace::all(&session, &icons, sites),
+            TabFace::favorites(&session, &icons, sites),
+        )
+    }
+
+    #[test]
+    fn a_pinned_tab_and_a_favorite_show_what_is_unread_and_not_in_their_titles() {
+        let (tabs, favorites) = faces_of("(3) Inbox", &SiteSettings::default());
+        let pinned = tabs.iter().find(|face| face.pinned).expect("a pinned tab");
+        assert_eq!(pinned.unread, Some(Unread::count(3)));
+        assert_eq!(pinned.title.as_ref(), "Inbox");
+        assert_eq!(favorites[0].unread, Some(Unread::count(3)));
+        assert_eq!(favorites[0].title.as_ref(), "Inbox");
+        // Another tab shows its title, which says it.
+        let other = tabs.iter().find(|face| !face.pinned).expect("another tab");
+        assert_eq!(other.unread, None);
+        assert_eq!(other.title.as_ref(), "(3) Inbox");
+    }
+
+    #[test]
+    fn a_site_that_hides_its_count_keeps_its_title_whole() {
+        let mut sites = SiteSettings::default();
+        sites.set(
+            "https://pinned.example/",
+            SiteChoices {
+                unread_count: false,
+                ..SiteChoices::default()
+            },
+        );
+        let (tabs, favorites) = faces_of("(3) Inbox", &sites);
+        let pinned = tabs.iter().find(|face| face.pinned).expect("a pinned tab");
+        assert_eq!(pinned.unread, None);
+        assert_eq!(pinned.title.as_ref(), "(3) Inbox");
+        // The other site still shows it.
+        assert_eq!(favorites[0].unread, Some(Unread::count(3)));
+    }
+}
