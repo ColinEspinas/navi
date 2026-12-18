@@ -1,7 +1,7 @@
 //! Where the application's own messages go: the terminal it was started from.
 //!
 //! Warnings and errors by default. `BROWSER_LOG=info`, `debug` or `trace`
-//! says more.
+//! says more. Each line begins with the seconds since the program began.
 
 use log::{LevelFilter, Log, Metadata, Record};
 
@@ -14,8 +14,11 @@ impl Log for Terminal {
 
     fn log(&self, record: &Record) {
         if self.enabled(record.metadata()) {
+            // Seconds since the program began, for what is measured
+            // from the log: see `crate::timing`.
             eprintln!(
-                "{:5} {}: {}",
+                "{:9.3} {:5} {}: {}",
+                crate::timing::since_start().as_secs_f64(),
                 record.level(),
                 record.target(),
                 record.args()

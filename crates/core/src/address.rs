@@ -178,6 +178,9 @@ pub fn resolve(input: &str, search: &Search) -> Option<Destination> {
         return Some(named);
     }
     if let Some(url) = as_address(input) {
+        // Chrome's page of what the browser has a page of its own for is
+        // that page: the engine would show nothing there.
+        let url = crate::built_in::of_chrome(&url).unwrap_or(url);
         return Some(Destination::Address(url));
     }
     Some(Destination::Search {
@@ -629,6 +632,22 @@ mod tests {
                 "{typed}"
             );
         }
+    }
+
+    #[test]
+    fn a_chrome_page_the_browser_has_its_own_of_is_that_page() {
+        assert_eq!(
+            resolve("chrome://settings/privacy"),
+            Some(Destination::Address("about:settings/privacy".into()))
+        );
+        assert_eq!(
+            resolve("chrome://downloads"),
+            Some(Destination::Address("about:downloads".into()))
+        );
+        assert_eq!(
+            resolve("about:settings/shortcuts"),
+            Some(Destination::Address("about:settings/shortcuts".into()))
+        );
     }
 
     #[test]

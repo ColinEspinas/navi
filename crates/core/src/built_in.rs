@@ -26,12 +26,39 @@ pub enum BuiltIn {
     Downloads,
     /// The sites installed as apps.
     Apps,
+    /// The tabs saved under a name, to open again.
+    Sessions,
     /// What a new profile opens on: bringing tabs from another browser,
     /// the default browser, the layout. Shown again by its command.
     Welcome,
     /// A view of a mod shown as a page: its address names the mod and the
     /// view, as [`mod_page`] reads it.
     ModPage,
+    /// What an `about:` address that names none of these shows, in place
+    /// of a blank page from the engine: that there is no such page, and
+    /// the ones there are.
+    NoSuchPage,
+}
+
+/// The `about:` pages that are the engine's: a blank page, and the
+/// document of a frame given its source in the frame's tag. Pages report
+/// these addresses themselves; any other `about:` address is the browser's.
+const ENGINE_PAGES: &[&str] = &["blank", "srcdoc"];
+
+/// What follows `about:` in `url`, without what follows a `?` or a `#`
+/// and without the slashes at its end: `settings/privacy` for
+/// ` About:settings/privacy/ `. `None` for an address that is not an
+/// `about:` one.
+pub(crate) fn path_of(url: &str) -> Option<&str> {
+    const ABOUT: &str = "about:";
+    let url = url.trim();
+    let start = url.get(..ABOUT.len())?;
+    if !start.eq_ignore_ascii_case(ABOUT) {
+        return None;
+    }
+    let rest = &url[ABOUT.len()..];
+    let path = rest.split(['?', '#']).next().unwrap_or(rest);
+    Some(path.trim_end_matches('/'))
 }
 
 /// Where the addresses of the pages of mods start: `about:mod/<mod>/<view>`.
@@ -49,8 +76,44 @@ pub fn mod_page(url: &str) -> Option<(&str, &str)> {
     (named(id) && named(view)).then_some((id, view))
 }
 
+/// The Chrome pages the browser has a page of its own for, by the name of
+/// their host. The engine shows none of them: in a browser that draws its
+/// own pages, it refuses them, and the tab stays as it was.
+const CHROME_PAGES: &[(&str, BuiltIn)] = &[
+    ("settings", BuiltIn::Settings),
+    ("history", BuiltIn::History),
+    ("downloads", BuiltIn::Downloads),
+    ("password-manager", BuiltIn::Passwords),
+    ("apps", BuiltIn::Apps),
+    ("newtab", BuiltIn::NewTab),
+];
+
+/// The address of the browser's own page for the Chrome page at `url`,
+/// as `about:history` for `chrome://history/`: typed by hand, a Chrome
+/// address leads where Chrome's would. A section of Chrome's settings
+/// that the browser's settings have too is kept. `None` for any other
+/// address, which goes to the engine as it is.
+pub fn of_chrome(url: &str) -> Option<String> {
+    const CHROME: &str = "chrome://";
+    let url = url.trim();
+    if !url.get(..CHROME.len())?.eq_ignore_ascii_case(CHROME) {
+        return None;
+    }
+    let rest = &url[CHROME.len()..];
+    let path = rest.split(['?', '#']).next().unwrap_or(rest);
+    let path = path.trim_end_matches('/');
+    let (host, under) = path.split_once('/').unwrap_or((path, ""));
+    let (_, page) = CHROME_PAGES
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(host))?;
+    let section = (*page == BuiltIn::Settings && !under.is_empty())
+        .then(|| format!("{}/{under}", page.url()))
+        .filter(|url| crate::settings_sections::Section::of_url(url).is_some());
+    Some(section.unwrap_or_else(|| page.url().to_string()))
+}
+
 impl BuiltIn {
-    const ALL: [BuiltIn; 11] = [
+    const ALL: [BuiltIn; 12] = [
         BuiltIn::NewTab,
         BuiltIn::Settings,
         BuiltIn::History,
@@ -61,17 +124,40 @@ impl BuiltIn {
         BuiltIn::PrivacyReport,
         BuiltIn::Downloads,
         BuiltIn::Apps,
+        BuiltIn::Sessions,
         BuiltIn::Welcome,
     ];
 
-    /// The built-in page at `url`, if it is the address of one.
+    /// The built-in page at `url`, if it is the address of one, whatever
+    /// its case and with or without a slash at its end. A section of the
+    /// settings is at an address of its own: see
+    /// [`crate::settings_sections::Section::of_url`]. Any other `about:`
+    /// address but the engine's own is [`BuiltIn::NoSuchPage`]: it never
+    /// goes to the engine, which would show a blank page.
     pub fn of(url: &str) -> Option<Self> {
         if mod_page(url).is_some() {
             return Some(BuiltIn::ModPage);
         }
-        Self::ALL
-            .into_iter()
-            .find(|page| page.url().eq_ignore_ascii_case(url.trim()))
+        let path = path_of(url)?;
+        let named = Self::ALL.into_iter().find(|page| {
+            page.url()
+                .strip_prefix("about:")
+                .is_some_and(|name| name.eq_ignore_ascii_case(path))
+        });
+        if named.is_some() {
+            return named;
+        }
+        if crate::settings_sections::Section::of_url(url).is_some() {
+            return Some(BuiltIn::Settings);
+        }
+        let name = path.split('/').next().unwrap_or(path);
+        if ENGINE_PAGES
+            .iter()
+            .any(|engine| engine.eq_ignore_ascii_case(name))
+        {
+            return None;
+        }
+        Some(BuiltIn::NoSuchPage)
     }
 
     pub fn url(self) -> &'static str {
@@ -86,9 +172,12 @@ impl BuiltIn {
             BuiltIn::PrivacyReport => "about:privacy-report",
             BuiltIn::Downloads => "about:downloads",
             BuiltIn::Apps => "about:apps",
+            BuiltIn::Sessions => "about:sessions",
             BuiltIn::Welcome => "about:welcome",
             // Each has its own, after this.
             BuiltIn::ModPage => MOD_PAGE,
+            // It is at every address that names no page.
+            BuiltIn::NoSuchPage => "about:",
         }
     }
 
@@ -104,8 +193,10 @@ impl BuiltIn {
             BuiltIn::PrivacyReport => "Privacy report",
             BuiltIn::Downloads => "Downloads",
             BuiltIn::Apps => "Apps",
+            BuiltIn::Sessions => "Saved sessions",
             BuiltIn::Welcome => "Welcome",
             BuiltIn::ModPage => "Mod",
+            BuiltIn::NoSuchPage => "No such page",
         }
     }
 }
@@ -130,6 +221,7 @@ mod tests {
         assert_eq!(BuiltIn::of("about:autofill"), Some(BuiltIn::Autofill));
         assert_eq!(BuiltIn::of("about:downloads"), Some(BuiltIn::Downloads));
         assert_eq!(BuiltIn::of("about:apps"), Some(BuiltIn::Apps));
+        assert_eq!(BuiltIn::of("about:sessions"), Some(BuiltIn::Sessions));
         assert_eq!(
             BuiltIn::of(" About:Privacy-Report "),
             Some(BuiltIn::PrivacyReport)
@@ -151,13 +243,98 @@ mod tests {
         assert_eq!(mod_page(url), Some(("focus-timer", "summary")));
         assert_eq!(mod_page("about:mod/focus-timer"), None);
         assert_eq!(mod_page("about:mod/Focus Timer/summary"), None);
-        assert_eq!(BuiltIn::of("about:mod/"), None);
+        assert_eq!(BuiltIn::of("about:mod/"), Some(BuiltIn::NoSuchPage));
     }
 
     #[test]
     fn other_addresses_are_not_built_in() {
         assert_eq!(BuiltIn::of("about:blank"), None);
         assert_eq!(BuiltIn::of("https://example.com/about:settings"), None);
+        assert_eq!(BuiltIn::of("https://example.com/"), None);
+        assert_eq!(BuiltIn::of("chrome://version"), None);
         assert_eq!(BuiltIn::of(""), None);
+    }
+
+    #[test]
+    fn a_page_is_found_whatever_the_case_and_the_slash_at_the_end() {
+        assert_eq!(BuiltIn::of("about:history/"), Some(BuiltIn::History));
+        assert_eq!(BuiltIn::of("ABOUT:DOWNLOADS//"), Some(BuiltIn::Downloads));
+        assert_eq!(BuiltIn::of("about:settings/"), Some(BuiltIn::Settings));
+        assert_eq!(BuiltIn::of("about:apps?from=menu"), Some(BuiltIn::Apps));
+    }
+
+    #[test]
+    fn each_section_of_the_settings_is_the_settings() {
+        for url in [
+            "about:settings/general",
+            "about:settings/appearance",
+            "about:settings/privacy",
+            "About:Settings/Shortcuts/",
+        ] {
+            assert_eq!(BuiltIn::of(url), Some(BuiltIn::Settings), "{url}");
+        }
+        assert_eq!(
+            BuiltIn::of("about:settings/nothing"),
+            Some(BuiltIn::NoSuchPage)
+        );
+    }
+
+    #[test]
+    fn an_about_address_that_names_no_page_is_said_to_be_none() {
+        for url in [
+            "about:nothing",
+            "About:Nothing/",
+            "about:settingsx",
+            "about:history/old",
+            "about:mod/Focus Timer/summary",
+            "about:mod/",
+            "about:version",
+            "about:",
+        ] {
+            assert_eq!(BuiltIn::of(url), Some(BuiltIn::NoSuchPage), "{url}");
+        }
+    }
+
+    #[test]
+    fn a_chrome_page_the_browser_has_its_own_of_leads_there() {
+        assert_eq!(
+            of_chrome("chrome://settings").as_deref(),
+            Some("about:settings")
+        );
+        assert_eq!(
+            of_chrome("chrome://settings/privacy").as_deref(),
+            Some("about:settings/privacy")
+        );
+        // Chrome's settings have sections the browser's have not.
+        assert_eq!(
+            of_chrome("Chrome://Settings/autofill/").as_deref(),
+            Some("about:settings")
+        );
+        assert_eq!(
+            of_chrome("chrome://history/").as_deref(),
+            Some("about:history")
+        );
+        assert_eq!(
+            of_chrome("chrome://password-manager/passwords").as_deref(),
+            Some("about:passwords")
+        );
+        // The engine's own pages, and every other one, are the engine's.
+        assert_eq!(of_chrome("chrome://version"), None);
+        assert_eq!(of_chrome("chrome://nothing"), None);
+        assert_eq!(of_chrome("https://settings.example/"), None);
+        assert_eq!(of_chrome("about:settings"), None);
+    }
+
+    #[test]
+    fn the_engine_s_own_about_pages_stay_the_engine_s() {
+        for url in [
+            "about:blank",
+            "About:Blank",
+            "about:blank#blocked",
+            "about:blank?x",
+            "about:srcdoc",
+        ] {
+            assert_eq!(BuiltIn::of(url), None, "{url}");
+        }
     }
 }

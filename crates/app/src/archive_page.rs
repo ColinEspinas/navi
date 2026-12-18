@@ -6,6 +6,7 @@
 //! archive as the shell last gave it. It changes nothing itself: each
 //! button asks the shell.
 
+use crate::site_icons::{self, SiteIcons};
 use crate::{
     built_in_page,
     shell::{Intent, IntentHandler},
@@ -17,15 +18,13 @@ use browser_core::{
 };
 use fndn::{
     ActiveTheme as _, AlertDialog, Button, ButtonSize, ButtonVariant, Card, CardBody, EmptyState,
-    EmptyStateSize, Icon, IconName, InputGroup, PageHeader, Shape, TextField, TextFieldEvent,
-    tokens,
+    EmptyStateSize, IconName, InputGroup, PageHeader, Shape, TextField, TextFieldEvent, tokens,
 };
 use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, FontWeight, Image,
-    InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, div, img, px,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
-use std::{collections::HashMap, sync::Arc};
 
 const SITE_ICON: f32 = 16.;
 
@@ -45,7 +44,7 @@ pub struct ArchivePage {
     archive: Archive,
     /// Which state of the archive and the icons this page copied.
     revision: Option<(u64, u64)>,
-    icons: HashMap<String, Arc<Image>>,
+    icons: SiteIcons,
     clock: Clock,
     after: ArchiveAfter,
     on_intent: Option<IntentHandler>,
@@ -64,7 +63,7 @@ impl ArchivePage {
             search,
             archive: Archive::new(),
             revision: None,
-            icons: HashMap::new(),
+            icons: SiteIcons::default(),
             clock,
             after: ArchiveAfter::Never,
             on_intent: None,
@@ -80,7 +79,7 @@ impl ArchivePage {
     pub fn show(
         &mut self,
         archive: &Archive,
-        icons: &HashMap<String, Arc<Image>>,
+        icons: &SiteIcons,
         revision: (u64, u64),
         after: ArchiveAfter,
         clock: Clock,
@@ -118,25 +117,29 @@ impl ArchivePage {
         }
     }
 
-    fn row(&self, tab: &archive::ArchivedTab, divided: bool, cx: &App) -> AnyElement {
+    fn row(
+        &self,
+        tab: &archive::ArchivedTab,
+        divided: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
         let colors = cx.theme().colors();
         let id = tab.id as usize;
         let site = address::site_of(&tab.url);
-        let icon = match self.icons.get(site) {
-            Some(icon) => img(icon.clone())
-                .flex_none()
-                .size(px(SITE_ICON))
-                .rounded(px(3.))
-                .object_fit(ObjectFit::Contain)
-                .into_any_element(),
-            None => Icon::new(IconName::Globe)
-                .size(px(SITE_ICON))
-                .color(colors.ink_3)
-                .into_any_element(),
-        };
+        let icon = site_icons::mark(self.icons.get(site).cloned(), SITE_ICON, cx);
         // The title brings the tab back, as a link would open it.
         let name = div()
             .id(("archived-name", id))
+            .map(|name| {
+                fndn::focus::pressable(
+                    name,
+                    &("archived-name", id).into(),
+                    tokens::RADIUS_CHIP,
+                    window,
+                    cx,
+                )
+            })
             .min_w_0()
             .truncate()
             .font_weight(FontWeight::MEDIUM)
@@ -228,7 +231,7 @@ fn kept_for(after: ArchiveAfter) -> String {
 }
 
 impl Render for ArchivePage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = cx.weak_entity();
         let kept = self.archive.len();
         let empty = self.archive.is_empty();
@@ -285,7 +288,7 @@ impl Render for ArchivePage {
                         day.tabs
                             .iter()
                             .enumerate()
-                            .map(|(place, tab)| self.row(tab, place < last, cx)),
+                            .map(|(place, tab)| self.row(tab, place < last, window, cx)),
                     )
                     .into_any_element(),
             );

@@ -249,7 +249,8 @@ impl TextArea {
             }
         });
         Self {
-            focus_handle: cx.focus_handle(),
+            // Tab reaches it among the controls around it.
+            focus_handle: cx.focus_handle().tab_stop(true),
             content: SharedString::default(),
             placeholder: SharedString::default(),
             selected_range: 0..0,
@@ -297,8 +298,25 @@ impl TextArea {
         self
     }
 
+    /// Changes the most lines shown before the text scrolls, as the room
+    /// the area is given changes.
+    pub fn set_most_lines(&mut self, lines: usize, cx: &mut Context<Self>) {
+        let lines = lines.max(1);
+        if lines != self.most_lines {
+            self.most_lines = lines;
+            self.follow_caret = true;
+            cx.notify();
+        }
+    }
+
     pub fn text(&self) -> &str {
         &self.content
+    }
+
+    /// The place in the text, in bytes, closest to `position` in the
+    /// window, as the area was last drawn: what a click there points at.
+    pub fn offset_at(&self, position: Point<Pixels>) -> usize {
+        self.offset_for_position(position)
     }
 
     /// Whether an input method is composing text in the area.

@@ -121,6 +121,7 @@ impl Shell {
             chat.update(cx, |chat, _| chat.follow(self.chat_here()));
             self.chat_ui.open = true;
             self.chat_ui.has_keys = true;
+            self.notes_ui.let_go_of_keys();
         }
         // The keys go where they now belong.
         self.keyboard = None;
@@ -161,6 +162,7 @@ impl Shell {
             ChatEvent::Pressed => {
                 if !self.chat_ui.has_keys {
                     self.chat_ui.has_keys = true;
+                    self.notes_ui.let_go_of_keys();
                     self.keyboard = None;
                 }
             }
@@ -229,7 +231,8 @@ impl Shell {
             .w(px(EDGE))
             .h_full()
             .relative()
-            .bg(colors.canvas)
+            // As the gutters, which follow the window's material.
+            .bg(crate::material::canvas(cx))
             .cursor_col_resize()
             .on_hover(on_hover)
             .children(rule.map(|rule| {
@@ -278,6 +281,12 @@ impl Shell {
                         .overflow_hidden()
                         .w(px(width))
                         .h_full()
+                        // The shell has no background of its own: without
+                        // the canvas, the chat's rounded corners would show
+                        // what is behind the pages, the colour of the page
+                        // in view.
+                        .bg(crate::material::canvas(cx))
+                        .track_focus(&self.chat_focus)
                         .child(chat),
                 )
                 .into_any_element(),

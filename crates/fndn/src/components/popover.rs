@@ -24,9 +24,9 @@ use crate::{
     tokens,
 };
 use gpui::{
-    Anchor, AnyElement, App, Bounds, ElementId, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement, Pixels, Point, RenderOnce, SharedString, Styled as _, Window, anchored,
-    deferred, div, point, prelude::FluentBuilder as _, px,
+    Anchor, AnyElement, App, Bounds, ElementId, FocusHandle, FontWeight, InteractiveElement as _,
+    IntoElement, KeyDownEvent, ParentElement, Pixels, Point, RenderOnce, SharedString, Styled as _,
+    Window, anchored, deferred, div, point, prelude::FluentBuilder as _, px,
 };
 use std::{rc::Rc, sync::Arc};
 
@@ -54,6 +54,7 @@ pub struct Popover {
     description: Option<SharedString>,
     children: Vec<AnyElement>,
     on_dismiss: Option<DismissHandler>,
+    takes_keys: bool,
 }
 
 impl Popover {
@@ -71,6 +72,7 @@ impl Popover {
             description: None,
             children: Vec::new(),
             on_dismiss: None,
+            takes_keys: false,
         }
     }
 
@@ -126,11 +128,30 @@ impl Popover {
         self
     }
 
-    /// Called when the pointer is pressed outside the open popover.
+    /// Called when the pointer is pressed outside the open popover, and
+    /// when Escape is pressed in one that [takes the keys](Popover::takes_keys).
     pub fn on_dismiss(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_dismiss = Some(Rc::new(handler));
         self
     }
+
+    /// Has the keys go to the popover as it opens, and back to what had
+    /// them as it closes: Tab and Shift+Tab then go through its controls,
+    /// around its ends, and Escape dismisses it. The other keys go on to
+    /// what is around it. For a popover whose keys its caller does not
+    /// hold itself.
+    pub fn takes_keys(mut self, takes: bool) -> Self {
+        self.takes_keys = takes;
+        self
+    }
+}
+
+/// What a popover that takes the keys keeps from one frame to the next.
+struct Held {
+    focus: FocusHandle,
+    was_open: bool,
+    /// What had the keys when it opened.
+    before: Option<FocusHandle>,
 }
 
 impl ParentElement for Popover {
@@ -163,11 +184,57 @@ impl RenderOnce for Popover {
             true => holder.right_0(),
             false => holder.left_0(),
         });
+        // The keys come as it opens and go back as it closes, as a
+        // dialog's do: what it does not hold as it closes, it leaves.
+        let keys = self.takes_keys.then(|| {
+            let held = window.use_keyed_state(part("keys"), cx, |_, cx| Held {
+                focus: cx.focus_handle(),
+                was_open: false,
+                before: None,
+            });
+            let focus = held.read(cx).focus.clone();
+            if held.read(cx).was_open != self.open {
+                let focused = window.focused(cx);
+                let holds = focused
+                    .as_ref()
+                    .is_some_and(|handle| focus.contains(handle, window));
+                let give_to = held.update(cx, |held, _| {
+                    held.was_open = self.open;
+                    if self.open {
+                        held.before = focused.filter(|handle| *handle != held.focus);
+                        Some(held.focus.clone())
+                    } else {
+                        held.before.take().filter(|_| holds)
+                    }
+                });
+                if let Some(handle) = give_to {
+                    window.defer(cx, move |window, cx| window.focus(&handle, cx));
+                }
+            }
+            focus
+        });
         if shown <= 0. {
             return holder;
         }
+        let on_keys = keys.clone().map(|focus| {
+            let dismiss = self.on_dismiss.clone().filter(|_| self.open);
+            move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
+                if let Some(forward) = crate::focus::tabbed(event) {
+                    crate::focus::cycle(&focus, forward, window, cx);
+                    cx.stop_propagation();
+                } else if event.keystroke.key == "escape"
+                    && !event.keystroke.modifiers.modified()
+                    && let Some(dismiss) = &dismiss
+                {
+                    cx.stop_propagation();
+                    dismiss(window, cx);
+                }
+            }
+        });
         let surface = div()
             .id(part("surface"))
+            .when_some(keys.as_ref(), |surface, focus| surface.track_focus(focus))
+            .when_some(on_keys, |surface, on_keys| surface.on_key_down(on_keys))
             .occlude()
             .flex()
             .flex_col()

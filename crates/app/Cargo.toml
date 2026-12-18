@@ -32,8 +32,10 @@ getrandom = "0.3"
 gpui.workspace = true
 sys-locale = "0.3"
 gpui_platform.workspace = true
-# Makes the thumbnail of a capture: the toolkit's own reader of pictures.
-image = { version = "0.25", default-features = false, features = ["png"] }
+# Makes the thumbnail of a capture, and keeps the icons a live folder
+# fetches as PNGs: the toolkit's own reader of pictures, with the formats
+# it reads already.
+image = { version = "0.25", default-features = false, features = ["png", "ico", "jpeg", "gif", "webp"] }
 # Keeps the keys of the chat and of the addresses and cards: the
 # Credential Manager on Windows, the keychain on macOS.
 keyring = { version = "3.6", default-features = false, features = ["windows-native", "apple-native"] }

@@ -244,6 +244,7 @@ impl RenderOnce for TranslateButton {
             );
         let dismiss = act(Act::DismissPanel);
         let panel = Popover::new("translate-panel", here.panel_open)
+            .takes_keys(true)
             .end()
             .flush()
             .offset(point(px(0.), drop))

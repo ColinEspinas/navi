@@ -72,6 +72,9 @@ pub enum Action {
     RemoveFromFavorites,
     /// Keeps the site of the tab as a web panel, and opens it.
     AddAsPanel,
+    /// Adds this text of the tab's page, quoted, with a link to the page,
+    /// to the note open or a new one; or the link alone, with no text.
+    AddToNotes(Option<String>),
     /// Moves the web panel the menu is about one place up its column, or
     /// down.
     ShiftPanel {
@@ -125,6 +128,8 @@ pub enum Action {
     RenameFolder,
     /// Deletes the folder the menu is about, and closes its tabs.
     DeleteFolder,
+    /// Does this to the live folder the menu is about.
+    Live(crate::sidebar_live::LiveAction),
 }
 
 /// One action of a menu, as it is shown.

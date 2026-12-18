@@ -95,7 +95,15 @@ enum Fate {
 fn fate(command: Command, peeking: bool, app: bool) -> Fate {
     match command {
         // An app's window has no address to edit, and is the app's own.
-        Command::EditAddress | Command::InstallSiteAsApp if app => Fate::Nothing,
+        // Nor anything but its page to give the keys to.
+        Command::EditAddress
+        | Command::InstallSiteAsApp
+        | Command::FocusNextArea
+        | Command::FocusPreviousArea
+            if app =>
+        {
+            Fate::Nothing
+        }| Command::InstallSiteAsApp if app => Fate::Nothing,
         // With a peek open, closing and keeping are the peek's.
         Command::CloseTab | Command::ClosePeek | Command::KeepPeek if peeking => Fate::Here,
         Command::CloseTab => Fate::Close,
@@ -122,6 +130,10 @@ fn fate(command: Command, peeking: bool, app: bool) -> Fate {
         | Command::GoToPrompt
         | Command::ToggleFullScreen
         | Command::EditAddress
+        // A mini window has its page and its bar: the keys go from one
+        // to the other.
+        | Command::FocusNextArea
+        | Command::FocusPreviousArea
         | Command::ShowCommands
         | Command::PictureInPicture
         | Command::ToggleMuted
@@ -134,7 +146,11 @@ fn fate(command: Command, peeking: bool, app: bool) -> Fate {
         | Command::NewPrivateWindow
         | Command::NewMiniWindow
         | Command::RestartInSafeMode
-        | Command::InstallSiteAsApp => Fate::Here,
+        | Command::InstallSiteAsApp
+        | Command::SummarizePeek
+        // What is added goes in a new note: the window shows no notes.
+        | Command::AddPageToNotes
+        | Command::ExportNotes => Fate::Here,
         Command::DuplicateTab
         | Command::TogglePinned
         | Command::ToggleFavorite
@@ -144,6 +160,7 @@ fn fate(command: Command, peeking: bool, app: bool) -> Fate {
         | Command::SplitView
         | Command::UnsplitView
         | Command::ToggleSidebar
+        | Command::FocusSidebar
         | Command::ViewSource
         | Command::AddWebPanel
         | Command::RenameTab
@@ -177,10 +194,17 @@ fn fate(command: Command, peeking: bool, app: bool) -> Fate {
         | Command::RenameSpace
         | Command::DeleteSpace
         | Command::NewFolder
+        | Command::NewLiveFolder
         | Command::ImportFromBrowser
         | Command::ClearBrowsingData
         | Command::ShowApps
-        | Command::ShowWelcome => Fate::Main,
+        | Command::ShowWelcome
+        // A mini window has no space of its own to save or open into.
+        | Command::SaveSession
+        | Command::OpenSession
+        | Command::ShowSessions
+        | Command::ToggleNotes
+        | Command::NewNote => Fate::Main,
     }
 }
 

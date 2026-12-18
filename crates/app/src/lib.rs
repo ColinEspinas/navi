@@ -35,7 +35,9 @@ mod downloads_page;
 mod downloads_panel;
 mod failed_page;
 mod favorites_grid;
+mod feed_fetch;
 mod find_bar;
+mod helpers;
 mod history_page;
 mod keys;
 mod link_drop;
@@ -52,6 +54,9 @@ mod mods_page;
 mod mods_watch;
 mod navigation;
 mod new_tab_page;
+mod no_such_page;
+mod notes;
+mod notes_panel;
 mod os_apps;
 mod page_area;
 mod page_calls;
@@ -71,12 +76,16 @@ mod restyle_panel;
 mod resuming;
 mod safe_mode;
 mod search_suggestions;
+mod sessions_page;
 mod setting_row;
 mod settings_page;
 mod shell;
 mod sidebar;
 mod sidebar_folders;
+mod sidebar_keys;
+mod sidebar_live;
 mod sign_in_prompt;
+mod site_icons;
 mod site_panel;
 mod space_bar;
 mod space_popover;
@@ -90,6 +99,7 @@ mod tab_menu;
 mod tab_name;
 mod tab_strip;
 mod tab_switcher;
+mod timing;
 mod top_bar;
 mod translate_button;
 mod translation;
@@ -99,6 +109,7 @@ mod user_check;
 mod web_app_install;
 mod welcome_page;
 mod window_controls;
+mod window_placement;
 
 use blocking::Guard;
 use browser::Browser;
@@ -139,6 +150,7 @@ pub fn run() -> i32 {
     if let Some(code) = engine::run_subprocess() {
         return code;
     }
+    timing::begin();
     logging::init();
     // Asked for as it starts: Shift is let go soon after.
     let safe_mode = safe_mode::asked();
@@ -165,6 +177,7 @@ pub fn run() -> i32 {
         Held::Running(lock) => lock,
         Held::HandedOver => return 0,
     };
+    timing::reached(timing::Step::ProfileOpened);
     // The addresses the system gives the browser to open, on macOS: a link
     // another program opened, at the start and while it runs. They wait for
     // the window, which takes them as it takes what it was started with.
@@ -306,6 +319,7 @@ fn start(
         }
         Err(error) => return Err(error.into()),
     };
+    timing::reached(timing::Step::EngineStarted);
     // The browser holds its profile alone now. What a separate space left
     // behind that no space keeps, deleted while the engine held its files
     // in the last run, goes before any page opens.
@@ -382,7 +396,7 @@ async fn drive_engine(
                 }
                 // The views of mods and the chat send requests of their own.
                 Some(Event::Answered(fetch, result)) => {
-                    if !chat::answered(fetch, &result) {
+                    if !chat::answered(fetch, &result) && !feed_fetch::answered(fetch, &result) {
                         cx.update(|cx| mod_view::answered(fetch, result, cx));
                     }
                 }

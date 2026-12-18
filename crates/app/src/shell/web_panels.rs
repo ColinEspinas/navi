@@ -22,6 +22,7 @@ use crate::{
     page_area::{AreaHandler, Content, PageArea},
     page_calls,
     pages::{self, PANEL_PLACE},
+    site_icons,
     tab_face::{SITE_ICON, TOOL, tool},
 };
 use browser_core::{
@@ -29,12 +30,12 @@ use browser_core::{
     web_panels::{LEAST_WIDTH, MOST_WIDTH, WebPanel},
 };
 use engine::{DialogAnswer, KeyPress, PageEvent, PermissionAnswer, Sound};
-use fndn::{ActiveTheme as _, Icon, IconName, Tooltip, motion, tokens};
+use fndn::{ActiveTheme as _, IconName, Tooltip, motion, tokens};
 use gpui::{
     AnyElement, AppContext as _, Context, DragMoveEvent, Empty, FontWeight,
-    InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _, Pixels, Point,
-    SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Task, Window,
-    div, img, prelude::FluentBuilder as _, px,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Task, Window, div, prelude::FluentBuilder as _,
+    px,
 };
 use serde_json::json;
 use std::{
@@ -142,6 +143,8 @@ impl Shell {
             return;
         };
         self.hide_web_panel(cx);
+        // One panel at a time beside the page.
+        self.put_notes_away(cx);
         let page = match self.web_panels.pages.get_mut(&id) {
             Some(page) => {
                 page.hidden_since = None;
@@ -155,7 +158,7 @@ impl Shell {
     }
 
     /// Puts the panel that is open away: its page stays, out of sight.
-    fn hide_web_panel(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn hide_web_panel(&mut self, cx: &mut Context<Self>) {
         if let Some(open) = self.web_panels.open.take()
             && let Some(page) = self.web_panels.pages.get_mut(&open)
         {
@@ -365,9 +368,9 @@ impl Shell {
                     .map(|tab| address::site_of(tab.url()))
                     .chain([site.as_str()])
                     .collect();
-                let png = png.clone();
+                let (url, png) = (panel.url.clone(), png.clone());
                 self.browser.update(cx, |browser, cx| {
-                    browser.remember_icon(&site, png, open, cx);
+                    browser.remember_icon(&url, png, false, open, cx);
                     cx.notify();
                 });
             }
@@ -681,17 +684,7 @@ impl Shell {
                     .items_center()
                     .justify_center()
                     .size(px(TOOL))
-                    .child(match icon {
-                        Some(icon) => img(icon)
-                            .size(px(SITE_ICON))
-                            .rounded(px(3.))
-                            .object_fit(ObjectFit::Contain)
-                            .into_any_element(),
-                        None => Icon::new(IconName::Globe)
-                            .size(px(SITE_ICON))
-                            .color(colors.ink_3)
-                            .into_any_element(),
-                    }),
+                    .child(site_icons::mark(icon, SITE_ICON, cx)),
             )
             .child(
                 div()
@@ -869,15 +862,18 @@ impl Shell {
         }
     }
 
-    /// The strip of the panels' icons, on the right of the page: one to
-    /// open each, and one that adds the site in view. `None` with no panel,
-    /// or in a window that shows none.
+    /// The strip of the panels' icons, on the right of the page: the
+    /// notes', one to open each panel, and one that adds the site in view.
+    /// `None` with neither panels nor notes to show.
     pub(super) fn web_panel_strip(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let with_panels =
+            !self.browser.read(cx).settings().web_panels.is_empty() && self.shows_web_panels();
+        let notes = self.notes_tile(with_panels, cx);
+        if !with_panels {
+            return notes.map(|notes| self.panel_strip(Some(notes), Vec::new(), None, cx));
+        }
         let shared = self.browser.read(cx);
         let panels = &shared.settings().web_panels;
-        if panels.is_empty() || !self.shows_web_panels() {
-            return None;
-        }
         let colors = cx.theme().colors();
         let shell = cx.weak_entity();
         let under_menu = self.menu.is_some();
@@ -888,17 +884,7 @@ impl Shell {
                 let id = panel.id;
                 let open = self.web_panels.open == Some(id);
                 let name = panel.name().to_string();
-                let icon = match icons.get(panel.site()).cloned() {
-                    Some(icon) => img(icon)
-                        .size(px(SITE_ICON))
-                        .rounded(px(3.))
-                        .object_fit(ObjectFit::Contain)
-                        .into_any_element(),
-                    None => Icon::new(IconName::Globe)
-                        .size(px(SITE_ICON))
-                        .color(colors.ink_3)
-                        .into_any_element(),
-                };
+                let icon = site_icons::mark(icons.get(panel.site()).cloned(), SITE_ICON, cx);
                 let tile = div()
                     .id(("web-panel-tile", id))
                     .flex()
@@ -936,20 +922,31 @@ impl Shell {
             .on_click(move |_, window, cx| {
                 let _ = shell.update(cx, |shell, cx| shell.run(Command::AddWebPanel, window, cx));
             });
-        Some(
-            div()
-                .flex()
-                .flex_col()
-                .flex_none()
-                .items_end()
-                .gap(px(INSET))
-                .w(px(STRIP))
-                .h_full()
-                .bg(crate::material::canvas(cx))
-                .children(tiles)
-                .child(add)
-                .into_any_element(),
-        )
+        Some(self.panel_strip(notes, tiles, Some(add.into_any_element()), cx))
+    }
+
+    /// The strip itself: the notes' button, then the panels', then the one
+    /// that adds a panel.
+    fn panel_strip(
+        &self,
+        notes: Option<AnyElement>,
+        tiles: Vec<AnyElement>,
+        add: Option<AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .items_end()
+            .gap(px(INSET))
+            .w(px(STRIP))
+            .h_full()
+            .bg(crate::material::canvas(cx))
+            .children(notes)
+            .children(tiles)
+            .children(add)
+            .into_any_element()
     }
 }
 

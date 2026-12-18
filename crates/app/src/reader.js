@@ -73,11 +73,16 @@
     }
     .bar {
       position: sticky; top: 0; z-index: 1;
-      display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px;
+      display: flex; align-items: center; justify-content: center; gap: 8px;
       padding: 10px 16px; background: var(--canvas); border-bottom: 1px solid var(--line);
       font: 500 12px/1 system-ui, -apple-system, "Segoe UI", sans-serif;
+      white-space: nowrap;
     }
-    .group { display: inline-flex; padding: 2px; gap: 2px; border-radius: 8px; background: var(--field); }
+    .group { display: inline-flex; flex: none; padding: 2px; gap: 2px; border-radius: 8px; background: var(--field); }
+    /* The controls of the menu stand in the row while there is room: its
+       button shows only when they go into it. */
+    .more { display: contents; }
+    .more-button { display: none; }
     button {
       all: unset; box-sizing: border-box; height: 24px; min-width: 28px; padding: 0 9px;
       display: inline-flex; align-items: center; justify-content: center;
@@ -88,6 +93,25 @@
     button[aria-pressed="true"] { background: var(--mark); color: var(--ink); }
     button:focus-visible { outline: 2px solid var(--link); outline-offset: 1px; }
     .close { margin-inline-start: 8px; border: 1px solid var(--line); }
+    /* Too narrow for the row of them (a split, a small window): the size
+       stays in the bar, the font, the width and the colours go into the
+       menu of its "…" button, each on a row of its own. */
+    @media (max-width: 720px) {
+      .bar { justify-content: flex-end; padding-inline: 12px; }
+      [data-set="size"] { margin-inline-end: auto; }
+      .more-button { display: inline-flex; border: 1px solid var(--line); }
+      .more-button[aria-expanded="true"] { background: var(--field); color: var(--ink); }
+      .close { margin-inline-start: 0; }
+      .more {
+        display: none; position: absolute; top: calc(100% + 6px); right: 12px;
+        flex-direction: column; align-items: stretch; gap: 6px; padding: 6px;
+        background: var(--canvas); border: 1px solid var(--line); border-radius: 10px;
+        box-shadow: 0 8px 24px rgb(0 0 0 / 0.14);
+      }
+      .bar.open .more { display: flex; }
+      .more .group { display: flex; }
+      .more .group button { flex: 1; }
+    }
     .text {
       box-sizing: content-box; max-width: var(--measure, 38em); margin: 0 auto;
       padding: 48px 24px 120px; line-height: 1.65;
@@ -120,17 +144,20 @@
   </style>
   <div class="sheet" tabindex="-1">
     <div class="bar" role="toolbar" aria-label="Reader view">
-      <div class="group" data-set="font">
-        <button data-value="sans">Sans</button><button data-value="serif">Serif</button>
-      </div>
       <div class="group" data-set="size">
         <button data-value="-1" aria-label="Smaller text">A−</button><button data-value="1" aria-label="Larger text">A+</button>
       </div>
-      <div class="group" data-set="width">
-        <button data-value="narrow">Narrow</button><button data-value="medium">Medium</button><button data-value="wide">Wide</button>
-      </div>
-      <div class="group" data-set="theme">
-        <button data-value="auto">Auto</button><button data-value="light">Light</button><button data-value="sepia">Sepia</button><button data-value="dark">Dark</button>
+      <button class="more-button" aria-label="Text options" aria-haspopup="true" aria-expanded="false"><svg width="16" height="16" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><circle cx="60" cy="128" r="16"/><circle cx="128" cy="128" r="16"/><circle cx="196" cy="128" r="16"/></svg></button>
+      <div class="more">
+        <div class="group" data-set="font">
+          <button data-value="sans">Sans</button><button data-value="serif">Serif</button>
+        </div>
+        <div class="group" data-set="width">
+          <button data-value="narrow">Narrow</button><button data-value="medium">Medium</button><button data-value="wide">Wide</button>
+        </div>
+        <div class="group" data-set="theme">
+          <button data-value="auto">Auto</button><button data-value="light">Light</button><button data-value="sepia">Sepia</button><button data-value="dark">Dark</button>
+        </div>
       </div>
       <button class="close" aria-label="Close reader view">Close</button>
     </div>
@@ -197,12 +224,34 @@
     });
   }
 
+  // The menu of the "…" button, in a narrow bar: open until it is pressed
+  // again, the page is pressed elsewhere, Escape is, or the bar has room.
+  const bar = root.querySelector('.bar');
+  const moreButton = root.querySelector('.more-button');
+  const menuOpen = () => bar.classList.contains('open');
+  const showMenu = (open) => {
+    bar.classList.toggle('open', open);
+    moreButton.setAttribute('aria-expanded', String(open));
+  };
+  moreButton.addEventListener('click', () => showMenu(!menuOpen()));
+  sheet.addEventListener('pointerdown', (event) => {
+    if (menuOpen() && !event.composedPath().some((part) => part === bar)) showMenu(false);
+  });
+  const narrow = window.matchMedia('(max-width: 720px)');
+  const roomChanged = () => showMenu(false);
+  narrow.addEventListener('change', roomChanged);
+
   const overflow = document.documentElement.style.getPropertyValue('overflow');
   const overflowPriority = document.documentElement.style.getPropertyPriority('overflow');
   const key = (event) => {
     if (event.key !== 'Escape') return;
     event.preventDefault();
     event.stopPropagation();
+    if (menuOpen()) {
+      showMenu(false);
+      moreButton.focus();
+      return;
+    }
     reader.close();
   };
 
@@ -215,6 +264,7 @@
     },
     close() {
       window.removeEventListener('keydown', key, true);
+      narrow.removeEventListener('change', roomChanged);
       host.remove();
       document.documentElement.style.setProperty('overflow', overflow, overflowPriority);
       delete globalThis[KEY];

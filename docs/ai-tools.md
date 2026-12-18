@@ -175,7 +175,8 @@ script. A number names an element until the page is read again.
   history as a whole, or changes the settings. The commands that open
   private tabs or windows, fill or show passwords, open the developer tools,
   turn blocking off for a site, restart in safe mode or copy the address
-  are not offered. The browser's own pages (settings, history, passwords)
+  are not offered, nor those of the notes: no tool opens, reads or writes
+  them. The browser's own pages (settings, history, passwords)
   can't be read or acted on. A password field is read as the accessibility
   tree has it, without its value.
 - **Only the web.** Tabs open http and https addresses only: no `file:`,

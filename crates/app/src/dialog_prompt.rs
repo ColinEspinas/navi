@@ -491,6 +491,7 @@ impl Render for DialogPrompt {
                                     body.child(
                                         Checkbox::new("dialog-choice", self.chosen)
                                             .label(choice)
+                                            .tab_stop(false)
                                             .focused(part == Some(Part::Choice))
                                             .on_change({
                                                 let prompt = cx.entity().downgrade();
@@ -519,6 +520,7 @@ impl Render for DialogPrompt {
                                 .variant(ButtonVariant::Ghost)
                                 .size(ButtonSize::Sm)
                                 .shape(Shape::Rounded)
+                                .tab_stop(false)
                                 .focused(part == Some(Part::Dismiss))
                                 .on_click(
                                     cx.listener(|prompt, _: &ClickEvent, _, cx| prompt.dismiss(cx)),
@@ -531,6 +533,7 @@ impl Render for DialogPrompt {
                             .variant(ButtonVariant::Primary)
                             .size(ButtonSize::Sm)
                             .shape(Shape::Rounded)
+                            .tab_stop(false)
                             .focused(part == Some(Part::Accept))
                             .on_click(
                                 cx.listener(|prompt, _: &ClickEvent, _, cx| prompt.accept(cx)),

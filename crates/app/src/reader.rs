@@ -31,6 +31,28 @@ pub fn open(look: &ReaderLook) -> String {
     )
 }
 
+/// The script that gives the text of the page's article, as reader view
+/// would show it, with its title: `{ title, text }`. A page with no
+/// article gives the text of its whole body. The page is left as it is:
+/// Readability reads a copy of its document.
+pub fn article_text(at_most: usize) -> String {
+    format!(
+        "(() => {{ const module = undefined;\n{READABILITY}\n;\
+         let article = null;\
+         try {{ article = new Readability(document.cloneNode(true)).parse(); }} catch (_) {{}}\
+         const text = (article && article.textContent) || (document.body ? document.body.innerText : '');\
+         return {{ title: (article && article.title) || document.title || '', \
+                   text: text.replace(/\\s+/g, ' ').trim().slice(0, {at_most}) }};\n}})()"
+    )
+}
+
+/// The title and the text in the page's answer to [`article_text`].
+pub fn article(value: &Value) -> Option<(String, String)> {
+    let text = value.get("text")?.as_str()?.trim();
+    let title = value.get("title").and_then(Value::as_str).unwrap_or("");
+    (!text.is_empty()).then(|| (title.trim().to_string(), text.to_string()))
+}
+
 /// Whether the page's answer to [`open`] says it showed an article.
 pub fn opened(value: &Value) -> bool {
     value.get("opened").and_then(Value::as_bool) == Some(true)
@@ -76,6 +98,19 @@ mod tests {
         assert!(script.contains("230"));
         assert!(script.starts_with("(() => { const module = undefined;"));
         assert!(script.ends_with("})()"));
+    }
+
+    #[test]
+    fn the_article_s_text_is_read_from_a_copy_of_the_page() {
+        let script = article_text(500);
+        assert!(script.contains("document.cloneNode(true)"));
+        assert!(script.contains(".slice(0, 500)"));
+        assert_eq!(
+            article(&json!({ "title": " T ", "text": " Words. " })),
+            Some(("T".into(), "Words.".into()))
+        );
+        assert_eq!(article(&json!({ "title": "T", "text": "  " })), None);
+        assert_eq!(article(&Value::Null), None);
     }
 
     #[test]

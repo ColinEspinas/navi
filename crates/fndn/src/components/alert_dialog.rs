@@ -3,8 +3,8 @@
 //!
 //! The caller keeps whether it is open and draws it either way: closed, it
 //! draws nothing once it has faded. While it is open it holds the keyboard,
-//! and gives it back to whatever had it. Escape cancels, and so does a press
-//! outside it.
+//! Cancel first, and gives it back to whatever had it. Escape cancels, and
+//! so does a press outside it. Tab goes from Cancel to the action and back.
 
 use crate::{Button, ButtonSize, ButtonVariant, Dialog, Shape};
 use gpui::{App, ElementId, IntoElement, RenderOnce, SharedString, Window};
@@ -76,7 +76,7 @@ impl AlertDialog {
 }
 
 impl RenderOnce for AlertDialog {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let part =
             |name: &'static str| ElementId::NamedChild(Arc::new(self.id.clone()), name.into());
         let call = |handler: &Option<Handler>| {
@@ -88,15 +88,24 @@ impl RenderOnce for AlertDialog {
             }
         };
         let (cancel, act) = (call(&self.on_cancel), call(&self.on_action));
+        // The keys go to Cancel as it opens, as in fndn's alert dialog: a
+        // decision is taken on purpose, never by an Enter meant for what
+        // was there before.
+        let cancel_keys = window
+            .use_keyed_state(part("cancel-keys"), cx, |_, cx| cx.focus_handle())
+            .read(cx)
+            .clone();
         Dialog::new(part("dialog"), self.open)
             .title(self.title)
             .description(self.description)
             .closable(false)
+            .first_focus(&cancel_keys)
             .on_dismiss(cancel.clone())
             // fndn's alert dialog: a ghost Cancel beside the action, which
             // alone carries weight.
             .action(
                 Button::new(part("cancel"))
+                    .keys(&cancel_keys)
                     .label("Cancel")
                     .variant(ButtonVariant::Ghost)
                     .size(ButtonSize::Sm)

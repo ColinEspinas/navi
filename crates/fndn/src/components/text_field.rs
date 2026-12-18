@@ -280,7 +280,8 @@ impl TextField {
             }
         });
         Self {
-            focus_handle: cx.focus_handle(),
+            // Tab reaches it among the controls around it.
+            focus_handle: cx.focus_handle().tab_stop(true),
             content: SharedString::default(),
             placeholder: SharedString::default(),
             masked: false,

@@ -905,7 +905,12 @@ impl Mods {
     pub fn keymap(&self, keyboard: Keyboard) -> Keymap {
         let mut keymap = Keymap::standard_for(keyboard);
         keymap.know(self.commands());
-        for (context, chord, command) in self.in_force().flat_map(|adds| &adds.keys) {
+        let keys = self
+            .mods
+            .iter()
+            .filter(|one| one.on)
+            .flat_map(|one| one.adds.keys.iter().map(move |key| (&one.name, key)));
+        for (by, (context, chord, command)) in keys {
             // Read once already, when the manifest was.
             let Ok(chord) = Chord::read_for(chord, keyboard) else {
                 continue;
@@ -914,7 +919,7 @@ impl Mods {
             if chord.cmd && keyboard != Keyboard::Mac {
                 continue;
             }
-            keymap.rebind_in(*context, chord, command.clone());
+            keymap.rebind_by(by, *context, chord, command.clone());
         }
         keymap
     }
@@ -2318,6 +2323,11 @@ mod tests {
         assert_eq!(pc.command_for(&chord("f5")), None);
         // A chord with Command is a Mac's alone.
         assert_eq!(pc.command_for(&chord("cmd-alt-y")), None);
+        // Each command whose keys it changed is told as the mod's.
+        assert_eq!(pc.set_by(Command::ShowHistory), Some("Keys"));
+        assert_eq!(pc.set_by(Command::Reload), Some("Keys"));
+        assert_eq!(pc.set_by(Command::ShowDownloads), None);
+        assert_eq!(pc.set_by(Command::NewTab), None);
 
         let mac = mods.keymap(Keyboard::Mac);
         assert_eq!(

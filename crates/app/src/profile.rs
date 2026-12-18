@@ -3,12 +3,19 @@
 
 use anyhow::{Context as _, Result};
 use browser_core::{
-    Downloads, History, Permissions, Session, Settings, TabIds, downloads::DownloadsSnapshot,
-    session::SessionSnapshot, site_settings::SiteSettings, store,
+    Downloads, History, Permissions, Session, Settings, TabIds,
+    downloads::DownloadsSnapshot,
+    session::{SessionSnapshot, WindowPlacement},
+    site_settings::SiteSettings,
+    store,
 };
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 /// The directory the browser keeps its data in, among those of the user's
@@ -21,6 +28,8 @@ const FORMER_DATA_DIRECTORY: &str = "Browser";
 
 /// The folder of the profile in the data directory.
 const PROFILE: &str = "profile";
+/// The file the notes are kept in.
+const NOTES: &str = "notes.json";
 /// The engine's log of the run before, beside that of this one.
 const LAST_ENGINE_LOG: &str = "engine.last.log";
 
@@ -35,6 +44,8 @@ pub struct Profile {
     /// The profile was made by this start: the main window opens on the
     /// welcome, once.
     welcome_due: AtomicBool,
+    /// What each file was last written with, by its name: see `save`.
+    written: Mutex<HashMap<String, Written>>,
 }
 
 impl Profile {
@@ -71,6 +82,7 @@ impl Profile {
             directory,
             for_trying,
             welcome_due: AtomicBool::new(new),
+            written: Mutex::default(),
         })
     }
 
@@ -109,6 +121,12 @@ impl Profile {
     /// once the user has one.
     pub fn mods_directory(&self) -> PathBuf {
         self.directory.join("mods")
+    }
+
+    /// Where the icons of sites are kept, for the next run to show them
+    /// before their pages load: see [`crate::site_icons`].
+    pub fn icons_directory(&self) -> PathBuf {
+        self.directory.join("icons")
     }
 
     /// Where what the mods' views keep is, a file for each mod. It is
@@ -177,8 +195,33 @@ impl Profile {
         )
     }
 
-    pub fn save_session(&self, session: &Session) {
-        self.save("session.json", &session.snapshot());
+    /// Saves `session`, and with it `window`: where the main window is.
+    pub fn save_session(&self, session: &Session, window: Option<WindowPlacement>) {
+        let mut snapshot = session.snapshot();
+        snapshot.window = window;
+        self.save_session_snapshot(&snapshot);
+    }
+
+    /// Saves a session taken already, with where its window was: that of
+    /// the main window as it closed, see
+    /// [`crate::browser::Browser::keep_closed_window`].
+    pub fn save_session_snapshot(&self, snapshot: &SessionSnapshot) {
+        self.save("session.json", snapshot);
+    }
+
+    /// Where the main window was when its session was last saved, for it to
+    /// open there again: `None` when that is not known.
+    pub fn window_placement(&self) -> Option<WindowPlacement> {
+        /// The part of the session that says it, the rest skipped.
+        #[derive(serde::Deserialize)]
+        struct Placed {
+            #[serde(default)]
+            window: Option<WindowPlacement>,
+        }
+        store::load::<Placed>(&self.directory.join("session.json"))
+            .ok()
+            .flatten()
+            .and_then(|placed| placed.window)
     }
 
     pub fn load_history(&self) -> History {
@@ -196,6 +239,15 @@ impl Profile {
 
     pub fn save_archive(&self, archive: &browser_core::archive::Archive) {
         self.save("archive.json", archive);
+    }
+
+    /// The tabs the user saved under a name, or none.
+    pub fn load_saved_sessions(&self) -> browser_core::saved_sessions::SavedSessions {
+        self.load("sessions.json").unwrap_or_default()
+    }
+
+    pub fn save_saved_sessions(&self, sessions: &browser_core::saved_sessions::SavedSessions) {
+        self.save("sessions.json", sessions);
     }
 
     /// What the user decided about what sites may do, or nothing.
@@ -242,6 +294,27 @@ impl Profile {
         self.directory.join("apps")
     }
 
+    /// The user's notes, none if there is no file yet. A file that cannot
+    /// be read is set aside under a name of its own, as
+    /// `notes.json.damaged-2`, so that one set aside before is not written
+    /// over: they are the user's writing. `None` if it could not be, and
+    /// is still where the notes are written.
+    pub fn load_notes(&self) -> Option<browser_core::notes::Notes> {
+        let path = self.notes_path();
+        match store::load(&path) {
+            Ok(notes) => Some(notes.unwrap_or_default()),
+            Err(error) => {
+                log::error!("{NOTES} could not be read: {error:#}");
+                set_apart(&path).then(browser_core::notes::Notes::default)
+            }
+        }
+    }
+
+    /// Where the notes are kept: see [`crate::notes`].
+    pub fn notes_path(&self) -> PathBuf {
+        self.directory.join(NOTES)
+    }
+
     pub fn load_settings(&self) -> Settings {
         self.load("settings.json").unwrap_or_default()
     }
@@ -266,11 +339,88 @@ impl Profile {
 
     /// Writes one of the profile's files. Failing to is reported and not
     /// fatal: the browser keeps working with what it has in memory.
+    ///
+    /// A file is not written again with what it holds: the session is saved
+    /// after most of what the user does, often with nothing kept changed.
+    /// A file changed or removed since it was written is written again.
     fn save<T: serde::Serialize>(&self, name: &str, value: &T) {
-        if let Err(error) = store::save(&self.directory.join(name), value) {
+        let began = std::time::Instant::now();
+        let path = self.directory.join(name);
+        let text = match serde_json::to_string_pretty(value) {
+            Ok(text) => text,
+            Err(error) => {
+                log::error!("{name} could not be saved: {error:#}");
+                return;
+            }
+        };
+        let holds = Written::of(&text);
+        let mut written = self
+            .written
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if written
+            .get(name)
+            .is_some_and(|written| written.is_on_disk(&holds, &path))
+        {
+            return;
+        }
+        if let Err(error) = store::write_whole(&path, text.as_bytes()) {
             log::error!("{name} could not be saved: {error:#}");
+            written.remove(name);
+            return;
+        }
+        written.insert(name.to_string(), holds.at(&path));
+        // How often and how much is written: see docs/performance.md.
+        log::debug!(
+            "{name} saved: {} bytes in {:.2} ms",
+            text.len(),
+            began.elapsed().as_secs_f64() * 1000.
+        );
+    }
+}
+
+/// What a file of the profile was last written with, and how it was left.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Written {
+    /// A digest of what was written.
+    digest: u64,
+    /// When the file was last changed, and how long it was, once written.
+    /// `None` until it was.
+    left: Option<(std::time::SystemTime, u64)>,
+}
+
+impl Written {
+    /// What `text` would be written as.
+    fn of(text: &str) -> Self {
+        use std::hash::{Hash as _, Hasher as _};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        text.hash(&mut hasher);
+        Self {
+            digest: hasher.finish(),
+            left: None,
         }
     }
+
+    /// The same, written to `path` just now.
+    fn at(self, path: &Path) -> Self {
+        Self {
+            left: left(path),
+            ..self
+        }
+    }
+
+    /// Whether the file at `path` still holds what `holds` would write:
+    /// it was written with it, and not changed since.
+    fn is_on_disk(&self, holds: &Self, path: &Path) -> bool {
+        self.digest == holds.digest && self.left.is_some() && self.left == left(path)
+    }
+}
+
+/// When the file at `path` was last changed, and how long it is, if it is
+/// there.
+fn left(path: &Path) -> Option<(std::time::SystemTime, u64)> {
+    let file = std::fs::metadata(path).ok()?;
+    Some((file.modified().ok()?, file.len()))
 }
 
 /// The profile in `data`, the system's directory for application data,
@@ -321,6 +471,36 @@ fn set_aside(path: &Path) {
     }
 }
 
+/// Sets `path` aside as [`set_aside`] does, under the first name that
+/// no file has yet, and tells whether it was.
+fn set_apart(path: &Path) -> bool {
+    let free = (1..=999).map(|n| {
+        let mut aside = path.as_os_str().to_owned();
+        aside.push(if n == 1 {
+            ".damaged".to_string()
+        } else {
+            format!(".damaged-{n}")
+        });
+        PathBuf::from(aside)
+    });
+    match free.into_iter().find(|aside| !aside.exists()) {
+        Some(aside) => match std::fs::rename(path, &aside) {
+            Ok(()) => {
+                log::error!("{} was set aside as {}", path.display(), aside.display());
+                true
+            }
+            Err(error) => {
+                log::error!("{} could not be set aside: {error}", path.display());
+                false
+            }
+        },
+        None => {
+            log::error!("{} could not be set aside: no name is free", path.display());
+            false
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -338,18 +518,100 @@ mod tests {
             directory: folder.path().to_path_buf(),
             for_trying: true,
             welcome_due: AtomicBool::new(false),
+            written: Mutex::default(),
         };
         // A new profile keeps none.
         assert_eq!(profile.kept_storages(), Some(Vec::new()));
         let mut session = Session::new();
         let home = session.shown_space_id();
         session.set_storage(home, Some(browser_core::StorageId::from_u64(42)));
-        profile.save_session(&session);
+        profile.save_session(&session, None);
         assert_eq!(profile.kept_storages(), Some(vec![42]));
         fs::write(folder.path().join("session.json"), "not a session").expect("file");
         assert_eq!(profile.kept_storages(), None);
         // Left where it is, for the session to be loaded from.
         assert!(folder.path().join("session.json").is_file());
+    }
+
+    #[test]
+    fn a_main_window_closed_before_a_quit_comes_back_as_the_settings_say() {
+        use browser_core::{Placement, closed_window::ClosedWindow};
+        let folder = tempfile::tempdir().expect("folder");
+        let profile = Profile::at(folder.path().to_path_buf(), true).expect("profile");
+        let mut session = Session::new();
+        let pinned = session.open("https://pinned.example/", Placement::End, true);
+        session.pin(pinned);
+        session.open("https://a.example/", Placement::End, true);
+        let mut closed = ClosedWindow::of(&session, 1_000).expect("kept");
+        let placement = WindowPlacement {
+            display: None,
+            x: 10.,
+            y: 20.,
+            width: 800.,
+            height: 600.,
+            maximized: false,
+        };
+        closed.snapshot.window = Some(placement.clone());
+        profile.save_session_snapshot(&closed.snapshot);
+        // The next start, the browser having quit from the window left.
+        let urls = |session: Session| -> Vec<String> {
+            session
+                .tabs()
+                .iter()
+                .map(|tab| tab.url().to_string())
+                .collect()
+        };
+        assert_eq!(
+            urls(profile.load_session(true, TabIds::new())),
+            ["https://pinned.example/", "https://a.example/"]
+        );
+        assert_eq!(
+            urls(profile.load_session(false, TabIds::new())),
+            ["https://pinned.example/"]
+        );
+        assert_eq!(profile.window_placement(), Some(placement));
+    }
+
+    #[test]
+    fn notes_that_cannot_be_read_are_set_aside_without_writing_over_others() {
+        let folder = tempfile::tempdir().expect("folder");
+        let profile = Profile::at(folder.path().to_path_buf(), true).expect("profile");
+        assert_eq!(profile.load_notes().map(|notes| notes.len()), Some(0));
+        for damaged in ["first", "second"] {
+            fs::write(profile.notes_path(), damaged).expect("file");
+            assert_eq!(profile.load_notes().map(|notes| notes.len()), Some(0));
+            assert!(!profile.notes_path().exists());
+        }
+        let aside = |name: &str| fs::read_to_string(folder.path().join(name)).expect("set aside");
+        assert_eq!(aside("notes.json.damaged"), "first");
+        assert_eq!(aside("notes.json.damaged-2"), "second");
+    }
+
+    #[test]
+    fn a_file_is_written_again_only_when_what_it_holds_changed_or_it_was_touched() {
+        let folder = tempfile::tempdir().expect("folder");
+        let profile = Profile::at(folder.path().to_path_buf(), true).expect("profile");
+        let path = folder.path().join("settings.json");
+        let mut settings = Settings::default();
+        profile.save_settings(&settings);
+        let first = left(&path).expect("written");
+
+        // The same again: the file is left as it is.
+        profile.save_settings(&settings);
+        assert_eq!(left(&path), Some(first));
+
+        // Something else: written.
+        settings.restore_tabs = !settings.restore_tabs;
+        profile.save_settings(&settings);
+        assert_eq!(profile.load_settings().restore_tabs, settings.restore_tabs);
+
+        // Changed by someone else, or removed: written again, as it was.
+        fs::write(&path, "{}").expect("file");
+        profile.save_settings(&settings);
+        assert_eq!(profile.load_settings().restore_tabs, settings.restore_tabs);
+        fs::remove_file(&path).expect("removed");
+        profile.save_settings(&settings);
+        assert_eq!(profile.load_settings().restore_tabs, settings.restore_tabs);
     }
 
     #[test]
@@ -395,6 +657,7 @@ mod tests {
             directory: folder.path().to_path_buf(),
             for_trying: true,
             welcome_due: AtomicBool::new(false),
+            written: Mutex::default(),
         };
         let engine = profile.engine_directory();
         fs::create_dir_all(&engine).expect("folder");

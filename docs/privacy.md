@@ -111,6 +111,47 @@ choices of its panel. Telling a page's language reads its `lang` and a
 few thousand characters of its text, in the page, and decides in the
 browser: nothing is sent for it either.
 
+## Live folders
+
+A live folder fetches the feed it was made from, and nothing else of the
+site but its icon. When a folder is made, the address typed is fetched;
+if it is a page, the feeds its head names are fetched in turn, three at
+most, until one is a feed. After that, the feed alone: a few seconds after
+a window opens if it is due, then every 15 min, 30 min, 1 h or 6 h as the
+folder says, and when the user asks for a refresh. The feeds are fetched
+one after another, a second apart. Each request is a GET sent once, with
+no cookie and no stored credential, none kept from the answer, through
+the engine's network stack and the system's proxy; it carries an `Accept`
+naming feed types and, from the second fetch, the `If-None-Match` and
+`If-Modified-Since` the server gave, so a feed that did not change is not
+sent again. Redirects are followed five times at most, to HTTP or HTTPS
+addresses only, and an answer is read up to 4 MiB. The icon of the feed's
+site is the one its pages gave, or else its `/favicon.ico`, fetched once a
+run the same way, asking for an image, and kept in memory only. The site
+learns that someone at that address reads its feed, as from any feed
+reader. The folders, their feeds, the posts listed and which were read are
+kept in the profile's `session.json`, with the space; a private window has
+no live folder and fetches nothing for one.
+
+## Notes
+
+The notes are kept in the profile, in `notes.json`, on this computer only:
+nothing of them is sent anywhere, and they are the same in every space.
+Each is written whole to a file beside it, then put in its place, within
+half a second of the last change and when the browser quits; a file that
+cannot be read is set aside as `notes.json.damaged` (`.damaged-2` and
+on when that name is taken) and the notes start empty; one that cannot even
+be moved is never written over. Nothing goes into a note unless the user puts it there: "Add to
+notes" and "Add page to notes" keep the text chosen and the page's title
+and address, and nothing is taken from pages on its own. A private window
+shows the notes as any window does, and a private tab's text or page can
+be added to them, as the user asks it; what is added stays once the
+private tabs are gone, as a file saved from one does. Clearing browsing
+data does not touch the notes, nor does clear on quit; a note goes when
+the user deletes it. "Export notes" writes a copy in the downloads folder,
+which stays there. The AI tools that drive the browser have no command that
+reads or writes the notes.
+
 ## What sites store, and where
 
 Every page keeps what sites store (cookies, local storage, IndexedDB, the
@@ -170,8 +211,11 @@ What each choice deletes, over the range:
 
 - History: the visited pages last visited in the range, whole, with their
   visits and how often they were typed, which is what the address field
-  completes from; the archived tabs closed in the range. All time empties
-  both.
+  completes from; the archived tabs closed in the range; and the kept icons
+  of the sites of those pages and tabs, even a site also visited before the
+  range (when its icon was last used would tell when it was visited). All
+  time empties all three. The icons already shown in open windows stay
+  until the browser quits.
 - Cookies and site data: in each storage, the cookies made in the range (by
   their creation date; all of them for all time), and the site data of the
   origins found, of every kind Chromium's `Storage.clearDataForOrigin`
@@ -195,6 +239,8 @@ What each choice deletes, over the range:
   own answers for those sites, in every storage. A decision kept by a
   version that did not note when it was made goes only for all time.
 
+The notes are not among the choices: clearing leaves them as they are.
+
 What a ranged clearing leaves, then: the site data of an origin neither
 visited in the range nor among the cookies deleted (a site stored something
 from inside a frame of another, say, and set no cookie), and the site data
@@ -205,9 +251,9 @@ for or after 20 seconds.
 
 "Forget this site" (the command bar, a history row's menu, the site
 settings card) asks first, then forgets a site (its host without `www.`,
-with its subdomains): its pages in the history and the archive, its
-permissions and other site settings, and in every storage, private pages'
-included, all its cookies and every kind of its site data
+with its subdomains): its pages in the history and the archive, its kept
+icon, its permissions and other site settings, and in every storage,
+private pages' included, all its cookies and every kind of its site data
 (`http://` and `https://`, with and without `www.`). "Clear site data"
 in the site settings card does the same for what the site stored only.
 
@@ -283,6 +329,16 @@ What is not covered, and what it costs:
   page forgets one or all of them, and clearing the history empties it
   too. It stays on the machine. For the archive to close tabs, the session
   keeps when each tab was last seen.
+- Site icons: the icon a page reports is kept in `<profile>/icons`, one
+  PNG of 64 pixels at most per site, named after the site (its host
+  without `www.`), so that pinned tabs, favorites, web panels and the
+  new-tab page show it at the next start before any page loads. Only web
+  pages' icons are kept, never a private tab's or a private window's. It
+  holds 2,000 icons at most, those used least recently going first (a
+  file's modification time is when it was last written or shown), which
+  tells, like the history, which sites were visited and roughly when.
+  Clearing the history deletes them (see above), and so do clear on quit
+  and "Forget this site". It stays on the machine.
 - Sites are told the languages listed in the system, which tells them a
   little of who reads: the settings can have every site told English
   instead. Either way a page's scripts are told the same as its server.
@@ -328,3 +384,19 @@ What is not covered, and what it costs:
   apart for each profile; it is never written to the profile's files or to
   the log, and **Remove** in the settings deletes it.
 - Saved prompts are kept in the profile's settings file, as written.
+- The Claude helpers send nothing until their switch is on, each its own,
+  and never anything from a private tab or window. They go the chat's way
+  (the user's Claude Code, started with no tools, no MCP server and no
+  transcript kept, or the API key), with Claude Haiku, and send only:
+  - **Tidy tab titles**: the titles of tabs with long titles, and each
+    one's site (its host), a few at a time. Not the address's path, not the
+    page.
+  - **Tidy download names**: the file's name, and the title and site of the
+    page it came from, once the file is saved and only if its name says
+    nothing.
+  - **Summarize links**: the peeked page's title, site and readable text
+    (at most 12,000 characters), only when **Summarize** is pressed.
+
+  Each request also holds a short fixed instruction, and nothing of the
+  user's other tabs, history or cookies. The answers stay in memory; a
+  tidied tab name is kept in the session like a name the user gave.

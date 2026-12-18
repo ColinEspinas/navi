@@ -163,7 +163,9 @@ for the settings, and `⌃Tab` from tab to tab. Keys a PC gives with
 | Keys | What they do |
 | --- | --- |
 | `Ctrl+T` | New tab, in the command bar |
-| `Ctrl+L`, `Alt+D`, `F6` | Edit the address |
+| `Ctrl+L`, `Alt+D` | Edit the address |
+| `F6`, `Shift+F6` | Keys to the next or previous area: page, sidebar, address |
+| `Alt+Shift+T` | Keys to the sidebar's rows |
 | `Ctrl+Shift+P` | Command palette |
 | `Ctrl+W` | Close tab |
 | `Ctrl+Shift+T` | Reopen closed tab |

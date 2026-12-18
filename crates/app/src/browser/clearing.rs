@@ -10,13 +10,15 @@
 use super::{Browser, BrowserEvent};
 use crate::system;
 use browser_core::{
-    StorageId,
+    History, StorageId, address,
+    archive::Archive,
     clearing::{self, Choice, Plan, Scope, Span},
     permissions,
 };
 use engine::{Clearing, ClearingId};
 use gpui::{App, Context, Entity};
 use std::{
+    collections::HashSet,
     path::PathBuf,
     sync::atomic::{AtomicU64, Ordering},
     time::Duration,
@@ -85,6 +87,7 @@ impl Browser {
         // The sites visited are read before the history goes.
         let plan = Plan::new(choice, span, scope, &separate, &self.history, now);
         if choice.history {
+            self.forget_icons_since(since);
             self.history.forget_since(since);
             self.history_changed();
             self.archive.forget_since(since);
@@ -129,6 +132,7 @@ impl Browser {
         if site.is_empty() {
             return None;
         }
+        self.icons.forget_sites([site]);
         self.history.forget_site(site);
         self.history_changed();
         self.archive.forget_site(site);
@@ -167,6 +171,20 @@ impl Browser {
             },
         );
         Some(id)
+    }
+
+    /// Deletes from the profile the icons of the sites of the pages and the
+    /// archived tabs the history is about to forget, those since `since`:
+    /// every icon when it is `None`. A site with older pages kept loses its
+    /// icon too: when it was used would tell when it was last visited.
+    fn forget_icons_since(&self, since: Option<u64>) {
+        match since {
+            None => self.icons.forget_all(),
+            Some(_) => {
+                self.icons
+                    .forget_sites(sites_seen_since(&self.history, &self.archive, since))
+            }
+        }
     }
 
     /// The storages of the separate spaces: `known`, those of the windows
@@ -211,11 +229,14 @@ impl Browser {
             now,
         );
         if chosen.history {
+            self.forget_icons_since(None);
             self.history.forget_since(None);
             self.history_changed();
             self.archive.forget_since(None);
             self.archive_changed();
             self.save();
+            // Before the browser is gone.
+            self.icons.wait(super::ICONS_WRITTEN_WITHIN);
         }
         match plan {
             Some(plan) => Some(engine_clearing(plan, now)),
@@ -278,7 +299,70 @@ impl Browser {
     }
 }
 
+/// The sites of the pages of `history` last visited since `since`, and of
+/// the tabs of `archive` closed since then: those clearing the history
+/// over that span forgets.
+fn sites_seen_since<'a>(
+    history: &'a History,
+    archive: &'a Archive,
+    since: Option<u64>,
+) -> HashSet<&'a str> {
+    let pages = history
+        .entries()
+        .filter(|entry| clearing::is_within(entry.last_visit, since))
+        .map(|entry| entry.url.as_str());
+    let tabs = archive
+        .tabs()
+        .iter()
+        .filter(|tab| clearing::is_within(tab.at, since))
+        .map(|tab| tab.url.as_str());
+    pages
+        .chain(tabs)
+        .map(address::site_of)
+        .filter(|site| !site.is_empty())
+        .collect()
+}
+
 /// The engine is done with the clearing `id`: the windows are told.
 pub fn cleared(browser: &Entity<Browser>, id: ClearingId, cx: &mut App) {
     browser.update(cx, |_, cx| cx.emit(BrowserEvent::Cleared(id)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use browser_core::{TabId, archive::Why, session::LeftTab};
+
+    const NOW: u64 = 1_800_000_000;
+    const HOUR: u64 = 3_600;
+
+    #[test]
+    fn clearing_the_last_hour_forgets_the_icons_of_the_sites_seen_in_it() {
+        let mut history = History::new();
+        history.record_visit("https://old.example/", NOW - 3 * HOUR);
+        history.record_visit("https://www.recent.example/a", NOW - 10);
+        // Visited before, and again in the hour: its icon goes too.
+        history.record_visit("https://both.example/", NOW - 5 * HOUR);
+        history.record_visit("https://both.example/b", NOW - 60);
+        let mut archive = Archive::new();
+        let left = |url: &str| LeftTab {
+            id: TabId::from_u64(1),
+            url: url.into(),
+            title: String::new(),
+            name: None,
+            space: "Home".into(),
+        };
+        archive.keep(left("https://closed.example/"), Why::Closed, NOW - 30);
+        archive.keep(
+            left("https://closed-long-ago.example/"),
+            Why::Closed,
+            NOW - 2 * HOUR,
+        );
+
+        let mut sites: Vec<&str> = sites_seen_since(&history, &archive, Some(NOW - HOUR))
+            .into_iter()
+            .collect();
+        sites.sort_unstable();
+        assert_eq!(sites, ["both.example", "closed.example", "recent.example"]);
+    }
 }
