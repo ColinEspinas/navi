@@ -225,17 +225,22 @@ impl Render for DownloadsPage {
             .rows
             .iter()
             .any(|row| row.state != DownloadState::Receiving);
-        let header = PageHeader::new("Downloads").action(
-            Button::new("clear-downloads-page")
-                .icon(IconName::Trash)
-                .label("Clear list")
-                .size(ButtonSize::Sm)
-                .shape(Shape::Rounded)
-                .variant(ButtonVariant::Secondary)
-                .tooltip("Your files stay on your computer", None::<SharedString>)
-                .disabled(!any_ended)
-                .on_click(self.send(Intent::ClearDownloads)),
-        );
+        // With no downloads at all, there is nothing to clear or search.
+        let empty = self.rows.is_empty();
+        let mut header = PageHeader::new("Downloads");
+        if !empty {
+            header = header.action(
+                Button::new("clear-downloads-page")
+                    .icon(IconName::Trash)
+                    .label("Clear list")
+                    .size(ButtonSize::Sm)
+                    .shape(Shape::Rounded)
+                    .variant(ButtonVariant::Secondary)
+                    .tooltip("Your files stay on your computer", None::<SharedString>)
+                    .disabled(!any_ended)
+                    .on_click(self.send(Intent::ClearDownloads)),
+            );
+        }
         let search = InputGroup::new("downloads-search", self.search.clone())
             .start(IconName::MagnifyingGlass);
         let query = self.search.read(cx).text().to_string();
@@ -245,7 +250,7 @@ impl Render for DownloadsPage {
             .filter(|row| matches(&row.name, row.site.as_deref(), &query))
             .collect();
         let list = if shown.is_empty() {
-            let (title, hint) = if self.rows.is_empty() {
+            let (title, hint) = if empty {
                 ("No downloads", "Files you download appear here.")
             } else {
                 ("No downloads match", "Try another word.")
@@ -273,7 +278,11 @@ impl Render for DownloadsPage {
         };
         built_in_page::column(
             "downloads-page",
-            vec![header.into_any_element(), search.into_any_element(), list],
+            if empty {
+                vec![header.into_any_element(), list]
+            } else {
+                vec![header.into_any_element(), search.into_any_element(), list]
+            },
         )
     }
 }
