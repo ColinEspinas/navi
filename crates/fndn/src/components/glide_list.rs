@@ -16,7 +16,10 @@
 //! room ([`GlideList::rule_present`]) while the rows it rules off come or go.
 //!
 //! Rows are all as tall as each other, which is what lets the list place the
-//! highlight without measuring. A row can take only a share of its room
+//! highlight before it has been laid out. Once it has, the highlight stands
+//! where the rows were laid out: each length is rounded to the screen's
+//! pixels on its own, and at a scale such as 125% a row falls short of its
+//! height by a fraction of a pixel, which adds up down a long list. A row can take only a share of its room
 //! ([`GlideList::row_present`]): one arriving or leaving, as
 //! [`motion::presence`](crate::motion::presence) reports it.
 
@@ -87,6 +90,8 @@ struct Glide {
     /// The named row last brought into view, so that it is done once and the
     /// user can scroll away from it.
     revealed: Option<usize>,
+    /// Where each row was laid out, from the list's top, as last drawn.
+    laid_out: Vec<f32>,
 }
 
 impl GlideList {
@@ -222,6 +227,7 @@ impl RenderOnce for GlideList {
             drawn: false,
             scroll: ScrollHandle::new(),
             revealed: None,
+            laid_out: Vec::new(),
         });
 
         // Where each row starts: every row before it takes its share of a row
@@ -240,6 +246,16 @@ impl RenderOnce for GlideList {
                 own
             })
             .collect();
+        // Where the rows were laid out, once they were, for as many as there
+        // are: see the module's notes.
+        let tops: Vec<Pixels> = {
+            let laid_out = &glide.read(cx).laid_out;
+            if laid_out.len() == tops.len() {
+                laid_out.iter().map(|top| px(*top)).collect()
+            } else {
+                tops
+            }
+        };
 
         let travel = Timing::MOVE.in_effect(cx);
         let (layer_top, layer_height, shown, moving) = glide.update(cx, |glide, _| {
@@ -309,7 +325,41 @@ impl RenderOnce for GlideList {
 
         let leave = glide.clone();
         let scroll = glide.read(cx).scroll.clone();
+        // What the list holds, in order: the highlight when it shows, then
+        // each row, after its rule when it has one.
+        let layer = shown > 0.;
+        let ruled: Vec<bool> = self.rows.iter().map(|row| row.rule.is_some()).collect();
+        let measure = glide.clone();
         div()
+            .on_children_prepainted(move |bounds, window, cx| {
+                let mut flow = bounds.iter().skip(usize::from(layer));
+                // The first that takes room stands at the list's top.
+                let Some(origin) = bounds.get(usize::from(layer)).map(|first| first.origin.y)
+                else {
+                    return;
+                };
+                let laid_out: Vec<f32> = ruled
+                    .iter()
+                    .filter_map(|ruled| {
+                        if *ruled {
+                            flow.next();
+                        }
+                        flow.next().map(|slot| f32::from(slot.origin.y - origin))
+                    })
+                    .collect();
+                measure.update(cx, |glide, _| {
+                    let moved = glide.laid_out.len() != laid_out.len()
+                        || glide
+                            .laid_out
+                            .iter()
+                            .zip(&laid_out)
+                            .any(|(was, now)| (was - now).abs() > 0.01);
+                    if moved {
+                        glide.laid_out = laid_out;
+                        window.refresh();
+                    }
+                });
+            })
             .id(self.id)
             .relative()
             .flex()
