@@ -44,6 +44,7 @@ use crate::{
     dialog_prompt::{self, DialogPrompt, DialogPromptEvent, Heard, Question},
     downloads_page::DownloadsPage,
     downloads_panel::DownloadsButton,
+    extensions_panel::{self, Extensions, ExtensionsButton},
     failed_page::FailedPage,
     find_bar::{self, FindBar, FindBarEvent, Found},
     history_page::{HistoryPage, HistoryPageEvent},
@@ -284,6 +285,13 @@ pub enum Intent {
     CopyShippedMod(String),
     /// The pointer was pressed outside the panel of the downloads.
     DismissDownloads,
+    /// Open the panel of the extensions, or close it.
+    ToggleExtensions,
+    /// The pointer was pressed outside the panel of the extensions.
+    DismissExtensions,
+    /// Show the popup of the extension of this id, or its settings when it
+    /// has none.
+    OpenExtension(String),
     /// Stop receiving this file.
     CancelDownload(browser_core::downloads::DownloadId),
     /// Show this file where it is, in the system's file manager.
@@ -461,6 +469,8 @@ pub struct Shell {
     downloading: HashMap<DownloadId, TabId>,
     /// The panel of the downloads is open.
     downloads_open: bool,
+    /// The extensions, and their panel.
+    extensions: Extensions,
     /// The tab whose page has the whole screen, for a video for instance.
     full_screen: Option<TabId>,
     /// The user gave the whole screen to what is in view, whichever tab
@@ -662,8 +672,14 @@ impl Shell {
         .detach();
         // Nor does it stay where it was asked for while the window is made
         // another size under it.
-        cx.observe_window_bounds(window, |shell, _, cx| {
+        cx.observe_window_bounds(window, |shell, window, cx| {
             if shell.menu.take().is_some() {
+                cx.notify();
+            }
+            // Nor the extensions' panel: the popup in it is a window of its
+            // own, which would stay where it was.
+            if shell.extensions.moved(window.bounds()) {
+                shell.close_extensions();
                 cx.notify();
             }
         })
@@ -738,6 +754,7 @@ impl Shell {
             blocking_panel: None,
             downloading: HashMap::new(),
             downloads_open: false,
+            extensions: Extensions::default(),
             full_screen: None,
             screen_given: false,
             window_filled: false,
@@ -791,6 +808,8 @@ impl Shell {
         let panel = self.blocking_panel.take();
         // So it does the panel of the downloads.
         let downloads_were_open = std::mem::take(&mut self.downloads_open);
+        // And that of the extensions.
+        self.close_extensions();
         // A command closes the menu of the page.
         let menu_was_open = self.menu.take().is_some();
         // And the permission prompt, if the keys were in it: they go where
@@ -899,6 +918,7 @@ impl Shell {
                 self.show(BuiltIn::Mods);
             }
             Command::ShowPrivacyReport => self.show(BuiltIn::PrivacyReport),
+            Command::ShowExtensions => self.show_address(engine::EXTENSIONS_PAGE),
             Command::ShowAllDownloads => {
                 if self.tab_on(BuiltIn::Downloads).is_none() {
                     self.downloads_page.update(cx, DownloadsPage::reset);
@@ -1115,6 +1135,17 @@ impl Shell {
                 .browser
                 .update(cx, |browser, cx| browser.copy_shipped_mod(&id, cx)),
             Intent::DismissDownloads => self.downloads_open = false,
+            Intent::ToggleExtensions => {
+                if self.extensions.is_open() {
+                    self.close_extensions();
+                } else {
+                    // The list is read again, for what was added since.
+                    self.extensions.open(window.bounds());
+                    self.browser.read(cx).engine().list_extensions();
+                }
+            }
+            Intent::DismissExtensions => self.close_extensions(),
+            Intent::OpenExtension(id) => self.open_extension(&id, cx),
             // The list says it stopped when the engine does.
             Intent::CancelDownload(download) => self.browser.read(cx).cancel_download(download),
             Intent::RevealDownload(download) => {
@@ -1456,6 +1487,130 @@ impl Shell {
     /// Whether the page of `tab` is this window's: the tab is one of its
     /// tabs or peeks, or the page outlives it in this window, for what it
     /// downloads.
+    /// Whether the engine's pages of this window are in `host`.
+    pub fn is_in(&self, host: HostWindow) -> bool {
+        self.pages.host() == host
+    }
+
+    /// The engine told what extensions the user added.
+    pub fn extensions_listed(&mut self, listed: Vec<engine::Extension>, cx: &mut Context<Self>) {
+        self.extensions.set_listed(listed);
+        cx.notify();
+    }
+
+    /// Takes in what the engine tells of the popup of an extension over
+    /// this window's pages.
+    /// Opens `url` in a new tab in view, as an extension asked.
+    pub fn show_in_tab(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_extensions();
+        self.session.open(url, Placement::End, true);
+        self.bar = None;
+        window.activate_window();
+        self.settle(window, cx);
+    }
+
+    pub fn popup_event(&mut self, event: engine::PopupEvent, cx: &mut Context<Self>) {
+        match event {
+            engine::PopupEvent::Sized { width, height } => {
+                self.extensions.popup_sized(width, height)
+            }
+            // A link the popup opens goes in a tab of its own, as one
+            // opened from a page does.
+            engine::PopupEvent::Opened(url) => {
+                self.close_extensions();
+                self.session.open(&url, Placement::End, true);
+            }
+            engine::PopupEvent::Closed => {
+                self.extensions.popup_closed();
+                self.pages.place_popup(None, 1.);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Closes the panel of the extensions, and the popup it shows.
+    fn close_extensions(&mut self) {
+        if self.extensions.close() {
+            self.pages.close_popup();
+        }
+    }
+
+    /// Shows the popup of the extension of `id` in the panel, or opens its
+    /// settings in a tab when it has no popup.
+    /// Whether the tab in view is private, in a private window or not: an
+    /// extension acts there only if it is allowed in private.
+    fn in_private_tab(&self) -> bool {
+        self.session.is_private() || self.session.active().is_some_and(|tab| tab.is_private())
+    }
+
+    fn open_extension(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(extension) = self.extensions.get(id).cloned() else {
+            return;
+        };
+        match (extension.popup, extension.options) {
+            (Some(popup), _) if extension.enabled => {
+                self.extensions.show_popup(id);
+                // Chrome keeps the popup of an extension that does not run
+                // apart in private windows in the profile's storage, as all
+                // its pages.
+                let private = self.in_private_tab() && extension.split_in_private;
+                self.pages.open_popup(&popup, private);
+            }
+            (_, Some(options)) => {
+                self.close_extensions();
+                if self.in_private_tab() && !extension.split_in_private {
+                    // Its pages are in the profile's storage: they open
+                    // where the profile's are.
+                    let browser = self.browser.clone();
+                    cx.defer(move |cx| browser::shown(&browser, options, false, cx));
+                } else {
+                    self.session.open(&options, Placement::End, true);
+                }
+            }
+            // Nothing to show of it but Chrome's page.
+            _ => {
+                self.close_extensions();
+                self.show_address(engine::EXTENSIONS_PAGE);
+            }
+        }
+    }
+
+    /// Where the popup of an extension goes: told by the panel that holds it.
+    fn extension_popup_bounds(&self, cx: &Context<Self>) -> extensions_panel::PopupBoundsHandler {
+        let shell = cx.weak_entity();
+        Rc::new(move |bounds, window, cx| {
+            let scale = window.scale_factor();
+            let _ = shell.update(cx, |shell: &mut Shell, _| {
+                let radius = px(extensions_panel::POPUP_RADIUS);
+                shell.pages.place_popup(Some((bounds, radius)), scale);
+            });
+        })
+    }
+
+    /// Goes to a tab on `url`, a page of Chromium's own: the one that is
+    /// on it, or the active tab when it went nowhere yet, or a new one.
+    fn show_address(&mut self, url: &str) {
+        let private = self.session.is_private();
+        let on_it = self
+            .session
+            .all_tabs()
+            .find(|tab| tab.url().starts_with(url) && tab.is_private() == private)
+            .map(|tab| tab.id());
+        let blank = self
+            .session
+            .active()
+            .filter(|tab| tab.built_in() == Some(BuiltIn::NewTab) && tab.is_private() == private)
+            .map(|tab| tab.id());
+        match (on_it, blank) {
+            (Some(tab), _) => self.session.activate(tab),
+            (None, Some(tab)) => self.session.navigate(tab, url),
+            (None, None) => {
+                self.session.open(url, Placement::End, true);
+            }
+        }
+        self.bar = None;
+    }
+
     pub fn has_page_of(&self, tab: TabId) -> bool {
         self.session.tab(tab).is_some() || self.pages.holds(tab)
     }
@@ -2067,6 +2222,7 @@ impl Shell {
             self.bar.is_some()
                 || self.blocking_panel.is_some()
                 || self.downloads_open
+                || self.extensions.is_open()
                 || self.menu.is_some()
                 || self.spaces.is_open()
                 || on_dialog,
@@ -3852,7 +4008,15 @@ impl Render for Shell {
             keymap,
             on_intent.clone(),
         )
-        .trusted_anyway(in_view.is_some_and(|tab| shared.is_trusted_anyway(tab.url())));
+        .trusted_anyway(in_view.is_some_and(|tab| shared.is_trusted_anyway(tab.url())))
+        .extensions(engine::EXTENSIONS.then(|| {
+            ExtensionsButton::new(
+                &self.extensions,
+                self.in_private_tab(),
+                on_intent.clone(),
+                self.extension_popup_bounds(cx),
+            )
+        }));
         // The downloads have their button once there is one, or when asked for.
         let downloads = (!shared.downloads().is_empty() || self.downloads_open).then(|| {
             DownloadsButton::new(

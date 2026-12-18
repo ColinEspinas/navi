@@ -388,6 +388,23 @@ pub fn page_window(_host: HostWindow, page: PageId) -> WindowInfo {
     )
 }
 
+/// Chrome makes no window of its own here: the pages are in Alloy's style.
+pub fn put_away(_window: *mut c_void) {}
+
+/// No extension runs in a page here (see [`page_window`]): none has a
+/// popup to show.
+pub fn popup_window(_host: HostWindow) -> Option<WindowInfo> {
+    None
+}
+
+/// There is no popup to place: see [`popup_window`].
+pub fn place_popup(
+    _window: *mut c_void,
+    _host: HostWindow,
+    _area: Option<(crate::Rect, crate::Corners)>,
+) {
+}
+
 /// What CEF is told to show a page's developer tools in: a window of their
 /// own, which CEF makes.
 pub fn tools_window() -> WindowInfo {

@@ -112,6 +112,9 @@ pub enum Command {
     ShowPasswords,
     /// Shows the mods, on a page of their own.
     ShowMods,
+    /// Shows the extensions, on Chrome's page of them, where they are
+    /// added, turned off and removed.
+    ShowExtensions,
     /// Shows what the blocker kept out, on a page of its own.
     ShowPrivacyReport,
     /// Shows every download, on a page of its own.
@@ -170,6 +173,7 @@ impl Command {
         Command::FillPassword,
         Command::ShowPasswords,
         Command::ShowMods,
+        Command::ShowExtensions,
         Command::ShowPrivacyReport,
         Command::OpenSettings,
         Command::ShowCommands,
@@ -192,6 +196,12 @@ impl Command {
 
     pub fn named(name: &str) -> Option<Command> {
         serde_json::from_value(serde_json::Value::String(name.to_string())).ok()
+    }
+
+    /// Whether the command can be run here: extensions run on Windows only,
+    /// where pages are made in Chrome's style.
+    pub fn is_offered(self) -> bool {
+        self != Command::ShowExtensions || cfg!(windows)
     }
 
     /// The name shown to the user, in a tooltip or a list of commands.
@@ -248,6 +258,7 @@ impl Command {
             Command::FillPassword => "Fill password",
             Command::ShowPasswords => "Passwords",
             Command::ShowMods => "Mods",
+            Command::ShowExtensions => "Extensions",
             Command::ShowPrivacyReport => "Privacy report",
             Command::ShowAllDownloads => "All downloads",
         }

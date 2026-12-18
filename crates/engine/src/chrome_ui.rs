@@ -15,9 +15,12 @@
 //! * the preferences behind the bubbles that show by themselves are set off
 //!   ([`set_preferences`]).
 
-use crate::privacy::{Setting, set_preference};
+use crate::{
+    backend, platform,
+    privacy::{Setting, set_preference},
+};
 use cef::*;
-use std::os::raw::c_int;
+use std::{cell::RefCell, os::raw::c_int};
 
 /// The preferences of the profile that keep Chrome's bubbles from showing
 /// by themselves. The names are those of Chromium 158.
@@ -105,5 +108,141 @@ pub fn forget_sessions(storage: &std::path::Path) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => log::warn!("{} could not be removed: {error}", sessions.display()),
         }
+    }
+}
+
+// What Chrome's own windows are given: a window Chrome makes by itself
+// never shows. What it was made to show is told to the application, to
+// open in a tab, and the window is closed.
+//
+// Chrome makes such a window when it is to show a tab and finds no window
+// of tabs: each page is a window of its own in Chrome's eyes, with one tab
+// and no strip of them. So it does for a tab an extension opens, its
+// settings, and the confirmation that an extension was added, which it
+// anchors to a new tab page. Chrome shows the window once it has made it
+// and is not done with it: it is closed after, from the loop.
+wrap_client! {
+    pub(crate) struct ChromeWindows;
+
+    impl Client {
+        fn life_span_handler(&self) -> Option<LifeSpanHandler> {
+            Some(ChromeWindowLife::new())
+        }
+
+        fn request_handler(&self) -> Option<RequestHandler> {
+            Some(ChromeWindowRequests::new())
+        }
+    }
+}
+
+thread_local! {
+    /// Chrome's own windows still open.
+    static WINDOWS: RefCell<Vec<Browser>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Closes Chrome's own windows, as the engine stops.
+pub(crate) fn close_windows() {
+    for browser in WINDOWS.with_borrow(Clone::clone) {
+        if let Some(host) = browser.host() {
+            host.close_browser(1);
+        }
+    }
+}
+
+/// The new tab page Chrome opens a window on, to anchor what it has to say
+/// to it: nothing the user asked to see.
+fn is_new_tab(url: &str) -> bool {
+    url.is_empty()
+        || url == "about:blank"
+        || ["chrome://newtab", "chrome://new-tab-page"]
+            .iter()
+            .any(|page| url.starts_with(page))
+}
+
+wrap_life_span_handler! {
+    struct ChromeWindowLife;
+
+    impl LifeSpanHandler {
+        fn on_after_created(&self, browser: Option<&mut Browser>) {
+            backend::browser_born();
+            let Some(browser) = browser else { return };
+            if let Some(host) = browser.host() {
+                platform::put_away(platform::window_of(&host));
+            }
+            WINDOWS.with_borrow_mut(|windows| windows.push(browser.clone()));
+            let mut task = CloseChromeWindow::new(browser.clone());
+            post_task(ThreadId::UI, Some(&mut task));
+        }
+
+        fn on_before_close(&self, browser: Option<&mut Browser>) {
+            if let Some(browser) = browser {
+                WINDOWS.with_borrow_mut(|windows| {
+                    windows.retain(|open| open.is_same(Some(&mut browser.clone())) == 0)
+                });
+            }
+            backend::browser_gone();
+        }
+    }
+}
+
+// Closes one of Chrome's own windows, once Chrome is done making it.
+wrap_task! {
+    struct CloseChromeWindow {
+        browser: Browser,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            if let Some(host) = self.browser.host() {
+                host.close_browser(1);
+            }
+        }
+    }
+}
+
+wrap_request_handler! {
+    struct ChromeWindowRequests;
+
+    impl RequestHandler {
+        /// The address the window was made for: opened in a tab instead.
+        fn on_before_browse(
+            &self,
+            browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            _user_gesture: c_int,
+            _is_redirect: c_int,
+        ) -> c_int {
+            if !frame.is_some_and(|frame| frame.is_main() != 0) {
+                return 0;
+            }
+            let url = request
+                .map(|request| CefString::from(&request.url()).to_string())
+                .unwrap_or_default();
+            if is_new_tab(&url) {
+                return 0;
+            }
+            // The private windows' storage is kept nowhere on disk.
+            let private = browser
+                .and_then(|browser| browser.host())
+                .and_then(|host| host.request_context())
+                .is_some_and(|context| CefString::from(&context.cache_path()).to_string().is_empty());
+            log::debug!("a window of Chrome's own was made for {url}: it is opened in a tab");
+            backend::open_in_tab(url, private);
+            1
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_new_tab;
+
+    #[test]
+    fn chrome_s_new_tab_page_is_not_opened_in_a_tab() {
+        assert!(is_new_tab("chrome://new-tab-page/"));
+        assert!(is_new_tab("chrome://newtab/"));
+        assert!(is_new_tab(""));
+        assert!(!is_new_tab("chrome-extension://abc/dashboard.html"));
     }
 }

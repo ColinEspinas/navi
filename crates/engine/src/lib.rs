@@ -65,6 +65,8 @@ mod backend;
 pub use backend::{LOG, trusted_site};
 mod background;
 mod chrome_ui;
+mod extension_popup;
+mod extensions;
 mod hiding;
 mod keys;
 mod languages;
@@ -196,6 +198,69 @@ pub enum Event {
     /// that start was given besides its switches, as another program gives
     /// the address of a link to open.
     Launched { arguments: Vec<String> },
+    /// Chrome would have shown `url` in a window of its own: a tab an
+    /// extension opened, its settings, or a page of Chrome's. With
+    /// `private`, it was in the storage of the private windows.
+    Shown { url: String, private: bool },
+    /// The extensions the user added, as [`Engine::list_extensions`] asked.
+    Extensions(Vec<Extension>),
+    /// Something happened to the popup of an extension over the pages of a
+    /// window: see [`Engine::open_extension_popup`].
+    Popup(HostWindow, PopupEvent),
+}
+
+/// Whether pages run the extensions the user adds. They do where pages are
+/// made in Chrome's style: not on macOS, where CEF makes a page in a view
+/// the application gives in Alloy's style only.
+pub const EXTENSIONS: bool = cfg!(windows);
+
+/// The page that lists the extensions, and adds, removes, turns on and off
+/// and sets them up: Chrome's own.
+pub const EXTENSIONS_PAGE: &str = "chrome://extensions";
+
+/// The Chrome Web Store, where extensions are added from.
+pub const WEB_STORE: &str = "https://chromewebstore.google.com/category/extensions";
+
+/// An extension the user added.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Extension {
+    /// Chrome's id of it: the host of its pages' addresses.
+    pub id: String,
+    /// Its name, in the user's language where it has it.
+    pub name: String,
+    /// The file of its icon, at 32 pixels or the nearest above.
+    pub icon: Option<std::path::PathBuf>,
+    /// The address of what it shows when its button is pressed.
+    pub popup: Option<String>,
+    /// The address of its settings.
+    pub options: Option<String>,
+    /// It is turned on.
+    pub enabled: bool,
+    /// The user let it run in private windows.
+    pub in_private: bool,
+    /// In private windows it runs apart, in their storage, as its manifest
+    /// asks (`"incognito": "split"`). Otherwise its pages and popup
+    /// are in the profile's storage there too, and Chrome refuses them in
+    /// the private windows' own.
+    pub split_in_private: bool,
+    /// It may change how the browser keeps the user's privacy: what it
+    /// tells sites and refuses them, or where it connects through.
+    pub changes_privacy: bool,
+    /// The browser's preferences it set, which stand over the user's and
+    /// those the browser keeps for privacy for as long as it is on.
+    pub overrides: Vec<String>,
+}
+
+/// What happens to an extension's popup.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PopupEvent {
+    /// Its document takes this much room, in pixels of the window's scale
+    /// of 1: the place it is given should be as large.
+    Sized { width: u32, height: u32 },
+    /// It opened a link elsewhere: a page is to be opened on it.
+    Opened(String),
+    /// It closed, whoever closed it.
+    Closed,
 }
 
 impl fmt::Debug for Event {
@@ -216,6 +281,13 @@ impl fmt::Debug for Event {
                 .debug_struct("Launched")
                 .field("arguments", arguments)
                 .finish(),
+            Event::Shown { url, private } => f
+                .debug_struct("Shown")
+                .field("url", url)
+                .field("private", private)
+                .finish(),
+            Event::Extensions(extensions) => f.debug_tuple("Extensions").field(extensions).finish(),
+            Event::Popup(host, event) => f.debug_tuple("Popup").field(host).field(event).finish(),
         }
     }
 }
@@ -1168,6 +1240,39 @@ impl Engine {
             url: url.to_string(),
             storage,
         });
+    }
+
+    /// Has the extensions the user added told, as [`Event::Extensions`].
+    pub fn list_extensions(&self) {
+        backend::ask(backend::Op::ListExtensions);
+    }
+
+    /// Opens `url`, the popup of an extension, over the pages of `host`,
+    /// with the storage of the pages it is about. It is seen once it is
+    /// given a place, with [`Engine::set_extension_popup_area`]; it tells
+    /// how large its document is with [`PopupEvent::Sized`]. A window has
+    /// one popup at most: the one before is closed.
+    ///
+    /// What the extension asks of its window, as which tab is active, is
+    /// answered with the page the user was last on.
+    pub fn open_extension_popup(&self, host: HostWindow, url: &str, storage: Storage) {
+        backend::ask(backend::Op::OpenPopup {
+            host,
+            url: url.to_string(),
+            storage,
+        });
+    }
+
+    /// Where the popup of `host` goes in that window, and how far its
+    /// corners are rounded; with `None` it is not seen. Like
+    /// [`Engine::set_page_area`], it acts at once.
+    pub fn set_extension_popup_area(&self, host: HostWindow, area: Option<(Rect, Corners)>) {
+        extension_popup::set_area(host, area);
+    }
+
+    /// Closes the popup of `host`. [`PopupEvent::Closed`] says when it is.
+    pub fn close_extension_popup(&self, host: HostWindow) {
+        backend::ask(backend::Op::ClosePopup(host));
     }
 
     /// Destroys a page.

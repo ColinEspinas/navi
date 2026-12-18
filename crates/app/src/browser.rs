@@ -1008,6 +1008,50 @@ fn window_of(
         .find(|handle| handle.read(cx).is_ok_and(|shell| shell.has_page_of(tab)))
 }
 
+/// Passes the extensions the engine told of on to every window.
+pub fn extensions_listed(browser: &Entity<Browser>, listed: Vec<engine::Extension>, cx: &mut App) {
+    for handle in browser.read(cx).windows() {
+        let listed = listed.clone();
+        let _ = handle.update(cx, |shell, _, cx| shell.extensions_listed(listed, cx));
+    }
+}
+
+/// Passes what the engine tells of an extension's popup on to the window
+/// it is over.
+/// Opens in a tab what Chrome would have shown in a window of its own: in
+/// a private window when it was in their storage, the one in front of
+/// them, else in the main window.
+pub fn shown(browser: &Entity<Browser>, url: String, private: bool, cx: &mut App) {
+    let front = cx.active_window().map(|window| window.window_id());
+    let mut windows: Vec<_> = browser
+        .read(cx)
+        .windows
+        .iter()
+        .filter(|open| open.private == private)
+        .map(|open| open.handle)
+        .collect();
+    windows.sort_by_key(|handle| Some(handle.window_id()) != front);
+    if let Some(handle) = windows.first() {
+        let _ = handle.update(cx, |shell, window, cx| shell.show_in_tab(&url, window, cx));
+    }
+}
+
+pub fn popup_event(
+    browser: &Entity<Browser>,
+    host: HostWindow,
+    event: engine::PopupEvent,
+    cx: &mut App,
+) {
+    let window = browser
+        .read(cx)
+        .windows()
+        .into_iter()
+        .find(|handle| handle.read(cx).is_ok_and(|shell| shell.is_in(host)));
+    if let Some(handle) = window {
+        let _ = handle.update(cx, |shell, _, cx| shell.popup_event(event, cx));
+    }
+}
+
 /// Passes what a page reports on to its window. A page no window has is
 /// told that no one is there to ask, when it asks: it is not left waiting.
 pub fn page_event(browser: &Entity<Browser>, page: engine::PageId, event: PageEvent, cx: &mut App) {

@@ -10,11 +10,11 @@ use crate::{
     ColorScheme, Config, Credentials, Dialog, DialogAnswer, DialogRequestId, Document, DownloadEnd,
     DownloadEvent, DownloadId, Edit, Editable, Event, FetchError, FetchId, Hider, Hiding,
     HostWindow, KeyPress, Leaving, LoadFailure, LoginFrame, MoreHiding, Overlay, PageEvent, PageId,
-    PageLook, Permission, PermissionAnswer, PermissionRequestId, Pointed, Rect, RequestFilter,
-    ResourceKind, ResourceRequest, Scripter, SignInRequestId, Sound, StartError, Stoppage, Storage,
-    Styler, Zoom,
+    PageLook, Permission, PermissionAnswer, PermissionRequestId, Pointed, PopupEvent, Rect,
+    RequestFilter, ResourceKind, ResourceRequest, Scripter, SignInRequestId, Sound, StartError,
+    Stoppage, Storage, Styler, Zoom,
     app_link::is_app_link,
-    background, chrome_ui, hiding, keys, languages,
+    background, chrome_ui, extension_popup, extensions, hiding, keys, languages,
     layout::{Arrangement, Placement},
     login_forms,
     menu_keys::MenuKeys,
@@ -58,6 +58,15 @@ pub enum Op {
         storage: Storage,
     },
     Close(PageId),
+    /// An extension's popup to open over the pages of a window.
+    OpenPopup {
+        host: HostWindow,
+        url: String,
+        storage: Storage,
+    },
+    ClosePopup(HostWindow),
+    /// The extensions the user added are to be told.
+    ListExtensions,
     /// The pages to make the visible ones of a window, at their places
     /// from the left.
     Show(HostWindow, Vec<Option<PageId>>),
@@ -455,6 +464,43 @@ pub(crate) fn send_page(page: PageId, event: PageEvent) {
     send(Event::Page(page, event));
 }
 
+/// An address to open in a tab of the application's, which Chrome would
+/// have opened in a window of its own.
+pub(crate) fn open_in_tab(url: String, private: bool) {
+    send(Event::Shown { url, private });
+}
+
+pub(crate) fn send_popup(host: HostWindow, event: PopupEvent) {
+    send(Event::Popup(host, event));
+}
+
+/// A browser other than a page's was made: the engine waits for it to
+/// close before it stops.
+pub(crate) fn browser_born() {
+    state(|state| state.live_browsers += 1);
+}
+
+/// A browser counted by [`browser_born`] closed.
+pub(crate) fn browser_gone() {
+    state(|state| state.live_browsers = state.live_browsers.saturating_sub(1));
+}
+
+/// The window of a browser that finished closing, to be destroyed from the
+/// pump.
+pub(crate) fn doom_window(window: isize) {
+    state(|state| state.doomed_windows.push(window));
+    wake_now();
+}
+
+/// Where a page, or a popup over pages, with `storage` keeps what sites
+/// store.
+pub(crate) fn context_of(storage: Storage) -> Option<RequestContext> {
+    match storage {
+        Storage::Profile => pages_context(),
+        Storage::Private => private_context(),
+    }
+}
+
 fn wake_now() {
     send(Event::Wake {
         delay: Duration::ZERO,
@@ -565,7 +611,7 @@ pub fn start(config: &Config, events: UnboundedSender<Event>) -> Result<(), Star
 const DOCUMENT_BACKGROUND: [u8; 3] = [255, 255, 255];
 
 /// A colour as CEF writes it, fully opaque.
-fn opaque([red, green, blue]: [u8; 3]) -> u32 {
+pub(crate) fn opaque([red, green, blue]: [u8; 3]) -> u32 {
     let [red, green, blue] = [red, green, blue].map(u32::from);
     0xFF00_0000 | red << 16 | green << 8 | blue
 }
@@ -585,6 +631,8 @@ pub fn stop() {
         )
     });
     let Some(browsers) = browsers else { return };
+    extension_popup::close_all();
+    chrome_ui::close_windows();
     refuse_permissions(|_| true);
     cancel_sign_ins(|_| true);
     end_dialogs(|_| true);
@@ -879,6 +927,14 @@ fn carry_out(op: Op) {
         Op::HideAbove(host) => {
             state(|state| state.arrangements.entry(host).or_default().above = None);
             lay_out();
+        }
+        Op::OpenPopup { host, url, storage } => extension_popup::open(host, &url, storage),
+        Op::ClosePopup(host) => extension_popup::close(host),
+        Op::ListExtensions => {
+            let listed = state(|state| state.storage.clone())
+                .map(|storage| extensions::list(&storage))
+                .unwrap_or_default();
+            send(Event::Extensions(listed));
         }
         Op::SetOverlays(host, overlays) => {
             state(|state| state.arrangements.entry(host).or_default().overlays = overlays);
@@ -1857,11 +1913,10 @@ const QUIET_SWITCHES: &[&str] = &[
     "disable-sync",
     "no-pings",
     "no-default-browser-check",
-    // The browser has no extensions: Chromium installs none, not even those
-    // another program on the computer names for Chrome in the system's
-    // registry. Its own parts made as extensions, the PDF viewer among
-    // them, still load.
-    "disable-extensions",
+    // Chromium installs no extension the user did not add: none another
+    // program on the computer names for Chrome in the system's registry or
+    // in its folders, and none of those Chrome comes with.
+    "disable-default-apps",
 ];
 
 /// The switch by which CEF hands every request to sign in to
@@ -1912,6 +1967,12 @@ wrap_browser_process_handler! {
     struct EngineProcessHandler;
 
     impl BrowserProcessHandler {
+        /// What a browser Chrome makes by itself is given: see
+        /// `chrome_ui::ChromeWindows`.
+        fn default_client(&self) -> Option<Client> {
+            Some(chrome_ui::ChromeWindows::new())
+        }
+
         fn on_context_initialized(&self) {
             privacy::set_preferences();
             chrome_ui::set_preferences();
@@ -2192,6 +2253,15 @@ wrap_download_handler! {
             let (Some(item), Some(callback)) = (download_item, callback) else {
                 return 0;
             };
+            let page_url = browser
+                .as_deref()
+                .and_then(Browser::main_frame)
+                .map(|frame| CefString::from(&frame.url()).to_string())
+                .unwrap_or_default();
+            if extensions::is_from_web_store(&CefString::from(&item.original_url()).to_string(), &page_url) {
+                log::debug!("the extension asked in {page_url} is left to Chrome to add");
+                return 0;
+            }
             let id = DownloadId(item.id());
             state(|state| {
                 state.downloads.entry(id).or_default().place = Some(callback.clone());

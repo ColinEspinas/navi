@@ -21,6 +21,7 @@ mod default_browser;
 mod dialog_prompt;
 mod downloads_page;
 mod downloads_panel;
+mod extensions_panel;
 mod failed_page;
 mod find_bar;
 mod history_page;
@@ -298,6 +299,15 @@ async fn drive_engine(
                 }
                 Some(Event::Launched { arguments }) => {
                     cx.update(|cx| browser::launched(&browser, arguments, cx));
+                }
+                Some(Event::Shown { url, private }) => {
+                    cx.update(|cx| browser::shown(&browser, url, private, cx));
+                }
+                Some(Event::Extensions(listed)) => {
+                    cx.update(|cx| browser::extensions_listed(&browser, listed, cx));
+                }
+                Some(Event::Popup(host, event)) => {
+                    cx.update(|cx| browser::popup_event(&browser, host, event, cx));
                 }
                 Some(Event::Saving(fetch, saved)) => {
                     cx.update(|cx| browser::saving(&browser, fetch, saved, cx));

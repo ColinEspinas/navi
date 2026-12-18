@@ -4,7 +4,8 @@
 //! the site of the page in view, or its whole address where there is room.
 //! Pressing it opens the command bar on that address: nothing is typed in the
 //! field itself. At its end, on a page of the web, is the blocker's button,
-//! from which the blocker's panel drops.
+//! from which the blocker's panel drops, and after it the button of the
+//! extensions, from which theirs does.
 //!
 //! It stands in the sidebar or in a bar at the top of the window, as the
 //! layout has it, and is the same thing in both.
@@ -12,6 +13,7 @@
 use crate::{
     blocking_figures::grouped,
     blocking_panel::BlockingPanel,
+    extensions_panel::ExtensionsButton,
     navigation::shortcut,
     shell::{Intent, IntentHandler},
 };
@@ -78,6 +80,9 @@ pub struct AddressField {
     private: bool,
     text: SharedString,
     blocker: Option<BlockerHere>,
+    extensions: Option<ExtensionsButton>,
+    /// The panels stand at the start of the field: it is narrower than them.
+    at_start: bool,
     shortcut: Option<SharedString>,
     height: f32,
     /// How opaque what is written in it is, and how far it has drifted
@@ -135,6 +140,8 @@ impl AddressField {
                 panel: here.panel.at_start(shown == Shown::Site),
                 ..here
             }),
+            extensions: None,
+            at_start: shown == Shown::Site,
             shortcut: shortcut(keymap, Command::EditAddress),
             height,
             copy: 1.,
@@ -151,6 +158,13 @@ impl AddressField {
             self.trusted_anyway = true;
             self.glyph = IconName::WarningCircle;
         }
+        self
+    }
+
+    /// Gives the field the button of the extensions, after the blocker's.
+    pub fn extensions(mut self, extensions: Option<ExtensionsButton>) -> Self {
+        let at_start = self.at_start;
+        self.extensions = extensions.map(|button| button.at_start(at_start));
         self
     }
 
@@ -172,6 +186,8 @@ impl RenderOnce for AddressField {
             private,
             text,
             blocker,
+            extensions,
+            at_start: _,
             shortcut,
             height,
             copy,
@@ -187,6 +203,7 @@ impl RenderOnce for AddressField {
         };
 
         // The open panel stands where a tooltip would.
+        let extensions_open = extensions.as_ref().is_some_and(ExtensionsButton::is_open);
         let panel_open = blocker.as_ref().is_some_and(|here| here.panel.is_open());
         let (button, panel) = match blocker {
             Some(here) => {
@@ -244,6 +261,14 @@ impl RenderOnce for AddressField {
             None => (None, None),
         };
         let button = button.filter(|_| copy > 0.);
+        let extensions_panel = extensions.as_ref().map(|button| button.panel(height));
+        let extensions = extensions.filter(|_| copy > 0.).map(|button| {
+            div()
+                .flex_none()
+                .mr(px((height - BUTTON) / 2.))
+                .opacity(copy)
+                .child(button)
+        });
 
         // The part that opens the address for editing. The blocker's button
         // stands beside it, in the same field: the pointer on the button is
@@ -259,7 +284,7 @@ impl RenderOnce for AddressField {
             .gap(px(6.))
             .cursor_pointer()
             .on_hover(on_hover)
-            .when(!panel_open, |address| {
+            .when(!panel_open && !extensions_open, |address| {
                 address.tooltip(move |_, cx| Tooltip::build("Edit address", shortcut.clone(), cx))
             })
             .on_click(edit)
@@ -318,7 +343,8 @@ impl RenderOnce for AddressField {
             .bg(mix(colors.inset, colors.hover, hovered))
             .text_color(colors.ink_2)
             .child(address)
-            .children(button);
+            .children(button)
+            .children(extensions);
 
         // The panel drops from under the field, whatever the field's width.
         div()
@@ -328,5 +354,6 @@ impl RenderOnce for AddressField {
             .when_some(panel, |field, panel| {
                 field.child(panel.offset(point(px(0.), px(height + PANEL_GAP))))
             })
+            .children(extensions_panel)
     }
 }
