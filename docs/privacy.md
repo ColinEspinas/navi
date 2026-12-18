@@ -80,6 +80,33 @@ and the partitioned cache, which show only in what does not happen. With
 `BROWSER_LOG=debug` the engine logs the features it asked for and, for each
 preference, whether Chromium knows it, took it, and what it holds afterwards.
 
+## Translating pages
+
+A page is translated on the computer, by Mozilla's Bergamot engine running
+in a page of the browser's own that is never shown: none of its text, and
+nothing about it, its address or its language, is sent anywhere. What goes
+on the network, only once the user presses **Translate** for a language
+whose model is not kept, is what Firefox downloads for the same thing:
+
+- the listings of Firefox's Remote Settings for the engine and the models
+  (`firefox.settings.services.mozilla.com`, collections
+  `translations-wasm` and `translations-models-v2`), once a run;
+- the engine, once, and the files of the model of that pair of languages
+  (`firefox-settings-attachments.cdn.mozilla.net`).
+
+They are the browser's own requests, with no cookie, through the engine's
+network stack and the system's proxy; Mozilla learns that someone at that
+address downloaded a model from that language, as it does of Firefox's
+users. Each file is checked against the SHA-256 the listing gives before it
+is kept, in `<profile>/translations`; after that, translating from that
+language needs no network. The translator's page loads its files from an
+origin no server answers (`https://translations.navi.invalid`), answered
+by the browser for that page alone; another page asking for it gets
+nothing. A private tab translates as any tab does, and keeps none of the
+choices of its panel. Telling a page's language reads its `lang` and a
+few thousand characters of its text, in the page, and decides in the
+browser: nothing is sent for it either.
+
 ## What sites store, and where
 
 Every page keeps what sites store (cookies, local storage, IndexedDB, the

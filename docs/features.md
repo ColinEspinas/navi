@@ -343,6 +343,24 @@ version see the [README](../README.md); for how it is built, see
   what is set there is kept for every page. Escape, Close, the button or
   the command again leave it. The address and the history stay the page's,
   and going to another page leaves it too.
+- Translate: a page in a language the user does not read (see the languages
+  below) gets a quiet button in the address field, beside reader view's. It
+  opens a small panel: **Translate** puts the page in the user's first
+  language in place, keeping its links and layout, and **Show original**
+  puts it back. Text comes translated as it scrolls into view, and so does
+  what the page adds later. The first time from a language, its model
+  downloads from Mozilla (about 25 MB from French), with the button's ring
+  showing how far; after that it works offline. It is all done on the
+  computer, with Firefox's engine and models: no text of the page is sent
+  anywhere. Two languages that are not English go through English. The
+  panel's switches keep, for the page's language on its site, **Always
+  translate** (as it loads) or **Never translate** (the button goes); a
+  private tab translates but keeps neither. The **Translate page** command
+  does the same from the command bar, offered or not. The language is the
+  one the page names, checked against its text, or the one its text plainly
+  is. Settings > General > Translation turns the button off, lists the
+  languages downloaded with their size and deletes them, and lists the
+  sites' choices. See `docs/adr/0004-translation-on-device.md`.
 - Restyle this site: the command opens a panel over the page's corner that
   changes how the site looks, without code. **Hide parts** picks parts of
   the page under the pointer, outlined with their name, and each click

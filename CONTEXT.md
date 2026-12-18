@@ -135,6 +135,18 @@ _Avoid_: PiP window, floating video, popout
 A page's article shown alone over the page, set for reading: its title, author, text and pictures, in the font, size, width and colours the user chose, which hold for every page. It is offered for a page that has an article. The address and the history stay the page's; leaving the page leaves it.
 _Avoid_: reader mode, reading mode, distraction-free view
 
+**Translation**:
+A page's text put in the user's first language in place, on the computer, by the **Translator**, keeping the page's links and layout. It goes on as the page shows more of its text; showing the original ends it, and so does leaving the page. A page in a language the user does not read offers it in the address field.
+_Avoid_: translate mode, machine translation
+
+**Translator**:
+A page of the browser's own, never shown, one for each window, that runs the translation engine with the **Language models** and answers what a page being translated gives it. It loads nothing from the network.
+_Avoid_: translation worker, translation service
+
+**Language model**:
+What the engine needs to translate from one language into another: a few files Mozilla publishes for Firefox, downloaded once, the first time the user translates from that language, and kept in the **Profile** until deleted in the settings. Two languages neither of which is English take two, through English.
+_Avoid_: language pack, dictionary, translation model
+
 **Stopped page**:
 A page that no longer works though its tab is open: something went wrong in it, it ran out of memory, or it was ended from outside the browser. It shows nothing until it loads again; the page area says what happened in its place.
 _Avoid_: crashed tab, sad tab, dead page
