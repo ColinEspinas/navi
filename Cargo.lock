@@ -587,7 +587,7 @@ dependencies = [
 
 [[package]]
 name = "blocker"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "adblock",
  "anyhow",
@@ -613,7 +613,7 @@ dependencies = [
 
 [[package]]
 name = "browser"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "anyhow",
  "base64",
@@ -656,7 +656,7 @@ dependencies = [
 
 [[package]]
 name = "browser-core"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "anyhow",
  "chacha20poly1305",
@@ -1500,7 +1500,7 @@ checksum = "66b7e2430c6dff6a955451e2cfc438f09cea1965a9d6f87f7e3b90decc014099"
 
 [[package]]
 name = "engine"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "cef",
  "futures",
@@ -1718,7 +1718,7 @@ dependencies = [
 
 [[package]]
 name = "fndn"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "anyhow",
  "gpui",
@@ -3409,7 +3409,7 @@ dependencies = [
 
 [[package]]
 name = "mod-views"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "log",
  "rquickjs",
@@ -5907,7 +5907,7 @@ checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 
 [[package]]
 name = "updater"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "ed25519-dalek",
  "log",
@@ -6570,7 +6570,7 @@ dependencies = [
 
 [[package]]
 name = "windows-dll"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "browser",
  "engine",

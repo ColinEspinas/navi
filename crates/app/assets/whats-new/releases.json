@@ -1,6 +1,13 @@
 {
   "releases": [
     {
+      "version": "0.2.3",
+      "date": "2026-12-18",
+      "changes": [
+        "On a Mac, the Bitwarden and 1Password command-line tools are found when they come from Homebrew, npm or nvm, even with Navi opened from the Dock."
+      ]
+    },
+    {
       "version": "0.2.2",
       "date": "2026-12-18",
       "changes": [
