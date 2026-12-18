@@ -1,9 +1,10 @@
 //! Runs the command-line tools of the password managers: 1Password's `op`
-//! and Bitwarden's `bw`, as the system finds them.
+//! and Bitwarden's `bw`, as the user's shell finds them.
 //!
-//! The tool is looked for each time it is run, where the system looks for
-//! programs: one the user installs while the browser runs is found on the
-//! next try. Its input is written from a thread of its own, so that a tool
+//! The tool is looked for each time it is run, on the `PATH` of the user's
+//! shell, which it is run with too (see [`crate::user_path`]): one the user
+//! installs while the browser runs is found on the next try, in a folder of
+//! that `PATH`. Its input is written from a thread of its own, so that a tool
 //! that writes before it has read all of it never waits on the browser.
 //! What it writes out is kept in a buffer wiped once read.
 //!
@@ -13,6 +14,7 @@
 //! before the tool ended stops it, and on Windows the programs it started
 //! with it: a tool installed through npm is a script that starts Node.
 
+use crate::user_path;
 use browser_core::passwords::{
     Secret,
     manager::{Command, Conversation, Heard, ManagerId, Output, Problem, Runner, Stop},
@@ -115,6 +117,9 @@ fn process_of(tool: &Path, command: &Command, input: bool) -> process::Command {
         .stdin(if input { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    // A tool installed through npm is a script that `node` runs: it is
+    // found on the same PATH as the tool.
+    user_path::give(&mut child, user_path::path());
     for (name, secret) in &command.environment {
         child.env(name, secret.expose());
     }
@@ -305,11 +310,12 @@ mod job {
     }
 }
 
-/// Where the tool named `name` is, looked for where the system looks for
-/// programs. On Windows, a tool installed through npm is a `.cmd` script,
-/// which is looked for too: the system finds those by their extension.
+/// Where the tool named `name` is, looked for on the `PATH` of the user's
+/// shell (see [`user_path`]). On Windows, a tool installed through npm is a
+/// `.cmd` script, which is looked for too: the system finds those by their
+/// extension.
 fn find_tool(name: &str) -> Option<PathBuf> {
-    let paths = std::env::var_os("PATH")?;
+    let paths = user_path::path();
     let names: Vec<String> = if cfg!(windows) {
         ["exe", "cmd", "bat"]
             .iter()
@@ -318,7 +324,7 @@ fn find_tool(name: &str) -> Option<PathBuf> {
     } else {
         vec![name.to_string()]
     };
-    std::env::split_paths(&paths)
+    std::env::split_paths(paths)
         .flat_map(|folder| names.iter().map(move |name| folder.join(name)))
         .find(|path| path.is_file())
 }

@@ -156,6 +156,9 @@ fn run(program: &Path, folder: &Path, question: &Question) -> Result<String, Str
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
+    // Claude Code installed through npm is a script that `node` runs. On
+    // this thread, the shell's PATH is waited for.
+    crate::user_path::give(&mut command, crate::user_path::path());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt as _;
