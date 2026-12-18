@@ -409,7 +409,13 @@ mod tests {
         let ids: Vec<_> = mods.mods().list().iter().map(|one| one.id()).collect();
         assert_eq!(
             ids,
-            ["search-engines", "clean-links", "focus-timer", "kagi"]
+            [
+                "search-engines",
+                "clean-links",
+                "focus-timer",
+                "tasks",
+                "kagi"
+            ]
         );
         assert_eq!(mods.mods().search("k").chosen().name, "Kagi");
     }

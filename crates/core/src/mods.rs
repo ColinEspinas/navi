@@ -69,6 +69,12 @@ const SHIPPED: &[Shipped] = &[
         )],
         on: false,
     },
+    Shipped {
+        id: "tasks",
+        manifest: include_str!("../../../mods/tasks/mod.json"),
+        files: &[("tasks.js", include_str!("../../../mods/tasks/tasks.js"))],
+        on: false,
+    },
 ];
 
 impl Shipped {
@@ -1132,7 +1138,10 @@ mod tests {
     fn the_browser_comes_with_its_search_engines_and_its_tracking_names() {
         let mods = Mods::shipped();
         let ids: Vec<_> = mods.list().iter().map(Mod::id).collect();
-        assert_eq!(ids, ["search-engines", "clean-links", "focus-timer"]);
+        assert_eq!(
+            ids,
+            ["search-engines", "clean-links", "focus-timer", "tasks"]
+        );
         assert!(
             mods.list()
                 .iter()
@@ -1381,7 +1390,10 @@ mod tests {
             ] }"#,
         )]);
         let ids: Vec<_> = mods.list().iter().map(Mod::id).collect();
-        assert_eq!(ids, ["search-engines", "clean-links", "focus-timer"]);
+        assert_eq!(
+            ids,
+            ["search-engines", "clean-links", "focus-timer", "tasks"]
+        );
         assert_eq!(one(&mods, "search-engines").origin(), Origin::User);
         let search = mods.search("ddg");
         assert_eq!(search.engines().len(), 1);

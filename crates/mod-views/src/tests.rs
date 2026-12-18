@@ -71,6 +71,12 @@ impl Host for TestHost {
             "pause",
             "check-circle",
             "arrow-counter-clockwise",
+            "dots-three",
+            "check-square",
+            "minus-circle",
+            "trash",
+            "list-checks",
+            "circle",
         ]
         .contains(&name)
     }
@@ -927,4 +933,77 @@ fn a_view_has_at_most_eight_requests_under_way() {
         problem.message().contains("at most 8 requests"),
         "{problem}"
     );
+}
+
+#[test]
+fn the_shipped_tasks_add_tick_off_and_clear_with_an_undo() {
+    let host = TestHost::default();
+    let mut view = View::load(
+        "tasks.js",
+        include_str!("../../../mods/tasks/tasks.js"),
+        "{}",
+        Box::new(host.clone()),
+    )
+    .expect("loaded");
+    // The field is the first part of the second row.
+    let field = |tree: &Node| match &tree.children()[1].children()[0] {
+        Node::Input {
+            on_input: Some(typed),
+            on_submit: Some(submitted),
+            ..
+        } => (*typed, *submitted),
+        other => panic!("not a field: {other:?}"),
+    };
+    let tree = rendered(&mut view);
+    assert!(matches!(tree.children()[2], Node::Empty { .. }));
+    let (typed, submitted) = field(&tree);
+    view.handle(Event::Text(typed, "Write the docs".into()))
+        .expect("typed");
+    view.handle(Event::Text(submitted, "Write the docs".into()))
+        .expect("added");
+
+    let tree = rendered(&mut view);
+    let Node::List {
+        count: 1, children, ..
+    } = &tree.children()[2]
+    else {
+        panic!("not a list of one: {tree:?}");
+    };
+    assert!(matches!(&children[0], Node::Item { label, .. } if label == "Write the docs"));
+    view.handle(click(&tree.children()[2], 0))
+        .expect("ticked off");
+    assert!(
+        host.0
+            .borrow()
+            .store
+            .as_deref()
+            .is_some_and(|kept| kept.contains(r#""done":true"#))
+    );
+
+    // Its menu clears what is done, and the notice puts it back.
+    let tree = rendered(&mut view);
+    let Node::Menu { children, .. } = &tree.children()[0].children()[1] else {
+        panic!("not a menu");
+    };
+    let Node::MenuItem {
+        on_select: Some(clear),
+        ..
+    } = &children[1]
+    else {
+        panic!("not an action");
+    };
+    view.handle(Event::Click(*clear)).expect("cleared");
+    assert_eq!(
+        host.0.borrow().toasts,
+        [("1 task cleared".to_string(), Some("Undo".to_string()))]
+    );
+    assert!(matches!(
+        rendered(&mut view).children()[2],
+        Node::Empty { .. }
+    ));
+    view.toast_action().expect("undone");
+    assert!(matches!(
+        rendered(&mut view).children()[2],
+        Node::List { count: 1, .. }
+    ));
 }
