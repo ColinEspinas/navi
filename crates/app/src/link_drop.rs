@@ -113,6 +113,16 @@ fn landing(window: WindowKey, pointer: Point<Pixels>) -> Option<usize> {
     })
 }
 
+/// The position among the tabs of `window` that what is let go at
+/// `pointer` opens at, as links would: a tab carried in from another
+/// window. None where it would not land among them.
+pub fn landing_here(window: &Window, pointer: Point<Pixels>) -> Option<usize> {
+    let key = HasWindowHandle::window_handle(window)
+        .ok()
+        .and_then(|handle| platform::key_of(handle.as_raw()))?;
+    landing(key, pointer)
+}
+
 fn tell(window: WindowKey, drag: LinkDrag) {
     SENDERS.with_borrow(|senders| {
         if let Some(sender) = senders.get(&window) {

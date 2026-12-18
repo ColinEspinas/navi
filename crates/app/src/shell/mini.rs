@@ -14,7 +14,7 @@
 
 use super::{Closing, GUTTER, Shell, installed_app::AppWindow};
 use crate::{
-    browser::{self, MoveTo, NewWindowAt, WindowKind},
+    browser::{self, Arrival, MoveTo, WindowKind},
     tab_face::{SITE_ICON, TOOL, TabFace},
     window_controls::{self, window_controls},
 };
@@ -393,7 +393,7 @@ impl Shell {
                 from,
                 moving,
                 MoveTo::Front,
-                NewWindowAt::default(),
+                Arrival::default(),
                 cx,
             )
         });

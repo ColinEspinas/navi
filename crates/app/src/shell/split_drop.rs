@@ -51,7 +51,9 @@ impl Shell {
     ) -> AnyElement {
         // Where the tab's pane would be, as fractions of the page area. Tabs
         // picked together would take all of it, in a split of their own.
-        let picked = self.picked_over_page.filter(|_| tab_drag::in_progress(cx));
+        let picked = self
+            .picked_over_page
+            .filter(|_| tab_drag::in_progress(window, cx));
         let place = match picked {
             Some(true) => Some([0., 0., 1., 1.]),
             Some(false) => None,

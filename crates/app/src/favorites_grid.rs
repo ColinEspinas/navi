@@ -84,7 +84,7 @@ pub fn grid(
     window: &mut Window,
     cx: &mut App,
 ) -> Option<AnyElement> {
-    let carrying = tab_drag::in_progress(cx);
+    let carrying = tab_drag::in_progress(window, cx);
     let empty = favorites.is_empty();
     // With no favorite, a place to let a tab go shows while one is carried.
     let offered = motion::follow(
@@ -157,7 +157,7 @@ pub fn strip(
     if favorites.is_empty() {
         return None;
     }
-    let carrying = tab_drag::in_progress(cx);
+    let carrying = tab_drag::in_progress(window, cx);
     let tiles = favorites.iter().enumerate().map(|(index, face)| {
         tile(face, index, height, carrying, on_intent.clone(), window, cx).h(px(height))
     });

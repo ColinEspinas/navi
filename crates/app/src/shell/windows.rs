@@ -13,13 +13,17 @@ use super::{
     Asking, Shell, Waited, WaitedAsk, reader::ReadingCarried, translation::TranslationCarried,
 };
 use crate::{
-    browser::{self, MoveTo, NewWindowAt},
+    browser::{self, Arrival, MoveTo},
     pages::Released,
     tab_menu::OtherWindow,
 };
-use browser_core::{SpaceId, Tab, TabId, session::Shared, windows::WindowKey};
+use browser_core::{
+    SpaceId, Tab, TabId,
+    session::{Shared, WindowPlacement},
+    windows::WindowKey,
+};
 use engine::DownloadId;
-use gpui::{App, Context, Window};
+use gpui::{App, Context, Pixels, Point, Window};
 
 /// The page of a pinned tab or a favorite a window gave up for another to
 /// take in, and the tab as it had it: what its page is doing goes on.
@@ -265,12 +269,22 @@ impl Shell {
         moving
     }
 
-    /// Takes in the tabs another window let go of, after the tabs of the
-    /// space shown, with their pages and what that window knew of them,
-    /// and comes forward on the first. A pinned tab or a favorite shows
-    /// here, and its page is claimed from the window that holds it.
-    pub fn take_moved(&mut self, moving: Vec<Moving>, window: &mut Window, cx: &mut Context<Self>) {
+    /// Takes in the tabs another window let go of, with their pages and
+    /// what that window knew of them, and comes forward on the first: among
+    /// the tabs where `pointer` let them go, as links let go there would
+    /// open, or else after the tabs of the space shown. A pinned tab or a
+    /// favorite shows here, and its page is claimed from the window that
+    /// holds it.
+    pub fn take_moved(
+        &mut self,
+        moving: Vec<Moving>,
+        pointer: Option<Point<Pixels>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let landing = pointer.and_then(|pointer| crate::link_drop::landing_here(window, pointer));
         let mut first = None;
+        let mut own = 0;
         for moved in moving {
             let id = match moved {
                 Moving::Own { tab, carried } => {
@@ -278,7 +292,12 @@ impl Shell {
                     if let Some(carried) = carried {
                         self.carry_in(id, *carried, window, cx);
                     }
-                    self.session.take_in(*tab)
+                    let id = self.session.take_in(*tab);
+                    if let Some(position) = landing {
+                        self.session.move_to(id, position + own);
+                    }
+                    own += 1;
+                    id
                 }
                 Moving::Shared(id) => id,
             };
@@ -302,6 +321,22 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let placement = crate::window_placement::new_beside(window, cx);
+        self.move_tabs_to(tabs, to, Some(placement), None, window, cx);
+    }
+
+    /// Moves `tabs` to `to`, as [`Shell::move_tabs`] does: a new window
+    /// opens at `placement`, and in another window they land where
+    /// `pointer`, a point of that window, let them go.
+    pub(super) fn move_tabs_to(
+        &mut self,
+        tabs: &[TabId],
+        to: MoveTo,
+        placement: Option<WindowPlacement>,
+        pointer: Option<Point<Pixels>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.mini.is_on() {
             return;
         }
@@ -309,10 +344,11 @@ impl Shell {
             .first()
             .and_then(|tab| self.session.space_of(*tab))
             .unwrap_or_else(|| self.session.shown_space_id());
-        let at = NewWindowAt {
+        let at = Arrival {
             space: Some(space),
-            placement: Some(crate::window_placement::new_beside(window, cx)),
+            placement,
             private: self.session.is_private(),
+            pointer,
         };
         let moving = self.move_out(tabs, window, cx);
         if moving.is_empty() {

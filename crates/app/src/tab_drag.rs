@@ -47,6 +47,11 @@
 //! carried at the pointer, and ends when the button is let go, wherever that
 //! is. While it lasts it shows no tooltip, and nothing is under the pointer.
 //! Tabs are all that is carried in the window.
+//!
+//! A tab carried past the edge of its window ([`past_edge`]) is for another
+//! window to take, or for a new one: the window it was taken in follows the
+//! pointer out ([`taken`]), and its list lets the tab be when it is let go
+//! there ([`carried_elsewhere`]).
 
 use crate::{
     favorites_grid::FavoriteAsk,
@@ -62,7 +67,7 @@ use gpui::{
     AnyElement, App, AppContext as _, Axis, Context, Div, ElementId, Entity, Global,
     InteractiveElement, IntoElement, MouseButton, ParentElement as _, Pixels, Point, Render,
     ScrollHandle, Size, Stateful, StatefulInteractiveElement as _, StyleRefinement, Styled as _,
-    Window, div, px,
+    Window, WindowId, div, px,
 };
 use std::{
     collections::HashMap,
@@ -733,9 +738,27 @@ fn travels(held: bool, regrouped: bool) -> bool {
     held || regrouped
 }
 
-/// Whether a tab is carried, in a list of the window.
-pub fn in_progress(cx: &App) -> bool {
+/// Whether a tab is carried, in a list of `window`: GPUI's drag, which it
+/// keeps for the whole application, was not taken in another window.
+pub fn in_progress(window: &Window, cx: &App) -> bool {
+    let here = window.window_handle().window_id();
     cx.has_active_drag()
+        && cx
+            .try_global::<Taken>()
+            .is_none_or(|taken| taken.window == here)
+}
+
+/// Forgets the tab the drag that ended took, which `window` was carrying:
+/// the next drag, of a tab or of anything else, is no other window's.
+pub fn forget_taken(window: &Window, cx: &mut App) {
+    let here = window.window_handle().window_id();
+    if !cx.has_active_drag()
+        && cx
+            .try_global::<Taken>()
+            .is_some_and(|taken| taken.window == here)
+    {
+        cx.remove_global::<Taken>();
+    }
 }
 
 /// Ends the drag in progress with nothing asked for: the tab that was
@@ -750,11 +773,67 @@ pub fn cancel(window: &mut Window, cx: &mut App) -> bool {
 struct DraggedTab(TabId);
 
 /// Which of the elements that take a tab the pointer carries one over, by
-/// the key each was given: see [`taking`].
+/// the key each was given: see [`taking`]. [`ELSEWHERE`] while another
+/// window would take it.
 #[derive(Default)]
 struct OverTaker(Option<u64>);
 
 impl Global for OverTaker {}
+
+/// The key of [`OverTaker`] while the tab is carried out of its window: the
+/// list it was taken from lets it be when it is let go, as it does a tab
+/// let go over a space's mark.
+const ELSEWHERE: u64 = u64::MAX;
+
+/// The tab the drag in progress took, in which window, and where the
+/// pointer was in it then. GPUI keeps one drag for the whole application:
+/// each window learns from this whether the drag is its own.
+#[derive(Clone, Copy, Debug)]
+pub struct Taken {
+    pub tab: TabId,
+    pub window: WindowId,
+    pub at: Point<Pixels>,
+}
+
+impl Global for Taken {}
+
+/// Notes that the drag starting now in `window` takes `tab`.
+fn note_taken(tab: TabId, window: &Window, cx: &mut App) {
+    cx.set_global(OverTaker(None));
+    cx.set_global(Taken {
+        tab,
+        window: window.window_handle().window_id(),
+        at: window.mouse_position(),
+    });
+}
+
+/// The tab carried, while one is: see [`Taken`].
+pub fn taken(cx: &App) -> Option<Taken> {
+    cx.has_active_drag()
+        .then(|| cx.try_global::<Taken>().copied())
+        .flatten()
+}
+
+/// Tells the window the tab was taken in whether another window, or none,
+/// takes it where it is carried now: its list then lets it be when it is
+/// let go.
+pub fn carried_elsewhere(elsewhere: bool, cx: &mut App) {
+    let was = cx.default_global::<OverTaker>().0;
+    if elsewhere && was != Some(ELSEWHERE) {
+        cx.set_global(OverTaker(Some(ELSEWHERE)));
+    } else if !elsewhere && was == Some(ELSEWHERE) {
+        cx.set_global(OverTaker(None));
+    }
+}
+
+/// Whether a pointer at `position` in a window of `viewport`, carrying a
+/// tab, has taken it out of the window: past its edge by more than
+/// [`REACH`], as far as a list lets a tab stray and still take it.
+pub fn past_edge(position: Point<Pixels>, viewport: Size<Pixels>) -> bool {
+    let (x, y) = (f32::from(position.x), f32::from(position.y));
+    let (width, height) = (f32::from(viewport.width), f32::from(viewport.height));
+    x < -REACH || y < -REACH || x > width + REACH || y > height + REACH
+}
 
 /// How much of the tab carried shows over what would take it.
 const FAINT: f32 = 0.4;
@@ -829,8 +908,8 @@ pub fn carry(
     draw: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
 ) -> Stateful<Div> {
     let draw: Draw = Rc::new(draw);
-    element.on_drag(DraggedTab(tab), move |_, _, _, cx| {
-        cx.set_global(OverTaker(None));
+    element.on_drag(DraggedTab(tab), move |_, _, window, cx| {
+        note_taken(tab, window, cx);
         let draw = draw.clone();
         cx.new(|_| CarriedTab { draw })
     })
@@ -846,6 +925,13 @@ struct CarriedTab {
 
 impl Render for CarriedTab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // GPUI draws its drag in every window drawn while it lasts, each at
+        // where the pointer was last in it: only the window it was taken in
+        // knows where the pointer is.
+        let here = window.window_handle().window_id();
+        if taken(cx).is_some_and(|taken| taken.window != here) {
+            return div();
+        }
         let over = cx
             .try_global::<OverTaker>()
             .is_some_and(|over| over.0.is_some());
@@ -1022,7 +1108,7 @@ impl TabDrag {
         cx: &mut App,
     ) -> Self {
         let kept = window.use_keyed_state(key, cx, |_, _| Kept::default());
-        let dragging = in_progress(cx);
+        let dragging = in_progress(window, cx);
         let pointer = window.mouse_position();
         let groups: HashMap<Row, usize> = rows
             .iter()
@@ -1199,7 +1285,7 @@ impl TabDrag {
             // The pointer keeps this shape while it carries the tab.
             .cursor_pointer()
             // GPUI calls this once, when the press becomes a pull.
-            .on_drag(DraggedTab(tab), move |dragged, grip, _, cx| {
+            .on_drag(DraggedTab(tab), move |dragged, grip, window, cx| {
                 let held = Held {
                     tab: dragged.0,
                     grip,
@@ -1215,7 +1301,7 @@ impl TabDrag {
                     kept.held = Some(held);
                     cx.notify();
                 });
-                cx.set_global(OverTaker(None));
+                note_taken(dragged.0, window, cx);
                 let draw = draw.clone();
                 cx.new(|_| CarriedTab { draw })
             })
@@ -1278,7 +1364,7 @@ impl TabDrag {
                 let taken_elsewhere = cx
                     .try_global::<OverTaker>()
                     .is_some_and(|over| over.0.is_some());
-                if in_progress(cx) && !taken_elsewhere {
+                if in_progress(window, cx) && !taken_elsewhere {
                     let_go(window, cx);
                 } else {
                     // The drag was ended before the button was let go, by
@@ -1414,6 +1500,24 @@ mod tests {
         // A list with no room has no zone at all.
         assert_eq!(depths(0., 0.), [0., 0.]);
         assert_eq!(depths(10., -4.), [0., 0.]);
+    }
+
+    #[test]
+    fn a_tab_carried_past_the_edge_of_the_window_leaves_its_list() {
+        let viewport = Size {
+            width: px(1000.),
+            height: px(700.),
+        };
+        let at = |x: f32, y: f32| past_edge(Point::new(px(x), px(y)), viewport);
+        // In the window, and as far beside it as a list takes a tab.
+        assert!(!at(500., 300.));
+        assert!(!at(-REACH, 300.));
+        assert!(!at(1000. + REACH, 700. + REACH));
+        // Further, on any side.
+        assert!(at(-REACH - 1., 300.));
+        assert!(at(500., -REACH - 1.));
+        assert!(at(1000. + REACH + 1., 300.));
+        assert!(at(500., 700. + REACH + 1.));
     }
 
     #[test]

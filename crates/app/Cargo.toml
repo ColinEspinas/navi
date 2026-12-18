@@ -95,6 +95,8 @@ windows-core = "0.62"
 windows-future = "0.3"
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
+    # Where a window's content is on the screen.
+    "Win32_Graphics_Gdi",
     "Win32_Security",
     "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",

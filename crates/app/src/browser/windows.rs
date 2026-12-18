@@ -17,7 +17,7 @@ use browser_core::{
     session::{SessionSnapshot, Shared, WindowPlacement, WindowSnapshot},
     windows::{Holders, WindowKey},
 };
-use gpui::{App, Entity, TaskExt as _, WindowHandle, WindowId};
+use gpui::{App, Entity, Pixels, Point, TaskExt as _, WindowHandle, WindowId};
 use std::collections::HashMap;
 
 /// What the browser keeps of the normal windows together.
@@ -220,6 +220,21 @@ impl Browser {
             .map(|open| open.handle)
     }
 
+    /// Every window open, the one last in front first.
+    pub fn windows_front_first(&self) -> Vec<WindowHandle<Shell>> {
+        let mut open: Vec<_> = self.windows.iter().collect();
+        open.sort_by_key(|open| std::cmp::Reverse(open.front));
+        open.iter().map(|open| open.handle).collect()
+    }
+
+    /// Whether the tabs of the window `handle` move to other windows: those
+    /// of a normal window or a private one.
+    pub fn moves_tabs(&self, handle: WindowHandle<Shell>) -> bool {
+        self.windows.iter().any(|open| {
+            open.handle == handle && matches!(open.kind, WindowKind::Normal | WindowKind::Private)
+        })
+    }
+
     /// The key of the window `handle`: the number AI tools know it by.
     pub fn window_key(handle: WindowHandle<Shell>) -> WindowKey {
         key_of(handle.window_id())
@@ -373,25 +388,29 @@ pub enum MoveTo {
     Front,
 }
 
-/// Where a new window made for tabs moved to it opens: on the space they
-/// were in, at `placement`, private when they are. With no space nor
-/// placement given, it opens on the first space, where a window opens.
+/// Where tabs moved to a window arrive. In a window open: among its tabs
+/// where `pointer` let them go, or else after the tabs of the space it
+/// shows. In a new window: on the space they were in, at `placement`,
+/// private when they are; with no space nor placement given, on the first
+/// space, where a window opens.
 #[derive(Default)]
-pub struct NewWindowAt {
+pub struct Arrival {
     pub space: Option<SpaceId>,
     pub placement: Option<WindowPlacement>,
     pub private: bool,
+    /// Where the pointer let them go in the window they go to.
+    pub pointer: Option<Point<Pixels>>,
 }
 
 /// Takes the tabs `moving`, which the window `from` let go of, in `to`: in
-/// another window, or in a new one opened `at`. Should that window be
-/// gone, or the new one fail to open, they go back to `from`.
+/// another window, or in a new one, as `arrival` says. Should that window
+/// be gone, or the new one fail to open, they go back to `from`.
 pub fn move_tabs(
     browser: &Entity<Browser>,
     from: WindowHandle<Shell>,
     moving: Vec<Moving>,
     to: MoveTo,
-    at: NewWindowAt,
+    arrival: Arrival,
     cx: &mut App,
 ) {
     let count = moving.len();
@@ -400,11 +419,12 @@ pub fn move_tabs(
         MoveTo::Front => browser.read(cx).front_window(),
         MoveTo::NewWindow => None,
     };
+    let at = arrival;
     let mut moving = Some(moving);
     if let Some(to) = to {
         let taken = to.update(cx, |shell, window, cx| {
             if let Some(moving) = moving.take() {
-                shell.take_moved(moving, window, cx);
+                shell.take_moved(moving, at.pointer, window, cx);
             }
         });
         if taken.is_ok() {
@@ -447,7 +467,7 @@ pub fn move_tabs(
             }
         };
         let taken = to.update(cx, |shell, window, cx| {
-            shell.take_moved(moving, window, cx);
+            shell.take_moved(moving, None, window, cx);
         });
         match taken {
             Ok(()) => log::info!("{count} tabs moved to a new window"),

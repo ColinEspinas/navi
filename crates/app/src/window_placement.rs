@@ -9,7 +9,8 @@
 
 use browser_core::session::WindowPlacement;
 use gpui::{
-    App, Bounds, DisplayId, Pixels, PlatformDisplay, Size, Window, WindowBounds, point, px, size,
+    App, Bounds, DisplayId, Pixels, PlatformDisplay, Point, Size, Window, WindowBounds, point, px,
+    size,
 };
 
 /// Where `window` is now.
@@ -106,6 +107,37 @@ fn beside(front: &WindowPlacement, area: Option<Bounds<Pixels>>) -> WindowPlacem
         }
     }
     placement
+}
+
+/// Where a window made for a tab let go outside every window opens, `from`
+/// being the window it was taken in: as large as it, and placed so that the
+/// tab is under the pointer as it was in its own list. `taken_at` is where
+/// the pointer took the tab in `from`, and `let_go_at` where it was let go,
+/// both from `from`'s corner. The display it opens on, `display`, keeps it
+/// in sight as it opens (see [`opening`]).
+pub fn dropped(
+    from: &WindowPlacement,
+    taken_at: Point<Pixels>,
+    let_go_at: Point<Pixels>,
+    display: Option<String>,
+) -> WindowPlacement {
+    WindowPlacement {
+        display,
+        x: from.x + f32::from(let_go_at.x - taken_at.x),
+        y: from.y + f32::from(let_go_at.y - taken_at.y),
+        width: from.width,
+        height: from.height,
+        maximized: false,
+    }
+}
+
+/// The display a point of the screen, in the coordinates of
+/// [`WindowPlacement`], is on, as the system names it.
+pub fn display_at(at: Point<Pixels>, cx: &App) -> Option<String> {
+    cx.displays()
+        .into_iter()
+        .find(|display| display.bounds().contains(&at))
+        .and_then(|display| display_name(display.as_ref()))
 }
 
 /// Gives `window`, just opened `as_asked`, the size it was asked for when
@@ -250,6 +282,37 @@ mod tests {
         let area = frame(-1600., 0., 1600., 860.);
         let front = placed(-400., 20., 1000., 700.);
         assert_eq!(beside(&front, Some(area)), placed(-1600., 0., 1000., 700.));
+    }
+
+    #[test]
+    fn a_window_made_by_a_drop_has_the_tab_under_the_pointer() {
+        // Maximized on the main display, the tab taken at (90, 120) in it.
+        let from = WindowPlacement {
+            maximized: true,
+            ..placed(0., 0., 1280., 820.)
+        };
+        let made = dropped(
+            &from,
+            point(px(90.), px(120.)),
+            point(px(1500.), px(400.)),
+            Some("right".into()),
+        );
+        assert_eq!(
+            made,
+            WindowPlacement {
+                display: Some("right".into()),
+                ..placed(1410., 280., 1280., 820.)
+            }
+        );
+        // Let go above and left of the window it left.
+        let made = dropped(
+            &placed(400., 300., 1000., 700.),
+            point(px(100.), px(50.)),
+            point(px(-300.), px(-200.)),
+            None,
+        );
+        assert_eq!((made.x, made.y), (0., 50.));
+        assert!(!made.maximized);
     }
 
     #[test]

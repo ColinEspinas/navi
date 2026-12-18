@@ -73,7 +73,7 @@ mod windows;
 
 pub use clearing::cleared;
 pub use windows::{
-    MoveTo, NewWindowAt, claim, move_tabs, open_new_window, open_saved_windows, publish, reveal_tab,
+    Arrival, MoveTo, claim, move_tabs, open_new_window, open_saved_windows, publish, reveal_tab,
 };
 
 /// How long the browser waits, as it quits, for the icons of sites to be

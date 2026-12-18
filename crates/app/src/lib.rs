@@ -77,6 +77,7 @@ mod reader;
 mod restyle_panel;
 mod resuming;
 mod safe_mode;
+mod screen;
 mod search_suggestions;
 mod sessions_page;
 mod setting_row;

@@ -152,6 +152,7 @@ mod settings_places;
 mod side_band;
 mod spaces;
 mod switching;
+mod tab_carry;
 mod tab_names;
 mod translation;
 mod web_panels;
@@ -713,6 +714,8 @@ pub struct Shell {
     links_over: Option<LinksOver>,
     /// How many drags of links there were: tells one from the next.
     link_drags: u64,
+    /// A tab of the window carried past its edge, while it is.
+    carried_out: Option<tab_carry::CarriedOut>,
     /// What the user is asked before the window closes on downloads that
     /// have not ended, which would stop: `Asking` while the question is up,
     /// `Agreed` once they said to close all the same.
@@ -1219,6 +1222,7 @@ impl Shell {
             archive_page,
             links_over: None,
             link_drags: 0,
+            carried_out: None,
             downloads_at_quit: DownloadsAtQuit::NotAsked,
             asking_to_forget: None,
             agent_ui: agent::AgentUi::default(),
@@ -4757,6 +4761,7 @@ impl Shell {
             return;
         }
         if event.keystroke.key == "escape" && tab_drag::cancel(window, cx) {
+            self.carry_home(cx);
             cx.stop_propagation();
             cx.notify();
             return;
@@ -4859,9 +4864,12 @@ impl Render for Shell {
         // back to it once the tab is let go. The drag is GPUI's, which has
         // the window drawn when one starts and when it ends: that is all it
         // tells of it.
-        let carrying = tab_drag::in_progress(cx);
+        let carrying = tab_drag::in_progress(window, cx);
         if carrying != self.carrying {
             self.carrying = carrying;
+            if !carrying {
+                tab_drag::forget_taken(window, cx);
+            }
             // The engine is told once the frame is drawn, not from inside
             // it.
             cx.defer_in(window, |shell, window, cx| {
@@ -4869,6 +4877,11 @@ impl Render for Shell {
                     shell.give_keyboard(window, cx);
                 }
             });
+        }
+        // A tab carried out of the window whose drag ended unseen: the
+        // window it was over forgets it.
+        if !carrying && self.carried_out.is_some() {
+            cx.defer_in(window, |shell, _, cx| shell.carry_home(cx));
         }
 
         // A context menu comes as a popup does and leaves faster, and at
@@ -6113,6 +6126,9 @@ impl Render for Shell {
             })
             // The tabs Ctrl+Tab goes through, while it is held.
             .children(tab_switcher)
+            // The pointer, outside the window too, while it carries a tab
+            // taken here.
+            .children(self.carry_listeners(window, cx))
             // Last, to tell once the frame is painted.
             .child(self.frames.marker(began, lists_tabs))
     }
