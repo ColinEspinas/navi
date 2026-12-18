@@ -1315,6 +1315,18 @@ impl Engine {
         backend::set_area(host, place, area);
     }
 
+    /// How far the corners of the visible pages of `host` are rounded,
+    /// whichever they are: the engine draws nothing outside that shape, and
+    /// what is under it shows there. They are square until the application
+    /// says otherwise.
+    ///
+    /// The engine does not smooth the rounded edge: the application draws
+    /// its own corners over it. Like [`Engine::set_page_area`], it acts at
+    /// once.
+    pub fn set_page_corners(&self, host: HostWindow, corners: Corners) {
+        backend::set_corners(host, corners);
+    }
+
     /// Where the page shown above the visible one of `host` goes in that
     /// window, and how far its corners are rounded: the engine draws nothing
     /// outside that shape, and what is under it shows there. With `None`

@@ -22,7 +22,7 @@ use gpui::{
 };
 use std::rc::Rc;
 
-const RADIUS: f32 = tokens::RADIUS_CARD;
+pub(crate) const RADIUS: f32 = tokens::RADIUS_CARD;
 
 /// How far from the page's top what floats over its corner stands: as far
 /// as the page is from the shell around it.
@@ -213,6 +213,13 @@ impl RenderOnce for PageArea {
             } => {
                 let on_area = self.on_area;
                 let key = |name: &'static str| ElementId::NamedInteger(name.into(), tab.as_u64());
+                // The page's corners are drawn over it, but for the whole
+                // window and a card. Over a blurred background the engine
+                // rounds the page itself, and the corners drawn over it are
+                // as see-through as the canvas around them: what is drawn
+                // over the page under them is rounded or kept out of them.
+                let cornered = !self.whole && card.is_none();
+                let see_through = cornered && crate::material::blurred(cx);
                 // The cover lifts off the page when the page is there. It is
                 // there at once when the area moves: the page is not.
                 let cover = motion::follow(
@@ -243,24 +250,24 @@ impl RenderOnce for PageArea {
                             .absolute()
                             .inset_0()
                             .when_some(card, |cover, radius| cover.rounded_b(px(radius)))
+                            .when(see_through, |cover| cover.rounded(px(RADIUS)))
                             .bg(faded(colors.page, cover)),
                     )
                 })
                 // The line runs from one edge of the page to the other. It is
                 // drawn before the page's corners, which round its ends with
-                // them.
+                // them; under see-through corners it stops where they start.
                 .child(
                     div()
                         .absolute()
                         .top_0()
-                        .left_0()
-                        .right_0()
+                        .left(px(if see_through { RADIUS } else { 0. }))
+                        .right(px(if see_through { RADIUS } else { 0. }))
                         .child(ProgressLine::new(key("page-progress"), progress)),
                 )
-                .when(!self.whole && card.is_none(), |area| {
-                    area.children(
-                        Corner::ALL.map(|corner| corner.cover(RADIUS, colors.canvas.into())),
-                    )
+                .when(cornered, |area| {
+                    let canvas = crate::material::canvas(cx);
+                    area.children(Corner::ALL.map(|corner| corner.cover(RADIUS, canvas.into())))
                 })
                 // A notice is told under what floats in the same corner.
                 .children(notice.and_then(|notice| {
@@ -304,7 +311,7 @@ impl RenderOnce for PageArea {
                         cx,
                     )
                 });
-                area.bg(colors.canvas)
+                area.bg(crate::material::canvas(cx))
                     .child(surface(page, cx))
                     .children(notice)
             }
@@ -334,7 +341,7 @@ impl RenderOnce for PageArea {
                 match card {
                     // The card is the surface: this is the foot of it.
                     Some(radius) => area.child(said.rounded_t(px(0.)).rounded_b(px(radius))),
-                    None => area.bg(colors.canvas).child(said),
+                    None => area.bg(crate::material::canvas(cx)).child(said),
                 }
                 .children(notice.and_then(|notice| told(notice, key, 0., window, cx)))
             }

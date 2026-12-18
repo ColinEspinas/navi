@@ -1960,7 +1960,7 @@ impl Shell {
         let backdrop = active
             .and_then(|tab| self.pages.background(tab))
             .unwrap_or_else(|| appearance::empty_page_color(cx));
-        system::set_page_backdrop(backdrop);
+        crate::material::set_page_backdrop(backdrop, cx);
         if let Some(tab) = active {
             self.pages.set_view_backdrop(tab, backdrop, cx);
         }
@@ -3464,6 +3464,7 @@ impl Render for Shell {
         // layout and the tabs ask for running.
         let arranged = self.browser.read(cx).layout().clone();
         self.follow_layout_views(&arranged, window, cx);
+        crate::material::follow(arranged.look.material, window, cx);
 
         // The keys are kept from the page while a tab is carried, and go
         // back to it once the tab is let go. The drag is GPUI's, which has
@@ -3685,6 +3686,13 @@ impl Render for Shell {
         // shell shows nothing around it, nor the pages beside it.
         let whole = self.screen_given
             || (self.full_screen.is_some() && self.full_screen == self.session.in_view_id());
+        let rounded = crate::material::blurred(cx) && !whole;
+        let radius = if rounded {
+            crate::page_area::RADIUS
+        } else {
+            0.
+        };
+        self.pages.round_corners(px(radius), window.scale_factor());
         let active_id = self.session.active_id();
         let drawn = move |pane: &split::Pane| !whole || Some(pane.tab) == active_id;
         // The engine's pages at places with no pane in its place are kept
@@ -4171,7 +4179,8 @@ impl Render for Shell {
         };
 
         // The page keeps a gutter on the sides the sidebar is not on.
-        let gutter = || div().flex_none().w(px(GUTTER)).h_full().bg(colors.canvas);
+        let canvas = crate::material::canvas(cx);
+        let gutter = || div().flex_none().w(px(GUTTER)).h_full().bg(canvas);
         let mut peeked = peeked;
         let panes = layout
             .panes
@@ -4263,7 +4272,7 @@ impl Render for Shell {
                     .min_w_0()
                     .children(top_bar)
                     .child(page_row)
-                    .child(div().flex_none().h(px(GUTTER)).bg(colors.canvas))
+                    .child(div().flex_none().h(px(GUTTER)).bg(canvas))
             };
             // A sidebar on the left stands beside the bar at the top; one on the
             // right stands under it.

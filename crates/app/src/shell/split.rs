@@ -357,7 +357,7 @@ fn divider(
         .flex_none()
         .h_full()
         .w(px(GUTTER * open))
-        .bg(colors.canvas);
+        .bg(crate::material::canvas(cx));
     let Some(tab) = tab.filter(|_| settled) else {
         return gutter.into_any_element();
     };

@@ -959,8 +959,11 @@ What an option changes: `window` (its `sidebar` or its `top`), `hide` and
 `look` is optional: the `theme` (a theme of a mod, by its name) and the
 `font` the window takes while the layout is chosen. A theme chosen in
 Settings → Appearance wins over the layout's, and a font the system does
-not have is passed over. `material`, `solid` or `blur`, is read but not
-drawn yet.
+not have is passed over. `material` is `solid` (the default) or `blur`:
+with `blur`, what is behind the window shows through around the pages,
+blurred, under the theme's `canvas` colour, while the pages stay opaque.
+Windows 11 (22H2 and later) draws it with its Mica material and macOS
+blurs it; elsewhere the window stays solid.
 
 A layout that cannot be followed refuses its whole mod, which says why as
 any other mistake does.

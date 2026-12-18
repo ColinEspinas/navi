@@ -48,6 +48,9 @@ pub struct Pages {
     above: Option<(Rect, Corners)>,
     /// Where that page starts in the window.
     above_origin: Point<Pixels>,
+    /// How far the corners of the visible pages are rounded, as the engine
+    /// was told.
+    corners: Corners,
     /// Where the shell has something over the page that wants the pointer,
     /// for each thing it may have there.
     overlays: [Option<Overlay>; Over::COUNT],
@@ -94,6 +97,7 @@ impl Pages {
             origins: Vec::new(),
             above: None,
             above_origin: Point::default(),
+            corners: Corners::default(),
             overlays: [None; Over::COUNT],
             inert: false,
         }
@@ -281,6 +285,24 @@ impl Pages {
     pub fn keep_places(&mut self, count: usize) {
         for place in count..self.areas.len() {
             self.set_area(place, None, 1.);
+        }
+    }
+
+    /// Rounds the corners of the visible pages by `radius`, at the window's
+    /// scale: the engine then draws nothing outside them, and the window's
+    /// background shows there. With none they are square, and the shell
+    /// draws its corners over them.
+    pub fn round_corners(&mut self, radius: Pixels, scale: f32) {
+        let radius = (f32::from(radius) * scale).round() as i32;
+        let corners = Corners {
+            top_left: radius,
+            top_right: radius,
+            bottom_right: radius,
+            bottom_left: radius,
+        };
+        if self.corners != corners {
+            self.corners = corners;
+            self.engine.set_page_corners(self.host, corners);
         }
     }
 

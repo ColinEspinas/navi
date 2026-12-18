@@ -676,7 +676,7 @@ impl RenderOnce for Sidebar {
             // While it folds it lies over what is beside it: nothing under it
             // is under the pointer.
             .occlude()
-            .bg(colors.canvas)
+            .bg(crate::material::canvas(cx))
             // The room of the system's buttons moves the window, as the
             // title bar they would be in does.
             .children(lights.then(|| {
