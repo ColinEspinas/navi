@@ -457,7 +457,11 @@ impl ViewPlace {
     }
 
     /// The place `name` names.
+    /// `sidebar` is another name for the foot of the sidebar.
     pub fn named(name: &str) -> Option<Self> {
+        if name == "sidebar" {
+            return Some(ViewPlace::Sidebar);
+        }
         Self::ALL.into_iter().find(|place| place.name() == name)
     }
 
@@ -2414,5 +2418,12 @@ mod tests {
             Mods::shipped().commands().is_empty(),
             "it waits to be turned on"
         );
+    }
+
+    #[test]
+    fn sidebar_names_the_foot_of_the_sidebar() {
+        assert_eq!(ViewPlace::named("sidebar"), Some(ViewPlace::Sidebar));
+        assert_eq!(ViewPlace::named("sidebar-bottom"), Some(ViewPlace::Sidebar));
+        assert_eq!(ViewPlace::named("side"), None);
     }
 }
