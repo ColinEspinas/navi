@@ -15,6 +15,31 @@
           "image": ""
         },
         {
+          "title": "Unread counts on pins",
+          "line": "Pinned tabs, favorites and folders show the unread count a site puts in its title.",
+          "image": ""
+        },
+        {
+          "title": "Downloads beside the page",
+          "line": "Ctrl+J opens your downloads in a panel next to the page.",
+          "image": ""
+        },
+        {
+          "title": "Keep a site awake",
+          "line": "Its tabs never sleep by themselves. Turn it on in the site's settings or a tab's menu.",
+          "image": ""
+        },
+        {
+          "title": "Ctrl+Z reopens a tab",
+          "line": "Outside a page or a text field, undo brings back the tab you closed last.",
+          "image": ""
+        },
+        {
+          "title": "Move a split to a space",
+          "line": "Moving a tab of a split asks whether the whole split goes with it.",
+          "image": ""
+        },
+        {
           "title": "Drop a tab on a split",
           "line": "It joins the split beside the pane you drop it on.",
           "image": ""
