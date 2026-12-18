@@ -15,6 +15,10 @@
 //! kind, as [`tab_drag`](crate::tab_drag) has it: the others make room where
 //! it would land.
 //!
+//! What it holds, and in which order, is the window's layout's: see
+//! [`Block`]. The row that opens a tab directly after the tabs is the last
+//! row of their list, and scrolls with it.
+//!
 //! With more tabs than fit, the list scrolls. When the user goes to another
 //! tab, the active tab is moved, or the room changes, it scrolls by the least
 //! that shows that tab whole. In between, the user scrolls it where they like,
@@ -112,9 +116,44 @@ pub struct Sidebar {
     /// The spaces of the window, whose marks stand at the foot.
     spaces: Option<Spaces>,
     new_space: Option<SharedString>,
-    /// The views of mods, under the tabs.
-    views: Option<Entity<ModViews>>,
+    /// What it holds, in order.
+    blocks: Vec<Block>,
+    /// The views of mods among the buttons at its top.
+    toolbar_views: Option<Entity<ModViews>>,
     on_intent: IntentHandler,
+}
+
+/// What the sidebar holds, as the window's layout places it: see
+/// [`browser_core::layouts`].
+pub enum Block {
+    /// The button that folds it, the buttons of the address, the downloads.
+    Toolbar,
+    /// The address, when the layout has it here and not at the top.
+    Address,
+    /// The row that opens a tab.
+    NewTab,
+    /// The tabs of the space shown.
+    Tabs,
+    /// The marks of the spaces.
+    Spaces,
+    /// Room that pushes what follows to the foot.
+    Spacer,
+    /// Views of mods: a slot's, or the one a block names.
+    Views(Entity<ModViews>),
+}
+
+impl Block {
+    /// What the sidebar holds when the layout says nothing of it: the
+    /// shipped layout's.
+    pub fn shipped() -> Vec<Block> {
+        vec![
+            Block::Toolbar,
+            Block::Address,
+            Block::Tabs,
+            Block::NewTab,
+            Block::Spaces,
+        ]
+    }
 }
 
 /// What the list of tabs keeps from one frame to the next.
@@ -219,14 +258,22 @@ impl Sidebar {
             new_tab: shortcut(keymap, Command::NewTab),
             spaces: None,
             new_space: shortcut(keymap, Command::NewSpace),
-            views: None,
+            blocks: Block::shipped(),
+            toolbar_views: None,
             on_intent,
         }
     }
 
-    /// The views of mods, under the tabs: see [`crate::mod_view`].
-    pub fn views(mut self, views: Option<Entity<ModViews>>) -> Self {
-        self.views = views;
+    /// What the sidebar holds, in order, as the layout places it.
+    pub fn blocks(mut self, blocks: Vec<Block>) -> Self {
+        self.blocks = blocks;
+        self
+    }
+
+    /// The views of mods among the buttons at its top: see
+    /// [`crate::mod_view`].
+    pub fn toolbar_views(mut self, views: Option<Entity<ModViews>>) -> Self {
+        self.toolbar_views = views;
         self
     }
 
@@ -321,7 +368,8 @@ impl RenderOnce for Sidebar {
             new_tab,
             spaces,
             new_space,
-            views,
+            blocks,
+            toolbar_views,
             on_intent,
         } = self;
         let run = |command: Command| {
@@ -354,6 +402,13 @@ impl RenderOnce for Sidebar {
             )
             // The space between the buttons moves the window, as a title bar does.
             .child(window_controls::handle().flex_1().h_full())
+            .children(toolbar_views.filter(|_| fold.copy > 0.).map(|views| {
+                div()
+                    .flex_none()
+                    .mr(px(navigation::GAP))
+                    .opacity(fold.copy)
+                    .child(views)
+            }))
             .children(
                 navigation
                     .filter(|_| fold.copy > 0.)
@@ -528,12 +583,26 @@ impl RenderOnce for Sidebar {
             let row = div().relative().top(px(offset)).child(row);
             list = list.row_present(slot, row, presence);
         }
-        // The row that opens a tab comes after the tabs, last of the list.
-        let list = list.row("new-tab-slot", new_tab_row);
+        // The row that opens a tab directly after the tabs is the last of
+        // their list; elsewhere it is a row of its own.
+        let tabs_at = blocks.iter().position(|block| matches!(block, Block::Tabs));
+        let new_tab_in_list =
+            tabs_at.is_some_and(|at| matches!(blocks.get(at + 1), Some(Block::NewTab)));
+        let mut new_tab_row = Some(new_tab_row);
+        let list = match new_tab_row.take_if(|_| new_tab_in_list) {
+            Some(new_tab_row) => list.row("new-tab-slot", new_tab_row),
+            None => list,
+        };
+        // Room that pushes what follows to the foot leaves the list only
+        // the room its tabs need.
+        let spaced = blocks.iter().any(|block| matches!(block, Block::Spacer));
         let list = drag.landing_on(
             div()
                 .id("tabs")
-                .flex_1()
+                .map(|list| match spaced {
+                    true => list.flex_initial(),
+                    false => list.flex_1(),
+                })
                 .min_h_0()
                 .overflow_y_scroll()
                 .track_scroll(&scroll)
@@ -548,6 +617,49 @@ impl RenderOnce for Sidebar {
                 .children(link_line),
             on_intent.clone(),
         );
+
+        // Each part where the layout places it, once.
+        let mut tools = Some(tools.into_any_element());
+        let mut field = field.map(IntoElement::into_any_element);
+        let mut list = Some(list.into_any_element());
+        let mut spaces = spaces.filter(|spaces| spaces.switcher);
+        let mut placed: Vec<AnyElement> = Vec::with_capacity(blocks.len());
+        for (at, block) in blocks.into_iter().enumerate() {
+            let part = match block {
+                Block::Toolbar => tools.take(),
+                Block::Address => field.take(),
+                Block::Tabs => list.take(),
+                Block::NewTab => new_tab_row.take().map(|row| {
+                    GlideList::new("new-tab-alone", px(ROW_HEIGHT))
+                        .radius(px(ROW_RADIUS))
+                        .row("new-tab-slot", row)
+                        .into_any_element()
+                }),
+                Block::Spaces => spaces.take().map(|spaces| {
+                    SpaceBar::new(spaces, new_space.clone(), on_intent.clone())
+                        .folding(fold.openness, fold.copy, TOOL_INSET)
+                        .room(inside)
+                        .into_any_element()
+                }),
+                Block::Spacer => Some(
+                    div()
+                        .id(ElementId::named_usize("sidebar-spacer", at))
+                        .flex_1()
+                        .into_any_element(),
+                ),
+                // The views keep their width while the sidebar folds, and
+                // fade as its texts do: a rail has no room for them.
+                Block::Views(views) => (fold.copy > 0.).then(|| {
+                    div()
+                        .flex_none()
+                        .w(px(inside))
+                        .opacity(fold.copy)
+                        .child(views)
+                        .into_any_element()
+                }),
+            };
+            placed.extend(part);
+        }
 
         div()
             .id("sidebar")
@@ -574,23 +686,7 @@ impl RenderOnce for Sidebar {
                         - PADDING
                         - tokens::SPACE_2))
             }))
-            .child(tools)
-            .children(field)
-            .child(list)
-            // The views keep their width while the sidebar folds, and fade
-            // as its texts do: a rail has no room for them.
-            .children(views.filter(|_| fold.copy > 0.).map(|views| {
-                div()
-                    .flex_none()
-                    .w(px(inside))
-                    .opacity(fold.copy)
-                    .child(views)
-            }))
-            .children(spaces.filter(|spaces| spaces.switcher).map(|spaces| {
-                SpaceBar::new(spaces, new_space, on_intent.clone())
-                    .folding(fold.openness, fold.copy, TOOL_INSET)
-                    .room(inside)
-            }))
+            .children(placed)
             .child(edge(side, resizing, on_intent.clone(), window, cx))
     }
 }

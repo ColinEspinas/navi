@@ -452,6 +452,7 @@ mod tests {
             [
                 "search-engines",
                 "clean-links",
+                "layouts",
                 "focus-timer",
                 "tasks",
                 "kagi"

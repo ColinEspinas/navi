@@ -1,0 +1,38 @@
+{
+  "name": "Reading desk",
+  "description": "The tabs on the right, the note on top, the spaces at the foot.",
+  "window": { "sidebar": "right", "top": "address" },
+  "sidebar": [
+    { "block": "toolbar" },
+    { "mod": "reading-desk", "view": "note" },
+    { "block": "tabs" },
+    { "block": "new-tab" },
+    { "block": "spacer" },
+    { "slot": "sidebar-bottom" },
+    { "block": "spaces" }
+  ],
+  "options": {
+    "side": {
+      "kind": "choice",
+      "label": "Sidebar",
+      "description": "Where the tabs are.",
+      "default": "right",
+      "choices": [
+        { "value": "left", "label": "Left" },
+        { "value": "right", "label": "Right" },
+        { "value": "none", "label": "None" }
+      ],
+      "set": {
+        "left": { "window": { "sidebar": "left" } },
+        "none": { "window": { "sidebar": "none", "top": "tabs-over-address" } }
+      }
+    },
+    "note": {
+      "kind": "switch",
+      "label": "Note",
+      "description": "Show the note at the top of the sidebar.",
+      "default": true,
+      "set": { "off": { "hide": ["reading-desk-note"] } }
+    }
+  }
+}

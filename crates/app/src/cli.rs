@@ -9,13 +9,10 @@
 //!   with whether each is on and what is wrong with it, found as `check`
 //!   finds it: what a running browser wrote may be of files since mended.
 
-use crate::{
-    profile::Profile,
-    profile_mods::{self, StoppedViews},
-};
+use crate::{profile::Profile, profile_mods};
 use browser_core::{
     Invocation,
-    mods::{MANIFEST, Mod, Mods, Origin, Switched, ViewPlace},
+    mods::{MANIFEST, Mod, Mods, Origin, Switched},
 };
 use mod_views::{Host, Request, Space, Tab, View};
 use std::{
@@ -93,15 +90,17 @@ fn problems_of(one: &Mod) -> Option<String> {
     if let Some(problem) = one.problem() {
         return Some(problem.to_string());
     }
-    let stopped: StoppedViews = ViewPlace::ALL
-        .into_iter()
-        .filter_map(|place| {
-            let view = one.adds().view(place)?;
+    // Every view, a mod having as many in a place as it likes.
+    let lines: Vec<String> = one
+        .adds()
+        .views()
+        .filter_map(|(_, view)| {
             let problem = run_once(&view.file, &view.script, &view.props).err()?;
-            Some(((one.id().to_string(), place), problem))
+            let named = view.place.view_named();
+            Some(format!("The {named} ({}) stopped: {problem}", view.file))
         })
         .collect();
-    profile_mods::stopped_said(&stopped, one, true)
+    (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
 /// Starts a view and draws it once, in a window of one tab.
@@ -364,26 +363,30 @@ mod tests {
         );
         let said = status_of(&mods, &Switched::off(["kagi"]));
         let lines: Vec<&str> = said.lines().collect();
-        assert_eq!(lines.len(), 7, "{said}");
+        assert_eq!(lines.len(), 8, "{said}");
         assert!(
             lines[0].starts_with("search-engines  on   shipped  ok"),
             "{said}"
         );
         assert!(
-            lines[2].starts_with("focus-timer     off  shipped  ok"),
+            lines[2].starts_with("layouts         on   shipped  ok"),
             "{said}"
         );
         assert!(
-            lines[3].starts_with("tasks           off  shipped  ok"),
+            lines[3].starts_with("focus-timer     off  shipped  ok"),
             "{said}"
         );
         assert!(
-            lines[4].starts_with("broken          on   yours    EOF"),
+            lines[4].starts_with("tasks           off  shipped  ok"),
             "{said}"
         );
-        assert_eq!(lines[5], "kagi            off  yours    ok");
+        assert!(
+            lines[5].starts_with("broken          on   yours    EOF"),
+            "{said}"
+        );
+        assert_eq!(lines[6], "kagi            off  yours    ok");
         assert_eq!(
-            lines[6],
+            lines[7],
             "stopped         on   yours    The sidebar view (no.js) stopped: line 1: no"
         );
     }

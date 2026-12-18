@@ -24,6 +24,9 @@ impl From<WindowAppearance> for Mode {
 pub struct Theme {
     mode: Mode,
     font_family: SharedString,
+    /// The system's typeface, which a family set in its place gives way to
+    /// again.
+    system_family: SharedString,
     mono_family: SharedString,
     reduced_motion: bool,
     light: Colors,
@@ -58,6 +61,7 @@ impl Theme {
     pub(crate) fn new(mode: Mode, font_family: SharedString, mono_family: SharedString) -> Self {
         Self {
             mode,
+            system_family: font_family.clone(),
             font_family,
             mono_family,
             reduced_motion: false,
@@ -122,6 +126,27 @@ impl Theme {
 
     pub fn mode(&self) -> Mode {
         self.mode
+    }
+
+    /// Sets every text in `family` in place of the system's typeface, or
+    /// in that typeface again with `None`, and redraws the windows. A
+    /// family the system does not have is passed over.
+    pub fn set_font_family(family: Option<&str>, cx: &mut App) {
+        let installed = family.filter(|family| {
+            cx.text_system()
+                .all_font_names()
+                .iter()
+                .any(|name| name == family)
+        });
+        let theme = cx.theme();
+        let family = match installed {
+            Some(family) => SharedString::from(family.to_string()),
+            None => theme.system_family.clone(),
+        };
+        if theme.font_family != family {
+            cx.global_mut::<Theme>().font_family = family;
+            cx.refresh_windows();
+        }
     }
 
     /// The family every text is set in: the system's typeface under the name

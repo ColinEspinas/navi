@@ -97,6 +97,7 @@ impl TabFace {
                 Some(BuiltIn::Mods) => IconName::Package,
                 Some(BuiltIn::PrivacyReport) => IconName::ChartBar,
                 Some(BuiltIn::Downloads) => IconName::DownloadSimple,
+                Some(BuiltIn::ModPage) => IconName::Package,
                 None => IconName::Globe,
             },
             pinned: tab.is_pinned(),

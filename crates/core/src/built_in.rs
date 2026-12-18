@@ -20,6 +20,24 @@ pub enum BuiltIn {
     PrivacyReport,
     /// Every file the user downloaded, in full.
     Downloads,
+    /// A view of a mod shown as a page: its address names the mod and the
+    /// view, as [`mod_page`] reads it.
+    ModPage,
+}
+
+/// Where the addresses of the pages of mods start: `about:mod/<mod>/<view>`.
+pub const MOD_PAGE: &str = "about:mod/";
+
+/// The mod and the view the page at `url` shows, if it is a mod's page.
+pub fn mod_page(url: &str) -> Option<(&str, &str)> {
+    let url = url.trim();
+    let start = url.get(..MOD_PAGE.len())?;
+    if !start.eq_ignore_ascii_case(MOD_PAGE) {
+        return None;
+    }
+    let (id, view) = url[MOD_PAGE.len()..].split_once('/')?;
+    let named = |name: &str| crate::layouts::is_name(name);
+    (named(id) && named(view)).then_some((id, view))
 }
 
 impl BuiltIn {
@@ -35,6 +53,9 @@ impl BuiltIn {
 
     /// The built-in page at `url`, if it is the address of one.
     pub fn of(url: &str) -> Option<Self> {
+        if mod_page(url).is_some() {
+            return Some(BuiltIn::ModPage);
+        }
         Self::ALL
             .into_iter()
             .find(|page| page.url().eq_ignore_ascii_case(url.trim()))
@@ -49,6 +70,8 @@ impl BuiltIn {
             BuiltIn::Mods => "about:mods",
             BuiltIn::PrivacyReport => "about:privacy-report",
             BuiltIn::Downloads => "about:downloads",
+            // Each has its own, after this.
+            BuiltIn::ModPage => MOD_PAGE,
         }
     }
 
@@ -61,6 +84,7 @@ impl BuiltIn {
             BuiltIn::Mods => "Mods",
             BuiltIn::PrivacyReport => "Privacy report",
             BuiltIn::Downloads => "Downloads",
+            BuiltIn::ModPage => "Mod",
         }
     }
 }
@@ -94,6 +118,16 @@ mod tests {
             assert_eq!(BuiltIn::of(page.url()), Some(page));
             assert!(!page.title().is_empty());
         }
+    }
+
+    #[test]
+    fn the_page_of_a_mod_names_the_mod_and_its_view() {
+        let url = "about:mod/focus-timer/summary";
+        assert_eq!(BuiltIn::of(url), Some(BuiltIn::ModPage));
+        assert_eq!(mod_page(url), Some(("focus-timer", "summary")));
+        assert_eq!(mod_page("about:mod/focus-timer"), None);
+        assert_eq!(mod_page("about:mod/Focus Timer/summary"), None);
+        assert_eq!(BuiltIn::of("about:mod/"), None);
     }
 
     #[test]

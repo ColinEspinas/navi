@@ -37,6 +37,7 @@ use browser_core::{
     Downloads, History, Keymap, Permissions, Settings, TabIds,
     address::Search,
     downloads::{DownloadId, DownloadState},
+    layouts::Arranged,
     mods::ViewPlace,
     permissions::{self, Decision, Permission},
 };
@@ -83,6 +84,9 @@ pub enum BrowserEvent {
     /// whose views are this entity: the views of that mod in the others
     /// are drawn again.
     ModStoreWritten { id: String, by: EntityId },
+    /// The windows are laid out otherwise: another layout chosen, one of
+    /// its options changed, or a mod it names come or gone.
+    LayoutChanged,
 }
 
 /// A window of the browser, while it is open.
@@ -118,6 +122,9 @@ pub struct Browser {
     /// Follows the files of the user's mods as they are saved, while it
     /// can.
     _mods_watch: Option<ModsWatch>,
+    /// The layout of the windows, as the settings choose it among those
+    /// of the mods.
+    layout: Arc<Arranged>,
     /// What the mods' views keep, which the views of every window share.
     mod_stores: Rc<RefCell<ModStores>>,
     /// The sites the mods have the command bar search, a plain search
@@ -195,6 +202,7 @@ impl Browser {
         engine.reserve_keys(keymap.reserved().map(keys::press_of_chord));
         engine.take_unused_keys(keymap.page_first().map(keys::press_of_chord));
         let search = mods.mods().search(settings.search());
+        let layout = Arc::new(settings.arranged(mods.mods()));
         let blocking = cx.new(|cx| {
             Blocking::new(
                 guard,
@@ -242,6 +250,7 @@ impl Browser {
             base_keymap,
             mod_stores: Rc::new(RefCell::new(ModStores::new(profile.mod_data_directory()))),
             mods,
+            layout,
             search,
             settings,
             engine,
@@ -311,6 +320,20 @@ impl Browser {
 
     pub fn mods(&self) -> &ProfileMods {
         &self.mods
+    }
+
+    /// The layout of the windows: see [`browser_core::layouts`].
+    pub fn layout(&self) -> &Arc<Arranged> {
+        &self.layout
+    }
+
+    /// Lays the windows out again, as the settings and the mods say now.
+    fn follow_layout(&mut self, cx: &mut Context<Self>) {
+        let layout = self.settings.arranged(self.mods.mods());
+        if *self.layout != layout {
+            self.layout = Arc::new(layout);
+            cx.emit(BrowserEvent::LayoutChanged);
+        }
     }
 
     /// What the mods' views keep, for a window's views to read and write.
@@ -432,6 +455,7 @@ impl Browser {
         } else if keys_changed {
             self.follow_keys(cx);
         }
+        self.follow_layout(cx);
         self.apply_appearance(cx);
         let settings = &self.settings;
         self.blocking
@@ -445,6 +469,7 @@ impl Browser {
         appearance::apply(
             &self.settings,
             &self.mods.mods().themes(),
+            &self.layout.look,
             cx.window_appearance(),
             cx,
         );
@@ -467,6 +492,7 @@ impl Browser {
         self.search = self.mods.mods().search(self.settings.search());
         self.follow_keys(cx);
         cx.emit(BrowserEvent::ModsChanged);
+        self.follow_layout(cx);
         // A theme in force may have changed, or come, or gone.
         self.apply_appearance(cx);
         cx.notify();

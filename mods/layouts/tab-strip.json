@@ -1,0 +1,5 @@
+{
+  "name": "Tab strip",
+  "description": "Tabs in a strip over a bar with the address, as browsers long had them.",
+  "window": { "sidebar": "none", "top": "tabs-over-address" }
+}

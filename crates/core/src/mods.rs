@@ -22,6 +22,7 @@ use crate::{
     invocation::Invocation,
     key_context::{self, KeyContext},
     keymap::{Chord, Keyboard, Keymap},
+    layouts::{self, Arranged, Availability, OptionValues, WindowLayout},
     mod_commands::{
         self, CommandEntry, Declared, Listed, ModCommand, PaletteEntry, PaletteWritten,
     },
@@ -64,6 +65,29 @@ const SHIPPED: &[Shipped] = &[
         id: "clean-links",
         manifest: include_str!("../../../mods/clean-links/mod.json"),
         files: &[],
+        on: true,
+    },
+    Shipped {
+        id: "layouts",
+        manifest: include_str!("../../../mods/layouts/mod.json"),
+        files: &[
+            (
+                "sidebar-left.json",
+                include_str!("../../../mods/layouts/sidebar-left.json"),
+            ),
+            (
+                "sidebar-right.json",
+                include_str!("../../../mods/layouts/sidebar-right.json"),
+            ),
+            (
+                "tab-strip.json",
+                include_str!("../../../mods/layouts/tab-strip.json"),
+            ),
+            (
+                "compact.json",
+                include_str!("../../../mods/layouts/compact.json"),
+            ),
+        ],
         on: true,
     },
     Shipped {
@@ -158,11 +182,18 @@ impl Source {
 }
 
 /// Whether a file of a mod's folder is one a manifest may name: a
-/// stylesheet or a script, by its extension.
+/// stylesheet, a script or a layout, by its extension.
 pub fn names_file(name: &str) -> bool {
     [Addition::Styles, Addition::Scripts]
         .iter()
         .any(|addition| addition.names(name))
+        || is_layout_file(name)
+}
+
+/// Whether `name` is that of a layout's file: a `.json` other than the
+/// manifest.
+fn is_layout_file(name: &str) -> bool {
+    name.len() > ".json".len() && name.ends_with(".json") && name != MANIFEST
 }
 
 /// A kind of file a mod adds to the pages of the sites it names.
@@ -284,16 +315,19 @@ impl Mod {
         ]
         .into_iter()
         .flatten()
-        .chain(
-            adds.sidebar
-                .as_ref()
-                .map(|_| "a view in the sidebar".to_string()),
-        )
-        .chain(
-            adds.new_tab
-                .as_ref()
-                .map(|_| "a view in the new tab page".to_string()),
-        )
+        .chain(adds.views.iter().map(|(_, view)| {
+            match view.place {
+                ViewPlace::Sidebar => "a view in the sidebar",
+                ViewPlace::SidebarTop => "a view at the top of the sidebar",
+                ViewPlace::NewTab => "a view in the new tab page",
+                ViewPlace::Toolbar => "a view in the toolbar",
+                ViewPlace::Popover => "a popover",
+                ViewPlace::Dialog => "a dialog",
+                ViewPlace::Page => "a page",
+            }
+            .to_string()
+        }))
+        .chain(counted(adds.layouts.len(), "layout", "layouts"))
         .collect();
         let mut summary = String::new();
         if !self.description.is_empty() {
@@ -345,10 +379,10 @@ pub struct Contributions {
     /// A site, and the script run in its pages, named by its file.
     scripts: Vec<(String, SiteScript)>,
     themes: Vec<Arc<Theme>>,
-    /// The view it adds to the sidebar.
-    sidebar: Option<Arc<ViewSource>>,
-    /// The view it adds to the new tab page.
-    new_tab: Option<Arc<ViewSource>>,
+    /// Its views, by their ids, in the order the manifest writes them.
+    views: Vec<(String, Arc<ViewSource>)>,
+    /// The layouts of the window it gives.
+    layouts: Vec<Arc<WindowLayout>>,
     /// The hosts its views may reach.
     network: Network,
 }
@@ -356,30 +390,89 @@ pub struct Contributions {
 /// Where a mod's view shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ViewPlace {
-    /// Under the tabs, in the layouts with a sidebar.
+    /// Under the tabs, in the layouts with a sidebar: the slot
+    /// `sidebar-bottom` of the layout.
     Sidebar,
     /// Under the sites of the new tab page, in every layout.
     NewTab,
+    /// Above the tabs: the slot `sidebar-top` of the layout.
+    SidebarTop,
+    /// In the toolbar, beside the downloads: the sidebar's, or the bar at
+    /// the top of the window.
+    Toolbar,
+    /// Over the window, opened by another view of its mod with
+    /// `cx.openOverlay`: a card that hangs from the pointer.
+    Popover,
+    /// Over the window, opened as a popover is: a dialog in its middle.
+    Dialog,
+    /// A page of its own in a tab, at `about:mod/<mod>/<view>`.
+    Page,
 }
 
 impl ViewPlace {
-    pub const ALL: [ViewPlace; 2] = [ViewPlace::Sidebar, ViewPlace::NewTab];
+    pub const ALL: [ViewPlace; 7] = [
+        ViewPlace::Sidebar,
+        ViewPlace::NewTab,
+        ViewPlace::SidebarTop,
+        ViewPlace::Toolbar,
+        ViewPlace::Popover,
+        ViewPlace::Dialog,
+        ViewPlace::Page,
+    ];
 
     /// What the view is called where the user reads of it: "its sidebar
     /// view".
     pub fn view_named(self) -> &'static str {
         match self {
-            ViewPlace::Sidebar => "sidebar view",
+            ViewPlace::Sidebar | ViewPlace::SidebarTop => "sidebar view",
             ViewPlace::NewTab => "new tab view",
+            ViewPlace::Toolbar => "toolbar view",
+            ViewPlace::Popover => "popover",
+            ViewPlace::Dialog => "dialog",
+            ViewPlace::Page => "page",
         }
     }
 
-    /// The manifest's field that adds a view here.
+    /// The manifest's field that adds a view here: the views of the places
+    /// that came later are all under `views`.
     pub fn field(self) -> &'static str {
         match self {
             ViewPlace::Sidebar => "sidebar",
             ViewPlace::NewTab => "new-tab",
+            _ => "views",
         }
+    }
+
+    /// How a manifest's `place` and a layout's `slot` name it.
+    pub fn name(self) -> &'static str {
+        match self {
+            ViewPlace::Sidebar => "sidebar-bottom",
+            ViewPlace::NewTab => "new-tab",
+            ViewPlace::SidebarTop => "sidebar-top",
+            ViewPlace::Toolbar => "toolbar",
+            ViewPlace::Popover => "popover",
+            ViewPlace::Dialog => "dialog",
+            ViewPlace::Page => "page",
+        }
+    }
+
+    /// The place `name` names.
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|place| place.name() == name)
+    }
+
+    /// The place is a slot of the sidebar.
+    pub fn in_sidebar(self) -> bool {
+        matches!(self, ViewPlace::Sidebar | ViewPlace::SidebarTop)
+    }
+
+    /// A view of this place shows only when it is asked for: opened over
+    /// the window, or as a page.
+    pub fn on_demand(self) -> bool {
+        matches!(
+            self,
+            ViewPlace::Popover | ViewPlace::Dialog | ViewPlace::Page
+        )
     }
 }
 
@@ -387,6 +480,11 @@ impl ViewPlace {
 /// folder, which says what the view shows. See the `mod-views` crate.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ViewSource {
+    /// Where it shows, unless a layout names it.
+    pub place: ViewPlace,
+    /// What a page's tab, a popover or a dialog is called: the mod's name
+    /// when it says nothing.
+    pub title: Option<String>,
     /// The script's file, in the mod's folder.
     pub file: String,
     /// What the script holds.
@@ -403,6 +501,8 @@ pub struct ViewSource {
 pub struct ModView {
     /// The id of the mod.
     pub id: String,
+    /// The id of the view, among those of its mod.
+    pub view_id: String,
     /// What the mod calls itself.
     pub name: String,
     pub view: Arc<ViewSource>,
@@ -412,12 +512,31 @@ pub struct ModView {
 const PROPS_LENGTH: usize = 16 * 1024;
 
 impl Contributions {
-    /// The view it adds to a place.
+    /// The first view it adds to a place.
     pub fn view(&self, place: ViewPlace) -> Option<&ViewSource> {
-        match place {
-            ViewPlace::Sidebar => self.sidebar.as_deref(),
-            ViewPlace::NewTab => self.new_tab.as_deref(),
+        self.views
+            .iter()
+            .map(|(_, view)| &**view)
+            .find(|view| view.place == place)
+    }
+
+    /// Its views, by their ids.
+    pub fn views(&self) -> impl Iterator<Item = (&str, &ViewSource)> {
+        self.views.iter().map(|(id, view)| (id.as_str(), &**view))
+    }
+
+    /// The layouts it gives.
+    pub fn layouts(&self) -> &[Arc<WindowLayout>] {
+        &self.layouts
+    }
+
+    /// What it adds, as the mod `id` adds it: its layouts are named by
+    /// that id.
+    fn of_mod(mut self, id: &str) -> Self {
+        for layout in &mut self.layouts {
+            *layout = Arc::new(layout.of_mod(id));
         }
+        self
     }
 
     /// The sites it restyles.
@@ -473,8 +592,8 @@ impl Contributions {
             && self.styles.is_empty()
             && self.scripts.is_empty()
             && self.themes.is_empty()
-            && self.sidebar.is_none()
-            && self.new_tab.is_none()
+            && self.views.is_empty()
+            && self.layouts.is_empty()
             && self.commands.is_empty()
             && self.palette.is_empty()
     }
@@ -496,6 +615,7 @@ impl Mods {
             .map(|shipped| {
                 let (about, adds) = read_mod(shipped.id, shipped.manifest, &shipped.files())
                     .unwrap_or_else(|problem| panic!("shipped mod {}: {problem}", shipped.id));
+                let adds = adds.of_mod(shipped.id);
                 Mod {
                     id: shipped.id.to_string(),
                     origin: Origin::Shipped,
@@ -543,13 +663,13 @@ impl Mods {
         for source in user {
             let read = match read_mod(&source.id, &source.manifest, &source.files) {
                 Ok((about, adds)) => Mod {
+                    adds: adds.of_mod(&source.id),
                     id: source.id,
                     origin: Origin::User,
                     name: about.name,
                     description: about.description,
                     version: about.version,
                     author: about.author,
-                    adds,
                     problem: None,
                     on: true,
                 },
@@ -594,18 +714,78 @@ impl Mods {
         self.mods
             .iter()
             .filter(|one| one.on)
-            .filter_map(|one| {
-                let view = match place {
-                    ViewPlace::Sidebar => one.adds.sidebar.clone(),
-                    ViewPlace::NewTab => one.adds.new_tab.clone(),
-                }?;
-                Some(ModView {
-                    id: one.id.clone(),
-                    name: one.name.clone(),
-                    view,
-                })
+            .flat_map(|one| {
+                one.adds
+                    .views
+                    .iter()
+                    .filter(move |(_, view)| view.place == place)
+                    .map(|(view_id, view)| ModView {
+                        id: one.id.clone(),
+                        view_id: view_id.clone(),
+                        name: one.name.clone(),
+                        view: view.clone(),
+                    })
             })
             .collect()
+    }
+
+    /// The view `view` of the mod `id`, while that mod is on.
+    pub fn view(&self, id: &str, view: &str) -> Option<ModView> {
+        let one = self.mods.iter().find(|one| one.on && one.id == id)?;
+        let (view_id, source) = one.adds.views.iter().find(|(had, _)| had == view)?;
+        Some(ModView {
+            id: one.id.clone(),
+            view_id: view_id.clone(),
+            name: one.name.clone(),
+            view: source.clone(),
+        })
+    }
+
+    /// Whether the view `view` of the mod `id` can be shown, and why not.
+    pub fn availability(&self, id: &str, view: &str) -> Availability {
+        match self.mods.iter().find(|one| one.id == id) {
+            None => Availability::NotInstalled,
+            Some(one) if !one.on => Availability::Off,
+            Some(one) if !one.adds.views.iter().any(|(had, _)| had == view) => Availability::NoView,
+            Some(_) => Availability::Shown,
+        }
+    }
+
+    /// The layouts of the window the mods that are on give, the shipped
+    /// ones first. Without any, the browser's own default is still there.
+    pub fn layouts(&self) -> Vec<Arc<WindowLayout>> {
+        let layouts: Vec<_> = self
+            .in_force()
+            .flat_map(|adds| adds.layouts.iter().cloned())
+            .collect();
+        if layouts.is_empty() {
+            vec![default_layout()]
+        } else {
+            layouts
+        }
+    }
+
+    /// The layout `chosen` names. One no mod gives any more is the
+    /// default, or the first there is.
+    pub fn layout(&self, chosen: &str) -> Arc<WindowLayout> {
+        let layouts = self.layouts();
+        layouts
+            .iter()
+            .find(|layout| layout.id() == chosen)
+            .or_else(|| {
+                layouts
+                    .iter()
+                    .find(|layout| layout.id() == layouts::DEFAULT)
+            })
+            .unwrap_or(&layouts[0])
+            .clone()
+    }
+
+    /// The layout `chosen` names, with `values` for its options, as a
+    /// window draws it.
+    pub fn arrange(&self, chosen: &str, values: &OptionValues) -> Arranged {
+        self.layout(chosen)
+            .arrange(values, |id, view| self.availability(id, view))
     }
 
     /// Every mod, on or off, the shipped ones first.
@@ -796,6 +976,35 @@ struct Manifest {
     /// The hosts its views may reach.
     #[serde(default)]
     network: Vec<String>,
+    /// Views, by their ids, each in the place it names.
+    #[serde(default)]
+    views: BTreeMap<String, NamedViewEntry>,
+    /// The files of the mod's folder that are layouts of the window.
+    #[serde(default)]
+    layouts: Vec<String>,
+}
+
+/// The layout the window takes when no mod gives one: the shipped
+/// default, as it is written.
+fn default_layout() -> Arc<WindowLayout> {
+    let json = include_str!("../../../mods/layouts/sidebar-left.json");
+    let layout = WindowLayout::read("layouts", "sidebar-left.json", json)
+        .unwrap_or_else(|problem| panic!("the default layout: {problem}"));
+    Arc::new(layout)
+}
+
+/// A view as a manifest's `views` writes it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NamedViewEntry {
+    script: String,
+    /// Where it shows.
+    place: String,
+    #[serde(default)]
+    props: Option<serde_json::Map<String, serde_json::Value>>,
+    /// What the tab of a page is called.
+    #[serde(default)]
+    title: Option<String>,
 }
 
 /// A view as a manifest writes it.
@@ -918,14 +1127,88 @@ fn read(
     }
 
     let network = Network::read(&manifest.network)?;
-    let sidebar = manifest
-        .sidebar
-        .map(|entry| view(ViewPlace::Sidebar, entry, files, &network).map(Arc::new))
-        .transpose()?;
-    let new_tab = manifest
-        .new_tab
-        .map(|entry| view(ViewPlace::NewTab, entry, files, &network).map(Arc::new))
-        .transpose()?;
+    let mut views: Vec<(String, Arc<ViewSource>)> = Vec::new();
+    for (place, entry) in [
+        (ViewPlace::Sidebar, manifest.sidebar),
+        (ViewPlace::NewTab, manifest.new_tab),
+    ] {
+        if let Some(entry) = entry {
+            let source = view(place, place.field(), entry, None, files, &network)?;
+            views.push((place.field().to_string(), Arc::new(source)));
+        }
+    }
+    for (id, entry) in manifest.views {
+        if !layouts::is_name(&id) {
+            return Err(format!(
+                "views: {id:?} is not an id: use small letters, digits and -, starting with a letter"
+            ));
+        }
+        if views.iter().any(|(had, _)| *had == id) {
+            return Err(format!(
+                "views: the id {id:?} is the one of the view the field {id:?} adds"
+            ));
+        }
+        let field = format!("views, {id:?}");
+        let place = ViewPlace::named(&entry.place).ok_or_else(|| {
+            format!(
+                "{field}: there is no place {:?}: a view is in {}",
+                entry.place,
+                ViewPlace::ALL
+                    .map(|place| format!("{:?}", place.name()))
+                    .join(", ")
+            )
+        })?;
+        let title = match entry.title.map(|title| title.trim().to_string()) {
+            Some(title) if title.is_empty() || title.chars().count() > NAME_LENGTH => {
+                return Err(format!(
+                    "{field}: the title must be 1 to {NAME_LENGTH} characters"
+                ));
+            }
+            Some(_)
+                if !matches!(
+                    place,
+                    ViewPlace::Page | ViewPlace::Popover | ViewPlace::Dialog
+                ) =>
+            {
+                return Err(format!(
+                    "{field}: only a page, a popover or a dialog has a title"
+                ));
+            }
+            title => title,
+        };
+        let source = view(
+            place,
+            &field,
+            ViewEntry {
+                script: entry.script,
+                props: entry.props,
+            },
+            title,
+            files,
+            &network,
+        )?;
+        views.push((id, Arc::new(source)));
+    }
+
+    let mut window_layouts: Vec<Arc<WindowLayout>> = Vec::new();
+    for file in manifest.layouts {
+        if !is_layout_file(&file) {
+            return Err(format!(
+                "layouts: {file:?} is not a layout: name a .json file in the mod's folder"
+            ));
+        }
+        let json = files
+            .get(&file)
+            .ok_or_else(|| format!("layouts: there is no {file:?} in the mod's folder"))?;
+        // The mod's id is not known here: the layout is named by its file
+        // until the mod is.
+        let layout = WindowLayout::read("", &file, json)
+            .map_err(|problem| format!("layouts, {file:?}: {problem}"))?;
+        if window_layouts.iter().any(|had| had.id() == layout.id()) {
+            return Err(format!("layouts: {file:?} is there twice"));
+        }
+        window_layouts.push(Arc::new(layout));
+    }
 
     Ok((
         About {
@@ -943,8 +1226,8 @@ fn read(
             styles,
             scripts,
             themes,
-            sidebar,
-            new_tab,
+            views,
+            layouts: window_layouts,
             network,
         },
     ))
@@ -1024,13 +1307,15 @@ fn read_keys(
 }
 
 /// The view a manifest adds to a place, with its script from `files`.
+/// `field` says where the manifest writes it.
 fn view(
     place: ViewPlace,
+    field: &str,
     entry: ViewEntry,
+    title: Option<String>,
     files: &BTreeMap<String, String>,
     network: &Network,
 ) -> Result<ViewSource, String> {
-    let field = place.field();
     let file = entry.script;
     if !Addition::Scripts.names(&file) {
         return Err(format!(
@@ -1048,6 +1333,8 @@ fn view(
         ));
     }
     Ok(ViewSource {
+        place,
+        title,
         file,
         script: Arc::from(script.as_str()),
         props,
@@ -1088,6 +1375,7 @@ fn additions(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::layouts::{OptionValue, Side, Top};
     use crate::{Command, address::Destination};
 
     fn source(id: &str, manifest: &str) -> Source {
@@ -1293,7 +1581,13 @@ mod tests {
         let ids: Vec<_> = mods.list().iter().map(Mod::id).collect();
         assert_eq!(
             ids,
-            ["search-engines", "clean-links", "focus-timer", "tasks"]
+            [
+                "search-engines",
+                "clean-links",
+                "layouts",
+                "focus-timer",
+                "tasks"
+            ]
         );
         assert!(
             mods.list()
@@ -1466,6 +1760,183 @@ mod tests {
     }
 
     #[test]
+    fn a_mod_names_its_views_and_says_where_each_shows() {
+        let manifest = r#"{
+            "name": "Notes",
+            "sidebar": { "script": "side.js" },
+            "views": {
+                "pinned": { "script": "pinned.js", "place": "sidebar-top" },
+                "count": { "script": "count.js", "place": "toolbar" },
+                "picker": { "script": "picker.js", "place": "popover" },
+                "all": { "script": "all.js", "place": "page", "title": "All notes" }
+            }
+        }"#;
+        let files = [
+            ("side.js", ""),
+            ("pinned.js", ""),
+            ("count.js", ""),
+            ("picker.js", ""),
+            ("all.js", ""),
+        ];
+        let mods = with(vec![with_files("notes", manifest, &files)]);
+        let ids = |place| {
+            mods.views(place)
+                .into_iter()
+                .map(|view| view.view_id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(ViewPlace::Sidebar), ["sidebar"]);
+        assert_eq!(ids(ViewPlace::SidebarTop), ["pinned"]);
+        assert_eq!(ids(ViewPlace::Toolbar), ["count"]);
+        assert_eq!(ids(ViewPlace::Popover), ["picker"]);
+        let page = mods.view("notes", "all").expect("the page");
+        assert_eq!(page.view.place, ViewPlace::Page);
+        assert_eq!(page.view.title.as_deref(), Some("All notes"));
+        assert_eq!(mods.availability("notes", "all"), Availability::Shown);
+        assert_eq!(mods.availability("notes", "gone"), Availability::NoView);
+        assert_eq!(mods.availability("gone", "all"), Availability::NotInstalled);
+        let off = mods.read(
+            vec![with_files("notes", manifest, &files)],
+            &Switched::off(["notes"]),
+        );
+        assert_eq!(off.availability("notes", "all"), Availability::Off);
+        assert!(off.view("notes", "all").is_none());
+
+        for (views, words) in [
+            (
+                r#"{ "Bad": { "script": "a.js", "place": "page" } }"#,
+                "not an id",
+            ),
+            (
+                r#"{ "a": { "script": "a.js", "place": "attic" } }"#,
+                "no place \"attic\"",
+            ),
+            (
+                r#"{ "a": { "script": "a.js", "place": "toolbar", "title": "A" } }"#,
+                "only a page, a popover or a dialog has a title",
+            ),
+            (
+                r#"{ "sidebar": { "script": "a.js", "place": "page" } }"#,
+                "the field \"sidebar\"",
+            ),
+            (
+                r#"{ "a": { "script": "b.js", "place": "page" } }"#,
+                "there is no \"b.js\"",
+            ),
+        ] {
+            let manifest = format!(
+                r#"{{ "name": "V", "sidebar": {{ "script": "a.js" }}, "views": {views} }}"#
+            );
+            let files = BTreeMap::from([("a.js".to_string(), String::new())]);
+            let said = read(&manifest, &files).map(|_| ()).expect_err(views);
+            assert!(said.contains(words), "{views}: {said}");
+        }
+    }
+
+    /// The example of a mod that lays out the window, in the repository.
+    fn reading_desk() -> Source {
+        let file = |name: &str, text: &str| (name.to_string(), text.to_string());
+        Source {
+            files: BTreeMap::from([
+                file(
+                    "desk.json",
+                    include_str!("../../../mods/examples/reading-desk/desk.json"),
+                ),
+                file(
+                    "note.js",
+                    include_str!("../../../mods/examples/reading-desk/note.js"),
+                ),
+                file(
+                    "list-button.js",
+                    include_str!("../../../mods/examples/reading-desk/list-button.js"),
+                ),
+                file(
+                    "list.js",
+                    include_str!("../../../mods/examples/reading-desk/list.js"),
+                ),
+                file(
+                    "shelf.js",
+                    include_str!("../../../mods/examples/reading-desk/shelf.js"),
+                ),
+            ]),
+            ..Source::of(
+                "reading-desk",
+                include_str!("../../../mods/examples/reading-desk/mod.json"),
+            )
+        }
+    }
+
+    #[test]
+    fn the_example_layout_places_its_views_and_follows_its_options() {
+        let mods = with(vec![reading_desk()]);
+        assert!(mods.list().iter().all(|one| one.problem().is_none()));
+        let desk = mods.layout("reading-desk/desk");
+        assert_eq!(desk.id(), "reading-desk/desk");
+
+        let arranged = mods.arrange(desk.id(), &OptionValues::new());
+        assert_eq!(arranged.frame.sidebar, Some(Side::Right));
+        assert!(arranged.missing.is_empty());
+        assert_eq!(
+            arranged.named_views(),
+            BTreeSet::from([("reading-desk".to_string(), "note".to_string())])
+        );
+        // Named by a block, the note is not also in its slot.
+        assert_eq!(mods.views(ViewPlace::Toolbar).len(), 1);
+        assert_eq!(
+            mods.views(ViewPlace::Popover)[0].view.title.as_deref(),
+            Some("Reading list")
+        );
+
+        let values = OptionValues::from([
+            ("side".to_string(), OptionValue::Choice("none".to_string())),
+            ("note".to_string(), OptionValue::Switch(false)),
+        ]);
+        let arranged = mods.arrange(desk.id(), &values);
+        assert_eq!(arranged.frame.sidebar, None);
+        assert_eq!(arranged.frame.top, Top::TabsOverAddress);
+
+        // The mod off, its layout goes with it, and the window has the
+        // default again.
+        let off = Mods::shipped().read(vec![reading_desk()], &Switched::off(["reading-desk"]));
+        assert_eq!(off.layout("reading-desk/desk").id(), layouts::DEFAULT);
+    }
+
+    #[test]
+    fn a_mod_gives_layouts_of_the_window_named_by_its_id() {
+        let layout = r#"{ "name": "Wide", "sidebar": [{ "block": "tabs" }] }"#;
+        let manifest = r#"{ "name": "Wide", "layouts": ["wide.json"] }"#;
+        let mods = with(vec![with_files("wide", manifest, &[("wide.json", layout)])]);
+        let ids: Vec<String> = mods
+            .layouts()
+            .iter()
+            .map(|layout| layout.id().to_string())
+            .collect();
+        assert_eq!(ids.last().map(String::as_str), Some("wide/wide"));
+        assert_eq!(mods.arrange("wide/wide", &OptionValues::new()).name, "Wide");
+        assert!(names_file("wide.json") && !names_file(MANIFEST));
+
+        let broken = r#"{ "name": "Wide", "layouts": ["wide.json"] }"#;
+        let files = BTreeMap::from([("wide.json".to_string(), "{".to_string())]);
+        let said = read(broken, &files)
+            .map(|_| ())
+            .expect_err("a broken layout");
+        assert!(said.starts_with("layouts, \"wide.json\":"), "{said}");
+        let said = read(
+            r#"{ "name": "W", "layouts": ["wide.css"] }"#,
+            &BTreeMap::new(),
+        )
+        .map(|_| ())
+        .expect_err("not a layout");
+        assert!(said.contains("not a layout"), "{said}");
+
+        // With the shipped layouts off, the window still has the default.
+        let none = Mods::shipped().read(vec![], &Switched::off(["layouts"]));
+        let layouts = none.layouts();
+        assert_eq!(layouts.len(), 1);
+        assert_eq!(layouts[0].id(), layouts::DEFAULT);
+    }
+
+    #[test]
     fn no_tracking_name_is_shipped_twice() {
         let mods = Mods::shipped();
         let patterns = one(&mods, "clean-links").adds().tracking();
@@ -1545,7 +2016,13 @@ mod tests {
         let ids: Vec<_> = mods.list().iter().map(Mod::id).collect();
         assert_eq!(
             ids,
-            ["search-engines", "clean-links", "focus-timer", "tasks"]
+            [
+                "search-engines",
+                "clean-links",
+                "layouts",
+                "focus-timer",
+                "tasks"
+            ]
         );
         assert_eq!(one(&mods, "search-engines").origin(), Origin::User);
         let search = mods.search("ddg");

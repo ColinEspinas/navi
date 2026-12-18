@@ -236,7 +236,14 @@ fn start(
         &settings.mods_switched(),
         safe_mode,
     );
-    appearance::apply(&settings, &mods.mods().themes(), cx.window_appearance(), cx);
+    let look = settings.arranged(mods.mods()).look;
+    appearance::apply(
+        &settings,
+        &mods.mods().themes(),
+        &look,
+        cx.window_appearance(),
+        cx,
+    );
 
     // The engine asks the guard from its first request on, and for each
     // document it shows.

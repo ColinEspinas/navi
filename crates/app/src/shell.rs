@@ -30,6 +30,7 @@
 //! The tabs of the window go to sleep once unseen for a while: see
 //! [`sleeping`].
 
+mod layout_views;
 mod sleeping;
 mod split;
 
@@ -82,6 +83,7 @@ use browser_core::{
     address,
     calendar::Clock,
     downloads::DownloadState,
+    layouts::{Native, Placed},
     mods::ViewPlace,
     permissions::Decision,
     session::{self, PageUpdate},
@@ -562,6 +564,9 @@ pub struct Shell {
     mod_views: Entity<ModViews>,
     /// The views mods add to the new tab page.
     new_tab_views: Entity<ModViews>,
+    /// The other views of mods the window runs: those its layout places,
+    /// the pages of mods, the one open over it.
+    layout_views: layout_views::LayoutViews,
 }
 
 impl Shell {
@@ -607,6 +612,12 @@ impl Shell {
                 shell
                     .command_bar
                     .update(cx, |bar, _| bar.set_shortcuts(shortcuts));
+            }
+            // The views read the options of the layout; the window takes
+            // up its new layout as it is drawn.
+            BrowserEvent::LayoutChanged => {
+                shell.views_follow_window(cx);
+                cx.notify();
             }
             // The views of mods follow the browser themselves.
             BrowserEvent::ModsChanged | BrowserEvent::ModStoreWritten { .. } => {}
@@ -724,8 +735,9 @@ impl Shell {
                 .unwrap_or(true)
         });
 
+        let options = browser.read(cx).layout().options.clone();
         let views_in = |place, window: &mut Window, cx: &mut Context<Self>| {
-            let seen = mod_view::seen(&session);
+            let seen = mod_view::seen(&session).laid_out(&options);
             let views = cx.new(|cx| ModViews::new(browser.clone(), place, private, seen, cx));
             cx.subscribe_in(&views, window, Self::mod_views_event)
                 .detach();
@@ -733,11 +745,19 @@ impl Shell {
         };
         let mod_views = views_in(ViewPlace::Sidebar, window, cx);
         let new_tab_views = views_in(ViewPlace::NewTab, window, cx);
+        let layout_views = layout_views::LayoutViews {
+            top: views_in(ViewPlace::SidebarTop, window, cx),
+            toolbar: views_in(ViewPlace::Toolbar, window, cx),
+            blocks: Vec::new(),
+            pages: Vec::new(),
+            overlay: None,
+        };
         let spaces = spaces::SpaceQuestions::new(window, cx);
         let mut shell = Self {
             session,
             mod_views,
             new_tab_views,
+            layout_views,
             spaces,
             pages: Pages::new(engine.clone(), host),
             engine,
@@ -2122,6 +2142,7 @@ impl Shell {
                 || self.downloads_open
                 || self.menu.is_some()
                 || self.spaces.is_open()
+                || self.layout_views.overlay.is_some()
                 || on_dialog,
         );
         self.sync_backdrop(cx);
@@ -3313,13 +3334,26 @@ impl Shell {
             ModViewsEvent::Toast { id, text, action } => {
                 self.tell_for_mod(views, id, text, action.as_deref(), cx)
             }
+            ModViewsEvent::Overlay { id, view } => {
+                self.open_overlay((id.clone(), view.clone()), window, cx);
+                self.settle(window, cx);
+            }
+            ModViewsEvent::CloseOverlay => {
+                self.close_overlay(cx);
+                self.settle(window, cx);
+            }
         }
     }
 
     /// Tells the views of mods what the window's tabs and spaces are now.
     fn views_follow_window(&mut self, cx: &mut Context<Self>) {
-        let seen = mod_view::seen(&self.session);
-        for views in [&self.mod_views, &self.new_tab_views] {
+        let seen = self.seen(cx);
+        let all: Vec<_> = [&self.mod_views, &self.new_tab_views]
+            .into_iter()
+            .chain(self.layout_views.all())
+            .cloned()
+            .collect();
+        for views in all {
             views.update(cx, |views, cx| views.window_is(seen.clone(), cx));
         }
     }
@@ -3424,6 +3458,10 @@ impl Render for Shell {
         let colors = cx.theme().colors();
         // The lists of tabs say where they are as they are drawn.
         crate::link_drop::forget_lists(window);
+        // The window as its layout has it, with the views of mods that
+        // layout and the tabs ask for running.
+        let arranged = self.browser.read(cx).layout().clone();
+        self.follow_layout_views(&arranged, window, cx);
 
         // The keys are kept from the page while a tab is carried, and go
         // back to it once the tab is let go. The drag is GPUI's, which has
@@ -3741,7 +3779,7 @@ impl Render for Shell {
             self.passwords_page
                 .update(cx, |page, _| page.follow(&settings, on_intent.clone()));
         }
-        let frame = self.browser.read(cx).settings().frame();
+        let frame = arranged.frame;
         // The sidebar's edge was let go: the width it was dragged to is
         // kept, for every window.
         let resizing = self.sidebar_resizing && cx.has_active_drag();
@@ -3947,6 +3985,7 @@ impl Render for Shell {
                 )
                 .into_any_element(),
             ),
+            Some((tab, Some(BuiltIn::ModPage))) => Content::BuiltIn(self.mod_page(tab.id(), cx)),
             Some((_, Some(BuiltIn::PrivacyReport))) => Content::BuiltIn(
                 PrivacyReportPage::new(
                     shared.settings(),
@@ -4038,18 +4077,44 @@ impl Render for Shell {
         };
         let tools = usize::from(downloads.is_some()) + usize::from(update.is_some());
         let top_bar = TopBar::new(frame.top, controls).leading(lights_on_bar);
+        // The views of mods are drawn where they show something.
+        let showing =
+            |views: &Entity<ModViews>| views.read(cx).shows_anything().then(|| views.clone());
+        // The toolbar's views go with the buttons of the address.
+        let toolbar_views = showing(&self.layout_views.toolbar);
+        let (bar_views, sidebar_views) = match frame.top {
+            Top::Bare => (None, toolbar_views),
+            _ => (toolbar_views, None),
+        };
+        let blocks: Vec<sidebar::Block> = arranged
+            .sidebar
+            .iter()
+            .filter_map(|placed| {
+                Some(match placed {
+                    Placed::Native(Native::Toolbar) => sidebar::Block::Toolbar,
+                    Placed::Native(Native::Address) => sidebar::Block::Address,
+                    Placed::Native(Native::NewTab) => sidebar::Block::NewTab,
+                    Placed::Native(Native::Tabs) => sidebar::Block::Tabs,
+                    Placed::Native(Native::Spaces) => sidebar::Block::Spaces,
+                    Placed::Native(Native::Spacer) => sidebar::Block::Spacer,
+                    Placed::Slot(ViewPlace::SidebarTop) => {
+                        sidebar::Block::Views(showing(&self.layout_views.top)?)
+                    }
+                    Placed::Slot(_) => sidebar::Block::Views(showing(&self.mod_views)?),
+                    Placed::View { id, view } => sidebar::Block::Views(
+                        self.layout_views.block(&(id.clone(), view.clone()), cx)?,
+                    ),
+                })
+            })
+            .collect();
         let sidebar = frame.sidebar.map(|side| {
             Sidebar::new(faces.clone(), keymap, on_intent.clone())
                 .links_over(self.links_over.clone())
                 .spaces(spaces.clone())
                 .folded(self.sidebar_folded)
                 .sized(sidebar_width, side, resizing)
-                .views(
-                    self.mod_views
-                        .read(cx)
-                        .shows_anything()
-                        .then(|| self.mod_views.clone()),
-                )
+                .blocks(blocks)
+                .toolbar_views(sidebar_views)
                 .lights(side == Side::Left && lights > 0.)
                 // The window's buttons are at its top right corner: a bar
                 // that holds them runs over a sidebar on the right.
@@ -4070,6 +4135,7 @@ impl Render for Shell {
                     .address(navigation, field)
                     .downloads(downloads)
                     .update(update)
+                    .views(bar_views)
                     .tabs(
                         TabStrip::new(
                             faces,
@@ -4091,7 +4157,8 @@ impl Render for Shell {
                 top_bar
                     .address(navigation, field)
                     .downloads(downloads)
-                    .update(update),
+                    .update(update)
+                    .views(bar_views),
                 sidebar,
             ),
         };
@@ -4266,6 +4333,8 @@ impl Render for Shell {
             .child(self.downloads_at_quit_dialog(cx))
             .children(Forgetting::ALL.map(|forgetting| self.forgetting_dialog(forgetting, cx)))
             .child(self.space_dialogs(cx))
+            // A view of a mod opened over the window.
+            .children(self.overlay(frame, cx))
             // Under the field the user is in, over the page.
             .children(login_list)
             // Drawn after everything else, so over it, and kept inside the

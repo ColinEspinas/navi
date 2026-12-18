@@ -1,6 +1,12 @@
 //! The views mods add to the sidebar and to the new tab page, as a window
 //! runs and draws them.
 //!
+//! One [`ModViews`] runs the views of one place of the window (see
+//! [`ViewPlace`]): a slot of the sidebar, its toolbar, the new tab page. A
+//! view a block of the window's layout names is run by one of its own,
+//! there, and not also in its slot; so is one opened over the window, as a
+//! popover or a dialog, and one shown as the page of a tab.
+//!
 //! Each window runs the views of each mod that is on, each in a runtime of
 //! its own (see the `mod-views` crate): those of the sidebar under its list
 //! of tabs, those of the new tab page under its sites. A view reads the
@@ -130,6 +136,9 @@ pub fn answered(fetch: FetchId, result: Result<Answer, FetchError>, cx: &mut App
 pub struct ModViews {
     browser: Entity<Browser>,
     place: ViewPlace,
+    /// The one view these are, by mod and view, rather than every view of
+    /// the place.
+    only: Option<(String, String)>,
     /// The window is private: what its views keep stays in it.
     private: bool,
     /// The tabs and the spaces of the window, as its views read them.
@@ -177,6 +186,10 @@ pub enum ModViewsEvent {
         text: String,
         action: Option<String>,
     },
+    /// Open the view `view` of the mod `id` over the window.
+    Overlay { id: String, view: String },
+    /// Close the view open over the window.
+    CloseOverlay,
 }
 
 impl EventEmitter<ModViewsEvent> for ModViews {}
@@ -186,6 +199,16 @@ impl EventEmitter<ModViewsEvent> for ModViews {}
 pub struct Seen {
     tabs: Vec<mod_views::Tab>,
     spaces: Vec<mod_views::Space>,
+    /// The values of the options of the window's layout, as JSON.
+    options: String,
+}
+
+impl Seen {
+    /// The window with these `options` of its layout.
+    pub fn laid_out(mut self, options: &browser_core::layouts::OptionValues) -> Self {
+        self.options = serde_json::to_string(options).unwrap_or_else(|_| "{}".to_string());
+        self
+    }
 }
 
 /// The tabs and the spaces of the window whose session is `session`.
@@ -217,6 +240,7 @@ pub fn seen(session: &Session) -> Seen {
                 shown: space.id() == shown,
             })
             .collect(),
+        options: "{}".to_string(),
     }
 }
 
@@ -270,8 +294,31 @@ impl ModViews {
         seen: Seen,
         cx: &mut Context<Self>,
     ) -> Self {
+        Self::showing(browser, place, None, private, seen, cx)
+    }
+
+    /// The view `view` of the mod `id` alone, whose place is `place`.
+    pub fn one(
+        browser: Entity<Browser>,
+        (id, view): (String, String),
+        place: ViewPlace,
+        private: bool,
+        seen: Seen,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::showing(browser, place, Some((id, view)), private, seen, cx)
+    }
+
+    fn showing(
+        browser: Entity<Browser>,
+        place: ViewPlace,
+        only: Option<(String, String)>,
+        private: bool,
+        seen: Seen,
+        cx: &mut Context<Self>,
+    ) -> Self {
         cx.subscribe(&browser, |views, _, event, cx| match event {
-            BrowserEvent::ModsChanged => views.follow(cx),
+            BrowserEvent::ModsChanged | BrowserEvent::LayoutChanged => views.follow(cx),
             BrowserEvent::ModStoreWritten { id, by } if *by != cx.entity_id() => {
                 views.store_changed(id, cx)
             }
@@ -281,6 +328,7 @@ impl ModViews {
         let mut views = Self {
             browser,
             place,
+            only,
             private,
             window: Rc::new(RefCell::new(seen)),
             views: Vec::new(),
@@ -315,7 +363,19 @@ impl ModViews {
     /// Runs the views of the mods as they are now: one that came or whose
     /// files changed starts, and one that went stops.
     fn follow(&mut self, cx: &mut Context<Self>) {
-        let wanted = self.browser.read(cx).mods().mods().views(self.place);
+        let browser = self.browser.read(cx);
+        let mods = browser.mods().mods();
+        let wanted: Vec<ModView> = match &self.only {
+            Some((id, view)) => mods.view(id, view).into_iter().collect(),
+            None => {
+                // A view a block of the layout names is there, not here.
+                let named = browser.layout().named_views();
+                mods.views(self.place)
+                    .into_iter()
+                    .filter(|one| !named.contains(&(one.id.clone(), one.view_id.clone())))
+                    .collect()
+            }
+        };
         let mut before = std::mem::take(&mut self.views);
         let mut views = Vec::with_capacity(wanted.len());
         for one in wanted {
@@ -346,8 +406,21 @@ impl ModViews {
     /// Starts the view of a mod.
     fn start(&self, one: ModView, cx: &mut Context<Self>) -> Running {
         let asked = Rc::new(RefCell::new(Asked::default()));
+        // The views of its mod a view may open over the window.
+        let overlays = self
+            .browser
+            .read(cx)
+            .mods()
+            .mods()
+            .views(ViewPlace::Popover)
+            .into_iter()
+            .chain(self.browser.read(cx).mods().mods().views(ViewPlace::Dialog))
+            .filter(|other| other.id == one.id)
+            .map(|other| other.view_id)
+            .collect();
         let host = WindowHost {
             id: one.id.clone(),
+            overlays,
             window: self.window.clone(),
             stores: self.browser.read(cx).mod_stores(),
             asked: asked.clone(),
@@ -1392,6 +1465,8 @@ fn space(gap: Gap) -> gpui::Pixels {
 struct WindowHost {
     /// The id of the mod.
     id: String,
+    /// The views of the mod that open over the window, by id.
+    overlays: Vec<String>,
     window: Rc<RefCell<Seen>>,
     stores: Rc<RefCell<ModStores>>,
     asked: Rc<RefCell<Asked>>,
@@ -1424,6 +1499,16 @@ impl Host for WindowHost {
 
     fn open(&mut self, address: &str) -> Result<(), String> {
         let address = address.trim();
+        // The mod's own page views, in a tab.
+        if let Some(rest) = address.strip_prefix(browser_core::built_in::MOD_PAGE)
+            && rest.split_once('/').is_some_and(|(id, _)| id == self.id)
+        {
+            self.asked
+                .borrow_mut()
+                .requests
+                .push(ModViewsEvent::Open(address.to_string()));
+            return Ok(());
+        }
         let scheme = address
             .split_once("://")
             .map(|(scheme, _)| scheme.to_ascii_lowercase());
@@ -1481,5 +1566,32 @@ impl Host for WindowHost {
             },
         ));
         Ok(())
+    }
+
+    fn layout_options(&self) -> String {
+        self.window.borrow().options.clone()
+    }
+
+    fn open_overlay(&mut self, view: &str) -> Result<(), String> {
+        if !self.overlays.iter().any(|had| had == view) {
+            return Err(format!(
+                "the mod has no view {view:?} whose place is \"popover\" or \"dialog\""
+            ));
+        }
+        self.asked
+            .borrow_mut()
+            .requests
+            .push(ModViewsEvent::Overlay {
+                id: self.id.clone(),
+                view: view.to_string(),
+            });
+        Ok(())
+    }
+
+    fn close_overlay(&mut self) {
+        self.asked
+            .borrow_mut()
+            .requests
+            .push(ModViewsEvent::CloseOverlay);
     }
 }
