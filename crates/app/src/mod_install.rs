@@ -783,41 +783,12 @@ pub fn staging_for(folder: &Path) -> PathBuf {
     folder.with_file_name("mods-installing")
 }
 
-/// What `one` adds to the browser, in a sentence.
+/// What `one` adds to the browser, listed: "1 search engine and a page".
 pub fn adds(one: &Mod) -> String {
-    let adds = one.adds();
-    let counted = |count: usize, one: &str, many: &str| match count {
-        0 => None,
-        1 => Some(format!("1 {one}")),
-        count => Some(format!("{count} {many}")),
-    };
-    let parts: Vec<String> = [
-        counted(adds.search().len(), "search engine", "search engines"),
-        counted(
-            adds.tracking().len(),
-            "tracking parameter to remove",
-            "tracking parameters to remove",
-        ),
-        counted(adds.keys(), "key", "keys"),
-        counted(adds.themes().len(), "theme", "themes"),
-        counted(adds.scripted_sites().count(), "site script", "site scripts"),
-        counted(adds.styled_sites().count(), "site style", "site styles"),
-    ]
-    .into_iter()
-    .flatten()
-    .chain(
-        adds.view(mods::ViewPlace::Sidebar)
-            .map(|_| "a sidebar view".to_string()),
-    )
-    .chain(
-        adds.view(mods::ViewPlace::NewTab)
-            .map(|_| "a new tab view".to_string()),
-    )
-    .collect();
-    match parts.as_slice() {
-        [] => "Adds nothing.".to_string(),
-        [one] => format!("Adds {one}."),
-        [first @ .., last] => format!("Adds {} and {last}.", first.join(", ")),
+    match one.additions().as_slice() {
+        [] => "Nothing".to_string(),
+        [one] => one.clone(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
     }
 }
 
@@ -1126,7 +1097,10 @@ mod tests {
         assert_eq!(review.one.name(), "Clock");
         assert_eq!(review.one.author(), "Someone");
         assert_eq!(review.clash, None);
-        assert_eq!(adds(&review.one), "Adds 1 site script and 2 site styles.");
+        assert_eq!(
+            adds(&review.one),
+            "1 script for a site and 2 styles for sites"
+        );
         assert_eq!(
             sites(&review.one),
             (

@@ -1003,12 +1003,23 @@ written again at every start, from the same source as this page.
 "options": {
   "warnAt": { "kind": "number", "label": "Warn after", "min": 1, "max": 120, "default": 25, "unit": "min" },
   "sounds": { "kind": "switch", "label": "Play a sound", "default": true },
-  "style": { "kind": "choice", "label": "Style", "choices": ["Bar", "Ring", "Text"] },
+  "style": {
+    "kind": "choice",
+    "label": "Style",
+    "description": "How the time left is drawn.",
+    "default": "bar",
+    "choices": [
+      { "value": "bar", "label": "Bar" },
+      { "value": "ring", "label": "Ring" }
+    ]
+  },
   "greeting": { "kind": "text", "label": "Greeting", "placeholder": "Hello" }
 }
 ```
 
-Each option shows under its mod in **Settings → Mods** while the mod is on,
+Options are written as a [layout's](#layouts-layouts-of-the-window) are,
+with numbers and texts besides. Each shows under its mod on the Mods page
+while the mod is on,
 in the manifest's order, with the control its kind calls for. Views read the
 values with `cx.options()` and site scripts with `navi.options`. What the
 user chose is kept in `settings.json`, under `mods.<the mod's id>.options`;
@@ -1019,17 +1030,18 @@ applies.
 | ------------- | ------------------------------------------------------------------ |
 | `kind`        | `switch`, `number`, `choice` or `text`. Required.                  |
 | `label`       | The option's name, 40 characters at most. Required.                |
-| `hint`        | A line under the label, 120 characters at most.                    |
+| `description` | A line under the label, 120 characters at most.                    |
 | `default`     | The value before the user changes it, of the option's kind.       |
 | `min`, `max`  | For a `number`: its bounds.                                        |
 | `step`        | For a `number`: how far its buttons move it, 1 if left out.        |
 | `unit`        | For a `number`: a word after it, such as `min`, 12 characters.     |
-| `choices`     | For a `choice`: 2 to 12 words, each once. Required.                |
+| `choices`     | For a `choice`: 2 to 12, each a `value` and a `label`. Required.   |
 | `placeholder` | For a `text`: what the empty field shows.                          |
 
 A key starts with a letter and holds letters, digits, `-` and `_`, 40 at
 most; a mod has at most 24 options. Left out, a default is off, 0 (or the
-nearest number its bounds allow), the first choice, or an empty text. A field
+nearest number its bounds allow), the first choice's value, or an empty
+text. A choice's value is what the mod reads, each one once. A field
 of another kind, a default that does not fit, or a key written twice
 refuses the manifest, as any other mistake does. A value in the settings
 that no longer fits, after the mod changed, gives way to the default.
@@ -1112,7 +1124,8 @@ whole. Its `mod.json` is read as any other, versions of Navi included.
 
 A review then says what the mod is: its name, version, author and
 description, what it adds, the sites its scripts run on and those it
-restyles, its options, and where it comes from. A mod with scripts is shown
+restyles, the hosts its views connect to (its `network`), its options, and
+where it comes from. A mod with scripts is shown
 with a warning: they run in those pages with what the pages have. Nothing is
 installed until **Install** is clicked.
 

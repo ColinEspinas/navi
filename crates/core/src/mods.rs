@@ -197,9 +197,13 @@ pub fn names_file(name: &str) -> bool {
 }
 
 /// Whether `name` is that of a layout's file: a `.json` other than the
-/// manifest.
+/// manifest, and not hidden, as the record of where an installed mod came
+/// from is.
 fn is_layout_file(name: &str) -> bool {
-    name.len() > ".json".len() && name.ends_with(".json") && name != MANIFEST
+    name.len() > ".json".len()
+        && name.ends_with(".json")
+        && name != MANIFEST
+        && !name.starts_with('.')
 }
 
 /// A kind of file a mod adds to the pages of the sites it names.
@@ -310,12 +314,40 @@ impl Mod {
     /// whether it stands in place of a shipped one.
     pub fn summary(&self) -> String {
         let adds = &self.adds;
+        let parts = self.additions();
+        let mut summary = String::new();
+        if !self.description.is_empty() {
+            summary.push_str(&self.description);
+            summary.push(' ');
+        }
+        summary.push_str(&match parts.as_slice() {
+            [] => "Adds nothing.".to_string(),
+            [one] => format!("Adds {one}."),
+            [first @ .., last] => format!("Adds {} and {last}.", first.join(", ")),
+        });
+        // What its views send leaves the browser: the user reads where to.
+        if !adds.network.is_empty() {
+            summary.push_str(" Connects to ");
+            summary.push_str(&listed(adds.network.hosts()));
+            summary.push('.');
+        }
+        // A copy of a shipped mod: the user sees which one it replaced.
+        if self.origin == Origin::User && Mods::shipped_manifest(&self.id).is_some() {
+            summary.push_str(" It stands in place of the one shipped with Navi.");
+        }
+        summary
+    }
+
+    /// What the mod adds, each in a few words: "2 search engines", "a
+    /// page". Its options are not among them: they change it.
+    pub fn additions(&self) -> Vec<String> {
+        let adds = &self.adds;
         let counted = |count: usize, one: &str, many: &str| match count {
             0 => None,
             1 => Some(format!("1 {one}")),
             count => Some(format!("{count} {many}")),
         };
-        let parts: Vec<String> = [
+        [
             counted(adds.search.len(), "search engine", "search engines"),
             counted(
                 adds.tracking.len(),
@@ -342,28 +374,7 @@ impl Mod {
             .to_string()
         }))
         .chain(counted(adds.layouts.len(), "layout", "layouts"))
-        .collect();
-        let mut summary = String::new();
-        if !self.description.is_empty() {
-            summary.push_str(&self.description);
-            summary.push(' ');
-        }
-        summary.push_str(&match parts.as_slice() {
-            [] => "Adds nothing.".to_string(),
-            [one] => format!("Adds {one}."),
-            [first @ .., last] => format!("Adds {} and {last}.", first.join(", ")),
-        });
-        // What its views send leaves the browser: the user reads where to.
-        if !adds.network.is_empty() {
-            summary.push_str(" Connects to ");
-            summary.push_str(&listed(adds.network.hosts()));
-            summary.push('.');
-        }
-        // A copy of a shipped mod: the user sees which one it replaced.
-        if self.origin == Origin::User && Mods::shipped_manifest(&self.id).is_some() {
-            summary.push_str(" It stands in place of the one shipped with Navi.");
-        }
-        summary
+        .collect()
     }
 }
 
@@ -2039,7 +2050,7 @@ mod tests {
             .collect();
         assert_eq!(ids.last().map(String::as_str), Some("wide/wide"));
         assert_eq!(mods.arrange("wide/wide", &OptionValues::new()).name, "Wide");
-        assert!(names_file("wide.json") && !names_file(MANIFEST));
+        assert!(names_file("wide.json") && !names_file(MANIFEST) && !names_file(".source.json"));
 
         let broken = r#"{ "name": "Wide", "layouts": ["wide.json"] }"#;
         let files = BTreeMap::from([("wide.json".to_string(), "{".to_string())]);

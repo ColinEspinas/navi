@@ -25,7 +25,7 @@ use crate::{
 use browser_core::{
     Settings,
     mods::{
-        Mod, Mods, Origin,
+        Mod, Origin,
         options::{self, Kind, ModOption},
     },
 };
@@ -247,18 +247,19 @@ impl ModsPage {
             Kind::Choice { choices } => {
                 let selected = choices
                     .iter()
-                    .position(|choice| value.as_str() == Some(choice))
+                    .position(|choice| value.as_str() == Some(choice.value.as_str()))
                     .unwrap_or(0);
-                let words = choices.clone();
+                let values: Vec<String> =
+                    choices.iter().map(|choice| choice.value.clone()).collect();
                 choices
                     .iter()
                     .fold(
                         Select::new(element_id("choice"), selected, px(SELECT_WIDTH)),
-                        |select, choice| select.option(choice.clone()),
+                        |select, choice| select.option(choice.label.clone()),
                     )
                     .on_change(move |at, window, cx| {
-                        if let Some(word) = words.get(at) {
-                            setter(Value::String(word.clone()), window, cx);
+                        if let Some(chosen) = values.get(at) {
+                            setter(Value::String(chosen.clone()), window, cx);
                         }
                     })
                     .into_any_element()
@@ -375,7 +376,7 @@ impl ModsPage {
                                     .text_color(colors.ink)
                                     .child(option.label.clone()),
                             )
-                            .when_some(option.hint.clone(), |name, hint| {
+                            .when_some(option.description.clone(), |name, hint| {
                                 name.child(
                                     div()
                                         .text_size(px(tokens::TEXT_XS))
@@ -544,7 +545,9 @@ impl ModsPage {
         let colors = cx.theme().colors();
         div()
             .when(!last, |row| row.border_b_1().border_color(colors.line_soft))
-            .child(SettingRow::new(one.name().to_string(), hint(one), controls).problem(problem))
+            .child(
+                SettingRow::new(one.name().to_string(), one.summary(), controls).problem(problem),
+            )
             .children(options)
             .into_any_element()
     }
@@ -713,7 +716,7 @@ impl ModsPage {
                 .text_size(px(tokens::TEXT_SM))
                 .child(
                     div()
-                        .w(px(96.))
+                        .w(px(112.))
                         .flex_none()
                         .text_color(colors.ink_2)
                         .child(label),
@@ -725,13 +728,7 @@ impl ModsPage {
             .flex()
             .flex_col()
             .gap(px(tokens::SPACE_2))
-            .child(line(
-                "Adds",
-                mod_install::adds(one)
-                    .trim_start_matches("Adds ")
-                    .trim_end_matches('.')
-                    .to_string(),
-            ))
+            .child(line("Adds", mod_install::adds(one)))
             .when(!scripted.is_empty(), |details| {
                 details.child(line("Scripts run on", scripted.join(", ")))
             })
@@ -746,6 +743,10 @@ impl ModsPage {
                     .map(|option| option.label.clone())
                     .collect();
                 details.child(line("Options", labels.join(", ")))
+            })
+            // Where its views send what they hold, as its manifest declares.
+            .when(!one.adds().network().is_empty(), |details| {
+                details.child(line("Connects to", one.adds().network().hosts().join(", ")))
             })
             .child(line("From", review.link.address()));
         let mut warnings: Vec<AnyElement> = Vec::new();
@@ -1208,18 +1209,4 @@ fn shown(value: &Value) -> String {
         Value::Number(number) => number.to_string(),
         _ => String::new(),
     }
-}
-
-/// What a mod does, in the words under its name: what its author says of
-/// it, or else what it adds.
-fn hint(one: &Mod) -> String {
-    let mut hint = match one.description() {
-        "" => mod_install::adds(one),
-        description => description.to_string(),
-    };
-    // A copy of a shipped mod: the user sees which one it replaced.
-    if one.origin() == Origin::User && Mods::shipped_manifest(one.id()).is_some() {
-        hint.push_str(" Replaces the built-in mod.");
-    }
-    hint
 }

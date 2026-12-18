@@ -2,7 +2,9 @@
 //! touching its files.
 //!
 //! A manifest declares them under `options`, each with a key, a kind and a
-//! label: a switch, a number, a choice among a few words, or a short text.
+//! label: a switch, a number, a choice among a few values, or a short text.
+//! They are written as a layout's options are (`description`, and choices
+//! of a `value` and a `label`), with numbers and texts besides.
 //! The Mods page shows a control for each under the mod, and keeps what the
 //! user chose in the settings. A mod's views read the values as
 //! `cx.options()`, its site scripts as `navi.options`.
@@ -24,10 +26,10 @@ use std::fmt;
 pub const MOST_OPTIONS: usize = 24;
 /// The longest key of an option.
 const KEY_LENGTH: usize = 40;
-/// The longest label, and the longest word of a choice.
+/// The longest label, of an option or of a choice, and the longest value.
 const LABEL_LENGTH: usize = 40;
 /// The longest line under a label.
-const HINT_LENGTH: usize = 120;
+const DESCRIPTION_LENGTH: usize = 120;
 /// The longest unit of a number.
 const UNIT_LENGTH: usize = 12;
 /// The most choices of a choice, and the fewest.
@@ -48,7 +50,7 @@ pub struct ModOption {
     /// What the user reads beside its control.
     pub label: String,
     /// A line under the label.
-    pub hint: Option<String>,
+    pub description: Option<String>,
     pub kind: Kind,
     /// What it is until the user changes it.
     pub default: Value,
@@ -68,10 +70,20 @@ pub enum Kind {
         /// What the number counts, shown after it: "min", "px".
         unit: Option<String>,
     },
-    /// One of a few words.
-    Choice { choices: Vec<String> },
+    /// One of a few values, each shown by its label.
+    Choice { choices: Vec<Choice> },
     /// A short line of text.
     Text { placeholder: Option<String> },
+}
+
+/// One of the values of a choice.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Choice {
+    /// What the views and the scripts read.
+    pub value: String,
+    /// What the user reads.
+    pub label: String,
 }
 
 // The numbers of a manifest are JSON's, never NaN.
@@ -120,7 +132,7 @@ impl ModOption {
             }),
             Kind::Choice { choices } => value
                 .as_str()
-                .is_some_and(|word| choices.iter().any(|choice| choice == word)),
+                .is_some_and(|chosen| choices.iter().any(|choice| choice.value == chosen)),
             Kind::Text { .. } => value
                 .as_str()
                 .is_some_and(|text| text.chars().count() <= TEXT_LENGTH),
@@ -180,7 +192,7 @@ pub(super) struct Entry {
     kind: String,
     label: String,
     #[serde(default)]
-    hint: Option<String>,
+    description: Option<String>,
     #[serde(default)]
     default: Option<Value>,
     #[serde(default)]
@@ -192,7 +204,7 @@ pub(super) struct Entry {
     #[serde(default)]
     unit: Option<String>,
     #[serde(default)]
-    choices: Option<Vec<String>>,
+    choices: Option<Vec<Choice>>,
     #[serde(default)]
     placeholder: Option<String>,
 }
@@ -228,10 +240,10 @@ fn option(key: &str, entry: Entry) -> Result<ModOption, String> {
         ));
     }
     let label = words("label", &entry.label, LABEL_LENGTH)?;
-    let hint = entry
-        .hint
+    let description = entry
+        .description
         .as_deref()
-        .map(|hint| words("hint", hint, HINT_LENGTH))
+        .map(|description| words("description", description, DESCRIPTION_LENGTH))
         .transpose()?;
     let Entry {
         kind,
@@ -302,13 +314,21 @@ fn option(key: &str, entry: Entry) -> Result<ModOption, String> {
                     "a choice has {FEWEST_CHOICES} to {MOST_CHOICES} choices"
                 ));
             }
+            let choices = choices
+                .into_iter()
+                .map(|choice| {
+                    Ok(Choice {
+                        value: words("value of a choice", &choice.value, LABEL_LENGTH)?,
+                        label: words("label of a choice", &choice.label, LABEL_LENGTH)?,
+                    })
+                })
+                .collect::<Result<Vec<_>, String>>()?;
             for (at, choice) in choices.iter().enumerate() {
-                words("choice", choice, LABEL_LENGTH)?;
-                if choices[..at].contains(choice) {
-                    return Err(format!("the choice {choice:?} is given twice"));
+                if choices[..at].iter().any(|had| had.value == choice.value) {
+                    return Err(format!("the value {:?} is given twice", choice.value));
                 }
             }
-            let default = default.unwrap_or_else(|| Value::String(choices[0].clone()));
+            let default = default.unwrap_or_else(|| Value::String(choices[0].value.clone()));
             (Kind::Choice { choices }, default)
         }
         "text" => {
@@ -331,7 +351,7 @@ fn option(key: &str, entry: Entry) -> Result<ModOption, String> {
     let option = ModOption {
         key: key.to_string(),
         label,
-        hint,
+        description,
         kind,
         default,
     };
@@ -362,7 +382,9 @@ mod tests {
     const TIMER: &str = r#"{
         "warnAt": { "kind": "number", "label": "Warn after", "min": 1, "max": 120, "default": 25, "unit": "min" },
         "sounds": { "kind": "switch", "label": "Play sounds", "default": true },
-        "style": { "kind": "choice", "label": "Style", "choices": ["Ring", "Bar"], "default": "Ring" },
+        "style": { "kind": "choice", "label": "Style", "default": "ring", "choices": [
+            { "value": "ring", "label": "Ring" }, { "value": "bar", "label": "Bar" }
+        ] },
         "title": { "kind": "text", "label": "Title", "placeholder": "Focus" }
     }"#;
 
@@ -383,7 +405,7 @@ mod tests {
         );
         assert_eq!(
             options.values(None),
-            serde_json::json!({ "warnAt": 25, "sounds": true, "style": "Ring", "title": "" })
+            serde_json::json!({ "warnAt": 25, "sounds": true, "style": "ring", "title": "" })
                 .as_object()
                 .cloned()
                 .expect("an object")
@@ -396,26 +418,28 @@ mod tests {
             r#"{
                 "on": { "kind": "switch", "label": "On" },
                 "size": { "kind": "number", "label": "Size", "min": 4, "max": 9 },
-                "look": { "kind": "choice", "label": "Look", "choices": ["A", "B"] }
+                "look": { "kind": "choice", "label": "Look", "choices": [
+                    { "value": "a", "label": "A" }, { "value": "b", "label": "B" }
+                ] }
             }"#,
         )
         .expect("options");
         let values = options.values(None);
         assert_eq!(values["on"], false);
         assert_eq!(values["size"], 4);
-        assert_eq!(values["look"], "A");
+        assert_eq!(values["look"], "a");
     }
 
     #[test]
     fn what_the_user_chose_counts_where_it_still_fits() {
         let options = read_json(TIMER).expect("options");
         let chosen = serde_json::json!({
-            "warnAt": 500, "sounds": false, "style": "Gone", "title": "Deep work", "old": 1
+            "warnAt": 500, "sounds": false, "style": "gone", "title": "Deep work", "old": 1
         });
         let values = options.values(chosen.as_object());
         assert_eq!(values["warnAt"], 25);
         assert_eq!(values["sounds"], false);
-        assert_eq!(values["style"], "Ring");
+        assert_eq!(values["style"], "ring");
         assert_eq!(values["title"], "Deep work");
         assert!(!values.contains_key("old"));
     }
@@ -452,16 +476,24 @@ mod tests {
                 "does not fit",
             ),
             (
-                r#"{ "a": { "kind": "choice", "label": "A", "choices": ["X"] } }"#,
+                r#"{ "a": { "kind": "choice", "label": "A", "choices": [{ "value": "x", "label": "X" }] } }"#,
                 "2 to 12",
             ),
             (
-                r#"{ "a": { "kind": "choice", "label": "A", "choices": ["X", "X"] } }"#,
+                r#"{ "a": { "kind": "choice", "label": "A", "choices": [{ "value": "x", "label": "X" }, { "value": "x", "label": "Y" }] } }"#,
                 "twice",
             ),
             (
-                r#"{ "a": { "kind": "choice", "label": "A", "choices": ["X", "Y"], "default": "Z" } }"#,
+                r#"{ "a": { "kind": "choice", "label": "A", "choices": [{ "value": "x", "label": "X" }, { "value": "y", "label": "Y" }], "default": "z" } }"#,
                 "does not fit",
+            ),
+            (
+                r#"{ "a": { "kind": "choice", "label": "A", "choices": ["X", "Y"] } }"#,
+                "invalid type",
+            ),
+            (
+                r#"{ "a": { "kind": "switch", "label": "A", "hint": "old word" } }"#,
+                "hint",
             ),
             (
                 r#"{ "a": { "kind": "switch", "label": " " } }"#,

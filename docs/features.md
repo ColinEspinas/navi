@@ -502,8 +502,8 @@ version see the [README](../README.md); for how it is built, see
   a GitHub repository or folder, or to a `.zip`. The mod is fetched into
   memory within limits of size and number of files, its manifest is read,
   and a review shows what it adds, the sites its scripts run on, with a
-  warning when it has scripts, and where it comes from, before anything is
-  written. An id already taken is offered a free one or replacement, never
+  warning when it has scripts, the hosts its views connect to, and where it
+  comes from, before anything is written. An id already taken is offered a free one or replacement, never
   overwritten. A mod added this way keeps its link and the digests of its
   files in `.source.json`: **Check for update** compares them and offers the
   update through the same review, naming files the user changed since. Its
