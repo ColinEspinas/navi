@@ -131,6 +131,10 @@ _Avoid_: recently closed, trash, tab graveyard
 The address a **Pinned tab** was pinned on, which it goes back to when it is closed. The tab can go elsewhere meanwhile; the user can then take it back, or make where it is its pinned address.
 _Avoid_: saved URL, home address
 
+**Unread count**:
+How much waits unread in the page of a **Pinned tab** or a **Favorite**, as the page's title tells it ("(3) Inbox"), or only that something new waits: shown at the end of its row or on its tile, and taken out of the title shown there. Asleep, a tab keeps the count its page told last.
+_Avoid_: badge, notification count, unread badge
+
 **Folder**:
 A named group of a space's **Pinned tabs**, among them in their order, which can hold other folders. It is open or closed, and stays as the user left it: a closed folder hides its tabs from the lists, but the one in view. Deleting a folder closes the tabs it holds. A folder holds only pinned tabs; the other tabs are never in one.
 _Avoid_: bookmark folder, tab group, collection

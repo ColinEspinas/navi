@@ -183,6 +183,28 @@ version see the [README](../README.md); for how it is built, see
   the list, where it is let go, or from its menu ("Remove from
   favorites"), which puts it in the space shown after the pinned tabs. A
   private tab is never one, and a private window shows none.
+- Unread counts, as Arc and Search show them: a pinned tab or a favorite
+  whose page says in its title how much waits unread shows it. Read
+  (`browser_core::unread`): a count in brackets first ("(3) WhatsApp",
+  "(20+) Facebook", "[3] Inbox"), a dot first for something new with no
+  number ("• Discord"), "3 unread" anywhere ("Inbox · 3 unread", "(12
+  unread messages)"), a count in brackets last ("Telegram (3)"), and on
+  Gmail, Yahoo Mail, Outlook, Fastmail and Proton Mail a count after the
+  folder's name ("Inbox (1,234) - … - Gmail"). Not read, as a count could
+  be something else there: a year ("Dune (2021)"), a number in brackets in
+  the middle of a title on other sites ("Untitled document (1) - Google
+  Docs"), "(1/3)", "(007)", zero. A pinned tab's row shows the count at its
+  end, where the pin is, as fndn's sidebar rows show one (the close button
+  takes its place under the pointer), and its title without it; past 99 it
+  is "99+". A favorite's tile has it boxed in its top right corner. A closed
+  folder adds up what its tabs have, as a live folder shows a dot for its
+  unread posts. Something new with no number is that same dot, and in the
+  rail and the tab strip, where only the icon shows, a dot over its corner
+  says there is something. A tab that is not pinned shows its title as it
+  is, count and all. A tab asleep keeps the count its page told last,
+  faded as its icon is: no page is loaded to know more, so it is as of
+  when the tab last slept, and a pinned tab closed back to its pinned
+  address forgets it. Site settings turn it off for a site.
 - Web panels, as Vivaldi's and Edge's: a site kept at hand beside the
   page, whatever tab is in view. "Add this site as a panel" in the command
   bar, "Add as panel" in a tab's menu, or the **+** under the panels adds
@@ -743,7 +765,8 @@ version see the [README](../README.md); for how it is built, see
   use; autoplay, "Block sound" (Chromium's rule: what plays by itself
   starts muted) or "Block" (nothing starts before the user interacts with
   the page, by a script run in each document of the site); whether its
-  tabs are kept awake (see the tabs that sleep); and Ask, Allow
+  tabs are kept awake (see the tabs that sleep); the unread count on its
+  pinned tabs and favorites, on or off; and Ask, Allow
   or Block for notifications, the camera, the microphone and the location,
   the decisions the prompt keeps. A change to JavaScript, pop-ups or
   autoplay loads the page again. "Clear site data" asks once more in place,
