@@ -121,6 +121,7 @@ mod importing;
 mod invoking;
 mod logins;
 mod spaces;
+mod switching;
 
 /// How many places to go the command bar offers.
 const SUGGESTIONS: usize = 7;
@@ -491,6 +492,9 @@ pub struct Shell {
     /// The sidebar, or the bar at the top, kept out of the way until the
     /// pointer reaches its edge, as the layout may have it.
     compact: compact::Compact,
+    /// The order the tabs were used in, and going through them with
+    /// Ctrl+Tab.
+    switching: switching::Switching,
     /// The width the sidebar's edge was last dragged to, while it is
     /// dragged: it is kept in the settings once the edge is let go.
     sidebar_dragged: Option<f32>,
@@ -806,6 +810,7 @@ impl Shell {
             keyboard: None,
             sidebar_folded: false,
             compact: compact::Compact::default(),
+            switching: switching::Switching::default(),
             sidebar_dragged: None,
             sidebar_resizing: false,
             carrying: false,
@@ -1030,6 +1035,8 @@ impl Shell {
             }
             Command::NextTab => self.session.activate_next(),
             Command::PreviousTab => self.session.activate_previous(),
+            Command::RecentTab => self.recent_tab(false, window, cx),
+            Command::RecentTabBack => self.recent_tab(true, window, cx),
             Command::MoveTabEarlier | Command::MoveTabLater => {
                 // At either end of the tabs there is no further to go.
                 let position = active.and_then(|tab| self.session.position(tab));
@@ -2918,6 +2925,11 @@ impl Shell {
     }
 
     fn keyboard_owner(&self) -> Keyboard {
+        // Going through the tabs with Ctrl+Tab hears the keys until Ctrl is
+        // let go.
+        if self.switching.takes_keys() {
+            return Keyboard::Shell;
+        }
         // A question about the spaces, the folders or an import is answered
         // before anything else.
         if self.spaces.is_open() || self.folders.is_open() || self.importing.is_open() {
@@ -3474,6 +3486,10 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.switching_key(event, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         if event.keystroke.key == "escape" && tab_drag::cancel(window, cx) {
             cx.stop_propagation();
             cx.notify();
@@ -3516,6 +3532,7 @@ impl Render for Shell {
         let colors = cx.theme().colors();
         // The lists of tabs say where they are as they are drawn.
         crate::link_drop::forget_lists(window);
+        self.note_tab_in_use();
         // The window as its layout has it, with the views of mods that
         // layout and the tabs ask for running.
         let arranged = self.browser.read(cx).layout().clone();
@@ -4442,6 +4459,7 @@ impl Render for Shell {
             }
             _ => (None, None),
         };
+        let tab_switcher = self.tab_switcher(cx);
         // No background of its own: where the page shows, nothing is drawn.
         div()
             .id("shell")
@@ -4555,6 +4573,8 @@ impl Render for Shell {
                     .when(bar_open, |scrim| scrim.occlude());
                 shell.child(scrim.child(over_page))
             })
+            // The tabs Ctrl+Tab goes through, while it is held.
+            .children(tab_switcher)
     }
 }
 

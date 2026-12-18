@@ -6,6 +6,7 @@
 use crate::dns::SecureDns;
 use crate::layouts::{self, Arranged, OptionValue, OptionValues, WindowLayout};
 use crate::mods::{Mods, Switched};
+use crate::recent_tabs::CtrlTab;
 use crate::sleep::SleepAfter;
 use crate::{
     KeyChanges,
@@ -28,6 +29,9 @@ pub struct Settings {
     pub motion: Motion,
     /// How long an awake tab may go unseen before it is put to sleep.
     pub sleep_tabs_after: SleepAfter,
+    /// Where Ctrl+Tab goes: to the tab used before, or to the next one of
+    /// the list.
+    pub ctrl_tab: CtrlTab,
     /// The bang of the engine a plain search goes to.
     search: String,
     /// Whether that engine is asked what it suggests for what is typed in
@@ -110,6 +114,7 @@ impl Default for Settings {
             theme: None,
             motion: Motion::default(),
             sleep_tabs_after: SleepAfter::default(),
+            ctrl_tab: CtrlTab::default(),
             search: "ddg".to_string(),
             mods_off: BTreeSet::new(),
             mods_on: BTreeSet::new(),

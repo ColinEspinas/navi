@@ -347,6 +347,7 @@ fn command_icon(command: Command) -> IconName {
         Command::ReopenClosedTab => IconName::ArrowCounterClockwise,
         Command::NextTab => IconName::CaretRight,
         Command::PreviousTab => IconName::CaretLeft,
+        Command::RecentTab | Command::RecentTabBack => IconName::ClockCounterClockwise,
         Command::MoveTabEarlier => IconName::ArrowUp,
         Command::MoveTabLater => IconName::ArrowDown,
         Command::DuplicateTab => IconName::Copy,

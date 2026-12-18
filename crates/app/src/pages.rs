@@ -72,10 +72,12 @@ pub enum Over {
     /// The sidebar, or the bar at the top, that hid until the pointer
     /// reached its edge.
     Revealed,
+    /// The list of the tabs Ctrl+Tab goes through.
+    TabSwitcher,
 }
 
 impl Over {
-    const COUNT: usize = 8;
+    const COUNT: usize = 9;
 }
 
 /// The tab a page of the engine belongs to.

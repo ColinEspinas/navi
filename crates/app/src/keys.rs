@@ -81,7 +81,7 @@ mod tests {
         };
         assert_eq!(command("cmd-t"), Some(Command::NewTab));
         assert_eq!(command("cmd-shift-t"), Some(Command::ReopenClosedTab));
-        assert_eq!(command("ctrl-tab"), Some(Command::NextTab));
+        assert_eq!(command("ctrl-tab"), Some(Command::RecentTab));
         assert_eq!(command("ctrl-t"), None);
     }
 

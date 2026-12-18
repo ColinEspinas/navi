@@ -558,10 +558,10 @@ const MAC_KEYS: &[(&str, Command)] = &[
     ("alt-shift-cmd-n", Command::NewPrivateWindow),
     ("cmd-w", Command::CloseTab),
     ("cmd-shift-t", Command::ReopenClosedTab),
-    ("ctrl-tab", Command::NextTab),
+    ("ctrl-tab", Command::RecentTab),
     ("cmd-alt-right", Command::NextTab),
     ("ctrl-pagedown", Command::NextTab),
-    ("ctrl-shift-tab", Command::PreviousTab),
+    ("ctrl-shift-tab", Command::RecentTabBack),
     ("cmd-alt-left", Command::PreviousTab),
     ("ctrl-pageup", Command::PreviousTab),
     ("ctrl-shift-pageup", Command::MoveTabEarlier),
@@ -610,9 +610,9 @@ const PC_KEYS: &[(&str, Command)] = &[
     ("ctrl-w", Command::CloseTab),
     ("ctrl-f4", Command::CloseTab),
     ("ctrl-shift-t", Command::ReopenClosedTab),
-    ("ctrl-tab", Command::NextTab),
+    ("ctrl-tab", Command::RecentTab),
     ("ctrl-pagedown", Command::NextTab),
-    ("ctrl-shift-tab", Command::PreviousTab),
+    ("ctrl-shift-tab", Command::RecentTabBack),
     ("ctrl-pageup", Command::PreviousTab),
     ("ctrl-shift-pageup", Command::MoveTabEarlier),
     ("ctrl-shift-pagedown", Command::MoveTabLater),
@@ -1027,7 +1027,10 @@ mod tests {
         );
         assert_eq!(mac.command_for(&chord("ctrl-t")), None);
         // Going from tab to tab is with Control there too.
-        assert_eq!(mac.command_for(&chord("ctrl-tab")), Some(Command::NextTab));
+        assert_eq!(
+            mac.command_for(&chord("ctrl-tab")),
+            Some(Command::RecentTab)
+        );
         // Every command with keys at one keyboard has some at the other,
         // but stop: Escape, its key at a PC, closes the peek there.
         for (keymap, other) in [(&pc, &mac), (&mac, &pc)] {
@@ -1098,7 +1101,7 @@ mod tests {
         );
         assert_eq!(
             keymap.command_for(&chord("ctrl-shift-tab")),
-            Some(Command::PreviousTab)
+            Some(Command::RecentTabBack)
         );
         assert_eq!(keymap.command_for(&chord("t")), None);
     }
