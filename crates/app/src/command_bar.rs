@@ -396,5 +396,7 @@ fn command_icon(command: Command) -> IconName {
         Command::AddMod => IconName::PlusCircle,
         Command::ShowPrivacyReport => IconName::ChartBar,
         Command::RestartInSafeMode => IconName::Warning,
+        Command::RestyleSite => IconName::PaintBrush,
+        Command::ReaderView => IconName::Article,
     }
 }

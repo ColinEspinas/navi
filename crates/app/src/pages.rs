@@ -71,10 +71,12 @@ pub enum Over {
     Toast,
     /// The bar that shows an AI tool acts, and stops it.
     AgentBar,
+    /// The restyle panel, over the page's corner.
+    Restyle,
 }
 
 impl Over {
-    const COUNT: usize = 7;
+    const COUNT: usize = 8;
 }
 
 /// The tab a page of the engine belongs to.

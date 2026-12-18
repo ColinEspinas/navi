@@ -53,7 +53,9 @@ const UNLIKELY: &[&str] = &[
     "yom-remote",
 ];
 /// Words that make such a block count all the same.
-const MAYBE: &[&str] = &["and", "article", "body", "column", "content", "main", "shadow"];
+const MAYBE: &[&str] = &[
+    "and", "article", "body", "column", "content", "main", "shadow",
+];
 
 /// A block of text of a page, as the page tells it: a paragraph, a `pre`,
 /// an `article`, or a `div` whose lines are broken by `br`.
@@ -103,10 +105,13 @@ impl Readable {
 /// How long the article of `words` words takes to read, in whole minutes,
 /// one at least.
 pub fn minutes_to_read(words: usize) -> usize {
-    /// What an adult reads in a minute, of a text on a screen.
-    const WORDS_A_MINUTE: usize = 230;
     words.div_ceil(WORDS_A_MINUTE).max(1)
 }
+
+/// What an adult reads in a minute, of a text on a screen. Reader view
+/// counts its article's words in the page, and says the time in the same
+/// way as [`minutes_to_read`].
+pub const WORDS_A_MINUTE: usize = 230;
 
 /// How the user likes reader view set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -190,7 +195,9 @@ mod tests {
             if !matches!(tag.as_str(), "p" | "pre" | "article") {
                 continue;
             }
-            let Some(open_end) = rest.find('>') else { break };
+            let Some(open_end) = rest.find('>') else {
+                break;
+            };
             let attributes = &rest[tag.len()..open_end];
             let close = format!("</{tag}>");
             let Some(end) = rest.find(&close) else { break };

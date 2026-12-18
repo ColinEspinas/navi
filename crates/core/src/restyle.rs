@@ -221,7 +221,7 @@ impl Restyle {
         }
         let filter = match self.colors {
             Colors::Original => None,
-            Colors::Dark => Some("invert(1) hue-rotate(180deg)"),
+            Colors::Dark => Some("invert(1) hue-rotate(180deg) contrast(0.88)"),
             Colors::Sepia => Some("sepia(0.5) contrast(0.95) brightness(0.98)"),
             Colors::Contrast => Some("contrast(1.35) saturate(1.1)"),
         };
@@ -519,9 +519,11 @@ fn is_lasting(name: &str) -> bool {
         return false;
     }
     let lower = name.to_ascii_lowercase();
-    if ["css-", "sc-", "jsx-", "svelte-", "emotion-", "styled-", "ember"]
-        .iter()
-        .any(|tool| lower.starts_with(tool))
+    if [
+        "css-", "sc-", "jsx-", "svelte-", "emotion-", "styled-", "ember",
+    ]
+    .iter()
+    .any(|tool| lower.starts_with(tool))
     {
         return false;
     }
@@ -549,9 +551,25 @@ fn is_state(class: &str) -> bool {
     lower.starts_with("is-")
         || lower.starts_with("has-")
         || [
-            "active", "open", "opened", "closed", "hover", "focus", "focused", "selected",
-            "visible", "hidden", "show", "shown", "collapsed", "expanded", "current", "loaded",
-            "loading", "sticky", "fixed",
+            "active",
+            "open",
+            "opened",
+            "closed",
+            "hover",
+            "focus",
+            "focused",
+            "selected",
+            "visible",
+            "hidden",
+            "show",
+            "shown",
+            "collapsed",
+            "expanded",
+            "current",
+            "loaded",
+            "loading",
+            "sticky",
+            "fixed",
         ]
         .contains(&lower.as_str())
 }
@@ -562,8 +580,7 @@ fn escaped(name: &str) -> String {
     let mut escaped = String::with_capacity(name.len());
     for (at, c) in name.chars().enumerate() {
         let plain = c.is_ascii_alphanumeric() || c == '-' || c == '_' || !c.is_ascii();
-        let leading_digit = c.is_ascii_digit()
-            && (at == 0 || (at == 1 && name.starts_with('-')));
+        let leading_digit = c.is_ascii_digit() && (at == 0 || (at == 1 && name.starts_with('-')));
         if leading_digit {
             escaped.push_str(&format!("\\{:x} ", c as u32));
         } else if plain && !(at == 0 && c == '-' && name.len() == 1) {
@@ -658,7 +675,10 @@ mod tests {
         let mut div = step("div");
         div.id = "ad".to_string();
         div.id_unique = false;
-        assert_eq!(selector(&[div, step("body")]).as_deref(), Some("body > div"));
+        assert_eq!(
+            selector(&[div, step("body")]).as_deref(),
+            Some("body > div")
+        );
     }
 
     #[test]
@@ -749,13 +769,25 @@ mod tests {
 
     #[test]
     fn sites_are_named_as_mods_name_them() {
-        assert_eq!(site_for("https://www.example.com/a?b").as_deref(), Some("example.com"));
-        assert_eq!(site_for("http://localhost:8080/").as_deref(), Some("localhost"));
-        assert_eq!(site_for("http://127.0.0.1:3000/x").as_deref(), Some("127.0.0.1"));
+        assert_eq!(
+            site_for("https://www.example.com/a?b").as_deref(),
+            Some("example.com")
+        );
+        assert_eq!(
+            site_for("http://localhost:8080/").as_deref(),
+            Some("localhost")
+        );
+        assert_eq!(
+            site_for("http://127.0.0.1:3000/x").as_deref(),
+            Some("127.0.0.1")
+        );
         assert_eq!(site_for("file:///C:/page.html"), None);
         assert_eq!(site_for("about:blank"), None);
         assert_eq!(site_for("http://[::1]/"), None);
-        assert_eq!(mod_id("news.ycombinator.com"), "restyle-news-ycombinator-com");
+        assert_eq!(
+            mod_id("news.ycombinator.com"),
+            "restyle-news-ycombinator-com"
+        );
     }
 
     #[test]
@@ -792,7 +824,11 @@ mod tests {
         assert_eq!(made.problem(), None);
         assert_eq!(made.name(), "example.com restyled");
         let styles = read.site_styles().for_url("https://www.example.com/news");
-        assert!(styles.concat().contains("div.banner { display: none !important; }"));
+        assert!(
+            styles
+                .concat()
+                .contains("div.banner { display: none !important; }")
+        );
 
         // Changing nothing any more, it is no mod.
         save(mods.path(), "example.com", &Restyle::default()).expect("taken away");
@@ -805,13 +841,18 @@ mod tests {
         let folder = mods.path().join("restyle-example-com");
         fs::create_dir_all(&folder).expect("folder");
         fs::write(folder.join("mod.json"), r#"{ "name": "Mine" }"#).expect("manifest");
-        let mut restyle = Restyle::default();
-        restyle.colors = Colors::Dark;
+        let restyle = Restyle {
+            colors: Colors::Dark,
+            ..Restyle::default()
+        };
         assert!(matches!(
             save(mods.path(), "example.com", &restyle),
             Err(Kept::InTheWay(_))
         ));
-        assert!(matches!(remove(mods.path(), "example.com"), Err(Kept::InTheWay(_))));
+        assert!(matches!(
+            remove(mods.path(), "example.com"),
+            Err(Kept::InTheWay(_))
+        ));
         assert!(folder.join("mod.json").is_file());
         assert!(!folder.join(STYLESHEET).exists());
     }
