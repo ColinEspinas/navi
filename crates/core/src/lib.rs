@@ -48,6 +48,7 @@ pub mod sleep;
 pub mod space;
 pub mod store;
 pub mod suggest;
+pub mod tab_selection;
 pub mod themes;
 pub mod tracking;
 pub mod translation;
@@ -68,3 +69,4 @@ pub use session::{
 };
 pub use settings::Settings;
 pub use space::{SpaceColor, SpaceIcon, StorageId};
+pub use tab_selection::{Pick, TabSelection};

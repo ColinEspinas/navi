@@ -95,6 +95,10 @@ _Avoid_: discarded tab, suspended tab, unloaded tab
 The one tab the user is on: its page is shown, and in a **Split** it is the **Focused side**, the one the keys, the address field and the commands are about. There is none when no tab is open, nor when the browser started with its pinned tabs alone and the user has not gone to one yet.
 _Avoid_: current tab, selected tab, focused tab
 
+**Tab selection**:
+The tabs of the **Space** shown that the user picked together in the **Sidebar** or the **Tab strip**, with `Ctrl` or `Shift` and a click, to act on at once: a tab's menu, a key's command about one tab and a drag of one of them are about all of them. It is the window's, not kept, and starts with the **Active tab**; the active tab alone is none. It is not the active tab, which stays one.
+_Avoid_: multi-select, selected tabs (for the active one), highlighted tabs
+
 **Private tab**:
 A tab that leaves nothing behind: its visits are not in the **History**, the **Session** does not keep it, and what sites store for it is kept apart from the other tabs' and gone when the last private tab closes. What it opens is private too. It is never a **Pinned tab**.
 _Avoid_: incognito tab, guest

@@ -667,6 +667,44 @@ impl Session {
         true
     }
 
+    /// Makes a split of `tabs`, two to four, in a row in their order, as
+    /// tabs picked together are opened in split view: the others stand
+    /// after the first in the list. A tab of another split leaves it, the
+    /// others of that split staying together. Which tab is active stays as
+    /// it was.
+    ///
+    /// Nothing done, and why, unless they may stand together: tabs of one
+    /// space and one kind, none a favorite, and no more than a split holds.
+    pub fn split_together(&mut self, tabs: &[TabId]) -> Result<(), JoinRefusal> {
+        let Some((first, rest)) = tabs.split_first() else {
+            return Err(JoinRefusal::Nothing);
+        };
+        if rest.is_empty() {
+            return Err(JoinRefusal::Nothing);
+        }
+        if tabs.len() > MOST_TABS {
+            return Err(JoinRefusal::Full);
+        }
+        for tab in rest {
+            self.may_stand_with(*first, *tab)?;
+        }
+        let already = self
+            .split_of(*first)
+            .is_some_and(|split| split.tabs().eq(tabs.iter().copied()));
+        if already {
+            return Ok(());
+        }
+        for tab in tabs {
+            self.leave_split(*tab);
+        }
+        for tab in rest {
+            if !self.join_split(*first, *tab, Edge::Right) {
+                return Err(JoinRefusal::Nothing);
+            }
+        }
+        Ok(())
+    }
+
     /// Ends the split `tab` is in: its tabs are shown one at a time again,
     /// and stay where they are in the list. `false` when it is in none.
     pub fn unsplit(&mut self, tab: TabId) -> bool {
@@ -923,6 +961,37 @@ mod tests {
 
     fn urls(session: &Session) -> Vec<&str> {
         session.tabs().iter().map(|tab| tab.url()).collect()
+    }
+
+    #[test]
+    fn tabs_picked_together_make_a_split_of_their_own_in_their_order() {
+        let (mut session, tabs) = session_of(&["a", "b", "c", "d", "e"]);
+        session.split(tabs[0], tabs[1]);
+        assert_eq!(session.split_together(&[tabs[1], tabs[3], tabs[4]]), Ok(()));
+        assert_eq!(tabs_of(&session, tabs[1]), [tabs[1], tabs[3], tabs[4]]);
+        assert_eq!(urls(&session), ["a", "b", "d", "e", "c"]);
+        // `a` left its split, which was of two: it is alone.
+        assert_eq!(tabs_of(&session, tabs[0]), []);
+        // The active tab stays.
+        assert_eq!(session.active_id(), Some(tabs[4]));
+    }
+
+    #[test]
+    fn tabs_picked_together_are_split_two_to_four_of_one_kind() {
+        let (mut session, tabs) = session_of(&["a", "b", "c", "d", "e"]);
+        assert_eq!(session.split_together(&tabs), Err(JoinRefusal::Full));
+        assert_eq!(
+            session.split_together(&tabs[..1]),
+            Err(JoinRefusal::Nothing)
+        );
+        session.pin(tabs[0]);
+        assert_eq!(
+            session.split_together(&tabs[..2]),
+            Err(JoinRefusal::OtherKind)
+        );
+        assert_eq!(tabs_of(&session, tabs[1]), []);
+        assert_eq!(session.split_together(&tabs[1..]), Ok(()));
+        assert_eq!(tabs_of(&session, tabs[2]), &tabs[1..]);
     }
 
     fn tabs_of(session: &Session, tab: TabId) -> Vec<TabId> {

@@ -50,9 +50,12 @@ pub use folders::{
 pub use saved::{Brought, ClosedTabView};
 use serde::{Deserialize, Serialize};
 pub use split::{Arrangement, Edge, GridShares, JoinRefusal, MOST_TABS, Split, SplitSnapshot};
-use std::sync::{
-    Arc,
-    atomic::{AtomicU64, Ordering},
+use std::{
+    collections::HashSet,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 /// How many closed tabs can be reopened.
@@ -1670,6 +1673,82 @@ impl Session {
         self.keep_splits_together(at);
     }
 
+    /// Brings `tabs`, given in their order, to stand together where `lead`,
+    /// one of them, stands now: those before it in `tabs` just before it,
+    /// those after just after, as tabs picked together are let go where
+    /// one of them is. Each takes the kind of `lead`: next to a pinned tab
+    /// it is pinned, in that tab's folder, and next to another it is
+    /// unpinned. A private tab is not pinned, and stays where it is; so does
+    /// a tab of another space. The tabs of a split move together. The active
+    /// tab stays the active one.
+    pub fn gather(&mut self, lead: TabId, tabs: &[TabId]) {
+        let Some(at) = tabs.iter().position(|tab| *tab == lead) else {
+            return;
+        };
+        let Some((space, _)) = self.locate(lead) else {
+            return;
+        };
+        let pinned = self.tab(lead).is_some_and(Tab::is_pinned);
+        let lead_split = self.split_tabs_of(lead);
+        let mut placed: HashSet<TabId> = lead_split.iter().copied().collect();
+        let mut bring = |session: &mut Self, tab: TabId, anchor: TabId, after: bool| {
+            if placed.contains(&tab) || session.locate(tab).map(|(at, _)| at) != Some(space) {
+                return None;
+            }
+            if pinned {
+                session.place_pinned_beside(tab, anchor, after);
+            } else {
+                session.unpin(tab);
+                session.move_beside(tab, anchor, after);
+            }
+            // Where it could not go, it stays, and the next is brought
+            // beside the last that went.
+            let unit = session.split_tabs_of(tab);
+            let of_kind = session
+                .tab(tab)
+                .is_some_and(|tab| tab.is_pinned() == pinned);
+            placed.extend(unit.iter().copied());
+            of_kind.then_some(unit)
+        };
+        let mut anchor = lead_split.last().copied().unwrap_or(lead);
+        for &tab in &tabs[at + 1..] {
+            if let Some(unit) = bring(self, tab, anchor, true) {
+                anchor = unit.last().copied().unwrap_or(tab);
+            }
+        }
+        let mut anchor = lead_split.first().copied().unwrap_or(lead);
+        for &tab in tabs[..at].iter().rev() {
+            if let Some(unit) = bring(self, tab, anchor, false) {
+                anchor = unit.first().copied().unwrap_or(tab);
+            }
+        }
+    }
+
+    /// Moves `id`, a tab that is not pinned, with the tabs of its split,
+    /// next to `anchor`, another of its space that is not pinned: just
+    /// after it, or just before.
+    fn move_beside(&mut self, id: TabId, anchor: TabId, after: bool) {
+        let (Some((space, _)), Some((anchor_space, _))) = (self.locate(id), self.locate(anchor))
+        else {
+            return;
+        };
+        let together = self.split_tabs_of(id);
+        let pinned = |id: TabId| self.tab(id).is_some_and(Tab::is_pinned);
+        if space != anchor_space || together.contains(&anchor) || pinned(id) || pinned(anchor) {
+            return;
+        }
+        let held = &mut self.spaces[space];
+        let moved: Vec<Tab> = together
+            .iter()
+            .filter_map(|tab| Some(held.tabs.remove(held.position(*tab)?)))
+            .collect();
+        let to = held
+            .position(anchor)
+            .map_or(held.tabs.len(), |to| to + usize::from(after));
+        held.tabs.splice(to..to, moved);
+        self.keep_splits_together(space);
+    }
+
     /// Records that a tab was sent to a new address, before its page says so.
     ///
     /// Whether the tab loads is left to its page to say, when it has one:
@@ -2210,6 +2289,88 @@ mod tests {
             .map(|url| session.open(*url, Placement::End, true))
             .collect();
         (session, ids)
+    }
+
+    #[test]
+    fn tabs_picked_together_gather_where_the_one_let_go_is_in_their_order() {
+        let (mut session, tabs) = session_of(&["a", "b", "c", "d", "e", "f"]);
+        // `b`, `d` and `f` picked, `d` let go after `e`.
+        session.move_to(tabs[3], 4);
+        assert_eq!(urls(&session), ["a", "b", "c", "e", "d", "f"]);
+        session.gather(tabs[3], &[tabs[1], tabs[3], tabs[5]]);
+        assert_eq!(urls(&session), ["a", "c", "e", "b", "d", "f"]);
+        // The active tab stays the active one.
+        assert_eq!(active_url(&session), Some("f"));
+    }
+
+    #[test]
+    fn tabs_gathered_by_a_pinned_one_are_pinned_and_by_another_unpinned() {
+        let (mut session, tabs) = session_of(&["a", "b", "c", "d"]);
+        session.pin(tabs[0]);
+        session.pin(tabs[1]);
+        // Pinned `a` with `c` and `d`: they are pinned after it.
+        session.gather(tabs[0], &[tabs[0], tabs[2], tabs[3]]);
+        assert_eq!(urls(&session), ["a", "c", "d", "b"]);
+        assert_eq!(
+            session.tabs().iter().filter(|tab| tab.is_pinned()).count(),
+            4
+        );
+        // `b`, unpinned, takes `a` along: unpinned before it.
+        session.unpin(tabs[1]);
+        session.gather(tabs[1], &[tabs[0], tabs[1]]);
+        assert_eq!(urls(&session), ["c", "d", "a", "b"]);
+        assert!(!session.tab(tabs[0]).expect("a tab").is_pinned());
+    }
+
+    #[test]
+    fn tabs_gathered_by_a_pinned_one_go_into_its_folder() {
+        let (mut session, tabs) = session_of(&["a", "b", "c", "d"]);
+        for tab in &tabs[..3] {
+            session.pin(*tab);
+        }
+        let folder = session
+            .fold_together(tabs[1], tabs[0])
+            .expect("two pinned tabs make a folder");
+        session.gather(tabs[1], &[tabs[1], tabs[3], tabs[2]]);
+        assert_eq!(
+            session.pinned_rows(),
+            [
+                PinnedRow::Folder {
+                    folder: session.folder(folder).expect("the folder").clone(),
+                    depth: 0,
+                    tabs: 4,
+                },
+                PinnedRow::Tab {
+                    id: tabs[0],
+                    depth: 1
+                },
+                PinnedRow::Tab {
+                    id: tabs[1],
+                    depth: 1
+                },
+                PinnedRow::Tab {
+                    id: tabs[3],
+                    depth: 1
+                },
+                PinnedRow::Tab {
+                    id: tabs[2],
+                    depth: 1
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_private_tab_is_not_gathered_among_pinned_ones_and_a_split_comes_whole() {
+        let (mut session, tabs) = session_of(&["a", "b", "c", "d"]);
+        let private = session.open_private("p", Placement::End, false);
+        session.pin(tabs[0]);
+        session.gather(tabs[0], &[tabs[0], private]);
+        assert_eq!(urls(&session), ["a", "b", "c", "d", "p"]);
+        // `c` and `d` split: `d` picked brings `c` along.
+        session.split(tabs[2], tabs[3]);
+        session.gather(tabs[1], &[tabs[3], tabs[1]]);
+        assert_eq!(urls(&session), ["a", "c", "d", "b", "p"]);
     }
 
     /// A saved session of one space, which holds `tabs`.

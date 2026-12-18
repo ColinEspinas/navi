@@ -550,6 +550,45 @@ impl Session {
         self.tidy_pinned(space);
     }
 
+    /// Moves `tab` next to `anchor`, a pinned tab of its space: just after
+    /// it or just before, in its folder. A tab that is not pinned is pinned
+    /// there; a private tab, which is never pinned, stays where it is. The
+    /// tabs of a split go together.
+    pub(super) fn place_pinned_beside(&mut self, tab: TabId, anchor: TabId, after: bool) {
+        let (Some((space, _)), Some((anchor_space, _))) = (self.locate(tab), self.locate(anchor))
+        else {
+            return;
+        };
+        let pinned = |session: &Self, id: TabId| session.tab(id).is_some_and(Tab::is_pinned);
+        if space != anchor_space
+            || !pinned(self, anchor)
+            || self.split_tabs_of(tab).contains(&anchor)
+        {
+            return;
+        }
+        if !pinned(self, tab) {
+            self.pin(tab);
+        }
+        if !pinned(self, tab) {
+            return;
+        }
+        let together = self.split_tabs_of(tab);
+        let outline = &mut self.spaces[space].outline;
+        for moved in &together {
+            take(outline, None, &|entry| *entry == Entry::Tab(*moved));
+        }
+        let Some((_, place)) = take(outline, None, &|entry| *entry == Entry::Tab(anchor)) else {
+            return self.tidy_pinned(space);
+        };
+        let at = entries_at(outline, place.folder);
+        at.insert(place.index.min(at.len()), Entry::Tab(anchor));
+        let index = (place.index + usize::from(after)).min(at.len());
+        for (offset, moved) in together.into_iter().enumerate() {
+            at.insert(index + offset, Entry::Tab(moved));
+        }
+        self.tidy_pinned(space);
+    }
+
     /// Moves a folder, with what it holds, to `place` of the outline of its
     /// space. A folder is not put in itself, nor in a folder it holds.
     pub fn place_folder(&mut self, id: FolderId, place: PinnedPlace) {
