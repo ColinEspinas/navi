@@ -5074,6 +5074,7 @@ impl Render for Shell {
                 // lies over the page is a card under that bar, with an edge
                 // of its own all round: it keeps its room at the top.
                 .under_top_bar(side == Side::Right && docked.is_some())
+                .floating(docked.is_none())
                 .keys(self.sidebar_focus.clone(), keyed == Some(Spot::NewTab))
         });
         let (top_bar, sidebar) = match (frame.top, sidebar) {

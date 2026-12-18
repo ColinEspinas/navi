@@ -99,6 +99,8 @@ pub struct Sidebar {
     /// A bar runs above the sidebar, which then needs no room of its own at
     /// the top.
     under_top_bar: bool,
+    /// It lies over the page, as a card of its own: see [`Sidebar::floating`].
+    floating: bool,
     /// The system's own window buttons are over the sidebar's top left
     /// corner: it keeps their room free above what it holds.
     lights: bool,
@@ -275,6 +277,7 @@ impl Sidebar {
     pub fn new(tabs: Vec<TabFace>, keymap: &Keymap, on_intent: IntentHandler) -> Self {
         Self {
             under_top_bar: false,
+            floating: false,
             lights: false,
             folded: false,
             width: WIDTH,
@@ -345,6 +348,16 @@ impl Sidebar {
     /// A bar runs above the sidebar: it keeps no room of its own at the top.
     pub fn under_top_bar(mut self, under: bool) -> Self {
         self.under_top_bar = under;
+        self
+    }
+
+    /// It lies over the page, as a card with its own edge: its corners
+    /// are rounded as the card's, and the room above its first row and
+    /// below its last is as wide as the room beside the buttons there,
+    /// which the rail centres, so that they sit as far from each edge of the
+    /// card's corners.
+    pub fn floating(mut self, floating: bool) -> Self {
+        self.floating = floating;
         self
     }
 
@@ -425,6 +438,7 @@ impl RenderOnce for Sidebar {
         let colors = cx.theme().colors();
         let Self {
             under_top_bar,
+            floating,
             lights,
             folded,
             width,
@@ -859,6 +873,13 @@ impl RenderOnce for Sidebar {
             .h_full()
             .p(px(PADDING))
             .when(under_top_bar, |sidebar| sidebar.pt(px(0.)))
+            .when(floating, |sidebar| {
+                sidebar
+                    .py(px(PADDING + TOOL_INSET))
+                    // Its fill is clipped to a rectangle only: rounded, it
+                    // leaves the page in view past the card's corners.
+                    .rounded(px(tokens::RADIUS_CARD))
+            })
             .when_some(keys, |sidebar, keys| sidebar.track_focus(&keys))
             .gap(px(tokens::SPACE_2))
             .overflow_hidden()
@@ -881,9 +902,7 @@ impl RenderOnce for Sidebar {
 }
 
 /// The sidebar's inner edge, which resizes it: a band as wide as its
-/// padding, with a hairline in its middle that shows under the pointer,
-/// darkening as fndn's splitter does, and takes the accent at once while
-/// it is dragged. The pages follow the edge as it moves: they are put in
+/// padding, with the grip of [`crate::resize_grip`] in its middle. The pages follow the edge as it moves: they are put in
 /// the room the shell gives them each frame. A double click gives the
 /// sidebar its own width again.
 fn edge(
@@ -893,13 +912,8 @@ fn edge(
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement {
-    let colors = cx.theme().colors();
     let (hovered, on_hover) = motion::hover("sidebar-edge", window, cx);
-    let rule = if resizing {
-        colors.accent
-    } else {
-        faded(colors.ink_3, hovered)
-    };
+    let grip = crate::resize_grip::grip(true, hovered, resizing, cx);
     div()
         .id("sidebar-edge")
         .absolute()
@@ -912,15 +926,7 @@ fn edge(
         })
         .cursor_col_resize()
         .on_hover(on_hover)
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .left(px((EDGE - 1.) / 2.))
-                .w(px(1.))
-                .bg(rule),
-        )
+        .children(grip)
         .on_drag(SidebarEdge, |_, _, _, cx| cx.new(|_| EmptyView))
         .on_click(move |event, window, cx| {
             if event.click_count() == 2 {
