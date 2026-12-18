@@ -138,12 +138,15 @@ pub fn hover(
     // hovered until the pointer came back: the window knows, and is drawn
     // again when it loses the pointer. Elsewhere the window's check is
     // whether it is active, which says nothing of the pointer.
+    //
+    // The element's own hover is kept, not cleared: the element is told of
+    // it only as the pointer crosses its edge, so a window that loses the
+    // pointer for a moment while it rests on the element would otherwise
+    // leave it unhovered under the pointer until it left and came back.
     let in_window = !cfg!(windows) || window.is_window_hovered();
     let (amount, moving) = hover.update(cx, |hover, _| {
-        if !in_window {
-            hover.on = false;
-        }
-        hover.amount.send(if hover.on { 1. } else { 0. }, timing);
+        let on = hover.on && in_window;
+        hover.amount.send(if on { 1. } else { 0. }, timing);
         (hover.amount.value(), hover.amount.is_moving())
     });
     if moving {
