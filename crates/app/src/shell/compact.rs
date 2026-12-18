@@ -67,6 +67,13 @@ pub(super) struct Compact {
     leaving: Option<Task<()>>,
 }
 
+impl Compact {
+    /// Whether what hides is shown now.
+    pub(super) fn is_shown(&self) -> bool {
+        self.shown
+    }
+}
+
 /// Where what hides goes when it comes.
 pub(super) enum Place {
     /// The sidebar, on this side, from `top` down to the window's foot

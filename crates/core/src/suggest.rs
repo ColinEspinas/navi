@@ -75,8 +75,10 @@ pub fn suggestions(input: &str, sources: &Sources, limit: usize) -> Vec<Suggesti
             .filter(|tab| Some(tab.id()) != session.active_id())
             // A new tab page is nowhere to go back to.
             .filter(|tab| tab.built_in() != Some(BuiltIn::NewTab))
+            // By the name the user gave it too.
             .filter(|tab| {
-                tab.title().to_lowercase().contains(&query)
+                tab.label().to_lowercase().contains(&query)
+                    || tab.title().to_lowercase().contains(&query)
                     || address::display(tab.url()).to_lowercase().contains(&query)
             })
             .take(TABS_OFFERED);
@@ -84,7 +86,7 @@ pub fn suggestions(input: &str, sources: &Sources, limit: usize) -> Vec<Suggesti
             offered_urls.push(tab.url().to_string());
             rows.push(Suggestion::SwitchToTab {
                 tab: tab.id(),
-                title: tab.title().to_string(),
+                title: tab.label().to_string(),
                 url: tab.url().to_string(),
             });
         }
@@ -320,6 +322,7 @@ mod tests {
             commands("re", &[], usize::MAX),
             [
                 Suggestion::Run(Command::ReopenClosedTab),
+                Suggestion::Run(Command::RenameTab),
                 Suggestion::Run(Command::RenameSpace),
                 Suggestion::Run(Command::ReaderView),
                 Suggestion::Run(Command::RestyleSite),

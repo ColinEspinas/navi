@@ -168,6 +168,18 @@ version see the [README](../README.md); for how it is built, see
   copy its address, move it to another space, put it to sleep, close it,
   or close every other tab that is not pinned. The tab in view is
   duplicated with `Ctrl+Shift+K` too, as in Edge.
+- Renaming a tab, as in Arc and Zen: "Rename" in a tab's menu, a double
+  click on its row, or the "Rename tab" command for the tab in view. In the
+  sidebar the row becomes the field, the name all selected; Enter keeps it,
+  Escape leaves it as it was, and a press elsewhere keeps it. A tab with no
+  row to write in (a favorite, a tab of the strip, a sidebar folded or
+  hidden) is named in a small card by where it was asked for. The name
+  shows in place of the page's title in the sidebar, the strip, a
+  favorite's tooltip, the list `Ctrl+Tab` goes through, the window's title
+  and the command bar, which finds the tab by either. It stays as the tab
+  goes elsewhere, sleeps, is pinned, closed and reopened, and is kept with
+  the session. "Reset name" in the menu, or a name of nothing, gives the
+  page's title back.
 - The session is restored on start, with its spaces and the space that was
   shown; only the active tab of that space is loaded, the others stay asleep
   until used.

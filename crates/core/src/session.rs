@@ -94,6 +94,9 @@ pub struct Tab {
     id: TabId,
     url: String,
     title: String,
+    /// What the user named the tab, shown in place of its page's title
+    /// until they take it back: see [`Session::rename_tab`].
+    name: Option<String>,
     opener: Option<TabId>,
     /// Where a pinned tab was pinned: none for a tab that is not. A
     /// favorite keeps its address here too.
@@ -163,6 +166,7 @@ impl Tab {
         Self {
             id,
             title: String::new(),
+            name: None,
             opener,
             pinned: None,
             favorite: false,
@@ -199,6 +203,17 @@ impl Tab {
             (true, Some(page)) => page.title(),
             (true, None) => address::display(&self.url),
         }
+    }
+
+    /// The name the user gave the tab, if they gave it one.
+    pub fn name(&self) -> Option<&str> {
+        self.name.as_deref()
+    }
+
+    /// What the tab is listed as: the name the user gave it, or else what
+    /// its page is called ([`Tab::title`]).
+    pub fn label(&self) -> &str {
+        self.name.as_deref().unwrap_or_else(|| self.title())
     }
 
     /// Whether the user pinned the tab, to keep it: it stands before the
@@ -295,6 +310,7 @@ impl Tab {
         TabSnapshot {
             url: self.url.clone(),
             title: self.title.clone(),
+            name: self.name.clone(),
             pinned: self.is_pinned(),
             pinned_at: self.pinned.clone(),
             seen_at: self.seen_at,
@@ -347,6 +363,7 @@ struct Peek {
 struct ClosedTab {
     url: String,
     title: String,
+    name: Option<String>,
     /// Where it was among the tabs of its space.
     position: usize,
     pinned: Option<PinnedAddress>,
@@ -597,6 +614,10 @@ pub struct TabSnapshot {
     pub url: String,
     #[serde(default)]
     pub title: String,
+    /// The name the user gave the tab. A session saved before tabs were
+    /// named has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     /// A session saved before tabs could be pinned has none that is.
     #[serde(default)]
     pub pinned: bool,
@@ -609,6 +630,13 @@ pub struct TabSnapshot {
     /// from when they come back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen_at: Option<u64>,
+}
+
+/// The name a tab is given for `typed`: what was typed, without the
+/// spaces around it, and on one line. None for nothing.
+fn tab_name(typed: &str) -> Option<String> {
+    let name = typed.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!name.is_empty()).then_some(name)
 }
 
 #[derive(Clone, Debug)]
@@ -799,6 +827,7 @@ impl Session {
                 })
             });
             tab.title = saved.title;
+            tab.name = saved.name.as_deref().and_then(tab_name);
             tab.seen_at = saved.seen_at;
         }
         id
@@ -1178,6 +1207,7 @@ impl Session {
         self.closed.push(ClosedTab {
             url: tab.url,
             title: tab.title,
+            name: tab.name,
             position,
             pinned: tab.pinned,
             place,
@@ -1228,6 +1258,7 @@ impl Session {
         let id = self.insert(space, position, closed.url.clone(), None, true);
         if let Some(tab) = self.tab_mut(id) {
             tab.title = closed.title.clone();
+            tab.name = closed.name.clone();
             tab.pinned = closed.pinned.clone();
         }
         // Brought back among its kind, it may have landed in a split.
@@ -1255,6 +1286,27 @@ impl Session {
         }
         self.activate(id);
         id
+    }
+
+    /// Gives a tab, or a favorite, a name of the user's: it is listed by it
+    /// in place of what its page is called, wherever it goes, until the
+    /// name is taken back. A name of nothing but spaces takes it back, as
+    /// [`Session::reset_tab_name`] does. A peek is no tab to name.
+    pub fn rename_tab(&mut self, id: TabId, name: &str) {
+        if self.peeked_from(id).is_some() {
+            return;
+        }
+        if let Some(tab) = self.tab_mut(id) {
+            tab.name = tab_name(name);
+        }
+    }
+
+    /// Takes back the name the user gave a tab: it is listed by what its
+    /// page is called again.
+    pub fn reset_tab_name(&mut self, id: TabId) {
+        if let Some(tab) = self.tab_mut(id) {
+            tab.name = None;
+        }
     }
 
     /// Pins a tab: it goes after the tabs of its space that are pinned
@@ -2640,6 +2692,7 @@ mod tests {
         TabSnapshot {
             url: url.into(),
             title: String::new(),
+            name: None,
             pinned,
             pinned_at: None,
             seen_at: None,
@@ -3878,5 +3931,71 @@ mod tests {
         let mut session = Session::private(TabIds::new());
         let tab = session.open_claimed("https://github.com/");
         assert!(session.tab(tab).is_some_and(Tab::is_private));
+    }
+
+    #[test]
+    fn a_tab_renamed_is_listed_by_its_name_until_it_is_taken_back() {
+        let (mut session, tabs) = session_of(&["https://a.example"]);
+        session.update(tabs[0], PageUpdate::Title("Inbox (3)".into()));
+        session.rename_tab(tabs[0], "  Mail\n for  work ");
+        let tab = session.tab(tabs[0]).expect("the tab");
+        assert_eq!(
+            (tab.name(), tab.label()),
+            (Some("Mail for work"), "Mail for work")
+        );
+        // What the page calls itself goes on changing under the name.
+        session.update(tabs[0], PageUpdate::Title("Inbox (4)".into()));
+        let tab = session.tab(tabs[0]).expect("the tab");
+        assert_eq!((tab.title(), tab.label()), ("Inbox (4)", "Mail for work"));
+        session.reset_tab_name(tabs[0]);
+        assert_eq!(session.tab(tabs[0]).map(Tab::label), Some("Inbox (4)"));
+        // A name of nothing is no name.
+        session.rename_tab(tabs[0], "Mail");
+        session.rename_tab(tabs[0], "   ");
+        assert_eq!(session.tab(tabs[0]).and_then(Tab::name), None);
+    }
+
+    #[test]
+    fn a_name_stays_with_its_tab_pinned_closed_reopened_and_saved() {
+        let (mut session, tabs) = session_of(&["https://a.example", "https://b.example"]);
+        session.rename_tab(tabs[0], "Docs");
+        session.pin(tabs[0]);
+        // A pinned tab closed goes back to its address, and keeps its name.
+        session.close(tabs[0]);
+        assert_eq!(session.tab(tabs[0]).and_then(Tab::name), Some("Docs"));
+        session.rename_tab(tabs[1], "Board");
+        session.close(tabs[1]);
+        let reopened = session.reopen_closed().expect("a tab to reopen");
+        assert_eq!(session.tab(reopened).and_then(Tab::name), Some("Board"));
+
+        let snapshot = session.snapshot();
+        assert_eq!(snapshot.spaces[0].tabs[0].name.as_deref(), Some("Docs"));
+        let restored = Session::restore(snapshot);
+        let names: Vec<Option<&str>> = restored.tabs().iter().map(Tab::name).collect();
+        assert_eq!(names, [Some("Docs"), Some("Board")]);
+    }
+
+    #[test]
+    fn a_favorite_keeps_its_name_and_a_peek_has_none() {
+        let (mut session, tabs) = session_of(&["https://a.example"]);
+        session.add_favorite(tabs[0], None);
+        session.rename_tab(tabs[0], "Home");
+        let restored = Session::restore(session.snapshot());
+        assert_eq!(restored.favorites()[0].label(), "Home");
+        let peek = session.peek(tabs[0], "https://b.example").expect("a peek");
+        session.rename_tab(peek, "Nope");
+        assert_eq!(session.tab(peek).and_then(Tab::name), None);
+    }
+
+    #[test]
+    fn a_session_saved_before_tabs_had_names_has_none_and_writes_none() {
+        let saved = r#"{ "spaces": [ { "name": "Home", "icon": "house",
+            "tabs": [{ "url": "a", "title": "A" }], "active": 0 } ], "shown": 0 }"#;
+        let snapshot: SessionSnapshot = serde_json::from_str(saved).expect("an older file");
+        let restored = Session::restore(snapshot);
+        assert_eq!(restored.tabs()[0].name(), None);
+        assert_eq!(restored.tabs()[0].label(), "A");
+        let written = serde_json::to_value(restored.snapshot()).expect("written");
+        assert!(written["spaces"][0]["tabs"][0].get("name").is_none());
     }
 }

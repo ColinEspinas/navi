@@ -61,8 +61,12 @@ _Avoid_: content area, viewport, webview
 ### Tabs and pages
 
 **Tab**:
-A place the user keeps open: an address, a title and a position in the list. A tab exists whether or not its page is loaded.
+A place the user keeps open: an address, a title and a position in the list. A tab exists whether or not its page is loaded. The user may give it a **Tab name** of their own.
 _Avoid_: window, document
+
+**Tab name**:
+A name the user gave a **Tab**, listed in place of its page's title until they take it back. It stays with the tab as it goes elsewhere, sleeps, is pinned or closed and reopened, and the **Session** keeps it.
+_Avoid_: custom title, alias, label
 
 **Page**:
 A loaded web document, held by the engine. A page belongs to exactly one tab, or to one **Peek**; a tab has at most one page.

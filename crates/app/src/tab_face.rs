@@ -53,6 +53,8 @@ pub struct TabFace {
     pub resets: bool,
     /// Its page sounds, or the user muted it.
     pub sound: Option<Sound>,
+    /// The field its name is changed in, in its row, while it is.
+    pub renaming: Option<gpui::Entity<fndn::TextField>>,
 }
 
 /// Where a tab stands among the tabs of its split, in the list.
@@ -108,7 +110,7 @@ impl TabFace {
     pub fn of(tab: &Tab, active: Option<TabId>, icons: &HashMap<String, Arc<Image>>) -> Self {
         Self {
             id: tab.id(),
-            title: tab.title().to_string().into(),
+            title: tab.label().to_string().into(),
             // A private tab is told apart at a glance, wherever it is in
             // the list and however little of it shows.
             icon: icons
@@ -138,6 +140,7 @@ impl TabFace {
             beside: false,
             position: 0,
             sound: None,
+            renaming: None,
         }
     }
 

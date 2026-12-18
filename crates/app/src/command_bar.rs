@@ -351,6 +351,7 @@ fn command_icon(command: Command) -> IconName {
         Command::MoveTabEarlier => IconName::ArrowUp,
         Command::MoveTabLater => IconName::ArrowDown,
         Command::DuplicateTab => IconName::Copy,
+        Command::RenameTab => IconName::PencilLine,
         Command::TogglePinned => IconName::PushPin,
         Command::ToggleFavorite => IconName::Star,
         Command::PutTabToSleep => IconName::Moon,

@@ -41,6 +41,7 @@ use crate::{
     space_bar::{self, SpaceBar, Spaces},
     tab_drag::{self, Group, Row, Slots, TabDrag},
     tab_face::{SplitEnd, TOOL, TabFace, tool},
+    tab_name::{self, TabNameAsk},
     tab_strip::{moved, scroll_showing},
     update_button::UpdateButton,
     window_controls,
@@ -48,7 +49,7 @@ use crate::{
 use browser_core::{Command, Keymap, TabId, settings::Side};
 use fndn::{
     ActiveTheme as _, Button, ButtonSize, ButtonVariant, Elevated as _, GlideList, Icon, IconName,
-    Kbd, KbdVariant, Shape, Tooltip, elevation,
+    Kbd, KbdVariant, Shape, TextField, Tooltip, elevation, focus_ring,
     motion::{self, Present, Timing, faded, mix},
     tokens,
 };
@@ -1124,6 +1125,11 @@ fn tab_row(
     );
     let (hovered, on_hover) = motion::hover(tab.key("tab-hover"), window, cx);
     let leading = tab.icon(GLYPH, window, cx);
+    // Named, the row is the field its name is changed in, as a folder's
+    // row is.
+    if let Some(field) = tab.renaming.clone().filter(|_| fold.copy > 0. && !leaving) {
+        return naming_row(&tab, leading, field, fold, on_intent, cx);
+    }
 
     let pinned = tab.pinned;
     // A pinned tab that is awake, or away from its pinned address, is put
@@ -1217,10 +1223,14 @@ fn tab_row(
             )
         })
         .when(!leaving, |row| {
+            // A second click names the tab, in its row.
             let activate = {
                 let on_intent = on_intent.clone();
-                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                    on_intent(Intent::Activate(id), window, cx)
+                move |event: &ClickEvent, window: &mut Window, cx: &mut App| match event
+                    .click_count()
+                {
+                    2 => on_intent(Intent::TabName(TabNameAsk::Rename(id, None)), window, cx),
+                    _ => on_intent(Intent::Activate(id), window, cx),
                 }
             };
             row.when(hinted, |row| {
@@ -1240,6 +1250,39 @@ fn tab_row(
             })
             .child(grip)
         })
+        .into_any_element()
+}
+
+/// The row of a tab whose name is being changed: the surface and the
+/// accent ring of a field with the keys, the field where the title was.
+/// Enter keeps the name, Escape leaves it as it was, and so does a press
+/// anywhere else, as in a folder's row.
+fn naming_row(
+    tab: &TabFace,
+    leading: impl IntoElement,
+    field: Entity<TextField>,
+    fold: Fold,
+    on_intent: IntentHandler,
+    cx: &App,
+) -> AnyElement {
+    let colors = cx.theme().colors();
+    let away = on_intent.clone();
+    row(tab.key("tab"), leading, SharedString::default(), fold)
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(colors.ink)
+        .bg(colors.surface)
+        .shadow(focus_ring(colors.accent, colors.accent_tint))
+        .cursor_text()
+        .on_key_down(move |event, window, cx| {
+            if let Some(asked) = tab_name::keyed(event) {
+                cx.stop_propagation();
+                on_intent(Intent::TabName(asked), window, cx);
+            }
+        })
+        .on_mouse_down_out(move |_, window, cx| {
+            away(Intent::TabName(TabNameAsk::Named(true)), window, cx)
+        })
+        .child(div().flex_1().min_w_0().opacity(fold.copy).child(field))
         .into_any_element()
 }
 

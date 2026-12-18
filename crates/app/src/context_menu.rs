@@ -93,6 +93,10 @@ pub enum Action {
     BackToPinned,
     /// Makes the address the pinned tab is at its pinned address.
     PinHere,
+    /// Has the user give the tab a name of their own.
+    RenameTab,
+    /// Takes back the name the user gave the tab.
+    ResetTabName,
     /// Changes the name of the folder the menu is about, in its row.
     RenameFolder,
     /// Deletes the folder the menu is about, and closes its tabs.

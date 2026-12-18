@@ -33,6 +33,9 @@ pub enum Command {
     /// Opens a tab on the address of the active tab, next to it, and goes
     /// to it. A built-in page is open once and is not duplicated.
     DuplicateTab,
+    /// Has the user give the active tab a name of their own, shown in
+    /// place of what its page is called.
+    RenameTab,
     /// Pins the active tab, or unpins it when it is pinned.
     TogglePinned,
     /// Makes the active tab a favorite, shown in every space, or takes it
@@ -173,6 +176,7 @@ impl Command {
         Command::MoveTabEarlier,
         Command::MoveTabLater,
         Command::DuplicateTab,
+        Command::RenameTab,
         Command::TogglePinned,
         Command::ToggleFavorite,
         Command::PutTabToSleep,
@@ -261,6 +265,7 @@ impl Command {
             Command::MoveTabEarlier => "Move tab earlier",
             Command::MoveTabLater => "Move tab later",
             Command::DuplicateTab => "Duplicate tab",
+            Command::RenameTab => "Rename tab",
             Command::TogglePinned => "Pin or unpin tab",
             Command::ToggleFavorite => "Toggle favorite",
             Command::PutTabToSleep => "Put tab to sleep",

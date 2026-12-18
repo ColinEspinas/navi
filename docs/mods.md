@@ -250,7 +250,7 @@ The commands:
 
 `new-tab`, `new-private-tab`, `new-private-window`, `close-tab`,
 `reopen-closed-tab`, `next-tab`, `previous-tab`, `move-tab-earlier`,
-`move-tab-later`, `duplicate-tab`, `toggle-pinned`, `put-tab-to-sleep`,
+`move-tab-later`, `duplicate-tab`, `rename-tab`, `toggle-pinned`, `put-tab-to-sleep`,
 `split-view`, `unsplit-view`,
 `edit-address`, `copy-address`, `print`, `find-in-page`, `find-next`,
 `find-previous`, `reader-view`, `restyle-site`, `toggle-sidebar`, `toggle-full-screen`, `back`, `forward`,

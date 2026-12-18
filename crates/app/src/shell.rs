@@ -131,6 +131,7 @@ mod reader;
 mod restyle;
 mod spaces;
 mod switching;
+mod tab_names;
 
 /// How many places to go the command bar offers.
 const SUGGESTIONS: usize = 7;
@@ -277,6 +278,8 @@ pub enum Intent {
     Close(TabId),
     /// Move this tab to this position among the tabs, counted from 0.
     MoveTab(TabId, usize),
+    /// Something about the name the user gives a tab.
+    TabName(crate::tab_name::TabNameAsk),
     /// Share the page area between the tabs of the split this tab is in
     /// this way, from the left.
     ResizeSplit(TabId, Vec<f32>),
@@ -1107,6 +1110,12 @@ impl Shell {
                 }
                 self.bar = None;
             }
+            Command::RenameTab => {
+                self.bar = None;
+                if let Some(tab) = active {
+                    self.rename_tab(tab, None, cx);
+                }
+            }
             Command::TogglePinned => {
                 let pinned = self.session.active().map(|tab| tab.is_pinned());
                 match (active, pinned) {
@@ -1347,6 +1356,7 @@ impl Shell {
             }
             Intent::OpenTabMenu(tab, at) => self.open_tab_menu(tab, at),
             Intent::Folder(asked) => return self.on_folder(asked, window, cx),
+            Intent::TabName(asked) => return self.on_tab_name(asked, window, cx),
             Intent::ToggleMuted(tab) => self.toggle_muted(tab),
             Intent::ControlMedia(tab, control) => self.control_media(tab, control),
             Intent::OpenSpacesMenu(at) => {
@@ -2303,7 +2313,7 @@ impl Shell {
         let title = self
             .session
             .active()
-            .map_or(WINDOW_TITLE, |tab| tab.title());
+            .map_or(WINDOW_TITLE, |tab| tab.label());
         // The system lists a private window as such among the others.
         let title = if self.session.is_private() {
             format!("{title} (Private)")
@@ -3008,6 +3018,16 @@ impl Shell {
             Action::ClaimSite(claim) => self.claim_site(tab, claim, cx),
             Action::BackToPinned => self.session.back_to_pin(tab),
             Action::PinHere => self.session.pin_here(tab),
+            Action::RenameTab => {
+                // The card, where it has to be, stands by the menu.
+                let at = self
+                    .menu_last
+                    .as_ref()
+                    .filter(|menu| matches!(menu.about, About::Tab(about) if about == tab))
+                    .map(|menu| menu.at);
+                self.rename_tab(tab, at, cx);
+            }
+            Action::ResetTabName => self.session.reset_tab_name(tab),
             // Offered by the menu of a folder only.
             Action::RenameFolder | Action::DeleteFolder => {}
             Action::SplitWith => return self.split_with(tab, window, cx),
@@ -4277,6 +4297,11 @@ impl Render for Shell {
         for face in faces.iter_mut().chain(&mut favorite_faces) {
             face.under_menu = menu_open;
         }
+        // A tab is named in its row while the sidebar shows its rows.
+        let rows_shown = frame.sidebar.is_some()
+            && !self.sidebar_folded
+            && (docked.is_some() || self.compact.is_shown());
+        self.mark_naming(&mut faces, rows_shown);
         let blocker = in_view.filter(|tab| tab.has_page()).map(|tab| {
             let refused = shared
                 .blocking()
@@ -4637,6 +4662,7 @@ impl Render for Shell {
             .children(Forgetting::ALL.map(|forgetting| self.forgetting_dialog(forgetting, cx)))
             .child(self.space_dialogs(cx))
             .child(self.folder_dialogs(cx))
+            .child(self.tab_name_card(cx))
             .child(self.import_dialog(cx))
             // What AI tools do: the bar while one acts, the question before.
             .children(agent_bar)

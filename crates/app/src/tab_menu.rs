@@ -57,7 +57,10 @@ pub fn groups(session: &Session, tab: &Tab) -> Vec<Vec<Item>> {
             split,
             // Nor to keep in every space.
             Item::new("Add to favorites", Action::AddToFavorites).enabled(!tab.is_private()),
-        ],
+        ]
+        .into_iter()
+        .chain(naming(tab))
+        .collect(),
         vec![
             Item::new("Put to sleep", Action::SleepTab).enabled(sleeps),
             Item::new("Close", Action::CloseTab),
@@ -112,6 +115,16 @@ pub fn groups(session: &Session, tab: &Tab) -> Vec<Vec<Item>> {
     groups
 }
 
+/// The actions that name a tab: renaming it, and taking its name back
+/// once it has one.
+fn naming(tab: &Tab) -> Vec<Item> {
+    let mut items = vec![Item::new("Rename", Action::RenameTab)];
+    if tab.name().is_some() {
+        items.push(Item::new("Reset name", Action::ResetTabName));
+    }
+    items
+}
+
 /// The action that mutes a tab, or lets it be heard: placed by the shell,
 /// which knows whether the tab is muted, before putting it to sleep.
 pub fn sound(muted: bool) -> Item {
@@ -138,7 +151,10 @@ fn favorite_groups(session: &Session, tab: &Tab) -> Vec<Vec<Item>> {
                 },
             )
             .enabled(page),
-        ],
+        ]
+        .into_iter()
+        .chain(naming(tab))
+        .collect(),
         vec![
             Item::new("Put to sleep", Action::SleepTab).enabled(sleeps),
             Item::new("Close", Action::CloseTab),
@@ -202,7 +218,8 @@ mod tests {
                     row("Pin", true),
                     row("Copy address", true),
                     row("Open in split view", true),
-                    row("Add to favorites", true)
+                    row("Add to favorites", true),
+                    row("Rename", true)
                 ],
                 vec![
                     row("Put to sleep", true),
@@ -236,7 +253,8 @@ mod tests {
                 row("Pin", true),
                 row("Copy address", true),
                 row("Open in split view", true),
-                row("Add to favorites", true)
+                row("Add to favorites", true),
+                row("Rename", true)
             ]
         );
         // Nor anything to put to sleep.
@@ -281,7 +299,8 @@ mod tests {
                 row("Pin", true),
                 row("Copy address", false),
                 row("Open in split view", true),
-                row("Add to favorites", true)
+                row("Add to favorites", true),
+                row("Rename", true)
             ]
         );
         // It has nothing to give back by sleeping.
@@ -445,7 +464,8 @@ mod tests {
                     row("Reload", true),
                     row("Duplicate", true),
                     row("Remove from favorites", true),
-                    row("Copy address", true)
+                    row("Copy address", true),
+                    row("Rename", true)
                 ],
                 vec![row("Put to sleep", true), row("Close", true)],
             ]
@@ -479,5 +499,19 @@ mod tests {
         );
         let tab = session.tab(private).expect("a tab");
         assert_eq!(groups(&session, tab)[0][5].action, Action::AddToFavorites);
+    }
+
+    #[test]
+    fn a_tab_is_renamed_from_its_menu_and_its_name_taken_back_once_it_has_one() {
+        let (mut session, tabs) = session_of(&["https://example.org/"]);
+        let naming = |session: &Session| shown(session, tabs[0])[0][6..].to_vec();
+        assert_eq!(naming(&session), [row("Rename", true)]);
+        session.rename_tab(tabs[0], "Docs");
+        assert_eq!(
+            naming(&session),
+            [row("Rename", true), row("Reset name", true)]
+        );
+        let tab = session.tab(tabs[0]).expect("a tab");
+        assert_eq!(groups(&session, tab)[0][7].action, Action::ResetTabName);
     }
 }

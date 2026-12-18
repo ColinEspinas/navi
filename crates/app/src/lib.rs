@@ -75,6 +75,7 @@ mod system_menu;
 mod tab_drag;
 mod tab_face;
 mod tab_menu;
+mod tab_name;
 mod tab_strip;
 mod tab_switcher;
 mod top_bar;
