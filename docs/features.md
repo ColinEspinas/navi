@@ -35,11 +35,30 @@ version see the [README](../README.md); for how it is built, see
 - Pinned tabs: a tab is pinned from its menu or with `Ctrl+D`, and unpinned
   the same way. The pinned tabs come first. In the sidebar a hairline rules
   them off from the others; in the strip they are narrow and show their
-  icons only. A pinned tab has no close button, though it closes as any tab
-  does from the keyboard, its menu or the middle button, and closing the
-  other tabs leaves it open. A tab is moved among those of its kind only,
-  and a new tab opens after the pinned ones. The pinned tabs come back at
-  every start, for a user who starts without their other tabs too.
+  icons only. A pinned tab keeps the address it was pinned on. Closing it,
+  from its close button, the keyboard, its menu or the middle button, does
+  not take it away: it goes back to that address, asleep, where it is, and
+  the next awake tab is shown. Its row in the sidebar has a pin, and the
+  close button in its place while the tab is awake or somewhere else. Gone
+  elsewhere, its menu offers "Back to pinned address" and "Pin this
+  address". Closing the other tabs leaves it as it is. A tab is moved among
+  those of its kind only, and a new tab opens after the pinned ones. The
+  pinned tabs come back at every start, for a user who starts without their
+  other tabs too.
+- Folders: the pinned tabs of a space can be put in folders, which hold
+  folders too, and stand for bookmarks. "New folder" makes one after the
+  pinned tabs of the space and has its name changed at once in its row;
+  letting a pinned tab go onto another makes a folder of the two. A pinned tab
+  dragged over the middle of a folder goes into it, at its end; between two
+  rows it goes after the row above, first in an open folder; past the last
+  pinned row it goes out of every folder, last. A click opens or closes a
+  folder: its caret turns, and its tabs come and go as tabs open and close.
+  A folder stays open or closed across starts. Its menu renames it or
+  deletes it, which closes the tabs it holds after asking. A closed folder
+  hides its tabs from the sidebar, the strip and the keys that go to the
+  next tab, but the tab in view, which stays listed under it. In the
+  sidebar each level is 26px further in, with a hairline down it; in the
+  rail the levels close up. Folders cannot be dragged yet.
 - Private tabs: `Ctrl+Shift+N` opens a tab that leaves nothing behind.
   Where it goes is not added to the history, the session does not keep it,
   it is not reopened once closed, and what it decides about permissions is
@@ -548,6 +567,31 @@ version see the [README](../README.md); for how it is built, see
 - The profile, the mods and the settings are never touched. A build made
   by hand, an application still in its disk image, or one in a folder it
   may not write to says so and does not update.
+
+## Importing from another browser
+
+- "Import from a browser", in the command palette or the general settings,
+  opens a dialog with the profiles of the browsers found on the computer:
+  Arc, Chrome, Edge, Brave, Vivaldi, Helium, Opera, Chromium, Firefox and
+  Zen, on Windows and macOS. Each says what it has to bring, ticked, and
+  the user unticks what they do not want. Passwords and cookies are never
+  brought.
+- From Arc: each space, with its name, its icon when it is one of Navi's or
+  an emoji Navi knows, and its colour, becomes a new space, with its pinned
+  tabs and folders as Arc had them, a split's tabs one after the other.
+  Arc's favorites become a "Favorites" folder at the top of the first
+  space. Arc's history comes too.
+- From a Chromium browser: each place its bookmarks are kept in (the
+  bookmarks bar, other bookmarks, mobile bookmarks) becomes a closed folder
+  of pinned tabs in the space shown, with its folders. The last 5,000 pages
+  of its history come too.
+- From Firefox or Zen: its bookmarks the same way (the toolbar, the menu,
+  other bookmarks, mobile), without its tags, and its history.
+- Only web addresses come: a bookmarklet or a browser's own page is left
+  out. A pinned tab brought in is asleep, and costs nothing until it is
+  gone to. The files are read from copies, so the other browser can be
+  running. When it is done a notice says what came: "Imported 2 spaces, 31
+  pinned tabs and 4812 pages of history".
 
 ## Not built yet
 

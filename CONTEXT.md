@@ -92,8 +92,20 @@ The tab of a **Split** the user is on: the **Active tab**, ringed in the page ar
 _Avoid_: active pane, current side
 
 **Pinned tab**:
-A tab the user chose to keep at hand. Each space has its own. The pinned tabs come before the others in the list, stay open when the other tabs are closed together, and come back each time the browser starts, whether or not the rest of the session does.
+A tab the user chose to keep at hand, with a **Pinned address** to come back to. Each space has its own. The pinned tabs come before the others in the list, in **Folders** or not, and come back each time the browser starts, whether or not the rest of the session does. One that is not open costs nothing: it is asleep until it is gone to. Closing it does not take it away: it goes back to its pinned address, asleep, where it is. Pinned tabs in folders are what other browsers call bookmarks.
 _Avoid_: favourite, bookmark, sticky tab
+
+**Pinned address**:
+The address a **Pinned tab** was pinned on, which it goes back to when it is closed. The tab can go elsewhere meanwhile; the user can then take it back, or make where it is its pinned address.
+_Avoid_: saved URL, home address
+
+**Folder**:
+A named group of a space's **Pinned tabs**, among them in their order, which can hold other folders. It is open or closed, and stays as the user left it: a closed folder hides its tabs from the lists, but the one in view. Deleting a folder closes the tabs it holds. A folder holds only pinned tabs; the other tabs are never in one.
+_Avoid_: bookmark folder, tab group, collection
+
+**Import**:
+Bringing what another browser on the computer keeps into this one: its spaces and pinned tabs, its bookmarks as **Folders** of pinned tabs in a space, and its **History**. Never its passwords or cookies. What is brought is added; nothing is replaced.
+_Avoid_: migration, sync
 
 **Stopped page**:
 A page that no longer works though its tab is open: something went wrong in it, it ran out of memory, or it was ended from outside the browser. It shows nothing until it loads again; the page area says what happened in its place.
@@ -112,7 +124,7 @@ The built-in page a tab starts on, before it has gone anywhere. It is also what 
 _Avoid_: start page, home page, blank page
 
 **Session**:
-The user's spaces and their tabs: in each space, the tabs' order, which of them are pinned, and which one is active; and which space is shown. It is restored when the browser starts again.
+The user's spaces and their tabs: in each space, the tabs' order, which of them are pinned and in which **Folders**, and which one is active; and which space is shown. It is restored when the browser starts again.
 _Avoid_: window state, workspace
 
 **Space**:
