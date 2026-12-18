@@ -280,6 +280,11 @@ impl Shell {
                         .overflow_hidden()
                         .w(px(width))
                         .h_full()
+                        // The shell has no background of its own: without
+                        // the canvas, the chat's rounded corners would show
+                        // what is behind the pages, the colour of the page
+                        // in view.
+                        .bg(crate::material::canvas(cx))
                         .child(chat),
                 )
                 .into_any_element(),
