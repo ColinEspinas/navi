@@ -471,18 +471,17 @@ impl RenderOnce for Sidebar {
             .map(|tab| (tab.item.pinned, tab.presence))
             .collect();
         let Rows { tops, rule } = rows(&drawn);
+        let last = tabs.len().saturating_sub(1);
         let place = tabs
             .iter()
             .zip(&tops)
-            .find(|(tab, _)| tab.item.active && !tab.leaving)
-            .map(|(tab, top)| {
-                // The first tab brings the row over it along: the list is
-                // then at its start, where it reads as whole.
-                if *top == PITCH {
-                    (0., PITCH + ROW_HEIGHT * tab.presence)
-                } else {
-                    (*top, ROW_HEIGHT * tab.presence)
-                }
+            .enumerate()
+            .find(|(_, (tab, _))| tab.item.active && !tab.leaving)
+            .map(|(row, (tab, top))| {
+                // The last tab brings the row under it along: the list is
+                // then at its end, where it reads as whole.
+                let under = if row == last { PITCH } else { 0. };
+                (*top, ROW_HEIGHT * tab.presence + under)
             });
         // The room is known once the list was drawn: until then the tab
         // waits to be shown.
@@ -510,8 +509,7 @@ impl RenderOnce for Sidebar {
 
         let mut list = GlideList::new("tab-list", px(ROW_HEIGHT))
             .gap(px(ROW_GAP))
-            .radius(px(ROW_RADIUS))
-            .row("new-tab-slot", new_tab_row);
+            .radius(px(ROW_RADIUS));
         for (row, (tab, top)) in tabs.into_iter().zip(tops).enumerate() {
             // The hairline between the pinned tabs and the others.
             if let Some((_, share)) = rule.filter(|(ruled, _)| *ruled == row) {
@@ -530,6 +528,8 @@ impl RenderOnce for Sidebar {
             let row = div().relative().top(px(offset)).child(row);
             list = list.row_present(slot, row, presence);
         }
+        // The row that opens a tab comes after the tabs, last of the list.
+        let list = list.row("new-tab-slot", new_tab_row);
         let list = drag.landing_on(
             div()
                 .id("tabs")
@@ -660,7 +660,8 @@ struct Rows {
     rule: Option<(usize, f32)>,
 }
 
-/// Lays out the rows of the tabs, under the row that opens one. `tabs` says
+/// Lays out the rows of the tabs, from the start of the list: the row that
+/// opens one comes after them. `tabs` says
 /// of each, in the order they are drawn, whether it is pinned and the share
 /// of its room it takes, one that arrives or leaves taking less than all.
 ///
@@ -679,7 +680,7 @@ fn rows(tabs: &[(bool, f32)]) -> Rows {
         .map(|last| last + 1)
         .filter(|row| *row < tabs.len() && share > 0.)
         .map(|row| (row, share));
-    let mut top = PITCH;
+    let mut top = 0.;
     let tops = tabs
         .iter()
         .enumerate()
@@ -695,9 +696,10 @@ fn rows(tabs: &[(bool, f32)]) -> Rows {
     Rows { tops, rule }
 }
 
-/// Where the tabs are for a drag, each in its place: the `pinned` ones under
-/// the row that opens a tab, then the `others`, past the hairline when
-/// there are both.
+/// Where the tabs are for a drag, each in its place: the `pinned` ones from
+/// the start of the list, then the `others`, past the hairline when there
+/// are both. The row that opens a tab, after them, is no place to land:
+/// carried past the last tab, a tab lands last.
 fn groups(pinned: usize, others: usize) -> Vec<Group> {
     let rule = if pinned > 0 && others > 0 {
         rule_room()
@@ -707,12 +709,12 @@ fn groups(pinned: usize, others: usize) -> Vec<Group> {
     vec![
         Group {
             count: pinned,
-            first: PITCH,
+            first: 0.,
             pitch: PITCH,
         },
         Group {
             count: others,
-            first: PITCH * (1 + pinned) as f32 + rule,
+            first: PITCH * pinned as f32 + rule,
             pitch: PITCH,
         },
     ]
@@ -989,9 +991,9 @@ mod tests {
     }
 
     #[test]
-    fn the_rows_follow_each_other_under_the_row_that_opens_a_tab() {
+    fn the_rows_follow_each_other_from_the_start_of_the_list() {
         let rows = rows(&[OTHER, OTHER, OTHER]);
-        assert_eq!(rows.tops, [PITCH, 2. * PITCH, 3. * PITCH]);
+        assert_eq!(rows.tops, [0., PITCH, 2. * PITCH]);
     }
 
     #[test]
@@ -999,10 +1001,7 @@ mod tests {
         let rows = rows(&[PINNED, PINNED, OTHER, OTHER]);
         assert_eq!(rows.rule, Some((2, 1.)));
         let rule = rule_room();
-        assert_eq!(
-            rows.tops,
-            [PITCH, 2. * PITCH, 3. * PITCH + rule, 4. * PITCH + rule]
-        );
+        assert_eq!(rows.tops, [0., PITCH, 2. * PITCH + rule, 3. * PITCH + rule]);
     }
 
     #[test]
@@ -1010,7 +1009,7 @@ mod tests {
         assert_eq!(rows(&[OTHER, OTHER]).rule, None);
         assert_eq!(rows(&[PINNED, PINNED]).rule, None);
         assert_eq!(rows(&[]).rule, None);
-        assert_eq!(rows(&[PINNED, PINNED]).tops, [PITCH, 2. * PITCH]);
+        assert_eq!(rows(&[PINNED, PINNED]).tops, [0., PITCH]);
     }
 
     #[test]
@@ -1019,7 +1018,7 @@ mod tests {
         // the row does.
         let closing = rows(&[(true, 0.25), OTHER]);
         assert_eq!(closing.rule, Some((1, 0.25)));
-        assert_eq!(closing.tops, [PITCH, 1.25 * PITCH + 0.25 * rule_room()]);
+        assert_eq!(closing.tops, [0., 0.25 * PITCH + 0.25 * rule_room()]);
         // The first of the others opens under two pinned tabs.
         assert_eq!(rows(&[PINNED, PINNED, (false, 0.5)]).rule, Some((2, 0.5)));
         // One pinned tab of two closes: the other holds the hairline.
@@ -1032,23 +1031,23 @@ mod tests {
         // that was pinned since.
         let rows = rows(&[(false, 0.5), PINNED, OTHER]);
         assert_eq!(rows.rule, Some((2, 1.)));
-        assert_eq!(rows.tops, [PITCH, 1.5 * PITCH, 2.5 * PITCH + rule_room()]);
+        assert_eq!(rows.tops, [0., 0.5 * PITCH, 1.5 * PITCH + rule_room()]);
     }
 
     #[test]
     fn a_drag_has_the_others_past_the_pinned_tabs_and_the_hairline() {
         let with_both = groups(2, 3);
         assert_eq!(with_both[0].count, 2);
-        assert_eq!(with_both[0].first, PITCH);
+        assert_eq!(with_both[0].first, 0.);
         assert_eq!(with_both[1].count, 3);
-        assert_eq!(with_both[1].first, 3. * PITCH + rule_room());
+        assert_eq!(with_both[1].first, 2. * PITCH + rule_room());
         // The slots of a drag are where the rows are drawn.
         let rows = rows(&[PINNED, PINNED, OTHER, OTHER, OTHER]);
         assert_eq!(rows.tops[0], with_both[0].first);
         assert_eq!(rows.tops[2], with_both[1].first);
         assert_eq!(rows.tops[3], with_both[1].first + with_both[1].pitch);
         // Without both kinds no hairline is in the way.
-        assert_eq!(groups(0, 3)[1].first, PITCH);
-        assert_eq!(groups(2, 0)[1].first, 3. * PITCH);
+        assert_eq!(groups(0, 3)[1].first, 0.);
+        assert_eq!(groups(2, 0)[1].first, 2. * PITCH);
     }
 }
