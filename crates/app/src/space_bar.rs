@@ -32,9 +32,11 @@ use fndn::{
     tokens,
 };
 use gpui::{
-    App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Rgba,
-    SharedString, Styled as _, Window, div, px,
+    App, Bounds, Div, ElementId, Global, InteractiveElement as _, IntoElement, ParentElement as _,
+    Pixels, RenderOnce, Rgba, SharedString, Styled as _, Window, WindowId, div,
+    prelude::FluentBuilder as _, px,
 };
+use std::collections::HashMap;
 
 /// The side of a mark: as large as the sidebar's other buttons.
 pub const MARK: f32 = 28.;
@@ -175,6 +177,93 @@ impl Spaces {
     }
 }
 
+/// A button that the card naming a space can stand by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Trigger {
+    /// The button that makes a space, at the end of the row of marks.
+    NewSpace,
+    /// The button that opens the menu of all the spaces, in its place when
+    /// the marks do not all fit.
+    AllSpaces,
+    /// The mark of this space: in the row, or alone at the start of the tab
+    /// strip for the space shown.
+    Space(SpaceId),
+}
+
+/// Where the triggers of each window are drawn: in the frame being drawn,
+/// and in the last whole frame. And the one whose card is open.
+#[derive(Default)]
+struct Triggers {
+    drawing: HashMap<WindowId, HashMap<Trigger, Bounds<Pixels>>>,
+    drawn: HashMap<WindowId, HashMap<Trigger, Bounds<Pixels>>>,
+    open: HashMap<WindowId, Trigger>,
+}
+
+impl Global for Triggers {}
+
+/// Has `place`, which holds the button of `trigger` alone, say where the
+/// button is each time it is drawn.
+fn noted(place: Div, trigger: Trigger) -> Div {
+    place.on_children_prepainted(move |bounds, window, cx| {
+        if let Some(bounds) = bounds.first() {
+            let window = window.window_handle().window_id();
+            cx.default_global::<Triggers>()
+                .drawing
+                .entry(window)
+                .or_default()
+                .insert(trigger, *bounds);
+        }
+    })
+}
+
+/// Starts a frame of the window: what was drawn in the last is kept as
+/// where the triggers are, and only what is drawn again in this one will
+/// be. Called once a frame, before anything is drawn.
+pub fn start_frame(window: &Window, cx: &mut App) {
+    let id = window.window_handle().window_id();
+    let open: Vec<WindowId> = cx
+        .windows()
+        .iter()
+        .map(|window| window.window_id())
+        .collect();
+    let triggers = cx.default_global::<Triggers>();
+    let drawn = triggers.drawing.remove(&id).unwrap_or_default();
+    triggers.drawn.insert(id, drawn);
+    // A window that closed has nothing more to say.
+    triggers.drawing.retain(|window, _| open.contains(window));
+    triggers.drawn.retain(|window, _| open.contains(window));
+    triggers.open.retain(|window, _| open.contains(window));
+}
+
+/// Where `trigger` was in the last frame of the window, if it was drawn.
+pub fn drawn(trigger: Trigger, window: &Window, cx: &App) -> Option<Bounds<Pixels>> {
+    cx.try_global::<Triggers>()?
+        .drawn
+        .get(&window.window_handle().window_id())?
+        .get(&trigger)
+        .copied()
+}
+
+/// Says which trigger the card stands by while it is open, or that it is
+/// closed: that button stays pressed meanwhile, as an open popover's
+/// trigger does.
+pub fn set_open(trigger: Option<Trigger>, window: &Window, cx: &mut App) {
+    let id = window.window_handle().window_id();
+    let open = &mut cx.default_global::<Triggers>().open;
+    match trigger {
+        Some(trigger) => open.insert(id, trigger),
+        None => open.remove(&id),
+    };
+}
+
+/// The trigger whose card is open in the window.
+fn open_in(window: &Window, cx: &App) -> Option<Trigger> {
+    cx.try_global::<Triggers>()?
+        .open
+        .get(&window.window_handle().window_id())
+        .copied()
+}
+
 /// What a list keeps of the space it last showed.
 #[derive(Default)]
 struct Shown {
@@ -277,26 +366,37 @@ pub fn menu(spaces: &Spaces) -> Vec<Vec<Item>> {
 
 /// The mark of the space shown, as a button that opens the menu of the
 /// spaces, under itself when the keys pressed it, where the pointer is
-/// otherwise. `None` in a window without spaces to go between.
-pub fn switcher(spaces: &Spaces, theme: &Theme, on_intent: IntentHandler) -> Option<Button> {
+/// otherwise. `None` in a window without spaces to go between. It stays
+/// pressed while the card of its space is open by it.
+pub fn switcher(
+    spaces: &Spaces,
+    window: &Window,
+    cx: &App,
+    on_intent: IntentHandler,
+) -> Option<Div> {
     if !spaces.switcher {
         return None;
     }
     let face = spaces.faces.get(spaces.shown)?;
+    let pressed = open_in(window, cx) == Some(Trigger::Space(face.id));
     let mark = Button::new("space-switcher")
         .icon(icon_of(face.icon))
         .variant(ButtonVariant::Ghost)
         .size(ButtonSize::Sm)
         .shape(Shape::Rounded)
         .muted()
-        .tooltip(face.name.clone(), None::<SharedString>);
+        .open(pressed)
+        .when(!pressed, |mark| {
+            mark.tooltip(face.name.clone(), None::<SharedString>)
+        });
     let mark = match face.color {
-        Some(color) => mark.icon_color(color_of(color, theme)),
+        Some(color) => mark.icon_color(color_of(color, cx.theme())),
         None => mark,
     };
-    Some(mark.on_click(move |event, window, cx| {
+    let mark = mark.on_click(move |event, window, cx| {
         on_intent(Intent::OpenSpacesMenu(event.position()), window, cx)
-    }))
+    });
+    Some(noted(div().child(mark), Trigger::Space(face.id)))
 }
 
 /// The row of the marks of the spaces, at the foot of the sidebar.
@@ -346,7 +446,7 @@ impl SpaceBar {
 }
 
 impl RenderOnce for SpaceBar {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Self {
             spaces,
             openness,
@@ -356,6 +456,7 @@ impl RenderOnce for SpaceBar {
             new_space,
             on_intent,
         } = self;
+        let open = open_in(window, cx);
         let theme = cx.theme();
         let shown = spaces.shown;
         // Each button takes its pitch, but the last has no gap after it.
@@ -402,6 +503,7 @@ impl RenderOnce for SpaceBar {
                 .rounded(px(tokens::RADIUS_CHIP))
                 .opacity(opacity)
                 .child(mark);
+            let place = noted(place, Trigger::Space(id));
             // A tab goes to another space by being let go on its mark.
             let place = if is_shown {
                 place
@@ -419,34 +521,42 @@ impl RenderOnce for SpaceBar {
         }
         if copy > 0. {
             let on_intent = on_intent.clone();
+            let trigger = if more {
+                Trigger::AllSpaces
+            } else {
+                Trigger::NewSpace
+            };
+            let pressed = open == Some(trigger);
             let end = if more {
                 Button::new("all-spaces")
                     .icon(IconName::DotsThree)
-                    .tooltip("All spaces", None::<SharedString>)
+                    .when(!pressed, |button| {
+                        button.tooltip("All spaces", None::<SharedString>)
+                    })
                     .on_click(move |event, window, cx| {
                         on_intent(Intent::OpenSpacesMenu(event.position()), window, cx);
                     })
             } else {
                 Button::new("new-space")
                     .icon(IconName::Plus)
-                    .tooltip("New space", new_space)
+                    .when(!pressed, |button| button.tooltip("New space", new_space))
                     .on_click(move |_, window, cx| {
                         on_intent(Intent::Run(Command::NewSpace), window, cx);
                     })
             };
-            row = row.child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left(px(inset + count as f32 * MARK_PITCH))
-                    .opacity(copy)
-                    .child(
-                        end.variant(ButtonVariant::Ghost)
-                            .size(ButtonSize::Sm)
-                            .shape(Shape::Rounded)
-                            .muted(),
-                    ),
-            );
+            let place = div()
+                .absolute()
+                .top_0()
+                .left(px(inset + count as f32 * MARK_PITCH))
+                .opacity(copy)
+                .child(
+                    end.variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Sm)
+                        .shape(Shape::Rounded)
+                        .muted()
+                        .open(pressed),
+                );
+            row = row.child(noted(place, trigger));
         }
         row
     }

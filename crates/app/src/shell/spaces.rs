@@ -1,14 +1,16 @@
 //! The spaces of a window, as the shell has the user go between them, make
 //! them, rename them and delete them.
 //!
-//! Making a space and renaming one go through the [`SpaceDialog`]. Deleting
+//! Making a space and changing one go through the [`SpacePopover`], by the
+//! button that opened it or the mark of the space. Deleting
 //! a space closes its tabs: the user is asked first when it has some. A
 //! window keeps its last space, and a private window has no other.
 
 use super::Shell;
 use crate::{
     command_bar::Listing,
-    space_dialog::{Chosen, Editing, SpaceDialog, SpaceDialogEvent},
+    space_bar::Trigger,
+    space_popover::{Chosen, Editing, SpacePopover, SpacePopoverEvent},
 };
 use browser_core::{Command, SpaceId};
 use fndn::AlertDialog;
@@ -16,8 +18,9 @@ use gpui::{App, AppContext as _, Context, Entity, IntoElement, ParentElement as 
 
 /// The questions the shell puts to the user about its spaces.
 pub(super) struct SpaceQuestions {
-    dialog: Entity<SpaceDialog>,
-    /// The dialog that names a space is open.
+    /// The card that names a space and marks it.
+    card: Entity<SpacePopover>,
+    /// The card is open.
     naming: bool,
     /// The space the user is asked whether to delete, while the question
     /// is up.
@@ -29,13 +32,13 @@ pub(super) struct SpaceQuestions {
 
 impl SpaceQuestions {
     pub(super) fn new(window: &mut Window, cx: &mut Context<Shell>) -> Self {
-        let dialog = cx.new(|cx| SpaceDialog::new(window, cx));
-        cx.subscribe_in(&dialog, window, |shell, _, event, window, cx| match event {
-            SpaceDialogEvent::Closed(chosen) => shell.space_named(chosen.clone(), window, cx),
+        let card = cx.new(|cx| SpacePopover::new(window, cx));
+        cx.subscribe_in(&card, window, |shell, _, event, window, cx| match event {
+            SpacePopoverEvent::Closed(chosen) => shell.space_named(chosen.clone(), window, cx),
         })
         .detach();
         Self {
-            dialog,
+            card,
             naming: false,
             deleting: None,
             deleting_words: (String::new(), String::new()),
@@ -52,8 +55,8 @@ impl SpaceQuestions {
     pub(super) fn take_keys(&self, window: &mut Window, cx: &mut App) {
         // The question of a deletion takes them itself as it opens.
         if self.naming {
-            let dialog = self.dialog.clone();
-            dialog.update(cx, |dialog, cx| dialog.take_keys(window, cx));
+            let card = self.card.clone();
+            card.update(cx, |card, cx| card.take_keys(window, cx));
         }
     }
 }
@@ -70,14 +73,35 @@ impl Shell {
         match command {
             Command::NextSpace => self.session.show_next_space(),
             Command::PreviousSpace => self.session.show_previous_space(),
+            // The button that makes a space closes the card it opened, as a
+            // popover's trigger does.
+            Command::NewSpace if self.spaces.card.read(cx).editing() == Some(Editing::New) => {
+                self.spaces
+                    .card
+                    .update(cx, |card, cx| card.close(false, cx));
+            }
             Command::NewSpace => {
                 let (suggested, icon) = (
                     self.session.name_for_new_space(),
                     self.session.icon_for_new_space(),
                 );
+                // By the button that makes a space, or the one in its place
+                // when the marks do not all fit, or else by the mark of the
+                // space shown, the one that is always drawn.
+                let shown = Trigger::Space(self.session.shown_space_id());
+                let triggers = vec![Trigger::NewSpace, Trigger::AllSpaces, shown];
                 self.spaces.naming = true;
-                self.spaces.dialog.update(cx, |dialog, cx| {
-                    dialog.open(Editing::New, "", &suggested, icon, None, cx)
+                self.spaces.card.update(cx, |card, cx| {
+                    // The name it would get is there to keep or type over.
+                    card.open(
+                        Editing::New,
+                        &suggested,
+                        &suggested,
+                        icon,
+                        None,
+                        triggers,
+                        cx,
+                    )
                 });
             }
             Command::RenameSpace => {
@@ -89,8 +113,9 @@ impl Shell {
                     space.color(),
                 );
                 self.spaces.naming = true;
-                self.spaces.dialog.update(cx, |dialog, cx| {
-                    dialog.open(Editing::Space(id), &name, &name, icon, color, cx)
+                self.spaces.card.update(cx, |card, cx| {
+                    let triggers = vec![Trigger::Space(id)];
+                    card.open(Editing::Space(id), &name, &name, icon, color, triggers, cx)
                 });
             }
             Command::DeleteSpace => {
@@ -115,7 +140,7 @@ impl Shell {
         }
     }
 
-    /// The user closed the dialog that names a space, having chosen this
+    /// The user closed the card that names a space, having chosen this
     /// or nothing.
     fn space_named(&mut self, chosen: Option<Chosen>, window: &mut Window, cx: &mut Context<Self>) {
         self.spaces.naming = false;
@@ -179,11 +204,11 @@ impl Shell {
         self.settle(window, cx);
     }
 
-    /// The dialogs of the spaces, drawn over everything while they are up
+    /// The questions of the spaces, drawn over everything while they are up
     /// and while they fade.
     pub(super) fn space_dialogs(&self, cx: &mut Context<Self>) -> impl IntoElement {
         div()
-            .child(self.spaces.dialog.clone())
+            .child(self.spaces.card.clone())
             .child(self.deleting_space_dialog(cx))
     }
 }
