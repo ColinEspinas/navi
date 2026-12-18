@@ -8,13 +8,13 @@
 
 use crate::{
     Answer, ColorScheme, Config, Credentials, Dialog, DialogAnswer, DialogRequestId, Document,
-    DownloadEnd, DownloadEvent, DownloadId, Edit, Editable, Event, FetchError, FetchId, Hider,
-    Hiding, HostWindow, KeyPress, Leaving, LoadFailure, LoginFrame, MediaControl, MoreHiding,
-    Overlay, PageEvent, PageId, PageLook, Permission, PermissionAnswer, PermissionRequestId,
-    Pointed, Rect, RequestFilter, ResourceKind, ResourceRequest, Scripter, SignInRequestId, Sound,
-    StartError, Stoppage, Storage, Styler, Zoom,
+    DownloadEnd, DownloadEvent, DownloadId, Edit, Editable, Event, FetchError, FetchId, FormFill,
+    Hider, Hiding, HostWindow, KeyPress, Leaving, LoadFailure, LoginFrame, MediaControl,
+    MoreHiding, Overlay, PageEvent, PageId, PageLook, Permission, PermissionAnswer,
+    PermissionRequestId, Pointed, Rect, RequestFilter, ResourceKind, ResourceRequest, Scripter,
+    SignInRequestId, Sound, StartError, Stoppage, Storage, Styler, Zoom,
     app_link::is_app_link,
-    background, dev_tools, hiding, keys, languages,
+    autofill_forms, background, dev_tools, hiding, keys, languages,
     layout::{Arrangement, Placement},
     login_forms,
     menu_keys::MenuKeys,
@@ -112,6 +112,7 @@ pub enum Op {
     Print(PageId),
     Download(PageId, String),
     FillLogin(PageId, LoginFrame, Credentials),
+    FillForm(PageId, LoginFrame, Vec<FormFill>),
     /// A call of the developer tools protocol the application makes.
     CallDevTools {
         page: PageId,
@@ -1189,6 +1190,7 @@ fn carry_out(op: Op) {
             }
         }
         Op::FillLogin(page, at, login) => login_forms::fill(page, &at, login),
+        Op::FillForm(page, at, fills) => autofill_forms::fill(page, &at, &fills),
         Op::CallDevTools {
             page,
             call,
@@ -2213,7 +2215,9 @@ wrap_client! {
             if playing::heard(self.page, frame, message) {
                 return 1;
             }
-            let heard = login_forms::heard(self.page, browser.map(|browser| &*browser), frame, message);
+            let browser = browser.map(|browser| &*browser);
+            let heard = login_forms::heard(self.page, browser, frame, message)
+                || autofill_forms::heard(self.page, browser, frame, message);
             c_int::from(heard)
         }
     }

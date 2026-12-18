@@ -1,13 +1,14 @@
 //! What the engine does in its renderer processes, those that run the
-//! pages: it hears the login forms of the documents and fills them, and
+//! pages: it hears the login forms of the documents and fills them, hears
+//! the forms that may ask for an address or a card and fills them, and
 //! hears what their media elements play and plays or pauses them. See
 //! [`crate::logins`] for the channel and why a page cannot speak through
-//! it for another, and [`crate::media`].
+//! it for another, [`crate::autofill`] and [`crate::media`].
 //!
 //! This code runs in a renderer, never in the application's process: what
 //! it knows is that process's, and it tells the browser by messages only.
 
-use crate::{logins, media};
+use crate::{autofill, logins, media};
 use cef::*;
 use std::{cell::RefCell, collections::HashMap, os::raw::c_int};
 
@@ -16,6 +17,9 @@ thread_local! {
     /// document it is, for as long as the document's context lives. It is
     /// the script's own, kept out of the page's reach.
     static FILLERS: RefCell<HashMap<String, V8Value>> = RefCell::new(HashMap::new());
+    /// The function that fills a document's form with an address or a
+    /// card, by frame, as [`FILLERS`].
+    static FORM_FILLERS: RefCell<HashMap<String, V8Value>> = RefCell::new(HashMap::new());
     /// The function that plays or pauses a document's media, by frame, as
     /// [`FILLERS`].
     static CONTROLS: RefCell<HashMap<String, V8Value>> = RefCell::new(HashMap::new());
@@ -71,13 +75,23 @@ wrap_render_process_handler! {
             let identifier = text(frame.identifier());
             let reporter = v8_value_create_function(
                 Some(&CefString::from("report")),
-                Some(&mut Reporter::new()),
+                Some(&mut Reporter::new(logins::REPORT)),
             );
             let filler = reporter.and_then(|reporter| {
                 run(context, logins::SCRIPT, logins::SCRIPT_NAME, reporter, "fill")
             });
             if let Some(filler) = filler {
                 FILLERS.with_borrow_mut(|fillers| fillers.insert(identifier.clone(), filler));
+            }
+            let reporter = v8_value_create_function(
+                Some(&CefString::from("report")),
+                Some(&mut Reporter::new(autofill::REPORT)),
+            );
+            let filler = reporter.and_then(|reporter| {
+                run(context, autofill::SCRIPT, autofill::SCRIPT_NAME, reporter, "fill")
+            });
+            if let Some(filler) = filler {
+                FORM_FILLERS.with_borrow_mut(|fillers| fillers.insert(identifier.clone(), filler));
             }
             let reporter = v8_value_create_function(
                 Some(&CefString::from("report")),
@@ -100,12 +114,13 @@ wrap_render_process_handler! {
             if let Some(frame) = frame {
                 let frame = text(frame.identifier());
                 FILLERS.with_borrow_mut(|fillers| fillers.remove(&frame));
+                FORM_FILLERS.with_borrow_mut(|fillers| fillers.remove(&frame));
                 CONTROLS.with_borrow_mut(|controls| controls.remove(&frame));
             }
         }
 
-        /// The browser asks a frame to fill its login with what the user
-        /// chose, or to play or pause its media.
+        /// The browser asks a frame to fill its login or its form with what
+        /// the user chose, or to play or pause its media.
         fn on_process_message_received(
             &self,
             _browser: Option<&mut Browser>,
@@ -127,33 +142,35 @@ wrap_render_process_handler! {
                 control.execute_function_with_context(Some(&mut context), None, Some(&[action]));
                 return 1;
             }
-            if name != logins::FILL {
-                return 0;
-            }
+            let fillers = match name.as_str() {
+                logins::FILL => &FILLERS,
+                autofill::FILL => &FORM_FILLERS,
+                _ => return 0,
+            };
             let (Some(frame), Some(arguments)) = (frame, message.argument_list()) else {
                 return 1;
             };
-            let filler = FILLERS.with_borrow(|fillers| fillers.get(&text(frame.identifier())).cloned());
+            let filler = fillers.with_borrow(|fillers| fillers.get(&text(frame.identifier())).cloned());
             let (Some(filler), Some(mut context)) = (filler, frame.v8_context()) else {
                 return 1;
             };
             let argument = |at: usize| {
                 v8_value_create_string(Some(&CefString::from(text(arguments.string(at)).as_str())))
             };
-            filler.execute_function_with_context(
-                Some(&mut context),
-                None,
-                Some(&[argument(0), argument(1), argument(2)]),
-            );
+            let given: Vec<Option<V8Value>> = (0..arguments.size().min(3)).map(argument).collect();
+            filler.execute_function_with_context(Some(&mut context), None, Some(&given));
             1
         }
     }
 }
 
-// The function the script reports with: it sends what it is given to the
-// browser, as the word of the frame whose document calls it.
+// The function a script reports with: it sends what it is given to the
+// browser, under the name of the script's messages, as the word of the
+// frame whose document calls it.
 wrap_v8_handler! {
-    struct Reporter;
+    struct Reporter {
+        channel: &'static str,
+    }
 
     impl V8Handler {
         fn execute(
@@ -174,7 +191,7 @@ wrap_v8_handler! {
             else {
                 return 1;
             };
-            let Some(mut message) = process_message_create(Some(&CefString::from(logins::REPORT)))
+            let Some(mut message) = process_message_create(Some(&CefString::from(self.channel)))
             else {
                 return 1;
             };
