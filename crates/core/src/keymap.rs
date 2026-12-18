@@ -1242,6 +1242,8 @@ mod tests {
         Command::ShowApps,
         // Chrome and Edge have none for this one.
         Command::ShareQrCode,
+        // Seen once, on a new profile.
+        Command::ShowWelcome,
     ];
 
     #[test]

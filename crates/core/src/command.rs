@@ -194,6 +194,9 @@ pub enum Command {
     /// Shows the address of the page in view as a QR code, to open it on a
     /// phone.
     ShareQrCode,
+    /// Shows the welcome a new profile opens on again: bringing tabs from
+    /// another browser, the default browser, the layout.
+    ShowWelcome,
 }
 
 impl Command {
@@ -275,6 +278,7 @@ impl Command {
         Command::OpenSettings,
         Command::ShowSiteSettings,
         Command::ShowCommands,
+        Command::ShowWelcome,
         Command::RestartInSafeMode,
     ];
 
@@ -379,6 +383,7 @@ impl Command {
             Command::ShowApps => "Apps",
             Command::CapturePage => "Capture page",
             Command::ShareQrCode => "Share as QR code",
+            Command::ShowWelcome => "Show welcome",
         }
     }
 }

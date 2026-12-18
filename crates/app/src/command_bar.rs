@@ -415,5 +415,6 @@ fn command_icon(command: Command) -> IconName {
         Command::ShowApps => IconName::Cube,
         Command::CapturePage => IconName::Camera,
         Command::ShareQrCode => IconName::ShareNetwork,
+        Command::ShowWelcome => IconName::RocketLaunch,
     }
 }

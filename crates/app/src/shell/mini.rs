@@ -179,7 +179,8 @@ fn fate(command: Command, peeking: bool, app: bool) -> Fate {
         | Command::NewFolder
         | Command::ImportFromBrowser
         | Command::ClearBrowsingData
-        | Command::ShowApps => Fate::Main,
+        | Command::ShowApps
+        | Command::ShowWelcome => Fate::Main,
     }
 }
 

@@ -97,6 +97,7 @@ mod update_button;
 mod updating;
 mod user_check;
 mod web_app_install;
+mod welcome_page;
 mod window_controls;
 
 use blocking::Guard;

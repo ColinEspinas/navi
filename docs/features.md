@@ -1017,6 +1017,29 @@ version see the [README](../README.md); for how it is built, see
   running. When it is done a notice says what came: "Imported 2 spaces, 31
   pinned tabs and 4812 pages of history".
 
+## The welcome
+
+- A new profile opens on the welcome, a page of the browser's own at
+  `about:welcome`, in a tab of the main window. A profile that has a
+  `session.json` or a `settings.json` never shows it by itself; "Show
+  welcome" in the command palette shows it again, from its first step.
+- Three short steps, each skippable, with their markers at the top:
+  **Import** lists the browsers found, Arc first, each with what it has
+  and an **Import** button that brings all of it at once (as the import
+  dialog does, without passwords or cookies), then says what came:
+  "Imported 2 spaces, 1 favorite and 6 pinned tabs". **Default browser**
+  offers **Make default**, the same as in the settings, or **Not now**; it
+  is left out where the browser is already the default or the system
+  cannot say. **Layout** has the layouts and the theme as small pictures
+  of the window, and the option that hides the sidebar or the top bar:
+  each is taken at once, around the page.
+- The last step names the keys of the command bar and of a new tab, and
+  Shift and a click for a peek. **Start browsing** opens a new tab: in the
+  first space brought, when spaces came, where the space the welcome was
+  in goes if it held nothing else.
+- A step that comes fades in and rises 8 pixels into place over 250 ms;
+  under reduced motion it only fades.
+
 ## Not built yet
 
 Not built yet: a layout's window material (blur), which is read but not
