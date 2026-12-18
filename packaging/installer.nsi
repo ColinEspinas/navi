@@ -648,7 +648,10 @@ Section Uninstall
     DeleteRegKey HKCU "${UNINSTKEY}"
   !endif
 
-  DeleteRegValue HKCU "${MANUPRODUCTKEY}" "Installer Language"
+  ; Navi: the whole key, with the folder it was installed in, which the
+  ; next install would otherwise offer again.
+  DeleteRegKey HKCU "${MANUPRODUCTKEY}"
+  DeleteRegKey /ifempty HKCU "Software\${MANUFACTURER}"
 
   ; Delete app data
   {{#if appdata_paths}}
@@ -665,10 +668,14 @@ Section Uninstall
     SetAutoClose true
 SectionEnd
 
+; Navi: the folder of the last install is offered again only while Navi
+; is still in it.
 Function RestorePreviousInstallLocation
   ReadRegStr $4 SHCTX "${MANUPRODUCTKEY}" ""
-  StrCmp $4 "" +2 0
+  ${If} $4 != ""
+  ${AndIf} ${FileExists} "$4\${MAINBINARYNAME}.exe"
     StrCpy $INSTDIR $4
+  ${EndIf}
 FunctionEnd
 
 Function SkipIfPassive
