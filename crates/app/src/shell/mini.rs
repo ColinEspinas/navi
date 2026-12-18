@@ -147,6 +147,7 @@ fn fate(command: Command, peeking: bool, app: bool) -> Fate {
         | Command::NewMiniWindow
         | Command::RestartInSafeMode
         | Command::InstallSiteAsApp
+        | Command::KeepSiteAwake
         | Command::SummarizePeek
         // What is added goes in a new note: the window shows no notes.
         | Command::AddPageToNotes

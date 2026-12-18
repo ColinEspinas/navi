@@ -236,6 +236,33 @@ const MOD_TOAST_TIME: Duration = Duration::from_millis(5000);
 const WINDOW_NOTICE_TIME: Duration = Duration::from_millis(10_000);
 /// How long after the main window opens it tells of an update: once its
 /// pages are drawn, so that the notice is not lost among them.
+/// The entries of a menu of `groups`, as the system shows them.
+fn system_entries(groups: &[Vec<context_menu::Item>]) -> Vec<Vec<system_menu::Entry>> {
+    groups
+        .iter()
+        .map(|group| {
+            group
+                .iter()
+                .map(|item| system_menu::Entry {
+                    label: item.label.to_string(),
+                    enabled: item.enabled,
+                    chosen: item.radio == Some(true),
+                    sub_menu: item
+                        .sub_menu
+                        .as_deref()
+                        .map(system_entries)
+                        .unwrap_or_default(),
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// How long the highlight of a menu waits, the pointer gone from an item
+/// whose sub-menu is open to another, before it follows: the pointer may be
+/// on its way across to the sub-menu.
+const SUB_MENU_GRACE: Duration = Duration::from_millis(250);
+
 const UPDATE_TOLD_AFTER: Duration = Duration::from_millis(1500);
 /// The version that runs, as the profile notes it.
 const RUNNING_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -461,9 +488,19 @@ pub enum Intent {
     MoveToSpace(TabId, SpaceId),
     /// The highlight of the open menu goes to this action, or leaves.
     PointInMenu(Option<usize>),
-    /// Take this action of the open menu.
+    /// Take this action of the open menu: open its sub-menu, when it has
+    /// one.
     ChooseInMenu(usize),
     DismissMenu,
+    /// The highlight of the sub-menu open goes to this action, or leaves.
+    PointInSubMenu(Option<usize>),
+    /// Take the action at `line` of the sub-menu of the item `of`.
+    ChooseInSubMenu {
+        of: usize,
+        line: usize,
+    },
+    /// Close the sub-menu open: the highlight goes back to its item.
+    CloseSubMenu,
     /// Forget what was decided about the permissions of this site.
     ForgetPermissions(String),
     /// Forget what was decided about the permissions of every site.
@@ -537,6 +574,8 @@ struct Menu {
     groups: Vec<Vec<context_menu::Item>>,
     /// The action the highlight is on, counted through the groups.
     highlighted: Option<usize>,
+    /// The sub-menu open in it.
+    sub: Option<context_menu::OpenSubMenu>,
 }
 
 /// What a menu is about.
@@ -606,6 +645,19 @@ impl Menu {
 
     fn item(&self, action: usize) -> Option<&context_menu::Item> {
         self.groups.iter().flatten().nth(action)
+    }
+
+    /// Puts the highlight on `action`, or nowhere, and opens its sub-menu
+    /// when it has one: another sub-menu closes.
+    fn point(&mut self, action: Option<usize>) {
+        let action = action.filter(|at| self.item(*at).is_some_and(|item| item.enabled));
+        self.highlighted = action;
+        self.sub = action
+            .filter(|at| self.item(*at).is_some_and(|item| item.sub_menu.is_some()))
+            .map(|of| context_menu::OpenSubMenu {
+                of,
+                highlighted: None,
+            });
     }
 }
 
@@ -746,6 +798,10 @@ pub struct Shell {
     asking_settled: bool,
     /// The context menu, while one is open.
     menu: Option<Menu>,
+    /// The action of the menu the pointer went to while a sub-menu was open,
+    /// which the highlight goes to after a moment, unless the pointer went
+    /// on into the sub-menu: see [`SUB_MENU_GRACE`].
+    menu_switch: Option<usize>,
     /// The menu last shown, kept while it leaves.
     menu_last: Option<Menu>,
     /// Where the page a mod shows is scrolled to.
@@ -1168,6 +1224,7 @@ impl Shell {
             asked_last: None,
             asking_settled: false,
             menu: None,
+            menu_switch: None,
             menu_last: None,
             mod_page_scroll: gpui::ScrollHandle::new(),
             closing_for_good: HashSet::new(),
@@ -1417,6 +1474,11 @@ impl Shell {
             Command::InstallSiteAsApp => {
                 if let Some(tab) = self.session.in_view_id() {
                     return self.offer_install(tab, window, cx);
+                }
+            }
+            Command::KeepSiteAwake => {
+                if let Some(tab) = in_view {
+                    self.toggle_kept_awake(tab, cx);
                 }
             }
             Command::AddWebPanel => {
@@ -1879,7 +1941,7 @@ impl Shell {
             Intent::AnswerPermission(request, answer) => {
                 self.answer_permission(request, answer, cx)
             }
-            Intent::OpenTabMenu(tab, at) => self.open_tab_menu(tab, at, cx),
+            Intent::OpenTabMenu(tab, at) => self.open_tab_menu(tab, at),
             Intent::Folder(asked) => return self.on_folder(asked, window, cx),
             Intent::Live(asked) => return self.on_live(asked, window, cx),
             Intent::TabName(asked) => return self.on_tab_name(asked, window, cx),
@@ -1892,68 +1954,102 @@ impl Shell {
                     at,
                     groups: space_bar::menu(&Spaces::of(&self.session)),
                     highlighted: None,
+                    sub: None,
                 });
             }
             Intent::PointInMenu(action) => {
-                if let Some(menu) = &mut self.menu {
-                    // Only what can be taken is pointed at.
-                    menu.highlighted =
-                        action.filter(|at| menu.item(*at).is_some_and(|item| item.enabled));
+                let Some(menu) = &mut self.menu else {
+                    return;
+                };
+                match (menu.sub, action) {
+                    // The pointer left the menu, perhaps for its sub-menu.
+                    (Some(_), None) => {}
+                    (Some(sub), Some(at)) if sub.of == at => self.menu_switch = None,
+                    // Gone to another action, perhaps on its way to the
+                    // sub-menu: the highlight goes after a moment.
+                    (Some(_), Some(at)) => {
+                        self.menu_switch = Some(at);
+                        cx.spawn_in(window, async move |shell, cx| {
+                            cx.background_executor().timer(SUB_MENU_GRACE).await;
+                            // Fails only when the browser is closing.
+                            let _ = shell.update(cx, |shell, cx| {
+                                if shell.menu_switch == Some(at) {
+                                    shell.menu_switch = None;
+                                    if let Some(menu) = &mut shell.menu {
+                                        menu.point(Some(at));
+                                    }
+                                    cx.notify();
+                                }
+                            });
+                        })
+                        .detach();
+                    }
+                    (None, action) => menu.point(action),
                 }
             }
+            Intent::PointInSubMenu(line) => {
+                self.menu_switch = None;
+                if let Some(menu) = &mut self.menu
+                    && let Some(sub) = &mut menu.sub
+                {
+                    let of = menu.groups.iter().flatten().nth(sub.of);
+                    sub.highlighted = line.filter(|line| {
+                        of.and_then(|of| of.in_sub_menu(*line))
+                            .is_some_and(|item| item.enabled)
+                    });
+                    menu.highlighted = Some(sub.of);
+                }
+            }
+            Intent::CloseSubMenu => {
+                self.menu_switch = None;
+                if let Some(menu) = &mut self.menu
+                    && let Some(sub) = menu.sub.take()
+                {
+                    menu.highlighted = Some(sub.of);
+                }
+            }
+            Intent::ChooseInSubMenu { of, line } => {
+                self.menu_switch = None;
+                let chosen = self.menu.take().and_then(|menu| {
+                    let item = menu
+                        .item(of)?
+                        .in_sub_menu(line)
+                        .filter(|item| item.enabled)?;
+                    let action = item.action.clone();
+                    Some((menu.about, action))
+                });
+                return self.take_menu_choice(chosen, window, cx);
+            }
             Intent::ChooseInMenu(action) => {
+                self.menu_switch = None;
+                // An item that opens a sub-menu opens it, the highlight on
+                // its first action, as the keys would have it.
+                if let Some(menu) = &mut self.menu
+                    && let Some(groups) = menu
+                        .item(action)
+                        .filter(|item| item.enabled)
+                        .and_then(|item| item.sub_menu.as_ref())
+                {
+                    let highlighted = context_menu::first(groups);
+                    menu.highlighted = Some(action);
+                    menu.sub = Some(context_menu::OpenSubMenu {
+                        of: action,
+                        highlighted,
+                    });
+                    cx.notify();
+                    return;
+                }
                 let chosen = self.menu.take().and_then(|menu| {
                     let item = menu.item(action).filter(|item| item.enabled)?;
                     let action = item.action.clone();
                     Some((menu.about, action))
                 });
-                match chosen {
-                    Some((About::Tab(tab) | About::Page(tab), action)) => {
-                        return self.take(tab, action, window, cx);
-                    }
-                    Some((About::Tabs(tabs), action)) => {
-                        return self.take_on_picked(tabs, action, window, cx);
-                    }
-                    // A field's menu offers what is done to its text, and
-                    // no more.
-                    Some((About::Field(field), Action::Edit(edit))) => {
-                        let edit = match edit {
-                            Edit::Cut => Some(TextEdit::Cut),
-                            Edit::Copy => Some(TextEdit::Copy),
-                            Edit::Paste => Some(TextEdit::Paste),
-                            Edit::SelectAll => Some(TextEdit::SelectAll),
-                            // A field's menu offers neither.
-                            Edit::Undo | Edit::Redo => None,
-                        };
-                        if let Some(edit) = edit {
-                            field.update(cx, |field, cx| field.edit(edit, window, cx));
-                        }
-                    }
-                    Some((About::Spaces, Action::ShowSpace(space))) => {
-                        self.session.show_space(space);
-                        self.bar = None;
-                    }
-                    Some((About::Spaces, Action::Run(command))) => {
-                        return self.run(command, window, cx);
-                    }
-                    Some((About::Folder(folder), action)) => {
-                        return self.take_on_folder(folder, action, window, cx);
-                    }
-                    Some((About::Sidebar, Action::Run(command))) => {
-                        return self.run(command, window, cx);
-                    }
-                    Some((About::Sidebar, Action::NewGroup)) => self.new_group(cx),
-                    Some((About::LiveFolder(folder), action)) => {
-                        return self.take_on_live_folder(folder, action, window, cx);
-                    }
-                    Some((About::WebPanel(panel), action)) => {
-                        return self.take_on_web_panel(panel, action, window, cx);
-                    }
-                    Some((About::App, action)) => return self.take_on_app(action, window, cx),
-                    Some((About::Field(_) | About::Spaces | About::Sidebar, _)) | None => {}
-                }
+                return self.take_menu_choice(chosen, window, cx);
             }
-            Intent::DismissMenu => self.menu = None,
+            Intent::DismissMenu => {
+                self.menu_switch = None;
+                self.menu = None;
+            }
             Intent::ChooseAnswer(choice) => {
                 if let Some((_, chosen)) = &mut self.answering {
                     *chosen = choice;
@@ -3573,7 +3669,57 @@ impl Shell {
             at: self.pages.in_window(tab, pointed.at),
             groups,
             highlighted,
+            sub: None,
         });
+    }
+
+    /// Does what was chosen in a menu: `chosen` is what the menu was about
+    /// and the action taken, or nothing when nothing could be taken.
+    fn take_menu_choice(
+        &mut self,
+        chosen: Option<(About, Action)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match chosen {
+            Some((About::Tab(tab) | About::Page(tab), action)) => {
+                self.take(tab, action, window, cx)
+            }
+            Some((About::Tabs(tabs), action)) => self.take_on_picked(tabs, action, window, cx),
+            // A field's menu offers what is done to its text, and
+            // no more.
+            Some((About::Field(field), Action::Edit(edit))) => {
+                let edit = match edit {
+                    Edit::Cut => Some(TextEdit::Cut),
+                    Edit::Copy => Some(TextEdit::Copy),
+                    Edit::Paste => Some(TextEdit::Paste),
+                    Edit::SelectAll => Some(TextEdit::SelectAll),
+                    // A field's menu offers neither.
+                    Edit::Undo | Edit::Redo => None,
+                };
+                if let Some(edit) = edit {
+                    field.update(cx, |field, cx| field.edit(edit, window, cx));
+                }
+            }
+            Some((About::Spaces, Action::ShowSpace(space))) => {
+                self.session.show_space(space);
+                self.bar = None;
+            }
+            Some((About::Spaces, Action::Run(command))) => self.run(command, window, cx),
+            Some((About::Folder(folder), action)) => {
+                self.take_on_folder(folder, action, window, cx)
+            }
+            Some((About::Sidebar, Action::Run(command))) => self.run(command, window, cx),
+            Some((About::Sidebar, Action::NewGroup)) => self.new_group(cx),
+            Some((About::LiveFolder(folder), action)) => {
+                self.take_on_live_folder(folder, action, window, cx)
+            }
+            Some((About::WebPanel(panel), action)) => {
+                self.take_on_web_panel(panel, action, window, cx)
+            }
+            Some((About::App, action)) => self.take_on_app(action, window, cx),
+            Some((About::Field(_) | About::Spaces | About::Sidebar, _)) | None => {}
+        }
     }
 
     /// Has the system show the menu that is open, where it has menus of its
@@ -3586,20 +3732,7 @@ impl Shell {
         let Some(menu) = &self.menu else {
             return;
         };
-        let groups = menu
-            .groups
-            .iter()
-            .map(|group| {
-                group
-                    .iter()
-                    .map(|item| system_menu::Entry {
-                        label: item.label.to_string(),
-                        enabled: item.enabled,
-                        chosen: item.radio == Some(true),
-                    })
-                    .collect()
-            })
-            .collect();
+        let groups = system_entries(&menu.groups);
         let Some(chosen) = system_menu::pop_up(window, menu.at, groups) else {
             return;
         };
@@ -3610,7 +3743,10 @@ impl Shell {
             let _ = shell.update_in(cx, |shell, window, cx| {
                 shell.menu_with_system = false;
                 let intent = match chosen {
-                    Some(line) => Intent::ChooseInMenu(line),
+                    Some(system_menu::Chosen::Line(line)) => Intent::ChooseInMenu(line),
+                    Some(system_menu::Chosen::InSubMenu { of, line }) => {
+                        Intent::ChooseInSubMenu { of, line }
+                    }
                     None => Intent::DismissMenu,
                 };
                 shell.handle(intent, window, cx);
@@ -3621,53 +3757,26 @@ impl Shell {
 
     /// Opens the menu of a tab, where the user pointed at it: of all the
     /// tabs picked with it, when it is picked with others.
-    fn open_tab_menu(&mut self, tab: TabId, at: Point<Pixels>, cx: &App) {
+    fn open_tab_menu(&mut self, tab: TabId, at: Point<Pixels>) {
         if self.open_picked_menu(tab, at) {
             return;
         }
+        // Muting goes with putting to sleep: what is done to the tab's page
+        // as it runs on.
+        let muted = self.pages.has_page(tab).then(|| self.is_muted(tab));
         let Some(groups) = self
             .session
             .tab(tab)
-            .map(|tab| tab_menu::groups(&self.session, tab))
+            .map(|tab| tab_menu::groups(&self.session, tab, muted))
         else {
             return;
         };
-        // Muting goes with putting to sleep: what is done to the tab's page
-        // as it runs on.
-        let mut groups = groups;
-        if self.pages.has_page(tab)
-            && let Some(last) = groups.last_mut()
-        {
-            last.insert(0, tab_menu::sound(self.is_muted(tab)));
-        }
-        // Keeping its site awake goes after putting it to sleep.
-        let wakefulness = self.session.tab(tab).and_then(|about| {
-            let kept = self
-                .browser
-                .read(cx)
-                .site_settings()
-                .kept_awake(about.url());
-            tab_menu::wakefulness(about, kept)
-        });
-        if let Some(item) = wakefulness
-            && let Some(last) = groups.last_mut()
-        {
-            let after_sleep = last
-                .iter()
-                .position(|item| item.action == Action::SleepTab)
-                .map_or(0, |at| at + 1);
-            last.insert(after_sleep, item);
-        }
-        // Capturing and sharing come before putting to sleep and closing.
-        if let Some(about) = self.session.tab(tab) {
-            let at = groups.len().saturating_sub(1);
-            groups.insert(at, tab_menu::sharing(about));
-        }
         self.menu = Some(Menu {
             about: About::Tab(tab),
             at,
             groups,
             highlighted: None,
+            sub: None,
         });
     }
 
@@ -3701,6 +3810,7 @@ impl Shell {
             at: asked.at,
             groups,
             highlighted,
+            sub: None,
         });
     }
 
@@ -3714,6 +3824,8 @@ impl Shell {
     /// Takes an action of a menu about `tab`.
     fn take(&mut self, tab: TabId, action: Action, window: &mut Window, cx: &mut Context<Self>) {
         match action {
+            // An item that opens a sub-menu is never taken itself.
+            Action::OpenSubMenu => {}
             Action::Open(url) => {
                 self.session.open(url, Placement::OpenedBy(tab), false);
             }
@@ -3750,15 +3862,6 @@ impl Shell {
             Action::AddToFavorites => self.on_favorite(FavoriteAsk::Place(tab, None)),
             Action::RemoveFromFavorites => self.on_favorite(FavoriteAsk::Remove(tab, None)),
             Action::SleepTab => self.put_tab_to_sleep(tab, cx),
-            Action::KeepAwake(keep) => {
-                if let Some(url) = self.session.tab(tab).map(|tab| tab.url().to_string()) {
-                    let mut choices = self.browser.read(cx).site_settings().choices(&url);
-                    choices.keep_awake = keep;
-                    self.browser.update(cx, |browser, cx| {
-                        browser.set_site_choices(&url, choices, cx)
-                    });
-                }
-            }
             Action::ToggleMuted => self.toggle_muted(tab),
             Action::CloseTab => self.close_tab(tab),
             Action::UnpinAndClose => self.close_tab_for_good(tab),
@@ -3790,8 +3893,6 @@ impl Shell {
                 self.rename_tab(tab, at, cx);
             }
             Action::ResetTabName => self.session.reset_tab_name(tab),
-            Action::CaptureTab => self.capture_tab(tab, cx),
-            Action::ShareTabAsQrCode => self.share_tab_as_qr_code(tab, cx),
             Action::GroupTab => self.group_tabs(&[tab], cx),
             Action::RemoveFromGroup => self.session.remove_from_group(tab),
             // Offered by the menu of a folder or a group, or of the
@@ -3804,9 +3905,7 @@ impl Shell {
             | Action::NewGroup => {}
             // Offered by the menu of a live folder only.
             Action::Live(_) => {}
-            Action::AddAsPanel => return self.add_web_panel_of(tab, window, cx),
             Action::AddToNotes(quote) => return self.add_to_notes(tab, quote, window, cx),
-            Action::InstallAsApp => return self.offer_install(tab, window, cx),
             // Offered by the menu of an app window only.
             Action::OpenAppInBrowser | Action::UninstallApp => {}
             // Offered by the menu of a web panel only.
@@ -4014,6 +4113,41 @@ impl Shell {
     /// Tells the user the zoom their page was just given, for a moment.
     fn tell_zoom(&mut self, tab: TabId, zoom: f32, cx: &mut Context<Self>) {
         self.tell(tab, format!("{}%", (zoom * 100.).round() as u32), cx);
+    }
+
+    /// Keeps the tabs of the site of `tab` from sleeping by themselves, or
+    /// lets them sleep again: a choice of its site settings.
+    fn keep_awake(&mut self, tab: TabId, keep: bool, cx: &mut Context<Self>) {
+        if let Some(url) = self.session.tab(tab).map(|tab| tab.url().to_string()) {
+            let mut choices = self.browser.read(cx).site_settings().choices(&url);
+            choices.keep_awake = keep;
+            self.browser.update(cx, |browser, cx| {
+                browser.set_site_choices(&url, choices, cx)
+            });
+        }
+    }
+
+    /// Keeps the site of `tab` awake, or lets it sleep again when it was
+    /// kept awake, and says which. Only a site of the web has tabs to keep
+    /// awake; a private tab leaves nothing of its site in the profile.
+    fn toggle_kept_awake(&mut self, tab: TabId, cx: &mut Context<Self>) {
+        let Some(about) = self.session.tab(tab) else {
+            return;
+        };
+        let url = about.url().to_string();
+        let web = url.starts_with("https://") || url.starts_with("http://");
+        if !web || about.built_in().is_some() || about.is_private() {
+            return self.tell(tab, "Only a site's tabs can be kept awake", cx);
+        }
+        let keep = !self.browser.read(cx).site_settings().kept_awake(&url);
+        self.keep_awake(tab, keep, cx);
+        let site = browser_core::space::site_to_claim(&url)
+            .unwrap_or_else(|| browser_core::address::display(&url).to_string());
+        let told = match keep {
+            true => format!("{site} stays awake"),
+            false => format!("{site} can sleep again"),
+        };
+        self.tell(tab, told, cx);
     }
 
     /// Tells `text` over the page of `tab` for a moment, in place of what
@@ -4537,7 +4671,7 @@ impl Shell {
             return;
         };
         let items: Vec<&context_menu::Item> = menu.groups.iter().flatten().collect();
-        match context_menu::keyed(event, &items, menu.highlighted) {
+        match context_menu::keyed(event, &items, menu.highlighted, menu.sub) {
             Some(intent) => {
                 cx.stop_propagation();
                 if let Some(intent) = intent {
@@ -5811,7 +5945,8 @@ impl Render for Shell {
                             menu_open,
                             (!menu.is_of_field()).then(|| self.menu_focus.clone()),
                             on_menu_intent,
-                        );
+                        )
+                        .sub_menu(self.menu.as_ref().and_then(|menu| menu.sub));
                         // While it is open nothing else is under the pointer:
                         // no row lights up behind it and no tooltip comes.
                         deferred(

@@ -146,6 +146,7 @@ impl Shell {
                 Item::new("New group", Action::NewGroup),
             ]],
             highlighted: None,
+            sub: None,
         });
     }
 
@@ -223,6 +224,7 @@ impl Shell {
                     at,
                     groups,
                     highlighted: None,
+                    sub: None,
                 });
             }
             // A tab let go among the pinned ones, or the others: those

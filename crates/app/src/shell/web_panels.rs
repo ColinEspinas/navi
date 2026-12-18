@@ -589,6 +589,7 @@ impl Shell {
                 vec![Item::new("Remove panel", Action::RemovePanel)],
             ],
             highlighted: None,
+            sub: None,
         });
         self.settle(window, cx);
     }

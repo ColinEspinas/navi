@@ -1454,6 +1454,8 @@ mod tests {
         // Chrome and Edge have none.
         Command::InstallSiteAsApp,
         Command::ShowApps,
+        // A choice made for a site now and then, as in its site settings.
+        Command::KeepSiteAwake,
         // Chrome and Edge have none for this one.
         Command::ShareQrCode,
         // Seen once, on a new profile.

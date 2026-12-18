@@ -482,27 +482,6 @@ impl Shell {
         cx.notify();
     }
 
-    /// Goes to `tab` and lays the layer that captures over its page, as
-    /// its menu asks.
-    pub(super) fn capture_tab(&mut self, tab: TabId, cx: &mut Context<Self>) {
-        self.session.activate(tab);
-        self.start_capture(cx);
-    }
-
-    /// Goes to `tab` and shows the QR code of its address, as its menu
-    /// asks.
-    pub(super) fn share_tab_as_qr_code(&mut self, tab: TabId, cx: &mut Context<Self>) {
-        self.session.activate(tab);
-        let showing = self
-            .capturing
-            .qr
-            .as_ref()
-            .is_some_and(|qr| qr.showing && qr.tab == tab);
-        if !showing {
-            self.toggle_qr_code(cx);
-        }
-    }
-
     /// What is drawn over the page in view to capture it and share it: the
     /// layer, the card of the capture, the card of the QR code. What is
     /// for a tab no longer in view, or a page gone elsewhere, goes.

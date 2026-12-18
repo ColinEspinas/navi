@@ -442,6 +442,7 @@ fn command_icon(command: Command) -> IconName {
         Command::ReaderView => IconName::Article,
         Command::TranslatePage => IconName::Translate,
         Command::InstallSiteAsApp => IconName::Monitor,
+        Command::KeepSiteAwake => IconName::Sun,
         Command::ShowApps => IconName::Cube,
         Command::CapturePage => IconName::Camera,
         Command::ShareQrCode => IconName::ShareNetwork,

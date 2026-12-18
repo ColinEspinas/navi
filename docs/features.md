@@ -81,7 +81,7 @@ version see the [README](../README.md); for how it is built, see
 - Folders: the pinned tabs of a space can be put in folders, which hold
   folders too, and stand for bookmarks. "New folder" (in the command bar
   and the sidebar's menu) makes one after the pinned tabs of the space;
-  "New folder with tab" in a pinned tab's menu makes one where the tab
+  "Move to" → "New folder" in a pinned tab's menu makes one where the tab
   stands, with it; "New folder with 3 tabs" in the menu of pinned tabs
   picked together makes one where the first stands, with all of them; and
   letting a pinned tab go onto another makes a folder of the two. Each way,
@@ -106,9 +106,9 @@ version see the [README](../README.md); for how it is built, see
 - Groups: the tabs that are not pinned can be put in named groups, which
   are their folders: a group's row is a folder's, with its caret, its name
   and the hairline down its tabs, and opens, closes and is renamed as a
-  folder is. A group holds tabs only. It is made with "New group with tab"
-  in a tab's menu (and the command of that name, which has no key), where
-  the tab stands; with "Group 3 tabs" in the menu of tabs picked together,
+  folder is. A group holds tabs only. It is made with "Move to" → "New
+  group" in a tab's menu (and the command "New group with tab", which has
+  no key), where the tab stands; with "Group 3 tabs" in the menu of tabs picked together,
   where the first stands, all of them in their order; by letting a tab go
   onto another, a group of the two where the second stood; or with "New
   group" in the sidebar's menu, which opens a new tab in a new group after
@@ -199,7 +199,7 @@ version see the [README](../README.md); for how it is built, see
   pages as they were. "New space" and "Rename space" ask for a name, an icon
   and a colour; "Delete space" closes the space's tabs, asking first when it
   has some, and they can be reopened as any closed tab. A window keeps its
-  last space. A tab goes to another space from its menu, or by being
+  last space. A tab goes to another space from its menu ("Move to"), or by being
   dragged onto that space's mark in the sidebar. A tab in a split asks, in
   a small menu, whether its split goes too (it arrives there whole, laid
   out as it was) or the tab alone; dragged with `Alt`, the split goes
@@ -251,7 +251,7 @@ version see the [README](../README.md); for how it is built, see
   address forgets it. Site settings turn it off for a site.
 - Web panels, as Vivaldi's and Edge's: a site kept at hand beside the
   page, whatever tab is in view. "Add this site as a panel" in the command
-  bar, "Add as panel" in a tab's menu, or the **+** under the panels adds
+  bar, or the **+** under the panels, adds
   the page in view. The panels' icons stand in a narrow strip on the right
   of the page; pressing one opens its panel in a column beside the page
   (400 pixels wide until its edge is dragged, from 320 to 720, the width
@@ -302,9 +302,9 @@ version see the [README](../README.md); for how it is built, see
   says so; one with a download under way is not moved. Saved passwords,
   history and the site permissions are the same in every space.
 - Sites a space claims: the same card has "Sites to open here", sites typed
-  with commas between them (`github.com, figma.com`), and a tab's menu has
-  "Always open github.com here" (and "Stop opening github.com here") when
-  the window has other spaces. A link of a claimed site that another program
+  with commas between them (`github.com, figma.com`), and a tab's menu has,
+  under "Move to", "Always open github.com here" (and "Stop opening
+  github.com here") when the window has other spaces. A link of a claimed site that another program
   hands over, and a new tab sent to one, open in the space that claims it;
   a site claims its subdomains, and when two spaces claim the same address,
   the one that names it most closely wins, then the first. A site is
@@ -313,10 +313,16 @@ version see the [README](../README.md); for how it is built, see
   anywhere. This is Arc's "Air Traffic Control", made simpler.
 - A tab's menu: the other button on a tab, in the sidebar or in the strip,
   opens the same kind of menu for that tab, which need not be the one in
-  view: reload it, duplicate it, pin or unpin it, add it to favorites,
-  copy its address, move it to another space, put it to sleep, close it,
-  or close every other tab that is not pinned. The tab in view is
-  duplicated with `Ctrl+Shift+K` too, as in Edge.
+  view. It holds what is done to a tab often: copy its address, duplicate
+  it, rename it; pin or unpin it, add it to favorites, split it, take it
+  out of its group, and "Move to", a sub-menu with the other spaces, a new
+  group (a new folder for a pinned tab) and its site claimed for its
+  space; mute it while its page plays, put it to sleep; close it, or close
+  every other tab that is not pinned. What cannot be done to the tab is
+  not shown. What is done now and then is in the command bar: reloading,
+  capturing, sharing as a QR code, adding as a panel, installing as an
+  app, keeping its site awake. The tab in view is duplicated with
+  `Ctrl+Shift+K` too, as in Edge.
 - A key for one tab acts on the tab pointed at, as in Arc: with the pointer
   on a tab's row in the sidebar, on a favorite or on a tab of the strip,
   the keys of "Close tab", "Duplicate tab", "Rename tab", "Pin or unpin
@@ -339,12 +345,12 @@ version see the [README](../README.md); for how it is built, see
   folder that closes is let go; the tab in view alone is no selection. The
   favorites are not picked. Nothing of it is kept. On a tab picked with
   others:
-  - Its menu is about all of them: "Reload", "Duplicate", "Pin" (or
-    "Unpin" when all are pinned), "Group 3 tabs" (or "New folder with 3
-    tabs" when all are pinned; off when they are of both kinds), "Copy
-    addresses" (one a line), "Open in
-    split view", "Add to favorites", "Move to" each other space, "Mute" (or
-    "Unmute" when all are muted), "Put to sleep", "Close 3 tabs". "Open in
+  - Its menu is about all of them: "Copy addresses" (one a line),
+    "Duplicate", "Pin" (or "Unpin" when all are pinned), "Add to
+    favorites", "Open in split view", "Group 3 tabs" (or "New folder with 3
+    tabs" when all are pinned; neither when they are of both kinds), "Move
+    to" each other space, "Mute" (or "Unmute" when all are muted), "Put to
+    sleep", "Close 3 tabs". "Open in
     split view" shows two to four tabs of one kind in a split of their
     own, in their order; more are refused with a notice. A tab that is not
     picked has its own menu, as before.
@@ -396,11 +402,12 @@ version see the [README](../README.md); for how it is built, see
   menu, puts one to sleep at once; the tab in view goes to the one after it
   first. One that would lose something stays awake, and says so.
 - A site can be kept awake: "Keep tabs awake" in its site settings, or
-  "Keep awake" in the menu of one of its tabs ("Stop keeping awake" undoes it).
+  "Keep this site awake" in the command bar, for the site of the tab in
+  view (run again, it lets the site sleep).
   Its tabs then never go to sleep by themselves, in any space or window;
   the user can still put one to sleep, and one asleep wakes as any other
   when it is gone to. It is kept with the site's other settings, in the
-  profile; a private tab's menu does not offer it.
+  profile; a private tab's site is not kept awake.
 - Tabs are archived by themselves: a tab not seen for as long as Settings →
   General → "Archive tabs after" says (never, 12 hours, a day, a week or a
   month) is closed and kept in the archive. A new profile archives after a
@@ -698,8 +705,8 @@ version see the [README](../README.md); for how it is built, see
   panel's switch turns off, **Share** saves as a `.zip` in the downloads,
   and the bin deletes. A restyle covers the site's subdomains, as any
   mod's styles do.
-- Capture: the **Capture page** command, `Ctrl+Shift+S` (`⌘⇧S` on a Mac)
-  or **Capture** in a tab's menu lays a layer over the page, dimmed, with a
+- Capture: the **Capture page** command, or `Ctrl+Shift+S` (`⌘⇧S` on a
+  Mac), lays a layer over the page, dimmed, with a
   crosshair: dragging over it marks an area, with its size in pixels beside
   it, which is captured when the button is let go. The bar at its top
   captures what of the page is in view, or the whole page from its top,
@@ -709,7 +716,7 @@ version see the [README](../README.md); for how it is built, see
   folder, listed with the downloads, then **Show** finds it in its folder;
   **Copy** puts it on the clipboard. Nothing is kept of a picture that is
   not saved, and one saved from a private tab is not listed.
-- Share as QR code: the command, or the item in a tab's menu, shows the
+- Share as QR code: the command shows the
   page's address as a QR code in a card at the page's corner, the address
   under it; **Save image** keeps it as a PNG in the Downloads folder. Only a
   web address (`http` or `https`) is shared so, and one too long for a
@@ -1023,7 +1030,10 @@ version see the [README](../README.md); for how it is built, see
   action under the highlight. In a menu the arrows move, Home and End go to
   the first and the last action, a letter goes to the next action that
   starts with it, Enter or Space takes the action and Escape closes the
-  menu. A menu closes when the window is no longer the one in front, or is
+  menu. An action with a caret opens a sub-menu beside it, when the pointer
+  rests on it or Right is pressed; Left or Escape closes it. The pointer
+  can cross other actions on its way to the sub-menu for a quarter of a
+  second without closing it. A menu closes when the window is no longer the one in front, or is
   made another size.
 - The browser's own text fields (the command bar, the find bar, the search
   of the history, what a prompt asks to be typed) have the menu of a field
@@ -1282,8 +1292,7 @@ version see the [README](../README.md); for how it is built, see
 
 ## Installed apps
 
-- "Install this site as an app" in the command bar, or **Install as app…**
-  in a tab's menu, opens a card for the site of the tab: its icon, a
+- "Install this site as an app" in the command bar opens a card for the site of the tab: its icon, a
   **Name** field and **Separate sign-ins**, then **Install**. Private tabs
   and the browser's own pages cannot be installed. The name offered is the
   web app manifest's `name` (or `short_name`), else the page's title. The

@@ -323,6 +323,7 @@ impl Shell {
             about: About::Tab(tab),
             at,
             highlighted: None,
+            sub: None,
         });
     }
 

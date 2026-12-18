@@ -206,6 +206,9 @@ pub enum Command {
     /// Offers to install the site of the page in view as an app: one that
     /// opens in a window of its own, from the system's menu of programs.
     InstallSiteAsApp,
+    /// Keeps the tabs of the site in view from sleeping by themselves, or
+    /// lets them sleep again when they were kept awake.
+    KeepSiteAwake,
     /// Shows the installed apps, on a page of their own.
     ShowApps,
     /// Keeps the page in view as a picture: an area of it drawn over it,
@@ -358,6 +361,7 @@ impl Command {
         Command::AddPageToNotes,
         Command::ExportNotes,
         Command::InstallSiteAsApp,
+        Command::KeepSiteAwake,
         Command::ShowApps,
         Command::OpenSettings,
         Command::ShowSiteSettings,
@@ -402,9 +406,8 @@ impl Command {
             | ZoomOut | ResetZoom | Print | CapturePage | ShareQrCode | FindInPage | FindNext
             | FindPrevious | ReaderView | TranslatePage | RestyleSite | PictureInPicture
             | FillPassword | GoToPrompt | ViewSource | ToggleBlocking | ShowBlocking
-            | ShowSiteSettings | ForgetSite | InstallSiteAsApp | AddWebPanel | AddPageToNotes => {
-                CommandGroup::Page
-            }
+            | ShowSiteSettings | ForgetSite | InstallSiteAsApp | KeepSiteAwake | AddWebPanel
+            | AddPageToNotes => CommandGroup::Page,
             NewPrivateWindow | NewMiniWindow | OpenInSpace | SplitView | UnsplitView
             | ToggleSidebar | FocusNextArea | FocusPreviousArea | FocusSidebar
             | ToggleFullScreen | ToggleChat | ShowCommands => CommandGroup::Window,
@@ -499,6 +502,7 @@ impl Command {
             Command::ReaderView => "Reader view",
             Command::TranslatePage => "Translate page",
             Command::InstallSiteAsApp => "Install this site as an app",
+            Command::KeepSiteAwake => "Keep this site awake",
             Command::ShowApps => "Apps",
             Command::CapturePage => "Capture page",
             Command::ShareQrCode => "Share as QR code",

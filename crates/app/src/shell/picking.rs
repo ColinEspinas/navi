@@ -130,6 +130,7 @@ impl Shell {
             about: About::Tabs(tabs),
             at,
             highlighted: None,
+            sub: None,
         });
         true
     }

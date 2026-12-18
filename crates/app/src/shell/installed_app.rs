@@ -462,6 +462,7 @@ impl Shell {
                 vec![Item::new("Uninstall…", Action::UninstallApp)],
             ],
             highlighted: None,
+            sub: None,
         });
         self.settle(window, cx);
     }

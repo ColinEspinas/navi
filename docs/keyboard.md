@@ -187,7 +187,9 @@ a built-in page). No browser command takes them there.
 The menus the browser draws (on Windows and Linux) open with their first
 action chosen. `Up`, `Down`, `Home` and `End` move, a letter goes to the
 next action that starts with it, `Enter` or `Space` does it, `Escape` closes
-the menu and gives the keys back to where they were. No menu has a submenu.
+the menu and gives the keys back to where they were. `Right` opens the
+sub-menu of the action chosen, its first action chosen; `Left` or
+`Escape` closes it, back to that action.
 
 ## Controls
 
