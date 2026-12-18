@@ -1,7 +1,7 @@
 //! The page of the saved sessions: each with its name, what it holds and
 //! when it was saved, the first of its tabs, and what can be done with it:
-//! open it in a new space or in the one shown, or delete it. See
-//! [`browser_core::saved_sessions`].
+//! open it in a new space or in the one shown, name it anew in its card,
+//! or delete it. See [`browser_core::saved_sessions`].
 //!
 //! The page shows what the shell gives it, and changes nothing itself:
 //! each button asks the shell.
@@ -17,15 +17,20 @@ use browser_core::{
 };
 use fndn::{
     ActiveTheme as _, Button, ButtonSize, ButtonVariant, Card, CardBody, CardFooter, EmptyState,
-    EmptyStateSize, Icon, IconName, PageHeader, Shape, tokens,
+    EmptyStateSize, Icon, IconName, PageHeader, Shape, TextField, focus_ring, tokens,
 };
 use gpui::{
-    AnyElement, App, Image, IntoElement, ObjectFit, ParentElement as _, RenderOnce, SharedString,
-    Styled as _, StyledImage as _, Window, div, img, px,
+    AnyElement, App, Entity, FontWeight, Image, InteractiveElement as _, IntoElement, ObjectFit,
+    ParentElement as _, RenderOnce, SharedString, Styled as _, StyledImage as _, Window, div, img,
+    px,
 };
 use std::sync::Arc;
 
 const SITE_ICON: f32 = 16.;
+/// How far the field a name is typed in reaches out on each side of the
+/// title it stands for, its text where the title's was: fndn's inline
+/// editable's 6px.
+const EDIT_INSET: f32 = 6.;
 /// How many tabs of a session its card lists: the others are counted.
 const TABS_LISTED: usize = 5;
 
@@ -36,6 +41,11 @@ pub enum SessionsAsk {
     Open(SavedSessionId, OpenInto),
     /// Ask whether to delete this session, and delete it.
     Delete(SavedSessionId),
+    /// Have the user name this session anew, in its card.
+    Rename(SavedSessionId),
+    /// The user is done naming the session anew: keep the name typed, or
+    /// leave it as it was.
+    Renamed { keep: bool },
 }
 
 /// A session as the page shows it, with the icons of its tabs' sites.
@@ -52,6 +62,8 @@ pub struct SessionsPage {
     clock: Clock,
     /// The window has spaces to open a session in: a private one has not.
     spaces: bool,
+    /// The session being named anew, and the field its name is typed in.
+    renaming: Option<(SavedSessionId, Entity<TextField>)>,
     on_intent: IntentHandler,
 }
 
@@ -66,8 +78,79 @@ impl SessionsPage {
             sessions,
             clock,
             spaces,
+            renaming: None,
             on_intent,
         }
+    }
+
+    /// The session `id` is being named anew in `field`.
+    pub fn renaming(mut self, renaming: Option<(SavedSessionId, Entity<TextField>)>) -> Self {
+        self.renaming = renaming;
+        self
+    }
+
+    /// The head of the card of a session being named anew: where its title
+    /// was, the field its name is typed in, in the title's type and place,
+    /// as fndn's inline editable has it. Enter keeps the name, Escape
+    /// leaves it as it was, and a press anywhere else keeps it.
+    fn renaming_header(
+        &self,
+        field: Entity<TextField>,
+        about: String,
+        cx: &App,
+    ) -> impl IntoElement {
+        let colors = cx.theme().colors();
+        let (keys, away) = (self.on_intent.clone(), self.on_intent.clone());
+        let done = |keep| Intent::PutAside(SessionsAsk::Renamed { keep });
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(tokens::SPACE_2))
+            .py(px(10.))
+            .px(px(tokens::SPACE_3))
+            .border_b_1()
+            .border_color(colors.line)
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(tokens::TEXT_SM))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(colors.ink)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            // Its end keeps clear of what is beside it, ring and all.
+                            .ml(px(-EDIT_INSET))
+                            .mr(px(tokens::SPACE_1))
+                            .px(px(EDIT_INSET))
+                            .rounded(px(tokens::RADIUS_CHIP))
+                            .bg(colors.surface)
+                            .shadow(focus_ring(colors.accent, colors.accent_tint))
+                            .cursor_text()
+                            .on_key_down(move |event, window, cx| {
+                                let keep = match event.keystroke.key.as_str() {
+                                    "enter" => true,
+                                    "escape" => false,
+                                    _ => return,
+                                };
+                                cx.stop_propagation();
+                                keys(done(keep), window, cx);
+                            })
+                            .on_mouse_down_out(move |_, window, cx| away(done(true), window, cx))
+                            .child(field),
+                    ),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .text_size(px(tokens::TEXT_XS))
+                    .text_color(colors.ink_2)
+                    .child(about),
+            )
     }
 
     /// What a button asks the shell for.
@@ -172,13 +255,23 @@ impl SessionsPage {
         }
         .child(div().flex_1())
         .child(
+            button("rename-session", "Rename", ButtonVariant::Ghost)
+                .on_click(self.send(Intent::PutAside(SessionsAsk::Rename(saved.id)))),
+        )
+        .child(
             button("delete-session", "Delete", ButtonVariant::Ghost)
                 .on_click(self.send(Intent::PutAside(SessionsAsk::Delete(saved.id)))),
         );
-        Card::new()
-            .title(saved.name.clone())
-            .description(about)
-            .children(listed)
+        let renaming = self
+            .renaming
+            .as_ref()
+            .filter(|(id, _)| *id == saved.id)
+            .map(|(_, field)| field.clone());
+        let card = match renaming {
+            Some(field) => Card::new().child(self.renaming_header(field, about, cx)),
+            None => Card::new().title(saved.name.clone()).description(about),
+        };
+        card.children(listed)
             .children(more)
             .child(footer)
             .into_any_element()

@@ -192,7 +192,14 @@ impl Profile {
     pub fn save_session(&self, session: &Session, window: Option<WindowPlacement>) {
         let mut snapshot = session.snapshot();
         snapshot.window = window;
-        self.save("session.json", &snapshot);
+        self.save_session_snapshot(&snapshot);
+    }
+
+    /// Saves a session taken already, with where its window was: that of
+    /// the main window as it closed, see
+    /// [`crate::browser::Browser::keep_closed_window`].
+    pub fn save_session_snapshot(&self, snapshot: &SessionSnapshot) {
+        self.save("session.json", snapshot);
     }
 
     /// Where the main window was when its session was last saved, for it to
@@ -439,6 +446,45 @@ mod tests {
         assert_eq!(profile.kept_storages(), None);
         // Left where it is, for the session to be loaded from.
         assert!(folder.path().join("session.json").is_file());
+    }
+
+    #[test]
+    fn a_main_window_closed_before_a_quit_comes_back_as_the_settings_say() {
+        use browser_core::{Placement, closed_window::ClosedWindow};
+        let folder = tempfile::tempdir().expect("folder");
+        let profile = Profile::at(folder.path().to_path_buf(), true).expect("profile");
+        let mut session = Session::new();
+        let pinned = session.open("https://pinned.example/", Placement::End, true);
+        session.pin(pinned);
+        session.open("https://a.example/", Placement::End, true);
+        let mut closed = ClosedWindow::of(&session, 1_000).expect("kept");
+        let placement = WindowPlacement {
+            display: None,
+            x: 10.,
+            y: 20.,
+            width: 800.,
+            height: 600.,
+            maximized: false,
+        };
+        closed.snapshot.window = Some(placement.clone());
+        profile.save_session_snapshot(&closed.snapshot);
+        // The next start, the browser having quit from the window left.
+        let urls = |session: Session| -> Vec<String> {
+            session
+                .tabs()
+                .iter()
+                .map(|tab| tab.url().to_string())
+                .collect()
+        };
+        assert_eq!(
+            urls(profile.load_session(true, TabIds::new())),
+            ["https://pinned.example/", "https://a.example/"]
+        );
+        assert_eq!(
+            urls(profile.load_session(false, TabIds::new())),
+            ["https://pinned.example/"]
+        );
+        assert_eq!(profile.window_placement(), Some(placement));
     }
 
     #[test]

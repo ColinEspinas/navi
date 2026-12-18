@@ -353,6 +353,15 @@ version see the [README](../README.md); for how it is built, see
   current address) that opens addresses, searches, switches to open tabs,
   returns to visited pages and runs the commands it is given the name of.
   Bangs such as `!w`, `!gh`, `!mdn` are resolved locally.
+- What was closed, in the command bar, as in Chrome and Arc: with nothing
+  typed it lists first the main window when it was closed while another
+  stayed open ("Window · 4 tabs", its spaces' names beside it), then the
+  last tabs closed in the window, three rows at most, each marked
+  "Recently closed". What is typed finds
+  them too, after the open tabs: a tab by its name, title or address, the
+  window by "window" or its spaces' names. Choosing one reopens that one,
+  where it was, as `Ctrl+Shift+T` reopens the last. A private window keeps
+  none of its closed tabs, so none is ever offered.
 - A command palette (`Ctrl+Shift+P`): the command bar listing every command
   with its chord, the browser's first, then those the mods give and the
   entries they add, each with its mod's name, found by its title, its
@@ -389,7 +398,12 @@ version see the [README](../README.md); for how it is built, see
   window or an app's), the history page's "Recently closed" list, or a link
   that opens the main window again brings it back whole: its spaces, their
   tabs, the favorites, the space shown, whatever Settings say of restoring
-  tabs at a start. Private, mini and app windows are never kept. The main
+  tabs at a start. Should the browser quit from the window left, the next
+  start opens the main window as a quit from it would have: with its tabs
+  or with its pinned tabs and favorites alone, as "Reopen tabs" says. Its
+  session is written to the profile as it closes, so that holds after a
+  crash too; only within the same run does it come back whole whatever the
+  setting says. Private, mini and app windows are never kept. The main
   window is the only one that keeps tabs: there is no second normal window
   yet, so that is the window there is to reopen.
 - Saved sessions, as in Vivaldi or OneTab: "Save tabs as session…" in the
@@ -401,8 +415,9 @@ version see the [README](../README.md); for how it is built, see
   last saved first, with their tab count and when they were saved, to open
   one in a new space (a space per space saved) or in the space shown, its
   tabs asleep but the first; or to delete one, after asking. `about:sessions`
-  ("Saved sessions" in the command bar) shows them with their tabs, to open
-  or delete. They are kept in the profile's `sessions.json`, written at
+  ("Saved sessions" in the command bar) shows them with their tabs, to open,
+  rename or delete: "Rename" turns the card's title into a field, Enter or
+  a click away keeps the name typed, Escape leaves it as it was. They are kept in the profile's `sessions.json`, written at
   once, and clearing browsing data leaves them, as bookmarks are left. A
   private window can open one among its tabs, but saves none.
 - Clear browsing data (`Ctrl+Shift+Delete`, `Cmd+Shift+Backspace` on

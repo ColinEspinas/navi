@@ -53,9 +53,15 @@ impl Browser {
     }
 
     /// The main window closed while another window stays open: it is kept
-    /// to be reopened whole, in place of one kept before.
+    /// to be reopened whole, in place of one kept before. It is written to
+    /// the profile as the session at once: the browser may quit from the
+    /// window left, and the next start then brings it back as a quit from
+    /// the main window would, with its tabs or with its pinned tabs alone
+    /// as the settings say. Only within this run does it come back whole
+    /// whatever they say.
     pub fn keep_closed_window(&mut self, closed: ClosedWindow, cx: &mut Context<Self>) {
         log::info!("the main window closed with {} tab(s)", closed.tab_count());
+        self.profile.save_session_snapshot(&closed.snapshot);
         self.put_aside.closed_window = Some(closed);
         cx.notify();
     }

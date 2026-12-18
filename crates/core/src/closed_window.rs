@@ -3,7 +3,9 @@
 //! The main window is the one window whose tabs are kept: closed while
 //! another window stays open, a private one or a mini window, it is kept
 //! here with its spaces and their tabs as they were, and comes back so,
-//! whatever the settings say of the tabs a start brings back. A private
+//! whatever the settings say of the tabs a start brings back. Its session
+//! is the profile's too: should the browser quit before it is reopened,
+//! the next start brings it back as after any quit, as they say. A private
 //! window, a mini window and an app's window are never kept: nothing of
 //! them is.
 

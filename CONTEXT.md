@@ -11,7 +11,7 @@ The browser's own interface: everything in the window that is not a page.
 _Avoid_: chrome, UI, frontend
 
 **Main window**:
-The window the browser starts with, whose **Session** is kept and comes back at the next start. With it closed and another window open, the next link given to the browser opens a main window again, and it is kept until then: that link, `Ctrl+Shift+T` from the other window or the history page's "Recently closed" bring it back whole. It is the one window that is ever reopened so.
+The window the browser starts with, whose **Session** is kept and comes back at the next start. With it closed and another window open, the next link given to the browser opens a main window again, and it is kept until then: that link, `Ctrl+Shift+T` from the other window or the history page's "Recently closed" bring it back whole. Should the browser quit before, the next start opens it as a quit from it would have, as the setting to reopen tabs says. It is the one window that is ever reopened so.
 _Avoid_: first window, primary window
 
 **Private window**:
@@ -248,7 +248,7 @@ A short prefix such as `!w` that sends a search to a particular search engine. T
 _Avoid_: keyword search, shortcut
 
 **Suggestion**:
-One row the command bar offers for the text typed: go to its destination, switch to an open tab, return to a page visited before, or run a command.
+One row the command bar offers for the text typed: go to its destination, switch to an open tab, reopen a tab or the **Main window** that was closed, return to a page visited before, or run a command.
 _Avoid_: completion, result, autocomplete
 
 **Search suggestion**:
@@ -271,7 +271,7 @@ The bar that floats over a corner of the page while the user looks for a text in
 _Avoid_: search bar, find box, find toolbar
 
 **Notice**:
-A few words told for a moment over a corner of the page about what was just done: the page's new zoom, that its address was copied, or that a download began or ended.
+A few words told for a moment over a corner of the page about what was just done: the page's new zoom, that its address was copied, or that a download began or ended. When what was done closed the tab it is told over, it is told over what is in view in its place, a **Built-in page** among them.
 _Avoid_: toast, badge, snackbar
 
 **Capture**:
