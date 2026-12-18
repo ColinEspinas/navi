@@ -655,6 +655,78 @@ async fn run_call(call: &Call, tools: &mut impl Tools) -> ToolResult {
     }
 }
 
+/// The model of the small requests made beside the chat: the quickest of
+/// the [`MODELS`].
+pub const QUICK_MODEL: &str = "claude-haiku-5-5";
+
+/// A request of one message and no tools, for a short answer: what the
+/// helpers beside the chat ask (see `crate::helpers`). Nothing is cached:
+/// each is asked once.
+pub fn one_shot_request(system: &str, text: &str, max_tokens: u32, key: &str) -> HttpRequest {
+    let body = json!({
+        "model": QUICK_MODEL,
+        "max_tokens": max_tokens,
+        "stream": true,
+        "system": [{ "type": "text", "text": system }],
+        "messages": [{ "role": "user", "content": [{ "type": "text", "text": text }] }],
+    });
+    HttpRequest {
+        headers: vec![
+            ("content-type".to_string(), "application/json".to_string()),
+            ("x-api-key".to_string(), key.to_string()),
+            ("anthropic-version".to_string(), VERSION.to_string()),
+        ],
+        body: serde_json::to_vec(&body).unwrap_or_default(),
+    }
+}
+
+/// Sends a request made by [`one_shot_request`], and gives the text of its
+/// answer, or why there is none, as the user is told.
+pub async fn ask_once(
+    transport: &mut impl Transport,
+    request: HttpRequest,
+) -> Result<String, String> {
+    let mut pieces = transport.send(request);
+    let mut sse = Sse::default();
+    let mut reply = Reply::default();
+    let mut error_body = Vec::new();
+    let mut ended = Err("The answer stopped.".to_string());
+    while let Some(piece) = pieces.next().await {
+        match piece {
+            Piece::Received(200, bytes) => {
+                for event in sse.feed(&bytes) {
+                    reply.take(&event);
+                }
+            }
+            Piece::Received(_, bytes) => {
+                if error_body.len() < ERROR_KEPT {
+                    error_body.extend_from_slice(&bytes);
+                }
+            }
+            Piece::Ended(result) => {
+                ended = result;
+                break;
+            }
+        }
+    }
+    match ended {
+        Ok(200) => {}
+        Ok(status) => return Err(Failure::of_answer(status, &error_body).said()),
+        Err(_) => return Err(Failure::Network.said()),
+    }
+    let answer = reply.finish().map_err(|failure| failure.said())?;
+    if answer.stop_reason == "refusal" {
+        return Err("Claude declined to answer this.".into());
+    }
+    Ok(answer
+        .content
+        .iter()
+        .filter(|block| block["type"] == "text")
+        .filter_map(|block| block["text"].as_str())
+        .collect::<Vec<_>>()
+        .join(""))
+}
+
 /// One turn of the conversation, from the user's message, already asked,
 /// until Claude is done: each answer streamed and told to `heard`, the
 /// tools it calls carried out, what they answered sent back. The turn's
@@ -1178,6 +1250,41 @@ mod tests {
             })
         );
         assert_eq!(conversation.borrow().messages().len(), 4);
+    }
+
+    #[test]
+    fn a_one_shot_request_has_no_tools_and_gives_the_answer_s_text() {
+        let mut transport = Recorded {
+            answers: vec![streamed(ENDS)],
+            sent: Vec::new(),
+        };
+        let request = one_shot_request("Be brief.", "Hello", 300, "sk-ant-x");
+        assert!(
+            request
+                .headers
+                .contains(&("x-api-key".to_string(), "sk-ant-x".to_string()))
+        );
+        let answer = futures::executor::block_on(ask_once(&mut transport, request));
+        assert_eq!(answer, Ok("It is the example page.".to_string()));
+        let sent = &transport.sent[0];
+        assert_eq!(sent["model"], QUICK_MODEL);
+        assert_eq!(sent["max_tokens"], 300);
+        assert!(sent.get("tools").is_none());
+        assert_eq!(sent["system"][0]["text"], "Be brief.");
+        assert_eq!(sent["messages"][0]["content"][0]["text"], "Hello");
+        assert!(
+            !String::from_utf8_lossy(&serde_json::to_vec(sent).expect("JSON")).contains("sk-ant")
+        );
+        // An answer that never came is told plainly.
+        let mut transport = Recorded {
+            answers: Vec::new(),
+            sent: Vec::new(),
+        };
+        let answer = futures::executor::block_on(ask_once(
+            &mut transport,
+            one_shot_request("s", "t", 10, "k"),
+        ));
+        assert_eq!(answer, Err(Failure::Network.said()));
     }
 
     #[test]

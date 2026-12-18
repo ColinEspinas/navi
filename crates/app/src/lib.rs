@@ -37,6 +37,7 @@ mod failed_page;
 mod favorites_grid;
 mod feed_fetch;
 mod find_bar;
+mod helpers;
 mod history_page;
 mod keys;
 mod link_drop;

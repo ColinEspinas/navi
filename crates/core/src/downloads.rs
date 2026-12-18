@@ -518,6 +518,23 @@ impl Downloads {
         }
     }
 
+    /// The file of a saved download was given another name: it is at
+    /// `path` now. `false` for a download that is not saved.
+    pub fn renamed(&mut self, id: DownloadId, path: PathBuf) -> bool {
+        match self
+            .list
+            .iter_mut()
+            .find(|download| download.id == id && download.state == DownloadState::Saved)
+        {
+            Some(download) => {
+                download.path = path;
+                download.gone = false;
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Forgets one download that has ended. Its file stays. One that is
     /// under way is not forgotten: it is to be stopped first.
     pub fn forget(&mut self, id: DownloadId) {
@@ -712,6 +729,23 @@ mod tests {
             .next()
             .map(Download::status)
             .unwrap_or_default()
+    }
+
+    #[test]
+    fn only_a_saved_download_is_renamed() {
+        let mut downloads = receiving(1, "IMG_2381.pdf");
+        assert!(!downloads.renamed(1, directory().join("Invoice.pdf")));
+        downloads.end(1, DownloadState::Saved);
+        assert!(downloads.renamed(1, directory().join("Invoice.pdf")));
+        assert_eq!(
+            downloads.iter().next().map(Download::name),
+            Some("Invoice.pdf".into())
+        );
+        let kept = Downloads::restore(downloads.snapshot());
+        assert_eq!(
+            kept.iter().next().map(Download::name),
+            Some("Invoice.pdf".into())
+        );
     }
 
     #[test]

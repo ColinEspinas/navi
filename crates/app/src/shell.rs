@@ -132,6 +132,7 @@ mod clearing;
 mod compact;
 mod favorites;
 mod folders;
+mod helping;
 mod hovering;
 mod importing;
 mod installed_app;
@@ -372,6 +373,8 @@ pub enum Intent {
     ForgetDownload(browser_core::downloads::DownloadId),
     /// Forget the downloads that have ended.
     ClearDownloads,
+    /// Take or leave what a Claude helper offers.
+    Helper(crate::helpers::HelperAsk),
     /// Forget this visited page.
     ForgetVisited(String),
     /// The user answered a page that asked for permission.
@@ -692,6 +695,8 @@ pub struct Shell {
     reading: reader::Reading,
     /// The languages of the pages, and those translated.
     translating: translation::Translating,
+    /// What the Claude helpers wait on and offer in this window.
+    helping: helping::Helping,
     /// The views mods add to the sidebar.
     mod_views: Entity<ModViews>,
     /// The views mods add to the new tab page.
@@ -1013,6 +1018,7 @@ impl Shell {
             mini: mini::Mini::new(kind, app),
             web_panels: web_panels::WebPanelsUi::default(),
             translating: translation::Translating::default(),
+            helping: helping::Helping::default(),
         };
         if shell.session.active().is_none()
             || matches!(kind, WindowKind::Private | WindowKind::Mini)
@@ -1260,6 +1266,10 @@ impl Shell {
                     self.session.keep(peek);
                 }
                 self.bar = None;
+            }
+            Command::SummarizePeek => {
+                self.bar = None;
+                self.summarize_peek(cx);
             }
             Command::ReopenClosedTab => {
                 self.session.reopen_closed();
@@ -1560,6 +1570,7 @@ impl Shell {
                     .update(cx, |browser, cx| browser.forget_downloads(None, cx));
                 self.downloads_forgotten(cx);
             }
+            Intent::Helper(asked) => self.on_helper(asked, cx),
             Intent::ForgetBlockingCounts => self
                 .browser
                 .update(cx, |browser, cx| browser.forget_blocking_counts(cx)),
@@ -1735,6 +1746,7 @@ impl Shell {
                 let Begun::New(begun) = begun else {
                     return;
                 };
+                self.note_download_source(download.0, tab, cx);
                 if let Some(name) = begun {
                     tell(self, format!("Downloading {name}"), cx);
                 }
@@ -1782,6 +1794,7 @@ impl Shell {
                 if let Some(said) = said {
                     tell(self, said, cx);
                 }
+                self.offer_download_name(download.0, cx);
             }
         }
         cx.notify();
@@ -1967,6 +1980,7 @@ impl Shell {
         self.restyle_page_event(tab, &event);
         self.reader_page_event(tab, &event, cx);
         self.translation_page_event(tab, &event, cx);
+        self.helping_page_event(tab, &event);
         if self.login_event(tab, private, &event, window, cx)
             || self.form_event(tab, private, &event, window, cx)
         {
@@ -1987,6 +2001,7 @@ impl Shell {
                         .update(cx, |browser, cx| browser.record_title(&url, &title, cx));
                 }
                 self.session.update(tab, PageUpdate::Title(title));
+                self.tidy_tab_title(tab, cx);
                 self.views_follow_window(cx);
             }
             PageEvent::Url(new_url) => {
@@ -1995,6 +2010,7 @@ impl Shell {
                         .update(cx, |browser, cx| browser.record_visit(&new_url, now(), cx));
                 }
                 self.session.update(tab, PageUpdate::Url(new_url));
+                self.tidy_tab_title(tab, cx);
                 self.views_follow_window(cx);
             }
             PageEvent::Load {
@@ -4548,6 +4564,8 @@ impl Render for Shell {
             Peeked {
                 face: TabFace::of(peek, None, shared.icons()),
                 site: address::site_of(peek.url()).to_string().into(),
+                summary: self.peek_summary(peek.id()),
+                summarize: shared.settings().claude_helpers.summarize_links && !peek.is_private(),
                 body: PageArea::new(
                     site_content(peek, notice.take(), pending),
                     on_peek_area.clone(),

@@ -145,6 +145,9 @@ pub struct Settings {
     pub chat_model: Option<String>,
     /// The prompts the user saved, offered when they type `/` in the chat.
     chat_prompts: Vec<SavedPrompt>,
+    /// The small things Claude does for the user beside the chat, each off
+    /// unless they turn it on.
+    pub claude_helpers: ClaudeHelpers,
     /// Whether the browser offers to save an address the user sends in a
     /// form.
     pub offer_saving_addresses: bool,
@@ -207,11 +210,26 @@ impl Default for Settings {
             chat_with_key: false,
             chat_model: None,
             chat_prompts: Vec::new(),
+            claude_helpers: ClaudeHelpers::default(),
             offer_saving_addresses: true,
             offer_saving_cards: true,
             clear_on_quit: ClearOnQuit::default(),
         }
     }
+}
+
+/// The small things Claude does beside the chat, through the chat's way to
+/// it (the user's Claude Code, or their API key). Each sends something to
+/// Anthropic, so each is off until the user turns it on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct ClaudeHelpers {
+    /// A tab whose page has a long title is given a short name of it.
+    pub tidy_tab_titles: bool,
+    /// A download with a name that says nothing is offered a better one.
+    pub name_downloads: bool,
+    /// A peek can be summed up in three points.
+    pub summarize_links: bool,
 }
 
 /// What the user chose of one mod beyond its switch.

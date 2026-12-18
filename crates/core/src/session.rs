@@ -104,6 +104,9 @@ pub struct Tab {
     /// What the user named the tab, shown in place of its page's title
     /// until they take it back: see [`Session::rename_tab`].
     name: Option<String>,
+    /// The name was given by Claude, from a long title, and not by the
+    /// user: see [`Session::tidy_tab_name`].
+    tidied: bool,
     opener: Option<TabId>,
     /// Where a pinned tab was pinned: none for a tab that is not. A
     /// favorite keeps its address here too.
@@ -174,6 +177,7 @@ impl Tab {
             id,
             title: String::new(),
             name: None,
+            tidied: false,
             opener,
             pinned: None,
             favorite: false,
@@ -215,6 +219,17 @@ impl Tab {
     /// The name the user gave the tab, if they gave it one.
     pub fn name(&self) -> Option<&str> {
         self.name.as_deref()
+    }
+
+    /// The tab whose page opened this one, if a page did.
+    pub fn opener(&self) -> Option<TabId> {
+        self.opener
+    }
+
+    /// Whether the tab's name was given by Claude from a long title, as the
+    /// user asked in the settings, and not by the user.
+    pub fn is_tidied(&self) -> bool {
+        self.tidied && self.name.is_some()
     }
 
     /// What the tab is listed as: the name the user gave it, or else what
@@ -318,6 +333,7 @@ impl Tab {
             url: self.url.clone(),
             title: self.title.clone(),
             name: self.name.clone(),
+            tidied: self.is_tidied(),
             pinned: self.is_pinned(),
             pinned_at: self.pinned.clone(),
             seen_at: self.seen_at,
@@ -371,6 +387,7 @@ struct ClosedTab {
     url: String,
     title: String,
     name: Option<String>,
+    tidied: bool,
     /// Where it was among the tabs of its space.
     position: usize,
     pinned: Option<PinnedAddress>,
@@ -635,6 +652,9 @@ pub struct TabSnapshot {
     /// named has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// The name was given by Claude from a long title, not by the user.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tidied: bool,
     /// A session saved before tabs could be pinned has none that is.
     #[serde(default)]
     pub pinned: bool,
@@ -847,6 +867,7 @@ impl Session {
             });
             tab.title = saved.title;
             tab.name = saved.name.as_deref().and_then(tab_name);
+            tab.tidied = saved.tidied;
             tab.seen_at = saved.seen_at;
         }
         id
@@ -1268,6 +1289,7 @@ impl Session {
             url: tab.url,
             title: tab.title,
             name: tab.name,
+            tidied: tab.tidied,
             position,
             pinned: tab.pinned,
             place,
@@ -1319,6 +1341,7 @@ impl Session {
         if let Some(tab) = self.tab_mut(id) {
             tab.title = closed.title.clone();
             tab.name = closed.name.clone();
+            tab.tidied = closed.tidied;
             tab.pinned = closed.pinned.clone();
         }
         // Brought back among its kind, it may have landed in a split.
@@ -1365,6 +1388,7 @@ impl Session {
         }
         if let Some(tab) = self.tab_mut(id) {
             tab.name = tab_name(name);
+            tab.tidied = false;
         }
     }
 
@@ -1373,7 +1397,27 @@ impl Session {
     pub fn reset_tab_name(&mut self, id: TabId) {
         if let Some(tab) = self.tab_mut(id) {
             tab.name = None;
+            tab.tidied = false;
         }
+    }
+
+    /// Gives a tab a short name Claude made of its page's long title, as
+    /// the user asked in the settings: it is listed by it as by a name of
+    /// their own, which it never takes the place of. A private tab, a
+    /// favorite and a peek are not named so. `None` takes back such a
+    /// name, and only such a name.
+    pub fn tidy_tab_name(&mut self, id: TabId, name: Option<&str>) {
+        if self.peeked_from(id).is_some() {
+            return;
+        }
+        let Some(tab) = self.tab_mut(id) else {
+            return;
+        };
+        if tab.private || tab.favorite || (tab.name.is_some() && !tab.tidied) {
+            return;
+        }
+        tab.name = name.and_then(tab_name);
+        tab.tidied = tab.name.is_some();
     }
 
     /// Pins a tab: it goes after the tabs of its space that are pinned
@@ -2760,6 +2804,7 @@ mod tests {
             url: url.into(),
             title: String::new(),
             name: None,
+            tidied: false,
             pinned,
             pinned_at: None,
             seen_at: None,
@@ -4067,6 +4112,37 @@ mod tests {
         session.rename_tab(tabs[0], "Mail");
         session.rename_tab(tabs[0], "   ");
         assert_eq!(session.tab(tabs[0]).and_then(Tab::name), None);
+    }
+
+    #[test]
+    fn a_tidied_name_never_takes_a_user_s_place_and_is_kept_as_tidied() {
+        let (mut session, tabs) = session_of(&["https://a.example", "https://b.example"]);
+        session.tidy_tab_name(tabs[0], Some("Gmail inbox"));
+        let tab = session.tab(tabs[0]).expect("the tab");
+        assert_eq!((tab.label(), tab.is_tidied()), ("Gmail inbox", true));
+        // Another tidied name may follow it, and none takes it back.
+        session.tidy_tab_name(tabs[0], Some("Gmail thread"));
+        assert_eq!(session.tab(tabs[0]).map(Tab::label), Some("Gmail thread"));
+        // The user's own name is never replaced.
+        session.rename_tab(tabs[1], "Mine");
+        session.tidy_tab_name(tabs[1], Some("Not mine"));
+        session.tidy_tab_name(tabs[1], None);
+        let tab = session.tab(tabs[1]).expect("the tab");
+        assert_eq!((tab.label(), tab.is_tidied()), ("Mine", false));
+        // Saved and brought back, it is still told apart.
+        let restored = Session::restore(session.snapshot());
+        let tidied: Vec<bool> = restored.tabs().iter().map(Tab::is_tidied).collect();
+        assert_eq!(tidied, [true, false]);
+        // Renamed or reset by the user, it is theirs.
+        session.rename_tab(tabs[0], "Mail");
+        assert!(!session.tab(tabs[0]).is_some_and(Tab::is_tidied));
+        session.tidy_tab_name(tabs[0], None);
+        assert_eq!(session.tab(tabs[0]).and_then(Tab::name), Some("Mail"));
+        // A private tab is never named so.
+        let mut private = Session::private(TabIds::new());
+        let tab = private.open("https://c.example", Placement::End, true);
+        private.tidy_tab_name(tab, Some("Short"));
+        assert_eq!(private.tab(tab).and_then(Tab::name), None);
     }
 
     #[test]

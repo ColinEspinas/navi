@@ -66,6 +66,7 @@ use std::{
 };
 
 mod clearing;
+mod helping;
 pub use clearing::cleared;
 
 /// How long the browser waits, as it quits, for the icons of sites to be
