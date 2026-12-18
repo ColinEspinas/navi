@@ -45,7 +45,9 @@ plist() {
         # The application is a browser: the system offers it for web links
         # and for pages saved as files, and lists it among the browsers in
         # its settings.
-        role_keys="    <key>CFBundleURLTypes</key>
+        role_keys="    <key>CFBundleIconFile</key>
+    <string>navi</string>
+    <key>CFBundleURLTypes</key>
     <array>
         <dict>
             <key>CFBundleURLName</key>
@@ -128,6 +130,7 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks" "$app/Contents/Resources"
 
 cp "$target/navi-app" "$app/Contents/MacOS/$name"
+cp "$root/crates/app/assets/icon/navi.icns" "$app/Contents/Resources/navi.icns"
 plist "$app/Contents/Info.plist" "$name" "$identifier" no
 
 # Symbolic links inside the framework are kept as they are.

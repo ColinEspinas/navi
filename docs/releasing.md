@@ -57,3 +57,16 @@ NAVI_UPDATE_FROM=http://127.0.0.1:8796 BROWSER_PROFILE=/tmp/trying navi
 
 The browser looks half a minute after it starts, or at once from
 **Settings → General → Updates → Check now**.
+
+## The icon
+
+The packages take the icon from `crates/app/assets/icon`: `navi.ico` is
+built into `navi.exe` on Windows, `navi.icns` goes in the application on a
+Mac. Both are made from the SVG files beside them, which are the sources:
+`navi.svg`, and `navi-small.svg` for 40 pixels and less, where the grain
+would turn to noise. After changing one, make the files again and commit
+them:
+
+```sh
+cargo run --release --manifest-path tools/icons/Cargo.toml
+```
