@@ -32,6 +32,7 @@ use crate::{
     safe_mode,
     search_suggestions::SearchSuggestions,
     shell::Shell,
+    site_icons::SiteIcons,
     system,
     system_notifications::{self, Notifications},
     translation::Translations,
@@ -67,8 +68,9 @@ use std::{
 mod clearing;
 pub use clearing::cleared;
 
-/// How many site icons are kept before those of closed sites are let go.
-const ICONS_KEPT: usize = 256;
+/// How long the browser waits, as it quits, for the icons of sites to be
+/// written or deleted.
+const ICONS_WRITTEN_WITHIN: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// What the browser read of the profile before it started its engine, and
 /// goes on with.
@@ -164,10 +166,10 @@ pub struct Browser {
     /// The sites the mods have the command bar search, a plain search
     /// going to the one the settings choose.
     search: Search,
-    /// The icons of sites, as their pages reported them, by site. Kept by
-    /// site and not by tab: a page brought back by Back does not report its
-    /// icon again.
-    icons: HashMap<String, Arc<Image>>,
+    /// The icons of sites, as their pages reported them, by site, and as
+    /// the profile kept them. Kept by site and not by tab: a page brought
+    /// back by Back does not report its icon again.
+    icons: SiteIcons,
     blocking: Entity<Blocking>,
     /// Keeps the browser up to date.
     updating: Entity<Updating>,
@@ -302,6 +304,7 @@ impl Browser {
         cx.observe(&autofill, |_, _, cx| cx.notify()).detach();
         let translations =
             cx.new(|_| Translations::new(engine.clone(), profile.directory().join("translations")));
+        let (icons, icons_found) = SiteIcons::open(profile.icons_directory());
         let mut browser = Self {
             _mods_watch: mods_watch,
             history: profile.load_history(),
@@ -325,7 +328,7 @@ impl Browser {
             settings,
             engine,
             profile,
-            icons: HashMap::new(),
+            icons,
             blocking,
             updating,
             passwords,
@@ -350,6 +353,7 @@ impl Browser {
         };
         browser.give_engine_site_settings();
         browser.hear_notification_clicks(cx);
+        browser.take_in_icons(icons_found, cx);
         // The icons of the apps are small, and shown in each of their
         // windows and in their list.
         let apps = browser.profile.apps_directory();
@@ -468,8 +472,39 @@ impl Browser {
         &self.search
     }
 
-    pub fn icons(&self) -> &HashMap<String, Arc<Image>> {
+    /// The icons of sites, by site ([`address::site_of`]). One the browser
+    /// has not seen in this run is read from the profile as it is asked
+    /// for, and the windows are drawn again once it is there.
+    pub fn icons(&self) -> &SiteIcons {
         &self.icons
+    }
+
+    /// Shows the icons read from the profile as they arrive.
+    fn take_in_icons(
+        &mut self,
+        mut found: futures::channel::mpsc::UnboundedReceiver<crate::site_icons::Found>,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |browser, cx| {
+            use futures::StreamExt as _;
+            while let Some(first) = found.next().await {
+                // Those that came together are shown together.
+                let mut arrived = vec![first];
+                while let Ok(more) = found.try_recv() {
+                    arrived.push(more);
+                }
+                let shown = browser.update(cx, |browser, cx| {
+                    if browser.icons.found(arrived) {
+                        browser.visits_revision += 1;
+                        cx.notify();
+                    }
+                });
+                if shown.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     pub fn blocking(&self) -> &Entity<Blocking> {
@@ -812,33 +847,21 @@ impl Browser {
         self.visits_revision += 1;
     }
 
-    /// Keeps the icon a page of `site` reported. When there are too many,
+    /// Keeps the icon the page at `url` reported, for its site, and in the
+    /// profile, unless the page is `private`. When there are too many,
     /// those of the sites not in `open` are let go.
-    pub fn remember_icon(&mut self, site: &str, png: Vec<u8>, open: HashSet<&str>, cx: &mut App) {
-        // Each tab of a site reports its icon. The same picture is kept as
-        // it is: replacing it would blink while the new one is decoded.
-        if self
-            .icons
-            .get(site)
-            .is_some_and(|known| known.bytes() == png)
-        {
+    pub fn remember_icon(
+        &mut self,
+        url: &str,
+        png: Vec<u8>,
+        private: bool,
+        open: HashSet<&str>,
+        cx: &mut App,
+    ) {
+        let Some(dropped) = self.icons.remember(url, png, private, &open) else {
             return;
-        }
+        };
         self.visits_revision += 1;
-        let icon = Arc::new(Image::from_bytes(ImageFormat::Png, png));
-        let mut dropped: Vec<Arc<Image>> = self
-            .icons
-            .insert(site.to_string(), icon)
-            .into_iter()
-            .collect();
-        if self.icons.len() > ICONS_KEPT {
-            // Keep those of the sites still open in a tab.
-            let (kept, forgotten) = std::mem::take(&mut self.icons)
-                .into_iter()
-                .partition(|(site, _)| open.contains(site.as_str()));
-            self.icons = kept;
-            dropped.extend(HashMap::into_values(forgotten));
-        }
         for icon in dropped {
             // The toolkit keeps the decoded image until told to let go of it.
             icon.remove_asset(cx);
@@ -1490,6 +1513,7 @@ impl Browser {
     fn ending(&mut self, cx: &mut Context<Self>) {
         self.keep_partial_downloads();
         self.save();
+        self.icons.wait(ICONS_WRITTEN_WITHIN);
         self.blocking.read(cx).save();
         if std::mem::take(&mut self.restart_to_update) {
             self.updating.read(cx).start_after_quit();

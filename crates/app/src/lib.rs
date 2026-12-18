@@ -77,6 +77,7 @@ mod shell;
 mod sidebar;
 mod sidebar_folders;
 mod sign_in_prompt;
+mod site_icons;
 mod site_panel;
 mod space_bar;
 mod space_popover;

@@ -6,6 +6,7 @@
 //! in every layout.
 
 use crate::shell::{Intent, IntentHandler};
+use crate::site_icons::SiteIcons;
 use browser_core::{BuiltIn, Session, Tab, TabId, address, media::Sound};
 use fndn::{
     ActiveTheme as _, Button, ButtonSize, ButtonVariant, Icon, IconName, Shape, Spinner,
@@ -15,7 +16,7 @@ use gpui::{
     App, ElementId, Image, IntoElement, ObjectFit, ParentElement as _, SharedString, Styled as _,
     StyledImage as _, Window, div, img, prelude::FluentBuilder as _, px,
 };
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
 
 /// The side of a site's icon.
 pub const SITE_ICON: f32 = 16.;
@@ -67,7 +68,7 @@ pub enum SplitEnd {
 
 impl TabFace {
     /// The faces of the session's tabs, in their order.
-    pub fn all(session: &Session, icons: &HashMap<String, Arc<Image>>) -> Vec<Self> {
+    pub fn all(session: &Session, icons: &SiteIcons) -> Vec<Self> {
         let shown = session.shown_tabs();
         session
             .tabs()
@@ -92,7 +93,7 @@ impl TabFace {
 
     /// The faces of the session's favorites, in their order: each closes
     /// back to its pinned address, as a pinned tab does.
-    pub fn favorites(session: &Session, icons: &HashMap<String, Arc<Image>>) -> Vec<Self> {
+    pub fn favorites(session: &Session, icons: &SiteIcons) -> Vec<Self> {
         session
             .favorites()
             .iter()
@@ -107,16 +108,16 @@ impl TabFace {
     }
 
     /// The face of `tab`, or of a peek, which has one as a tab has.
-    pub fn of(tab: &Tab, active: Option<TabId>, icons: &HashMap<String, Arc<Image>>) -> Self {
+    pub fn of(tab: &Tab, active: Option<TabId>, icons: &SiteIcons) -> Self {
         Self {
             id: tab.id(),
             title: tab.label().to_string().into(),
             // A private tab is told apart at a glance, wherever it is in
-            // the list and however little of it shows.
-            icon: icons
-                .get(address::site_of(tab.url()))
-                .filter(|_| !tab.is_private())
-                .cloned(),
+            // the list and however little of it shows. Its site's icon is
+            // not even looked for: reading it marks it as used.
+            icon: (!tab.is_private())
+                .then(|| icons.get(address::site_of(tab.url())).cloned())
+                .flatten(),
             glyph: match tab.built_in() {
                 _ if tab.is_private() => IconName::Detective,
                 Some(BuiltIn::NewTab) => IconName::AppWindow,

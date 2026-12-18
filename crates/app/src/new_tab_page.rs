@@ -4,6 +4,7 @@
 //! sites they go to most. It shows what it is given and reports what the user
 //! asks for as an [`Intent`].
 
+use crate::site_icons::SiteIcons;
 use crate::{
     command_bar,
     mod_view::ModViews,
@@ -21,7 +22,7 @@ use gpui::{
     ParentElement as _, RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _,
     StyledImage as _, Window, div, img, prelude::FluentBuilder as _, px, relative,
 };
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
 
 /// As wide as the command bar, which opens over the field.
 const WIDTH: f32 = 640.;
@@ -60,7 +61,7 @@ struct Site {
 impl NewTabPage {
     pub fn new(
         history: &History,
-        icons: &HashMap<String, Arc<Image>>,
+        icons: &SiteIcons,
         keymap: &Keymap,
         now: Timestamp,
         on_intent: IntentHandler,

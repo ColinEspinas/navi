@@ -22,18 +22,15 @@
 //! [`Engine::listen`]: engine::Engine::listen
 
 use super::Shell;
+use crate::site_icons::SiteIcons;
 use crate::{media_row::MediaRow, tab_face::TabFace};
 use browser_core::{
     TabId, address,
     media::{Playing, Told},
 };
 use engine::{Media, MediaControl, Sound};
-use gpui::{App, Context, Image, Task};
-use std::{
-    collections::{HashMap, HashSet},
-    sync::Arc,
-    time::Duration,
-};
+use gpui::{App, Context, Task};
+use std::{collections::HashSet, time::Duration};
 
 /// How often a page heard to sound is looked in again.
 const LOOK_EVERY: Duration = Duration::from_secs(3);
@@ -173,7 +170,7 @@ impl Shell {
     }
 
     /// The row at the foot of the sidebar, for what plays out of view.
-    pub(super) fn media_row(&self, icons: &HashMap<String, Arc<Image>>) -> Option<MediaRow> {
+    pub(super) fn media_row(&self, icons: &SiteIcons) -> Option<MediaRow> {
         let tab = self.media.playing.row(&self.media.in_view)?;
         let face = TabFace::of(self.session.tab(tab)?, None, icons);
         let told = self.media.playing.told_of(tab)?;

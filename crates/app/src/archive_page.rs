@@ -6,6 +6,7 @@
 //! archive as the shell last gave it. It changes nothing itself: each
 //! button asks the shell.
 
+use crate::site_icons::SiteIcons;
 use crate::{
     built_in_page,
     shell::{Intent, IntentHandler},
@@ -21,11 +22,10 @@ use fndn::{
     tokens,
 };
 use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, FontWeight, Image,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, FontWeight,
     InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, div, img, px,
 };
-use std::{collections::HashMap, sync::Arc};
 
 const SITE_ICON: f32 = 16.;
 
@@ -45,7 +45,7 @@ pub struct ArchivePage {
     archive: Archive,
     /// Which state of the archive and the icons this page copied.
     revision: Option<(u64, u64)>,
-    icons: HashMap<String, Arc<Image>>,
+    icons: SiteIcons,
     clock: Clock,
     after: ArchiveAfter,
     on_intent: Option<IntentHandler>,
@@ -64,7 +64,7 @@ impl ArchivePage {
             search,
             archive: Archive::new(),
             revision: None,
-            icons: HashMap::new(),
+            icons: SiteIcons::default(),
             clock,
             after: ArchiveAfter::Never,
             on_intent: None,
@@ -80,7 +80,7 @@ impl ArchivePage {
     pub fn show(
         &mut self,
         archive: &Archive,
-        icons: &HashMap<String, Arc<Image>>,
+        icons: &SiteIcons,
         revision: (u64, u64),
         after: ArchiveAfter,
         clock: Clock,
