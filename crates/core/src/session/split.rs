@@ -103,6 +103,15 @@ impl Default for GridShares {
     }
 }
 
+/// Where a tab stood in its split: the tabs just before and after it
+/// there, and how the split stood. See [`Session::rejoin_split`].
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct SplitPlace {
+    before: Option<TabId>,
+    after: Option<TabId>,
+    arrangement: Arrangement,
+}
+
 /// One tab of a split, and the share of its line it takes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Pane {
@@ -939,6 +948,69 @@ impl Session {
             .copied()
     }
 
+    /// Where `tab` stands in its split, if it is in one.
+    pub(super) fn split_place(&self, tab: TabId) -> Option<SplitPlace> {
+        let split = self.split_of(tab)?;
+        let tabs: Vec<TabId> = split.tabs().collect();
+        let at = tabs.iter().position(|other| *other == tab)?;
+        Some(SplitPlace {
+            before: at.checked_sub(1).map(|before| tabs[before]),
+            after: tabs.get(at + 1).copied(),
+            arrangement: split.arrangement,
+        })
+    }
+
+    /// Puts `tab`, reopened, back at `place` in a split: beside the tab it
+    /// stood after, or else before the one it stood before, in that tab's
+    /// split, or in a new one of the two when that split ended. Says
+    /// whether it did: not when neither tab is still open, nor when `tab`
+    /// may not join them (see [`Session::can_join`]).
+    pub(super) fn rejoin_split(&mut self, tab: TabId, place: &SplitPlace) -> bool {
+        let open = |id: &TabId| self.tab(*id).is_some();
+        let (with, after) = match (place.before.filter(open), place.after.filter(open)) {
+            (Some(before), _) => (before, true),
+            (None, Some(after)) => (after, false),
+            (None, None) => return false,
+        };
+        if !self.can_join(with, tab) {
+            return false;
+        }
+        let joined = match self.split_of(with) {
+            Some(split) => {
+                let mut tabs: Vec<TabId> = split.tabs().collect();
+                let at = tabs
+                    .iter()
+                    .position(|other| *other == with)
+                    .map_or(tabs.len(), |at| at + usize::from(after));
+                if split.arrangement == place.arrangement {
+                    let mut joined = split.clone();
+                    joined.insert_along(at, tab);
+                    joined
+                } else {
+                    // A grid that lost a tab stood in a row: with it back, it
+                    // is a grid again.
+                    tabs.insert(at, tab);
+                    let arrangement =
+                        if place.arrangement == Arrangement::Grid && tabs.len() == MOST_TABS {
+                            Arrangement::Grid
+                        } else {
+                            split.arrangement
+                        };
+                    Split::even(&tabs, arrangement)
+                }
+            }
+            None => {
+                let tabs = if after { [with, tab] } else { [tab, with] };
+                let arrangement = match place.arrangement {
+                    Arrangement::Grid => Arrangement::Row,
+                    line => line,
+                };
+                Split::even(&tabs, arrangement)
+            }
+        };
+        self.put_in_split(with, tab, joined)
+    }
+
     /// Takes `tab` out of its split. A split left with one tab ends; the
     /// others share what it took.
     pub(super) fn leave_split(&mut self, tab: TabId) {
@@ -1218,6 +1290,66 @@ mod tests {
         // Not again, nor for a tab in no split.
         assert!(!session.move_split_to_space(tabs[1], work));
         assert!(!session.move_split_to_space(tabs[0], work));
+    }
+
+    #[test]
+    fn a_split_tab_reopened_goes_back_in_its_split_where_it_stood() {
+        let (mut session, tabs) = session_of(&["a", "b", "c", "d"]);
+        session
+            .split_together(&[tabs[0], tabs[1], tabs[2]])
+            .expect("three tabs of one space may stand together");
+        session.close(tabs[1]);
+        let back = session.reopen_closed().expect("a tab was closed");
+        assert_eq!(urls(&session), ["a", "b", "c", "d"]);
+        assert_eq!(
+            session
+                .split_of(back)
+                .map(|split| split.tabs().collect::<Vec<_>>()),
+            Some(vec![tabs[0], back, tabs[2]])
+        );
+    }
+
+    #[test]
+    fn a_split_tab_reopened_after_its_split_ended_makes_it_again() {
+        let (mut session, tabs) = session_of(&["a", "b", "c"]);
+        session.split(tabs[1], tabs[2]);
+        session.close(tabs[1]);
+        assert_eq!(session.split_of(tabs[2]), None);
+        let back = session.reopen_closed().expect("a tab was closed");
+        assert_eq!(urls(&session), ["a", "b", "c"]);
+        assert_eq!(
+            session
+                .split_of(back)
+                .map(|split| split.tabs().collect::<Vec<_>>()),
+            Some(vec![back, tabs[2]])
+        );
+        assert_eq!(session.shown_tabs(), [back, tabs[2]]);
+    }
+
+    #[test]
+    fn a_split_tab_reopened_once_the_others_are_gone_stands_alone() {
+        let (mut session, tabs) = session_of(&["a", "b", "c"]);
+        session.split(tabs[1], tabs[2]);
+        session.close(tabs[1]);
+        session.close(tabs[2]);
+        session.reopen_closed_at(1).expect("b was closed");
+        let back = session.active_id().expect("the tab reopened is active");
+        assert_eq!(session.split_of(back), None);
+    }
+
+    #[test]
+    fn a_grid_tab_reopened_makes_the_grid_again() {
+        let (mut session, tabs) = session_of(&["a", "b", "c", "d"]);
+        session
+            .split_together(&tabs)
+            .expect("four tabs of one space may stand together");
+        session.join_split(tabs[0], tabs[3], Edge::Bottom);
+        let grid = session.split_of(tabs[0]).map(super::Split::arrangement);
+        session.close(tabs[3]);
+        let back = session.reopen_closed().expect("a tab was closed");
+        let split = session.split_of(back).expect("it is back in the split");
+        assert_eq!(Some(split.arrangement()), grid);
+        assert_eq!(split.tabs().count(), 4);
     }
 
     #[test]

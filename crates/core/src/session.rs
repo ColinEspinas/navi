@@ -53,6 +53,7 @@ pub use folders::{
 pub use groups::NEW_GROUP;
 pub use saved::{Brought, ClosedTabView};
 use serde::{Deserialize, Serialize};
+use split::SplitPlace;
 pub use split::{Arrangement, Edge, GridShares, JoinRefusal, MOST_TABS, Split, SplitSnapshot};
 use std::{
     collections::HashSet,
@@ -391,6 +392,14 @@ struct Peek {
     tab: Tab,
 }
 
+/// Where a tab stood as it was closed: at `position` of its space, at
+/// `place` in its outline, and at `split` in its split.
+struct Closing {
+    position: usize,
+    place: Option<OutlinePlace>,
+    split: Option<SplitPlace>,
+}
+
 #[derive(Clone, Debug)]
 struct ClosedTab {
     url: String,
@@ -403,6 +412,8 @@ struct ClosedTab {
     /// Where it stood among the pinned tabs, in their folders, or in its
     /// group among the others.
     place: Option<OutlinePlace>,
+    /// Where it stood in its split, when it was in one.
+    split: Option<SplitPlace>,
     space: SpaceId,
 }
 
@@ -1235,6 +1246,17 @@ impl Session {
         self.remove(id);
     }
 
+    /// Closes a pinned tab for good, as a tab that is not pinned is closed,
+    /// where [`Session::close`] puts it back to its pinned address: it is
+    /// reopened pinned, where it stood. A tab that is not pinned is closed
+    /// as `close` does; a favorite stays.
+    pub fn close_pinned(&mut self, id: TabId) {
+        if self.is_favorite(id) {
+            return;
+        }
+        self.remove(id);
+    }
+
     /// Closes a tab, pinned or not: see [`Session::close`].
     fn remove(&mut self, id: TabId) {
         self.peeks
@@ -1244,10 +1266,16 @@ impl Session {
         };
         let place = self.outline_place_of(id);
         let beside = self.taking_over_from(id);
+        let split = self.split_place(id);
         self.leave_split(id);
         let tab = self.spaces[space].tabs.remove(position);
         let (from, name) = (self.spaces[space].id, self.spaces[space].name.clone());
-        self.keep_closed(tab, position, place, from, &name);
+        let at = Closing {
+            position,
+            place,
+            split,
+        };
+        self.keep_closed(tab, at, from, &name);
         self.tidy_outlines(space);
         match beside {
             Some(beside) if self.spaces[space].id == self.shown => self.activate(beside),
@@ -1312,18 +1340,15 @@ impl Session {
         }
     }
 
-    /// Keeps what it takes to reopen a tab that was closed at `position` of
-    /// `space`, named `name`, and at `place` among the pinned tabs when it
-    /// was one; it is told of by [`Session::take_left`] too. A private tab
-    /// is gone for good: nothing is kept to reopen it by.
-    fn keep_closed(
-        &mut self,
-        tab: Tab,
-        position: usize,
-        place: Option<OutlinePlace>,
-        space: SpaceId,
-        name: &str,
-    ) {
+    /// Keeps what it takes to reopen a tab that was closed `at` its place
+    /// in `space`, named `name`; it is told of by [`Session::take_left`]
+    /// too. A private tab is gone for good: nothing is kept to reopen it by.
+    fn keep_closed(&mut self, tab: Tab, at: Closing, space: SpaceId, name: &str) {
+        let Closing {
+            position,
+            place,
+            split,
+        } = at;
         if tab.private {
             return;
         }
@@ -1342,6 +1367,7 @@ impl Session {
             position,
             pinned: tab.pinned,
             place,
+            split,
             space,
         });
         if self.closed.len() > CLOSED_TABS_KEPT {
@@ -1397,6 +1423,10 @@ impl Session {
         self.keep_splits_together(space);
         // A pinned tab goes back where it stood among the pinned ones.
         self.bring_back_place(id, &closed);
+        // A tab of a split goes back in it, beside the tab it stood by.
+        if let Some(split) = &closed.split {
+            self.rejoin_split(id, split);
+        }
         self.activate(id);
         Some(id)
     }
@@ -2063,7 +2093,12 @@ impl Session {
         self.peeks
             .retain(|peek| !gone.contains(&peek.over) && !gone.contains(&peek.tab.id));
         for (position, tab) in space.tabs.into_iter().enumerate() {
-            self.keep_closed(tab, position, None, id, &space.name);
+            let at = Closing {
+                position,
+                place: None,
+                split: None,
+            };
+            self.keep_closed(tab, at, id, &space.name);
         }
         if self.shown == id {
             let next = self.spaces[at.min(self.spaces.len() - 1)].id;
@@ -3225,6 +3260,20 @@ mod tests {
         assert_eq!(active_url(&session), Some("c"));
         // Nothing was closed to reopen.
         assert!(!session.can_reopen());
+    }
+
+    #[test]
+    fn a_pinned_tab_closed_for_good_goes_and_comes_back_pinned_where_it_was() {
+        let (mut session, ids) = session_of(&["a", "b", "c", "d"]);
+        for tab in &ids[..3] {
+            session.pin(*tab);
+        }
+        session.close_pinned(ids[1]);
+        assert_eq!(urls(&session), ["a", "c", "d"]);
+        assert_eq!(pinned_urls(&session), ["a", "c"]);
+        let back = session.reopen_closed().expect("it was closed");
+        assert_eq!(urls(&session), ["a", "b", "c", "d"]);
+        assert!(session.tab(back).is_some_and(Tab::is_pinned));
     }
 
     #[test]
