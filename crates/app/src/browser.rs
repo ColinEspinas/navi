@@ -44,6 +44,7 @@ use browser_core::{
     links_from_apps::LinksFromApps,
     mods::ViewPlace,
     permissions::{self, Decision, Permission},
+    web_apps::{self, AppId, InstalledApp, InstalledApps},
 };
 use engine::{DialogAnswer, Engine, FetchError, FetchId, HostWindow, PageEvent, PermissionAnswer};
 use gpui::{
@@ -104,6 +105,9 @@ pub enum WindowKind {
     /// over: nothing of it is kept, and its page goes to the main window
     /// when the user asks.
     Mini,
+    /// The window of an installed app: as a mini window, on the app's
+    /// pages, and kept apart by the system's taskbar.
+    App(AppId),
 }
 
 /// A window of the browser, while it is open.
@@ -207,6 +211,10 @@ pub struct Browser {
     /// The last window closed: the browser has ended, and the engine is
     /// to shut down.
     ended: bool,
+    /// The sites installed as apps.
+    apps: InstalledApps,
+    /// The icons of the installed apps, as they were drawn when installed.
+    app_icons: HashMap<AppId, Arc<Image>>,
     /// The AI tools that reach the browser through `navi mcp`.
     agent: crate::agent::Agent,
 }
@@ -278,6 +286,7 @@ impl Browser {
         let mut browser = Self {
             _mods_watch: mods_watch,
             history: profile.load_history(),
+            apps: profile.load_apps(),
             history_unsaved: false,
             archive: profile.load_archive(),
             archive_unsaved: false,
@@ -313,8 +322,20 @@ impl Browser {
             quitting: false,
             downloads_agreed: false,
             ended: false,
+            app_icons: HashMap::new(),
             agent: crate::agent::Agent::default(),
         };
+        // The icons of the apps are small, and shown in each of their
+        // windows and in their list.
+        let apps = browser.profile.apps_directory();
+        browser.app_icons = browser
+            .apps
+            .iter()
+            .filter_map(|app| {
+                let png = crate::os_apps::icon_png(&apps, app.id)?;
+                Some((app.id, Arc::new(Image::from_bytes(ImageFormat::Png, png))))
+            })
+            .collect();
         browser.look_for_downloads(cx);
         browser.follow_ai_control(cx);
         browser
@@ -1073,6 +1094,73 @@ impl Browser {
             .map(|open| open.handle)
     }
 
+    /// The windows of the app `id`, the first opened first.
+    pub fn app_windows(&self, id: AppId) -> Vec<WindowHandle<Shell>> {
+        self.windows
+            .iter()
+            .filter(|open| open.kind == WindowKind::App(id))
+            .map(|open| open.handle)
+            .collect()
+    }
+
+    /// The sites installed as apps.
+    pub fn apps(&self) -> &InstalledApps {
+        &self.apps
+    }
+
+    /// The icon of the app `id`, as it was drawn when it was installed.
+    pub fn app_icon(&self, id: AppId) -> Option<Arc<Image>> {
+        self.app_icons.get(&id).cloned()
+    }
+
+    /// Installs `app`, with the icon `drawn`: it is kept in the list, and
+    /// made a program of the system. Says why it is not one, when it is
+    /// not: the app opens from the browser all the same.
+    pub fn install_app(
+        &mut self,
+        mut app: InstalledApp,
+        drawn: &crate::web_app_install::Drawn,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let placed = crate::os_apps::install(
+            &app,
+            drawn,
+            &self.profile.apps_directory(),
+            self.profile.is_for_trying(),
+        );
+        if let Ok(shortcut) = &placed {
+            app.shortcut = Some(shortcut.to_string_lossy().into_owned());
+        }
+        if let Some(png) = drawn.largest() {
+            let icon = Arc::new(Image::from_bytes(ImageFormat::Png, png.to_vec()));
+            if let Some(before) = self.app_icons.insert(app.id, icon) {
+                before.remove_asset(cx);
+            }
+        }
+        log::info!("installed the app {} ({})", app.name, app.id.name());
+        self.apps.add(app);
+        self.profile.save_apps(&self.apps);
+        cx.notify();
+        placed.map(|_| ())
+    }
+
+    /// Uninstalls the app `id`: its shortcut and its icons go, and its
+    /// sign-ins, when it had its own. Its windows are the caller's to close.
+    pub fn uninstall_app(&mut self, id: AppId, cx: &mut Context<Self>) -> Option<InstalledApp> {
+        let app = self.apps.remove(id)?;
+        self.profile.save_apps(&self.apps);
+        crate::os_apps::uninstall(&app, &self.profile.apps_directory());
+        if let Some(storage) = app.storage {
+            self.engine.forget_storage(storage.as_u64());
+        }
+        if let Some(icon) = self.app_icons.remove(&id) {
+            icon.remove_asset(cx);
+        }
+        log::info!("uninstalled the app {} ({})", app.name, id.name());
+        cx.notify();
+        Some(app)
+    }
+
     /// The browser ends: what it has is kept, and the browser that takes
     /// its place is started, when the user asked to restart on a version
     /// that is ready.
@@ -1137,10 +1225,13 @@ pub enum Begun {
 }
 
 /// Starts the browser, with its main window. `launch` is what it was started
-/// with: the addresses among it open in tabs of their own.
+/// with: the addresses among it open in tabs of their own. Started for an
+/// installed app, `app`, it opens that app's window alone, and the main
+/// window once it is asked for.
 pub fn start(
     engine: Rc<Engine>,
     opened: Opened,
+    app: Option<AppId>,
     launch: Vec<String>,
     cx: &mut App,
 ) -> Entity<Browser> {
@@ -1153,13 +1244,18 @@ pub fn start(
             shell.update(cx, |shell, cx| shell.field_menu_asked(asked, window, cx));
         }
     });
-    open_window(&browser, WindowKind::Main, launch, cx);
+    match app.filter(|id| browser.read(cx).apps().get(*id).is_some()) {
+        Some(id) => open_window(&browser, WindowKind::App(id), Vec::new(), cx),
+        None => open_window(&browser, WindowKind::Main, launch, cx),
+    }
     browser
 }
 
 /// How big a mini window opens: room for a page to be read, and small
 /// beside the windows it opens over.
 const MINI_WINDOW: (f32, f32) = (900., 650.);
+/// How big the window of an installed app opens: as a program's.
+const APP_WINDOW: (f32, f32) = (1100., 760.);
 
 /// Opens a window: the main window, a private one, or a mini window.
 /// `launch` is what it opens on, as the browser is started with it.
@@ -1167,7 +1263,11 @@ pub fn open_window(browser: &Entity<Browser>, kind: WindowKind, launch: Vec<Stri
     // A mini window opens in the middle of the screen the user is at:
     // the one of the window in front, or of the main window.
     let (bounds, least) = match kind {
-        WindowKind::Mini => {
+        WindowKind::Mini | WindowKind::App(_) => {
+            let (width, height) = match kind {
+                WindowKind::App(_) => APP_WINDOW,
+                _ => MINI_WINDOW,
+            };
             let front = cx
                 .active_window()
                 .or_else(|| browser.read(cx).main_window().map(|handle| handle.into()));
@@ -1180,7 +1280,7 @@ pub fn open_window(browser: &Entity<Browser>, kind: WindowKind, launch: Vec<Stri
                     .flatten()
             });
             (
-                Bounds::centered(display, size(px(MINI_WINDOW.0), px(MINI_WINDOW.1)), cx),
+                Bounds::centered(display, size(px(width), px(height)), cx),
                 size(px(360.), px(280.)),
             )
         }
@@ -1209,11 +1309,14 @@ pub fn open_window(browser: &Entity<Browser>, kind: WindowKind, launch: Vec<Stri
     cx.open_window(options, move |window, cx| {
         let host = HostWindow::of(window).expect("the window has a handle of its system");
         system::keep_out_of_menu_mode(window);
+        if let WindowKind::App(id) = kind {
+            mark_app_window(&browser, id, window, cx);
+        }
         let shell = cx.new(|cx| Shell::new(browser, kind, host, window, cx));
         shell.update(cx, |shell, cx| shell.launched(&launch, window, cx));
         // Links dragged onto the window from a page or another program,
         // which open among its tabs: a mini window has none to show.
-        let drags = (kind != WindowKind::Mini)
+        let drags = matches!(kind, WindowKind::Main | WindowKind::Private)
             .then(|| crate::link_drop::listen(window))
             .flatten();
         if let Some(mut drags) = drags {
@@ -1392,6 +1495,11 @@ pub fn fetched(
 /// of its own instead, while the main window is open: one started by a
 /// link opens on it.
 pub fn launched(browser: &Entity<Browser>, arguments: Vec<String>, cx: &mut App) {
+    // Started for an installed app: its window comes forward, or opens.
+    let (app, arguments) = web_apps::read_launch(&arguments);
+    if let Some(id) = app.filter(|id| browser.read(cx).apps().get(*id).is_some()) {
+        return open_app(browser, id, None, cx);
+    }
     let Some(handle) = browser.read(cx).main_window() else {
         return open_window(browser, WindowKind::Main, arguments, cx);
     };
@@ -1413,6 +1521,40 @@ pub fn launched(browser: &Entity<Browser>, arguments: Vec<String>, cx: &mut App)
     }
     for argument in to_mini {
         open_window(browser, WindowKind::Mini, vec![argument], cx);
+    }
+}
+
+/// Brings the window of the installed app `id` forward, on `url` when it
+/// is given, or opens one: on `url`, or where the app starts.
+pub fn open_app(browser: &Entity<Browser>, id: AppId, url: Option<String>, cx: &mut App) {
+    let open = browser.read(cx).app_windows(id).into_iter().next();
+    let launch: Vec<String> = url.into_iter().collect();
+    match open {
+        Some(handle) => {
+            let _ = handle.update(cx, |shell, window, cx| shell.launched(&launch, window, cx));
+        }
+        None => open_window(browser, WindowKind::App(id), launch, cx),
+    }
+}
+
+/// Has the system know `window` as one of the app `id`'s.
+fn mark_app_window(browser: &Entity<Browser>, id: AppId, window: &gpui::Window, cx: &App) {
+    let browser = browser.read(cx);
+    if let Some(app) = browser.apps().get(id) {
+        let profile = browser.profile();
+        crate::os_apps::mark_window(
+            window,
+            app,
+            &profile.apps_directory(),
+            profile.is_for_trying(),
+        );
+    }
+}
+
+/// Closes the windows of the app `id`: it was uninstalled.
+pub fn close_app_windows(browser: &Entity<Browser>, id: AppId, cx: &mut App) {
+    for handle in browser.read(cx).app_windows(id) {
+        let _ = handle.update(cx, |shell, window, cx| shell.close_app_window(window, cx));
     }
 }
 

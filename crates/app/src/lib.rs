@@ -11,6 +11,7 @@ mod agent;
 mod app_links;
 mod app_menu;
 mod appearance;
+mod apps_page;
 mod archive_page;
 mod author_guides;
 mod autofill;
@@ -48,6 +49,7 @@ mod mods_page;
 mod mods_watch;
 mod navigation;
 mod new_tab_page;
+mod os_apps;
 mod page_area;
 mod page_calls;
 mod page_menu;
@@ -85,6 +87,7 @@ mod top_bar;
 mod update_button;
 mod updating;
 mod user_check;
+mod web_app_install;
 mod window_controls;
 
 use blocking::Guard;
@@ -309,12 +312,11 @@ fn start(
         install: updating.install,
     };
     // What the browser was started with: a link another program gives to
-    // open, for instance. Switches are the engine's.
-    let arguments: Vec<String> = std::env::args()
-        .skip(1)
-        .filter(|argument| !argument.starts_with("--"))
-        .collect();
-    let browser = browser::start(engine.clone(), opened, arguments, cx);
+    // open, for instance, or an installed app. Other switches are the
+    // engine's.
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let (app, arguments) = browser_core::web_apps::read_launch(&arguments);
+    let browser = browser::start(engine.clone(), opened, app, arguments, cx);
     cx.spawn({
         let browser = browser.clone();
         async move |cx| {

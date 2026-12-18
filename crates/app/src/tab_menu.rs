@@ -59,6 +59,9 @@ pub fn groups(session: &Session, tab: &Tab) -> Vec<Vec<Item>> {
             Item::new("Add to favorites", Action::AddToFavorites).enabled(!tab.is_private()),
             // A panel opens in every window, and keeps what its site stores.
             Item::new("Add as panel", Action::AddAsPanel).enabled(page && !tab.is_private()),
+            // An app keeps the site in a window and a program of its own.
+            Item::new("Install as app…", Action::InstallAsApp)
+                .enabled(!tab.is_private() && browser_core::web_apps::can_be_app(tab.url())),
         ],
         vec![
             Item::new("Put to sleep", Action::SleepTab).enabled(sleeps),
@@ -205,7 +208,8 @@ mod tests {
                     row("Copy address", true),
                     row("Open in split view", true),
                     row("Add to favorites", true),
-                    row("Add as panel", true)
+                    row("Add as panel", true),
+                    row("Install as app…", true)
                 ],
                 vec![
                     row("Put to sleep", true),
@@ -240,7 +244,8 @@ mod tests {
                 row("Copy address", true),
                 row("Open in split view", true),
                 row("Add to favorites", true),
-                row("Add as panel", true)
+                row("Add as panel", true),
+                row("Install as app…", true)
             ]
         );
         // Nor anything to put to sleep.
@@ -287,7 +292,8 @@ mod tests {
                 row("Open in split view", true),
                 row("Add to favorites", true),
                 // Nor can it be a panel: the browser draws it.
-                row("Add as panel", false)
+                row("Add as panel", false),
+                row("Install as app…", false)
             ]
         );
         // It has nothing to give back by sleeping.

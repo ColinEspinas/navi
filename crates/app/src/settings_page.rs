@@ -1260,6 +1260,25 @@ impl SettingsPage {
         ]);
         cards
     }
+
+    /// The way to the list of the installed apps.
+    fn apps_card(&self) -> AnyElement {
+        let on_intent = self.on_intent.clone();
+        card(
+            Group::new().title("Apps"),
+            vec![SettingRow::new(
+                "Installed apps",
+                "Sites that open in their own window.",
+                Button::new("open-apps")
+                    .label("Open")
+                    .size(ButtonSize::Sm)
+                    .shape(Shape::Rounded)
+                    .on_click(move |_, window, cx| {
+                        on_intent(Intent::Run(Command::ShowApps), window, cx)
+                    }),
+            )],
+        )
+    }
 }
 
 impl RenderOnce for SettingsPage {
@@ -1269,6 +1288,7 @@ impl RenderOnce for SettingsPage {
         let cards = match section {
             Section::General => {
                 let mut cards = self.general();
+                cards.push(self.apps_card());
                 cards.push(self.ai_tools_card(window, cx));
                 cards
             }
