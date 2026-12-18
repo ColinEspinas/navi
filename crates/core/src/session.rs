@@ -24,7 +24,8 @@
 //!
 //! The pinned tabs of a space can be put in folders: see [`folders`]. A
 //! pinned tab keeps the address it was pinned at, its pinned address:
-//! closed, it goes back there and to sleep, and stays in its place.
+//! closed, it goes back there and to sleep, and stays in its place. The
+//! other tabs can be put in groups: see [`groups`].
 //!
 //! Some tabs are of no space: the favorites, which every space shows the
 //! same (see [`favorites`]). Each keeps a pinned address as a pinned tab
@@ -36,6 +37,7 @@
 
 mod favorites;
 mod folders;
+mod groups;
 pub mod live_folders;
 mod saved;
 mod split;
@@ -45,8 +47,10 @@ use crate::{
     space::{self, SpaceColor, SpaceIcon, StorageId},
 };
 pub use folders::{
-    EntrySnapshot, Folder, FolderId, NEW_FOLDER, PinnedPlace, PinnedRow, PinnedTree, place_between,
+    EntrySnapshot, Folder, FolderId, NEW_FOLDER, OutlinePlace, OutlineRow, PinnedTree,
+    place_between,
 };
+pub use groups::NEW_GROUP;
 pub use saved::{Brought, ClosedTabView};
 use serde::{Deserialize, Serialize};
 pub use split::{Arrangement, Edge, GridShares, JoinRefusal, MOST_TABS, Split, SplitSnapshot};
@@ -396,8 +400,9 @@ struct ClosedTab {
     /// Where it was among the tabs of its space.
     position: usize,
     pinned: Option<PinnedAddress>,
-    /// Where it stood among the pinned tabs, in their folders.
-    place: Option<PinnedPlace>,
+    /// Where it stood among the pinned tabs, in their folders, or in its
+    /// group among the others.
+    place: Option<OutlinePlace>,
     space: SpaceId,
 }
 
@@ -447,6 +452,8 @@ pub struct Space {
     splits: Vec<Split>,
     /// The pinned tabs in their folders: see [`folders`].
     outline: Vec<folders::Entry>,
+    /// The other tabs in their groups: see [`groups`].
+    grouped: Vec<folders::Entry>,
     /// Where what sites store for its tabs is kept, when it is a separate
     /// space: apart from the profile's and from every other space's.
     storage: Option<StorageId>,
@@ -467,6 +474,7 @@ impl Space {
             active: None,
             splits: Vec::new(),
             outline: Vec::new(),
+            grouped: Vec::new(),
             storage: None,
             claimed: Vec::new(),
             live: Vec::new(),
@@ -594,6 +602,11 @@ pub struct SpaceSnapshot {
     /// then at the top, in the order of `tabs`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub outline: Vec<EntrySnapshot>,
+    /// The other tabs in their groups, as `outline` has the pinned ones in
+    /// their folders. None when there is no group, as in a session saved
+    /// before there were groups: the tabs are then in the order of `tabs`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<EntrySnapshot>,
     /// The favorite that is the space's active tab, by its position among
     /// the favorites saved: `active` is then none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -627,6 +640,7 @@ impl SpaceSnapshot {
             active,
             splits: Vec::new(),
             outline: Vec::new(),
+            groups: Vec::new(),
             active_favorite: None,
             storage: None,
             sites: Vec::new(),
@@ -846,6 +860,7 @@ impl Session {
                 .filter(|(_, tab)| tab.pinned || !pinned_only)
                 .partition(|(_, tab)| tab.pinned);
             let outline = saved.outline;
+            let groups = saved.groups;
             let live = saved.live_folders;
             let mut active = None;
             // Each tab brought back, by its position in the file.
@@ -859,6 +874,7 @@ impl Session {
             }
             session.bring_back_splits(at, &saved.splits, &brought);
             session.bring_back_outline(at, &outline, &brought);
+            session.bring_back_groups(at, &groups, &brought);
             session.bring_back_live_folders(at, live);
             if !pinned_only {
                 let favorite = saved
@@ -926,6 +942,7 @@ impl Session {
                     .and_then(|id| kept.iter().position(|tab| tab.id == id)),
                 splits: split::saved(&space.splits, &kept),
                 outline: space.outline_snapshot(&kept),
+                groups: space.groups_snapshot(&kept),
                 storage: space.storage,
                 sites: space.claimed.clone(),
                 live_folders: live_folders::saved(space),
@@ -1172,7 +1189,7 @@ impl Session {
         let mut tab = self.spaces[space].tabs.remove(position);
         // What opened it is another window's.
         tab.opener = None;
-        self.tidy_pinned(space);
+        self.tidy_outlines(space);
         match beside {
             Some(beside) if self.spaces[space].id == self.shown => self.activate(beside),
             Some(beside) => self.spaces[space].active = Some(beside),
@@ -1225,13 +1242,13 @@ impl Session {
         let Some((space, position)) = self.locate(id) else {
             return;
         };
-        let place = self.pinned_place_of(id);
+        let place = self.outline_place_of(id);
         let beside = self.taking_over_from(id);
         self.leave_split(id);
         let tab = self.spaces[space].tabs.remove(position);
         let (from, name) = (self.spaces[space].id, self.spaces[space].name.clone());
         self.keep_closed(tab, position, place, from, &name);
-        self.tidy_pinned(space);
+        self.tidy_outlines(space);
         match beside {
             Some(beside) if self.spaces[space].id == self.shown => self.activate(beside),
             Some(beside) => self.spaces[space].active = Some(beside),
@@ -1303,7 +1320,7 @@ impl Session {
         &mut self,
         tab: Tab,
         position: usize,
-        place: Option<PinnedPlace>,
+        place: Option<OutlinePlace>,
         space: SpaceId,
         name: &str,
     ) {
@@ -1488,7 +1505,7 @@ impl Session {
             title: tab.title.clone(),
         });
         space.tabs.insert(last_pinned, tab);
-        self.tidy_pinned(at);
+        self.tidy_outlines(at);
     }
 
     /// Unpins a tab: it goes before the tabs of its space that are not
@@ -1513,7 +1530,7 @@ impl Session {
         tab.pinned = None;
         let first_other = space.pinned_count();
         space.tabs.insert(first_other, tab);
-        self.tidy_pinned(at);
+        self.tidy_outlines(at);
     }
 
     /// The tabs that go when every tab but `id` is closed: the others of
@@ -1600,19 +1617,20 @@ impl Session {
     }
 
     /// The tabs of the space shown as its list has them, after the
-    /// favorites: those a closed folder holds are left out, save the one in
-    /// view. The tabs gone to one after the other, or by their place, are
-    /// these.
+    /// favorites: those a closed folder or a closed group holds are left
+    /// out, save the one in view. The tabs gone to one after the other, or
+    /// by their place, are these.
     pub fn listed_tabs(&self) -> Vec<TabId> {
         let favorites = self.favorites.iter().map(|tab| tab.id);
-        let pinned = self.pinned_rows().into_iter().filter_map(|row| match row {
-            PinnedRow::Tab { id, .. } => Some(id),
-            PinnedRow::Folder { .. } => None,
-        });
-        let others = self.tabs().iter().filter(|tab| !tab.is_pinned());
+        let tabs = |rows: Vec<OutlineRow>| {
+            rows.into_iter().filter_map(|row| match row {
+                OutlineRow::Tab { id, .. } => Some(id),
+                OutlineRow::Folder { .. } => None,
+            })
+        };
         favorites
-            .chain(pinned)
-            .chain(others.map(|tab| tab.id))
+            .chain(tabs(self.pinned_rows()))
+            .chain(tabs(self.group_rows()))
             .collect()
     }
 
@@ -1646,12 +1664,18 @@ impl Session {
     /// The tabs of a split move together, the one named landing at
     /// `position` where there is room. No tab lands between them: one that
     /// would goes after them.
+    ///
+    /// A tab that is not pinned lands in the group it lands in the middle
+    /// of, and stays in its own when it lands beside it: see
+    /// [`Session::loosen`].
     pub fn move_to(&mut self, id: TabId, position: usize) {
         let Some((at, _)) = self.locate(id) else {
             return;
         };
         let together = self.split_tabs_of(id);
         let along = together.iter().position(|tab| *tab == id).unwrap_or(0);
+        let own = self.group_of(id);
+        let loosened = self.loosen(at, &together, own);
         let space = &mut self.spaces[at];
         let moved: Vec<Tab> = together
             .iter()
@@ -1671,6 +1695,7 @@ impl Session {
         if pinned_kind {
             self.follow_pinned_move(at, id);
         }
+        self.settle_loosened(at, &loosened);
         self.keep_splits_together(at);
     }
 
@@ -1727,7 +1752,7 @@ impl Session {
 
     /// Moves `id`, a tab that is not pinned, with the tabs of its split,
     /// next to `anchor`, another of its space that is not pinned: just
-    /// after it, or just before.
+    /// after it, or just before, in its group.
     fn move_beside(&mut self, id: TabId, anchor: TabId, after: bool) {
         let (Some((space, _)), Some((anchor_space, _))) = (self.locate(id), self.locate(anchor))
         else {
@@ -1738,6 +1763,7 @@ impl Session {
         if space != anchor_space || together.contains(&anchor) || pinned(id) || pinned(anchor) {
             return;
         }
+        let loosened = self.loosen(space, &together, self.group_of(anchor));
         let held = &mut self.spaces[space];
         let moved: Vec<Tab> = together
             .iter()
@@ -1747,6 +1773,7 @@ impl Session {
             .position(anchor)
             .map_or(held.tabs.len(), |to| to + usize::from(after));
         held.tabs.splice(to..to, moved);
+        self.settle_loosened(space, &loosened);
         self.keep_splits_together(space);
     }
 
@@ -2062,7 +2089,7 @@ impl Session {
         let mut tab = self.spaces[from].tabs.remove(position);
         // What opened it is in the space it left.
         tab.opener = None;
-        self.tidy_pinned(from);
+        self.tidy_outlines(from);
         self.find_successor(from, id, position);
         let space = &mut self.spaces[to];
         let place = if tab.is_pinned() {
@@ -2071,7 +2098,7 @@ impl Session {
             space.tabs.len()
         };
         space.tabs.insert(place, tab);
-        self.tidy_pinned(to);
+        self.tidy_outlines(to);
         let space = &mut self.spaces[to];
         if space.active.is_none() {
             if space.id == self.shown {
@@ -2336,24 +2363,24 @@ mod tests {
         assert_eq!(
             session.pinned_rows(),
             [
-                PinnedRow::Folder {
+                OutlineRow::Folder {
                     folder: session.folder(folder).expect("the folder").clone(),
                     depth: 0,
                     tabs: 4,
                 },
-                PinnedRow::Tab {
+                OutlineRow::Tab {
                     id: tabs[0],
                     depth: 1
                 },
-                PinnedRow::Tab {
+                OutlineRow::Tab {
                     id: tabs[1],
                     depth: 1
                 },
-                PinnedRow::Tab {
+                OutlineRow::Tab {
                     id: tabs[3],
                     depth: 1
                 },
-                PinnedRow::Tab {
+                OutlineRow::Tab {
                     id: tabs[2],
                     depth: 1
                 },
@@ -3252,7 +3279,7 @@ mod tests {
         let folder = session.add_folder("Gone").expect("a folder");
         session.place_pinned(
             ids[2],
-            PinnedPlace {
+            OutlinePlace {
                 folder: Some(folder),
                 index: 0,
             },

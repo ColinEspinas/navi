@@ -744,7 +744,8 @@ impl Session {
             .filter(|other| *other != tab)
             .collect();
         self.leave_split(tab);
-        // It goes after the others, out of their way.
+        // It goes after the others, out of their way, in their group.
+        let loosened = self.loosen(space, &[tab], self.group_of(tab));
         let held = &mut self.spaces[space];
         if let (Some(from), Some(last)) = (
             held.position(tab),
@@ -757,6 +758,7 @@ impl Session {
             let moved = held.tabs.remove(from);
             held.tabs.insert(last, moved);
         }
+        self.settle_loosened(space, &loosened);
         self.keep_splits_together(space);
         true
     }
@@ -966,7 +968,7 @@ impl Session {
             let start = start.min(tabs.len());
             tabs.splice(start..start, together);
         }
-        self.tidy_pinned(space);
+        self.tidy_outlines(space);
     }
 
     /// Where the split `tab` is in is: the place of its space among the

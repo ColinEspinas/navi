@@ -58,7 +58,7 @@ impl Session {
             return false;
         };
         let mut tab = self.spaces[space].tabs.remove(position);
-        self.tidy_pinned(space);
+        self.tidy_outlines(space);
         tab.opener = None;
         tab.favorite = true;
         if tab.pinned.is_none() {

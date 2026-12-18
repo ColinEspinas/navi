@@ -17,7 +17,7 @@ use crate::{
     tab_name::TabNameAsk,
 };
 use browser_core::{
-    Command, PinnedRow,
+    Command, OutlineRow,
     layouts::{Hidden, Native, Placed},
 };
 use gpui::{Context, KeyDownEvent, Pixels, Point, Window, point, px};
@@ -90,8 +90,8 @@ impl Shell {
         } else {
             for row in rows {
                 lines.push(match row {
-                    PinnedRow::Tab { id, depth } => tab(id, depth),
-                    PinnedRow::Folder { folder, depth, .. } => Line::new(
+                    OutlineRow::Tab { id, depth } => tab(id, depth),
+                    OutlineRow::Folder { folder, depth, .. } => Line::new(
                         Spot::Folder(folder.id()),
                         depth,
                         Kind::Folder {

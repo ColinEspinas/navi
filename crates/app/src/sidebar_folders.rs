@@ -1,7 +1,7 @@
 //! The folders of the pinned tabs, as the sidebar lists them.
 //!
 //! The pinned tabs of a space are an outline (see
-//! [`browser_core::PinnedRow`]): a folder's row comes before what it holds,
+//! [`browser_core::OutlineRow`]): a folder's row comes before what it holds,
 //! which is drawn a level further in while the folder is open. The rows
 //! follow fndn's tree view at the sidebar's size: a level is 26px, the
 //! caret's 20px box and the gap after it, so a tab's glyph is under its
@@ -21,7 +21,7 @@ use crate::{
     tab_drag::Row,
     tab_face::{TabFace, UnreadMark},
 };
-use browser_core::{FolderId, PinnedPlace, PinnedRow, TabId};
+use browser_core::{FolderId, OutlinePlace, OutlineRow, TabId};
 use fndn::{
     ActiveTheme as _, IconName, TextField, Tooltip, focus_ring,
     motion::{self, Present, Timing, faded},
@@ -51,7 +51,7 @@ pub enum FolderAsk {
     /// Open the folder's menu, at this place of the window.
     Menu(FolderId, Point<Pixels>),
     /// Put this tab at this place of the outline, pinning it if it is not.
-    Place(TabId, PinnedPlace),
+    Place(TabId, OutlinePlace),
     /// Make a folder of these two pinned tabs, where the second is.
     FoldTogether(TabId, TabId),
     /// Name the folder being renamed as its field says, or leave its name
@@ -114,7 +114,7 @@ impl Item {
 #[derive(Clone, Default)]
 pub struct Pinned {
     /// The rows of the outline, in order: see [`browser_core::Session::pinned_rows`].
-    pub rows: Vec<PinnedRow>,
+    pub rows: Vec<OutlineRow>,
     /// The folder whose name is being changed, and its field.
     pub renaming: Option<(FolderId, Entity<TextField>)>,
     /// The folder whose row has the keys of the sidebar.
@@ -147,7 +147,7 @@ pub fn items(tabs: Vec<TabFace>, pinned: Option<&Pinned>, under_menu: bool) -> V
     let mut items = Vec::with_capacity(pinned.rows.len() + others.len());
     for row in &pinned.rows {
         match row {
-            PinnedRow::Tab { id, depth } => {
+            OutlineRow::Tab { id, depth } => {
                 if let Some(face) = pinned_faces.remove(id) {
                     items.push(Item::Tab {
                         face,
@@ -155,7 +155,7 @@ pub fn items(tabs: Vec<TabFace>, pinned: Option<&Pinned>, under_menu: bool) -> V
                     });
                 }
             }
-            PinnedRow::Folder {
+            OutlineRow::Folder {
                 folder,
                 depth,
                 tabs,
@@ -183,18 +183,18 @@ pub fn items(tabs: Vec<TabFace>, pinned: Option<&Pinned>, under_menu: bool) -> V
 /// What a tab let go among the rows asks for. `items` are the rows as they
 /// were drawn before it was taken, and `pinned_tabs` how many tabs of the
 /// space are pinned, those a closed folder holds too.
-pub fn landed(items: &[Row], rows: &[PinnedRow], pinned_tabs: usize) -> crate::tab_drag::Place {
+pub fn landed(items: &[Row], rows: &[OutlineRow], pinned_tabs: usize) -> crate::tab_drag::Place {
     let items = items.to_vec();
     let rows = rows.to_vec();
     // What a tab let go at the position `to` among the rows asks for.
-    let moved = move |tab: TabId, to: usize, items: &[Row], rows: &[PinnedRow]| {
+    let moved = move |tab: TabId, to: usize, items: &[Row], rows: &[OutlineRow]| {
         let from = items.iter().position(|row| *row == Row::Tab(tab))?;
         if from < rows.len() {
             // Among the pinned rows: after the row above where it was let
             // go.
-            let others: Vec<PinnedRow> = rows
+            let others: Vec<OutlineRow> = rows
                 .iter()
-                .filter(|row| !matches!(row, PinnedRow::Tab { id, .. } if *id == tab))
+                .filter(|row| !matches!(row, OutlineRow::Tab { id, .. } if *id == tab))
                 .cloned()
                 .collect();
             let place = browser_core::place_between(&others, to);
@@ -219,7 +219,7 @@ pub fn landed(items: &[Row], rows: &[PinnedRow], pinned_tabs: usize) -> crate::t
             Landed::Onto { tab, row } => match items.get(row)? {
                 Row::Folder(folder) => Some(Intent::Folder(FolderAsk::Place(
                     tab,
-                    PinnedPlace {
+                    OutlinePlace {
                         folder: Some(*folder),
                         index: usize::MAX,
                     },
@@ -407,8 +407,8 @@ pub fn listed(tabs: &[TabFace], pinned: &Pinned) -> Vec<TabFace> {
         .rows
         .iter()
         .filter_map(|row| match row {
-            PinnedRow::Tab { id, .. } => Some(*id),
-            PinnedRow::Folder { .. } => None,
+            OutlineRow::Tab { id, .. } => Some(*id),
+            OutlineRow::Folder { .. } => None,
         })
         .collect();
     tabs.iter()
