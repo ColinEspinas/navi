@@ -5,13 +5,13 @@
 //! end to the other, whatever made the change.
 
 use crate::{
-    ActiveTheme as _, css_shadow,
+    ActiveTheme as _, css_shadow, focus,
     motion::{self, Timing, mix},
 };
 use gpui::{
-    App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce,
-    StatefulInteractiveElement as _, Styled as _, Window, div, hsla, prelude::FluentBuilder as _,
-    px,
+    App, ElementId, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
+    RenderOnce, StatefulInteractiveElement as _, Styled as _, Window, div, hsla,
+    prelude::FluentBuilder as _, px,
 };
 use std::sync::Arc;
 
@@ -45,6 +45,7 @@ pub struct Switch {
     on: bool,
     size: SwitchSize,
     disabled: bool,
+    tab_stop: bool,
     on_change: Option<ChangeHandler>,
 }
 
@@ -55,12 +56,20 @@ impl Switch {
             on,
             size: SwitchSize::default(),
             disabled: false,
+            tab_stop: true,
             on_change: None,
         }
     }
 
     pub fn size(mut self, size: SwitchSize) -> Self {
         self.size = size;
+        self
+    }
+
+    /// Leaves it out of the order Tab goes through, for a control whose
+    /// keys its caller holds. It is in the order unless told otherwise.
+    pub fn tab_stop(mut self, stop: bool) -> Self {
+        self.tab_stop = stop;
         self
     }
 
@@ -99,8 +108,19 @@ impl RenderOnce for Switch {
         let thumb = height - 2. * INSET;
         // How far the thumb goes: the track less the thumb and its insets.
         let travel = width - thumb - 2. * INSET;
+        // With the keys, Space or Enter flips it.
+        let reachable = self.tab_stop && !self.disabled && self.on_change.is_some();
+        let keys = focus::handle(&self.id, reachable, window, cx);
+        let ring = !self.disabled && focus::shows(&keys, window);
         div()
             .id(self.id)
+            .track_focus(&keys)
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .on_key_down(|event, _, cx| {
+                if focus::presses(event) {
+                    cx.stop_propagation();
+                }
+            })
             .relative()
             .flex_none()
             .w(px(width))
@@ -123,6 +143,9 @@ impl RenderOnce for Switch {
                     .bg(mix(colors.on_accent, colors.on_ink, tint))
                     .shadow(vec![css_shadow(hsla(0., 0., 0., 0.2), 0., 1., 2., 0.)]),
             )
+            .when(ring, |switch| {
+                switch.child(focus::ring(height / 2., colors.accent))
+            })
             .when(!self.disabled, |switch| {
                 switch.cursor_pointer().on_hover(on_hover).when_some(
                     self.on_change,

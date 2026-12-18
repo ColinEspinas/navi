@@ -71,6 +71,15 @@ pub enum Command {
     /// Opens the command bar on the active tab's address.
     EditAddress,
     ToggleSidebar,
+    /// Gives the keys to the next part of the window: from the page to the
+    /// sidebar, from the sidebar to the address, from the address back to
+    /// the page. A part the window does not show is passed over.
+    FocusNextArea,
+    /// As `FocusNextArea`, the other way round.
+    FocusPreviousArea,
+    /// Gives the keys to the rows of the sidebar, on the active tab, to go
+    /// over them with the arrows. A sidebar that hides comes out meanwhile.
+    FocusSidebar,
     /// Gives the page the whole screen, with nothing of the browser around
     /// it, or gives the screen back.
     ToggleFullScreen,
@@ -134,6 +143,9 @@ pub enum Command {
     /// Makes a tab of the peek over the active tab, next to it, and goes
     /// to it.
     KeepPeek,
+    /// Has Claude sum up the page of the peek over the active tab in three
+    /// points, shown at the top of its card, when the user turned that on.
+    SummarizePeek,
     /// Shows the space after the one shown, going around at the end.
     NextSpace,
     /// Shows the space before the one shown, going around at the start.
@@ -148,6 +160,9 @@ pub enum Command {
     /// Makes a folder at the end of the pinned tabs of the space shown,
     /// and asks for its name.
     NewFolder,
+    /// Asks for the address of a feed, or of a site that has one, and
+    /// makes a live folder of it after the others of the space shown.
+    NewLiveFolder,
     /// Brings the pinned tabs, the bookmarks or the history of another
     /// browser installed, chosen in a dialog.
     ImportFromBrowser,
@@ -200,6 +215,55 @@ pub enum Command {
     /// Shows the welcome a new profile opens on again: bringing tabs from
     /// another browser, the default browser, the layout.
     ShowWelcome,
+    /// Asks for a name and keeps the tabs of the space shown, or of every
+    /// space of the window, as a saved session, to open again later.
+    SaveSession,
+    /// Lists the saved sessions, to open one in a new space or in the
+    /// space shown, or to delete one.
+    OpenSession,
+    /// Shows the saved sessions, on a page of their own.
+    ShowSessions,
+    /// Opens the notes beside the page, or puts them away.
+    ToggleNotes,
+    /// Opens the notes beside the page on a new note, ready to be typed in.
+    NewNote,
+    /// Adds a link to the page in view to the note open, or to a new note.
+    AddPageToNotes,
+    /// Writes every note in one Markdown file in the downloads folder.
+    ExportNotes,
+}
+
+/// What a command acts on, as the commands are sorted where they are all
+/// listed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum CommandGroup {
+    Tabs,
+    Spaces,
+    Page,
+    Window,
+    /// The browser's own pages and panels: history, downloads, settings.
+    Tools,
+}
+
+impl CommandGroup {
+    /// In the order they are listed.
+    pub const ALL: [CommandGroup; 5] = [
+        CommandGroup::Tabs,
+        CommandGroup::Spaces,
+        CommandGroup::Page,
+        CommandGroup::Window,
+        CommandGroup::Tools,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            CommandGroup::Tabs => "Tabs",
+            CommandGroup::Spaces => "Spaces",
+            CommandGroup::Page => "Page",
+            CommandGroup::Window => "Window",
+            CommandGroup::Tools => "Tools",
+        }
+    }
 }
 
 impl Command {
@@ -233,6 +297,7 @@ impl Command {
         Command::RenameSpace,
         Command::DeleteSpace,
         Command::NewFolder,
+        Command::NewLiveFolder,
         Command::ImportFromBrowser,
         Command::EditAddress,
         Command::CopyAddress,
@@ -246,6 +311,9 @@ impl Command {
         Command::TranslatePage,
         Command::RestyleSite,
         Command::ToggleSidebar,
+        Command::FocusNextArea,
+        Command::FocusPreviousArea,
+        Command::FocusSidebar,
         Command::ToggleFullScreen,
         Command::Back,
         Command::Forward,
@@ -261,9 +329,13 @@ impl Command {
         Command::ShowBlocking,
         Command::GoToPrompt,
         Command::KeepPeek,
+        Command::SummarizePeek,
         Command::ClosePeek,
         Command::ShowHistory,
         Command::ShowArchive,
+        Command::SaveSession,
+        Command::OpenSession,
+        Command::ShowSessions,
         Command::ClearBrowsingData,
         Command::ForgetSite,
         Command::ShowDownloads,
@@ -277,6 +349,10 @@ impl Command {
         Command::ShowPrivacyReport,
         Command::ToggleChat,
         Command::AddWebPanel,
+        Command::ToggleNotes,
+        Command::NewNote,
+        Command::AddPageToNotes,
+        Command::ExportNotes,
         Command::InstallSiteAsApp,
         Command::ShowApps,
         Command::OpenSettings,
@@ -309,6 +385,34 @@ impl Command {
     /// where pages are made in Chrome's style.
     pub fn is_offered(self) -> bool {
         self != Command::ShowExtensions || cfg!(windows)
+    }
+
+    /// Where the command is listed among the others, as the shortcuts of
+    /// the settings sort them.
+    pub fn group(self) -> CommandGroup {
+        use Command::*;
+        match self {
+            NewTab | NewPrivateTab | CloseTab | ReopenClosedTab | NextTab | PreviousTab
+            | RecentTab | RecentTabBack | MoveTabEarlier | MoveTabLater | DuplicateTab
+            | RenameTab | TogglePinned | ToggleFavorite | PutTabToSleep | ToggleMuted
+            | SelectTab(_) | SelectLastTab | KeepPeek | ClosePeek | SummarizePeek | ShowArchive
+            | SaveSession | OpenSession => CommandGroup::Tabs,
+            NextSpace | PreviousSpace | NewSpace | RenameSpace | DeleteSpace | NewFolder
+            | NewLiveFolder => CommandGroup::Spaces,
+            EditAddress | CopyAddress | Back | Forward | Reload | ReloadFresh | Stop | ZoomIn
+            | ZoomOut | ResetZoom | Print | CapturePage | ShareQrCode | FindInPage | FindNext
+            | FindPrevious | ReaderView | TranslatePage | RestyleSite | PictureInPicture
+            | FillPassword | GoToPrompt | ViewSource | ToggleBlocking | ShowBlocking
+            | ShowSiteSettings | ForgetSite | InstallSiteAsApp | AddWebPanel | AddPageToNotes => {
+                CommandGroup::Page
+            }
+            NewPrivateWindow | NewMiniWindow | OpenInSpace | SplitView | UnsplitView
+            | ToggleSidebar | FocusNextArea | FocusPreviousArea | FocusSidebar
+            | ToggleFullScreen | ToggleChat | ShowCommands => CommandGroup::Window,
+            ToggleNotes | NewNote | ExportNotes => CommandGroup::Tools,
+            // What is left opens a page or a panel of the browser's own.
+            _ => CommandGroup::Tools,
+        }
     }
 
     /// The name shown to the user, in a tooltip or a list of commands.
@@ -345,6 +449,9 @@ impl Command {
             Command::FindNext => "Find next",
             Command::FindPrevious => "Find previous",
             Command::ToggleSidebar => "Toggle sidebar",
+            Command::FocusNextArea => "Focus next area",
+            Command::FocusPreviousArea => "Focus previous area",
+            Command::FocusSidebar => "Focus sidebar",
             Command::ToggleFullScreen => "Toggle full screen",
             Command::Back => "Back",
             Command::Forward => "Forward",
@@ -369,12 +476,14 @@ impl Command {
             Command::GoToPrompt => "Go to page prompt",
             Command::ClosePeek => "Close peek",
             Command::KeepPeek => "Keep peek as tab",
+            Command::SummarizePeek => "Summarize peek",
             Command::NextSpace => "Next space",
             Command::PreviousSpace => "Previous space",
             Command::NewSpace => "New space",
             Command::RenameSpace => "Rename space",
             Command::DeleteSpace => "Delete space",
             Command::NewFolder => "New folder",
+            Command::NewLiveFolder => "New live folder",
             Command::ImportFromBrowser => "Import from a browser",
             Command::FillPassword => "Fill password",
             Command::ShowPasswords => "Passwords",
@@ -395,6 +504,36 @@ impl Command {
             Command::CapturePage => "Capture page",
             Command::ShareQrCode => "Share as QR code",
             Command::ShowWelcome => "Show welcome",
+            Command::SaveSession => "Save tabs as session…",
+            Command::OpenSession => "Open session…",
+            Command::ShowSessions => "Saved sessions",
+            Command::ToggleNotes => "Notes",
+            Command::NewNote => "New note",
+            Command::AddPageToNotes => "Add page to notes",
+            Command::ExportNotes => "Export notes",
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_group_lists_some_commands_and_tools_are_the_browser_s_pages() {
+        for group in CommandGroup::ALL {
+            assert!(
+                Command::LISTED
+                    .iter()
+                    .any(|command| command.group() == group),
+                "{group:?} is empty"
+            );
+        }
+        assert_eq!(Command::NewTab.group(), CommandGroup::Tabs);
+        assert_eq!(Command::NextSpace.group(), CommandGroup::Spaces);
+        assert_eq!(Command::ReaderView.group(), CommandGroup::Page);
+        assert_eq!(Command::ToggleSidebar.group(), CommandGroup::Window);
+        assert_eq!(Command::ShowHistory.group(), CommandGroup::Tools);
+        assert_eq!(Command::OpenSettings.group(), CommandGroup::Tools);
     }
 }

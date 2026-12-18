@@ -212,7 +212,14 @@ What the user changes in **Settings → Shortcuts** comes after every mod's
 keys: the user has the last word. It is kept in `settings.json` under
 `keys`, written as here, contexts and arguments included. So the keys are
 the browser's first, then the mods', then the user's, each over the ones
-before.
+before: user > mod > browser.
+
+In **Settings → Shortcuts**, a command whose keys a mod gave or took away
+says "Set by the … mod", with the mod's name (the last mod's, when several
+did). Its keys stay the mod's until the user changes them; the row's reset
+gives the mod's keys back, and so does "Reset all", which only drops the
+user's changes. A mod turned off or removed takes its keys with it, and
+the browser's come back, unless the user changed them.
 
 #### Contexts
 
@@ -257,7 +264,8 @@ The commands:
 `reload`, `reload-fresh`, `stop`, `zoom-in`, `zoom-out`, `reset-zoom`,
 `open-dev-tools`, `view-source`, `toggle-blocking`, `show-blocking`,
 `show-site-settings`,
-`go-to-prompt`, `keep-peek`, `close-peek`, `show-history`, `show-downloads`,
+`go-to-prompt`, `keep-peek`, `close-peek`, `summarize-peek`, `show-history`, `show-downloads`,
+`save-session`, `open-session`, `show-sessions`,
 `fill-password`, `show-passwords`, `open-settings`, `show-commands`, `next-space`, `previous-space`, `new-space`,
 `rename-space`, `delete-space`, `restart-in-safe-mode`, and with arguments `open`, `select-tab`,
 `show-space`.

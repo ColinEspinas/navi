@@ -5,14 +5,14 @@
 //! draws the panel of the selected tab under it; panels swap at once.
 
 use crate::{
-    ActiveTheme as _,
+    ActiveTheme as _, focus,
     motion::{self, Timing, mix},
     tokens,
 };
 use gpui::{
-    App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, RenderOnce,
-    SharedString, StatefulInteractiveElement as _, Styled as _, TextRun, Window, div,
-    prelude::FluentBuilder as _, px,
+    App, ElementId, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
+    ParentElement as _, Pixels, RenderOnce, SharedString, StatefulInteractiveElement as _,
+    Styled as _, TextRun, Window, div, prelude::FluentBuilder as _, px,
 };
 use std::{rc::Rc, sync::Arc};
 
@@ -96,9 +96,30 @@ impl RenderOnce for Tabs {
             ),
             None => (0., 0.),
         };
+        // One place in the order of the keys, the selected tab's: the
+        // arrows choose another.
+        let keys = focus::handle(&self.id, self.on_change.is_some(), window, cx);
+        let ringed = focus::shows(&keys, window);
+        let total = self.labels.len();
+        let on_arrow = self.on_change.clone().map(|on_change| {
+            move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
+                if event.keystroke.modifiers.modified() {
+                    return;
+                }
+                let key = event.keystroke.key.as_str();
+                let Some(to) = focus::arrowed(key, selected, total) else {
+                    return;
+                };
+                cx.stop_propagation();
+                if to != selected {
+                    on_change(to, window, cx);
+                }
+            }
+        });
 
         div()
             .id(self.id.clone())
+            .when_some(on_arrow, |strip, on_arrow| strip.on_key_down(on_arrow))
             .relative()
             .flex()
             .flex_none()
@@ -144,6 +165,15 @@ impl RenderOnce for Tabs {
                     .text_color(mix(colors.ink_2, colors.ink, chosen.max(hovered)))
                     .cursor_pointer()
                     .on_hover(on_hover)
+                    .when(index == selected, |tab| {
+                        tab.track_focus(&keys)
+                            .on_mouse_down(MouseButton::Left, |_, window, _| {
+                                window.prevent_default()
+                            })
+                            .when(ringed, |tab| {
+                                tab.child(focus::ring(tokens::RADIUS_CHIP, colors.accent))
+                            })
+                    })
                     .child(label)
                     .when_some(self.on_change.clone(), |tab, on_change| {
                         tab.on_click(move |_, window, cx| on_change(index, window, cx))

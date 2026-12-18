@@ -11,8 +11,9 @@ mod panel;
 mod stream;
 mod transcript;
 
-pub use api::{DEFAULT_MODEL, MODELS};
-pub use api_http::{answered, received};
+pub use api::{DEFAULT_MODEL, MODELS, QUICK_MODEL, ask_once, one_shot_request};
+pub use api_http::{EngineTransport, answered, received};
 pub use api_key::{ApiKeyStore, kept_where};
+pub use claude_code::find as find_claude_code;
 pub use mention::TabChoice;
-pub use panel::{ActiveTab, Chat, ChatEvent, Here};
+pub use panel::{ActiveTab, Chat, ChatEvent, Here, Way, way};

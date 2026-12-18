@@ -675,8 +675,8 @@ struct WriteArgs {
 }
 
 /// The commands an agent may not run: those that open private tabs and
-/// windows, reach the passwords, change the settings, write the clipboard,
-/// open the developer tools or restart the browser.
+/// windows, reach the passwords or the notes, change the settings, write
+/// the clipboard, open the developer tools or restart the browser.
 pub const REFUSED_COMMANDS: &[Command] = &[
     Command::NewPrivateTab,
     Command::NewPrivateWindow,
@@ -689,6 +689,12 @@ pub const REFUSED_COMMANDS: &[Command] = &[
     Command::ToggleBlocking,
     Command::CopyAddress,
     Command::ToggleChat,
+    // The notes are the user's own writing: an agent neither opens them
+    // nor writes in them.
+    Command::ToggleNotes,
+    Command::NewNote,
+    Command::AddPageToNotes,
+    Command::ExportNotes,
 ];
 
 /// The commands an agent may run, in the order the palette lists them.

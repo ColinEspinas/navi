@@ -15,6 +15,8 @@
 
 mod ai_tools;
 pub(crate) mod choices;
+mod claude_helpers;
+mod finding;
 mod group;
 mod saved;
 mod shortcuts;
@@ -50,7 +52,7 @@ use fndn::{
     InputGroup, Mode, SegmentedControl, Select, Shape, Switch, TextField, tokens,
 };
 use gpui::{
-    AnyElement, App, ClickEvent, FontWeight, InteractiveElement as _, IntoElement,
+    AnyElement, App, ClickEvent, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement as _, RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _,
     Window, div, prelude::FluentBuilder as _, px,
 };
@@ -69,44 +71,15 @@ const COLUMN_WIDTH: f32 = built_in_page::CONTENT_WIDTH;
 /// The room above the page's title.
 const TOP: f32 = 32.;
 const TITLE_HEIGHT: f32 = 28.;
+/// How far under the top of the page the first card stands: level with
+/// the first section of the list, under the title.
+const FIRST_CARD: f32 = TOP + TITLE_HEIGHT + tokens::SPACE_4;
 /// Between the list of sections and the cards.
 const GUTTER: f32 = 2. * tokens::SPACE_4;
-/// What the settings are sorted by.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Section {
-    #[default]
-    General,
-    Appearance,
-    Privacy,
-    Shortcuts,
-}
-
-impl Section {
-    const ALL: [Section; 4] = [
-        Section::General,
-        Section::Appearance,
-        Section::Privacy,
-        Section::Shortcuts,
-    ];
-
-    fn label(self) -> &'static str {
-        match self {
-            Section::General => "General",
-            Section::Appearance => "Appearance",
-            Section::Privacy => "Privacy",
-            Section::Shortcuts => "Shortcuts",
-        }
-    }
-
-    fn icon(self) -> IconName {
-        match self {
-            Section::General => IconName::SlidersHorizontal,
-            Section::Appearance => IconName::Palette,
-            Section::Privacy => IconName::EyeSlash,
-            Section::Shortcuts => IconName::Command,
-        }
-    }
-}
+/// What the settings are sorted by. Each section is at an address of its
+/// own, which the tab of the settings is on.
+pub use browser_core::settings_sections::Section;
+pub use finding::{PageScroll, SettingsScroll, section_icon};
 
 /// Where blocking stands, as the settings tell it.
 pub struct BlockingReport {
@@ -156,9 +129,11 @@ impl BlockingReport {
 
 #[derive(IntoElement)]
 pub struct SettingsPage {
-    /// The section on show. The shell keeps it: the page is drawn anew each
-    /// time, and is found as it was left.
+    /// The section on show: the one the address of its tab names.
     section: Section,
+    /// Where the cards are scrolled. The shell keeps it: the page is drawn
+    /// anew each time, and is found as it was left.
+    scroll: PageScroll,
     settings: Settings,
     /// The sites the mods have the command bar search.
     search: Search,
@@ -275,6 +250,7 @@ impl SettingsPage {
             .collect();
         Self {
             section,
+            scroll: PageScroll::default(),
             settings: settings.clone(),
             search: mods.search(settings.search()),
             layout: layouts
@@ -301,6 +277,12 @@ impl SettingsPage {
             translations: TranslationReport::default(),
             on_intent,
         }
+    }
+
+    /// Says where the cards are scrolled, and the card to bring into view.
+    pub fn scroll(mut self, scroll: PageScroll) -> Self {
+        self.scroll = scroll;
+        self
     }
 
     /// Says what the user chose for sites beyond their permissions: those
@@ -1341,11 +1323,13 @@ impl RenderOnce for SettingsPage {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let section = self.section;
         let on_intent = self.on_intent.clone();
+        self.scroll.aim(cx);
         let cards = match section {
             Section::General => {
                 let mut cards = self.general();
                 cards.push(self.apps_card());
                 cards.push(self.ai_tools_card(window, cx));
+                cards.push(self.claude_helpers_card());
                 cards
             }
             Section::Appearance => self.appearance(cx),
@@ -1362,6 +1346,10 @@ impl RenderOnce for SettingsPage {
         let colors = cx.theme().colors();
 
         // The sections, as the sidebar lists tabs: the one shown filled.
+        // The keys reach the list as one stop, on the section shown, and
+        // the arrows go from section to section.
+        let keys = fndn::focus::handle(&"settings-sections".into(), true, window, cx);
+        let ringed = fndn::focus::shows(&keys, window);
         let mut sections = GlideList::new("settings-sections", px(sidebar::ROW_HEIGHT))
             .gap(px(sidebar::ROW_GAP))
             .radius(px(sidebar::ROW_RADIUS));
@@ -1372,6 +1360,19 @@ impl RenderOnce for SettingsPage {
                 ("settings-section", place),
                 div()
                     .id(("settings-section-row", place))
+                    .relative()
+                    .when(chosen, |row| {
+                        row.track_focus(&keys)
+                            .on_mouse_down(MouseButton::Left, |_, window, _| {
+                                window.prevent_default()
+                            })
+                            .when(ringed, |row| {
+                                row.child(fndn::focus::inset_ring(
+                                    sidebar::ROW_RADIUS,
+                                    colors.accent,
+                                ))
+                            })
+                    })
                     .flex()
                     .items_center()
                     .gap(px(tokens::SPACE_2))
@@ -1381,11 +1382,11 @@ impl RenderOnce for SettingsPage {
                     .font_weight(FontWeight::MEDIUM)
                     .when(chosen, |row| row.bg(colors.hover_2))
                     .text_color(if chosen { colors.ink } else { colors.ink_2 })
-                    .child(Icon::new(shown.icon()).size(px(16.)).color(if chosen {
-                        colors.ink
-                    } else {
-                        colors.ink_3
-                    }))
+                    .child(
+                        Icon::new(section_icon(shown))
+                            .size(px(16.))
+                            .color(if chosen { colors.ink } else { colors.ink_3 }),
+                    )
                     .child(shown.label())
                     .on_click(move |_, window, cx| {
                         on_intent(Intent::ShowSettingsSection(shown), window, cx)
@@ -1427,11 +1428,37 @@ impl RenderOnce for SettingsPage {
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child("Settings"),
                             )
-                            .child(sections),
+                            .child(
+                                div()
+                                    .on_key_down(move |event, window, cx| {
+                                        if event.keystroke.modifiers.modified() {
+                                            return;
+                                        }
+                                        let at = Section::ALL
+                                            .iter()
+                                            .position(|listed| *listed == section)
+                                            .unwrap_or(0);
+                                        let Some(to) = fndn::focus::arrowed(
+                                            &event.keystroke.key,
+                                            at,
+                                            Section::ALL.len(),
+                                        ) else {
+                                            return;
+                                        };
+                                        cx.stop_propagation();
+                                        on_intent(
+                                            Intent::ShowSettingsSection(Section::ALL[to]),
+                                            window,
+                                            cx,
+                                        );
+                                    })
+                                    .child(sections),
+                            ),
                     )
                     .child(
                         div()
                             .id("settings-cards")
+                            .track_scroll(self.scroll.handle())
                             .flex_1()
                             .min_w_0()
                             .h_full()
@@ -1443,10 +1470,11 @@ impl RenderOnce for SettingsPage {
                                     .gap(px(tokens::SPACE_4))
                                     // The first card stands level with the
                                     // first section.
-                                    .pt(px(TOP + TITLE_HEIGHT + tokens::SPACE_4))
+                                    .pt(px(FIRST_CARD))
                                     .pb(px(48.))
                                     .children(cards),
-                            ),
+                            )
+                            .child(fndn::focus::keep_in_view(self.scroll.handle())),
                     ),
             )
     }

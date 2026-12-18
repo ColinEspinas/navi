@@ -18,7 +18,9 @@ use crate::{
     tab_face::{SITE_ICON, TOOL, TabFace, tool},
 };
 use browser_core::{Command, Keymap};
-use fndn::{ActiveTheme as _, Elevated as _, IconName, elevation, motion::faded, tokens};
+use fndn::{
+    ActiveTheme as _, Elevated as _, Icon, IconName, Spinner, elevation, motion::faded, tokens,
+};
 use gpui::{
     AnyElement, App, ClickEvent, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement as _, RenderOnce, SharedString, Styled as _, Window, div,
@@ -41,6 +43,8 @@ const BESIDE: f32 = 0.08;
 const BESIDE_LEAST: f32 = tokens::SPACE_6;
 /// The most of the head the site's name takes from the title.
 const SITE_MOST: f32 = 0.4;
+/// The side of the glyphs of the summary's band.
+const SUMMARY_GLYPH: f32 = 14.;
 
 /// What the card shows.
 pub struct Peeked {
@@ -52,6 +56,71 @@ pub struct Peeked {
     pub body: AnyElement,
     /// The page took the whole screen: nothing of the card is around it.
     pub whole: bool,
+    /// What Claude said of the page, at the top of the card, once asked.
+    pub summary: Option<PeekSummary>,
+    /// The head has the button that asks for a summary: the user turned
+    /// summaries on, and the page is not private.
+    pub summarize: bool,
+}
+
+/// What Claude says of the page of a peek, asked with the head's button.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PeekSummary {
+    /// The question is out.
+    Asking,
+    /// Three points at most.
+    Points(Vec<SharedString>),
+    /// Why there is none.
+    Failed(SharedString),
+}
+
+/// The band under the head that holds what Claude said of the page: its
+/// points, a line while it is asked, or why there is none. The page under
+/// it gives it its room.
+fn summary_band(summary: PeekSummary, cx: &App) -> gpui::Div {
+    let colors = cx.theme().colors();
+    let said =
+        match summary {
+            PeekSummary::Asking => div()
+                .flex()
+                .items_center()
+                .gap(px(tokens::SPACE_2))
+                .text_color(colors.ink_2)
+                .child(Spinner::new("peek-summary-asking").size(px(SUMMARY_GLYPH)))
+                .child("Summarizing…"),
+            PeekSummary::Points(points) => div()
+                .flex()
+                .flex_col()
+                .gap(px(tokens::SPACE_1))
+                .children(points.into_iter().map(|point| {
+                    div()
+                        .flex()
+                        .gap(px(tokens::SPACE_2))
+                        .child(div().flex_none().text_color(colors.ink_3).child("•"))
+                        .child(div().flex_1().min_w_0().child(point))
+                })),
+            PeekSummary::Failed(why) => div().text_color(colors.ink_2).child(why),
+        };
+    div()
+        .flex()
+        .flex_none()
+        .items_start()
+        .gap(px(tokens::SPACE_3))
+        .px(px(tokens::SPACE_4))
+        .py(px(tokens::SPACE_3))
+        .bg(colors.surface)
+        .border_b_1()
+        .border_color(colors.line)
+        .text_size(px(tokens::TEXT_SM))
+        .text_color(colors.ink)
+        .child(
+            div()
+                .flex_none()
+                .mt(px(2.))
+                .text_color(colors.ink_3)
+                .child(Icon::new(IconName::Sparkle).size(px(SUMMARY_GLYPH))),
+        )
+        .child(div().flex_1().min_w_0().child(said))
 }
 
 /// What lies over the page of a tab that has a peek: that page dimmed, and
@@ -176,6 +245,19 @@ impl RenderOnce for PeekCard {
                     .flex_none()
                     .items_center()
                     .gap(px(navigation::GAP))
+                    // Asked once, the summary is there: the button is for
+                    // asking again only when it failed.
+                    .when(
+                        peeked.summarize
+                            && matches!(peeked.summary, None | Some(PeekSummary::Failed(_))),
+                        |tools| {
+                            tools.child(
+                                tool("peek-summarize", IconName::Sparkle)
+                                    .tooltip("Summarize", None::<SharedString>)
+                                    .on_click(run(Command::SummarizePeek)),
+                            )
+                        },
+                    )
                     .child(
                         tool("peek-keep", IconName::ArrowsOutSimple)
                             .tooltip(Command::KeepPeek.label(), self.keep)
@@ -208,6 +290,7 @@ impl RenderOnce for PeekCard {
                 card.children(Corner::ALL.map(|corner| corner.cover(RADIUS, scrim.into())))
             })
             .child(head)
+            .children(peeked.summary.map(|summary| summary_band(summary, cx)))
             .child(div().flex().flex_1().min_h_0().child(peeked.body))
             // Over the head: its fill stops at the ring.
             .elevated_around(px(RADIUS), elevation(cx.theme().shadows().overlay));

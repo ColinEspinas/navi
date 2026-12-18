@@ -12,14 +12,14 @@
 //! itself, under its id: what holds it only says how it starts.
 
 use crate::{
-    ActiveTheme as _, IconName,
+    ActiveTheme as _, IconName, focus,
     motion::{self, Timing},
     tokens,
 };
 use gpui::{
-    AnyElement, App, ElementId, FontWeight, InteractiveElement as _, IntoElement, ParentElement,
-    RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _, Transformation, Window,
-    canvas, div, percentage, prelude::FluentBuilder as _, px, svg,
+    AnyElement, App, ElementId, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement, RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Transformation, Window, canvas, div, percentage, prelude::FluentBuilder as _, px, svg,
 };
 use std::sync::Arc;
 
@@ -97,9 +97,19 @@ impl RenderOnce for Collapsible {
         let turn = motion::follow(part("turn"), target, Timing::MOVE, window, cx);
         let (hovered, on_hover) = motion::hover(part("hover"), window, cx);
         let measured = *height.read(cx);
+        // With the keys, Enter or Space opens or closes it; its row wears
+        // the ring inside its edge.
+        let keys = focus::handle(&self.id, true, window, cx);
+        let ringed = focus::shows(&keys, window);
 
         let trigger = div()
             .id(part("trigger"))
+            .track_focus(&keys)
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .relative()
+            .when(ringed, |trigger| {
+                trigger.child(focus::inset_ring(tokens::RADIUS_CHIP, colors.accent))
+            })
             .flex()
             .items_start()
             .gap(px(10.))

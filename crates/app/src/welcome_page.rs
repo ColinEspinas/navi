@@ -594,8 +594,10 @@ impl RenderOnce for WelcomePage {
                 .text_color(colors.ink_3)
                 .child("Passwords come over from a file: export them, then import it in Passwords.")
         });
+        let scroll = gpui::ScrollHandle::new();
         div()
             .id("welcome")
+            .track_scroll(&scroll)
             .flex()
             .flex_col()
             .items_center()
@@ -629,6 +631,8 @@ impl RenderOnce for WelcomePage {
                             .children(note),
                     ),
             )
+            // The control the keys go to is brought into view.
+            .child(fndn::focus::keep_in_view(&scroll))
     }
 }
 

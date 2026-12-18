@@ -384,7 +384,7 @@ impl PasswordsPage {
     }
 
     /// The list of the saved logins, or what stands in its place.
-    fn list(&self, view: &WeakEntity<Self>, cx: &App) -> AnyElement {
+    fn list(&self, view: &WeakEntity<Self>, window: &mut Window, cx: &mut App) -> AnyElement {
         let store_empty = self.passwords.read(cx).store().is_empty();
         let listed = self.listed(cx);
         if listed.is_empty() {
@@ -419,6 +419,15 @@ impl PasswordsPage {
             };
             div()
                 .id(("saved-login", id.0))
+                .map(|row| {
+                    fndn::focus::pressable(
+                        row,
+                        &("saved-login", id.0).into(),
+                        tokens::RADIUS_CHIP,
+                        window,
+                        cx,
+                    )
+                })
                 .flex()
                 .items_center()
                 .gap(px(tokens::SPACE_3))
@@ -890,7 +899,7 @@ impl PasswordsPage {
 }
 
 impl Render for PasswordsPage {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.weak_entity();
         let colors = cx.theme().colors();
         let none = self.passwords.read(cx).store().is_empty();
@@ -968,7 +977,7 @@ impl Render for PasswordsPage {
                         .start(IconName::MagnifyingGlass)
                         .into_any_element(),
                 );
-                children.push(self.list(&view, cx));
+                children.push(self.list(&view, window, cx));
                 children.push(self.saving(cx));
                 children.push(self.managers(cx));
             }

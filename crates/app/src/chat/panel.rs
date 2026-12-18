@@ -105,11 +105,21 @@ enum Offered {
     Prompt(SavedPrompt),
 }
 
-/// How the chat reaches Claude.
+/// How the chat reaches Claude, and the helpers beside it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Way {
+pub enum Way {
     ClaudeCode,
     ApiKey,
+}
+
+/// How Claude is reached: with the API key when the user chose it, or when
+/// there is no Claude Code; none when neither is there.
+pub fn way(with_key: bool, key_kept: bool, claude_code: bool) -> Option<Way> {
+    match (with_key, key_kept, claude_code) {
+        (true, true, _) | (false, true, false) => Some(Way::ApiKey),
+        (false, _, true) => Some(Way::ClaudeCode),
+        _ => None,
+    }
 }
 
 /// Where the user's answer to a question goes: back to Claude Code by the
@@ -266,11 +276,7 @@ impl Chat {
     fn way(&self, cx: &App) -> Option<Way> {
         let with_key = self.browser.read(cx).settings().chat_with_key;
         let kept = self.key_store(cx).is_kept();
-        match (with_key, kept, self.claude_code.is_some()) {
-            (true, true, _) | (false, true, false) => Some(Way::ApiKey),
-            (false, _, true) => Some(Way::ClaudeCode),
-            _ => None,
-        }
+        way(with_key, kept, self.claude_code.is_some())
     }
 
     fn key_store(&self, cx: &App) -> ApiKeyStore {

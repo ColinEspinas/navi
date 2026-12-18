@@ -38,6 +38,7 @@ use crate::{
     navigation::{self, NavButtons, shortcut},
     shell::{Intent, IntentHandler},
     sidebar_folders::{self, Item, Pinned},
+    sidebar_live::{self, LiveFace},
     space_bar::{self, SpaceBar, Spaces},
     tab_drag::{self, Group, Row, Slots, TabDrag},
     tab_face::{SplitEnd, TOOL, TabFace, tool},
@@ -54,8 +55,8 @@ use fndn::{
     tokens,
 };
 use gpui::{
-    AnyElement, App, AppContext as _, Axis, ClickEvent, ElementId, EmptyView, Entity, FontWeight,
-    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, RenderOnce,
+    AnyElement, App, AppContext as _, Axis, ClickEvent, ElementId, EmptyView, Entity, FocusHandle,
+    FontWeight, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, RenderOnce,
     ScrollHandle, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window,
     div, point, prelude::FluentBuilder as _, px,
 };
@@ -120,6 +121,8 @@ pub struct Sidebar {
     favorites: Vec<TabFace>,
     /// The outline of the pinned tabs, with their folders.
     pinned: Option<Pinned>,
+    /// The live folders of the space shown, over the pinned tabs.
+    live_folders: Vec<LiveFace>,
     /// Links dragged over the window, which land among the tabs.
     links_over: Option<LinksOver>,
     toggle: Option<SharedString>,
@@ -133,6 +136,11 @@ pub struct Sidebar {
     toolbar_views: Option<Entity<ModViews>>,
     /// What plays in a tab out of view, over the spaces at the foot.
     media: Option<MediaRow>,
+    /// What has the keys while they are among the sidebar's rows and
+    /// buttons: Tab goes through the buttons inside it.
+    keys: Option<FocusHandle>,
+    /// The row that opens a tab has the keys of the sidebar.
+    new_tab_keyed: bool,
     on_intent: IntentHandler,
 }
 
@@ -278,6 +286,7 @@ impl Sidebar {
             tabs,
             favorites: Vec::new(),
             pinned: None,
+            live_folders: Vec::new(),
             links_over: None,
             toggle: shortcut(keymap, Command::ToggleSidebar),
             new_tab: shortcut(keymap, Command::NewTab),
@@ -286,8 +295,19 @@ impl Sidebar {
             blocks: Block::shipped(),
             toolbar_views: None,
             media: None,
+            keys: None,
+            new_tab_keyed: false,
             on_intent,
         }
+    }
+
+    /// What has the keys while they are in the sidebar, and whether the
+    /// row that opens a tab is the row they are on: see
+    /// [`crate::sidebar_keys`].
+    pub fn keys(mut self, keys: FocusHandle, new_tab_keyed: bool) -> Self {
+        self.keys = Some(keys);
+        self.new_tab_keyed = new_tab_keyed;
+        self
     }
 
     /// What the sidebar holds, in order, as the layout places it.
@@ -375,6 +395,13 @@ impl Sidebar {
         self
     }
 
+    /// The live folders, shown over the pinned tabs: see
+    /// [`crate::sidebar_live`].
+    pub fn live_folders(mut self, folders: Vec<LiveFace>) -> Self {
+        self.live_folders = folders;
+        self
+    }
+
     /// The favorites, shown over the tabs: see [`crate::favorites_grid`].
     pub fn favorites(mut self, favorites: Vec<TabFace>) -> Self {
         self.favorites = favorites;
@@ -409,6 +436,7 @@ impl RenderOnce for Sidebar {
             tabs,
             favorites,
             pinned,
+            live_folders,
             links_over,
             toggle,
             new_tab,
@@ -417,6 +445,8 @@ impl RenderOnce for Sidebar {
             blocks,
             toolbar_views,
             media,
+            keys,
+            new_tab_keyed,
             on_intent,
         } = self;
         let run = |command: Command| {
@@ -495,6 +525,9 @@ impl RenderOnce for Sidebar {
                     .opacity(fold.copy)
                     .child(Kbd::new(keys).variant(KbdVariant::Plain)),
             )
+        })
+        .when(new_tab_keyed, |row| {
+            row.child(crate::sidebar_keys::ring(ROW_RADIUS, cx))
         })
         .on_click(run(Command::NewTab));
 
@@ -630,6 +663,15 @@ impl RenderOnce for Sidebar {
             kept.revealing = revealing && (room <= 0. || scrolled != showing || !settled);
         });
 
+        // While the list is still, a row far out of view takes its room with
+        // nothing in it: with hundreds of tabs, drawing every row made each
+        // frame several times longer. While rows come, go or are carried, and
+        // while the list glides, every row is drawn, for none to be caught
+        // still when it comes into view.
+        let still =
+            settled && !revealing && scrolled == showing && !drag.is_on() && links_over.is_none();
+        let view = still.then_some(View { scrolled, room });
+
         let mut list = GlideList::new("tab-list", px(ROW_HEIGHT))
             .gap(px(ROW_GAP))
             .radius(px(ROW_RADIUS));
@@ -656,6 +698,7 @@ impl RenderOnce for Sidebar {
                 leaving,
             } = item;
             let row = match item {
+                _ if view.is_some_and(|view| !view.is_near(top)) => div().into_any_element(),
                 Item::Tab { face, .. } if drag.carries(face.id) => landing_place(cx),
                 Item::Tab { face, depth } => {
                     let tab = Present {
@@ -724,7 +767,9 @@ impl RenderOnce for Sidebar {
                         .opacity(turn.fade)
                         .child(list),
                 )
-                .children(link_line),
+                .children(link_line)
+                // The row the keys go to is brought into view.
+                .child(fndn::focus::keep_in_view(&scroll)),
             on_intent.clone(),
             sidebar_folders::landed(
                 &rows_in_order,
@@ -741,6 +786,9 @@ impl RenderOnce for Sidebar {
             window,
             cx,
         );
+
+        let mut live_folders =
+            sidebar_live::list(live_folders, fold, on_intent.clone(), window, cx);
 
         // Each part where the layout places it, once.
         let mut tools = Some(tools.into_any_element());
@@ -765,6 +813,7 @@ impl RenderOnce for Sidebar {
                 // The favorites come first: they are of every space.
                 Block::Tabs => {
                     placed.extend(favorites.take());
+                    placed.extend(live_folders.take());
                     list.take()
                 }
                 Block::NewTab => new_tab_row.take().map(|row| {
@@ -810,6 +859,7 @@ impl RenderOnce for Sidebar {
             .h_full()
             .p(px(PADDING))
             .when(under_top_bar, |sidebar| sidebar.pt(px(0.)))
+            .when_some(keys, |sidebar, keys| sidebar.track_focus(&keys))
             .gap(px(tokens::SPACE_2))
             .overflow_hidden()
             // While it folds it lies over what is beside it: nothing under it
@@ -883,6 +933,25 @@ fn edge(
 /// list: fndn's separator, with the same space on each side.
 fn rule_room() -> f32 {
     f32::from(GlideList::rule_room(px(ROW_GAP)))
+}
+
+/// What of the list of tabs is in view.
+#[derive(Clone, Copy)]
+struct View {
+    /// How far down the list is scrolled.
+    scrolled: f32,
+    /// How tall the room the list shows is; 0 before it was first drawn.
+    room: f32,
+}
+
+impl View {
+    /// Whether the row that starts `top` down the list is near enough to
+    /// what is in view to be drawn: in it, or within a room's height of it.
+    /// Every row is, before the room is known.
+    fn is_near(self, top: f32) -> bool {
+        self.room <= 0.
+            || (top + PITCH >= self.scrolled - self.room && top <= self.scrolled + 2. * self.room)
+    }
 }
 
 /// Where the rows of the tabs are in the list.
@@ -1140,6 +1209,8 @@ fn tab_row(
     let close = move || {
         let on_intent = close_asks.clone();
         Button::new(close_key.clone())
+            // The row has the keys: Delete closes its tab.
+            .tab_stop(false)
             .icon(IconName::X)
             .variant(ButtonVariant::Ghost)
             .size(ButtonSize::Xs)
@@ -1187,9 +1258,13 @@ fn tab_row(
         ))
         .text_color(mix(colors.ink_2, colors.ink, active.max(beside)))
         .map(|row| in_split(row, tab.split, cx))
+        .when(tab.keyed, |row| {
+            row.child(crate::sidebar_keys::ring(ROW_RADIUS, cx))
+        })
         // Pressed, the row darkens, as fndn's rows do.
         .active(|row| row.bg(colors.hover_2))
         .on_hover(on_hover)
+        .children(tab.tidied_mark(fold.copy, cx))
         .children(sound.map(|sound| div().flex_none().opacity(fold.copy).child(sound)))
         // A pinned tab's row has a pin where a close button would be. One
         // that has something to put back has the button too, in the pin's
@@ -1293,6 +1368,29 @@ mod tests {
     /// A pinned tab and one that is not, each with all of its room.
     const PINNED: (bool, f32) = (true, 1.);
     const OTHER: (bool, f32) = (false, 1.);
+
+    #[test]
+    fn the_rows_drawn_are_those_in_view_and_a_room_around_it() {
+        let view = View {
+            scrolled: 1000.,
+            room: 300.,
+        };
+        // In view, and a room's height above and below it.
+        assert!(view.is_near(1000.));
+        assert!(view.is_near(1299.));
+        assert!(view.is_near(700. - PITCH + 1.));
+        assert!(view.is_near(1600.));
+        // Farther: its room only.
+        assert!(!view.is_near(700. - PITCH - 1.));
+        assert!(!view.is_near(1601.));
+        assert!(!view.is_near(0.));
+        // Before the list was first drawn, every row is.
+        let unknown = View {
+            scrolled: 0.,
+            room: 0.,
+        };
+        assert!(unknown.is_near(100_000.));
+    }
 
     #[test]
     fn the_sidebar_is_as_wide_as_the_user_made_it_within_its_bounds() {

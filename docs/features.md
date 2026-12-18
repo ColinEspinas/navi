@@ -9,11 +9,18 @@ version see the [README](../README.md); for how it is built, see
 ## Tabs and layouts
 
 - Tabs in a sidebar that folds to a rail, with site icons and loading state.
+  The icons are kept in the profile: after a restart, tabs asleep, favorites
+  and web panels show theirs before their pages load. A site whose icon is
+  not known shows a globe, wherever it is drawn.
   The row that opens a tab is the last of the list, under the tabs.
 - The sidebar is made wider or narrower by its inner edge, between 180 and
   480 pixels; the pages follow it as it moves. Dragged near the rail it
   folds, and a double click on the edge gives it its own width again. The
   width is kept.
+- The main window opens where it was left: on the same display, as large,
+  maximized if it was. A display unplugged since, or a place off the
+  screen, has it open in sight: in the middle of the main display, or
+  moved and made smaller to fit its own.
 - Four layouts: the tabs in a sidebar on the left or on the right, a tab
   strip over a bar with the address, or one compact row with both. With a
   sidebar, the address can have a bar of its own at the top. The layouts
@@ -78,6 +85,32 @@ version see the [README](../README.md); for how it is built, see
   next tab, but the tab in view, which stays listed under it. In the
   sidebar each level is 26px further in, with a hairline down it; in the
   rail the levels close up. Folders cannot be dragged yet.
+- Live folders: a folder of a space that fills itself from a site's feed.
+  "New live folder" (in the command bar, the space's menu and a folder's
+  menu) asks for an address: a feed's, or a site's, whose page is read for
+  the feeds its head names (`<link rel="alternate">` of RSS, Atom or JSON
+  Feed). The address is checked before the folder is made, and the card
+  says why it is no feed's. RSS 2.0 and 1.0, Atom and JSON Feed are read
+  (`browser_core::feeds`), with their CDATA, entities, relative links and
+  loosely written dates. The folder lists the newest 10 posts (5 or 25 by
+  choice) over the pinned tabs, as rows like asleep tabs: the post's title,
+  the icon of its site, and a dot while it is unread. A site no page gave
+  an icon for has one fetched, once a run and without cookies: its
+  `/favicon.ico`, else the icon its feed names (Atom `icon`, RSS `image`,
+  JSON Feed `favicon` or `icon`), else the one its home page names in its
+  head; a picture is then kept in the profile as a page's icon is. A click
+  opens the post in a new tab of the space, at the end, and marks it read;
+  a middle click opens it behind. A closed folder shows a dot when it holds
+  unread posts.
+  Its menu: "Mark all as read", "Refresh", "Edit feed" (its name, address,
+  how often it is fetched and how many posts it lists), "Delete". The feeds
+  are fetched a few seconds after the window opens when they are due, and
+  every 15 min, 30 min (the default), 1 h or 6 h after, as each folder
+  says, one after another; a spinner shows on the folder being fetched. A
+  feed that cannot be fetched or read leaves the posts as they were and
+  puts a warning on the folder, whose tooltip says why. What is listed and
+  what was read stay across starts. A private window has none; the tab
+  strip layouts do not show them yet.
 - Private tabs: `Ctrl+Shift+N` opens a tab that leaves nothing behind.
   Where it goes is not added to the history, the session does not keep it,
   it is not reopened once closed, and what it decides about permissions is
@@ -160,6 +193,30 @@ version see the [README](../README.md); for how it is built, see
   sign-ins) is refused. The panels are kept in the profile, and the chat
   with Claude opens beside an open panel. A private window and a mini
   window show none.
+- Notes: plain text written beside the page, kept in the profile and the
+  same in every space and window. The notes button stands first in the
+  panels' strip (it shows once there is a note or a panel), and `Ctrl+Shift+O`
+  (`Cmd+Shift+O` on macOS), "Notes" in the command bar, opens and puts
+  away the notes in the column the web panels use, at their width; one of
+  the two is open at a time, and the chat with Claude opens beside them.
+  The list has a search field (every word typed, in a note's text or its
+  page's title or address) and the notes edited last first, each with its
+  first line as title, a few words of the rest, when it was edited and the
+  site it was taken on. "New note" (the pencil, or the command bar) opens
+  an empty one, kept from its first letter; a note emptied is not kept.
+  Light Markdown (`#` headings, `-` lists, `>` quotes, links) is written
+  as text and shown plain in the list. What is typed is saved within half a
+  second. "Add to notes", in the menu of a selection, puts the text quoted,
+  with a link to the page, into the note open in the column, or into a new
+  one; "Add page to notes", in the page's menu and the command bar, puts a
+  link to the page the same way. A link in a note opens in a new tab when
+  pressed with `Ctrl` (`Cmd` on macOS) held, or from the chips under the
+  note, which name the sites linked to; with `Shift` held it is peeked at
+  instead. Delete (the bin) offers **Undo** in the list for ten seconds.
+  "Export notes" (the arrow in the list's head, or the command bar) writes
+  every note in one Markdown file to the downloads folder. Clearing
+  browsing data leaves the notes as they are. A mini window shows none,
+  and its menus add nothing to the notes.
 - Separate spaces: the card of a space (new, or its mark's "Rename space")
   has a switch, "Separate sign-ins": what sites store for that space's tabs
   (cookies, site data, the cache) is then its own, so a site can be signed
@@ -296,11 +353,27 @@ version see the [README](../README.md); for how it is built, see
   current address) that opens addresses, searches, switches to open tabs,
   returns to visited pages and runs the commands it is given the name of.
   Bangs such as `!w`, `!gh`, `!mdn` are resolved locally.
+- What was closed, in the command bar, as in Chrome and Arc: with nothing
+  typed it lists first the main window when it was closed while another
+  stayed open ("Window · 4 tabs", its spaces' names beside it), then the
+  last tabs closed in the window, three rows at most, each marked
+  "Recently closed". What is typed finds
+  them too, after the open tabs: a tab by its name, title or address, the
+  window by "window" or its spaces' names. Choosing one reopens that one,
+  where it was, as `Ctrl+Shift+T` reopens the last. A private window keeps
+  none of its closed tabs, so none is ever offered.
 - A command palette (`Ctrl+Shift+P`): the command bar listing every command
   with its chord, the browser's first, then those the mods give and the
   entries they add, each with its mod's name, found by its title, its
   words or its mod's name. A mod's command that no view of that mod runs
   in the window is listed disabled, "Not running".
+- The command bar and the palette find the sections of the settings by
+  name, and the settings people look for by theirs or by a few words
+  ("keyboard", "theme", "dark mode", "clear on quit", "default browser",
+  "Claude helpers", "dns"): the row opens the settings on that section,
+  scrolled to the card the setting is in. A mini window has the main
+  window show them. The words are kept in one table,
+  `crates/core/src/settings_sections.rs`.
 - Search suggestions, off until the user turns them on in the settings: the
   command bar then lists, after its own rows, the searches that the chosen
   search engine suggests for what is typed (DuckDuckGo, Google and Wikipedia
@@ -315,7 +388,38 @@ version see the [README](../README.md); for how it is built, see
 - A history page (`Ctrl+H`): the pages visited, the last first, searched by
   word and narrowed to a period. A row's menu removes its page, or forgets
   its whole site. It links to the archived tabs, and to clearing browsing
-  data.
+  data. Above, while nothing is searched, "Recently closed" lists the last
+  five tabs closed in that window and the main window when it was closed
+  while another stayed open ("Window · 4 tabs", with its spaces' names),
+  each reopened with a click.
+- Reopening a closed window: the main window closed while a private or mini
+  window stays open is kept for as long as the browser runs. `Ctrl+Shift+T`
+  in a window with no closed tab of its own (a private window, a mini
+  window or an app's), the history page's "Recently closed" list, or a link
+  that opens the main window again brings it back whole: its spaces, their
+  tabs, the favorites, the space shown, whatever Settings say of restoring
+  tabs at a start. Should the browser quit from the window left, the next
+  start opens the main window as a quit from it would have: with its tabs
+  or with its pinned tabs and favorites alone, as "Reopen tabs" says. Its
+  session is written to the profile as it closes, so that holds after a
+  crash too; only within the same run does it come back whole whatever the
+  setting says. Private, mini and app windows are never kept. The main
+  window is the only one that keeps tabs: there is no second normal window
+  yet, so that is the window there is to reopen.
+- Saved sessions, as in Vivaldi or OneTab: "Save tabs as session…" in the
+  command bar saves the tabs of the space shown, or of every space when
+  "All spaces" is chosen, under a name (the space's name and the day,
+  "Home · 18 Dec", to keep or type over), closing them after when "Close
+  tabs after saving" is ticked. Pinned tabs, favorites, private tabs and
+  built-in pages are not saved. "Open session…" lists the sessions, the
+  last saved first, with their tab count and when they were saved, to open
+  one in a new space (a space per space saved) or in the space shown, its
+  tabs asleep but the first; or to delete one, after asking. `about:sessions`
+  ("Saved sessions" in the command bar) shows them with their tabs, to open,
+  rename or delete: "Rename" turns the card's title into a field, Enter or
+  a click away keeps the name typed, Escape leaves it as it was. They are kept in the profile's `sessions.json`, written at
+  once, and clearing browsing data leaves them, as bookmarks are left. A
+  private window can open one among its tabs, but saves none.
 - Clear browsing data (`Ctrl+Shift+Delete`, `Cmd+Shift+Backspace` on
   macOS, also from the command bar, Settings → Privacy and the history
   page): a dialog with a time range (the last hour, day, week, 4 weeks, all
@@ -403,7 +507,9 @@ version see the [README](../README.md); for how it is built, see
   site, title, author and the minutes it takes to read, then its text and
   pictures. Its bar sets the font (sans or serif), the size, the width of
   the lines and the colours (light, sepia, dark, or as the browser is);
-  what is set there is kept for every page. Escape, Close, the button or
+  what is set there is kept for every page. In a page too narrow for the
+  bar's row (a split, a small window), the size stays in the bar and the
+  rest goes into the menu of its "…" button. Escape, Close, the button or
   the command again leave it. The address and the history stay the page's,
   and going to another page leaves it too.
 - Translate: a page in a language the user does not read (see the languages
@@ -466,6 +572,13 @@ version see the [README](../README.md); for how it is built, see
   `⌘.` stops it too. A PC has no key for it: Escape closes the peek.
 - A PC gives with `Alt+Shift` what a Mac gives with `⌃⌥` (split view, the
   spaces): `Ctrl+Alt` is `AltGr` on many keyboards.
+- Everything works without a mouse. `F6` and `Shift+F6` give the keys to
+  the next or previous area (the page, the sidebar's rows, the address);
+  `Alt+Shift+T` (`⌘⌥S` on a Mac) gives them to the sidebar. There the
+  arrows go from row to row, into and out of folders, Enter opens, Delete
+  closes a tab, F2 renames, Shift+F10 or the menu key opens the row's menu.
+  Tab goes through the controls of a built-in page, a panel or a card,
+  which wear the focus ring. See [keyboard.md](keyboard.md).
 
 ## Sound and video
 
@@ -748,21 +861,56 @@ version see the [README](../README.md); for how it is built, see
   motion and layout; the blocker, the cookies, the sites' settings, the history
   and clearing it, the list of downloads and forgetting it; the keyboard
   shortcuts. They are kept in `settings.json` in the profile.
-- Keyboard shortcuts are changed in Settings → Shortcuts: a command's keys
-  are clicked, and the next chord pressed becomes its one key, taken from
-  the command that had it, which the row says. A chord that would type (a
-  key alone or with Shift, Ctrl with Alt, which is AltGr on many
+- Each section of the settings has an address: `about:settings` (General),
+  `about:settings/appearance`, `about:settings/privacy`,
+  `about:settings/shortcuts` (`about:settings/general` too, whatever the
+  case, with or without a slash at the end). Picking a section in the list
+  sends the tab to its address, which the address field shows ("Settings ·
+  Privacy") and the session keeps: the tab comes back on that section.
+  Built-in pages have no history of their own, so Back and Forward do not
+  go from section to section. Each section opens at its top.
+- An `about:` address that names no page (`about:nothing`, a section the
+  settings have not) shows "No such page", the address, and the pages
+  there are, each with its address and a button that opens it. The engine
+  is never sent it. `about:blank` (and `about:srcdoc`) stay the engine's.
+- Chrome addresses typed by hand lead to the browser's own page where
+  there is one: `chrome://settings` (and its `/privacy`, `/appearance`,
+  `/shortcuts`), `chrome://history`, `chrome://downloads`,
+  `chrome://password-manager`, `chrome://apps`, `chrome://newtab`. The
+  engine's own pages that it shows in a browser that draws its own
+  (`chrome://version`, `chrome://gpu`, `chrome://chrome-urls`…) open as
+  they are; the engine refuses every other one, and the tab stays as it
+  was.
+- Keyboard shortcuts are changed in Settings → Shortcuts. Every command
+  that can have a key is listed, in a card for what it acts on (Tabs,
+  Spaces, Page, Window, Tools), with its keys; the commands the mods that
+  are on give come after, under each mod's name. A field above finds a
+  command by its name, its mod's name, or its keys typed as `ctrl+t`,
+  `Ctrl Shift T`, `⇧⌘T` or only `ctrl+shift`. A command's keys are clicked
+  (a pencil shows on them when pointed at), or reached with Tab and pressed
+  with Enter or Space, and the box waits for a chord,
+  showing the keys held as they are pressed: the chord becomes the
+  command's one key. A chord another command has is held there and the
+  row says "Already used by" that command: "Use anyway" (or Enter) takes it
+  from that command, Escape leaves both as they were. A chord that would
+  type (a key alone or with Shift, Ctrl with Alt, which is AltGr on many
   keyboards), one that edits text (copy, cut, paste, select all, undo,
-  redo) or one the system takes is refused with why; function keys
-  may be pressed alone. Escape, or a click elsewhere, leaves the keys as
-  they were; a button leaves the command with none. A command whose keys
-  were changed has a button that gives back the ones it came with, and
-  "Reset all" gives back every one. The commands the mods that are on give
-  are listed after the browser's, under each mod's name, and take keys the
-  same way. The changes are kept in the settings in the form a mod writes
-  them, and come after the mods'; written by hand there, they may apply in
-  a context only, or run a command with arguments (open an address, go to
-  space 2). What forgets
+  redo) or one the system takes (`Alt+F4`; `⌘Q`, `⌘H`, `⌘M` on a Mac) is
+  refused with why; function keys may be pressed alone. On a Mac the box
+  records Command (`⌘`). Escape, the box's cancel button or a click
+  elsewhere leaves the keys as they were; Backspace, Delete or the box's
+  other button leaves the command with none. A command whose keys were
+  changed has a button that gives back the ones it had before, and "Reset
+  all", at the bottom, asks first and gives back every one. Each change
+  applies at once in every window, and is kept after a restart.
+- Which keys a command has: the user's changes come first, then the mods'
+  keys, then the ones the browser comes with. A command whose keys a mod
+  set says "Set by the … mod" until the user changes them; reset, it has
+  the mod's keys again, and "Reset all" leaves every mod's keys as they
+  are. The changes are kept in `settings.json` under `keys`, in the form a
+  mod writes them (`"ctrl-shift-y": "reader-view"`, `null` for a chord
+  taken away); written by hand there, they may apply in a context only, or
+  run a command with arguments (open an address, go to space 2). What forgets
   all of something (the history, the decisions about permissions, the list
   of downloads, the blocker's count) asks first, and says what is lost:
   none of it can be had back.
@@ -942,6 +1090,23 @@ macOS: see [architecture.md](architecture.md).
   deletes. A mod Claude writes is linked to the Mods page. The page in view
   goes with a message unless its chip is turned off, and `@` adds other
   tabs. A private window has no chat. See [ai-tools.md](ai-tools.md#the-chat-in-the-browser).
+- **Claude helpers**, each off until its switch in **Settings → General →
+  Claude helpers** is on, run on the chat's Claude (Claude Code, or the API
+  key), with Claude Haiku, and never for a private tab:
+  - **Tidy tab titles**: a tab whose title is long or noisy ("(3) Inbox —
+    name@example.com — Mailbox") gets a short name of up to 4 words, with a
+    small sparkle beside it. Titles are sent a few at a time, after a page
+    has settled, and an answer is kept in memory for the same title on the
+    same site. A name the user gave is never replaced; **Reset name** brings
+    the title back, and that tab is then left alone. Favorites, peeks and
+    pages of the browser are not renamed.
+  - **Tidy download names**: a finished file whose name says nothing
+    (`IMG_2381.pdf`, `download.pdf`, `3f2a9c…`) is offered a clear name made
+    from the page it came from. The downloads list shows it with **Rename**
+    and **Keep name**; nothing is renamed until **Rename** is pressed.
+  - **Summarize links**: a peek gets a **Summarize** button (and the command
+    "Summarize peek"), which puts three short points about the page at the
+    top of the card. The page's text is taken as reader view takes it.
 
 ## Starting the browser
 
@@ -1079,9 +1244,8 @@ macOS: see [architecture.md](architecture.md).
 ## Not built yet
 
 Not built yet: extensions on macOS; a layout's window material (blur),
-which is read but not drawn; changing the keymap from the settings, which a
-mod does for now; asking macOS that it is the user before a password or a
-card number is shown; Linux.
+which is read but not drawn; asking macOS that it is the user before a
+password or a card number is shown; Linux.
 On macOS the menus are the system's own, as its users expect of every
 application; on Windows and Linux they are the browser's, as they are in
 the browsers of those systems.

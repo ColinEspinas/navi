@@ -11,7 +11,7 @@ The browser's own interface: everything in the window that is not a page.
 _Avoid_: chrome, UI, frontend
 
 **Main window**:
-The window the browser starts with, whose **Session** is kept and comes back at the next start. With it closed and another window open, the next link given to the browser opens a main window again.
+The window the browser starts with, whose **Session** is kept and comes back at the next start. With it closed and another window open, the next link given to the browser opens a main window again, and it is kept until then: that link, `Ctrl+Shift+T` from the other window or the history page's "Recently closed" bring it back whole. Should the browser quit before, the next start opens it as a quit from it would have, as the setting to reopen tabs says. It is the one window that is ever reopened so.
 _Avoid_: first window, primary window
 
 **Private window**:
@@ -131,6 +131,14 @@ _Avoid_: saved URL, home address
 A named group of a space's **Pinned tabs**, among them in their order, which can hold other folders. It is open or closed, and stays as the user left it: a closed folder hides its tabs from the lists, but the one in view. Deleting a folder closes the tabs it holds. A folder holds only pinned tabs; the other tabs are never in one.
 _Avoid_: bookmark folder, tab group, collection
 
+**Live folder**:
+A folder of a space that fills itself from a site's feed (RSS, Atom or JSON Feed): it lists the newest **Feed items** of the feed, fetched again every so often, over the **Pinned tabs**. It holds no tab, and is not among the pinned tabs' **Folders**: opening an item opens a tab of the space. A private window has none.
+_Avoid_: RSS folder, smart folder, subscription
+
+**Feed item**:
+A post a **Live folder** lists, read from its feed: a title, an address, a date, and whether the user read it. It is read once opened from the folder, or marked read with the others; what was read stays read when the feed is fetched again.
+_Avoid_: article, entry (in the interface), story
+
 **Import**:
 Bringing what another browser on the computer keeps into this one: its spaces and pinned tabs, its **Favorites**, its bookmarks as **Folders** of pinned tabs in a space, and its **History**. Never its passwords or cookies. What is brought is added; nothing is replaced.
 _Avoid_: migration, sync
@@ -172,7 +180,7 @@ A page that could not be loaded though its tab is open on its address: there was
 _Avoid_: error page, unreachable page, net error
 
 **Built-in page**:
-A page the shell draws itself instead of the engine: the new tab page, the settings, the history page. A tab can be on one as on any address.
+A page the shell draws itself instead of the engine: the new tab page, the settings, the history page. A tab can be on one as on any address. Each section of the settings is at an address of its own (`about:settings/privacy`); an `about:` address that names no page shows "No such page", never the engine's blank page.
 _Avoid_: internal page, about page, special page
 
 **New tab page**:
@@ -186,6 +194,10 @@ _Avoid_: onboarding, first-run wizard, setup assistant, tour
 **Session**:
 The user's spaces and their tabs: in each space, the tabs' order, which of them are pinned and in which **Folders**, and which one is active; the **Favorites**; and which space is shown. It is restored when the browser starts again.
 _Avoid_: window state, workspace
+
+**Saved session**:
+Tabs the user saved under a name to open again later: those of the **Space** shown or of every space, each set under its space's name and mark. Opening one makes new spaces of it, or adds its tabs to the space shown; the saved session stays until deleted. **Pinned tabs**, **Favorites** and private tabs are never in one. It is not the **Session**, which the browser keeps by itself, nor the **Archive**.
+_Avoid_: tab group, workspace, snapshot, collection
 
 **Space**:
 A set of tabs of their own in a window, under a name and a mark: its pinned tabs, its other tabs, and the tab that is active in it. A window shows one space at a time, and its lists show that space's tabs alone; a tab the user opens goes into it. Going to another space leaves the pages of the one left as they are. Deleting a space closes its tabs, and a window keeps its last space. A **Private window** has no spaces: its tabs are one set.
@@ -236,7 +248,7 @@ A short prefix such as `!w` that sends a search to a particular search engine. T
 _Avoid_: keyword search, shortcut
 
 **Suggestion**:
-One row the command bar offers for the text typed: go to its destination, switch to an open tab, return to a page visited before, or run a command.
+One row the command bar offers for the text typed: go to its destination, switch to an open tab, reopen a tab or the **Main window** that was closed, return to a page visited before, or run a command.
 _Avoid_: completion, result, autocomplete
 
 **Search suggestion**:
@@ -259,7 +271,7 @@ The bar that floats over a corner of the page while the user looks for a text in
 _Avoid_: search bar, find box, find toolbar
 
 **Notice**:
-A few words told for a moment over a corner of the page about what was just done: the page's new zoom, that its address was copied, or that a download began or ended.
+A few words told for a moment over a corner of the page about what was just done: the page's new zoom, that its address was copied, or that a download began or ended. When what was done closed the tab it is told over, it is told over what is in view in its place, a **Built-in page** among them.
 _Avoid_: toast, badge, snackbar
 
 **Capture**:

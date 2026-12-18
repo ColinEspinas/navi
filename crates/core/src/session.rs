@@ -36,6 +36,8 @@
 
 mod favorites;
 mod folders;
+pub mod live_folders;
+mod saved;
 mod split;
 
 use crate::{
@@ -45,6 +47,7 @@ use crate::{
 pub use folders::{
     EntrySnapshot, Folder, FolderId, NEW_FOLDER, PinnedPlace, PinnedRow, PinnedTree, place_between,
 };
+pub use saved::{Brought, ClosedTabView};
 use serde::{Deserialize, Serialize};
 pub use split::{Arrangement, Edge, GridShares, MOST_TABS, Split, SplitSnapshot};
 use std::sync::{
@@ -103,6 +106,9 @@ pub struct Tab {
     /// What the user named the tab, shown in place of its page's title
     /// until they take it back: see [`Session::rename_tab`].
     name: Option<String>,
+    /// The name was given by Claude, from a long title, and not by the
+    /// user: see [`Session::tidy_tab_name`].
+    tidied: bool,
     opener: Option<TabId>,
     /// Where a pinned tab was pinned: none for a tab that is not. A
     /// favorite keeps its address here too.
@@ -173,6 +179,7 @@ impl Tab {
             id,
             title: String::new(),
             name: None,
+            tidied: false,
             opener,
             pinned: None,
             favorite: false,
@@ -214,6 +221,17 @@ impl Tab {
     /// The name the user gave the tab, if they gave it one.
     pub fn name(&self) -> Option<&str> {
         self.name.as_deref()
+    }
+
+    /// The tab whose page opened this one, if a page did.
+    pub fn opener(&self) -> Option<TabId> {
+        self.opener
+    }
+
+    /// Whether the tab's name was given by Claude from a long title, as the
+    /// user asked in the settings, and not by the user.
+    pub fn is_tidied(&self) -> bool {
+        self.tidied && self.name.is_some()
     }
 
     /// What the tab is listed as: the name the user gave it, or else what
@@ -317,6 +335,7 @@ impl Tab {
             url: self.url.clone(),
             title: self.title.clone(),
             name: self.name.clone(),
+            tidied: self.is_tidied(),
             pinned: self.is_pinned(),
             pinned_at: self.pinned.clone(),
             seen_at: self.seen_at,
@@ -370,6 +389,7 @@ struct ClosedTab {
     url: String,
     title: String,
     name: Option<String>,
+    tidied: bool,
     /// Where it was among the tabs of its space.
     position: usize,
     pinned: Option<PinnedAddress>,
@@ -429,6 +449,8 @@ pub struct Space {
     storage: Option<StorageId>,
     /// The sites it claims, as [`space::claimed_site`] writes them.
     claimed: Vec<String>,
+    /// Its live folders: see [`live_folders`].
+    live: Vec<live_folders::LiveFolder>,
 }
 
 impl Space {
@@ -444,6 +466,7 @@ impl Space {
             outline: Vec::new(),
             storage: None,
             claimed: Vec::new(),
+            live: Vec::new(),
         }
     }
 
@@ -518,6 +541,27 @@ pub struct SessionSnapshot {
     /// favorites has none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub favorites: Vec<TabSnapshot>,
+    /// Where the main window was on the screen. Not the session's own: the
+    /// window it was in, saved with it. A session saved before it was has
+    /// none, and the window opens in the middle of the screen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<WindowPlacement>,
+}
+
+/// Where a window was on the screen, for it to open there again: its
+/// display, its frame in the system's coordinates, and whether it filled
+/// the screen, maximized (its frame is then the one it goes back to).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WindowPlacement {
+    /// The display it was on, as the system names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display: Option<String>,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    #[serde(default)]
+    pub maximized: bool,
 }
 
 /// What is saved of a space.
@@ -563,6 +607,10 @@ pub struct SpaceSnapshot {
     /// any claims none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sites: Vec<String>,
+    /// Its live folders, with what they last read of their feeds. A space
+    /// saved before there were live folders has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub live_folders: Vec<live_folders::LiveFolderSnapshot>,
 }
 
 impl SpaceSnapshot {
@@ -579,6 +627,7 @@ impl SpaceSnapshot {
             active_favorite: None,
             storage: None,
             sites: Vec::new(),
+            live_folders: Vec::new(),
         }
     }
 }
@@ -592,6 +641,8 @@ struct SavedSession {
     shown: usize,
     #[serde(default)]
     favorites: Vec<TabSnapshot>,
+    #[serde(default)]
+    window: Option<WindowPlacement>,
     /// The tabs of a session saved before there were spaces.
     #[serde(default)]
     tabs: Vec<TabSnapshot>,
@@ -607,12 +658,14 @@ impl From<SavedSession> for SessionSnapshot {
                 spaces: saved.spaces,
                 shown: saved.shown,
                 favorites: saved.favorites,
+                window: saved.window,
             };
         }
         Self {
             spaces: vec![SpaceSnapshot::first(saved.tabs, saved.active)],
             shown: 0,
             favorites: saved.favorites,
+            window: saved.window,
         }
     }
 }
@@ -626,6 +679,9 @@ pub struct TabSnapshot {
     /// named has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// The name was given by Claude from a long title, not by the user.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tidied: bool,
     /// A session saved before tabs could be pinned has none that is.
     #[serde(default)]
     pub pinned: bool,
@@ -787,6 +843,7 @@ impl Session {
                 .filter(|(_, tab)| tab.pinned || !pinned_only)
                 .partition(|(_, tab)| tab.pinned);
             let outline = saved.outline;
+            let live = saved.live_folders;
             let mut active = None;
             // Each tab brought back, by its position in the file.
             let mut brought = vec![None; saved_tabs];
@@ -799,6 +856,7 @@ impl Session {
             }
             session.bring_back_splits(at, &saved.splits, &brought);
             session.bring_back_outline(at, &outline, &brought);
+            session.bring_back_live_folders(at, live);
             if !pinned_only {
                 let favorite = saved
                     .active_favorite
@@ -836,6 +894,7 @@ impl Session {
             });
             tab.title = saved.title;
             tab.name = saved.name.as_deref().and_then(tab_name);
+            tab.tidied = saved.tidied;
             tab.seen_at = saved.seen_at;
         }
         id
@@ -866,12 +925,14 @@ impl Session {
                 outline: space.outline_snapshot(&kept),
                 storage: space.storage,
                 sites: space.claimed.clone(),
+                live_folders: live_folders::saved(space),
             }
         });
         SessionSnapshot {
             spaces: spaces.collect(),
             shown: self.shown_index(),
             favorites: self.favorites.iter().map(Tab::saved).collect(),
+            window: None,
         }
     }
 
@@ -1256,6 +1317,7 @@ impl Session {
             url: tab.url,
             title: tab.title,
             name: tab.name,
+            tidied: tab.tidied,
             position,
             pinned: tab.pinned,
             place,
@@ -1307,6 +1369,7 @@ impl Session {
         if let Some(tab) = self.tab_mut(id) {
             tab.title = closed.title.clone();
             tab.name = closed.name.clone();
+            tab.tidied = closed.tidied;
             tab.pinned = closed.pinned.clone();
         }
         // Brought back among its kind, it may have landed in a split.
@@ -1353,6 +1416,7 @@ impl Session {
         }
         if let Some(tab) = self.tab_mut(id) {
             tab.name = tab_name(name);
+            tab.tidied = false;
         }
     }
 
@@ -1361,7 +1425,27 @@ impl Session {
     pub fn reset_tab_name(&mut self, id: TabId) {
         if let Some(tab) = self.tab_mut(id) {
             tab.name = None;
+            tab.tidied = false;
         }
+    }
+
+    /// Gives a tab a short name Claude made of its page's long title, as
+    /// the user asked in the settings: it is listed by it as by a name of
+    /// their own, which it never takes the place of. A private tab, a
+    /// favorite and a peek are not named so. `None` takes back such a
+    /// name, and only such a name.
+    pub fn tidy_tab_name(&mut self, id: TabId, name: Option<&str>) {
+        if self.peeked_from(id).is_some() {
+            return;
+        }
+        let Some(tab) = self.tab_mut(id) else {
+            return;
+        };
+        if tab.private || tab.favorite || (tab.name.is_some() && !tab.tidied) {
+            return;
+        }
+        tab.name = name.and_then(tab_name);
+        tab.tidied = tab.name.is_some();
     }
 
     /// Pins a tab: it goes after the tabs of its space that are pinned
@@ -2134,7 +2218,29 @@ mod tests {
             spaces: vec![SpaceSnapshot::first(tabs, active)],
             shown: 0,
             favorites: Vec::new(),
+            window: None,
         }
+    }
+
+    #[test]
+    fn where_the_window_was_is_saved_with_the_session_and_read_back() {
+        let mut snapshot = saved_session(vec![saved("https://kept.example", false)], Some(0));
+        snapshot.window = Some(WindowPlacement {
+            display: Some("display".into()),
+            x: 10.,
+            y: 20.,
+            width: 1000.,
+            height: 700.,
+            maximized: true,
+        });
+        let file = serde_json::to_string(&snapshot).expect("written");
+        let read: SessionSnapshot = serde_json::from_str(&file).expect("read back");
+        assert_eq!(read, snapshot);
+        // A session saved before has none, and the session itself keeps none.
+        let read: SessionSnapshot =
+            serde_json::from_str(r#"{ "spaces": [], "shown": 0 }"#).expect("read");
+        assert_eq!(read.window, None);
+        assert_eq!(Session::restore(snapshot).snapshot().window, None);
     }
 
     #[test]
@@ -2748,6 +2854,7 @@ mod tests {
             url: url.into(),
             title: String::new(),
             name: None,
+            tidied: false,
             pinned,
             pinned_at: None,
             seen_at: None,
@@ -4055,6 +4162,37 @@ mod tests {
         session.rename_tab(tabs[0], "Mail");
         session.rename_tab(tabs[0], "   ");
         assert_eq!(session.tab(tabs[0]).and_then(Tab::name), None);
+    }
+
+    #[test]
+    fn a_tidied_name_never_takes_a_user_s_place_and_is_kept_as_tidied() {
+        let (mut session, tabs) = session_of(&["https://a.example", "https://b.example"]);
+        session.tidy_tab_name(tabs[0], Some("Gmail inbox"));
+        let tab = session.tab(tabs[0]).expect("the tab");
+        assert_eq!((tab.label(), tab.is_tidied()), ("Gmail inbox", true));
+        // Another tidied name may follow it, and none takes it back.
+        session.tidy_tab_name(tabs[0], Some("Gmail thread"));
+        assert_eq!(session.tab(tabs[0]).map(Tab::label), Some("Gmail thread"));
+        // The user's own name is never replaced.
+        session.rename_tab(tabs[1], "Mine");
+        session.tidy_tab_name(tabs[1], Some("Not mine"));
+        session.tidy_tab_name(tabs[1], None);
+        let tab = session.tab(tabs[1]).expect("the tab");
+        assert_eq!((tab.label(), tab.is_tidied()), ("Mine", false));
+        // Saved and brought back, it is still told apart.
+        let restored = Session::restore(session.snapshot());
+        let tidied: Vec<bool> = restored.tabs().iter().map(Tab::is_tidied).collect();
+        assert_eq!(tidied, [true, false]);
+        // Renamed or reset by the user, it is theirs.
+        session.rename_tab(tabs[0], "Mail");
+        assert!(!session.tab(tabs[0]).is_some_and(Tab::is_tidied));
+        session.tidy_tab_name(tabs[0], None);
+        assert_eq!(session.tab(tabs[0]).and_then(Tab::name), Some("Mail"));
+        // A private tab is never named so.
+        let mut private = Session::private(TabIds::new());
+        let tab = private.open("https://c.example", Placement::End, true);
+        private.tidy_tab_name(tab, Some("Short"));
+        assert_eq!(private.tab(tab).and_then(Tab::name), None);
     }
 
     #[test]

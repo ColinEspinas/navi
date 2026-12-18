@@ -14,13 +14,13 @@
 //! fades as one made with the pointer.
 
 use crate::{
-    ActiveTheme as _, Icon, IconName,
+    ActiveTheme as _, Icon, IconName, focus,
     motion::{self, Timing, faded, mix},
     tokens,
 };
 use gpui::{
-    App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    App, ElementId, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
+    RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use std::sync::Arc;
@@ -44,6 +44,7 @@ pub struct Checkbox {
     checked: bool,
     label: Option<SharedString>,
     disabled: bool,
+    tab_stop: bool,
     focused: bool,
     on_change: Option<ChangeHandler>,
 }
@@ -55,6 +56,7 @@ impl Checkbox {
             checked,
             label: None,
             disabled: false,
+            tab_stop: true,
             focused: false,
             on_change: None,
         }
@@ -62,6 +64,13 @@ impl Checkbox {
 
     pub fn label(mut self, label: impl Into<SharedString>) -> Self {
         self.label = Some(label.into());
+        self
+    }
+
+    /// Leaves it out of the order Tab goes through, for a control whose
+    /// keys its caller holds. It is in the order unless told otherwise.
+    pub fn tab_stop(mut self, stop: bool) -> Self {
+        self.tab_stop = stop;
         self
     }
 
@@ -107,6 +116,10 @@ impl RenderOnce for Checkbox {
             tint,
         );
         let checked = self.checked;
+        // With the keys, Space or Enter ticks it.
+        let reachable = self.tab_stop && !self.disabled && self.on_change.is_some();
+        let keys = focus::handle(&self.id, reachable, window, cx);
+        let focused = self.focused || focus::shows(&keys, window);
         let control = div()
             .relative()
             .flex_none()
@@ -125,7 +138,7 @@ impl RenderOnce for Checkbox {
                     .color(faded(colors.on_ink, tint)),
             )
             // The ring follows the box's corners, and is not part of it.
-            .when(self.focused && !self.disabled, |control| {
+            .when(focused && !self.disabled, |control| {
                 let out = px(-(EDGE + FOCUS_OUT + FOCUS_LINE));
                 control.child(
                     div()
@@ -142,6 +155,13 @@ impl RenderOnce for Checkbox {
 
         div()
             .id(self.id)
+            .track_focus(&keys)
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .on_key_down(|event, _, cx| {
+                if focus::presses(event) {
+                    cx.stop_propagation();
+                }
+            })
             .flex()
             .items_start()
             .gap(px(tokens::SPACE_2))

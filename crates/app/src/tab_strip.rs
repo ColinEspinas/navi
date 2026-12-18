@@ -466,6 +466,7 @@ fn face(tab: &TabFace, width: f32, window: &mut Window, cx: &mut App) -> Div {
             .pr(px(CLOSE_ROOM))
             .child(icon)
             .child(div().flex_1().min_w_0().truncate().child(tab.title.clone()))
+            .children(tab.tidied_mark(1., cx))
     } else {
         face.justify_center().child(icon)
     }

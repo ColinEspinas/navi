@@ -32,6 +32,7 @@ use crate::{
     safe_mode,
     search_suggestions::SearchSuggestions,
     shell::Shell,
+    site_icons::SiteIcons,
     system,
     system_notifications::{self, Notifications},
     translation::Translations,
@@ -65,10 +66,13 @@ use std::{
 };
 
 mod clearing;
+mod helping;
+mod put_aside;
 pub use clearing::cleared;
 
-/// How many site icons are kept before those of closed sites are let go.
-const ICONS_KEPT: usize = 256;
+/// How long the browser waits, as it quits, for the icons of sites to be
+/// written or deleted.
+const ICONS_WRITTEN_WITHIN: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// What the browser read of the profile before it started its engine, and
 /// goes on with.
@@ -164,10 +168,10 @@ pub struct Browser {
     /// The sites the mods have the command bar search, a plain search
     /// going to the one the settings choose.
     search: Search,
-    /// The icons of sites, as their pages reported them, by site. Kept by
-    /// site and not by tab: a page brought back by Back does not report its
-    /// icon again.
-    icons: HashMap<String, Arc<Image>>,
+    /// The icons of sites, as their pages reported them, by site, and as
+    /// the profile kept them. Kept by site and not by tab: a page brought
+    /// back by Back does not report its icon again.
+    icons: SiteIcons,
     blocking: Entity<Blocking>,
     /// Keeps the browser up to date.
     updating: Entity<Updating>,
@@ -234,6 +238,10 @@ pub struct Browser {
     app_icons: HashMap<AppId, Arc<Image>>,
     /// The AI tools that reach the browser through `navi mcp`.
     agent: crate::agent::Agent,
+    /// The saved sessions, and the main window closed last.
+    put_aside: put_aside::PutAside,
+    /// The user's notes, which every window shows.
+    notes: Entity<crate::notes::NotesStore>,
 }
 
 impl EventEmitter<BrowserEvent> for Browser {}
@@ -302,12 +310,15 @@ impl Browser {
         cx.observe(&autofill, |_, _, cx| cx.notify()).detach();
         let translations =
             cx.new(|_| Translations::new(engine.clone(), profile.directory().join("translations")));
+        let (icons, icons_found) = SiteIcons::open(profile.icons_directory());
+        let notes = cx.new(|_| crate::notes::NotesStore::open(&profile));
         let mut browser = Self {
             _mods_watch: mods_watch,
             history: profile.load_history(),
             apps: profile.load_apps(),
             history_unsaved: false,
             archive: profile.load_archive(),
+            put_aside: put_aside::PutAside::open(&profile),
             archive_unsaved: false,
             archive_revision: 0,
             visits_revision: 0,
@@ -325,7 +336,7 @@ impl Browser {
             settings,
             engine,
             profile,
-            icons: HashMap::new(),
+            icons,
             blocking,
             updating,
             passwords,
@@ -347,9 +358,11 @@ impl Browser {
             ended: false,
             app_icons: HashMap::new(),
             agent: crate::agent::Agent::default(),
+            notes,
         };
         browser.give_engine_site_settings();
         browser.hear_notification_clicks(cx);
+        browser.take_in_icons(icons_found, cx);
         // The icons of the apps are small, and shown in each of their
         // windows and in their list.
         let apps = browser.profile.apps_directory();
@@ -378,6 +391,11 @@ impl Browser {
 
     pub fn agent_mut(&mut self) -> &mut crate::agent::Agent {
         &mut self.agent
+    }
+
+    /// The user's notes.
+    pub fn notes(&self) -> &Entity<crate::notes::NotesStore> {
+        &self.notes
     }
 
     pub fn profile(&self) -> &Profile {
@@ -468,8 +486,39 @@ impl Browser {
         &self.search
     }
 
-    pub fn icons(&self) -> &HashMap<String, Arc<Image>> {
+    /// The icons of sites, by site ([`address::site_of`]). One the browser
+    /// has not seen in this run is read from the profile as it is asked
+    /// for, and the windows are drawn again once it is there.
+    pub fn icons(&self) -> &SiteIcons {
         &self.icons
+    }
+
+    /// Shows the icons read from the profile as they arrive.
+    fn take_in_icons(
+        &mut self,
+        mut found: futures::channel::mpsc::UnboundedReceiver<crate::site_icons::Found>,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |browser, cx| {
+            use futures::StreamExt as _;
+            while let Some(first) = found.next().await {
+                // Those that came together are shown together.
+                let mut arrived = vec![first];
+                while let Ok(more) = found.try_recv() {
+                    arrived.push(more);
+                }
+                let shown = browser.update(cx, |browser, cx| {
+                    if browser.icons.found(arrived) {
+                        browser.visits_revision += 1;
+                        cx.notify();
+                    }
+                });
+                if shown.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     pub fn blocking(&self) -> &Entity<Blocking> {
@@ -812,33 +861,21 @@ impl Browser {
         self.visits_revision += 1;
     }
 
-    /// Keeps the icon a page of `site` reported. When there are too many,
+    /// Keeps the icon the page at `url` reported, for its site, and in the
+    /// profile, unless the page is `private`. When there are too many,
     /// those of the sites not in `open` are let go.
-    pub fn remember_icon(&mut self, site: &str, png: Vec<u8>, open: HashSet<&str>, cx: &mut App) {
-        // Each tab of a site reports its icon. The same picture is kept as
-        // it is: replacing it would blink while the new one is decoded.
-        if self
-            .icons
-            .get(site)
-            .is_some_and(|known| known.bytes() == png)
-        {
+    pub fn remember_icon(
+        &mut self,
+        url: &str,
+        png: Vec<u8>,
+        private: bool,
+        open: HashSet<&str>,
+        cx: &mut App,
+    ) {
+        let Some(dropped) = self.icons.remember(url, png, private, &open) else {
             return;
-        }
+        };
         self.visits_revision += 1;
-        let icon = Arc::new(Image::from_bytes(ImageFormat::Png, png));
-        let mut dropped: Vec<Arc<Image>> = self
-            .icons
-            .insert(site.to_string(), icon)
-            .into_iter()
-            .collect();
-        if self.icons.len() > ICONS_KEPT {
-            // Keep those of the sites still open in a tab.
-            let (kept, forgotten) = std::mem::take(&mut self.icons)
-                .into_iter()
-                .partition(|(site, _)| open.contains(site.as_str()));
-            self.icons = kept;
-            dropped.extend(HashMap::into_values(forgotten));
-        }
         for icon in dropped {
             // The toolkit keeps the decoded image until told to let go of it.
             icon.remove_asset(cx);
@@ -1490,6 +1527,8 @@ impl Browser {
     fn ending(&mut self, cx: &mut Context<Self>) {
         self.keep_partial_downloads();
         self.save();
+        self.notes.update(cx, |notes, _| notes.save_now());
+        self.icons.wait(ICONS_WRITTEN_WITHIN);
         self.blocking.read(cx).save();
         if std::mem::take(&mut self.restart_to_update) {
             self.updating.read(cx).start_after_quit();
@@ -1594,6 +1633,7 @@ const APP_WINDOW: (f32, f32) = (1100., 760.);
 pub fn open_window(browser: &Entity<Browser>, kind: WindowKind, launch: Vec<String>, cx: &mut App) {
     // A mini window opens in the middle of the screen the user is at:
     // the one of the window in front, or of the main window.
+    let mut display = None;
     let (bounds, least) = match kind {
         WindowKind::Mini | WindowKind::App(_) => {
             let (width, height) = match kind {
@@ -1612,14 +1652,21 @@ pub fn open_window(browser: &Entity<Browser>, kind: WindowKind, launch: Vec<Stri
                     .flatten()
             });
             (
-                Bounds::centered(display, size(px(width), px(height)), cx),
+                WindowBounds::Windowed(Bounds::centered(display, size(px(width), px(height)), cx)),
                 size(px(360.), px(280.)),
             )
         }
-        _ => (
-            Bounds::centered(None, size(px(1280.), px(820.)), cx),
-            size(px(480.), px(360.)),
-        ),
+        // The main window opens where it was left.
+        _ => {
+            let (usual, least) = (size(px(1280.), px(820.)), size(px(480.), px(360.)));
+            let placement = match kind {
+                WindowKind::Main => browser.read(cx).profile().window_placement(),
+                _ => None,
+            };
+            let (bounds, on) = crate::window_placement::opening(placement, usual, least, cx);
+            display = on;
+            (bounds, least)
+        }
     };
     let options = WindowOptions {
         titlebar: Some(TitlebarOptions {
@@ -1628,8 +1675,9 @@ pub fn open_window(browser: &Entity<Browser>, kind: WindowKind, launch: Vec<Stri
             appears_transparent: true,
             traffic_light_position: window_controls::lights_position(),
         }),
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_bounds: Some(bounds),
         window_min_size: Some(least),
+        display_id: display,
         // On macOS the system would move the window from any press in the
         // band its title bar has, a tab's included: the shell draws that
         // band, and says itself which of its parts move the window.
@@ -1639,6 +1687,9 @@ pub fn open_window(browser: &Entity<Browser>, kind: WindowKind, launch: Vec<Stri
     };
     let browser = browser.clone();
     cx.open_window(options, move |window, cx| {
+        if let WindowKind::Main = kind {
+            crate::window_placement::keep_size(window, bounds);
+        }
         let host = HostWindow::of(window).expect("the window has a handle of its system");
         system::keep_out_of_menu_mode(window);
         if let WindowKind::App(id) = kind {
@@ -1646,6 +1697,9 @@ pub fn open_window(browser: &Entity<Browser>, kind: WindowKind, launch: Vec<Stri
         }
         let shell = cx.new(|cx| Shell::new(browser, kind, host, window, cx));
         shell.update(cx, |shell, cx| shell.launched(&launch, window, cx));
+        if let WindowKind::Main = kind {
+            crate::timing::reached(crate::timing::Step::WindowOpened);
+        }
         // Links dragged onto the window from a page or another program,
         // which open among its tabs: a mini window has none to show.
         let drags = matches!(kind, WindowKind::Main | WindowKind::Private)
@@ -1977,13 +2031,20 @@ pub fn open_in_main_window(browser: &Entity<Browser>, urls: Vec<String>, cx: &mu
 }
 
 /// Runs `command` in the main window, which comes forward: a command a
-/// mini window has no use for, about tabs or the browser's own pages.
+/// mini window has no use for, about tabs or the browser's own pages. With
+/// the main window closed, reopening what was closed reopens it.
 pub fn run_in_main_window(browser: &Entity<Browser>, command: Command, cx: &mut App) {
-    if let Some(handle) = browser.read(cx).main_window() {
-        let _ = handle.update(cx, |shell, window, cx| {
-            window.activate_window();
-            shell.run(command, window, cx);
-        });
+    match browser.read(cx).main_window() {
+        Some(handle) => {
+            let _ = handle.update(cx, |shell, window, cx| {
+                window.activate_window();
+                shell.run(command, window, cx);
+            });
+        }
+        None if command == Command::ReopenClosedTab => {
+            Browser::reopen_closed_window(browser, cx);
+        }
+        None => {}
     }
 }
 

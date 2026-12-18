@@ -9,7 +9,7 @@
 use browser_core::{
     Command, Invocation,
     address::{self, Destination},
-    suggest::Suggestion,
+    suggest::{Closed, Suggestion},
 };
 use fndn::{
     ActiveTheme as _, Elevated as _, GlideList, Icon, IconName, Kbd, OptionRow, TextField,
@@ -251,6 +251,26 @@ impl CommandBar {
                     (IconName::ClockCounterClockwise, title.clone(), shown)
                 }
             }
+            // What was closed says so, as the history page lists it.
+            Suggestion::Reopen(Closed::Tab { title, url, .. }) => (
+                IconName::ArrowCounterClockwise,
+                title.clone(),
+                format!("Recently closed · {}", address::display(url)),
+            ),
+            Suggestion::Reopen(Closed::Window { label, spaces }) => (
+                IconName::AppWindow,
+                label.clone(),
+                format!("Recently closed · {spaces}"),
+            ),
+            // A setting says where it is: a section is in the settings.
+            Suggestion::Setting(place) => (
+                crate::settings_page::section_icon(place.section),
+                place.name.to_string(),
+                match place.card {
+                    None => "Settings".to_string(),
+                    Some(_) => format!("Settings · {}", place.section.label()),
+                },
+            ),
         };
         OptionRow::new(("suggestion", index), text)
             .height(ROW_HEIGHT)
@@ -370,6 +390,8 @@ fn command_icon(command: Command) -> IconName {
         Command::FindNext => IconName::CaretDown,
         Command::FindPrevious => IconName::CaretUp,
         Command::ToggleSidebar => IconName::SidebarSimple,
+        Command::FocusNextArea | Command::FocusPreviousArea => IconName::ArrowsDownUp,
+        Command::FocusSidebar => IconName::Rows,
         Command::ToggleFullScreen => IconName::CornersOut,
         Command::Back => IconName::ArrowLeft,
         Command::Forward => IconName::ArrowRight,
@@ -386,6 +408,7 @@ fn command_icon(command: Command) -> IconName {
         Command::ShowSiteSettings => IconName::SlidersHorizontal,
         Command::GoToPrompt => IconName::ChatCircle,
         Command::KeepPeek => IconName::ArrowSquareOut,
+        Command::SummarizePeek => IconName::Sparkle,
         Command::ClosePeek => IconName::XSquare,
         Command::ShowHistory => IconName::ClockCounterClockwise,
         Command::ShowArchive => IconName::Stack,
@@ -400,6 +423,7 @@ fn command_icon(command: Command) -> IconName {
         Command::RenameSpace => IconName::PencilLine,
         Command::DeleteSpace => IconName::Trash,
         Command::NewFolder => IconName::Folder,
+        Command::NewLiveFolder => IconName::ArrowsClockwise,
         Command::ImportFromBrowser => IconName::DownloadSimple,
         Command::FillPassword | Command::ShowPasswords => IconName::Lock,
         Command::ShowAutofill => IconName::CreditCard,
@@ -417,5 +441,12 @@ fn command_icon(command: Command) -> IconName {
         Command::CapturePage => IconName::Camera,
         Command::ShareQrCode => IconName::ShareNetwork,
         Command::ShowWelcome => IconName::RocketLaunch,
+        Command::SaveSession | Command::OpenSession | Command::ShowSessions => {
+            IconName::BookmarkSimple
+        }
+        Command::ToggleNotes => IconName::Notepad,
+        Command::NewNote => IconName::NotePencil,
+        Command::AddPageToNotes => IconName::NotePencil,
+        Command::ExportNotes => IconName::UploadSimple,
     }
 }

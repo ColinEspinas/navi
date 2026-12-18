@@ -3,8 +3,10 @@
 use crate::{
     BuiltIn, Command, History, Session, TabId,
     address::{self, Destination, Search},
+    closed_window::ClosedWindow,
     history::Timestamp,
     mod_commands::PaletteEntry,
+    settings_sections::{self, Place},
 };
 
 /// How many open tabs are offered at most, so that they never crowd out the rest.
@@ -13,6 +15,12 @@ const TABS_OFFERED: usize = 3;
 const COMMANDS_OFFERED: usize = 2;
 /// A command is offered among the places to go once this much of its name is typed.
 const COMMAND_QUERY_LENGTH: usize = 2;
+/// How many places of the settings are offered among the places to go,
+/// after the commands, once as much is typed as for a command.
+const SETTINGS_OFFERED: usize = 2;
+/// How many of the tabs and the window closed are offered at most, the
+/// last closed first: a few, as a browser's "Recently closed" lists.
+const CLOSED_OFFERED: usize = 3;
 
 /// What suggestions are made from.
 pub struct Sources<'a> {
@@ -25,6 +33,9 @@ pub struct Sources<'a> {
     /// The rows the mods add to the command bar: their commands, and the
     /// entries of their palettes.
     pub palette: &'a [PaletteEntry],
+    /// The main window, closed while the browser runs on: offered among
+    /// what was closed, to reopen whole.
+    pub closed_window: Option<&'a ClosedWindow>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -45,6 +56,25 @@ pub enum Suggestion {
     /// Run what a row a mod adds runs: one of its commands, or an entry of
     /// its palette.
     Entry(PaletteEntry),
+    /// Open the settings on a section, at the card of a setting.
+    Setting(&'static Place),
+    /// Reopen what was closed: a tab of the window, or the main window.
+    Reopen(Closed),
+}
+
+/// Something closed that the command bar offers to reopen.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Closed {
+    /// A tab of the window, closed `back` tabs before the last one: see
+    /// [`Session::reopen_closed_at`].
+    Tab {
+        back: usize,
+        title: String,
+        url: String,
+    },
+    /// The main window, closed while another stayed open: "Window · 3
+    /// tabs", with the names of its spaces.
+    Window { label: String, spaces: String },
 }
 
 /// The places to go for `input`, at most `limit` of them, best first. A
@@ -56,6 +86,7 @@ pub fn suggestions(input: &str, sources: &Sources, limit: usize) -> Vec<Suggesti
         search,
         now,
         palette,
+        closed_window,
     } = *sources;
     let query = input.trim().to_lowercase();
     let mut rows = Vec::new();
@@ -92,8 +123,16 @@ pub fn suggestions(input: &str, sources: &Sources, limit: usize) -> Vec<Suggesti
         }
     }
 
+    for closed in closed(&query, session, closed_window) {
+        if let Closed::Tab { url, .. } = &closed {
+            offered_urls.push(url.clone());
+        }
+        rows.push(Suggestion::Reopen(closed));
+    }
+
     if query.chars().count() >= COMMAND_QUERY_LENGTH {
         rows.extend(commands(&query, palette, COMMANDS_OFFERED));
+        rows.extend(settings(&query, SETTINGS_OFFERED));
     }
 
     for visited in history.matching(&query, now, limit) {
@@ -110,6 +149,39 @@ pub fn suggestions(input: &str, sources: &Sources, limit: usize) -> Vec<Suggesti
     }
     rows.truncate(limit);
     rows
+}
+
+/// What was closed that `query` names, the main window first, then the
+/// window's own tabs, the last closed first: up to a few of them, all
+/// named when nothing is typed. A tab is named by its name, its title or
+/// its address; the window by "window" or the names of its spaces. A
+/// private window keeps none of its closed tabs, so none is ever offered,
+/// there or elsewhere.
+fn closed(query: &str, session: &Session, window: Option<&ClosedWindow>) -> Vec<Closed> {
+    let window = window
+        .filter(|window| names(&format!("{} {}", window.label(), window.spaces()), query))
+        .map(|window| Closed::Window {
+            label: window.label(),
+            spaces: window.spaces(),
+        });
+    let tabs = session
+        .recently_closed(usize::MAX)
+        .into_iter()
+        .filter(|tab| {
+            tab.label().to_lowercase().contains(query)
+                || tab.title.to_lowercase().contains(query)
+                || address::display(&tab.url).to_lowercase().contains(query)
+        })
+        .map(|tab| Closed::Tab {
+            back: tab.back,
+            title: tab.label().to_string(),
+            url: tab.url,
+        });
+    window
+        .into_iter()
+        .chain(tabs)
+        .take(CLOSED_OFFERED)
+        .collect()
 }
 
 /// The commands whose name answers `input`, in the order they are listed, at
@@ -130,6 +202,16 @@ pub fn commands(input: &str, palette: &[PaletteEntry], limit: usize) -> Vec<Sugg
         .filter(|entry| entry.answers(&query))
         .map(|entry| Suggestion::Entry(entry.clone()));
     browser.chain(mods).take(limit).collect()
+}
+
+/// The sections and the settings of the settings page that `input` names,
+/// at most `limit` of them: see [`settings_sections::find`]. None when
+/// nothing is typed.
+pub fn settings(input: &str, limit: usize) -> Vec<Suggestion> {
+    settings_sections::find(input, limit)
+        .into_iter()
+        .map(Suggestion::Setting)
+        .collect()
 }
 
 /// Whether every word typed starts a word of `label`.
@@ -174,6 +256,7 @@ mod tests {
             search: &crate::mods::Mods::shipped().search("ddg"),
             now,
             palette: &[],
+            closed_window: None,
         };
         super::suggestions(input, &sources, limit)
     }
@@ -186,8 +269,126 @@ mod tests {
                 Suggestion::SwitchToTab { .. } => "tab",
                 Suggestion::Visited { .. } => "visited",
                 Suggestion::Run(_) | Suggestion::Entry(_) => "command",
+                Suggestion::Setting(_) => "setting",
+                Suggestion::Reopen(Closed::Tab { .. }) => "closed tab",
+                Suggestion::Reopen(Closed::Window { .. }) => "closed window",
             })
             .collect()
+    }
+
+    /// A session whose tabs on `urls` were opened, then closed in their
+    /// order, and that is left on one more tab.
+    fn closed(urls: &[&str]) -> Session {
+        let mut session = Session::new();
+        for url in urls {
+            let tab = session.open(*url, Placement::End, true);
+            session.close(tab);
+        }
+        session.open("https://kept.example/", Placement::End, true);
+        session
+    }
+
+    #[test]
+    fn nothing_typed_offers_a_few_closed_tabs_before_the_visited_pages() {
+        let session = closed(&[
+            "https://a.example/",
+            "https://b.example/",
+            "https://c.example/",
+            "https://d.example/",
+        ]);
+        // A page offered to reopen is not offered again as visited.
+        let history = history(&["https://visited.example/", "https://d.example/"]);
+        let rows = suggestions("", &session, &history, NOW, 8);
+        assert_eq!(
+            kinds(&rows),
+            ["closed tab", "closed tab", "closed tab", "visited"]
+        );
+        // The last closed first, each with how far back it was closed.
+        let closed: Vec<(usize, &str)> = rows
+            .iter()
+            .filter_map(|row| match row {
+                Suggestion::Reopen(Closed::Tab { back, url, .. }) => Some((*back, url.as_str())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            closed,
+            [
+                (0, "https://d.example/"),
+                (1, "https://c.example/"),
+                (2, "https://b.example/")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_closed_tab_is_offered_when_named_and_not_again_as_visited() {
+        let session = closed(&["https://docs.example/guide", "https://news.example/"]);
+        let history = history(&["https://docs.example/guide"]);
+        let rows = suggestions("docs", &session, &history, NOW, 8);
+        assert_eq!(kinds(&rows), ["search", "closed tab"]);
+        assert!(matches!(
+            &rows[1],
+            Suggestion::Reopen(Closed::Tab { back: 1, url, .. }) if url == "https://docs.example/guide"
+        ));
+        let rows = suggestions("nothing like it", &session, &history, NOW, 8);
+        assert_eq!(kinds(&rows), ["search"]);
+    }
+
+    #[test]
+    fn the_closed_main_window_comes_first_and_is_named_by_its_spaces() {
+        let mut main = Session::new();
+        main.open("https://a.example/", Placement::End, true);
+        let window = ClosedWindow::of(&main, 1_000).expect("kept");
+        // From a private window, which keeps no closed tab of its own.
+        let mut private = Session::private(crate::TabIds::new());
+        let tab = private.open("https://secret.example/", Placement::End, true);
+        private.close(tab);
+        private.open("https://other.example/", Placement::End, true);
+        let offered = |input: &str| {
+            let sources = Sources {
+                session: &private,
+                history: &History::new(),
+                search: &crate::mods::Mods::shipped().search("ddg"),
+                now: NOW,
+                palette: &[],
+                closed_window: Some(&window),
+            };
+            super::suggestions(input, &sources, 8)
+        };
+        assert_eq!(
+            offered(""),
+            [Suggestion::Reopen(Closed::Window {
+                label: "Window · 1 tab".into(),
+                spaces: "Home".into()
+            })]
+        );
+        // After where the text leads, before the commands it names.
+        assert_eq!(kinds(&offered("home"))[..2], ["search", "closed window"]);
+        assert_eq!(kinds(&offered("wind"))[..2], ["search", "closed window"]);
+        assert_eq!(kinds(&offered("secret")), ["search"]);
+    }
+
+    #[test]
+    fn a_setting_being_named_is_offered_after_the_commands() {
+        use crate::settings_sections::Section;
+        let rows = suggestions("shortcuts", &Session::new(), &History::new(), NOW, 8);
+        assert_eq!(kinds(&rows), ["search", "setting"]);
+        assert!(matches!(
+            rows[1],
+            Suggestion::Setting(place) if place.section == Section::Shortcuts && place.card.is_none()
+        ));
+        let rows = suggestions("privacy", &Session::new(), &History::new(), NOW, 8);
+        assert_eq!(kinds(&rows), ["search", "command", "setting"]);
+        let rows = suggestions("theme", &Session::new(), &History::new(), NOW, 8);
+        assert!(matches!(
+            rows[1],
+            Suggestion::Setting(place) if place.card == Some("Appearance")
+        ));
+        // Too little typed to mean a setting.
+        let rows = suggestions("t", &Session::new(), &History::new(), NOW, 8);
+        assert_eq!(kinds(&rows), ["search"]);
+        assert!(settings("", usize::MAX).is_empty());
     }
 
     #[test]
@@ -281,6 +482,7 @@ mod tests {
             search: &wikipedia,
             now: NOW,
             palette: &[],
+            closed_window: None,
         };
         assert_eq!(
             super::suggestions("rust book", &sources, 8),
@@ -396,6 +598,7 @@ mod tests {
             search: &mods.search("ddg"),
             now: NOW,
             palette: &palette,
+            closed_window: None,
         };
         let rows = super::suggestions("check ma", &sources, 8);
         assert_eq!(kinds(&rows), ["search", "command"]);

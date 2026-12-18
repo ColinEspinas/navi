@@ -189,6 +189,103 @@ impl Chord {
     }
 }
 
+/// Keys typed to look a chord up by, as a person writes them: `ctrl+t`,
+/// `Ctrl Shift T`, `alt-left`, `⇧⌘T`, `Ctrl+Page Down`, or only what is
+/// held, `ctrl+shift`, for every chord that holds it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeyQuery {
+    /// What is held, its key unused.
+    held: Chord,
+    /// The key itself, when one is named.
+    key: Option<String>,
+}
+
+impl KeyQuery {
+    /// The keys `text` names, or `None` when it names none, or more than
+    /// one key that is not held.
+    pub fn read(text: &str) -> Option<Self> {
+        let text = text.trim().to_lowercase();
+        // The words, each sign of a Mac's a word of its own. A `+` or `-`
+        // right after another is the key itself, as in `ctrl++`; after a
+        // sign, it only joins, as in `⌘+,`.
+        let mut words: Vec<String> = Vec::new();
+        let mut word = String::new();
+        let mut parted = false;
+        for character in text.chars() {
+            match character {
+                '⌘' | '⌥' | '⇧' | '⌃' => {
+                    words.extend((!word.is_empty()).then(|| std::mem::take(&mut word)));
+                    words.push(character.to_string());
+                    parted = false;
+                }
+                '+' | '-' if word.is_empty() && parted => {
+                    words.push(character.to_string());
+                    parted = false;
+                }
+                '+' | '-' | ' ' => {
+                    if !word.is_empty() {
+                        words.push(std::mem::take(&mut word));
+                    }
+                    parted = true;
+                }
+                _ => {
+                    word.push(character);
+                    parted = false;
+                }
+            }
+        }
+        words.extend((!word.is_empty()).then_some(word));
+        let mut held = Chord::new("", false, false, false);
+        let mut key = String::new();
+        for word in &words {
+            let flag = match word.as_str() {
+                "ctrl" | "control" | "⌃" => &mut held.ctrl,
+                "alt" | "option" | "opt" | "⌥" => &mut held.alt,
+                "shift" | "⇧" => &mut held.shift,
+                "cmd" | "command" | "⌘" => &mut held.cmd,
+                // A key named in two words, as `page down`.
+                part => {
+                    key.push_str(part);
+                    continue;
+                }
+            };
+            *flag = true;
+        }
+        let key = match key.as_str() {
+            "" => None,
+            "esc" => Some("escape".to_string()),
+            "del" => Some("delete".to_string()),
+            "return" => Some("enter".to_string()),
+            "←" => Some("left".to_string()),
+            "→" => Some("right".to_string()),
+            "↑" => Some("up".to_string()),
+            "↓" => Some("down".to_string()),
+            _ => Some(key),
+        };
+        let held_any = held.ctrl || held.alt || held.shift || held.cmd;
+        (held_any || key.is_some()).then_some(Self { held, key })
+    }
+
+    /// Whether `chord` is the one named, or holds what is named held when
+    /// no key is.
+    pub fn matches(&self, chord: &Chord) -> bool {
+        let held = &self.held;
+        match &self.key {
+            Some(key) => {
+                *key == chord.key
+                    && (held.ctrl, held.alt, held.shift, held.cmd)
+                        == (chord.ctrl, chord.alt, chord.shift, chord.cmd)
+            }
+            None => {
+                (!held.ctrl || chord.ctrl)
+                    && (!held.alt || chord.alt)
+                    && (!held.shift || chord.shift)
+                    && (!held.cmd || chord.cmd)
+            }
+        }
+    }
+}
+
 /// The keyboard the browser is used with, as far as its chords go: which
 /// key is held to give a command, and how keys are shown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -313,6 +410,9 @@ pub struct Keymap {
     page_first: Vec<Chord>,
     /// The commands the mods in force give.
     known: Arc<Vec<ModCommand>>,
+    /// The commands whose keys a mod changed, given a key or had one taken,
+    /// with the name of the last mod that did.
+    set_by: HashMap<Invocation, String>,
 }
 
 impl Keymap {
@@ -371,6 +471,7 @@ impl Keymap {
             "cmd-shift-m",
             "cmd-e",
             "cmd-shift-s",
+            "cmd-shift-o",
         ]
         .map(|chord| chord.parse().expect("the standard chords are well formed"))
         .to_vec();
@@ -400,6 +501,7 @@ impl Keymap {
             Chord::new("m", true, true, false),
             Chord::new("e", true, false, false),
             Chord::new("s", true, true, false),
+            Chord::new("o", true, true, false),
         ];
         keymap
     }
@@ -441,9 +543,7 @@ impl Keymap {
     /// A chord that was the page's first stays so; any other is taken
     /// before a page sees it.
     pub fn rebind_in(&mut self, context: KeyContext, chord: Chord, command: Option<Invocation>) {
-        if let Some(Invocation::Mod { name, .. }) = &command
-            && !self.known.iter().any(|known| known.name() == *name)
-        {
+        if !self.binds(command.as_ref()) {
             return;
         }
         self.bindings
@@ -460,6 +560,45 @@ impl Keymap {
             None => {
                 here.insert(context, None);
             }
+        }
+    }
+
+    /// As [`Keymap::rebind_in`], for the mod named `by`: the command the
+    /// chord ran there and the one it runs now are told as the mod's to
+    /// change, by [`Keymap::set_by`].
+    pub fn rebind_by(
+        &mut self,
+        by: &str,
+        context: KeyContext,
+        chord: Chord,
+        command: Option<Invocation>,
+    ) {
+        if !self.binds(command.as_ref()) {
+            return;
+        }
+        let had = self.action_for(&chord, &[context]).cloned();
+        if had != command {
+            for changed in had.iter().chain(&command) {
+                self.set_by.insert(changed.clone(), by.to_string());
+            }
+        }
+        self.rebind_in(context, chord, command);
+    }
+
+    /// The name of the mod that changed the keys of `command`, when one
+    /// did: the last of them.
+    pub fn set_by(&self, command: impl Into<Invocation>) -> Option<&str> {
+        self.set_by.get(&command.into()).map(String::as_str)
+    }
+
+    /// Whether `command` can be bound: a mod's command only while a mod in
+    /// force gives it.
+    fn binds(&self, command: Option<&Invocation>) -> bool {
+        match command {
+            Some(Invocation::Mod { name, .. }) => {
+                self.known.iter().any(|known| known.name() == *name)
+            }
+            _ => true,
         }
     }
 
@@ -589,6 +728,9 @@ const MAC_KEYS: &[(&str, Command)] = &[
     ("cmd-g", Command::FindNext),
     ("cmd-shift-g", Command::FindPrevious),
     ("cmd-shift-b", Command::ToggleSidebar),
+    ("cmd-alt-s", Command::FocusSidebar),
+    ("cmd-alt-]", Command::FocusNextArea),
+    ("cmd-alt-[", Command::FocusPreviousArea),
     ("ctrl-cmd-f", Command::ToggleFullScreen),
     ("cmd-[", Command::Back),
     ("cmd-]", Command::Forward),
@@ -608,6 +750,7 @@ const MAC_KEYS: &[(&str, Command)] = &[
     ("cmd-,", Command::OpenSettings),
     ("cmd-shift-l", Command::FillPassword),
     ("cmd-e", Command::ToggleChat),
+    ("cmd-shift-o", Command::ToggleNotes),
     ("cmd-alt-r", Command::ReaderView),
     ("escape", Command::ClosePeek),
     ("cmd-o", Command::KeepPeek),
@@ -638,7 +781,8 @@ const PC_KEYS: &[(&str, Command)] = &[
     ("ctrl-9", Command::SelectLastTab),
     ("ctrl-l", Command::EditAddress),
     ("alt-d", Command::EditAddress),
-    ("f6", Command::EditAddress),
+    ("f6", Command::FocusNextArea),
+    ("shift-f6", Command::FocusPreviousArea),
     ("ctrl-shift-c", Command::CopyAddress),
     ("ctrl-p", Command::Print),
     ("ctrl-shift-s", Command::CapturePage),
@@ -648,6 +792,8 @@ const PC_KEYS: &[(&str, Command)] = &[
     ("ctrl-g", Command::FindNext),
     ("ctrl-shift-g", Command::FindPrevious),
     ("ctrl-shift-b", Command::ToggleSidebar),
+    // As Chrome goes to its toolbar.
+    ("alt-shift-t", Command::FocusSidebar),
     ("f11", Command::ToggleFullScreen),
     ("alt-left", Command::Back),
     ("alt-right", Command::Forward),
@@ -671,6 +817,7 @@ const PC_KEYS: &[(&str, Command)] = &[
     ("ctrl-,", Command::OpenSettings),
     ("ctrl-shift-l", Command::FillPassword),
     ("ctrl-e", Command::ToggleChat),
+    ("ctrl-shift-o", Command::ToggleNotes),
     ("alt-shift-r", Command::ReaderView),
 ];
 
@@ -745,11 +892,8 @@ impl KeyChanges {
         chord: &Chord,
     ) -> Option<Invocation> {
         let command = command.into();
+        let had = self.conflict(base, command.clone(), chord);
         let now = self.applied_to(base.clone());
-        let had = now
-            .action_for(chord, &[])
-            .filter(|had| **had != command)
-            .cloned();
         for (context, old, _) in now.bindings().filter(|(context, old, bound)| {
             **bound == command && (*context, *old) != (KeyContext::Global, chord)
         }) {
@@ -759,6 +903,22 @@ impl KeyChanges {
             .insert((KeyContext::Global, chord.written()), Some(command));
         self.tidy(base);
         had
+    }
+
+    /// The other command `chord` runs anywhere, over `base` as the user
+    /// changed it: the one that giving the chord to `command` would take
+    /// it from.
+    pub fn conflict(
+        &self,
+        base: &Keymap,
+        command: impl Into<Invocation>,
+        chord: &Chord,
+    ) -> Option<Invocation> {
+        let command = command.into();
+        self.applied_to(base.clone())
+            .action_for(chord, &[])
+            .filter(|had| **had != command)
+            .cloned()
     }
 
     /// Takes every key of `command` away, over `base`.
@@ -1214,6 +1374,7 @@ mod tests {
         Command::RenameSpace,
         Command::DeleteSpace,
         Command::NewFolder,
+        Command::NewLiveFolder,
         Command::ImportFromBrowser,
         Command::ShowPasswords,
         Command::ShowAutofill,
@@ -1245,6 +1406,18 @@ mod tests {
         Command::ShareQrCode,
         // Seen once, on a new profile.
         Command::ShowWelcome,
+        // Off until the user turns summaries on; the peek's head has its
+        // button.
+        Command::SummarizePeek,
+        // Vivaldi has none for its sessions.
+        Command::SaveSession,
+        Command::OpenSession,
+        Command::ShowSessions,
+        // The notes have their key; what is done in them is done from
+        // their panel, the page's menu or the command bar.
+        Command::NewNote,
+        Command::AddPageToNotes,
+        Command::ExportNotes,
     ];
 
     #[test]
@@ -1575,6 +1748,154 @@ mod tests {
                 "page": { "ctrl-w": null }
             })
         );
+    }
+
+    #[test]
+    fn a_chord_shown_is_read_back_as_typed() {
+        for keyboard in [Keyboard::Pc, Keyboard::Mac] {
+            for bound in Keymap::standard_for(keyboard).chords() {
+                let query = KeyQuery::read(&bound.shown(keyboard))
+                    .unwrap_or_else(|| panic!("{bound:?} at {keyboard:?}"));
+                assert!(query.matches(bound), "{bound:?} at {keyboard:?}");
+                // As a file writes it, too.
+                let written = KeyQuery::read(&bound.written()).expect("written");
+                assert!(written.matches(bound), "{bound:?} written");
+            }
+        }
+    }
+
+    #[test]
+    fn keys_typed_find_their_chord_alone() {
+        let query = |text: &str| KeyQuery::read(text).expect(text);
+        assert!(query("ctrl+t").matches(&chord("ctrl-t")));
+        assert!(query("Ctrl T").matches(&chord("ctrl-t")));
+        assert!(query("shift ctrl t").matches(&chord("ctrl-shift-t")));
+        assert!(!query("ctrl+t").matches(&chord("ctrl-shift-t")));
+        assert!(!query("ctrl+t").matches(&chord("ctrl-tab")));
+        assert!(query("ctrl+-").matches(&chord("ctrl--")));
+        assert!(query("⌘+,").matches(&chord("cmd-,")));
+        assert!(query("⇧⌘T").matches(&chord("cmd-shift-t")));
+        assert!(query("option command i").matches(&chord("cmd-alt-i")));
+        assert!(query("ctrl+page down").matches(&chord("ctrl-pagedown")));
+        assert!(query("esc").matches(&chord("escape")));
+        assert!(query("f5").matches(&chord("f5")));
+        // What is held alone finds every chord that holds it.
+        let held = query("ctrl+shift");
+        assert!(held.matches(&chord("ctrl-shift-t")));
+        assert!(held.matches(&chord("ctrl-alt-shift-k")));
+        assert!(!held.matches(&chord("ctrl-t")));
+        assert_eq!(KeyQuery::read("  "), None);
+        assert_eq!(KeyQuery::read("+"), None);
+    }
+
+    #[test]
+    fn a_conflict_names_the_command_that_has_the_chord() {
+        let base = Keymap::standard_for(Keyboard::Pc);
+        let mut changes = KeyChanges::default();
+        let new_tab = Some(Invocation::from(Command::NewTab));
+        assert_eq!(
+            changes.conflict(&base, Command::ReaderView, &chord("ctrl-t")),
+            new_tab
+        );
+        // Its own key, or one no command has, is no conflict.
+        assert_eq!(
+            changes.conflict(&base, Command::NewTab, &chord("ctrl-t")),
+            None
+        );
+        assert_eq!(
+            changes.conflict(&base, Command::ReaderView, &chord("ctrl-shift-y")),
+            None
+        );
+        // Over the user's changes: the chord given away is free again, and
+        // the one given is the new command's.
+        changes.give(&base, Command::ReaderView, &chord("ctrl-shift-y"));
+        assert_eq!(
+            changes.conflict(&base, Command::NewTab, &chord("alt-shift-r")),
+            None
+        );
+        assert_eq!(
+            changes.conflict(&base, Command::NewTab, &chord("ctrl-shift-y")),
+            Some(Command::ReaderView.into())
+        );
+    }
+
+    #[test]
+    fn the_user_comes_before_a_mod_and_a_mod_before_the_browser() {
+        // A mod gives Reader view Ctrl+Shift+Y.
+        let mut base = Keymap::standard_for(Keyboard::Pc);
+        base.rebind_by(
+            "Reading",
+            KeyContext::Global,
+            chord("ctrl-shift-y"),
+            Some(Command::ReaderView.into()),
+        );
+        assert_eq!(base.set_by(Command::ReaderView), Some("Reading"));
+        assert_eq!(base.set_by(Command::NewTab), None);
+        assert_eq!(
+            base.chord_for(Command::ReaderView),
+            Some(&chord("ctrl-shift-y"))
+        );
+        // The browser's own key still runs it, after the mod's.
+        assert_eq!(
+            base.command_for(&chord("alt-shift-r")),
+            Some(Command::ReaderView)
+        );
+
+        // The user gives it another: theirs is the one.
+        let mut changes = KeyChanges::default();
+        changes.give(&base, Command::ReaderView, &chord("alt-shift-q"));
+        let keymap = changes.applied_to(base.clone());
+        assert_eq!(
+            keymap.chords_for(Command::ReaderView).collect::<Vec<_>>(),
+            [&chord("alt-shift-q")]
+        );
+        assert_eq!(keymap.command_for(&chord("ctrl-shift-y")), None);
+
+        // Reset, the mod's keys are back, not the browser's alone.
+        changes.reset(&base, Command::ReaderView);
+        assert!(changes.is_empty(), "{changes:?}");
+        let keymap = changes.applied_to(base.clone());
+        assert_eq!(
+            keymap.chord_for(Command::ReaderView),
+            Some(&chord("ctrl-shift-y"))
+        );
+    }
+
+    #[test]
+    fn a_mod_that_takes_a_key_away_is_told_as_its_setter() {
+        let mut base = Keymap::standard_for(Keyboard::Pc);
+        base.rebind_by("Quiet", KeyContext::Global, chord("ctrl-h"), None);
+        assert_eq!(base.set_by(Command::ShowHistory), Some("Quiet"));
+        // Giving a chord the command it already runs changes nothing.
+        base.rebind_by(
+            "Same",
+            KeyContext::Global,
+            chord("ctrl-t"),
+            Some(Command::NewTab.into()),
+        );
+        assert_eq!(base.set_by(Command::NewTab), None);
+        // A key given in a context is the mod's change too.
+        base.rebind_by("Pages", KeyContext::Page, chord("ctrl-w"), None);
+        assert_eq!(base.set_by(Command::CloseTab), Some("Pages"));
+    }
+
+    #[test]
+    fn reset_all_is_no_change_at_all() {
+        let base = Keymap::standard_for(Keyboard::Pc);
+        let mut changes = KeyChanges::default();
+        changes.give(&base, Command::ReaderView, &chord("ctrl-t"));
+        changes.take_away(&base, Command::Reload);
+        let written = serde_json::to_value(&changes).expect("written");
+        let read: KeyChanges = serde_json::from_value(written).expect("read");
+        assert_eq!(read, changes);
+        let all = KeyChanges::default();
+        assert_eq!(
+            serde_json::to_value(&all).expect("written"),
+            serde_json::json!({})
+        );
+        let keymap = all.applied_to(base.clone());
+        assert_eq!(keymap.command_for(&chord("ctrl-t")), Some(Command::NewTab));
+        assert_eq!(keymap.command_for(&chord("f5")), Some(Command::Reload));
     }
 
     #[test]

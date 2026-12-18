@@ -6,21 +6,24 @@
 //! in every layout.
 
 use crate::shell::{Intent, IntentHandler};
+use crate::site_icons::{self, SiteIcons};
 use browser_core::{BuiltIn, Session, Tab, TabId, address, media::Sound};
 use fndn::{
     ActiveTheme as _, Button, ButtonSize, ButtonVariant, Icon, IconName, Shape, Spinner,
     motion::{self, Timing},
 };
 use gpui::{
-    App, ElementId, Image, IntoElement, ObjectFit, ParentElement as _, SharedString, Styled as _,
-    StyledImage as _, Window, div, img, prelude::FluentBuilder as _, px,
+    App, ElementId, Image, IntoElement, ParentElement as _, SharedString, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
 };
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
 
 /// The side of a site's icon.
 pub const SITE_ICON: f32 = 16.;
 /// How opaque the icon of a tab that sleeps is.
 const ASLEEP: f32 = 0.5;
+/// The side of the sparkle of a tab whose name Claude made.
+const TIDIED_MARK: f32 = 12.;
 
 #[derive(Clone)]
 pub struct TabFace {
@@ -41,6 +44,8 @@ pub struct TabFace {
     /// opened would come over it; and it still hears the menu's button,
     /// see [`crate::context_menu::asked_under`].
     pub under_menu: bool,
+    /// Its row has the keys of the sidebar: see [`crate::sidebar_keys`].
+    pub keyed: bool,
     /// Where the tab stands in its split, if it is in one: the tabs of a
     /// split are listed together, and drawn as one.
     pub split: Option<SplitEnd>,
@@ -53,6 +58,8 @@ pub struct TabFace {
     pub resets: bool,
     /// Its page sounds, or the user muted it.
     pub sound: Option<Sound>,
+    /// Its name was made by Claude from a long title: a sparkle says so.
+    pub tidied: bool,
     /// The field its name is changed in, in its row, while it is.
     pub renaming: Option<gpui::Entity<fndn::TextField>>,
 }
@@ -67,7 +74,7 @@ pub enum SplitEnd {
 
 impl TabFace {
     /// The faces of the session's tabs, in their order.
-    pub fn all(session: &Session, icons: &HashMap<String, Arc<Image>>) -> Vec<Self> {
+    pub fn all(session: &Session, icons: &SiteIcons) -> Vec<Self> {
         let shown = session.shown_tabs();
         session
             .tabs()
@@ -92,7 +99,7 @@ impl TabFace {
 
     /// The faces of the session's favorites, in their order: each closes
     /// back to its pinned address, as a pinned tab does.
-    pub fn favorites(session: &Session, icons: &HashMap<String, Arc<Image>>) -> Vec<Self> {
+    pub fn favorites(session: &Session, icons: &SiteIcons) -> Vec<Self> {
         session
             .favorites()
             .iter()
@@ -107,16 +114,16 @@ impl TabFace {
     }
 
     /// The face of `tab`, or of a peek, which has one as a tab has.
-    pub fn of(tab: &Tab, active: Option<TabId>, icons: &HashMap<String, Arc<Image>>) -> Self {
+    pub fn of(tab: &Tab, active: Option<TabId>, icons: &SiteIcons) -> Self {
         Self {
             id: tab.id(),
             title: tab.label().to_string().into(),
             // A private tab is told apart at a glance, wherever it is in
-            // the list and however little of it shows.
-            icon: icons
-                .get(address::site_of(tab.url()))
-                .filter(|_| !tab.is_private())
-                .cloned(),
+            // the list and however little of it shows. Its site's icon is
+            // not even looked for: reading it marks it as used.
+            icon: (!tab.is_private())
+                .then(|| icons.get(address::site_of(tab.url())).cloned())
+                .flatten(),
             glyph: match tab.built_in() {
                 _ if tab.is_private() => IconName::Detective,
                 Some(BuiltIn::NewTab) => IconName::AppWindow,
@@ -129,8 +136,10 @@ impl TabFace {
                 Some(BuiltIn::PrivacyReport) => IconName::ChartBar,
                 Some(BuiltIn::Downloads) => IconName::DownloadSimple,
                 Some(BuiltIn::Apps) => IconName::Cube,
+                Some(BuiltIn::Sessions) => IconName::BookmarkSimple,
                 Some(BuiltIn::Welcome) => IconName::RocketLaunch,
                 Some(BuiltIn::ModPage) => IconName::Package,
+                Some(BuiltIn::NoSuchPage) => IconName::File,
                 None => IconName::Globe,
             },
             pinned: tab.is_pinned(),
@@ -139,12 +148,26 @@ impl TabFace {
             asleep: !tab.is_awake(),
             resets: tab.is_pinned() && (tab.is_awake() || tab.is_away_from_pin()),
             under_menu: false,
+            keyed: false,
             split: None,
             beside: false,
             position: 0,
             sound: None,
+            tidied: tab.is_tidied(),
             renaming: None,
         }
+    }
+
+    /// The small sparkle after the name of a tab Claude named from its long
+    /// title, as faint as the text around it; none for another tab.
+    pub fn tidied_mark(&self, opacity: f32, cx: &App) -> Option<impl IntoElement + use<>> {
+        (self.tidied && opacity > 0.).then(|| {
+            div().flex_none().opacity(opacity).child(
+                Icon::new(IconName::Sparkle)
+                    .size(px(TIDIED_MARK))
+                    .color(cx.theme().colors().ink_3),
+            )
+        })
     }
 
     /// The button that mutes the tab or lets it be heard, while its page
@@ -159,6 +182,8 @@ impl TabFace {
         };
         Some(
             Button::new(self.key("tab-sound"))
+                // The row has the keys, not its buttons.
+                .tab_stop(false)
                 .icon(icon)
                 .variant(ButtonVariant::Ghost)
                 .size(ButtonSize::Xs)
@@ -193,16 +218,14 @@ impl TabFace {
             window,
             cx,
         );
+        // A page of the web is drawn as its site is everywhere; one of the
+        // browser's own, or a private tab, by its glyph.
         let icon = match &self.icon {
-            Some(icon) => img(icon.clone())
-                .size(px(SITE_ICON))
-                .rounded(px(3.))
-                .object_fit(ObjectFit::Contain)
-                .into_any_element(),
-            None => Icon::new(self.glyph)
+            None if self.glyph != IconName::Globe => Icon::new(self.glyph)
                 .size(px(glyph))
                 .color(colors.ink_3)
                 .into_any_element(),
+            icon => site_icons::mark(icon.clone(), SITE_ICON, cx),
         };
         let centered = || div().flex().items_center().justify_center();
         let resting = if self.asleep { ASLEEP } else { 1. };
