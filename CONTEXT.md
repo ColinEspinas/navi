@@ -131,6 +131,14 @@ _Avoid_: saved URL, home address
 A named group of a space's **Pinned tabs**, among them in their order, which can hold other folders. It is open or closed, and stays as the user left it: a closed folder hides its tabs from the lists, but the one in view. Deleting a folder closes the tabs it holds. A folder holds only pinned tabs; the other tabs are never in one.
 _Avoid_: bookmark folder, tab group, collection
 
+**Live folder**:
+A folder of a space that fills itself from a site's feed (RSS, Atom or JSON Feed): it lists the newest **Feed items** of the feed, fetched again every so often, over the **Pinned tabs**. It holds no tab, and is not among the pinned tabs' **Folders**: opening an item opens a tab of the space. A private window has none.
+_Avoid_: RSS folder, smart folder, subscription
+
+**Feed item**:
+A post a **Live folder** lists, read from its feed: a title, an address, a date, and whether the user read it. It is read once opened from the folder, or marked read with the others; what was read stays read when the feed is fetched again.
+_Avoid_: article, entry (in the interface), story
+
 **Import**:
 Bringing what another browser on the computer keeps into this one: its spaces and pinned tabs, its **Favorites**, its bookmarks as **Folders** of pinned tabs in a space, and its **History**. Never its passwords or cookies. What is brought is added; nothing is replaced.
 _Avoid_: migration, sync
