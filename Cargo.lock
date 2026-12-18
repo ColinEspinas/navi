@@ -616,6 +616,7 @@ name = "browser"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64",
  "block2 0.6.2",
  "blocker",
  "browser-core",
@@ -627,6 +628,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "gpui_renderer_d3d11",
+ "image",
  "keyring",
  "log",
  "mod-views",

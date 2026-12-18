@@ -137,6 +137,14 @@ fn naming(tab: &Tab) -> Vec<Item> {
     items
 }
 
+/// What keeps a tab's page: a picture of it. Placed by the shell, before
+/// closing the tab. Only a page of the web, loaded, has something to
+/// capture.
+pub fn sharing(tab: &Tab) -> Vec<Item> {
+    let page = tab.built_in().is_none();
+    vec![Item::new("Capture", Action::CaptureTab).enabled(page && tab.has_page())]
+}
+
 /// The action that mutes a tab, or lets it be heard: placed by the shell,
 /// which knows whether the tab is muted, before putting it to sleep.
 pub fn sound(muted: bool) -> Item {
@@ -251,6 +259,31 @@ mod tests {
                 told: "Link copied"
             }
         );
+    }
+
+    #[test]
+    fn a_page_of_the_web_is_captured_from_its_tab() {
+        let (session, tabs) = session_of(&["https://example.org/", BuiltIn::Settings.url()]);
+        let sharing = |tab: TabId| -> Vec<(String, bool)> {
+            let tab = session.tab(tab).expect("a tab of the session");
+            sharing(tab)
+                .iter()
+                .map(|item| (item.label.to_string(), item.enabled))
+                .collect()
+        };
+        assert_eq!(sharing(tabs[0]), [row("Capture", true)]);
+        // A built-in page is the browser's: nothing of it to give.
+        assert_eq!(sharing(tabs[1]), [row("Capture", false)]);
+        // A tab asleep has no page to capture.
+        let session = Session::restore(session.snapshot());
+        let asleep = session.tabs()[0].id();
+        let tab = session.tab(asleep).expect("a tab of the session");
+        let items: Vec<bool> = sharing_of(tab);
+        assert_eq!(items, [false]);
+    }
+
+    fn sharing_of(tab: &Tab) -> Vec<bool> {
+        sharing(tab).iter().map(|item| item.enabled).collect()
     }
 
     #[test]

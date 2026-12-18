@@ -19,6 +19,8 @@ check-only = ["engine/check-only", "mod-views/check-only"]
 
 [dependencies]
 anyhow.workspace = true
+# Reads the picture of a page the engine captures.
+base64 = "0.23"
 blocker.workspace = true
 browser-core.workspace = true
 dirs.workspace = true
@@ -30,6 +32,8 @@ getrandom = "0.3"
 gpui.workspace = true
 sys-locale = "0.3"
 gpui_platform.workspace = true
+# Makes the thumbnail of a capture: the toolkit's own reader of pictures.
+image = { version = "0.25", default-features = false, features = ["png"] }
 # Keeps the key of the password store: the Credential Manager on Windows,
 # the keychain on macOS.
 keyring = { version = "3.6", default-features = false, features = ["windows-native", "apple-native"] }

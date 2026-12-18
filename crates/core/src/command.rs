@@ -169,6 +169,9 @@ pub enum Command {
     /// Shows the article of the page in view alone, set for reading, or
     /// leaves it.
     ReaderView,
+    /// Keeps the page in view as a picture: an area of it drawn over it,
+    /// what of it is in view, or all of it.
+    CapturePage,
 }
 
 impl Command {
@@ -206,6 +209,7 @@ impl Command {
         Command::EditAddress,
         Command::CopyAddress,
         Command::Print,
+        Command::CapturePage,
         Command::FindInPage,
         Command::FindNext,
         Command::FindPrevious,
@@ -338,6 +342,7 @@ impl Command {
             Command::RestartInSafeMode => "Restart in safe mode",
             Command::RestyleSite => "Restyle this site",
             Command::ReaderView => "Reader view",
+            Command::CapturePage => "Capture page",
         }
     }
 }

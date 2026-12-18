@@ -910,6 +910,21 @@ impl Browser {
         said
     }
 
+    /// Lists a file the browser saved itself in the downloads folder, as a
+    /// capture of a page, with the downloads.
+    pub fn add_saved_file(&mut self, path: PathBuf, size: u64, cx: &mut Context<Self>) {
+        self.downloads.add_saved(path, size);
+        self.profile.save_downloads(&self.downloads);
+        cx.notify();
+    }
+
+    /// Where a file the browser saves itself, named `name`, goes: in the
+    /// downloads folder, under a name no other file there has.
+    pub fn place_saved_file(&self, name: &str) -> PathBuf {
+        let directory = self.profile.downloads_directory();
+        self.downloads.place(&directory, name, |path| path.exists())
+    }
+
     /// Stops receiving this file. The list says it stopped when the engine
     /// does.
     pub fn cancel_download(&self, download: DownloadId) {

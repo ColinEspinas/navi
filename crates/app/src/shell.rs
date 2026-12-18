@@ -124,6 +124,7 @@ use std::{
 };
 
 mod agent;
+mod capturing;
 mod chat;
 mod compact;
 mod favorites;
@@ -631,6 +632,8 @@ pub struct Shell {
     forms: autofill::Forms,
     /// The restyle panel, while it is open.
     restyling: restyle::Restyling,
+    /// What captures the page in view.
+    capturing: capturing::Capturing,
     /// Which pages have an article, and which show it in reader view.
     reading: reader::Reading,
     /// The views mods add to the sidebar.
@@ -921,6 +924,7 @@ impl Shell {
             logins: logins::Logins::default(),
             forms: autofill::Forms::default(),
             restyling: restyle::Restyling::default(),
+            capturing: capturing::Capturing::default(),
             reading: reader::Reading::default(),
             mini: mini::Mini::new(kind),
             web_panels: web_panels::WebPanelsUi::default(),
@@ -1138,6 +1142,8 @@ impl Shell {
                 let over =
                     panel.is_some() || downloads_were_open || menu_was_open || self.bar.is_some();
                 match (over, self.peek_in_view()) {
+                    // What captures the page in view is over the peek too.
+                    (false, _) if self.capture_escaped() => {}
                     (false, Some(peek)) => self.close_tab(peek),
                     // Then the restyle panel over the page.
                     (false, None) if self.is_restyling() => self.close_restyle(),
@@ -1147,6 +1153,7 @@ impl Shell {
                 }
             }
             Command::RestyleSite => self.toggle_restyle(cx),
+            Command::CapturePage => self.start_capture(cx),
             Command::ReaderView => self.toggle_reader(cx),
             Command::KeepPeek => {
                 if let Some(peek) = self.peek_in_view() {
@@ -2400,6 +2407,7 @@ impl Shell {
                 || self.importing.is_open()
                 || self.layout_views.overlay.is_some()
                 || self.agent_asking()
+                || self.capturing.is_selecting()
                 || on_dialog,
         );
         self.sync_backdrop(cx);
@@ -3025,6 +3033,11 @@ impl Shell {
         {
             last.insert(0, tab_menu::sound(self.is_muted(tab)));
         }
+        // Capturing comes before putting to sleep and closing.
+        if let Some(about) = self.session.tab(tab) {
+            let at = groups.len().saturating_sub(1);
+            groups.insert(at, tab_menu::sharing(about));
+        }
         self.menu = Some(Menu {
             about: About::Tab(tab),
             at,
@@ -3126,6 +3139,7 @@ impl Shell {
                 self.rename_tab(tab, at, cx);
             }
             Action::ResetTabName => self.session.reset_tab_name(tab),
+            Action::CaptureTab => self.capture_tab(tab, cx),
             // Offered by the menu of a folder only.
             Action::RenameFolder | Action::DeleteFolder => {}
             Action::AddAsPanel => return self.add_web_panel_of(tab, window, cx),
@@ -3185,7 +3199,11 @@ impl Shell {
             // those that bring it back.
             // Nor does a page while a tab is carried: Escape puts the tab
             // back, and a page would keep that key to itself.
-            (None, Some(tab)) if tab.has_working_page() && !self.carrying => {
+            // Nor while an area of it is drawn to capture: Escape puts the
+            // layer away.
+            (None, Some(tab))
+                if tab.has_working_page() && !self.carrying && !self.capture_takes_keys() =>
+            {
                 Keyboard::Page(tab.id())
             }
             (None, _) => Keyboard::Shell,
@@ -4790,6 +4808,7 @@ impl Render for Shell {
             _ => (None, None),
         };
         let tab_switcher = self.tab_switcher(cx);
+        let capture_layers = self.capture_layers(shell.clone(), window, cx);
         // No background of its own: where the page shows, nothing is drawn.
         div()
             .id("shell")
@@ -4825,6 +4844,8 @@ impl Render for Shell {
             // Under the field the user is in, over the page.
             .children(login_list)
             .children(autofill_list)
+            // What captures the page in view.
+            .children(capture_layers)
             // Drawn after everything else, so over it, and kept inside the
             // window: a menu asked for near an edge opens inward.
             .children(

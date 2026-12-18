@@ -118,6 +118,7 @@ fn fate(command: Command, peeking: bool) -> Fate {
         | Command::FillPassword
         | Command::ReaderView
         | Command::RestyleSite
+        | Command::CapturePage
         | Command::NewPrivateWindow
         | Command::NewMiniWindow
         | Command::RestartInSafeMode => Fate::Here,

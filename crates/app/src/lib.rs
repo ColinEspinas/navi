@@ -22,6 +22,8 @@ mod blocking_figures;
 mod blocking_panel;
 mod browser;
 mod built_in_page;
+mod capture;
+mod capture_card;
 mod chat;
 mod cli;
 mod command_bar;

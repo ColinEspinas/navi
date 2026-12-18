@@ -407,5 +407,6 @@ fn command_icon(command: Command) -> IconName {
         Command::RestartInSafeMode => IconName::Warning,
         Command::RestyleSite => IconName::PaintBrush,
         Command::ReaderView => IconName::Article,
+        Command::CapturePage => IconName::Camera,
     }
 }
