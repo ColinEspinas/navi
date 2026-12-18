@@ -31,8 +31,10 @@ the code as it is at `342d533`, and orders the work.
   `crates/engine/src/backend.rs` → `platform::adopt`) and
   `Session::take_in`. On Windows `adopt` hides the page's window and
   `SetParent`s it to the other host (`crates/engine/src/win32.rs`); the page
-  keeps its document, history and what was typed. On macOS `PAGES_MOVE` is
-  false and the mini window's page is opened again on its address instead.
+  keeps its document, history and what was typed. On macOS the window it
+  leaves drops its `NativeView` of the page's holder, and the one it goes
+  to embeds the holder once it is in no view (`PageView::Held` until
+  then).
   An app's window moves no page: "Open in browser" opens its address in a
   tab of the main window and leaves the app's page where it is
   (`open_app_page_in_browser` in `shell/installed_app.rs`).
@@ -620,7 +622,7 @@ Answered:
    Mac: the holder `NSView` must be taken out of the old window and
    attached in the new, and the old window's late drop of its
    `NativeView` must not take the view out of the new one. See risk 5 and
-   step 9; not done yet.
+   step 9; built, untried on a Mac.
 
 ## Where it stands (2026-12-18)
 
@@ -640,7 +642,7 @@ Answered:
   of their own in it, after the spaces. A quit key was needed on Windows to
   keep every window (closing them one by one keeps only the last):
   `Command::Quit`, `Ctrl+Shift+Q`, `⌘Q` staying the menu bar's on a Mac.
-- Steps 8, 10 and 11 are done, and step 9 but for the live page moves.
+- Steps 8 to 11 are done.
   - Step 8, dragging: seen with events posted to the windows (not the real
     mouse) on Windows: a tab carried out of a window showing its landing
     line in the window under it and joining it there, live; one let go over
@@ -660,6 +662,9 @@ Answered:
     New Window in the Window menu, which GPUI makes the windows menu; each
     shows the keymap's keys. Checked for the target only, never run on a
     Mac, nor the carry there.
-- Open: `PAGES_MOVE` on macOS (risk 5): the holder `NSView` moved from one
-  window to another, which needs a Mac to try. Until then a moved page
-  opens again on its address there. This note goes once it is done.
+- `PAGES_MOVE` is true on macOS too (risk 5): `Engine::page_view` says
+  `PageView::Held` while a page's holder is still in a view, and the
+  window the page moved to asks for another frame until the window it
+  left has dropped its `NativeView` and so taken the holder out. Checked
+  for the target only: a move on a Mac, the page showing in the new window
+  and nothing blank in either, is untried. This note goes once it is.
