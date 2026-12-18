@@ -113,7 +113,8 @@ pub enum Command {
     /// it: its history, its cookies and site data in every storage, its
     /// permissions.
     ForgetSite,
-    /// Shows the files kept from pages, or puts them away.
+    /// Shows the files kept from pages beside the page, or puts them away;
+    /// on their page where a page has the whole window.
     ShowDownloads,
     /// Has the blocker leave the site of the active tab alone, or stop
     /// leaving it alone.

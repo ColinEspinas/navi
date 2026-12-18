@@ -145,6 +145,7 @@ impl Shell {
         self.hide_web_panel(cx);
         // One panel at a time beside the page.
         self.put_notes_away(cx);
+        self.put_downloads_away();
         let page = match self.web_panels.pages.get_mut(&id) {
             Some(page) => {
                 page.hidden_since = None;

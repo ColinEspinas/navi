@@ -33,7 +33,7 @@
 use crate::{
     address_field::AddressField,
     context_menu,
-    downloads_panel::DownloadsButton,
+    downloads_button::DownloadsButton,
     favorites_grid,
     link_drop::{self, LinksOver},
     media_row::{self, MediaRow},

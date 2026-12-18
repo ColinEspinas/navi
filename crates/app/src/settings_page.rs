@@ -1049,7 +1049,7 @@ impl SettingsPage {
     }
 
     /// The row of the downloads: how many are remembered, and the button
-    /// that has them forgotten, as the panel of the downloads does.
+    /// that has them forgotten, as the list of the downloads does.
     fn downloads(&self) -> SettingRow {
         let remembered = self.downloads_remembered;
         let on_intent = self.on_intent.clone();

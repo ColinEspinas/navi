@@ -9,28 +9,22 @@
 //! chose to add. A mini window shows no panel; what is added from it goes
 //! in a new note.
 
-use super::{GUTTER, NOTICE_TIME, Shell, clock};
+use super::{NOTICE_TIME, Shell, clock};
 use crate::{
     navigation,
     notes_panel::{NotesEvent, NotesPanel},
     tab_face::TOOL,
 };
-use browser_core::{
-    Command, Placement, TabId,
-    notes::Source,
-    web_panels::{LEAST_WIDTH, MOST_WIDTH},
-};
-use fndn::{ActiveTheme as _, Icon, IconName, Tooltip, motion};
+use browser_core::{Command, Placement, TabId, notes::Source};
+use fndn::{ActiveTheme as _, Icon, IconName, Tooltip};
 use gpui::{
-    AnyElement, AppContext as _, Context, DragMoveEvent, Empty, Entity, InteractiveElement as _,
-    IntoElement, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div,
+    AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
 
-/// The band at the column's edge that is dragged to resize it.
-const EDGE: f32 = GUTTER;
-
 /// What GPUI's drag carries while the column's edge is dragged.
+#[derive(Default)]
 pub(super) struct NotesEdge;
 
 /// What the window keeps of the notes.
@@ -101,10 +95,12 @@ impl Shell {
         };
         // One panel at a time beside the page.
         self.hide_web_panel(cx);
+        self.put_downloads_away();
         self.notes_ui.open = true;
         if with_keys {
             self.notes_ui.has_keys = true;
             self.chat_ui.let_go_of_keys();
+            self.downloads_ui.let_go_of_keys();
             // The keys go where they now belong.
             self.keyboard = None;
         }
@@ -247,6 +243,7 @@ impl Shell {
                 if !self.notes_ui.has_keys {
                     self.notes_ui.has_keys = true;
                     self.chat_ui.let_go_of_keys();
+                    self.downloads_ui.let_go_of_keys();
                     self.keyboard = None;
                 }
             }
@@ -275,79 +272,15 @@ impl Shell {
             return None;
         }
         let panel = self.notes_ui.panel.clone()?;
-        // The edge was let go: the width it was dragged to is kept, for
-        // every window and for the web panels too.
-        let resizing = cx.has_active_drag() && self.notes_ui.dragged.is_some();
-        if !resizing && let Some(width) = self.notes_ui.dragged.take() {
-            let mut settings = self.browser.read(cx).settings().clone();
-            settings.web_panels.set_width(Some(width));
-            cx.defer_in(window, move |shell, _, cx| {
-                shell.change_settings(settings, cx)
-            });
-        }
-        let width = self
-            .notes_ui
-            .dragged
-            .unwrap_or_else(|| self.browser.read(cx).settings().web_panels.width());
-        let (hovered, on_hover) =
-            motion::hover_after("notes-edge", fndn::SplitterHandle::REST, window, cx);
-        let grip = fndn::SplitterHandle::upright(hovered, resizing);
-        let edge = div()
-            .id("notes-edge")
-            .flex_none()
-            .w(px(EDGE))
-            .h_full()
-            .relative()
-            .bg(crate::material::canvas(cx))
-            .cursor_col_resize()
-            .on_hover(on_hover)
-            .child(grip)
-            .on_drag(NotesEdge, |_, _, _, cx| cx.new(|_| Empty))
-            .on_click(cx.listener(|shell, event: &gpui::ClickEvent, _, cx| {
-                // Twice, it is as wide as it first was.
-                if event.click_count() == 2 {
-                    let mut settings = shell.browser.read(cx).settings().clone();
-                    settings.web_panels.set_width(None);
-                    shell.change_settings(settings, cx);
-                }
-            }));
-        // Short of room, it narrows: the page keeps its own (see the page
-        // row in the shell).
-        Some(
-            div()
-                .flex()
-                .flex_shrink(1.)
-                .min_w_0()
-                .h_full()
-                .when(resizing, |column| column.cursor_col_resize())
-                // The edge follows the pointer, wherever it goes while it
-                // is dragged.
-                .on_drag_move::<NotesEdge>(cx.listener(
-                    move |shell, event: &DragMoveEvent<NotesEdge>, _, cx| {
-                        let reach = event.bounds.right() - event.event.position.x;
-                        let width = (f32::from(reach) - EDGE / 2.).clamp(LEAST_WIDTH, MOST_WIDTH);
-                        shell.notes_ui.dragged = Some(width);
-                        cx.notify();
-                    },
-                ))
-                .child(edge)
-                .child(
-                    div()
-                        .flex_shrink(1.)
-                        .min_w_0()
-                        .overflow_hidden()
-                        .w(px(width))
-                        .h_full()
-                        // The shell has no background of its own: without
-                        // the canvas, the panel's rounded corners would show
-                        // what is behind the pages, the colour of the page
-                        // in view.
-                        .bg(crate::material::canvas(cx))
-                        .track_focus(&self.notes_focus)
-                        .child(panel),
-                )
-                .into_any_element(),
-        )
+        let focus = self.notes_focus.clone();
+        Some(self.side_band::<NotesEdge>(
+            "notes-edge",
+            |shell| &mut shell.notes_ui.dragged,
+            &focus,
+            panel.into_any_element(),
+            window,
+            cx,
+        ))
     }
 
     /// The button of the notes in the strip of the panels: there with the
