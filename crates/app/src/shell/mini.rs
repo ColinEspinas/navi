@@ -102,7 +102,7 @@ fn fate(command: Command, peeking: bool, app: bool) -> Fate {
             if app =>
         {
             Fate::Nothing
-        }| Command::InstallSiteAsApp if app => Fate::Nothing,
+        }
         // With a peek open, closing and keeping are the peek's.
         Command::CloseTab | Command::ClosePeek | Command::KeepPeek if peeking => Fate::Here,
         Command::CloseTab => Fate::Close,
