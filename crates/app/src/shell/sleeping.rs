@@ -288,6 +288,15 @@ impl Shell {
         }
     }
 
+    /// The page of `tab` goes to another window: nothing is waited on here
+    /// of it any more. Whether it films or listens goes with it, for
+    /// [`Shell::capturing`] there.
+    pub(super) fn sleep_let_go(&mut self, tab: TabId) -> bool {
+        self.sleeping.listening.remove(&tab);
+        self.sleeping.closing.remove(&tab);
+        self.sleeping.capturing.remove(&tab)
+    }
+
     /// The page of `tab` films or listens, or stopped. A tab that stops is
     /// counted from then.
     pub(super) fn capturing(&mut self, tab: TabId, capturing: bool) {

@@ -108,6 +108,9 @@ pub struct Released {
     started: bool,
     background: Option<[u8; 3]>,
     muted: bool,
+    /// How many of its downloads are under way: it is kept for them in
+    /// the window that takes it.
+    downloads: usize,
 }
 
 /// The tab a page of the engine belongs to.
@@ -214,6 +217,7 @@ impl Pages {
             started: self.started.remove(&tab),
             background: self.backgrounds.remove(&tab),
             muted: self.muted.remove(&tab),
+            downloads: self.downloading.remove(&tab).unwrap_or(0),
         })
     }
 
@@ -230,6 +234,9 @@ impl Pages {
         }
         if released.muted {
             self.muted.insert(tab);
+        }
+        if released.downloads > 0 {
+            self.downloading.insert(tab, released.downloads);
         }
         self.engine.move_page(page_of(tab), self.host);
     }

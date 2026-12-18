@@ -238,10 +238,18 @@ impl CommandBar {
                 query.clone(),
                 format!("Search {}", engine.name),
             ),
-            Suggestion::SwitchToTab { title, url, .. } => (
+            Suggestion::SwitchToTab {
+                title,
+                url,
+                elsewhere,
+                ..
+            } => (
                 IconName::Browsers,
                 title.clone(),
-                format!("Switch to tab · {}", address::display(url)),
+                match elsewhere {
+                    true => format!("Other window · {}", address::display(url)),
+                    false => format!("Switch to tab · {}", address::display(url)),
+                },
             ),
             Suggestion::PutInSplit { title, url, .. } => (
                 IconName::Browsers,
@@ -378,6 +386,7 @@ fn command_icon(command: Command) -> IconName {
         Command::RecentTab | Command::RecentTabBack => IconName::ClockCounterClockwise,
         Command::MoveTabEarlier => IconName::ArrowUp,
         Command::MoveTabLater => IconName::ArrowDown,
+        Command::MoveTabToNewWindow => IconName::ArrowSquareOut,
         Command::DuplicateTab => IconName::Copy,
         Command::RenameTab => IconName::PencilLine,
         Command::TogglePinned => IconName::PushPin,

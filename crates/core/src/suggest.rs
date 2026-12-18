@@ -39,6 +39,9 @@ pub struct Sources<'a> {
     /// The normal windows closed while the browser ran, the last closed
     /// first: offered among what was closed, to reopen whole.
     pub closed_windows: &'a [&'a ClosedWindow],
+    /// The tabs of the other windows of the window's kind, their own:
+    /// offered after the window's, going to one brings its window forward.
+    pub elsewhere: &'a [&'a Tab],
     /// The new tab of a split the bar is open in, for the user to say what
     /// goes in its pane: the open tabs offered are those that may go there
     /// (see [`Session::tabs_for_pane`]), and choosing one puts it there.
@@ -50,11 +53,13 @@ pub enum Suggestion {
     /// Go where the typed text leads. Always the first row when text is typed,
     /// so that Enter does what the text says.
     Go(Destination),
-    /// Switch to a tab that is already open.
+    /// Switch to a tab that is already open: in another window, which
+    /// comes forward on it, when `elsewhere`.
     SwitchToTab {
         tab: TabId,
         title: String,
         url: String,
+        elsewhere: bool,
     },
     /// Put a tab that is already open in the pane of a split the bar is
     /// open in: see [`Sources::filling`].
@@ -106,6 +111,7 @@ pub fn suggestions(input: &str, sources: &Sources, limit: usize) -> Vec<Suggesti
         now,
         palette,
         closed_windows,
+        elsewhere,
         filling,
     } = *sources;
     let query = input.trim().to_lowercase();
@@ -143,19 +149,25 @@ pub fn suggestions(input: &str, sources: &Sources, limit: usize) -> Vec<Suggesti
         }
     } else if !query.is_empty() {
         // The tabs of every space: going to one in another space shows it.
-        let matching_tabs = session
+        // Then those of the other windows.
+        let here = session
             .all_tabs()
             .filter(|tab| Some(tab.id()) != session.active_id())
+            .map(|tab| (tab, false));
+        let others = elsewhere.iter().map(|tab| (*tab, true));
+        let matching_tabs = here
+            .chain(others)
             // A new tab page is nowhere to go back to.
-            .filter(|tab| tab.built_in() != Some(BuiltIn::NewTab))
-            .filter(|tab| answers(tab, &query))
+            .filter(|(tab, _)| tab.built_in() != Some(BuiltIn::NewTab))
+            .filter(|(tab, _)| answers(tab, &query))
             .take(TABS_OFFERED);
-        for tab in matching_tabs {
+        for (tab, elsewhere) in matching_tabs {
             offered_urls.push(tab.url().to_string());
             rows.push(Suggestion::SwitchToTab {
                 tab: tab.id(),
                 title: tab.label().to_string(),
                 url: tab.url().to_string(),
+                elsewhere,
             });
         }
     }
@@ -300,6 +312,7 @@ mod tests {
             now,
             palette: &[],
             closed_windows: &[],
+            elsewhere: &[],
             filling: None,
         };
         super::suggestions(input, &sources, limit)
@@ -398,6 +411,7 @@ mod tests {
                 now: NOW,
                 palette: &[],
                 closed_windows: &[&window],
+                elsewhere: &[],
                 filling: None,
             };
             super::suggestions(input, &sources, 8)
@@ -461,6 +475,36 @@ mod tests {
         assert!(matches!(
             &rows[1],
             Suggestion::SwitchToTab { url, .. } if url == "https://docs.example/guide"
+        ));
+    }
+
+    #[test]
+    fn a_tab_of_another_window_is_offered_after_the_windows_own() {
+        let mut here = Session::new();
+        here.open("https://docs.example/guide", Placement::End, true);
+        here.open("https://other.example/", Placement::End, true);
+        let mut there = Session::new();
+        let api = there.open("https://docs.example/api", Placement::End, true);
+        let elsewhere = [there.tab(api).expect("a tab")];
+        let sources = Sources {
+            session: &here,
+            history: &History::new(),
+            search: &crate::mods::Mods::shipped().search("ddg"),
+            now: NOW,
+            palette: &[],
+            closed_windows: &[],
+            elsewhere: &elsewhere,
+            filling: None,
+        };
+        let rows = super::suggestions("docs", &sources, 8);
+        assert_eq!(kinds(&rows), ["search", "tab", "tab"]);
+        assert!(matches!(
+            &rows[1],
+            Suggestion::SwitchToTab { elsewhere: false, url, .. } if url == "https://docs.example/guide"
+        ));
+        assert!(matches!(
+            &rows[2],
+            Suggestion::SwitchToTab { elsewhere: true, tab, .. } if *tab == api
         ));
     }
 
@@ -530,6 +574,7 @@ mod tests {
             now: NOW,
             palette: &[],
             closed_windows: &[],
+            elsewhere: &[],
             filling: None,
         };
         assert_eq!(
@@ -644,6 +689,7 @@ mod tests {
             now: NOW,
             palette: &palette,
             closed_windows: &[],
+            elsewhere: &[],
             filling: None,
         };
         let rows = super::suggestions("check ma", &sources, 8);
@@ -667,6 +713,7 @@ mod tests {
             now: NOW,
             palette: &[],
             closed_windows: &[],
+            elsewhere: &[],
             filling,
         };
         // Before anything is typed, the tab that is not in the split.

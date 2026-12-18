@@ -55,7 +55,7 @@ use browser_core::{
 use engine::{DialogAnswer, Engine, FetchError, FetchId, HostWindow, PageEvent, PermissionAnswer};
 use gpui::{
     App, AppContext as _, Bounds, Context, Entity, EntityId, EventEmitter, Global, Image,
-    ImageFormat, TaskExt as _, TitlebarOptions, WindowBackgroundAppearance, WindowBounds,
+    ImageFormat, Task, TaskExt as _, TitlebarOptions, WindowBackgroundAppearance, WindowBounds,
     WindowHandle, WindowId, WindowOptions, px, size,
 };
 use std::{
@@ -72,7 +72,9 @@ mod put_aside;
 mod windows;
 
 pub use clearing::cleared;
-pub use windows::{claim, open_new_window, open_saved_windows, publish};
+pub use windows::{
+    MoveTo, NewWindowAt, claim, move_tabs, open_new_window, open_saved_windows, publish, reveal_tab,
+};
 
 /// How long the browser waits, as it quits, for the icons of sites to be
 /// written or deleted.
@@ -1674,17 +1676,18 @@ const APP_WINDOW: (f32, f32) = (1100., 760.);
 /// Opens a window: a normal window, a private one, or a mini window.
 /// `launch` is what it opens on, as the browser is started with it.
 pub fn open_window(browser: &Entity<Browser>, kind: WindowKind, launch: Vec<String>, cx: &mut App) {
-    open_window_with(browser, kind, launch, None, cx);
+    open_window_with(browser, kind, launch, None, cx).detach_and_log_err(cx);
 }
 
-/// Opens a window, a normal one as it was left when `restored` says how.
+/// Opens a window, a normal or a private one as it was left when
+/// `restored` says how. The window is there once the task is done.
 fn open_window_with(
     browser: &Entity<Browser>,
     kind: WindowKind,
     launch: Vec<String>,
     restored: Option<Restored>,
     cx: &mut App,
-) {
+) -> Task<anyhow::Result<WindowHandle<Shell>>> {
     // A mini window opens in the middle of the screen the user is at:
     // the one of the window in front, or of the normal window in front.
     let mut display = None;
@@ -1714,7 +1717,9 @@ fn open_window_with(
         _ => {
             let (usual, least) = (size(px(1280.), px(820.)), size(px(480.), px(360.)));
             let placement = match (kind, &restored) {
-                (WindowKind::Normal, Some(restored)) => restored.placement.clone(),
+                (WindowKind::Normal | WindowKind::Private, Some(restored)) => {
+                    restored.placement.clone()
+                }
                 (WindowKind::Normal, None) => browser.read(cx).profile().window_placement(),
                 _ => None,
             };
@@ -1780,7 +1785,6 @@ fn open_window_with(
         }
         shell
     })
-    .detach_and_log_err(cx);
 }
 
 /// What the window has behind what the shell draws. On Windows pages are

@@ -12,7 +12,7 @@ use browser_core::{
     saved_sessions::{SavedSessionId, SavedSessions},
     session::LeftTab,
 };
-use gpui::{App, Context, Entity};
+use gpui::{App, Context, Entity, TaskExt as _};
 
 /// The saved sessions, and the normal windows closed while the browser ran.
 pub(super) struct PutAside {
@@ -128,7 +128,8 @@ impl Browser {
         let Some(restored) = taken else {
             return Err(launch);
         };
-        super::open_window_with(this, WindowKind::Normal, launch, Some(restored), cx);
+        super::open_window_with(this, WindowKind::Normal, launch, Some(restored), cx)
+            .detach_and_log_err(cx);
         this.read(cx).write_session();
         Ok(())
     }

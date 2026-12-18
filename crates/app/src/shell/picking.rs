@@ -21,10 +21,10 @@
 //! told here, from the selection, when it is let go ([`Shell::carried_with`]).
 
 use super::{About, Menu, Shell, split};
-use crate::context_menu::Action;
 use crate::favorites_grid::FavoriteAsk;
+use crate::{browser::MoveTo, context_menu::Action};
 use browser_core::{Command, JoinRefusal, Pick, Session, TabId, session::MOST_TABS};
-use gpui::{ClipboardItem, Context, Pixels, Point, Window};
+use gpui::{App, ClipboardItem, Context, Pixels, Point, Window};
 
 /// What is told when tabs picked together are more than a split holds.
 const TOO_MANY: &str = "Split view holds four tabs at most";
@@ -115,7 +115,7 @@ impl Shell {
 
     /// Opens the menu of the tabs picked with `tab`, at `at`, when it is
     /// picked with others: `false` when it is not.
-    pub(super) fn open_picked_menu(&mut self, tab: TabId, at: Point<Pixels>) -> bool {
+    pub(super) fn open_picked_menu(&mut self, tab: TabId, at: Point<Pixels>, cx: &App) -> bool {
         let Some(tabs) = self.picked_with(tab) else {
             return false;
         };
@@ -124,9 +124,10 @@ impl Shell {
             .copied()
             .filter(|tab| self.pages.has_page(*tab))
             .collect();
+        let windows = self.other_windows(cx);
         let muted = (!running.is_empty()).then(|| running.iter().all(|tab| self.is_muted(*tab)));
         self.menu = Some(Menu {
-            groups: crate::tab_menu::picked_groups(&self.session, &tabs, muted),
+            groups: crate::tab_menu::picked_groups(&self.session, &tabs, muted, &windows),
             about: About::Tabs(tabs),
             at,
             highlighted: None,
@@ -172,6 +173,7 @@ impl Shell {
                 self.bar = None;
                 return self.settle(window, cx);
             }
+            Command::MoveTabToNewWindow => Action::MoveToNewWindow,
             Command::CopyAddress => Action::Copy {
                 text: self.addresses_of(&tabs),
                 told: "Links copied",
@@ -297,6 +299,8 @@ impl Shell {
                     self.move_tab_to_space(tab, space, cx);
                 }
             }
+            Action::MoveToNewWindow => self.move_tabs(&tabs, MoveTo::NewWindow, window, cx),
+            Action::MoveToWindow(key) => self.move_tabs(&tabs, MoveTo::Window(key), window, cx),
             Action::SplitWith => self.split_picked(&tabs, cx),
             Action::GroupTab => self.group_tabs(&tabs, cx),
             Action::Copy { text, told } => {

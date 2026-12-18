@@ -39,6 +39,9 @@ pub enum Command {
     MoveTabEarlier,
     /// Moves the active tab one place towards the end of the tabs.
     MoveTabLater,
+    /// Moves the active tab to a new window beside the one it is in, on the
+    /// space it was in. A pinned tab or a favorite stays where it is.
+    MoveTabToNewWindow,
     /// Opens a tab on the address of the active tab, next to it, and goes
     /// to it. A built-in page is open once and is not duplicated.
     DuplicateTab,
@@ -296,6 +299,7 @@ impl Command {
         Command::RecentTabBack,
         Command::MoveTabEarlier,
         Command::MoveTabLater,
+        Command::MoveTabToNewWindow,
         Command::DuplicateTab,
         Command::RenameTab,
         Command::TogglePinned,
@@ -404,10 +408,10 @@ impl Command {
         use Command::*;
         match self {
             NewTab | NewPrivateTab | CloseTab | ReopenClosedTab | NextTab | PreviousTab
-            | RecentTab | RecentTabBack | MoveTabEarlier | MoveTabLater | DuplicateTab
-            | RenameTab | TogglePinned | GroupTab | ToggleFavorite | PutTabToSleep
-            | ToggleMuted | SelectTab(_) | SelectLastTab | KeepPeek | ClosePeek | SummarizePeek
-            | ShowArchive | SaveSession | OpenSession => CommandGroup::Tabs,
+            | RecentTab | RecentTabBack | MoveTabEarlier | MoveTabLater | MoveTabToNewWindow
+            | DuplicateTab | RenameTab | TogglePinned | GroupTab | ToggleFavorite
+            | PutTabToSleep | ToggleMuted | SelectTab(_) | SelectLastTab | KeepPeek | ClosePeek
+            | SummarizePeek | ShowArchive | SaveSession | OpenSession => CommandGroup::Tabs,
             NextSpace | PreviousSpace | NewSpace | RenameSpace | DeleteSpace | NewFolder
             | NewLiveFolder => CommandGroup::Spaces,
             EditAddress | CopyAddress | Back | Forward | Reload | ReloadFresh | Stop | ZoomIn
@@ -416,8 +420,8 @@ impl Command {
             | FillPassword | GoToPrompt | ViewSource | ToggleBlocking | ShowBlocking
             | ShowSiteSettings | ForgetSite | InstallSiteAsApp | KeepSiteAwake | AddWebPanel
             | AddPageToNotes => CommandGroup::Page,
-            NewWindow | NewPrivateWindow | NewMiniWindow | OpenInSpace | SplitView | UnsplitView
-            | ToggleSidebar | FocusNextArea | FocusPreviousArea | FocusSidebar
+            NewWindow | NewPrivateWindow | NewMiniWindow | OpenInSpace | SplitView
+            | UnsplitView | ToggleSidebar | FocusNextArea | FocusPreviousArea | FocusSidebar
             | ToggleFullScreen | ToggleChat | ShowCommands | Quit => CommandGroup::Window,
             ToggleNotes | NewNote | ExportNotes | ShowWelcome | ShowWhatsNew => CommandGroup::Tools,
             // What is left opens a page or a panel of the browser's own.
@@ -442,6 +446,7 @@ impl Command {
             Command::RecentTabBack => "Last used tab, backwards",
             Command::MoveTabEarlier => "Move tab earlier",
             Command::MoveTabLater => "Move tab later",
+            Command::MoveTabToNewWindow => "Move tab to new window",
             Command::DuplicateTab => "Duplicate tab",
             Command::RenameTab => "Rename tab",
             Command::TogglePinned => "Pin or unpin tab",

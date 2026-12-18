@@ -9,7 +9,9 @@
 //! now and then (reloading it, keeping its page as a picture or a QR code,
 //! making it a panel or an app, keeping its site awake) is in the command
 //! bar. Where the tab goes is in a sub-menu, "Move to": the other spaces of
-//! its window, a new folder or group, and its site claimed for its space.
+//! its window, a new window and the other windows of its kind
+//! ([`OtherWindow`]), a new folder or group, and its site claimed for its
+//! space.
 //! An action that cannot be taken now is not shown, as in the context menus
 //! of macOS.
 //!
@@ -17,14 +19,73 @@
 //! ([`picked_groups`]): what it offers is done to each of them.
 
 use crate::context_menu::{Action, Item};
-use browser_core::{Session, SpaceId, Tab, TabId, space};
+use browser_core::{Session, SpaceId, Tab, TabId, space, windows::WindowKey};
+
+/// How long the title of a window's active tab is, at most, in the name
+/// the menu gives the window.
+const WINDOW_TITLE_LENGTH: usize = 32;
+
+/// Another window a tab may move to: a normal window for a normal tab, a
+/// private one for a private tab.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OtherWindow {
+    pub key: WindowKey,
+    /// The space it shows.
+    pub space: String,
+    /// The title of its active tab, when it has one.
+    pub title: Option<String>,
+    pub private: bool,
+}
+
+impl OtherWindow {
+    /// What the menu calls it: the space it shows and its active tab, as
+    /// "Work: GitHub", the title cut short.
+    pub fn name(&self) -> String {
+        let Some(title) = self.title.as_deref().filter(|title| !title.is_empty()) else {
+            return self.space.clone();
+        };
+        let title = match title.chars().count() > WINDOW_TITLE_LENGTH {
+            true => {
+                let cut: String = title.chars().take(WINDOW_TITLE_LENGTH - 1).collect();
+                format!("{}…", cut.trim_end())
+            }
+            false => title.to_string(),
+        };
+        format!("{}: {title}", self.space)
+    }
+}
+
+/// The moves to other windows for tabs of the kind `private` says: to a new
+/// window, then to each of `windows` of that kind, the one last in front
+/// first.
+fn window_moves(private: bool, windows: &[OtherWindow]) -> Vec<Item> {
+    std::iter::once(Item::new("New window", Action::MoveToNewWindow))
+        .chain(
+            windows
+                .iter()
+                .filter(|window| window.private == private)
+                .map(|window| {
+                    Item::new(
+                        format!("Window “{}”", window.name()),
+                        Action::MoveToWindow(window.key),
+                    )
+                }),
+        )
+        .collect()
+}
 
 /// The actions for `tab`, one of the tabs of `session`, in the groups the
 /// menu rules off. `muted` is whether its page is muted, `None` when it
-/// has no page running.
-pub fn groups(session: &Session, tab: &Tab, muted: Option<bool>) -> Vec<Vec<Item>> {
+/// has no page running. `windows` are the other windows open, the one last
+/// in front first.
+pub fn groups(
+    session: &Session,
+    tab: &Tab,
+    muted: Option<bool>,
+    windows: &[OtherWindow],
+) -> Vec<Vec<Item>> {
     if tab.is_favorite() {
-        return shown_only(favorite_groups(session, tab, muted));
+        return shown_only(favorite_groups(session, tab, muted, windows));
     }
     // A built-in page is shown once and has no address to give.
     let page = tab.built_in().is_none();
@@ -79,7 +140,7 @@ pub fn groups(session: &Session, tab: &Tab, muted: Option<bool>) -> Vec<Vec<Item
         .into_iter()
         .chain(split)
         .chain(leaves_group)
-        .chain(move_to(session, tab))
+        .chain(move_to(session, tab, windows))
         .collect(),
         sound_and_sleep(muted, sleeps),
         vec![
@@ -101,8 +162,14 @@ pub fn groups(session: &Session, tab: &Tab, muted: Option<bool>) -> Vec<Vec<Item
 /// The actions for `tabs`, two tabs or more picked together (see
 /// [`browser_core::TabSelection`]), in the order the list shows them: each
 /// is done to all of them. `muted` is whether every one whose page runs is
-/// muted, `None` when none has a page running.
-pub fn picked_groups(session: &Session, tabs: &[TabId], muted: Option<bool>) -> Vec<Vec<Item>> {
+/// muted, `None` when none has a page running. `windows` are the other
+/// windows open, the one last in front first.
+pub fn picked_groups(
+    session: &Session,
+    tabs: &[TabId],
+    muted: Option<bool>,
+    windows: &[OtherWindow],
+) -> Vec<Vec<Item>> {
     let picked: Vec<&Tab> = tabs.iter().filter_map(|tab| session.tab(*tab)).collect();
     let pages: Vec<&Tab> = picked
         .iter()
@@ -134,10 +201,16 @@ pub fn picked_groups(session: &Session, tabs: &[TabId], muted: Option<bool>) -> 
             Item::new(format!("Group {} tabs", picked.len()), Action::GroupTab).enabled(one_kind)
         }
     };
-    // The other spaces, in their order, as for one tab.
+    // The other spaces, in their order, then the windows, as for one tab.
+    // The tabs of a window are all private or none.
     let here = tabs.first().and_then(|tab| session.space_of(*tab));
+    let private = picked.iter().any(|tab| tab.is_private());
     let spaces = other_spaces(session, here);
-    let move_to = (!spaces.is_empty()).then(|| Item::sub_menu("Move to", vec![spaces]));
+    let groups: Vec<Vec<Item>> = [spaces, window_moves(private, windows)]
+        .into_iter()
+        .filter(|group| !group.is_empty())
+        .collect();
+    let move_to = Some(Item::sub_menu("Move to", groups));
     let sleeps = pages.iter().any(|tab| tab.has_page());
     shown_only(vec![
         vec![
@@ -170,8 +243,13 @@ pub fn picked_groups(session: &Session, tabs: &[TabId], muted: Option<bool>) -> 
 }
 
 /// The actions for a favorite: of every space, it moves to none and is
-/// split with none.
-fn favorite_groups(session: &Session, tab: &Tab, muted: Option<bool>) -> Vec<Vec<Item>> {
+/// split with none. It moves to another window, where it shows.
+fn favorite_groups(
+    session: &Session,
+    tab: &Tab,
+    muted: Option<bool>,
+    windows: &[OtherWindow],
+) -> Vec<Vec<Item>> {
     let page = tab.built_in().is_none();
     // The tab in view sleeps once another is gone to: a favorite is of no
     // space whose next tab would be.
@@ -184,10 +262,10 @@ fn favorite_groups(session: &Session, tab: &Tab, muted: Option<bool>) -> Vec<Vec
         .into_iter()
         .chain(naming(tab))
         .collect(),
-        vec![Item::new(
-            "Remove from favorites",
-            Action::RemoveFromFavorites,
-        )],
+        vec![
+            Item::new("Remove from favorites", Action::RemoveFromFavorites),
+            Item::sub_menu("Move to", vec![window_moves(false, windows)]),
+        ],
         sound_and_sleep(muted, sleeps),
         vec![Item::new("Close", Action::CloseTab)],
     ];
@@ -198,10 +276,10 @@ fn favorite_groups(session: &Session, tab: &Tab, muted: Option<bool>) -> Vec<Vec
 }
 
 /// Where a tab goes, in a sub-menu: the other spaces of its window; a new
-/// folder for a pinned tab, a new group for another that is in none; and,
-/// from among other spaces, its site claimed for its own. `None` when it
-/// goes nowhere.
-fn move_to(session: &Session, tab: &Tab) -> Option<Item> {
+/// window and the other windows of its kind; a new folder for a pinned
+/// tab, a new group for another that is in none; and, from among other
+/// spaces, its site claimed for its own.
+fn move_to(session: &Session, tab: &Tab, windows: &[OtherWindow]) -> Option<Item> {
     let here = session.space_of(tab.id());
     let spaces = other_spaces(session, here);
     let new_set = match (tab.is_pinned(), session.group_of(tab.id())) {
@@ -229,6 +307,7 @@ fn move_to(session: &Session, tab: &Tab) -> Option<Item> {
     });
     let groups: Vec<Vec<Item>> = [
         spaces,
+        window_moves(tab.is_private(), windows),
         new_set.into_iter().collect(),
         claim.into_iter().collect(),
     ]
@@ -323,7 +402,7 @@ mod tests {
     /// action, a sub-menu's after its own name.
     fn shown(session: &Session, tab: TabId) -> Vec<Vec<String>> {
         let tab = session.tab(tab).expect("a tab of the session");
-        labels(&groups(session, tab, None))
+        labels(&groups(session, tab, None, &[]))
     }
 
     fn labels(groups: &[Vec<Item>]) -> Vec<Vec<String>> {
@@ -348,7 +427,7 @@ mod tests {
 
     fn sub_menu(session: &Session, tab: TabId) -> Option<Vec<Vec<Item>>> {
         let tab = session.tab(tab).expect("a tab of the session");
-        groups(session, tab, None)
+        groups(session, tab, None, &[])
             .into_iter()
             .flatten()
             .find_map(|item| item.sub_menu)
@@ -357,7 +436,7 @@ mod tests {
     /// The action of a tab's menu, or of its sub-menu, named `label`.
     fn action(session: &Session, tab: TabId, label: &str) -> Action {
         let tab = session.tab(tab).expect("a tab of the session");
-        let groups = groups(session, tab, None);
+        let groups = groups(session, tab, None, &[]);
         let sub = groups
             .iter()
             .flatten()
@@ -400,8 +479,15 @@ mod tests {
                 strings(["Close", "Close other tabs"]),
             ]
         );
-        // With one space it goes to a new group alone.
-        assert_eq!(moves(&session, tabs[0]), [strings(["New group"])]);
+        // With one space it goes to a new window or a new group.
+        assert_eq!(
+            moves(&session, tabs[0]),
+            [strings(["New window"]), strings(["New group"])]
+        );
+        assert_eq!(
+            action(&session, tabs[0], "New window"),
+            Action::MoveToNewWindow
+        );
         assert_eq!(action(&session, tabs[0], "New group"), Action::GroupTab);
         assert_eq!(
             action(&session, tabs[0], "Copy address"),
@@ -433,17 +519,17 @@ mod tests {
         let (session, tabs) = session_of(&["https://example.org/", "https://example.com/"]);
         let tab = session.tab(tabs[0]).expect("a tab of the session");
         assert_eq!(
-            labels(&groups(&session, tab, Some(false)))[2],
+            labels(&groups(&session, tab, Some(false), &[]))[2],
             strings(["Mute", "Put to sleep"])
         );
         assert_eq!(
-            labels(&groups(&session, tab, Some(true)))[2],
+            labels(&groups(&session, tab, Some(true), &[]))[2],
             strings(["Unmute", "Put to sleep"])
         );
     }
 
     fn shown_picked(session: &Session, tabs: &[TabId], muted: Option<bool>) -> Vec<Vec<String>> {
-        labels(&picked_groups(session, tabs, muted))
+        labels(&picked_groups(session, tabs, muted, &[]))
     }
 
     #[test]
@@ -461,14 +547,15 @@ mod tests {
                     "Pin",
                     "Add to favorites",
                     "Open in split view",
-                    "Group 3 tabs"
+                    "Group 3 tabs",
+                    "Move to ▸"
                 ]),
                 strings(["Mute", "Put to sleep"]),
                 strings(["Close 3 tabs"]),
             ]
         );
         // The addresses of the pages, one a line; a built-in page has none.
-        let groups = picked_groups(&session, &tabs, None);
+        let groups = picked_groups(&session, &tabs, None, &[]);
         assert_eq!(
             groups[0][0].action,
             Action::Copy {
@@ -488,7 +575,7 @@ mod tests {
         // split.
         assert_eq!(
             shown_picked(&session, &tabs, None)[1],
-            strings(["Pin", "Add to favorites"])
+            strings(["Pin", "Add to favorites", "Move to ▸"])
         );
         session.pin(tabs[1]);
         session.pin(tabs[2]);
@@ -498,7 +585,8 @@ mod tests {
                 "Unpin",
                 "Add to favorites",
                 "Open in split view",
-                "New folder with 3 tabs"
+                "New folder with 3 tabs",
+                "Move to ▸"
             ])
         );
     }
@@ -509,12 +597,15 @@ mod tests {
         let work = session
             .add_space("Work", SpaceIcon::Code, None)
             .expect("a session that is kept has spaces");
-        let groups = picked_groups(&session, &tabs, None);
+        let groups = picked_groups(&session, &tabs, None, &[]);
         let move_to = groups[1].last().expect("an action");
         assert_eq!(move_to.label.as_ref(), "Move to");
         assert_eq!(
             move_to.sub_menu,
-            Some(vec![vec![Item::new("Work", Action::MoveToSpace(work))]])
+            Some(vec![
+                vec![Item::new("Work", Action::MoveToSpace(work))],
+                vec![Item::new("New window", Action::MoveToNewWindow)],
+            ])
         );
     }
 
@@ -566,7 +657,10 @@ mod tests {
         let (mut session, tabs) = session_of(&["https://example.org/", "https://example.com/"]);
         session.pin(tabs[1]);
         assert_eq!(action(&session, tabs[1], "Unpin"), Action::UnpinTab);
-        assert_eq!(moves(&session, tabs[1]), [strings(["New folder"])]);
+        assert_eq!(
+            moves(&session, tabs[1]),
+            [strings(["New window"]), strings(["New folder"])]
+        );
         // Its close button puts it back: its menu closes it for good.
         assert_eq!(
             shown(&session, tabs[1]).last(),
@@ -609,7 +703,11 @@ mod tests {
             .expect("a session that is kept has spaces");
         assert_eq!(
             moves(&session, tabs[0]),
-            [strings(["Work", "Play"]), strings(["New group"])]
+            [
+                strings(["Work", "Play"]),
+                strings(["New window"]),
+                strings(["New group"])
+            ]
         );
         assert_eq!(action(&session, tabs[0], "Play"), Action::MoveToSpace(play));
         // From another space, the first is offered and not its own.
@@ -621,7 +719,10 @@ mod tests {
     fn the_site_of_a_tab_is_claimed_for_its_space_among_others() {
         let (mut session, tabs) = session_of(&["https://www.github.com/colin"]);
         // With one space, its links open there anyway.
-        assert_eq!(moves(&session, tabs[0]), [strings(["New group"])]);
+        assert_eq!(
+            moves(&session, tabs[0]),
+            [strings(["New window"]), strings(["New group"])]
+        );
         session
             .add_space("Work", SpaceIcon::Code, None)
             .expect("a session that is kept has spaces");
@@ -629,6 +730,7 @@ mod tests {
             moves(&session, tabs[0]),
             [
                 strings(["Work"]),
+                strings(["New window"]),
                 strings(["New group"]),
                 strings(["Always open github.com here"])
             ]
@@ -647,12 +749,20 @@ mod tests {
         let private = session.open_private("https://example.org/", Placement::End, true);
         assert_eq!(
             moves(&session, private),
-            [strings(["Work"]), strings(["New group"])]
+            [
+                strings(["Work"]),
+                strings(["New window"]),
+                strings(["New group"])
+            ]
         );
         let settings = session.open(BuiltIn::Settings.url(), Placement::End, true);
         assert_eq!(
             moves(&session, settings),
-            [strings(["Work"]), strings(["New group"])]
+            [
+                strings(["Work"]),
+                strings(["New window"]),
+                strings(["New group"])
+            ]
         );
     }
 
@@ -721,7 +831,7 @@ mod tests {
             shown(&session, tabs[0]),
             [
                 strings(["Copy address", "Duplicate", "Rename"]),
-                strings(["Remove from favorites"]),
+                strings(["Remove from favorites", "Move to ▸"]),
                 strings(["Put to sleep"]),
                 strings(["Close"]),
             ]
@@ -755,8 +865,75 @@ mod tests {
             Action::RemoveFromGroup
         );
         // In a group, it has no new one to go to.
-        assert!(moves(&session, tabs[0]).is_empty());
-        assert_eq!(moves(&session, tabs[1]), [strings(["New group"])]);
+        assert_eq!(moves(&session, tabs[0]), [strings(["New window"])]);
+        assert_eq!(
+            moves(&session, tabs[1]),
+            [strings(["New window"]), strings(["New group"])]
+        );
+    }
+
+    /// Two other windows: a normal one, and a private one.
+    fn other_windows() -> Vec<OtherWindow> {
+        vec![
+            OtherWindow {
+                key: WindowKey(7),
+                space: "Work".into(),
+                title: Some("GitHub".into()),
+                private: false,
+            },
+            OtherWindow {
+                key: WindowKey(8),
+                space: "Home".into(),
+                title: Some("Secret".into()),
+                private: true,
+            },
+        ]
+    }
+
+    /// The sub-menu "Move to" of a tab, as it is shown with `windows` open.
+    fn moves_with(session: &Session, tab: TabId, windows: &[OtherWindow]) -> Vec<Vec<String>> {
+        let tab = session.tab(tab).expect("a tab of the session");
+        groups(session, tab, None, windows)
+            .into_iter()
+            .flatten()
+            .find_map(|item| item.sub_menu)
+            .map_or_else(Vec::new, |groups| labels(&groups))
+    }
+
+    #[test]
+    fn the_other_windows_are_offered_by_name() {
+        let (session, tabs) = session_of(&["https://example.org/"]);
+        let windows = other_windows();
+        assert_eq!(
+            moves_with(&session, tabs[0], &windows)[0],
+            strings(["New window", "Window “Work: GitHub”"])
+        );
+        let tab = session.tab(tabs[0]).expect("a tab of the session");
+        let to_window = groups(&session, tab, None, &windows)
+            .into_iter()
+            .flatten()
+            .filter_map(|item| item.sub_menu)
+            .flatten()
+            .flatten()
+            .find(|item| item.label.as_ref() == "Window “Work: GitHub”")
+            .map(|item| item.action);
+        assert_eq!(to_window, Some(Action::MoveToWindow(WindowKey(7))));
+        // A long title is cut short; a window with no tab is its space.
+        let mut long = windows[0].clone();
+        long.title = Some("A title much longer than a menu row has room for".into());
+        assert_eq!(long.name(), "Work: A title much longer than a menu…");
+        long.title = None;
+        assert_eq!(long.name(), "Work");
+    }
+
+    #[test]
+    fn a_private_tab_is_offered_only_private_windows() {
+        let (mut session, _) = session_of(&["https://example.org/"]);
+        let private = session.open_private("https://example.com/", Placement::End, true);
+        assert_eq!(
+            moves_with(&session, private, &other_windows())[0],
+            strings(["New window", "Window “Home: Secret”"])
+        );
     }
 
     #[test]

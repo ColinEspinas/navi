@@ -14,8 +14,7 @@
 
 use super::{Closing, GUTTER, Shell, installed_app::AppWindow};
 use crate::{
-    browser::{self, WindowKind},
-    pages::Released,
+    browser::{self, MoveTo, NewWindowAt, WindowKind},
     tab_face::{SITE_ICON, TOOL, TabFace},
     window_controls::{self, window_controls},
 };
@@ -162,6 +161,7 @@ fn fate(command: Command, peeking: bool, app: bool) -> Fate {
         | Command::PutTabToSleep
         | Command::MoveTabEarlier
         | Command::MoveTabLater
+        | Command::MoveTabToNewWindow
         | Command::SplitView
         | Command::UnsplitView
         | Command::ToggleSidebar
@@ -363,7 +363,7 @@ impl Shell {
         let Some(id) = self.mini_tab() else {
             return;
         };
-        let Some(main) = self.browser.read(cx).front_window() else {
+        if self.browser.read(cx).front_window().is_none() {
             // No normal window to go to: one opens on the address.
             let urls = self
                 .session
@@ -374,23 +374,28 @@ impl Shell {
             let browser = self.browser.clone();
             cx.defer(move |cx| browser::open_in_front_window(&browser, urls, cx));
             return self.close_mini(window, cx);
-        };
-        let moves = self.engine.pages_move() && self.pages.has_started(id);
-        let Some(tab) = self.session.take_out(id) else {
-            return;
-        };
-        let released = if moves { self.pages.release(id) } else { None };
-        // What its page downloads goes with it, and is no longer this
-        // window's to stop as it closes.
-        self.downloading.retain(|_, tab| *tab != id);
+        }
         self.mini.leaving = true;
-        // Its page closes here if it does not go: before the window in front
-        // makes it again.
-        self.settle(window, cx);
+        // Its page closes here if it does not go, as the window settles:
+        // before the window in front makes it again.
+        let moving = self.move_out(&[id], window, cx);
+        if moving.is_empty() {
+            self.mini.leaving = false;
+            return;
+        }
+        // What a page that does not go downloads is no longer this
+        // window's to stop as it closes either.
+        self.downloading.retain(|_, tab| *tab != id);
+        let (browser, from) = (self.browser.clone(), self.handle);
         cx.defer(move |cx| {
-            let _ = main.update(cx, |shell, window, cx| {
-                shell.take_tab(tab, released, window, cx)
-            });
+            browser::move_tabs(
+                &browser,
+                from,
+                moving,
+                MoveTo::Front,
+                NewWindowAt::default(),
+                cx,
+            )
         });
         let this = self.handle;
         cx.spawn(async move |_, cx| {
@@ -401,25 +406,6 @@ impl Shell {
             });
         })
         .detach();
-    }
-
-    /// Takes in the tab of a mini window, as the active tab of the space
-    /// shown, with its page when the mini window let go of it, and comes
-    /// forward.
-    pub fn take_tab(
-        &mut self,
-        tab: Tab,
-        released: Option<Released>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(released) = released {
-            self.pages.adopt(tab.id(), released);
-        }
-        self.session.take_in(tab);
-        self.bar = None;
-        window.activate_window();
-        self.settle(window, cx);
     }
 
     /// Whether a space of this window claims the site of `url`: a link of

@@ -49,6 +49,14 @@ struct Run {
     shown: bool,
 }
 
+/// What goes of translating a page with it to another window.
+#[derive(Default)]
+pub(super) struct TranslationCarried {
+    language: Option<&'static str>,
+    /// The languages it was translated from and into.
+    translated: Option<(&'static str, &'static str)>,
+}
+
 /// What a window knows of translating its tabs' pages.
 #[derive(Default)]
 pub(super) struct Translating {
@@ -426,6 +434,46 @@ impl Shell {
         })
         .detach();
         cx.notify();
+    }
+
+    /// Lets go of what the window knows of translating the page of `tab`,
+    /// which goes to another window: a translation under way ends here,
+    /// the page showing its original until the window it goes to
+    /// translates it again with [`Shell::translation_take_up`].
+    pub(super) fn translation_let_go(&mut self, tab: TabId) -> TranslationCarried {
+        self.translating.problems.remove(&tab);
+        if self.translating.panel == Some(tab) {
+            self.translating.panel = None;
+        }
+        let run = self.translating.runs.remove(&tab);
+        if run.is_some() {
+            drop(page_calls::evaluate(
+                &self.engine,
+                pages::page_of(tab),
+                translation::STOP,
+            ));
+        }
+        TranslationCarried {
+            language: self.translating.languages.remove(&tab),
+            translated: run.map(|run| (run.from, run.to)),
+        }
+    }
+
+    /// Takes up what another window knew of translating the page of `tab`,
+    /// which comes here: its language, and the translation it showed,
+    /// made again.
+    pub(super) fn translation_take_up(
+        &mut self,
+        tab: TabId,
+        carried: TranslationCarried,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(language) = carried.language {
+            self.translating.languages.insert(tab, language);
+        }
+        if let Some((from, to)) = carried.translated {
+            self.start_translating(tab, from, to, cx);
+        }
     }
 
     /// The translator failed the run `id` of `tab`: the page shows its

@@ -11,13 +11,13 @@
 //! browser's copy already. See `docs/architecture.md`.
 
 use super::{Browser, Restored, WindowKind};
-use crate::shell::{GivenUp, Shell};
+use crate::shell::{GivenUp, Moving, Shell};
 use browser_core::{
     Session, SpaceId, TabId,
     session::{SessionSnapshot, Shared, WindowPlacement, WindowSnapshot},
     windows::{Holders, WindowKey},
 };
-use gpui::{App, Entity, WindowHandle, WindowId};
+use gpui::{App, Entity, TaskExt as _, WindowHandle, WindowId};
 use std::collections::HashMap;
 
 /// What the browser keeps of the normal windows together.
@@ -184,6 +184,34 @@ impl Browser {
         }
     }
 
+    /// The windows the tabs of `from` may move to, the one last in front
+    /// first: the other normal windows from a normal window, the other
+    /// private ones from a private window, none from a mini or an app's.
+    pub fn windows_to_move_to(
+        &self,
+        from: WindowHandle<Shell>,
+    ) -> Vec<(WindowKey, WindowHandle<Shell>)> {
+        let Some(kind) = self
+            .windows
+            .iter()
+            .find(|open| open.handle == from)
+            .map(|open| open.kind)
+            .filter(|kind| matches!(kind, WindowKind::Normal | WindowKind::Private))
+        else {
+            return Vec::new();
+        };
+        let mut others: Vec<_> = self
+            .windows
+            .iter()
+            .filter(|open| open.kind == kind && open.handle != from)
+            .collect();
+        others.sort_by_key(|open| std::cmp::Reverse(open.front));
+        others
+            .into_iter()
+            .map(|open| (key_of(open.handle.window_id()), open.handle))
+            .collect()
+    }
+
     /// The window holding the key `key`, while it is open.
     fn window_by_key(&self, key: WindowKey) -> Option<WindowHandle<Shell>> {
         self.windows
@@ -217,7 +245,8 @@ pub fn open_saved_windows(browser: &Entity<Browser>, launch: Vec<String>, cx: &m
             true => launch.take().unwrap_or_default(),
             false => Vec::new(),
         };
-        super::open_window_with(browser, WindowKind::Normal, launch, Some(restored), cx);
+        super::open_window_with(browser, WindowKind::Normal, launch, Some(restored), cx)
+            .detach_and_log_err(cx);
     }
     if count > 1 {
         log::info!("{count} windows opened as they were left");
@@ -256,7 +285,8 @@ pub fn open_new_window(
         placement,
         greets: false,
     };
-    super::open_window_with(browser, WindowKind::Normal, Vec::new(), Some(restored), cx);
+    super::open_window_with(browser, WindowKind::Normal, Vec::new(), Some(restored), cx)
+        .detach_and_log_err(cx);
 }
 
 /// The window `handle` wants the pages of `wanted`, the pinned tabs and
@@ -312,4 +342,111 @@ pub fn publish(
         let _ = other.update(cx, |shell, window, cx| shell.follow(&shared, window, cx));
     }
     browser.update(cx, |browser, _| browser.together.busy = false);
+}
+
+/// Where tabs moved out of a window go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MoveTo {
+    /// Another window of their kind, open.
+    Window(WindowKey),
+    /// A new window beside the one they leave.
+    NewWindow,
+    /// The normal window in front: where a mini window's page goes.
+    Front,
+}
+
+/// Where a new window made for tabs moved to it opens: on the space they
+/// were in, at `placement`, private when they are. With no space nor
+/// placement given, it opens on the first space, where a window opens.
+#[derive(Default)]
+pub struct NewWindowAt {
+    pub space: Option<SpaceId>,
+    pub placement: Option<WindowPlacement>,
+    pub private: bool,
+}
+
+/// Takes the tabs `moving`, which the window `from` let go of, in `to`: in
+/// another window, or in a new one opened `at`. Should that window be
+/// gone, or the new one fail to open, they go back to `from`.
+pub fn move_tabs(
+    browser: &Entity<Browser>,
+    from: WindowHandle<Shell>,
+    moving: Vec<Moving>,
+    to: MoveTo,
+    at: NewWindowAt,
+    cx: &mut App,
+) {
+    let count = moving.len();
+    let to = match to {
+        MoveTo::Window(key) => browser.read(cx).window_by_key(key),
+        MoveTo::Front => browser.read(cx).front_window(),
+        MoveTo::NewWindow => None,
+    };
+    let mut moving = Some(moving);
+    if let Some(to) = to {
+        let taken = to.update(cx, |shell, window, cx| {
+            if let Some(moving) = moving.take() {
+                shell.take_moved(moving, window, cx);
+            }
+        });
+        if taken.is_ok() {
+            log::info!("{count} tabs moved to another window");
+            return;
+        }
+    }
+    let Some(moving) = moving else {
+        return;
+    };
+    let session = match at.private {
+        true => Session::private(browser.read(cx).tab_ids()),
+        false => match browser.read(cx).shared() {
+            Some(shared) => {
+                let mut session = Session::sharing(shared, browser.read(cx).tab_ids());
+                if let Some(space) = at.space {
+                    session.show_space(space);
+                }
+                session
+            }
+            None => Session::drawing_from(browser.read(cx).tab_ids()),
+        },
+    };
+    let restored = Restored {
+        session,
+        placement: at.placement,
+        greets: false,
+    };
+    let kind = match at.private {
+        true => WindowKind::Private,
+        false => WindowKind::Normal,
+    };
+    let opening = super::open_window_with(browser, kind, Vec::new(), Some(restored), cx);
+    cx.spawn(async move |cx| {
+        let to = match opening.await {
+            Ok(to) => to,
+            Err(error) => {
+                log::warn!("no window opened for the tabs moved out of one: {error}");
+                from
+            }
+        };
+        let taken = to.update(cx, |shell, window, cx| {
+            shell.take_moved(moving, window, cx);
+        });
+        match taken {
+            Ok(()) => log::info!("{count} tabs moved to a new window"),
+            Err(error) => log::warn!("tabs moved out of a window were lost: {error}"),
+        }
+    })
+    .detach();
+}
+
+/// Brings forward the window that has `tab` among its own tabs, on it.
+pub fn reveal_tab(browser: &Entity<Browser>, tab: TabId, cx: &mut App) {
+    for handle in browser.read(cx).windows() {
+        let shown = handle
+            .update(cx, |shell, window, cx| shell.reveal_tab(tab, window, cx))
+            .unwrap_or(false);
+        if shown {
+            return;
+        }
+    }
 }

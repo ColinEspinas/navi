@@ -1439,6 +1439,8 @@ mod tests {
     /// rare ones, ones that delete, and ones no browser has taught a key
     /// for. Stop and the mini window have one on a Mac alone.
     const KEYLESS: &[Command] = &[
+        // Chrome has none for it, nor Arc.
+        Command::MoveTabToNewWindow,
         Command::PutTabToSleep,
         Command::ToggleBlocking,
         Command::ShowBlocking,

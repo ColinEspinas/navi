@@ -26,6 +26,20 @@ impl AppLinks {
     pub fn forget(&mut self, tab: TabId) {
         self.went_alone.remove(&tab);
     }
+
+    /// The page of `tab` goes to another window: whether it went to an app
+    /// link by itself goes with it, for [`AppLinks::take_up`] there.
+    pub fn let_go(&mut self, tab: TabId) -> bool {
+        self.went_alone.remove(&tab)
+    }
+
+    /// The page of `tab` comes from another window, where it had gone to an
+    /// app link by itself or not.
+    pub fn take_up(&mut self, tab: TabId, went_alone: bool) {
+        if went_alone {
+            self.went_alone.insert(tab);
+        }
+    }
 }
 
 #[cfg(test)]

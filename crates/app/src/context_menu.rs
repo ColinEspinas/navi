@@ -21,7 +21,7 @@
 //! it runs on all the same: see [`ASKED_ON_PRESS`].
 
 use crate::shell::{Intent, IntentHandler};
-use browser_core::{Command, SpaceId};
+use browser_core::{Command, SpaceId, windows::WindowKey};
 use engine::Edit;
 use fndn::{MenuItem, MenuKey, MenuPanel, menu_key};
 use gpui::{
@@ -119,6 +119,12 @@ pub enum Action {
     MoveSplitToSpace(SpaceId),
     /// Moves the tab alone to this space, out of its split.
     MoveTabAloneToSpace(SpaceId),
+    /// Moves the tab to a new window beside this one, on the space it is
+    /// in. A pinned tab or a favorite shows there.
+    MoveToNewWindow,
+    /// Moves the tab to this other window, after the tabs of the space it
+    /// shows. A pinned tab or a favorite shows there.
+    MoveToWindow(WindowKey),
     /// Has the space of the tab claim the site of its address, its links
     /// from outside opening there, or no longer when `false`.
     ClaimSite(bool),

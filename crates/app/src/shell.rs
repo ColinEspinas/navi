@@ -48,7 +48,7 @@ use crate::{
     autofill_page::AutofillPage,
     autofill_prompt::{self, AutofillPrompt},
     blocking_panel::{self, BlockingPanel},
-    browser::{self, Begun, Browser, BrowserEvent, Closing, WindowKind},
+    browser::{self, Begun, Browser, BrowserEvent, Closing, MoveTo, WindowKind},
     command_bar::{CommandBar, CommandBarEvent, Listing},
     context_menu::{self, Action, ContextMenu},
     dialog_prompt::{self, DialogPrompt, DialogPromptEvent, Heard, Question},
@@ -158,7 +158,7 @@ mod web_panels;
 mod welcoming;
 mod windows;
 
-pub use windows::GivenUp;
+pub use windows::{GivenUp, Moving};
 
 /// How many places to go the command bar offers.
 const SUGGESTIONS: usize = 7;
@@ -209,10 +209,20 @@ impl WaitedPrompt {
     }
 }
 
+/// What a page waits on, as it was asked: what makes its prompt again in
+/// the window the page goes to, should it move.
+#[derive(Clone)]
+enum WaitedAsk {
+    SignIn(sign_in_prompt::Asked),
+    Dialog(dialog_prompt::Asked),
+    AppLink(dialog_prompt::Asked),
+}
+
 /// One thing a page waits on the user for, until they answer.
 struct Waiting {
     tab: TabId,
     request: Waited,
+    asked: WaitedAsk,
     /// What asks the user, with what they have typed in it so far.
     prompt: WaitedPrompt,
 }
@@ -935,6 +945,13 @@ impl Shell {
                 app = window;
                 session
             }
+            // A private window opened for tabs moved to it starts as it is
+            // given, to take them in.
+            WindowKind::Private if restored.is_some() => {
+                restored
+                    .expect("a private window given its session")
+                    .session
+            }
             // A private window starts on a private tab of its own, ready to
             // go somewhere, and a mini window on a tab of its own.
             WindowKind::Private | WindowKind::Mini => {
@@ -1626,6 +1643,12 @@ impl Shell {
                 }
                 self.bar = None;
             }
+            Command::MoveTabToNewWindow => {
+                self.bar = None;
+                if let Some(tab) = target {
+                    self.move_tabs(&[tab], MoveTo::NewWindow, window, cx);
+                }
+            }
             Command::RenameTab => {
                 self.bar = None;
                 // A tab pointed at with no row to be named in (a favorite,
@@ -1967,7 +1990,7 @@ impl Shell {
             Intent::AnswerPermission(request, answer) => {
                 self.answer_permission(request, answer, cx)
             }
-            Intent::OpenTabMenu(tab, at) => self.open_tab_menu(tab, at),
+            Intent::OpenTabMenu(tab, at) => self.open_tab_menu(tab, at, cx),
             Intent::Folder(asked) => return self.on_folder(asked, window, cx),
             Intent::Live(asked) => return self.on_live(asked, window, cx),
             Intent::TabName(asked) => return self.on_tab_name(asked, window, cx),
@@ -2924,7 +2947,7 @@ impl Shell {
         self.mini_keeps_one_tab(cx);
         // The pages of the pinned tabs and favorites it has awake come
         // here, and the other windows follow what it changed of them.
-        self.share(cx);
+        self.share(window, cx);
         // A tab closed since is dated: Ctrl+Shift+T reopens it or a window
         // closed later.
         self.session.date_closed(browser_core::store::seconds_now());
@@ -3532,6 +3555,7 @@ impl Shell {
             });
         });
         let shortcut = crate::navigation::shortcut(self.keymap(cx), Command::GoToPrompt);
+        let again = WaitedAsk::SignIn(asked.clone());
         let prompt = cx.new(|cx| SignInPrompt::new(asked, shortcut, on_bounds, window, cx));
         cx.subscribe_in(&prompt, window, move |shell, _, event, window, cx| {
             let told = match event {
@@ -3550,6 +3574,7 @@ impl Shell {
         self.waiting.push(Waiting {
             tab,
             request: Waited::SignIn(request),
+            asked: again,
             prompt: WaitedPrompt::SignIn(prompt),
         });
     }
@@ -3566,6 +3591,7 @@ impl Shell {
     ) {
         let shortcut = crate::navigation::shortcut(self.keymap(cx), Command::GoToPrompt);
         let closing = asked.is_about_closing();
+        let again = WaitedAsk::Dialog(asked.clone());
         let prompt = cx.new(|cx| DialogPrompt::new(asked, shortcut, window, cx));
         cx.subscribe_in(&prompt, window, move |shell, _, event, window, cx| {
             let told = match event {
@@ -3593,6 +3619,7 @@ impl Shell {
         self.waiting.push(Waiting {
             tab,
             request: Waited::Dialog(request),
+            asked: again,
             prompt: WaitedPrompt::Dialog(prompt),
         });
     }
@@ -3614,6 +3641,7 @@ impl Shell {
         let request = Waited::AppLink(self.last_app_link);
         let link = asked.message.clone();
         let scheme = asked.app_link_scheme().map(str::to_string);
+        let again = WaitedAsk::AppLink(asked.clone());
         let shortcut = crate::navigation::shortcut(self.keymap(cx), Command::GoToPrompt);
         let prompt = cx.new(|cx| DialogPrompt::new(asked, shortcut, window, cx));
         cx.subscribe_in(&prompt, window, move |shell, _, event, window, cx| {
@@ -3645,6 +3673,7 @@ impl Shell {
         self.waiting.push(Waiting {
             tab,
             request,
+            asked: again,
             prompt: WaitedPrompt::Dialog(prompt),
         });
     }
@@ -3794,17 +3823,18 @@ impl Shell {
 
     /// Opens the menu of a tab, where the user pointed at it: of all the
     /// tabs picked with it, when it is picked with others.
-    fn open_tab_menu(&mut self, tab: TabId, at: Point<Pixels>) {
-        if self.open_picked_menu(tab, at) {
+    fn open_tab_menu(&mut self, tab: TabId, at: Point<Pixels>, cx: &App) {
+        if self.open_picked_menu(tab, at, cx) {
             return;
         }
         // Muting goes with putting to sleep: what is done to the tab's page
         // as it runs on.
         let muted = self.pages.has_page(tab).then(|| self.is_muted(tab));
+        let windows = self.other_windows(cx);
         let Some(groups) = self
             .session
             .tab(tab)
-            .map(|tab| tab_menu::groups(&self.session, tab, muted))
+            .map(|tab| tab_menu::groups(&self.session, tab, muted, &windows))
         else {
             return;
         };
@@ -3915,6 +3945,8 @@ impl Shell {
                     self.move_tab_to_space(tab, space, cx);
                 }
             }
+            Action::MoveToNewWindow => self.move_tabs(&[tab], MoveTo::NewWindow, window, cx),
+            Action::MoveToWindow(key) => self.move_tabs(&[tab], MoveTo::Window(key), window, cx),
             Action::MoveSplitToSpace(space) => self.move_split_to_space(tab, space, cx),
             Action::MoveTabAloneToSpace(space) => self.move_tab_to_space(tab, space, cx),
             Action::ClaimSite(claim) => self.claim_site(tab, claim, cx),
@@ -4329,6 +4361,17 @@ impl Shell {
             Listing::Places => {
                 let shared = self.browser.read(cx);
                 let closed_windows: Vec<_> = shared.closed_windows().collect();
+                // The own tabs of the other windows of this one's kind.
+                let elsewhere: Vec<&Tab> = match self.mini.is_on() {
+                    true => Vec::new(),
+                    false => shared
+                        .windows_to_move_to(self.handle)
+                        .into_iter()
+                        .filter_map(|(_, handle)| handle.read(cx).ok())
+                        .flat_map(|shell| shell.session.all_tabs())
+                        .filter(|tab| tab.pinned_address().is_none())
+                        .collect(),
+                };
                 let sources = Sources {
                     session: &self.session,
                     history: shared.history(),
@@ -4336,6 +4379,7 @@ impl Shell {
                     now: now(),
                     palette: &palette,
                     closed_windows: &closed_windows,
+                    elsewhere: &elsewhere,
                     filling: self.filling(),
                 };
                 let rows = suggest::suggestions(&text, &sources, SUGGESTIONS);
@@ -4634,6 +4678,14 @@ impl Shell {
             // the menu, which is not drawn inside the bar.
             CommandBarEvent::Dismissed if self.field_menu_takes_keys() => return,
             CommandBarEvent::Dismissed => {}
+            CommandBarEvent::Chosen(Suggestion::SwitchToTab { tab, .. })
+                if self.session.tab(*tab).is_none() =>
+            {
+                // A tab of another window: that window comes forward on it.
+                self.bar = None;
+                let (browser, tab) = (self.browser.clone(), *tab);
+                cx.defer(move |cx| browser::reveal_tab(&browser, tab, cx));
+            }
             CommandBarEvent::Chosen(Suggestion::SwitchToTab { tab, .. }) => {
                 self.session.activate(*tab)
             }

@@ -23,6 +23,36 @@ pub(super) struct Reading {
     on: HashSet<TabId>,
 }
 
+/// What goes of reader view with a page to another window: whether it
+/// has an article, and shows it alone. The page draws it, and goes on
+/// showing it.
+#[derive(Clone, Copy, Default)]
+pub(super) struct ReadingCarried {
+    readable: bool,
+    on: bool,
+}
+
+impl Reading {
+    /// Lets go of what is known of the page of `tab`, which goes to another
+    /// window.
+    pub(super) fn let_go(&mut self, tab: TabId) -> ReadingCarried {
+        ReadingCarried {
+            readable: self.readable.remove(&tab),
+            on: self.on.remove(&tab),
+        }
+    }
+
+    /// Takes up what another window knew of the page of `tab`.
+    pub(super) fn take_up(&mut self, tab: TabId, carried: ReadingCarried) {
+        if carried.readable {
+            self.readable.insert(tab);
+        }
+        if carried.on {
+            self.on.insert(tab);
+        }
+    }
+}
+
 impl Shell {
     /// A page tells what happened in it: one that loaded is weighed, one
     /// that has another document is out of reader view.
