@@ -46,7 +46,7 @@ use crate::{
     autofill_page::AutofillPage,
     autofill_prompt::{self, AutofillPrompt},
     blocking_panel::{self, BlockingPanel},
-    browser::{self, Begun, Browser, BrowserEvent, Closing},
+    browser::{self, Begun, Browser, BrowserEvent, Closing, WindowKind},
     command_bar::{CommandBar, CommandBarEvent, Listing},
     context_menu::{self, Action, ContextMenu},
     dialog_prompt::{self, DialogPrompt, DialogPromptEvent, Heard, Question},
@@ -130,10 +130,12 @@ mod folders;
 mod importing;
 mod invoking;
 mod logins;
+mod mini;
 mod reader;
 mod restyle;
 mod spaces;
 mod switching;
+mod web_panels;
 
 /// How many places to go the command bar offers.
 const SUGGESTIONS: usize = 7;
@@ -429,6 +431,8 @@ enum About {
     Spaces,
     /// A folder of the pinned tabs.
     Folder(browser_core::FolderId),
+    /// A web panel, by its id in the list.
+    WebPanel(u64),
 }
 
 /// The keys shown next to the commands of the command bar: for each
@@ -452,7 +456,7 @@ impl Menu {
     fn tab(&self) -> Option<TabId> {
         match self.about {
             About::Tab(tab) | About::Page(tab) => Some(tab),
-            About::Field(_) | About::Spaces | About::Folder(_) => None,
+            About::Field(_) | About::Spaces | About::Folder(_) | About::WebPanel(_) => None,
         }
     }
 
@@ -627,14 +631,18 @@ pub struct Shell {
     /// The other views of mods the window runs: those its layout places,
     /// the pages of mods, the one open over it.
     layout_views: layout_views::LayoutViews,
+    /// What the window keeps of being a mini window, when it is one.
+    mini: mini::Mini,
+    /// The web panels beside the page.
+    web_panels: web_panels::WebPanelsUi,
 }
 
 impl Shell {
     /// The shell of a window just opened: the main window, whose tabs are
-    /// the session kept between runs, or a private one.
+    /// the session kept between runs, a private one, or a mini window.
     pub fn new(
         browser: Entity<Browser>,
-        private: bool,
+        kind: WindowKind,
         host: HostWindow,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -643,18 +651,22 @@ impl Shell {
             .window_handle()
             .downcast::<Shell>()
             .expect("the window is the shell's");
-        browser.update(cx, |browser, _| browser.window_opened(handle, private));
+        browser.update(cx, |browser, _| browser.window_opened(handle, kind));
+        let private = kind == WindowKind::Private;
         let shared = browser.read(cx);
         let engine = shared.engine().clone();
-        let session = match private {
+        let session = match kind {
             // A private window starts on a private tab of its own, ready to
-            // go somewhere.
-            true => {
-                let mut session = Session::private(shared.tab_ids());
+            // go somewhere, and a mini window on a tab of its own.
+            WindowKind::Private | WindowKind::Mini => {
+                let mut session = match private {
+                    true => Session::private(shared.tab_ids()),
+                    false => Session::drawing_from(shared.tab_ids()),
+                };
                 session.open(BuiltIn::NewTab.url(), Placement::End, true);
                 session
             }
-            false => shared
+            WindowKind::Main => shared
                 .profile()
                 .load_session(shared.settings().restore_tabs, shared.tab_ids()),
         };
@@ -900,11 +912,14 @@ impl Shell {
             forms: autofill::Forms::default(),
             restyling: restyle::Restyling::default(),
             reading: reader::Reading::default(),
+            mini: mini::Mini::new(kind),
+            web_panels: web_panels::WebPanelsUi::default(),
         };
-        if shell.session.active().is_none() || shell.session.is_private() {
+        if shell.session.active().is_none() || kind != WindowKind::Main {
             // Nothing to come back to, or nothing but the pinned tabs of a
             // user who starts without the others: ready to go somewhere.
-            // So is a private window, which comes back to nothing.
+            // So is a private window, which comes back to nothing, and a
+            // mini window until it is given its link.
             shell.open_bar(Listing::Places, window, cx);
         } else {
             shell.settle(window, cx);
@@ -915,6 +930,11 @@ impl Shell {
     /// Runs a command, whatever asked for it.
     pub fn run(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
         log::debug!("running {command:?}");
+        // A mini window runs what is about its page, and leaves the rest to
+        // the main window.
+        if self.mini_runs(command, window, cx) {
+            return;
+        }
         let active = self.session.active_id();
         // A command about the page is about the one the user is on: the
         // peek, when the active tab has one over it.
@@ -979,8 +999,21 @@ impl Shell {
                 // Opened from outside this window: the new one is made
                 // while nothing else is.
                 let browser = self.browser.clone();
-                cx.defer(move |cx| browser::open_window(&browser, true, Vec::new(), cx));
+                cx.defer(move |cx| {
+                    browser::open_window(&browser, WindowKind::Private, Vec::new(), cx)
+                });
             }
+            Command::NewMiniWindow => {
+                // On nothing yet: its command bar is open to say where.
+                let browser = self.browser.clone();
+                cx.defer(move |cx| {
+                    browser::open_window(&browser, WindowKind::Mini, Vec::new(), cx)
+                });
+                self.bar = None;
+            }
+            // Only a mini window has a page to open elsewhere: see
+            // `mini_runs`.
+            Command::OpenInSpace => {}
             Command::EditAddress => return self.open_bar(Listing::Places, window, cx),
             Command::FindInPage => {
                 // A page that stopped working has nothing to look in.
@@ -1046,6 +1079,10 @@ impl Shell {
                     .update(cx, |page, cx| page.open_adding(window, cx));
             }
             Command::ShowPrivacyReport => self.show(BuiltIn::PrivacyReport),
+            Command::AddWebPanel => {
+                self.bar = None;
+                return self.add_web_panel_in_view(window, cx);
+            }
             Command::ToggleChat => {
                 self.bar = None;
                 self.toggle_chat(window, cx);
@@ -1094,6 +1131,8 @@ impl Shell {
                     (false, Some(peek)) => self.close_tab(peek),
                     // Then the restyle panel over the page.
                     (false, None) if self.is_restyling() => self.close_restyle(),
+                    // Then, in a mini window, the window itself.
+                    (false, None) if self.mini_escaped(window, cx) => return,
                     _ => {}
                 }
             }
@@ -1421,6 +1460,9 @@ impl Shell {
                     Some((About::Folder(folder), action)) => {
                         return self.take_on_folder(folder, action, window, cx);
                     }
+                    Some((About::WebPanel(panel), action)) => {
+                        return self.take_on_web_panel(panel, action, window, cx);
+                    }
                     Some((About::Field(_) | About::Spaces, _)) | None => {}
                 }
             }
@@ -1627,8 +1669,12 @@ impl Shell {
             .iter()
             .filter_map(|argument| address::of_launch(argument))
         {
-            // In the space that claims its site, if one does.
-            self.session.open_claimed(url);
+            if self.mini.is_on() {
+                self.mini_open(url);
+            } else {
+                // In the space that claims its site, if one does.
+                self.session.open_claimed(url);
+            }
             // The command bar was open to go somewhere, and this is
             // somewhere: it is not left over the page that comes.
             self.bar = None;
@@ -1687,6 +1733,10 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let tab = pages::tab_of(page);
+        // A web panel's page is no tab's.
+        if self.web_panel_event(tab, &event, window, cx) {
+            return;
+        }
         // The last words of a page whose tab was closed, or went to a
         // built-in page, are not heard.
         let private = self.session.tab(tab).is_some_and(|tab| tab.is_private());
@@ -2051,9 +2101,10 @@ impl Shell {
     }
 
     /// Writes the session and the history to the profile. The session of a
-    /// private window is kept nowhere.
+    /// private window is kept nowhere, nor is a mini window's.
     fn save(&mut self, cx: &mut Context<Self>) {
-        let session = (!self.session.is_private()).then_some(&self.session);
+        let kept = !self.session.is_private() && !self.mini.is_on();
+        let session = kept.then_some(&self.session);
         self.browser.update(cx, |browser, _| {
             if let Some(session) = session {
                 browser.profile().save_session(session);
@@ -2171,6 +2222,9 @@ impl Shell {
     /// engine's pages, who has the keyboard, the window's title, what is
     /// drawn and, a little later, what is saved.
     fn settle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A mini window keeps to its one tab, before pages are made for
+        // others.
+        self.mini_keeps_one_tab(cx);
         // Said before the pages are made: what a private tab's page is
         // refused is not written down.
         let private = self
@@ -2207,7 +2261,8 @@ impl Shell {
         }
         // A private window closes with its last tab, as its close button
         // would: the user is asked first about the downloads it would stop.
-        if self.session.is_private()
+        // So does a mini window.
+        if (self.session.is_private() || self.mini.closes_without_tab())
             && self.session.tabs().is_empty()
             && self.downloads_at_quit == DownloadsAtQuit::NotAsked
             && self.close_asked(window, cx) == Closing::Closed
@@ -2292,6 +2347,7 @@ impl Shell {
             About::Field(_) => false,
             About::Spaces => self.bar.is_some(),
             About::Folder(folder) => self.bar.is_some() || self.session.folder(folder).is_none(),
+            About::WebPanel(panel) => self.bar.is_some() || self.web_panel_gone(panel, cx),
         });
         if gone {
             self.menu = None;
@@ -3043,6 +3099,9 @@ impl Shell {
             Action::PinHere => self.session.pin_here(tab),
             // Offered by the menu of a folder only.
             Action::RenameFolder | Action::DeleteFolder => {}
+            Action::AddAsPanel => return self.add_web_panel_of(tab, window, cx),
+            // Offered by the menu of a web panel only.
+            Action::ShiftPanel { .. } | Action::PanelMobile(_) | Action::RemovePanel => {}
             Action::SplitWith => return self.split_with(tab, window, cx),
             Action::Unsplit => {
                 self.session.unsplit(tab);
@@ -3930,7 +3989,11 @@ impl Render for Shell {
         self.pages.keep_places(shown.len());
         // What hides until the pointer reaches its edge: nothing while a
         // page has the whole screen.
-        let hidden = arranged.frame.hidden().filter(|_| !whole);
+        // A mini window has its own bar, which never hides.
+        let hidden = arranged
+            .frame
+            .hidden()
+            .filter(|_| !whole && !self.mini.is_on());
         match hidden {
             Some(_) => {
                 let in_use = self.hidden_in_use(cx);
@@ -4580,16 +4643,27 @@ impl Render for Shell {
                 .into_any_element()
         };
         let layout = if whole {
+            // No panel is beside a page that has the whole window.
+            self.web_panel_column(false, window, cx);
             div().flex().size_full().child(page)
+        } else if self.mini.is_on() {
+            div()
+                .flex()
+                .size_full()
+                .child(self.mini_layout(page, window, cx))
         } else {
+            let panel = self.web_panel_column(true, window, cx);
             let chat = self.chat_column(window, cx);
+            let strip = self.web_panel_strip(cx);
             let page_row = div()
                 .flex()
                 .flex_1()
                 .min_h_0()
                 .when(docked != Some(Side::Left), |row| row.child(gutter()))
                 .child(page)
+                .children(panel)
                 .children(chat)
+                .children(strip)
                 .when(docked != Some(Side::Right), |row| row.child(gutter()));
             // A bar at the top that hides leaves a strip along the top, the
             // one that brings it.

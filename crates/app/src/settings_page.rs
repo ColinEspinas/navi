@@ -36,6 +36,7 @@ use browser_core::{
     calendar::Clock,
     dns::{DnsServer, SecureDns},
     layouts::{Arranged, Availability, OptionKind, OptionValue, WindowLayout},
+    links_from_apps::LinksFromApps,
     mods::Mods,
     recent_tabs::CtrlTab,
     settings::{Appearance, Languages, Motion},
@@ -398,6 +399,20 @@ impl SettingsPage {
                 |select, choice| select.option(choice.label()),
             )
             .on_change(self.change(|settings, choice| settings.ctrl_tab = CtrlTab::ALL[choice]));
+        let links =
+            LinksFromApps::ALL
+                .iter()
+                .fold(
+                    Select::new(
+                        "links-from-apps",
+                        position(&LinksFromApps::ALL, self.settings.links_from_apps),
+                        px(SELECT_WIDTH),
+                    ),
+                    |select, choice| select.option(choice.label()),
+                )
+                .on_change(self.change(|settings, choice| {
+                    settings.links_from_apps = LinksFromApps::ALL[choice]
+                }));
         let archive = ArchiveAfter::ALL
             .iter()
             .fold(
@@ -422,7 +437,15 @@ impl SettingsPage {
                 )]
                 .into_iter()
                 .chain(self.default_browser_row())
-                .chain([self.import_row()])
+                .chain([
+                    SettingRow::new(
+                        "Links from other apps open in",
+                        "A small window shows just the page, to read and close or to \
+                         open in your space. Sites a space claims always open there.",
+                        links,
+                    ),
+                    self.import_row(),
+                ])
                 .collect(),
             ),
             card(

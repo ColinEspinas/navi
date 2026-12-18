@@ -70,6 +70,18 @@ pub enum Action {
     /// Takes the favorite out of the favorites: it becomes a tab of the
     /// space shown.
     RemoveFromFavorites,
+    /// Keeps the site of the tab as a web panel, and opens it.
+    AddAsPanel,
+    /// Moves the web panel the menu is about one place up its column, or
+    /// down.
+    ShiftPanel {
+        earlier: bool,
+    },
+    /// Has the web panel the menu is about ask sites for their mobile
+    /// version, or no longer.
+    PanelMobile(bool),
+    /// Takes the web panel the menu is about away.
+    RemovePanel,
     /// Puts the tab to sleep: its page closes until it is gone to again.
     SleepTab,
     /// Mutes the tab, or lets it be heard again.

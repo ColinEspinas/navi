@@ -1,5 +1,6 @@
 //! Scripts the shell runs in a page and waits on: those of the restyle
-//! panel's picker and of reader view.
+//! panel's picker and of reader view, and what has a web panel ask sites
+//! for their mobile version.
 //!
 //! They go through the developer tools protocol as the tools of AI agents
 //! do ([`Engine::call_dev_tools`]), under numbers of their own from
@@ -47,12 +48,6 @@ pub fn evaluate(
     page: PageId,
     expression: &str,
 ) -> impl Future<Output = Result<Value, String>> + use<> {
-    let (give, take) = oneshot::channel();
-    let id = CALLS.with_borrow_mut(|(last, waiting)| {
-        *last += 1;
-        waiting.insert(*last, give);
-        *last
-    });
     let params = json!({
         "expression": expression,
         "returnByValue": true,
@@ -61,16 +56,26 @@ pub fn evaluate(
         // developer tools the user may have open.
         "silent": true,
     });
-    engine.call_dev_tools(
-        page,
-        DevToolsCall(id),
-        "Runtime.evaluate",
-        &params.to_string(),
-    );
-    async move {
-        let answer = take.await.map_err(|_| "the page closed".to_string())??;
-        value_of(&answer)
-    }
+    let answer = call(engine, page, "Runtime.evaluate", &params);
+    async move { value_of(&answer.await?) }
+}
+
+/// Calls `method` of the protocol in the page, with `params`, and gives
+/// its answer as the protocol writes it, or why there is none.
+pub fn call(
+    engine: &Engine,
+    page: PageId,
+    method: &str,
+    params: &Value,
+) -> impl Future<Output = Result<String, String>> + use<> {
+    let (give, take) = oneshot::channel();
+    let id = CALLS.with_borrow_mut(|(last, waiting)| {
+        *last += 1;
+        waiting.insert(*last, give);
+        *last
+    });
+    engine.call_dev_tools(page, DevToolsCall(id), method, &params.to_string());
+    async move { take.await.map_err(|_| "the page closed".to_string())? }
 }
 
 /// The value in the protocol's answer to an evaluation.

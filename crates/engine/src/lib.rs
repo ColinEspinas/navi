@@ -1376,6 +1376,20 @@ impl Engine {
         backend::ask(backend::Op::Close(page));
     }
 
+    /// Whether a page can go from one window of the application to another
+    /// with all it holds: see [`Engine::move_page`].
+    pub fn pages_move(&self) -> bool {
+        platform::PAGES_MOVE
+    }
+
+    /// Moves a page the engine has made already to another window of the
+    /// application, where [`Engine::pages_move`] says pages can: it keeps
+    /// its document, its history and what was typed in it, and is hidden
+    /// until that window shows it. No other window shows it any longer.
+    pub fn move_page(&self, page: PageId, host: HostWindow) {
+        backend::ask(backend::Op::Move(page, host));
+    }
+
     /// Closes a page unless the user would rather stay on it. A page that
     /// says that what was done in it may be lost has the user asked first,
     /// told as [`PageEvent::DialogAsked`] with [`Leaving::Closing`]: if

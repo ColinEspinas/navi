@@ -58,6 +58,8 @@ pub enum Op {
         storage: Storage,
     },
     Close(PageId),
+    /// Move a page, made already, to another window of the application.
+    Move(PageId, HostWindow),
     /// The pages to make the visible ones of a window, at their places
     /// from the left.
     Show(HostWindow, Vec<Option<PageId>>),
@@ -854,6 +856,26 @@ fn carry_out(op: Op) {
                 host.close_dev_tools();
                 host.close_browser(1);
             }
+        }
+        Op::Move(page, host) => {
+            let browser = state(|state| {
+                // No window of the application shows it any longer: the
+                // one it goes to shows it once it says so.
+                for arrangement in state.arrangements.values_mut() {
+                    let _ = arrangement.forget(page);
+                }
+                let entry = state.pages.get_mut(&page)?;
+                entry.host = host;
+                entry.placed = None;
+                entry.browser.clone()
+            });
+            if let Some(browser) = browser.and_then(|browser| browser.host()) {
+                let window = platform::window_of(&browser);
+                if !window.is_null() {
+                    platform::adopt(window, host);
+                }
+            }
+            lay_out();
         }
         Op::Show(host, shown) => {
             let coming = state(|state| {

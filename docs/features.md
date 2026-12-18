@@ -142,6 +142,23 @@ version see the [README](../README.md); for how it is built, see
   the list, where it is let go, or from its menu ("Remove from
   favorites"), which puts it in the space shown after the pinned tabs. A
   private tab is never one, and a private window shows none.
+- Web panels, as Vivaldi's and Edge's: a site kept at hand beside the
+  page, whatever tab is in view. "Add this site as a panel" in the command
+  bar, "Add as panel" in a tab's menu, or the **+** under the panels adds
+  the page in view. The panels' icons stand in a narrow strip on the right
+  of the page; pressing one opens its panel in a column beside the page
+  (400 pixels wide until its edge is dragged, from 320 to 720, the width
+  kept for every panel; a double click on the edge puts it back), and
+  pressing it again puts it away. The column has the page's icon and
+  title, **Back**, **Reload**, **Open in new tab** and **Close panel**.
+  Put away, the panel's page stays as it was, and sleeps after the time
+  tabs sleep after unless it plays sound. Each icon's menu moves it up or
+  down, has it ask sites for their mobile version ("Use mobile version"),
+  or removes it. A link the panel opens in a new tab opens as a tab of the
+  window; what a panel's page would ask the user (permissions, dialogs,
+  sign-ins) is refused. The panels are kept in the profile, and the chat
+  with Claude opens beside an open panel. A private window and a mini
+  window show none.
 - Separate spaces: the card of a space (new, or its mark's "Rename space")
   has a switch, "Separate sign-ins": what sites store for that space's tabs
   (cookies, site data, the cache) is then its own, so a site can be signed
@@ -782,6 +799,22 @@ version see the [README](../README.md); for how it is built, see
   program does to have a link opened, the browser opens it in a new tab.
   Started while it already runs on the same profile, it starts nothing new:
   the window that is there comes forward and opens what was given.
+- Mini window, as Arc's Little Arc: while the browser runs, a link another
+  program hands over opens in a small window of its own (900 by 650,
+  centred on the screen the browser is on) that shows the page and a bar
+  above it: the site's icon, the page's title and site, **Open in
+  <space>** and the window's buttons. **Open in <space>** (or `Ctrl+O`, as
+  for a peek) makes the page a tab of the space shown in the main window,
+  as it is, with its history and what was typed in it; on macOS its address
+  opens there instead. Escape, when the page makes nothing of it, and
+  `Ctrl+W` close the window. A link the page opens in a new tab, and the
+  commands about tabs or the browser's own pages, go to the main window.
+  There may be several; none is kept for the next start. A site a space
+  claims still opens in that space. **Settings → General → Startup → Links
+  from other apps open in** chooses between **A small window** and **A new
+  tab**: a new profile starts with the small window, a profile from before
+  it with the new tab. "New mini window" in the command bar opens one on
+  nothing yet, its command bar open; it has no key, which a mod can give.
 - On macOS the system gives links to the running browser the same way,
   whether they start it or come while it runs.
 - Settings → General → Startup says whether Navi is the default browser,

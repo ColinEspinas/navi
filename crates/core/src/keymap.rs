@@ -1216,6 +1216,11 @@ mod tests {
         // The downloads panel has the key browsers teach for downloads.
         Command::ShowAllDownloads,
         Command::RestartInSafeMode,
+        // Arc's for its Little Arc holds Ctrl and Alt at a PC, which type
+        // letters on many keyboards; a mod can give it one.
+        Command::NewMiniWindow,
+        // Vivaldi and Edge have none.
+        Command::AddWebPanel,
         // Arc has none for either.
         Command::ToggleFavorite,
         Command::ShowArchive,
