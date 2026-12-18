@@ -1273,10 +1273,12 @@ impl Shell {
                     Some(tab) => Some(tab).filter(|tab| tab.built_in().is_none()),
                     None => self.session.in_view().filter(|tab| tab.has_page()),
                 }
-                .map(|tab| (tab.id(), tab.url().to_string()));
-                if let Some((tab, url)) = page {
+                .map(|tab| tab.url().to_string());
+                if let Some(url) = page {
                     cx.write_to_clipboard(ClipboardItem::new_string(url));
-                    self.tell(tab, "Link copied", cx);
+                    // Told over the page in view: a tab out of view, pointed at,
+                    // would have it told over nothing.
+                    self.tell_in_view("Link copied", cx);
                 }
                 self.bar = None;
             }
@@ -3496,7 +3498,9 @@ impl Shell {
             Action::Download(url) => self.pages.download(tab, &url),
             Action::Copy { text, told } => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
-                self.tell(tab, told, cx);
+                // Told over the page in view, as a tab out of view, whose
+                // menu it was, would have it told over nothing.
+                self.tell_in_view(told, cx);
             }
             Action::Search(text) => {
                 let url = self.browser.read(cx).search().chosen().url_for(&text);

@@ -322,7 +322,7 @@ impl Shell {
     }
 
     /// Tells `text` over what is in view, for a moment.
-    fn tell_in_view(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+    pub(super) fn tell_in_view(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         let tab = self.session.in_view_id();
         self.tell_for(tab, text, None, None, NOTICE_TIME, cx);
     }
