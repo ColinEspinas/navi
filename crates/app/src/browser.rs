@@ -446,6 +446,7 @@ impl Browser {
         self.reserve_keys();
         self.engine
             .take_unused_keys(self.keymap.page_first().map(keys::press_of_chord));
+        crate::app_menu::show_keys(&self.keymap, cx);
         cx.emit(BrowserEvent::KeymapChanged);
     }
 
@@ -1638,6 +1639,7 @@ pub fn start(
 ) -> Entity<Browser> {
     let browser = cx.new(|cx| Browser::new(engine, opened, cx));
     cx.set_global(Running(browser.clone()));
+    crate::app_menu::show_keys(&browser.read(cx).keymap().clone(), cx);
     // The text fields of the browser's own ask for their menu: the shell
     // of their window shows it.
     fndn::on_text_field_menu(cx, |asked, window, cx| {
@@ -2065,6 +2067,30 @@ pub fn front_space_name(browser: &Entity<Browser>, cx: &App) -> Option<String> {
         .read(cx)
         .ok()
         .map(|shell| shell.shown_space_name().to_string())
+}
+
+/// Runs `command`, asked from the menu bar of a Mac, in the window the
+/// user is in, as its keys would; with none of the browser's in front, in
+/// the normal window in front. With no window open at all, a new window
+/// still opens.
+pub fn run_from_menu(command: Command, cx: &mut App) {
+    let Some(browser) = cx.try_global::<Running>().map(|running| running.0.clone()) else {
+        return;
+    };
+    let target = cx
+        .active_window()
+        .and_then(|window| window.downcast::<Shell>())
+        .or_else(|| browser.read(cx).front_window());
+    match (target, command) {
+        (Some(handle), _) => {
+            let _ = handle.update(cx, |shell, window, cx| shell.run(command, window, cx));
+        }
+        (None, Command::NewWindow) => open_new_window(&browser, None, cx),
+        (None, Command::NewPrivateWindow) => {
+            open_window(&browser, WindowKind::Private, Vec::new(), cx);
+        }
+        (None, _) => {}
+    }
 }
 
 /// The user asked the browser to quit, from the menu bar of a Mac.
