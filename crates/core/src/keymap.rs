@@ -604,6 +604,7 @@ const MAC_KEYS: &[(&str, Command)] = &[
     ("cmd-,", Command::OpenSettings),
     ("cmd-shift-l", Command::FillPassword),
     ("cmd-e", Command::ToggleChat),
+    ("cmd-alt-r", Command::ReaderView),
     ("escape", Command::ClosePeek),
     ("cmd-o", Command::KeepPeek),
 ];
@@ -664,6 +665,7 @@ const PC_KEYS: &[(&str, Command)] = &[
     ("ctrl-,", Command::OpenSettings),
     ("ctrl-shift-l", Command::FillPassword),
     ("ctrl-e", Command::ToggleChat),
+    ("alt-shift-r", Command::ReaderView),
 ];
 
 /// The user's own changes to which key runs which command, made in the
@@ -1216,6 +1218,7 @@ mod tests {
         // Arc has none for either.
         Command::ToggleFavorite,
         Command::ShowArchive,
+        Command::RestyleSite,
     ];
 
     #[test]

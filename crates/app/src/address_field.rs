@@ -79,6 +79,9 @@ pub struct AddressField {
     text: SharedString,
     blocker: Option<BlockerHere>,
     shortcut: Option<SharedString>,
+    /// The page has an article: `Some(true)` while it shows it alone.
+    reader: Option<bool>,
+    reader_shortcut: Option<SharedString>,
     height: f32,
     /// How opaque what is written in it is, and how far it has drifted
     /// towards its start: the sidebar folds over it.
@@ -138,6 +141,8 @@ impl AddressField {
                 ..here
             }),
             shortcut: shortcut(keymap, Command::EditAddress),
+            reader: None,
+            reader_shortcut: shortcut(keymap, Command::ReaderView),
             height,
             copy: 1.,
             drift: 0.,
@@ -153,6 +158,13 @@ impl AddressField {
             self.trusted_anyway = true;
             self.glyph = IconName::WarningCircle;
         }
+        self
+    }
+
+    /// Offers reader view for the page, which has an article, at the end
+    /// of the field: `Some(true)` while the page shows it alone.
+    pub fn reader(mut self, reader: Option<bool>) -> Self {
+        self.reader = reader;
         self
     }
 
@@ -175,6 +187,8 @@ impl RenderOnce for AddressField {
             text,
             blocker,
             shortcut,
+            reader,
+            reader_shortcut,
             height,
             copy,
             drift,
@@ -188,6 +202,36 @@ impl RenderOnce for AddressField {
             }
         };
 
+        let has_blocker = blocker.is_some() && copy > 0.;
+        // Reader view, before the blocker's button: as quiet, and pressed
+        // while the page shows its article alone.
+        let reader = reader.filter(|_| copy > 0.).map(|on| {
+            let on_intent = on_intent.clone();
+            div()
+                .flex_none()
+                .when(!has_blocker, |reader| reader.mr(px((height - BUTTON) / 2.)))
+                .opacity(copy)
+                .child(
+                    Button::new("reader-view")
+                        .icon(IconName::Article)
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Xs)
+                        .shape(Shape::Rounded)
+                        .muted()
+                        .open(on)
+                        .tooltip(
+                            if on {
+                                "Leave reader view"
+                            } else {
+                                "Reader view"
+                            },
+                            reader_shortcut,
+                        )
+                        .on_click(move |_, window, cx| {
+                            on_intent(Intent::Run(Command::ReaderView), window, cx)
+                        }),
+                )
+        });
         // The open panel stands where a tooltip would.
         let panel_open = blocker.as_ref().is_some_and(|here| here.panel.is_open());
         let (button, panel) = match blocker {
@@ -320,6 +364,7 @@ impl RenderOnce for AddressField {
             .bg(mix(colors.inset, colors.hover, hovered))
             .text_color(colors.ink_2)
             .child(address)
+            .children(reader)
             .children(button);
 
         // The panel drops from under the field, whatever the field's width.

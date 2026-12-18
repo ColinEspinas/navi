@@ -76,10 +76,12 @@ pub enum Over {
     Revealed,
     /// The list of the tabs Ctrl+Tab goes through.
     TabSwitcher,
+    /// The restyle panel, over the page's corner.
+    Restyle,
 }
 
 impl Over {
-    const COUNT: usize = 9;
+    const COUNT: usize = 10;
 }
 
 /// The tab a page of the engine belongs to.

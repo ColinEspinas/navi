@@ -253,7 +253,7 @@ The commands:
 `move-tab-later`, `duplicate-tab`, `toggle-pinned`, `put-tab-to-sleep`,
 `split-view`, `unsplit-view`,
 `edit-address`, `copy-address`, `print`, `find-in-page`, `find-next`,
-`find-previous`, `toggle-sidebar`, `toggle-full-screen`, `back`, `forward`,
+`find-previous`, `reader-view`, `restyle-site`, `toggle-sidebar`, `toggle-full-screen`, `back`, `forward`,
 `reload`, `reload-fresh`, `stop`, `zoom-in`, `zoom-out`, `reset-zoom`,
 `open-dev-tools`, `view-source`, `toggle-blocking`, `show-blocking`,
 `go-to-prompt`, `keep-peek`, `close-peek`, `show-history`, `show-downloads`,
@@ -1194,6 +1194,74 @@ A repository can hold several mods in folders: link to each folder. Give
 each release a new `version` in `mod.json`, so the review names it. The row
 of a mod you added from a link has a button that copies that link, to send
 it on.
+
+## Restyles
+
+**Restyle this site** (`restyle-site`) opens a panel over the page that
+changes how its site looks without code: parts hidden, colours, a tint, a
+font and its size, and CSS of your own. What it makes is a mod like yours,
+written by the browser at each change in the panel:
+
+```
+mods/
+  restyle-news-example-com/
+    mod.json
+    restyle.css
+```
+
+The id is `restyle-` and the site, its dots made dashes. The site is the
+page's host without `www.`, and covers the hosts under it, as any mod's
+`styles` do. `mod.json` names the one stylesheet:
+
+```json
+{
+  "name": "news.example.com restyled",
+  "description": "How news.example.com looks, changed in the restyle panel.",
+  "version": "1.0.0",
+  "styles": {
+    "news.example.com": "restyle.css"
+  }
+}
+```
+
+`restyle.css` begins with what the panel shows, as JSON in a comment on
+its first line, and then the CSS made of it:
+
+```css
+/* navi-restyle {"hidden":[{"selector":"#cookie-notice","label":"We use cookies"}],"colors":"dark","tint":215,"font":"serif","size":110} */
+/* Made in the restyle panel, which writes this file again at each change.
+   What follows "Your CSS" is yours, kept as you write it. */
+
+/* Hidden */
+#cookie-notice { display: none !important; }
+
+/* Colours */
+html { filter: invert(1) hue-rotate(180deg) contrast(0.88) !important; }
+…
+
+/* Your CSS */
+.headline { letter-spacing: 0.01em; }
+```
+
+Each part hidden is a selector the panel builds from the part picked: an
+`id` that looks lasting stops it (`#cookie-notice`), else the way down from
+`body`, by tag, by classes that look lasting (not those a tool generates,
+nor states such as `open`), and by place among its kind where the classes do
+not tell it apart. A restyle keeps 200 parts at most.
+
+Write what you like after `/* Your CSS */`, from **Edit CSS** or any
+editor: the panel keeps it, and the page takes it as soon as it is saved.
+The rest of the file, `mod.json` too, is the panel's: what you change there
+is lost at its next change. A restyle the panel leaves with nothing in it
+is deleted, folder and all.
+
+The panel's switch is the mod's switch, as on the Mods page; the bin
+deletes the folder. **Share** saves the folder as `restyle-<site>.zip` in
+the downloads. Unzipped in another mods folder, or put at an `https`
+address for **Add mod**, it is the same restyle there, which that panel
+edits in turn. A folder named `restyle-<site>` that is not a restyle (its
+`restyle.css` is missing or does not begin with the panel's line) is never
+written to or deleted: the panel says it is in the way.
 
 ## What a mod is trusted with
 

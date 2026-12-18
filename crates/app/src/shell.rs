@@ -127,6 +127,8 @@ mod folders;
 mod importing;
 mod invoking;
 mod logins;
+mod reader;
+mod restyle;
 mod spaces;
 mod switching;
 
@@ -604,6 +606,10 @@ pub struct Shell {
     archiving: archiving::Archiving,
     /// What the window offers of saved logins over its pages.
     logins: logins::Logins,
+    /// The restyle panel, while it is open.
+    restyling: restyle::Restyling,
+    /// Which pages have an article, and which show it in reader view.
+    reading: reader::Reading,
     /// The views mods add to the sidebar.
     mod_views: Entity<ModViews>,
     /// The views mods add to the new tab page.
@@ -878,6 +884,8 @@ impl Shell {
             media: media::WindowMedia::default(),
             archiving: archiving::Archiving::default(),
             logins: logins::Logins::default(),
+            restyling: restyle::Restyling::default(),
+            reading: reader::Reading::default(),
         };
         if shell.session.active().is_none() || shell.session.is_private() {
             // Nothing to come back to, or nothing but the pinned tabs of a
@@ -1060,10 +1068,15 @@ impl Shell {
                 // put away already was over the peek, and goes first.
                 let over =
                     panel.is_some() || downloads_were_open || menu_was_open || self.bar.is_some();
-                if let (false, Some(peek)) = (over, self.peek_in_view()) {
-                    self.close_tab(peek);
+                match (over, self.peek_in_view()) {
+                    (false, Some(peek)) => self.close_tab(peek),
+                    // Then the restyle panel over the page.
+                    (false, None) if self.is_restyling() => self.close_restyle(),
+                    _ => {}
                 }
             }
+            Command::RestyleSite => self.toggle_restyle(cx),
+            Command::ReaderView => self.toggle_reader(cx),
             Command::KeepPeek => {
                 if let Some(peek) = self.peek_in_view() {
                     self.session.keep(peek);
@@ -1686,6 +1699,8 @@ impl Shell {
         {
             self.pages.mark_started(tab);
         }
+        self.restyle_page_event(tab, &event);
+        self.reader_page_event(tab, &event, cx);
         if self.login_event(tab, private, &event, window, cx) {
             return;
         }
@@ -3794,6 +3809,8 @@ impl Render for Shell {
         let login_list = self.login_list(window, cx);
 
         let shell = cx.weak_entity();
+        // The restyle panel stands where the find bar does, when it is not.
+        let restyle_panel = std::cell::RefCell::new(self.restyle_floating(shell.clone(), cx));
         let on_prompt: permission_prompt::BoundsHandler = Rc::new({
             let shell = shell.clone();
             move |bounds, window, cx| {
@@ -4064,10 +4081,17 @@ impl Render for Shell {
                 pending,
                 progress: tab.is_loading().then(|| tab.progress()),
                 notice,
-                floating: (find_shown > 0. && self.find_last == Some(tab.id())).then(|| Floating {
-                    element: self.find_bar.clone().into_any_element(),
-                    shown: find_shown,
-                }),
+                floating: (find_shown > 0. && self.find_last == Some(tab.id()))
+                    .then(|| Floating {
+                        element: self.find_bar.clone().into_any_element(),
+                        shown: find_shown,
+                    })
+                    .or_else(|| {
+                        let panel = restyle_panel
+                            .borrow_mut()
+                            .take_if(|(over, _)| *over == tab.id());
+                        panel.map(|(_, panel)| panel)
+                    }),
                 asking: self
                     .asked_last
                     .as_ref()
@@ -4281,7 +4305,8 @@ impl Render for Shell {
             keymap,
             on_intent.clone(),
         )
-        .trusted_anyway(in_view.is_some_and(|tab| shared.is_trusted_anyway(tab.url())));
+        .trusted_anyway(in_view.is_some_and(|tab| shared.is_trusted_anyway(tab.url())))
+        .reader(in_view.and_then(|tab| self.reader_offered(tab.id())));
         // The downloads have their button once there is one, or when asked for.
         let downloads = (!shared.downloads().is_empty() || self.downloads_open).then(|| {
             DownloadsButton::new(

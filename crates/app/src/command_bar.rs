@@ -400,5 +400,7 @@ fn command_icon(command: Command) -> IconName {
         Command::ToggleChat => IconName::Sparkle,
         Command::ShowPrivacyReport => IconName::ChartBar,
         Command::RestartInSafeMode => IconName::Warning,
+        Command::RestyleSite => IconName::PaintBrush,
+        Command::ReaderView => IconName::Article,
     }
 }

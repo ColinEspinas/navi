@@ -45,6 +45,7 @@ mod mods_watch;
 mod navigation;
 mod new_tab_page;
 mod page_area;
+mod page_calls;
 mod page_menu;
 mod pages;
 mod password_prompt;
@@ -56,6 +57,8 @@ mod privacy_report_page;
 mod profile;
 mod profile_mods;
 mod quitting;
+mod reader;
+mod restyle_panel;
 mod safe_mode;
 mod search_suggestions;
 mod setting_row;
@@ -358,9 +361,15 @@ async fn drive_engine(
                 Some(Event::Answered(fetch, result)) => {
                     cx.update(|cx| mod_view::answered(fetch, result, cx));
                 }
-                // Only the tools of AI agents call the developer tools.
+                // The tools of AI agents call the developer tools, and so
+                // do the restyle panel and reader view, under numbers of
+                // their own.
                 Some(Event::DevToolsAnswered(call, result)) => {
-                    agent::driver::answered(call, result);
+                    if page_calls::is_ours(call) {
+                        page_calls::answered(call, result);
+                    } else {
+                        agent::driver::answered(call, result);
+                    }
                 }
                 None => break,
             },

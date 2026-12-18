@@ -131,6 +131,10 @@ _Avoid_: mini player, now playing, media controls
 A video of a page shown in a small window of its own, over the other windows, while the page goes on behind. A page asks for it, or the user does with the command; with the setting on, a video that plays goes there when its tab is left.
 _Avoid_: PiP window, floating video, popout
 
+**Reader view**:
+A page's article shown alone over the page, set for reading: its title, author, text and pictures, in the font, size, width and colours the user chose, which hold for every page. It is offered for a page that has an article. The address and the history stay the page's; leaving the page leaves it.
+_Avoid_: reader mode, reading mode, distraction-free view
+
 **Stopped page**:
 A page that no longer works though its tab is open: something went wrong in it, it ran out of memory, or it was ended from outside the browser. It shows nothing until it loads again; the page area says what happened in its place.
 _Avoid_: crashed tab, sad tab, dead page
@@ -343,6 +347,10 @@ _Avoid_: assistant, copilot, sidekick, AI panel
 **Shared tab**:
 A **Tab** whose page went with a message of the **Chat**: read as the tools read it, and listed under the message. Never a **Private tab**.
 _Avoid_: context, attachment
+
+**Restyle**:
+A **Site mod** made without code, in the restyle panel over the page: the parts of the site the user hid, its colours, its font and size, and CSS of their own. The browser writes it into the user's mods folder at each change, as the mod `restyle-<site>`, which is listed, turned off and shared as any mod is. A part it hides is the user's choice, never a **Hidden part**, which is the blocker's.
+_Avoid_: boost, theme, skin, user style
 
 ### Keeping it current
 
