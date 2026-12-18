@@ -4,7 +4,9 @@
 //! a page for each tab that is to have one, the active one visible, in the
 //! part of the window the shell gives it, with those of the other tabs of
 //! its split beside it, each at its place. The page of a peek is shown above
-//! them, in a place of its own.
+//! them, in a place of its own. The page of the web panel open beside them
+//! is at a place of its own too, past theirs: it is no tab's, and the
+//! session knows nothing of it.
 
 use browser_core::{
     Session, TabId,
@@ -57,7 +59,15 @@ pub struct Pages {
     /// for each thing it may have there.
     overlays: [Option<Overlay>; Over::COUNT],
     inert: bool,
+    /// The pages of the web panels, by the id drawn for each.
+    panels: HashSet<TabId>,
+    /// The one shown beside the page, at [`PANEL_PLACE`].
+    panel: Option<TabId>,
 }
+
+/// The place of the page area the page of a web panel is shown at: past
+/// all those a split can have.
+pub const PANEL_PLACE: usize = 16;
 
 /// What the shell may have over a page that wants the pointer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,6 +132,8 @@ impl Pages {
             corners: Corners::default(),
             overlays: [None; Over::COUNT],
             inert: false,
+            panels: HashSet::new(),
+            panel: None,
         }
     }
 
@@ -157,9 +169,14 @@ impl Pages {
                     self.started.remove(tab);
                     self.backgrounds.remove(tab);
                 }
-                PageOp::Show { tabs } => self
+                PageOp::Show { tabs } => self.engine.show_pages(
+                    self.host,
+                    self.with_panel(tabs.iter().map(|tab| tab.map(page_of)).collect()),
+                ),
+                // The panel beside the page stays.
+                PageOp::HideAll if self.panel.is_some() => self
                     .engine
-                    .show_pages(self.host, tabs.iter().map(|tab| tab.map(page_of)).collect()),
+                    .show_pages(self.host, self.with_panel(Vec::new())),
                 PageOp::HideAll => self.engine.hide_pages(self.host),
                 PageOp::ShowAbove { tab } => {
                     // Not where the last one was: it is seen once the shell
@@ -211,10 +228,59 @@ impl Pages {
         self.engine.move_page(page_of(tab), self.host);
     }
 
+    /// The pages to show at the places of the page area, `shown` and the
+    /// web panel's.
+    fn with_panel(&self, mut shown: Vec<Option<PageId>>) -> Vec<Option<PageId>> {
+        if let Some(panel) = self.panel {
+            shown.resize(PANEL_PLACE, None);
+            shown.push(Some(page_of(panel)));
+        }
+        shown
+    }
+
+    /// Makes a page for a web panel, under the id `page` drawn for it,
+    /// and loads `url` in it. It keeps what sites store as tabs do, and is
+    /// not seen until [`Pages::show_panel`].
+    pub fn open_panel(&mut self, page: TabId, url: &str) {
+        if self.panels.insert(page) {
+            self.engine
+                .open_page(page_of(page), self.host, url, Storage::Profile);
+        }
+    }
+
+    /// Closes the page of a web panel.
+    pub fn close_panel(&mut self, page: TabId) {
+        if self.panel == Some(page) {
+            self.show_panel(None);
+        }
+        if self.panels.remove(&page) {
+            self.engine.close_page(page_of(page));
+            self.views.remove(&page);
+            self.backgrounds.remove(&page);
+        }
+    }
+
+    /// Shows the page of a web panel beside the page, or none.
+    pub fn show_panel(&mut self, page: Option<TabId>) {
+        let page = page.filter(|page| self.panels.contains(page));
+        if self.panel == page {
+            return;
+        }
+        self.panel = page;
+        if page.is_none() {
+            self.set_area(PANEL_PLACE, None, 1.);
+        }
+        let shown = self.live.shown.iter().map(|tab| tab.map(page_of)).collect();
+        match self.with_panel(shown) {
+            shown if shown.is_empty() => self.engine.hide_pages(self.host),
+            shown => self.engine.show_pages(self.host, shown),
+        }
+    }
+
     /// Puts in the window the views of the pages that have one and are
     /// not there yet. To be called after [`Pages::sync`].
     pub fn attach_views(&mut self, window: &mut Window, cx: &mut App) {
-        for tab in &self.live.open {
+        for tab in self.live.open.iter().chain(&self.panels) {
             if self.views.contains_key(tab) {
                 continue;
             }
@@ -337,15 +403,23 @@ impl Pages {
     /// Whether the engine holds a page of `tab` for this window: open for a
     /// tab, or kept for its downloads.
     pub fn holds(&self, tab: TabId) -> bool {
-        self.live.open.contains(&tab) || self.outliving.contains(&tab)
+        self.live.open.contains(&tab) || self.outliving.contains(&tab) || self.panels.contains(&tab)
     }
 
     /// Closes every page this window holds, as it closes: those kept for
     /// their downloads stop them.
     pub fn close_all(&mut self) {
-        for tab in self.live.open.iter().chain(&self.outliving) {
+        for tab in self
+            .live
+            .open
+            .iter()
+            .chain(&self.outliving)
+            .chain(&self.panels)
+        {
             self.engine.close_page(page_of(*tab));
         }
+        self.panels.clear();
+        self.panel = None;
         self.outliving.clear();
         self.downloading.clear();
         self.live = LivePages::default();
@@ -378,7 +452,8 @@ impl Pages {
     /// The page area has `count` places from now on: those past them have
     /// no area, so that a page put there later is not seen where one was.
     pub fn keep_places(&mut self, count: usize) {
-        for place in count..self.areas.len() {
+        // The web panel's is not one of them.
+        for place in (count..self.areas.len()).filter(|place| *place != PANEL_PLACE) {
             self.set_area(place, None, 1.);
         }
     }
@@ -435,6 +510,8 @@ impl Pages {
         let place = self.live.shown.iter().position(|shown| *shown == Some(tab));
         let origin = if self.live.above == Some(tab) {
             self.above_origin
+        } else if self.panel == Some(tab) {
+            self.origins.get(PANEL_PLACE).copied().unwrap_or_default()
         } else {
             place
                 .and_then(|place| self.origins.get(place))

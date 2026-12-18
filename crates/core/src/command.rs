@@ -152,6 +152,8 @@ pub enum Command {
     ShowAllDownloads,
     /// Opens the chat with Claude beside the page, or puts it away.
     ToggleChat,
+    /// Keeps the site of the page in view as a web panel, and opens it.
+    AddWebPanel,
     /// Quits, and starts again with none of the user's mods and none of
     /// their changes to the keys, until the next normal start.
     RestartInSafeMode,
@@ -229,6 +231,7 @@ impl Command {
         Command::AddMod,
         Command::ShowPrivacyReport,
         Command::ToggleChat,
+        Command::AddWebPanel,
         Command::OpenSettings,
         Command::ShowCommands,
         Command::RestartInSafeMode,
@@ -321,6 +324,7 @@ impl Command {
             Command::ShowPrivacyReport => "Privacy report",
             Command::ShowAllDownloads => "All downloads",
             Command::ToggleChat => "Chat with Claude",
+            Command::AddWebPanel => "Add this site as a panel",
             Command::RestartInSafeMode => "Restart in safe mode",
             Command::RestyleSite => "Restyle this site",
             Command::ReaderView => "Reader view",

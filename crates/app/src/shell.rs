@@ -132,6 +132,7 @@ mod reader;
 mod restyle;
 mod spaces;
 mod switching;
+mod web_panels;
 
 /// How many places to go the command bar offers.
 const SUGGESTIONS: usize = 7;
@@ -424,6 +425,8 @@ enum About {
     Spaces,
     /// A folder of the pinned tabs.
     Folder(browser_core::FolderId),
+    /// A web panel, by its id in the list.
+    WebPanel(u64),
 }
 
 /// The keys shown next to the commands of the command bar: for each
@@ -447,7 +450,7 @@ impl Menu {
     fn tab(&self) -> Option<TabId> {
         match self.about {
             About::Tab(tab) | About::Page(tab) => Some(tab),
-            About::Field(_) | About::Spaces | About::Folder(_) => None,
+            About::Field(_) | About::Spaces | About::Folder(_) | About::WebPanel(_) => None,
         }
     }
 
@@ -620,6 +623,8 @@ pub struct Shell {
     layout_views: layout_views::LayoutViews,
     /// What the window keeps of being a mini window, when it is one.
     mini: mini::Mini,
+    /// The web panels beside the page.
+    web_panels: web_panels::WebPanelsUi,
 }
 
 impl Shell {
@@ -894,6 +899,7 @@ impl Shell {
             restyling: restyle::Restyling::default(),
             reading: reader::Reading::default(),
             mini: mini::Mini::new(kind),
+            web_panels: web_panels::WebPanelsUi::default(),
         };
         if shell.session.active().is_none() || kind != WindowKind::Main {
             // Nothing to come back to, or nothing but the pinned tabs of a
@@ -1051,6 +1057,10 @@ impl Shell {
                     .update(cx, |page, cx| page.open_adding(window, cx));
             }
             Command::ShowPrivacyReport => self.show(BuiltIn::PrivacyReport),
+            Command::AddWebPanel => {
+                self.bar = None;
+                return self.add_web_panel_in_view(window, cx);
+            }
             Command::ToggleChat => {
                 self.bar = None;
                 self.toggle_chat(window, cx);
@@ -1428,6 +1438,9 @@ impl Shell {
                     Some((About::Folder(folder), action)) => {
                         return self.take_on_folder(folder, action, window, cx);
                     }
+                    Some((About::WebPanel(panel), action)) => {
+                        return self.take_on_web_panel(panel, action, window, cx);
+                    }
                     Some((About::Field(_) | About::Spaces, _)) | None => {}
                 }
             }
@@ -1695,6 +1708,10 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let tab = pages::tab_of(page);
+        // A web panel's page is no tab's.
+        if self.web_panel_event(tab, &event, window, cx) {
+            return;
+        }
         // The last words of a page whose tab was closed, or went to a
         // built-in page, are not heard.
         let private = self.session.tab(tab).is_some_and(|tab| tab.is_private());
@@ -2297,6 +2314,7 @@ impl Shell {
             About::Field(_) => false,
             About::Spaces => self.bar.is_some(),
             About::Folder(folder) => self.bar.is_some() || self.session.folder(folder).is_none(),
+            About::WebPanel(panel) => self.bar.is_some() || self.web_panel_gone(panel, cx),
         });
         if gone {
             self.menu = None;
@@ -3048,6 +3066,9 @@ impl Shell {
             Action::PinHere => self.session.pin_here(tab),
             // Offered by the menu of a folder only.
             Action::RenameFolder | Action::DeleteFolder => {}
+            Action::AddAsPanel => return self.add_web_panel_of(tab, window, cx),
+            // Offered by the menu of a web panel only.
+            Action::ShiftPanel { .. } | Action::PanelMobile(_) | Action::RemovePanel => {}
             Action::SplitWith => return self.split_with(tab, window, cx),
             Action::Unsplit => {
                 self.session.unsplit(tab);
@@ -4558,6 +4579,8 @@ impl Render for Shell {
                 .into_any_element()
         };
         let layout = if whole {
+            // No panel is beside a page that has the whole window.
+            self.web_panel_column(false, window, cx);
             div().flex().size_full().child(page)
         } else if self.mini.is_on() {
             div()
@@ -4565,14 +4588,18 @@ impl Render for Shell {
                 .size_full()
                 .child(self.mini_layout(page, window, cx))
         } else {
+            let panel = self.web_panel_column(true, window, cx);
             let chat = self.chat_column(window, cx);
+            let strip = self.web_panel_strip(cx);
             let page_row = div()
                 .flex()
                 .flex_1()
                 .min_h_0()
                 .when(docked != Some(Side::Left), |row| row.child(gutter()))
                 .child(page)
+                .children(panel)
                 .children(chat)
+                .children(strip)
                 .when(docked != Some(Side::Right), |row| row.child(gutter()));
             // A bar at the top that hides leaves a strip along the top, the
             // one that brings it.

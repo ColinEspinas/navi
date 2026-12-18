@@ -11,6 +11,7 @@ use crate::mods::{Mods, Switched};
 use crate::reader::ReaderLook;
 use crate::recent_tabs::CtrlTab;
 use crate::sleep::SleepAfter;
+use crate::web_panels::WebPanels;
 use crate::{
     KeyChanges,
     address::{self, SearchEngine},
@@ -66,6 +67,9 @@ pub struct Settings {
     /// How wide the user made the chat beside the page, in pixels: its own
     /// width when they never did.
     pub chat_width: Option<u16>,
+    /// The sites kept as panels beside the page, and how wide their
+    /// column is.
+    pub web_panels: WebPanels,
     /// Whether the browser starts with the tabs of the last time. The
     /// pinned ones come back either way.
     pub restore_tabs: bool,
@@ -149,6 +153,7 @@ impl Default for Settings {
             address_on_top: false,
             sidebar_width: None,
             chat_width: None,
+            web_panels: WebPanels::default(),
             restore_tabs: true,
             links_from_apps: LinksFromApps::default(),
             blocking: true,

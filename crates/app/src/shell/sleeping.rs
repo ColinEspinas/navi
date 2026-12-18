@@ -130,7 +130,7 @@ impl Sleeping {
 /// A debug build takes it in seconds from `BROWSER_SLEEP_AFTER`, when the
 /// settings do not say never: tabs are seen going to sleep without waiting
 /// for it.
-fn sleep_after(settings: &Settings) -> Option<Duration> {
+pub(super) fn sleep_after(settings: &Settings) -> Option<Duration> {
     let after = settings.sleep_tabs_after.duration()?;
     #[cfg(debug_assertions)]
     if let Some(seconds) = std::env::var("BROWSER_SLEEP_AFTER")

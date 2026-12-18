@@ -87,6 +87,12 @@ impl TabIds {
     fn next(&self) -> TabId {
         TabId(self.0.fetch_add(1, Ordering::Relaxed) + 1)
     }
+
+    /// An id for a page that is no tab's, as a web panel's: the engine
+    /// tells it from every tab's page.
+    pub fn draw(&self) -> TabId {
+        self.next()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

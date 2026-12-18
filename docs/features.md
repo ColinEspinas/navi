@@ -142,6 +142,23 @@ version see the [README](../README.md); for how it is built, see
   the list, where it is let go, or from its menu ("Remove from
   favorites"), which puts it in the space shown after the pinned tabs. A
   private tab is never one, and a private window shows none.
+- Web panels, as Vivaldi's and Edge's: a site kept at hand beside the
+  page, whatever tab is in view. "Add this site as a panel" in the command
+  bar, "Add as panel" in a tab's menu, or the **+** under the panels adds
+  the page in view. The panels' icons stand in a narrow strip on the right
+  of the page; pressing one opens its panel in a column beside the page
+  (400 pixels wide until its edge is dragged, from 320 to 720, the width
+  kept for every panel; a double click on the edge puts it back), and
+  pressing it again puts it away. The column has the page's icon and
+  title, **Back**, **Reload**, **Open in new tab** and **Close panel**.
+  Put away, the panel's page stays as it was, and sleeps after the time
+  tabs sleep after unless it plays sound. Each icon's menu moves it up or
+  down, has it ask sites for their mobile version ("Use mobile version"),
+  or removes it. A link the panel opens in a new tab opens as a tab of the
+  window; what a panel's page would ask the user (permissions, dialogs,
+  sign-ins) is refused. The panels are kept in the profile, and the chat
+  with Claude opens beside an open panel. A private window and a mini
+  window show none.
 - Separate spaces: the card of a space (new, or its mark's "Rename space")
   has a switch, "Separate sign-ins": what sites store for that space's tabs
   (cookies, site data, the cache) is then its own, so a site can be signed

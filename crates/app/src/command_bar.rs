@@ -345,6 +345,7 @@ fn command_icon(command: Command) -> IconName {
         Command::NewPrivateWindow => IconName::AppWindow,
         Command::NewMiniWindow => IconName::Browsers,
         Command::OpenInSpace => IconName::ArrowsOutSimple,
+        Command::AddWebPanel => IconName::SidebarSimple,
         Command::CloseTab => IconName::X,
         Command::ReopenClosedTab => IconName::ArrowCounterClockwise,
         Command::NextTab => IconName::CaretRight,
