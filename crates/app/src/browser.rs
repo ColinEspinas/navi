@@ -237,6 +237,8 @@ pub struct Browser {
     app_icons: HashMap<AppId, Arc<Image>>,
     /// The AI tools that reach the browser through `navi mcp`.
     agent: crate::agent::Agent,
+    /// The user's notes, which every window shows.
+    notes: Entity<crate::notes::NotesStore>,
 }
 
 impl EventEmitter<BrowserEvent> for Browser {}
@@ -306,6 +308,7 @@ impl Browser {
         let translations =
             cx.new(|_| Translations::new(engine.clone(), profile.directory().join("translations")));
         let (icons, icons_found) = SiteIcons::open(profile.icons_directory());
+        let notes = cx.new(|_| crate::notes::NotesStore::open(&profile));
         let mut browser = Self {
             _mods_watch: mods_watch,
             history: profile.load_history(),
@@ -351,6 +354,7 @@ impl Browser {
             ended: false,
             app_icons: HashMap::new(),
             agent: crate::agent::Agent::default(),
+            notes,
         };
         browser.give_engine_site_settings();
         browser.hear_notification_clicks(cx);
@@ -383,6 +387,11 @@ impl Browser {
 
     pub fn agent_mut(&mut self) -> &mut crate::agent::Agent {
         &mut self.agent
+    }
+
+    /// The user's notes.
+    pub fn notes(&self) -> &Entity<crate::notes::NotesStore> {
+        &self.notes
     }
 
     pub fn profile(&self) -> &Profile {
@@ -1514,6 +1523,7 @@ impl Browser {
     fn ending(&mut self, cx: &mut Context<Self>) {
         self.keep_partial_downloads();
         self.save();
+        self.notes.update(cx, |notes, _| notes.save_now());
         self.icons.wait(ICONS_WRITTEN_WITHIN);
         self.blocking.read(cx).save();
         if std::mem::take(&mut self.restart_to_update) {

@@ -21,6 +21,8 @@ const FORMER_DATA_DIRECTORY: &str = "Browser";
 
 /// The folder of the profile in the data directory.
 const PROFILE: &str = "profile";
+/// The file the notes are kept in.
+const NOTES: &str = "notes.json";
 /// The engine's log of the run before, beside that of this one.
 const LAST_ENGINE_LOG: &str = "engine.last.log";
 
@@ -248,6 +250,27 @@ impl Profile {
         self.directory.join("apps")
     }
 
+    /// The user's notes, none if there is no file yet. A file that cannot
+    /// be read is set aside under a name of its own, as
+    /// `notes.json.damaged-2`, so that one set aside before is not written
+    /// over: they are the user's writing. `None` if it could not be, and
+    /// is still where the notes are written.
+    pub fn load_notes(&self) -> Option<browser_core::notes::Notes> {
+        let path = self.notes_path();
+        match store::load(&path) {
+            Ok(notes) => Some(notes.unwrap_or_default()),
+            Err(error) => {
+                log::error!("{NOTES} could not be read: {error:#}");
+                set_apart(&path).then(browser_core::notes::Notes::default)
+            }
+        }
+    }
+
+    /// Where the notes are kept: see [`crate::notes`].
+    pub fn notes_path(&self) -> PathBuf {
+        self.directory.join(NOTES)
+    }
+
     pub fn load_settings(&self) -> Settings {
         self.load("settings.json").unwrap_or_default()
     }
@@ -327,6 +350,36 @@ fn set_aside(path: &Path) {
     }
 }
 
+/// Sets `path` aside as [`set_aside`] does, under the first name that
+/// no file has yet, and tells whether it was.
+fn set_apart(path: &Path) -> bool {
+    let free = (1..=999).map(|n| {
+        let mut aside = path.as_os_str().to_owned();
+        aside.push(if n == 1 {
+            ".damaged".to_string()
+        } else {
+            format!(".damaged-{n}")
+        });
+        PathBuf::from(aside)
+    });
+    match free.into_iter().find(|aside| !aside.exists()) {
+        Some(aside) => match std::fs::rename(path, &aside) {
+            Ok(()) => {
+                log::error!("{} was set aside as {}", path.display(), aside.display());
+                true
+            }
+            Err(error) => {
+                log::error!("{} could not be set aside: {error}", path.display());
+                false
+            }
+        },
+        None => {
+            log::error!("{} could not be set aside: no name is free", path.display());
+            false
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -356,6 +409,21 @@ mod tests {
         assert_eq!(profile.kept_storages(), None);
         // Left where it is, for the session to be loaded from.
         assert!(folder.path().join("session.json").is_file());
+    }
+
+    #[test]
+    fn notes_that_cannot_be_read_are_set_aside_without_writing_over_others() {
+        let folder = tempfile::tempdir().expect("folder");
+        let profile = Profile::at(folder.path().to_path_buf(), true).expect("profile");
+        assert_eq!(profile.load_notes().map(|notes| notes.len()), Some(0));
+        for damaged in ["first", "second"] {
+            fs::write(profile.notes_path(), damaged).expect("file");
+            assert_eq!(profile.load_notes().map(|notes| notes.len()), Some(0));
+            assert!(!profile.notes_path().exists());
+        }
+        let aside = |name: &str| fs::read_to_string(folder.path().join(name)).expect("set aside");
+        assert_eq!(aside("notes.json.damaged"), "first");
+        assert_eq!(aside("notes.json.damaged-2"), "second");
     }
 
     #[test]

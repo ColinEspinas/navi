@@ -418,5 +418,9 @@ fn command_icon(command: Command) -> IconName {
         Command::CapturePage => IconName::Camera,
         Command::ShareQrCode => IconName::ShareNetwork,
         Command::ShowWelcome => IconName::RocketLaunch,
+        Command::ToggleNotes => IconName::Notepad,
+        Command::NewNote => IconName::NotePencil,
+        Command::AddPageToNotes => IconName::NotePencil,
+        Command::ExportNotes => IconName::UploadSimple,
     }
 }

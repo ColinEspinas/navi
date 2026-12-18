@@ -121,6 +121,7 @@ impl Shell {
             chat.update(cx, |chat, _| chat.follow(self.chat_here()));
             self.chat_ui.open = true;
             self.chat_ui.has_keys = true;
+            self.notes_ui.let_go_of_keys();
         }
         // The keys go where they now belong.
         self.keyboard = None;
@@ -161,6 +162,7 @@ impl Shell {
             ChatEvent::Pressed => {
                 if !self.chat_ui.has_keys {
                     self.chat_ui.has_keys = true;
+                    self.notes_ui.let_go_of_keys();
                     self.keyboard = None;
                 }
             }

@@ -135,7 +135,10 @@ fn fate(command: Command, peeking: bool, app: bool) -> Fate {
         | Command::NewMiniWindow
         | Command::RestartInSafeMode
         | Command::InstallSiteAsApp
-        | Command::SummarizePeek => Fate::Here,
+        | Command::SummarizePeek
+        // What is added goes in a new note: the window shows no notes.
+        | Command::AddPageToNotes
+        | Command::ExportNotes => Fate::Here,
         Command::DuplicateTab
         | Command::TogglePinned
         | Command::ToggleFavorite
@@ -182,7 +185,9 @@ fn fate(command: Command, peeking: bool, app: bool) -> Fate {
         | Command::ImportFromBrowser
         | Command::ClearBrowsingData
         | Command::ShowApps
-        | Command::ShowWelcome => Fate::Main,
+        | Command::ShowWelcome
+        | Command::ToggleNotes
+        | Command::NewNote => Fate::Main,
     }
 }
 

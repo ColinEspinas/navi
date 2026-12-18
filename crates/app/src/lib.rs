@@ -54,6 +54,8 @@ mod mods_page;
 mod mods_watch;
 mod navigation;
 mod new_tab_page;
+mod notes;
+mod notes_panel;
 mod os_apps;
 mod page_area;
 mod page_calls;
