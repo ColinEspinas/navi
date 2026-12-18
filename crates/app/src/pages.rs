@@ -45,13 +45,13 @@ pub struct Pages {
     /// Where each place of the page area is, from the left, as the engine
     /// was told.
     areas: Vec<Option<Rect>>,
-    /// Where the page at each place starts in the window.
-    origins: Vec<Point<Pixels>>,
+    /// Where the page at each place is in the window.
+    placed: Vec<Bounds<Pixels>>,
     /// Where the page shown above the visible one goes, once the shell has
     /// said.
     above: Option<(Rect, Corners)>,
-    /// Where that page starts in the window.
-    above_origin: Point<Pixels>,
+    /// Where that page is in the window.
+    above_placed: Bounds<Pixels>,
     /// How far the corners of the visible pages are rounded, as the engine
     /// was told.
     corners: Corners,
@@ -90,10 +90,14 @@ pub enum Over {
     TabSwitcher,
     /// The restyle panel, over the page's corner.
     Restyle,
+    /// The card of a capture just taken, over the page's corner.
+    Capture,
+    /// The card of the page's QR code, over its corner.
+    QrCode,
 }
 
 impl Over {
-    const COUNT: usize = 12;
+    const COUNT: usize = 14;
 }
 
 /// What a window knew of a page it let go of, for the window that takes
@@ -128,9 +132,9 @@ impl Pages {
             muted: HashSet::new(),
             views: HashMap::new(),
             areas: Vec::new(),
-            origins: Vec::new(),
+            placed: Vec::new(),
             above: None,
-            above_origin: Point::default(),
+            above_placed: Bounds::default(),
             corners: Corners::default(),
             overlays: [None; Over::COUNT],
             inert: false,
@@ -307,6 +311,11 @@ impl Pages {
         self.views.get(&tab).cloned()
     }
 
+    /// The window the pages are in, as the engine knows it.
+    pub fn host(&self) -> HostWindow {
+        self.host
+    }
+
     /// Whether pages leave the mouse to the shell: see [`Pages::set_inert`].
     pub fn is_inert(&self) -> bool {
         self.inert
@@ -440,10 +449,10 @@ impl Pages {
         });
         if self.areas.len() <= place {
             self.areas.resize(place + 1, None);
-            self.origins.resize(place + 1, Point::default());
+            self.placed.resize(place + 1, Bounds::default());
         }
         if let Some(bounds) = bounds {
-            self.origins[place] = bounds.origin;
+            self.placed[place] = bounds;
         }
         if self.areas[place] != area {
             self.areas[place] = area;
@@ -498,7 +507,7 @@ impl Pages {
             (area, corners)
         });
         if let Some((bounds, _)) = place {
-            self.above_origin = bounds.origin;
+            self.above_placed = bounds;
         }
         if self.above != above {
             self.above = above;
@@ -509,18 +518,25 @@ impl Pages {
     /// Where a place of the page of `tab` is in the window: `at` is counted
     /// from the page's top left corner, as the engine tells places.
     pub fn in_window(&self, tab: TabId, at: (i32, i32)) -> Point<Pixels> {
-        let place = self.live.shown.iter().position(|shown| *shown == Some(tab));
-        let origin = if self.live.above == Some(tab) {
-            self.above_origin
-        } else if self.panel == Some(tab) {
-            self.origins.get(PANEL_PLACE).copied().unwrap_or_default()
-        } else {
-            place
-                .and_then(|place| self.origins.get(place))
-                .copied()
-                .unwrap_or_default()
-        };
+        let origin = self.placed_at(tab).unwrap_or_default().origin;
         origin + gpui::point(gpui::px(at.0 as f32), gpui::px(at.1 as f32))
+    }
+
+    /// Where the page of `tab` is in the window, once the shell has said
+    /// where it goes: what the shell draws over the whole of it lies there.
+    pub fn placed_at(&self, tab: TabId) -> Option<Bounds<Pixels>> {
+        if self.live.above == Some(tab) {
+            return Some(self.above_placed);
+        }
+        if self.panel == Some(tab) {
+            return self.placed.get(PANEL_PLACE).copied();
+        }
+        let place = self
+            .live
+            .shown
+            .iter()
+            .position(|shown| *shown == Some(tab))?;
+        self.placed.get(place).copied()
     }
 
     /// While inert, pages leave the mouse to the shell: for when the shell

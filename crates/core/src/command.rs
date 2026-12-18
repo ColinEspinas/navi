@@ -180,6 +180,20 @@ pub enum Command {
     /// Shows the article of the page in view alone, set for reading, or
     /// leaves it.
     ReaderView,
+    /// Translates the page in view into the user's language, on their
+    /// machine, or shows its original.
+    TranslatePage,
+    /// Offers to install the site of the page in view as an app: one that
+    /// opens in a window of its own, from the system's menu of programs.
+    InstallSiteAsApp,
+    /// Shows the installed apps, on a page of their own.
+    ShowApps,
+    /// Keeps the page in view as a picture: an area of it drawn over it,
+    /// what of it is in view, or all of it.
+    CapturePage,
+    /// Shows the address of the page in view as a QR code, to open it on a
+    /// phone.
+    ShareQrCode,
 }
 
 impl Command {
@@ -217,10 +231,13 @@ impl Command {
         Command::EditAddress,
         Command::CopyAddress,
         Command::Print,
+        Command::CapturePage,
+        Command::ShareQrCode,
         Command::FindInPage,
         Command::FindNext,
         Command::FindPrevious,
         Command::ReaderView,
+        Command::TranslatePage,
         Command::RestyleSite,
         Command::ToggleSidebar,
         Command::ToggleFullScreen,
@@ -253,6 +270,8 @@ impl Command {
         Command::ShowPrivacyReport,
         Command::ToggleChat,
         Command::AddWebPanel,
+        Command::InstallSiteAsApp,
+        Command::ShowApps,
         Command::OpenSettings,
         Command::ShowSiteSettings,
         Command::ShowCommands,
@@ -355,6 +374,11 @@ impl Command {
             Command::RestartInSafeMode => "Restart in safe mode",
             Command::RestyleSite => "Restyle this site",
             Command::ReaderView => "Reader view",
+            Command::TranslatePage => "Translate page",
+            Command::InstallSiteAsApp => "Install this site as an app",
+            Command::ShowApps => "Apps",
+            Command::CapturePage => "Capture page",
+            Command::ShareQrCode => "Share as QR code",
         }
     }
 }

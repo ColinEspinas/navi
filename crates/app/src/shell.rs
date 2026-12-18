@@ -126,6 +126,7 @@ use std::{
 };
 
 mod agent;
+mod capturing;
 mod chat;
 mod clearing;
 mod compact;
@@ -133,6 +134,7 @@ mod favorites;
 mod folders;
 mod hovering;
 mod importing;
+mod installed_app;
 mod invoking;
 mod logins;
 mod mini;
@@ -141,6 +143,7 @@ mod restyle;
 mod spaces;
 mod switching;
 mod tab_names;
+mod translation;
 mod web_panels;
 
 /// How many places to go the command bar offers.
@@ -322,6 +325,10 @@ pub enum Intent {
     ResetSiteZoom,
     /// The pointer was pressed outside the site's settings.
     DismissSitePanel,
+    /// Translate the page in view, or show its original, or keep what
+    /// the user says about translating; the button in the address field
+    /// and its panel ask for these.
+    Translation(crate::translate_button::Act),
     /// Start counting what the blocker refuses over.
     ForgetBlockingCounts,
     /// Show another section of the settings.
@@ -403,6 +410,11 @@ pub enum Intent {
     Favorite(FavoriteAsk),
     /// Something about the tabs the archive keeps.
     Archive(ArchiveAsk),
+    /// Open the window of this installed app.
+    OpenApp(browser_core::web_apps::AppId),
+    /// Ask the user whether to uninstall this app, and uninstall it if they
+    /// agree.
+    AskToUninstallApp(browser_core::web_apps::AppId),
 }
 
 pub type IntentHandler = Rc<dyn Fn(Intent, &mut Window, &mut App)>;
@@ -459,6 +471,8 @@ enum About {
     Folder(browser_core::FolderId),
     /// A web panel, by its id in the list.
     WebPanel(u64),
+    /// The installed app of the window.
+    App,
 }
 
 /// The keys shown next to the commands of the command bar: for each
@@ -482,7 +496,11 @@ impl Menu {
     fn tab(&self) -> Option<TabId> {
         match self.about {
             About::Tab(tab) | About::Page(tab) => Some(tab),
-            About::Field(_) | About::Spaces | About::Folder(_) | About::WebPanel(_) => None,
+            About::Field(_)
+            | About::Spaces
+            | About::Folder(_)
+            | About::WebPanel(_)
+            | About::App => None,
         }
     }
 
@@ -543,6 +561,9 @@ pub struct Shell {
     importing: importing::Importing,
     /// The dialogs that clear browsing data and forget a site.
     clearing: clearing::Clearing,
+    /// The card that installs a site as an app, and the question before
+    /// one is uninstalled.
+    installing: installed_app::Installing,
     /// What the command bar lists, while it is open.
     bar: Option<Listing>,
     /// What the search engine suggests for the text in the command bar, for
@@ -654,8 +675,12 @@ pub struct Shell {
     forms: autofill::Forms,
     /// The restyle panel, while it is open.
     restyling: restyle::Restyling,
+    /// What captures the page in view and shares its address.
+    capturing: capturing::Capturing,
     /// Which pages have an article, and which show it in reader view.
     reading: reader::Reading,
+    /// The languages of the pages, and those translated.
+    translating: translation::Translating,
     /// The views mods add to the sidebar.
     mod_views: Entity<ModViews>,
     /// The views mods add to the new tab page.
@@ -687,7 +712,19 @@ impl Shell {
         let private = kind == WindowKind::Private;
         let shared = browser.read(cx);
         let engine = shared.engine().clone();
+        let mut app = None;
         let session = match kind {
+            // An app's window starts where the app does.
+            WindowKind::App(id) => {
+                let (session, window) = installed_app::app_session(
+                    shared.apps().get(id),
+                    shared.app_icon(id),
+                    shared.tab_ids(),
+                    &engine,
+                );
+                app = window;
+                session
+            }
             // A private window starts on a private tab of its own, ready to
             // go somewhere, and a mini window on a tab of its own.
             WindowKind::Private | WindowKind::Mini => {
@@ -879,6 +916,7 @@ impl Shell {
             folders,
             importing,
             clearing: clearing::Clearing::new(),
+            installing: installed_app::Installing::default(),
             pages: Pages::new(engine.clone(), host),
             engine,
             browser,
@@ -951,11 +989,15 @@ impl Shell {
             logins: logins::Logins::default(),
             forms: autofill::Forms::default(),
             restyling: restyle::Restyling::default(),
+            capturing: capturing::Capturing::default(),
             reading: reader::Reading::default(),
-            mini: mini::Mini::new(kind),
+            mini: mini::Mini::new(kind, app),
             web_panels: web_panels::WebPanelsUi::default(),
+            translating: translation::Translating::default(),
         };
-        if shell.session.active().is_none() || kind != WindowKind::Main {
+        if shell.session.active().is_none()
+            || matches!(kind, WindowKind::Private | WindowKind::Mini)
+        {
             // Nothing to come back to, or nothing but the pinned tabs of a
             // user who starts without the others: ready to go somewhere.
             // So is a private window, which comes back to nothing, and a
@@ -1120,6 +1162,12 @@ impl Shell {
                     .update(cx, |page, cx| page.open_adding(window, cx));
             }
             Command::ShowPrivacyReport => self.show(BuiltIn::PrivacyReport),
+            Command::ShowApps => self.show(BuiltIn::Apps),
+            Command::InstallSiteAsApp => {
+                if let Some(tab) = self.session.in_view_id() {
+                    return self.offer_install(tab, window, cx);
+                }
+            }
             Command::AddWebPanel => {
                 self.bar = None;
                 return self.add_web_panel_in_view(window, cx);
@@ -1169,6 +1217,9 @@ impl Shell {
                 let over =
                     panel.is_some() || downloads_were_open || menu_was_open || self.bar.is_some();
                 match (over, self.peek_in_view()) {
+                    // What captures the page in view, or shows its QR
+                    // code, is over the peek too.
+                    (false, _) if self.capture_escaped() => {}
                     (false, Some(peek)) => self.close_tab(peek),
                     // Then the restyle panel over the page.
                     (false, None) if self.is_restyling() => self.close_restyle(),
@@ -1178,7 +1229,10 @@ impl Shell {
                 }
             }
             Command::RestyleSite => self.toggle_restyle(cx),
+            Command::CapturePage => self.start_capture(cx),
+            Command::ShareQrCode => self.toggle_qr_code(cx),
             Command::ReaderView => self.toggle_reader(cx),
+            Command::TranslatePage => self.toggle_translation(cx),
             Command::KeepPeek => {
                 if let Some(peek) = self.peek_in_view() {
                     self.session.keep(peek);
@@ -1386,6 +1440,7 @@ impl Shell {
                 });
             }
             Intent::ClearSiteData => self.clear_site_data_in_view(cx),
+            Intent::Translation(act) => self.translation_act(act, cx),
             Intent::CheckForUpdates => self
                 .browser
                 .update(cx, |browser, cx| browser.check_for_updates(cx)),
@@ -1546,6 +1601,7 @@ impl Shell {
                     Some((About::WebPanel(panel), action)) => {
                         return self.take_on_web_panel(panel, action, window, cx);
                     }
+                    Some((About::App, action)) => return self.take_on_app(action, window, cx),
                     Some((About::Field(_) | About::Spaces, _)) | None => {}
                 }
             }
@@ -1565,6 +1621,8 @@ impl Shell {
                 .browser
                 .update(cx, |browser, cx| browser.forget_visited(&url, cx)),
             Intent::AskToForget(forgetting) => self.asking_to_forget = Some(forgetting),
+            Intent::OpenApp(id) => self.open_app(id, cx),
+            Intent::AskToUninstallApp(id) => self.installing.ask_to_uninstall(id),
             Intent::ShowSpace(space) => {
                 self.session.show_space(space);
                 self.bar = None;
@@ -1819,7 +1877,9 @@ impl Shell {
     /// tabs or peeks, or the page outlives it in this window, for what it
     /// downloads.
     pub fn has_page_of(&self, tab: TabId) -> bool {
-        self.session.tab(tab).is_some() || self.pages.holds(tab)
+        self.session.tab(tab).is_some()
+            || self.pages.holds(tab)
+            || self.is_translator(pages::page_of(tab))
     }
 
     /// Takes in what a page of this window reports.
@@ -1830,6 +1890,9 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.is_translator(page) {
+            return self.translator_event(event);
+        }
         let tab = pages::tab_of(page);
         // A web panel's page is no tab's.
         if self.web_panel_event(tab, &event, window, cx) {
@@ -1875,6 +1938,7 @@ impl Shell {
         }
         self.restyle_page_event(tab, &event);
         self.reader_page_event(tab, &event, cx);
+        self.translation_page_event(tab, &event, cx);
         if self.login_event(tab, private, &event, window, cx)
             || self.form_event(tab, private, &event, window, cx)
         {
@@ -2453,7 +2517,7 @@ impl Shell {
             About::Page(tab) => self.bar.is_some() || shown != Some(tab),
             // The command bar's own field has a menu as any other has.
             About::Field(_) => false,
-            About::Spaces => self.bar.is_some(),
+            About::Spaces | About::App => self.bar.is_some(),
             About::Folder(folder) => self.bar.is_some() || self.session.folder(folder).is_none(),
             About::WebPanel(panel) => self.bar.is_some() || self.web_panel_gone(panel, cx),
         });
@@ -2483,14 +2547,17 @@ impl Shell {
             self.bar.is_some()
                 || self.blocking_panel.is_some()
                 || self.site_panel.is_some()
+                || self.translation_panel_open()
                 || self.downloads_open
                 || self.menu.is_some()
                 || self.spaces.is_open()
                 || self.folders.is_open()
                 || self.importing.is_open()
                 || self.clearing.is_open()
+                || self.installing.is_open()
                 || self.layout_views.overlay.is_some()
                 || self.agent_asking()
+                || self.capturing.is_selecting()
                 || on_dialog,
         );
         self.sync_backdrop(cx);
@@ -2651,6 +2718,7 @@ impl Shell {
                 });
             }
             self.pages.close_all();
+            self.close_translator();
         }
         let handle = self.handle;
         self.browser
@@ -3138,6 +3206,11 @@ impl Shell {
         {
             last.insert(0, tab_menu::sound(self.is_muted(tab)));
         }
+        // Capturing and sharing come before putting to sleep and closing.
+        if let Some(about) = self.session.tab(tab) {
+            let at = groups.len().saturating_sub(1);
+            groups.insert(at, tab_menu::sharing(about));
+        }
         self.menu = Some(Menu {
             about: About::Tab(tab),
             at,
@@ -3239,9 +3312,14 @@ impl Shell {
                 self.rename_tab(tab, at, cx);
             }
             Action::ResetTabName => self.session.reset_tab_name(tab),
+            Action::CaptureTab => self.capture_tab(tab, cx),
+            Action::ShareTabAsQrCode => self.share_tab_as_qr_code(tab, cx),
             // Offered by the menu of a folder only.
             Action::RenameFolder | Action::DeleteFolder => {}
             Action::AddAsPanel => return self.add_web_panel_of(tab, window, cx),
+            Action::InstallAsApp => return self.offer_install(tab, window, cx),
+            // Offered by the menu of an app window only.
+            Action::OpenAppInBrowser | Action::UninstallApp => {}
             // Offered by the menu of a web panel only.
             Action::ShiftPanel { .. } | Action::PanelMobile(_) | Action::RemovePanel => {}
             Action::SplitWith => return self.split_with(tab, window, cx),
@@ -3272,11 +3350,12 @@ impl Shell {
         if self.switching.takes_keys() {
             return Keyboard::Shell;
         }
-        // A question about the spaces, the folders, an import or clearing
-        // is answered before anything else.
+        // A question about the spaces, the folders, an import, an app or
+        // clearing is answered before anything else.
         if self.spaces.is_open()
             || self.folders.is_open()
             || self.importing.is_open()
+            || self.installing.is_open()
             || self.clearing.is_open()
         {
             return Keyboard::Dialog;
@@ -3302,7 +3381,11 @@ impl Shell {
             // those that bring it back.
             // Nor does a page while a tab is carried: Escape puts the tab
             // back, and a page would keep that key to itself.
-            (None, Some(tab)) if tab.has_working_page() && !self.carrying => {
+            // Nor while an area of it is drawn to capture: Escape puts the
+            // layer away.
+            (None, Some(tab))
+                if tab.has_working_page() && !self.carrying && !self.capture_takes_keys() =>
+            {
                 Keyboard::Page(tab.id())
             }
             (None, _) => Keyboard::Shell,
@@ -3354,6 +3437,7 @@ impl Shell {
                 self.spaces.take_keys(window, cx);
                 self.folders.take_keys(window, cx);
                 self.importing.take_keys(window, cx);
+                self.installing.take_keys(window, cx);
             }
             Keyboard::Chat => {
                 self.pages.take_keyboard();
@@ -4482,6 +4566,9 @@ impl Render for Shell {
                 .updates(shared.updating().read(cx).status().clone())
                 .default_browser(shared.is_default_browser())
                 .downloads_remembered(shared.downloads().ended())
+                .translations(crate::settings_page::TranslationReport::of(
+                    shared.translations().read(cx),
+                ))
                 .ai_tools(crate::settings_page::AiTools {
                     setup: crate::agent::setup_line(
                         shared
@@ -4514,6 +4601,17 @@ impl Render for Shell {
                 Content::BuiltIn(self.mods_page.clone().into_any_element())
             }
             Some((tab, Some(BuiltIn::ModPage))) => Content::BuiltIn(self.mod_page(tab.id(), cx)),
+            Some((_, Some(BuiltIn::Apps))) => Content::BuiltIn(
+                crate::apps_page::AppsPage::new(
+                    shared
+                        .apps()
+                        .iter()
+                        .map(|app| (app.clone(), shared.app_icon(app.id)))
+                        .collect(),
+                    on_intent.clone(),
+                )
+                .into_any_element(),
+            ),
             Some((_, Some(BuiltIn::PrivacyReport))) => Content::BuiltIn(
                 PrivacyReportPage::new(
                     shared.settings(),
@@ -4607,7 +4705,8 @@ impl Render for Shell {
                     .unwrap_or(1.),
                 on_intent.clone(),
             )
-        }));
+        }))
+        .translate(in_view.and_then(|tab| self.translate_here(tab, cx)));
         // The downloads have their button once there is one, or when asked for.
         let downloads = (!shared.downloads().is_empty() || self.downloads_open).then(|| {
             DownloadsButton::new(
@@ -4921,6 +5020,7 @@ impl Render for Shell {
             _ => (None, None),
         };
         let tab_switcher = self.tab_switcher(cx);
+        let capture_layers = self.capture_layers(shell.clone(), window, cx);
         // No background of its own: where the page shows, nothing is drawn.
         div()
             .id("shell")
@@ -4949,6 +5049,7 @@ impl Render for Shell {
             .child(self.tab_name_card(cx))
             .child(self.import_dialog(cx))
             .child(self.clearing_dialogs(cx))
+            .children(self.install_dialogs(cx))
             // What AI tools do: the bar while one acts, the question before.
             .children(agent_bar)
             .child(agent_dialog)
@@ -4957,6 +5058,8 @@ impl Render for Shell {
             // Under the field the user is in, over the page.
             .children(login_list)
             .children(autofill_list)
+            // What captures the page in view, and its QR code.
+            .children(capture_layers)
             // Drawn after everything else, so over it, and kept inside the
             // window: a menu asked for near an edge opens inward.
             .children(

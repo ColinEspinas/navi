@@ -18,6 +18,7 @@ mod choices;
 mod group;
 mod saved;
 mod shortcuts;
+mod translation;
 
 use crate::{
     blocking::{Blocking, Status},
@@ -57,6 +58,7 @@ use group::Group;
 
 pub use ai_tools::AiTools;
 use std::{rc::Rc, sync::Arc};
+pub use translation::TranslationReport;
 
 const SELECT_WIDTH: f32 = 176.;
 /// The list of sections, as wide as the sidebar's rows need for their names.
@@ -186,6 +188,8 @@ pub struct SettingsPage {
     base_keymap: Keymap,
     /// What is said of the AI tools that may control the browser.
     ai_tools: AiTools,
+    /// The models kept for translating pages.
+    translations: TranslationReport,
     on_intent: IntentHandler,
 }
 
@@ -294,6 +298,7 @@ impl SettingsPage {
             keymap: keymap.clone(),
             base_keymap: keymap.clone(),
             ai_tools: AiTools::default(),
+            translations: TranslationReport::default(),
             on_intent,
         }
     }
@@ -541,6 +546,7 @@ impl SettingsPage {
                     languages,
                 )],
             ),
+            self.translation_card(),
         ]
     }
 
@@ -1310,6 +1316,25 @@ impl SettingsPage {
         ]);
         cards
     }
+
+    /// The way to the list of the installed apps.
+    fn apps_card(&self) -> AnyElement {
+        let on_intent = self.on_intent.clone();
+        card(
+            Group::new().title("Apps"),
+            vec![SettingRow::new(
+                "Installed apps",
+                "Sites that open in their own window.",
+                Button::new("open-apps")
+                    .label("Open")
+                    .size(ButtonSize::Sm)
+                    .shape(Shape::Rounded)
+                    .on_click(move |_, window, cx| {
+                        on_intent(Intent::Run(Command::ShowApps), window, cx)
+                    }),
+            )],
+        )
+    }
 }
 
 impl RenderOnce for SettingsPage {
@@ -1319,6 +1344,7 @@ impl RenderOnce for SettingsPage {
         let cards = match section {
             Section::General => {
                 let mut cards = self.general();
+                cards.push(self.apps_card());
                 cards.push(self.ai_tools_card(window, cx));
                 cards
             }

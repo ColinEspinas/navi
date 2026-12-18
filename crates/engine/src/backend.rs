@@ -16,7 +16,7 @@ use crate::{
     app_link::is_app_link,
     autofill_forms, background, clearing, dev_tools, hiding, keys, languages,
     layout::{Arrangement, Placement},
-    login_forms,
+    links, local_files, login_forms,
     menu_keys::MenuKeys,
     notifications, platform, playing, privacy,
     renderer::RendererSide,
@@ -44,6 +44,10 @@ use std::{
 /// starts afresh at each start.
 pub const LOG: &str = "engine.log";
 
+/// The switch the browser is started with to open an installed app, as
+/// Chromium writes it without its dashes: see `on_already_running_app_relaunch`.
+const APP_SWITCH: &str = "app";
+
 /// One request of the application, waiting for the next pump.
 #[derive(Debug)]
 pub enum Op {
@@ -57,6 +61,8 @@ pub enum Op {
         host: HostWindow,
         url: String,
         storage: Storage,
+        /// It is never shown and never takes the keyboard.
+        unseen: bool,
     },
     Close(PageId),
     /// Move a page, made already, to another window of the application.
@@ -139,6 +145,8 @@ pub enum Op {
         /// The file the content goes to and the most of it taken, when it
         /// is not held in memory.
         into: Option<(PathBuf, u64)>,
+        /// The user agent the request names, in place of the engine's.
+        user_agent: Option<String>,
     },
     Request {
         id: FetchId,
@@ -425,6 +433,9 @@ struct Page {
     listening: Option<Listening>,
     /// Where the page keeps what sites store.
     storage: Storage,
+    /// A page of the application's own that is never shown: it never
+    /// takes the keyboard, which Chromium gives a page as it loads.
+    unseen: bool,
     /// What the page's keys said about asking for its menu.
     menu_keys: MenuKeys,
     /// The application muted the page.
@@ -1032,7 +1043,8 @@ fn carry_out(op: Op) {
             host,
             url,
             storage,
-        } => open(page, host, &url, storage),
+            unseen,
+        } => open(page, host, &url, storage, unseen),
         Op::Close(page) => {
             playing::forget(page, true);
             refuse_permissions(|pending| pending.page == page);
@@ -1345,7 +1357,12 @@ fn carry_out(op: Op) {
         Op::BlockThirdPartyCookies(block) => privacy::block_third_party_cookies(block),
         Op::LookUpNames(lookup) => privacy::look_up_names(&lookup),
         Op::CheckSpellingIn(spelled) => languages::check_spelling_in(&spelled),
-        Op::Fetch { id, url, into } => fetch(id, &url, into),
+        Op::Fetch {
+            id,
+            url,
+            into,
+            user_agent,
+        } => fetch(id, &url, into, user_agent.as_deref()),
         Op::Request { id, request } => send_request(id, request, false),
         Op::Stream { id, request } => send_request(id, request, true),
         Op::CancelFetch(id) => {
@@ -1474,7 +1491,7 @@ fn carry_out(op: Op) {
     }
 }
 
-fn open(page: PageId, host: HostWindow, url: &str, storage: Storage) {
+fn open(page: PageId, host: HostWindow, url: &str, storage: Storage, unseen: bool) {
     // A page told which colour scheme the user prefers is told once it is
     // created, and its first document must not come before: a site that
     // reads the preference once, as it starts, would keep the system's.
@@ -1508,6 +1525,7 @@ fn open(page: PageId, host: HostWindow, url: &str, storage: Storage) {
                 quietly: false,
                 listening: None,
                 storage,
+                unseen,
                 menu_keys: MenuKeys::default(),
                 muted: false,
             },
@@ -1670,7 +1688,7 @@ fn heard(page: PageId, browser: Option<&mut Browser>, message: &[u8]) -> bool {
 
 /// Starts fetching `url` for the application, into a file when one is
 /// named with the most bytes it may take.
-fn fetch(id: FetchId, url: &str, into: Option<(PathBuf, u64)>) {
+fn fetch(id: FetchId, url: &str, into: Option<(PathBuf, u64)>, user_agent: Option<&str>) {
     let saved = into.is_some();
     let failed = move || {
         send(if saved {
@@ -1684,6 +1702,11 @@ fn fetch(id: FetchId, url: &str, into: Option<(PathBuf, u64)>) {
     };
     request.set_url(Some(&CefString::from(url)));
     request.set_method(Some(&CefString::from("GET")));
+    if let Some(user_agent) = user_agent {
+        let mut headers = CefStringMultimap::new();
+        headers.append("User-Agent", user_agent);
+        request.set_header_map(Some(&mut headers));
+    }
     // Neither read from the cache the pages use nor written to it: what the
     // browser asks for itself leaves no trace there.
     request.set_flags(sys::cef_urlrequest_flags_t::UR_FLAG_DISABLE_CACHE.0 as c_int);
@@ -2487,10 +2510,22 @@ wrap_browser_process_handler! {
             _current_directory: Option<&CefString>,
         ) -> std::os::raw::c_int {
             let mut arguments = CefStringList::new();
+            // The one switch the application starts with: the installed app
+            // to open, as `--app <id>` or `--app=<id>`, told before the rest
+            // as it was written.
+            let mut app = Vec::new();
             if let Some(command_line) = command_line {
                 command_line.arguments(Some(&mut arguments));
+                let switch = CefString::from(APP_SWITCH);
+                if command_line.has_switch(Some(&switch)) != 0 {
+                    app.push(format!("--{APP_SWITCH}"));
+                    let value = CefString::from(&command_line.switch_value(Some(&switch))).to_string();
+                    if !value.is_empty() {
+                        app.push(value);
+                    }
+                }
             }
-            let arguments: Vec<String> = arguments.into_iter().collect();
+            let arguments: Vec<String> = app.into_iter().chain(arguments).collect();
             log::debug!("started again, with {arguments:?}");
             send(Event::Launched { arguments });
             1
@@ -2688,6 +2723,11 @@ wrap_focus_handler! {
     }
 
     impl FocusHandler {
+        /// A page that is never shown is kept from the keyboard.
+        fn on_set_focus(&self, _browser: Option<&mut Browser>, _source: FocusSource) -> c_int {
+            state(|state| state.pages.get(&self.page).is_some_and(|page| page.unseen)).into()
+        }
+
         /// The page has the keyboard. That is news when the application
         /// did not give it: the user pressed in the page. Not when the
         /// application is about to give the keyboard somewhere. Nor when
@@ -4677,6 +4717,12 @@ wrap_request_handler! {
             _disable_default_handling: Option<&mut c_int>,
         ) -> Option<ResourceRequestHandler> {
             let request = request?;
+            // A page of the browser's own loads its own files.
+            if let Some(local) =
+                local_files::handler_for(self.page, &CefString::from(&request.url()).to_string())
+            {
+                return Some(local);
+            }
             // A page that could not be had over HTTPS is not had over HTTP
             // either, while pages are kept to HTTPS.
             if request.resource_type() == ResourceType::MAIN_FRAME
@@ -4762,9 +4808,34 @@ wrap_request_handler! {
             // An app link is not the engine's to load: the page stays where
             // it is, and the application hears of the link. So it is when a
             // server sends the page on to one.
-            let url = request
-                .map(|request| CefString::from(&request.url()).to_string())
+            let (url, link) = request
+                .map(|request| {
+                    let url = CefString::from(&request.url()).to_string();
+                    let method = CefString::from(&request.method()).to_string();
+                    // Signed on Windows, unsigned elsewhere: its bits are
+                    // what count.
+                    #[allow(clippy::unnecessary_cast)]
+                    let transition = request.transition_type().get_raw() as u32;
+                    let link = links::is_followed_link(
+                        transition,
+                        &method,
+                        user_gesture != 0,
+                        is_redirect != 0,
+                    );
+                    (url, link)
+                })
                 .unwrap_or_default();
+            let main_frame = frame.as_ref().is_some_and(|frame| frame.is_main() != 0);
+            // A link out of the part of the web the page keeps to is the
+            // application's to open elsewhere.
+            if link && main_frame && links::leads_out(self.page, &url) {
+                log::debug!("{:?} hands a link out", self.page);
+                send_page(self.page, PageEvent::OpenRequested {
+                    url,
+                    background: false,
+                });
+                return 1;
+            }
             if is_app_link(&url) {
                 log::debug!(
                     "{:?} followed an app link (by the user: {}, sent on: {})",
@@ -4778,7 +4849,7 @@ wrap_request_handler! {
                 });
                 return 1;
             }
-            if is_redirect == 0 && frame.is_some_and(|frame| frame.is_main() != 0) {
+            if is_redirect == 0 && main_frame {
                 withdraw_sign_ins(self.page);
             }
             // Nothing is decided here: the page goes where it was sent.

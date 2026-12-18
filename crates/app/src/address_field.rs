@@ -16,6 +16,7 @@ use crate::{
     navigation::shortcut,
     shell::{Intent, IntentHandler},
     site_panel::SitePanel,
+    translate_button::{TranslateButton, TranslateHere},
 };
 use browser_core::{BuiltIn, Command, Keymap, Tab, address};
 use fndn::{
@@ -86,6 +87,8 @@ pub struct AddressField {
     /// The page has an article: `Some(true)` while it shows it alone.
     reader: Option<bool>,
     reader_shortcut: Option<SharedString>,
+    /// The page is in a language the user does not read.
+    translate: Option<TranslateHere>,
     height: f32,
     /// How opaque what is written in it is, and how far it has drifted
     /// towards its start: the sidebar folds over it.
@@ -119,6 +122,7 @@ impl AddressField {
             Some((Some(page @ BuiltIn::Mods), _)) => (IconName::Package, page.title()),
             Some((Some(page @ BuiltIn::PrivacyReport), _)) => (IconName::ChartBar, page.title()),
             Some((Some(page @ BuiltIn::Downloads), _)) => (IconName::DownloadSimple, page.title()),
+            Some((Some(page @ BuiltIn::Apps), _)) => (IconName::Cube, page.title()),
             Some((Some(BuiltIn::ModPage), _)) => (IconName::Package, tab.map_or("", Tab::title)),
             Some((None, url)) => (
                 // No lock where nothing was reached: the address alone
@@ -149,6 +153,7 @@ impl AddressField {
             shortcut: shortcut(keymap, Command::EditAddress),
             reader: None,
             reader_shortcut: shortcut(keymap, Command::ReaderView),
+            translate: None,
             height,
             copy: 1.,
             drift: 0.,
@@ -181,6 +186,13 @@ impl AddressField {
         self
     }
 
+    /// Offers translating the page, which is in a language the user does
+    /// not read, at the end of the field, before reader view.
+    pub fn translate(mut self, translate: Option<TranslateHere>) -> Self {
+        self.translate = translate;
+        self
+    }
+
     /// Fades what is written in the field to `copy` and moves it `drift`
     /// towards its start, as the sidebar that holds it folds.
     pub fn folding(mut self, copy: f32, drift: f32) -> Self {
@@ -203,6 +215,7 @@ impl RenderOnce for AddressField {
             shortcut,
             reader,
             reader_shortcut,
+            translate,
             height,
             copy,
             drift,
@@ -245,6 +258,19 @@ impl RenderOnce for AddressField {
                             on_intent(Intent::Run(Command::ReaderView), window, cx)
                         }),
                 )
+        });
+        // Translating, before reader view: as quiet, its panel dropping to
+        // under the field.
+        let has_after = has_blocker || reader.is_some();
+        let translate = translate.filter(|_| copy > 0.).map(|here| {
+            let drop = px(BUTTON + (height - BUTTON) / 2. + PANEL_GAP);
+            div()
+                .flex_none()
+                .when(!has_after, |translate| {
+                    translate.mr(px((height - BUTTON) / 2.))
+                })
+                .opacity(copy)
+                .child(TranslateButton::new(here, drop, on_intent.clone()))
         });
         let glyph = site_glyph(
             glyph,
@@ -379,6 +405,7 @@ impl RenderOnce for AddressField {
             .bg(mix(colors.inset, colors.hover, hovered))
             .text_color(colors.ink_2)
             .child(address)
+            .children(translate)
             .children(reader)
             .children(button);
 

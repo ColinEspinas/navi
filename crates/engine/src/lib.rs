@@ -72,6 +72,10 @@ mod hiding;
 mod keys;
 mod languages;
 mod layout;
+mod links;
+pub use links::LeadsOut;
+mod local_files;
+pub use local_files::{Answer as LocalAnswer, LocalFile};
 mod login_forms;
 mod logins;
 #[cfg(target_os = "macos")]
@@ -1475,7 +1479,31 @@ impl Engine {
             host,
             url: url.to_string(),
             storage,
+            unseen: false,
         });
+    }
+
+    /// As [`Engine::open_page`], for a page of the application's own that
+    /// works out of sight, such as one that runs a program for it: it is
+    /// never to be shown, and never takes the keyboard.
+    pub fn open_unseen_page(&self, page: PageId, host: HostWindow, url: &str, storage: Storage) {
+        platform::page_opening(page);
+        backend::ask(backend::Op::Open {
+            page,
+            host,
+            url: url.to_string(),
+            storage,
+            unseen: true,
+        });
+    }
+
+    /// Has `page` load what it asks of `origin` from what `answer` gives
+    /// for each path, and not from the network: for a page of the
+    /// browser's own, whose files are on the machine. No other page is
+    /// answered for that origin. It holds until the page is closed; called
+    /// before [`Engine::open_page`], it holds from its first request.
+    pub fn serve_locally(&self, page: PageId, origin: &str, answer: LocalAnswer) {
+        local_files::serve(page, origin, answer);
     }
 
     /// Destroys a page.
@@ -1489,6 +1517,7 @@ impl Engine {
     }
 
     pub fn close_page(&self, page: PageId) {
+        local_files::forget(page);
         backend::ask(backend::Op::Close(page));
     }
 
@@ -1693,6 +1722,15 @@ impl Engine {
 
     pub fn navigate(&self, page: PageId, url: &str) {
         backend::ask(backend::Op::Navigate(page, url.to_string()));
+    }
+
+    /// Has the links the user follows in `page` to an address `leads_out`
+    /// says leads out of it be told as [`PageEvent::OpenRequested`], and not
+    /// followed; with `None`, every link is followed again. It holds for
+    /// the page under this name, opened or not yet: an installed app's
+    /// window hands the links to other sites to the browser.
+    pub fn hand_out_links(&self, page: PageId, leads_out: Option<LeadsOut>) {
+        links::hand_out(page, leads_out);
     }
 
     pub fn go_back(&self, page: PageId) {
@@ -1901,6 +1939,7 @@ impl Engine {
             id,
             url: url.to_string(),
             into: None,
+            user_agent: None,
         });
     }
 
@@ -1940,6 +1979,19 @@ impl Engine {
             id,
             url: url.to_string(),
             into: Some((file.to_path_buf(), limit)),
+            user_agent: None,
+        });
+    }
+
+    /// As [`Engine::fetch_into`], naming `user_agent` instead of the
+    /// engine's: for a server that refuses Chromium's, as Mozilla's
+    /// attachments of Firefox's settings do.
+    pub fn fetch_into_as(&self, id: FetchId, url: &str, user_agent: &str, file: &Path, limit: u64) {
+        backend::ask(backend::Op::Fetch {
+            id,
+            url: url.to_string(),
+            into: Some((file.to_path_buf(), limit)),
+            user_agent: Some(user_agent.to_string()),
         });
     }
 

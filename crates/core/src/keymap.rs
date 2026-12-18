@@ -370,6 +370,7 @@ impl Keymap {
             "cmd-shift-l",
             "cmd-shift-m",
             "cmd-e",
+            "cmd-shift-s",
         ]
         .map(|chord| chord.parse().expect("the standard chords are well formed"))
         .to_vec();
@@ -398,6 +399,7 @@ impl Keymap {
             Chord::new("l", true, true, false),
             Chord::new("m", true, true, false),
             Chord::new("e", true, false, false),
+            Chord::new("s", true, true, false),
         ];
         keymap
     }
@@ -582,6 +584,7 @@ const MAC_KEYS: &[(&str, Command)] = &[
     ("cmd-l", Command::EditAddress),
     ("cmd-shift-c", Command::CopyAddress),
     ("cmd-p", Command::Print),
+    ("cmd-shift-s", Command::CapturePage),
     ("cmd-f", Command::FindInPage),
     ("cmd-g", Command::FindNext),
     ("cmd-shift-g", Command::FindPrevious),
@@ -638,6 +641,7 @@ const PC_KEYS: &[(&str, Command)] = &[
     ("f6", Command::EditAddress),
     ("ctrl-shift-c", Command::CopyAddress),
     ("ctrl-p", Command::Print),
+    ("ctrl-shift-s", Command::CapturePage),
     ("ctrl-f", Command::FindInPage),
     ("f3", Command::FindNext),
     ("shift-f3", Command::FindPrevious),
@@ -1231,6 +1235,13 @@ mod tests {
         Command::RestyleSite,
         // One that deletes, and is asked first.
         Command::ForgetSite,
+        // Neither Chrome nor Firefox teaches one.
+        Command::TranslatePage,
+        // Chrome and Edge have none.
+        Command::InstallSiteAsApp,
+        Command::ShowApps,
+        // Chrome and Edge have none for this one.
+        Command::ShareQrCode,
     ];
 
     #[test]

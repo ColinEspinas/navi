@@ -410,5 +410,10 @@ fn command_icon(command: Command) -> IconName {
         Command::RestartInSafeMode => IconName::Warning,
         Command::RestyleSite => IconName::PaintBrush,
         Command::ReaderView => IconName::Article,
+        Command::TranslatePage => IconName::Translate,
+        Command::InstallSiteAsApp => IconName::Monitor,
+        Command::ShowApps => IconName::Cube,
+        Command::CapturePage => IconName::Camera,
+        Command::ShareQrCode => IconName::ShareNetwork,
     }
 }

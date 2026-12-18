@@ -139,18 +139,21 @@ impl Profile {
     /// when the session cannot be read: nothing is known not to be kept.
     pub fn kept_storages(&self) -> Option<Vec<u64>> {
         // Read here without setting an unreadable file aside: the session
-        // is loaded, and that done, with the window.
-        match store::load::<SessionSnapshot>(&self.directory.join("session.json")) {
-            Ok(snapshot) => Some(
-                snapshot
-                    .iter()
-                    .flat_map(|snapshot| &snapshot.spaces)
-                    .filter_map(|space| space.storage)
-                    .map(|storage| storage.as_u64())
-                    .collect(),
-            ),
-            Err(_) => None,
-        }
+        // is loaded, and that done, with the window. The installed apps
+        // with sign-ins of their own keep theirs too.
+        let session = store::load::<SessionSnapshot>(&self.directory.join("session.json")).ok()?;
+        let apps =
+            store::load::<browser_core::web_apps::InstalledApps>(&self.directory.join("apps.json"))
+                .ok()?;
+        Some(
+            session
+                .iter()
+                .flat_map(|snapshot| &snapshot.spaces)
+                .filter_map(|space| space.storage)
+                .chain(apps.iter().flat_map(|apps| apps.storages()))
+                .map(|storage| storage.as_u64())
+                .collect(),
+        )
     }
 
     pub fn save_session(&self, session: &Session) {
@@ -202,6 +205,20 @@ impl Profile {
 
     pub fn save_downloads(&self, downloads: &Downloads) {
         self.save("downloads.json", &downloads.snapshot());
+    }
+
+    /// The sites installed as apps, or none.
+    pub fn load_apps(&self) -> browser_core::web_apps::InstalledApps {
+        self.load("apps.json").unwrap_or_default()
+    }
+
+    pub fn save_apps(&self, apps: &browser_core::web_apps::InstalledApps) {
+        self.save("apps.json", apps);
+    }
+
+    /// Where the icons of the installed apps are kept, a folder for each.
+    pub fn apps_directory(&self) -> PathBuf {
+        self.directory.join("apps")
     }
 
     pub fn load_settings(&self) -> Settings {

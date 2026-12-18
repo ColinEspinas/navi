@@ -405,6 +405,24 @@ version see the [README](../README.md); for how it is built, see
   what is set there is kept for every page. Escape, Close, the button or
   the command again leave it. The address and the history stay the page's,
   and going to another page leaves it too.
+- Translate: a page in a language the user does not read (see the languages
+  below) gets a quiet button in the address field, beside reader view's. It
+  opens a small panel: **Translate** puts the page in the user's first
+  language in place, keeping its links and layout, and **Show original**
+  puts it back. Text comes translated as it scrolls into view, and so does
+  what the page adds later. The first time from a language, its model
+  downloads from Mozilla (about 25 MB from French), with the button's ring
+  showing how far; after that it works offline. It is all done on the
+  computer, with Firefox's engine and models: no text of the page is sent
+  anywhere. Two languages that are not English go through English. The
+  panel's switches keep, for the page's language on its site, **Always
+  translate** (as it loads) or **Never translate** (the button goes); a
+  private tab translates but keeps neither. The **Translate page** command
+  does the same from the command bar, offered or not. The language is the
+  one the page names, checked against its text, or the one its text plainly
+  is. Settings > General > Translation turns the button off, lists the
+  languages downloaded with their size and deletes them, and lists the
+  sites' choices. See `docs/adr/0004-translation-on-device.md`.
 - Restyle this site: the command opens a panel over the page's corner that
   changes how the site looks, without code. **Hide parts** picks parts of
   the page under the pointer, outlined with their name, and each click
@@ -417,6 +435,22 @@ version see the [README](../README.md); for how it is built, see
   panel's switch turns off, **Share** saves as a `.zip` in the downloads,
   and the bin deletes. A restyle covers the site's subdomains, as any
   mod's styles do.
+- Capture: the **Capture page** command, `Ctrl+Shift+S` (`⌘⇧S` on a Mac)
+  or **Capture** in a tab's menu lays a layer over the page, dimmed, with a
+  crosshair: dragging over it marks an area, with its size in pixels beside
+  it, which is captured when the button is let go. The bar at its top
+  captures what of the page is in view, or the whole page from its top,
+  cut at 16384 pixels; Escape or its close button leaves without a picture.
+  A picture has the screen's pixels, at the page's zoom. It is shown in a
+  card at the page's corner: **Save** keeps it as a PNG in the Downloads
+  folder, listed with the downloads, then **Show** finds it in its folder;
+  **Copy** puts it on the clipboard. Nothing is kept of a picture that is
+  not saved, and one saved from a private tab is not listed.
+- Share as QR code: the command, or the item in a tab's menu, shows the
+  page's address as a QR code in a card at the page's corner, the address
+  under it; **Save image** keeps it as a PNG in the Downloads folder. Only a
+  web address (`http` or `https`) is shared so, and one too long for a
+  code is told so.
 - `Ctrl+Shift+C` copies the address of the page. That, and a page's new zoom,
   is told for a moment over the page's corner.
 - `Ctrl+U` opens the source of the page, or of a file, in a tab next to it.
@@ -425,7 +459,8 @@ version see the [README](../README.md); for how it is built, see
 - The usual keys while a page has the keyboard: close, reopen, next and
   previous tab, tab by number, back, forward, reload, zoom, print, developer
   tools. A page that has its own use for `Ctrl+P`, `Ctrl+D`, `Ctrl+U`,
-  `Ctrl+O`, `Ctrl+Shift+K`, Escape or the keys that find keeps it.
+  `Ctrl+O`, `Ctrl+Shift+K`, `Ctrl+Shift+S`, Escape or the keys that find
+  keeps it.
   While a page loads, the button that reloads stops it instead; on a Mac
   `⌘.` stops it too. A PC has no key for it: Escape closes the peek.
 - A PC gives with `Alt+Shift` what a Mac gives with `⌃⌥` (split view, the
@@ -900,6 +935,46 @@ version see the [README](../README.md); for how it is built, see
   Windows Navi lists itself among the browsers, for its user alone (it opens
   `http` and `https` links and `.htm`, `.html` and `.xhtml` files), and
   opens the system's settings at its page, where the user chooses it.
+
+## Installed apps
+
+- "Install this site as an app" in the command bar, or **Install as app…**
+  in a tab's menu, opens a card for the site of the tab: its icon, a
+  **Name** field and **Separate sign-ins**, then **Install**. Private tabs
+  and the browser's own pages cannot be installed. The name offered is the
+  web app manifest's `name` (or `short_name`), else the page's title. The
+  icon is the manifest's best (a square one of 256 pixels or more, the
+  smallest such; else the largest), else the page's own icons, else the
+  site's icon, else the site's initial on a tile; the page draws it at 256,
+  48, 32 and 16 pixels, a small icon made larger by whole times its size so
+  that it stays sharp.
+- Installed, the app opens in a window of its own (1100 by 760), on the
+  manifest's `start_url`, or the page it was installed from. Its bar has
+  the app's icon and the page's title, Back, Forward and Reload, a menu
+  (**Open in browser**, **App settings**, **Uninstall…**) and the window's
+  buttons. The app keeps to its scope: the manifest's `scope`, else the
+  origin it starts at. A link the user follows to another site opens in
+  the main window; a page of the same site out of the scope stays, the bar
+  then naming the site. What the page opens in a new window opens in
+  another window of the app within the scope, and in the main window out
+  of it. Commands about tabs and the browser's own pages go to the main
+  window, as from a mini window; Escape does not close an app's window.
+- On Windows each app gets a shortcut in the Start menu, in **Navi Apps**
+  (**Navi Apps (profile for trying)** for a profile named by
+  `BROWSER_PROFILE`), with its icon: it starts the browser with `--app
+  <id>`. Started so while the browser runs, the app's window comes forward,
+  or opens; when it does not run, the browser starts with the app's window
+  alone. The app's windows carry the shortcut's AppUserModelID, so the
+  taskbar groups them apart from the browser, under the app's icon, and
+  pinning one pins the app. On macOS each app is a small application in
+  `~/Applications/Navi Apps` that starts the browser the same way.
+- **Separate sign-ins** gives the app cookies and site data of its own, as
+  a separate space has; otherwise it shares the browser's, and is signed in
+  wherever the browser is.
+- The **Apps** page (`about:apps`, "Apps" in the command bar, **Settings →
+  General → Apps**) lists the apps with their icon and site, **Open** and
+  **Uninstall**. Uninstalling, after a question, closes the app's windows
+  and deletes its shortcut, its icons and its own sign-ins.
 
 ## Updates
 

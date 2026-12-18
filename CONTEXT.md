@@ -26,6 +26,10 @@ _Avoid_: Little Arc, popup, quick look
 A site the user keeps at hand in a column beside the page, whatever **Tab** is in view: opened from its icon, in a strip of them on the right of the page. Its page is no tab's, and the **Session** knows nothing of it; the list of panels is kept in the profile.
 _Avoid_: side panel, sidebar app, web app
 
+**Installed app**:
+A site the user installed to use as a program of its own: it has a shortcut in the system's list of programs, and opens in an app window, a **Mini window** of a kind with the app's icon and its own bar, kept apart by the taskbar. Its scope (its manifest's, or its site's origin) is what stays in the window; links the user follows to other sites open in the **Main window**. It shares the profile's sign-ins unless it was given its own. The list of apps is kept in the profile, apart from the **Session**.
+_Avoid_: PWA, web app, site app
+
 **Sidebar**:
 The column of the shell that lists the tabs of the **Space** shown and, unless the layout puts it at the top, shows where they are. At its foot, the marks of the window's spaces.
 _Avoid_: tab bar, panel, drawer
@@ -147,6 +151,18 @@ _Avoid_: PiP window, floating video, popout
 A page's article shown alone over the page, set for reading: its title, author, text and pictures, in the font, size, width and colours the user chose, which hold for every page. It is offered for a page that has an article. The address and the history stay the page's; leaving the page leaves it.
 _Avoid_: reader mode, reading mode, distraction-free view
 
+**Translation**:
+A page's text put in the user's first language in place, on the computer, by the **Translator**, keeping the page's links and layout. It goes on as the page shows more of its text; showing the original ends it, and so does leaving the page. A page in a language the user does not read offers it in the address field.
+_Avoid_: translate mode, machine translation
+
+**Translator**:
+A page of the browser's own, never shown, one for each window, that runs the translation engine with the **Language models** and answers what a page being translated gives it. It loads nothing from the network.
+_Avoid_: translation worker, translation service
+
+**Language model**:
+What the engine needs to translate from one language into another: a few files Mozilla publishes for Firefox, downloaded once, the first time the user translates from that language, and kept in the **Profile** until deleted in the settings. Two languages neither of which is English take two, through English.
+_Avoid_: language pack, dictionary, translation model
+
 **Stopped page**:
 A page that no longer works though its tab is open: something went wrong in it, it ran out of memory, or it was ended from outside the browser. It shows nothing until it loads again; the page area says what happened in its place.
 _Avoid_: crashed tab, sad tab, dead page
@@ -241,6 +257,10 @@ _Avoid_: search bar, find box, find toolbar
 **Notice**:
 A few words told for a moment over a corner of the page about what was just done: the page's new zoom, that its address was copied, or that a download began or ended.
 _Avoid_: toast, badge, snackbar
+
+**Capture**:
+A picture of a **Page**, of an area the user drew over it, of what of it is in view, or of all of it, shown in a card over the page's corner until it is saved, copied or put away. Only a saved one is kept, as a file listed with the downloads.
+_Avoid_: screenshot, snapshot, screen grab
 
 **Download**:
 A file a **Page** gives to keep, from the moment it is asked for until it is saved, stopped by the user, or broken. It belongs to the page that asked for it, which outlives its **Tab** until the download has ended.

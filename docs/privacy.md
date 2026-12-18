@@ -80,6 +80,33 @@ and the partitioned cache, which show only in what does not happen. With
 `BROWSER_LOG=debug` the engine logs the features it asked for and, for each
 preference, whether Chromium knows it, took it, and what it holds afterwards.
 
+## Translating pages
+
+A page is translated on the computer, by Mozilla's Bergamot engine running
+in a page of the browser's own that is never shown: none of its text, and
+nothing about it, its address or its language, is sent anywhere. What goes
+on the network, only once the user presses **Translate** for a language
+whose model is not kept, is what Firefox downloads for the same thing:
+
+- the listings of Firefox's Remote Settings for the engine and the models
+  (`firefox.settings.services.mozilla.com`, collections
+  `translations-wasm` and `translations-models-v2`), once a run;
+- the engine, once, and the files of the model of that pair of languages
+  (`firefox-settings-attachments.cdn.mozilla.net`).
+
+They are the browser's own requests, with no cookie, through the engine's
+network stack and the system's proxy; Mozilla learns that someone at that
+address downloaded a model from that language, as it does of Firefox's
+users. Each file is checked against the SHA-256 the listing gives before it
+is kept, in `<profile>/translations`; after that, translating from that
+language needs no network. The translator's page loads its files from an
+origin no server answers (`https://translations.navi.invalid`), answered
+by the browser for that page alone; another page asking for it gets
+nothing. A private tab translates as any tab does, and keeps none of the
+choices of its panel. Telling a page's language reads its `lang` and a
+few thousand characters of its text, in the page, and decides in the
+browser: nothing is sent for it either.
+
 ## What sites store, and where
 
 Every page keeps what sites store (cookies, local storage, IndexedDB, the
@@ -92,7 +119,9 @@ cache, service workers) in one of three places, chosen by its tab
   digits are the space's storage, random, saved with the space in
   `session.json`. Each is a Chromium profile of its own, a CEF request
   context made the first time a page of that space opens
-  (`engine::storages`).
+  (`engine::storages`). An installed app given **Separate sign-ins** has
+  one the same way, saved with the app in `apps.json`; an app without
+  them uses the profile's, and is signed in wherever the browser is.
 - Private tabs': in memory, gone with the last private tab.
 
 Each place is given the same handlers and the same preferences: the
@@ -112,7 +141,8 @@ in use to do it.
 A separate space made to share again, or deleted, has its cookies and cache
 deleted at once, and its folder once no page uses it; when the engine still
 holds a file of it, the folder goes at the next start, which deletes every
-`space-` folder that no saved space names. Turned on again, a space
+`space-` folder that no saved space or installed app names. An app
+uninstalled has its storage deleted the same way. Turned on again, a space
 gets a new, empty storage.
 
 ## Clearing browsing data
@@ -126,9 +156,9 @@ up, saying it is clearing, until all of it is done.
 
 Which storages: in a window with separate spaces, "In" chooses every space,
 one separate space, or the shared storage (named by the spaces that share
-it). Every space means the profile's storage and every separate space's,
-those of every window and of the saved session, a storage that no page uses
-being loaded for it. The private pages' storage is never cleared: it is gone
+it). Every space means the profile's storage, every separate space's,
+those of every window and of the saved session, and every installed app's
+with sign-ins of its own, a storage that no page uses being loaded for it. The private pages' storage is never cleared: it is gone
 with them. The history, the downloads list and the permissions are the
 profile's, the same in every space, and are cleared whatever "In" says.
 

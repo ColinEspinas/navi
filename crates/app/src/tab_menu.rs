@@ -71,6 +71,9 @@ pub fn groups(session: &Session, tab: &Tab) -> Vec<Vec<Item>> {
         .chain([Item::new("Add to favorites", Action::AddToFavorites).enabled(!tab.is_private())])
         // A panel opens in every window, and keeps what its site stores.
         .chain([Item::new("Add as panel", Action::AddAsPanel).enabled(page && !tab.is_private())])
+        // An app keeps the site in a window and a program of its own.
+        .chain([Item::new("Install as app…", Action::InstallAsApp)
+            .enabled(!tab.is_private() && browser_core::web_apps::can_be_app(tab.url()))])
         .chain(naming(tab))
         .collect(),
         vec![
@@ -135,6 +138,19 @@ fn naming(tab: &Tab) -> Vec<Item> {
         items.push(Item::new("Reset name", Action::ResetTabName));
     }
     items
+}
+
+/// What keeps a tab's page or gives its address: a picture of the page,
+/// the QR code of the address. Placed by the shell, before closing the tab.
+/// Only a page of the web, loaded, has something to capture, and only an
+/// address of the web is opened on a phone.
+pub fn sharing(tab: &Tab) -> Vec<Item> {
+    let page = tab.built_in().is_none();
+    let web = page && (tab.url().starts_with("https://") || tab.url().starts_with("http://"));
+    vec![
+        Item::new("Capture", Action::CaptureTab).enabled(page && tab.has_page()),
+        Item::new("Share as QR code", Action::ShareTabAsQrCode).enabled(web),
+    ]
 }
 
 /// The action that mutes a tab, or lets it be heard: placed by the shell,
@@ -232,6 +248,7 @@ mod tests {
                     row("Open in split view", true),
                     row("Add to favorites", true),
                     row("Add as panel", true),
+                    row("Install as app…", true),
                     row("Rename", true)
                 ],
                 vec![
@@ -254,6 +271,37 @@ mod tests {
     }
 
     #[test]
+    fn a_page_of_the_web_is_captured_and_shared_from_its_tab() {
+        let (session, tabs) = session_of(&["https://example.org/", BuiltIn::Settings.url()]);
+        let sharing = |tab: TabId| -> Vec<(String, bool)> {
+            let tab = session.tab(tab).expect("a tab of the session");
+            sharing(tab)
+                .iter()
+                .map(|item| (item.label.to_string(), item.enabled))
+                .collect()
+        };
+        assert_eq!(
+            sharing(tabs[0]),
+            [row("Capture", true), row("Share as QR code", true)]
+        );
+        // A built-in page is the browser's: nothing of it to give.
+        assert_eq!(
+            sharing(tabs[1]),
+            [row("Capture", false), row("Share as QR code", false)]
+        );
+        // A tab asleep has no page to capture, and an address to give.
+        let session = Session::restore(session.snapshot());
+        let asleep = session.tabs()[0].id();
+        let tab = session.tab(asleep).expect("a tab of the session");
+        let items: Vec<bool> = sharing_of(tab);
+        assert_eq!(items, [false, true]);
+    }
+
+    fn sharing_of(tab: &Tab) -> Vec<bool> {
+        sharing(tab).iter().map(|item| item.enabled).collect()
+    }
+
+    #[test]
     fn a_tab_that_sleeps_has_nothing_to_reload() {
         let (session, _) = session_of(&["https://example.org/", "https://example.com/"]);
         // Restored, only the tab in view is awake.
@@ -268,6 +316,7 @@ mod tests {
                 row("Open in split view", true),
                 row("Add to favorites", true),
                 row("Add as panel", true),
+                row("Install as app…", true),
                 row("Rename", true)
             ]
         );
@@ -316,6 +365,7 @@ mod tests {
                 row("Add to favorites", true),
                 // Nor can it be a panel: the browser draws it.
                 row("Add as panel", false),
+                row("Install as app…", false),
                 row("Rename", true)
             ]
         );
@@ -543,7 +593,7 @@ mod tests {
     #[test]
     fn a_tab_is_renamed_from_its_menu_and_its_name_taken_back_once_it_has_one() {
         let (mut session, tabs) = session_of(&["https://example.org/"]);
-        let naming = |session: &Session| shown(session, tabs[0])[0][7..].to_vec();
+        let naming = |session: &Session| shown(session, tabs[0])[0][8..].to_vec();
         assert_eq!(naming(&session), [row("Rename", true)]);
         session.rename_tab(tabs[0], "Docs");
         assert_eq!(
@@ -551,6 +601,6 @@ mod tests {
             [row("Rename", true), row("Reset name", true)]
         );
         let tab = session.tab(tabs[0]).expect("a tab");
-        assert_eq!(groups(&session, tab)[0][8].action, Action::ResetTabName);
+        assert_eq!(groups(&session, tab)[0][9].action, Action::ResetTabName);
     }
 }
