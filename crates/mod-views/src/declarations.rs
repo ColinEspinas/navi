@@ -24,10 +24,12 @@ mod tests {
 
     /// The methods of `cx`, as `notify` or `store.get`.
     fn cx_methods() -> Vec<String> {
-        let start = MODULE
+        // A checkout on Windows may end its lines with CR LF.
+        let module = MODULE.replace("\r\n", "\n");
+        let start = module
             .find("function context()")
             .expect("navi.js makes cx in context()");
-        let body = &MODULE[start..];
+        let body = &module[start..];
         let end = body.find("\n}\n").expect("context() ends");
         let mut methods = Vec::new();
         let mut within: Option<&str> = None;
