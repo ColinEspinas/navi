@@ -350,7 +350,7 @@ impl Command {
             NewTab | NewPrivateTab | CloseTab | ReopenClosedTab | NextTab | PreviousTab
             | RecentTab | RecentTabBack | MoveTabEarlier | MoveTabLater | DuplicateTab
             | RenameTab | TogglePinned | ToggleFavorite | PutTabToSleep | ToggleMuted
-            | SelectTab(_) | SelectLastTab | KeepPeek | ClosePeek | ShowArchive => {
+            | SelectTab(_) | SelectLastTab | KeepPeek | ClosePeek | SummarizePeek | ShowArchive => {
                 CommandGroup::Tabs
             }
             NextSpace | PreviousSpace | NewSpace | RenameSpace | DeleteSpace | NewFolder
