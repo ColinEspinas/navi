@@ -1,104 +1,70 @@
-//! The passwords page: the saved logins, to find, see, copy, change and
-//! delete; importing from another browser or manager and exporting; whether
-//! Navi offers to save passwords, and the sites it never offers for; and
-//! the password managers the browser reads.
+//! The passwords page: the password managers the user connects, 1Password
+//! and Bitwarden, where each stands, the logins they keep (without their
+//! passwords) to open in the manager, whether the browser offers to save a
+//! password and the sites it never offers for, and the logins older
+//! versions kept, to move into a manager.
 //!
-//! The logins are listed by site. Choosing one shows it alone, in a card
-//! of its own, with its password hidden until the user shows it.
-//!
-//! What shows a password, puts it on the clipboard, has it changed or
-//! writes every one of them to a file first has the system check that the
-//! user is who they say: see [`user_check`]. Deleting asks first.
+//! The page shows no password and changes none: that is the manager's.
+//! Opening the page asks nothing of 1Password, whose app would ask the user
+//! to approve the browser: the user unlocks it with a button.
 //!
 //! The page outlives the tab it is shown in: the shell starts it over when
 //! it is opened anew.
 
 use crate::{
     built_in_page::{self, card},
-    passwords::{
-        Passwords,
-        managers::Standing,
-        user_check::{self, Checked},
-    },
+    passwords::{self, LegacyState, Loading, Passwords, State},
     setting_row::SettingRow,
     shell::{Intent, IntentHandler},
 };
 use browser_core::{
     Settings,
-    passwords::{LoginId, LoginOrigin, Opening, Secret, source::SourceId},
+    passwords::{
+        LoginOrigin, Secret,
+        legacy::Unreadable,
+        manager::{Entry, ManagerId, Problem},
+    },
+    settings::OnePasswordPlace,
 };
 use fndn::{
-    ActiveTheme as _, AlertDialog, Button, ButtonSize, ButtonVariant, Card, CardBody, CardFooter,
-    EmptyState, EmptyStateSize, Icon, IconName, InputGroup, PageHeader, PasswordInput, Shape,
+    ActiveTheme as _, AlertDialog, Button, ButtonSize, ButtonVariant, Card, CardBody, EmptyState,
+    EmptyStateSize, Icon, IconName, InputGroup, PageHeader, PasswordInput, Select, Shape, Spinner,
     Switch, TextField, TextFieldEvent, tokens,
 };
 use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, ClipboardItem, Context, Entity, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div,
     prelude::FluentBuilder as _, px,
 };
 
-/// How a password is shown while it is hidden.
-const HIDDEN: &str = "••••••••••";
-/// The width of the names in the card of a login, before their values.
-const LABEL_WIDTH: f32 = 96.;
 /// The height of a login's row in the list: a table's row.
 const ROW_HEIGHT: f32 = 35.;
 const SITE_ICON: f32 = 16.;
+/// The most logins the list shows at once: a search finds the rest.
+const SHOWN_AT_MOST: usize = 200;
+/// The width of the 1Password pickers and of the fields of Bitwarden.
+const PICKER_WIDTH: f32 = 220.;
 
-/// What has to be checked with the system before it is done.
+/// Where 1Password's tool and its setup are documented.
+const ONE_PASSWORD_SETUP: &str = "https://developer.1password.com/docs/cli/get-started/";
+/// Where Bitwarden's tool is documented.
+const BITWARDEN_SETUP: &str = "https://bitwarden.com/help/cli/";
+
+/// What the user is asked to confirm.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Guarded {
-    Reveal(LoginId),
-    Copy(LoginId),
-    Edit(LoginId),
-    Export,
+enum Confirm {
+    /// Deleting the logins of older versions without moving them.
+    DeleteLegacy,
+    /// Deleting the copies older versions set aside.
+    DeleteCopies,
 }
 
-impl Guarded {
-    /// Why the system is asked, in the words it shows.
-    fn reason(self) -> &'static str {
-        match self {
-            Guarded::Reveal(_) => "Navi wants to show a saved password.",
-            Guarded::Copy(_) => "Navi wants to copy a saved password.",
-            Guarded::Edit(_) => "Navi wants to show a saved password to change it.",
-            Guarded::Export => "Navi wants to export your saved passwords.",
-        }
-    }
-
-    /// What the browser's own dialog asks when the system cannot.
-    fn question(self) -> &'static str {
-        match self {
-            Guarded::Reveal(_) => "Show the password?",
-            Guarded::Copy(_) => "Copy the password?",
-            Guarded::Edit(_) => "Edit the login?",
-            Guarded::Export => "Export all passwords?",
-        }
-    }
-
-    fn action(self) -> &'static str {
-        match self {
-            Guarded::Reveal(_) => "Show",
-            Guarded::Copy(_) => "Copy",
-            Guarded::Edit(_) => "Edit",
-            Guarded::Export => "Export",
-        }
-    }
-}
-
-/// A login as the list shows it.
-struct Listed {
-    id: LoginId,
-    site: SharedString,
-    username: SharedString,
-}
-
-/// A login being changed.
-struct Editing {
-    id: LoginId,
-    username: Entity<TextField>,
-    password: Entity<TextField>,
+/// The user is choosing where the browser works in 1Password.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Picking {
+    account: usize,
+    vault: usize,
 }
 
 pub struct PasswordsPage {
@@ -107,34 +73,26 @@ pub struct PasswordsPage {
     settings: Settings,
     on_intent: Option<IntentHandler>,
     search: Entity<TextField>,
-    /// The session of Bitwarden the user pastes.
-    session: Entity<TextField>,
-    /// The login shown alone, in place of the list.
-    selected: Option<LoginId>,
-    /// The login whose password the user had shown.
-    revealed: Option<LoginId>,
-    /// The login the user asked to delete, while they are asked whether to.
-    deleting: Option<(LoginId, SharedString)>,
-    editing: Option<Editing>,
-    /// The user is told that an export is not encrypted, before it is made.
-    warning_export: bool,
-    /// The system cannot check the user: the browser asks in its own
-    /// dialog, saying why.
-    asking_instead: Option<(Guarded, String)>,
-    /// What the last import, export or change came to.
-    said: Option<SharedString>,
+    /// Bitwarden's email and master password, as the user types them.
+    email: Entity<TextField>,
+    master_password: Entity<TextField>,
+    picking: Option<Picking>,
+    confirming: Option<Confirm>,
+    /// Bitwarden was checked since the page was opened.
+    checked: bool,
 }
 
 impl PasswordsPage {
     pub fn new(passwords: Entity<Passwords>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| TextField::new(window, cx).placeholder("Search passwords"));
+        let search = cx.new(|cx| TextField::new(window, cx).placeholder("Search logins"));
         cx.subscribe(&search, |_, _, event, cx| match event {
             TextFieldEvent::Changed => cx.notify(),
         })
         .detach();
-        let session = cx.new(|cx| {
+        let email = cx.new(|cx| TextField::new(window, cx).placeholder("Email"));
+        let master_password = cx.new(|cx| {
             TextField::new(window, cx)
-                .placeholder("Session from bw unlock")
+                .placeholder("Master password")
                 .masked(true)
         });
         cx.observe(&passwords, |_, _, cx| cx.notify()).detach();
@@ -143,14 +101,11 @@ impl PasswordsPage {
             settings: Settings::default(),
             on_intent: None,
             search,
-            session,
-            selected: None,
-            revealed: None,
-            deleting: None,
-            editing: None,
-            warning_export: false,
-            asking_instead: None,
-            said: None,
+            email,
+            master_password,
+            picking: None,
+            confirming: None,
+            checked: false,
         }
     }
 
@@ -163,835 +118,906 @@ impl PasswordsPage {
         self.on_intent = Some(on_intent);
     }
 
-    /// Starts over: the list, nothing typed, every password hidden. For a
-    /// page opened anew.
+    /// Starts over, for a page opened anew.
     pub fn reset(&mut self, cx: &mut Context<Self>) {
-        self.selected = None;
-        self.revealed = None;
-        self.deleting = None;
-        self.editing = None;
-        self.warning_export = false;
-        self.asking_instead = None;
-        self.said = None;
+        self.picking = None;
+        self.confirming = None;
+        self.checked = false;
         self.search.update(cx, |search, cx| search.set_text("", cx));
+        self.master_password
+            .update(cx, |field, cx| field.set_text("", cx));
         cx.notify();
     }
 
-    fn change_settings(&self, edit: impl Fn(&mut Settings), window: &mut Window, cx: &mut App) {
+    fn intend(&self, intent: Intent, window: &mut Window, cx: &mut App) {
+        if let Some(on_intent) = &self.on_intent {
+            on_intent(intent, window, cx);
+        }
+    }
+
+    fn change_settings(&self, edit: impl FnOnce(&mut Settings), window: &mut Window, cx: &mut App) {
         let mut changed = self.settings.clone();
         edit(&mut changed);
-        if let Some(on_intent) = &self.on_intent {
-            on_intent(Intent::ChangeSettings(changed), window, cx);
+        self.intend(Intent::ChangeSettings(changed), window, cx);
+    }
+
+    /// A handler of a press that changes the page.
+    fn on(
+        view: &WeakEntity<Self>,
+        act: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+        let view = view.clone();
+        move |_, window, cx| {
+            let _ = view.update(cx, |view, cx| act(view, window, cx));
         }
     }
 
-    /// Shows `login` alone, or the list again.
-    fn select(&mut self, login: Option<LoginId>, cx: &mut Context<Self>) {
-        self.selected = login;
-        self.revealed = None;
-        self.editing = None;
-        self.said = None;
-        cx.notify();
-    }
-
-    /// Has the system check the user, then does `guarded`.
-    fn check_then(&mut self, guarded: Guarded, window: &mut Window, cx: &mut Context<Self>) {
-        let answer = user_check::check(window, guarded.reason());
-        cx.spawn_in(window, async move |view, cx| {
-            let Ok(checked) = answer.await else { return };
-            let _ = view.update_in(cx, |view, window, cx| match checked {
-                Checked::Confirmed => view.carry_out(guarded, window, cx),
-                Checked::Refused => {}
-                Checked::CannotAsk(why) => {
-                    log::info!(
-                        "the system cannot check the user ({why}): the browser asks instead"
-                    );
-                    view.asking_instead = Some((guarded, why));
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-    }
-
-    /// The login's user name and password, if it is still saved.
-    fn login(&self, id: LoginId, cx: &App) -> Option<(String, Secret)> {
-        let login = self.passwords.read(cx).store().get(id)?;
-        Some((login.username.clone(), login.password.clone()))
-    }
-
-    fn carry_out(&mut self, guarded: Guarded, window: &mut Window, cx: &mut Context<Self>) {
-        match guarded {
-            Guarded::Reveal(id) => self.revealed = Some(id),
-            Guarded::Copy(id) => {
-                if let Some((_, password)) = self.login(id, cx) {
-                    cx.write_to_clipboard(ClipboardItem::new_string(password.expose().to_string()));
-                    self.said = Some("Password copied".into());
-                }
-            }
-            Guarded::Edit(id) => {
-                if let Some((username, password)) = self.login(id, cx) {
-                    let username = cx.new(|cx| {
-                        let mut field = TextField::new(window, cx);
-                        field.set_text(username, cx);
-                        field
-                    });
-                    let field = cx.new(|cx| {
-                        let mut field = TextField::new(window, cx).masked(true);
-                        field.set_text(password.expose().to_string(), cx);
-                        field
-                    });
-                    self.editing = Some(Editing {
-                        id,
-                        username,
-                        password: field,
-                    });
-                    self.said = None;
-                }
-            }
-            Guarded::Export => self.export(cx),
+    /// Opens `entry` in its manager, in a new tab.
+    fn open(&self, entry: &Entry, window: &mut Window, cx: &mut App) {
+        if let Some(link) = self.passwords.read(cx).link(entry) {
+            self.intend(Intent::OpenInNewTab(link), window, cx);
         }
-        cx.notify();
     }
 
-    fn export(&mut self, cx: &mut Context<Self>) {
-        let exported = match self.passwords.read(cx).store().export() {
-            Ok(exported) => exported,
-            Err(error) => {
-                self.said = Some(format!("Couldn't export your passwords: {error:#}").into());
-                return;
-            }
-        };
-        let count = self.passwords.read(cx).store().len();
-        let folder = dirs::download_dir()
-            .or_else(dirs::home_dir)
-            .unwrap_or_default();
-        let path = cx.prompt_for_new_path(&folder, Some("Navi passwords.csv"));
-        cx.spawn(async move |view, cx| {
-            let Ok(Ok(Some(path))) = path.await else {
-                return;
-            };
-            let written = std::fs::write(&path, exported.as_bytes());
-            let _ = view.update(cx, |view, cx| {
-                view.said = Some(match written {
-                    Ok(()) => exported_to(count, &path.display().to_string()).into(),
-                    Err(error) => format!("Couldn't write the file: {error}").into(),
-                });
-                cx.notify();
-            });
-        })
-        .detach();
+    /// Takes the master password the user typed, and clears the field.
+    fn take_master_password(&mut self, cx: &mut Context<Self>) -> Secret {
+        let password = Secret::new(self.master_password.read(cx).text());
+        self.master_password
+            .update(cx, |field, cx| field.set_text("", cx));
+        password
     }
 
-    fn import(&mut self, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Import".into()),
-        });
-        cx.spawn(async move |view, cx| {
-            let Ok(Ok(Some(paths))) = paths.await else {
-                return;
-            };
-            let Some(path) = paths.into_iter().next() else {
-                return;
-            };
-            let read = std::fs::read_to_string(&path);
-            let _ = view.update(cx, |view, cx| {
-                let said = match read {
-                    Ok(text) => {
-                        let text = zeroize::Zeroizing::new(text);
-                        match view
-                            .passwords
-                            .update(cx, |passwords, cx| passwords.import(&text, cx))
-                        {
-                            Ok(imported) => imported.says(),
-                            Err(error) => format!("Nothing was imported: {error:#}"),
-                        }
-                    }
-                    Err(error) => format!("Couldn't read {}: {error}", path.display()),
-                };
-                view.said = Some(said.into());
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    fn save_edit(&mut self, cx: &mut Context<Self>) {
-        let Some(editing) = self.editing.take() else {
-            return;
-        };
-        let username = editing.username.read(cx).text().trim().to_string();
-        let password = Secret::new(editing.password.read(cx).text());
+    fn unlock_bitwarden(&mut self, sign_in: bool, cx: &mut Context<Self>) {
+        let password = self.take_master_password(cx);
         if password.is_empty() {
-            self.said = Some("Enter a password.".into());
-            self.editing = Some(editing);
-            cx.notify();
             return;
         }
-        let changed = self.passwords.update(cx, |passwords, cx| {
-            passwords.update(editing.id, &username, password, cx)
+        let email = sign_in.then(|| self.email.read(cx).text().trim().to_string());
+        self.passwords.update(cx, |passwords, cx| {
+            passwords.unlock_bitwarden(email, password, cx)
         });
-        self.said = match changed {
-            Ok(_) => Some("Changes saved".into()),
-            Err(error) => Some(format!("Couldn't save the changes: {error:#}").into()),
-        };
+    }
+
+    /// Starts choosing an account and a vault of 1Password.
+    fn pick_one_password(&mut self, cx: &mut Context<Self>) {
+        self.picking = Some(Picking::default());
+        self.passwords
+            .update(cx, |passwords, cx| passwords.load_accounts(cx));
         cx.notify();
     }
 
-    /// The logins that match what the user typed.
-    fn listed(&self, cx: &App) -> Vec<Listed> {
-        let query = self.search.read(cx).text().to_string();
-        self.passwords
-            .read(cx)
-            .store()
-            .search(&query)
-            .into_iter()
-            .map(|login| Listed {
-                id: login.id,
-                site: login.origin.site().into(),
-                username: login.username.clone().into(),
-            })
-            .collect()
-    }
-
-    /// Where the store stands, under the page's title, and whether that is
-    /// a problem.
-    fn standing(&self, cx: &App) -> (SharedString, bool) {
-        match self.passwords.read(cx).opening() {
-            Opening::Opened => (
-                "Encrypted on this computer. Your system confirms it's you before Navi shows, \
-                 copies or exports a password."
-                    .into(),
-                false,
-            ),
-            Opening::SetAside { kept_at, .. } => (
-                format!(
-                    "Navi couldn't read your saved passwords and started a new list. The old \
-                     file is at {}.",
-                    kept_at.display()
-                )
-                .into(),
-                true,
-            ),
-            Opening::Unavailable(why) => (
-                format!("Can't save passwords right now: {why}").into(),
-                true,
-            ),
+    /// The account of 1Password picked, and loads its vaults.
+    fn pick_account(&mut self, account: usize, cx: &mut Context<Self>) {
+        self.picking = Some(Picking { account, vault: 0 });
+        let id = match self.passwords.read(cx).accounts() {
+            Loading::Ready(accounts) => accounts.get(account).map(|account| account.id.clone()),
+            _ => None,
+        };
+        if let Some(id) = id {
+            self.passwords
+                .update(cx, |passwords, cx| passwords.load_vaults(&id, cx));
         }
+        cx.notify();
     }
 
-    /// The list of the saved logins, or what stands in its place.
-    fn list(&self, view: &WeakEntity<Self>, cx: &App) -> AnyElement {
-        let store_empty = self.passwords.read(cx).store().is_empty();
-        let listed = self.listed(cx);
-        if listed.is_empty() {
-            let (title, hint) = if store_empty {
-                (
-                    "No saved passwords",
-                    "Offers to save the password when you sign in to a site.",
-                )
-            } else {
-                ("No passwords match", "Try another word.")
+    /// Where the user picked to work in 1Password, once it is known.
+    fn picked(&self, cx: &App) -> Option<OnePasswordPlace> {
+        let picking = self.picking?;
+        let passwords = self.passwords.read(cx);
+        let Loading::Ready(accounts) = passwords.accounts() else {
+            return None;
+        };
+        let account = accounts.get(picking.account)?;
+        let Loading::Ready(vaults) = passwords.vaults(&account.id) else {
+            return None;
+        };
+        let vault = vaults.get(picking.vault)?;
+        Some(OnePasswordPlace {
+            account: account.id.clone(),
+            vault: vault.id.clone(),
+        })
+    }
+
+    /// The row of 1Password, and what goes under it.
+    fn one_password(&self, view: &WeakEntity<Self>, cx: &App) -> Vec<SettingRow> {
+        let id = ManagerId::OnePassword;
+        let passwords = self.passwords.read(cx);
+        let side = passwords.side(id);
+        if !passwords.is_connected(id) {
+            let Some(picking) = self.picking else {
+                return vec![SettingRow::new(
+                    id.name(),
+                    "Fill and save logins from 1Password.",
+                    small_button("connect-1password", "Connect")
+                        .on_click(Self::on(view, |view, _, cx| view.pick_one_password(cx))),
+                )];
             };
-            return Card::new()
+            return self.one_password_picker(picking, view, cx);
+        }
+        let destination = passwords.destination(id);
+        let (hint, problem, action): (String, Option<String>, Option<AnyElement>) =
+            match &side.state {
+                State::Off => (String::new(), None, None),
+                State::Waiting => (
+                    "Connected. Unlock to see your logins.".into(),
+                    None,
+                    Some(
+                        small_button("unlock-1password", "Unlock")
+                            .on_click(Self::on(view, move |view, _, cx| {
+                                view.passwords
+                                    .update(cx, |passwords, cx| passwords.ask(id, cx));
+                            }))
+                            .into_any_element(),
+                    ),
+                ),
+                State::Busy => (
+                    "Waiting for 1Password…".into(),
+                    None,
+                    Some(spinner("1password-busy")),
+                ),
+                State::Ready => (
+                    format!("{} · saves to {destination}", logins(side.entries.len())),
+                    None,
+                    None,
+                ),
+                State::Problem(problem @ (Problem::NotInstalled | Problem::NotSetUp)) => (
+                    "Fill and save logins from 1Password.".into(),
+                    Some(passwords::told(id, problem)),
+                    None,
+                ),
+                State::Problem(problem) => (
+                    "Connected".into(),
+                    Some(passwords::told(id, problem)),
+                    Some(
+                        small_button(
+                            "retry-1password",
+                            if *problem == Problem::Locked {
+                                "Unlock"
+                            } else {
+                                "Retry"
+                            },
+                        )
+                        .on_click(Self::on(view, move |view, _, cx| {
+                            view.passwords
+                                .update(cx, |passwords, cx| passwords.ask(id, cx));
+                        }))
+                        .into_any_element(),
+                    ),
+                ),
+            };
+        let disconnect = small_button("disconnect-1password", "Disconnect")
+            .variant(ButtonVariant::Ghost)
+            .on_click(Self::on(view, |view, window, cx| {
+                view.change_settings(
+                    |settings| settings.password_managers.one_password = None,
+                    window,
+                    cx,
+                );
+            }));
+        let mut rows = vec![
+            SettingRow::new(id.name(), hint, controls(action, disconnect)).problem(problem.clone()),
+        ];
+        if let State::Problem(Problem::NotInstalled | Problem::NotSetUp) = &side.state {
+            rows.push(setup(id, view));
+        }
+        rows
+    }
+
+    /// The pickers of 1Password's account and vault, or what stands in
+    /// their place.
+    fn one_password_picker(
+        &self,
+        picking: Picking,
+        view: &WeakEntity<Self>,
+        cx: &App,
+    ) -> Vec<SettingRow> {
+        let id = ManagerId::OnePassword;
+        let passwords = self.passwords.read(cx);
+        let cancel = small_button("cancel-1password", "Cancel")
+            .variant(ButtonVariant::Ghost)
+            .on_click(Self::on(view, |view, _, cx| {
+                view.picking = None;
+                cx.notify();
+            }));
+        let accounts = match passwords.accounts() {
+            Loading::NotAsked | Loading::Asking => {
+                return vec![SettingRow::new(
+                    id.name(),
+                    "Looking for 1Password…",
+                    controls(Some(spinner("1password-accounts")), cancel),
+                )];
+            }
+            Loading::Failed(problem) => {
+                let retry = small_button("retry-1password-accounts", "Retry")
+                    .on_click(Self::on(view, |view, _, cx| view.pick_one_password(cx)));
+                let set_up = matches!(problem, Problem::NotInstalled | Problem::NotSetUp);
+                let mut rows = vec![
+                    SettingRow::new(
+                        id.name(),
+                        "Fill and save logins from 1Password.",
+                        controls((!set_up).then(|| retry.into_any_element()), cancel),
+                    )
+                    .problem(Some(passwords::told(id, problem))),
+                ];
+                if set_up {
+                    rows.push(setup(id, view));
+                }
+                return rows;
+            }
+            Loading::Ready(accounts) => accounts,
+        };
+        let account = accounts.get(picking.account);
+        let account_select = accounts.iter().fold(
+            Select::new("1password-account", picking.account, px(PICKER_WIDTH)),
+            |select, account| select.option(account.email.clone()),
+        );
+        let account_select = {
+            let view = view.clone();
+            account_select.on_change(move |index, _, cx| {
+                let _ = view.update(cx, |view, cx| view.pick_account(index, cx));
+            })
+        };
+        let vaults = account.map(|account| passwords.vaults(&account.id));
+        let vault_control: AnyElement = match vaults {
+            None | Some(Loading::NotAsked) => small_button("load-vaults", "Choose a vault")
+                .on_click(Self::on(view, move |view, _, cx| {
+                    view.pick_account(picking.account, cx)
+                }))
+                .into_any_element(),
+            Some(Loading::Asking) => spinner("1password-vaults"),
+            Some(Loading::Failed(problem)) => div()
+                .text_size(px(tokens::TEXT_SM))
+                .text_color(cx.theme().colors().red)
+                .child(passwords::told(id, problem))
+                .into_any_element(),
+            Some(Loading::Ready(vaults)) => {
+                let view = view.clone();
+                vaults
+                    .iter()
+                    .fold(
+                        Select::new("1password-vault", picking.vault, px(PICKER_WIDTH)),
+                        |select, vault| select.option(vault.name.clone()),
+                    )
+                    .on_change(move |index, _, cx| {
+                        let _ = view.update(cx, |view, cx| {
+                            if let Some(picking) = &mut view.picking {
+                                picking.vault = index;
+                            }
+                            cx.notify();
+                        });
+                    })
+                    .into_any_element()
+            }
+        };
+        let picked = self.picked(cx);
+        let connect = small_button("connect-1password-vault", "Connect")
+            .variant(ButtonVariant::Primary)
+            .disabled(picked.is_none())
+            .on_click(Self::on(view, move |view, window, cx| {
+                let Some(place) = view.picked(cx) else {
+                    return;
+                };
+                view.picking = None;
+                view.change_settings(
+                    |settings| settings.password_managers.one_password = Some(place),
+                    window,
+                    cx,
+                );
+            }));
+        vec![
+            SettingRow::new(
+                id.name(),
+                "Choose the account to use.",
+                account_select.into_any_element(),
+            ),
+            SettingRow::new("Vault", "New logins are saved here.", vault_control),
+            SettingRow::named("", controls(Some(cancel.into_any_element()), connect)),
+        ]
+    }
+
+    /// The row of Bitwarden, and what goes under it.
+    fn bitwarden(&self, view: &WeakEntity<Self>, cx: &App) -> Vec<SettingRow> {
+        let id = ManagerId::Bitwarden;
+        let passwords = self.passwords.read(cx);
+        let side = passwords.side(id);
+        let connect = |connected: bool| {
+            Self::on(view, move |view, window, cx| {
+                view.change_settings(
+                    |settings| settings.password_managers.bitwarden = connected,
+                    window,
+                    cx,
+                );
+            })
+        };
+        if !passwords.is_connected(id) {
+            return vec![SettingRow::new(
+                id.name(),
+                "Fill and save logins from Bitwarden.",
+                small_button("connect-bitwarden", "Connect").on_click(connect(true)),
+            )];
+        }
+        let account = passwords
+            .bitwarden_account()
+            .and_then(|account| account.email.clone());
+        let disconnect = small_button("disconnect-bitwarden", "Disconnect")
+            .variant(ButtonVariant::Ghost)
+            .on_click(connect(false));
+        let retry = || {
+            small_button("retry-bitwarden", "Retry")
+                .on_click(Self::on(view, move |view, _, cx| {
+                    view.passwords
+                        .update(cx, |passwords, cx| passwords.ask(id, cx));
+                }))
+                .into_any_element()
+        };
+        let signed_in_as = |what: &str| match &account {
+            Some(email) => format!("{what} · {email}"),
+            None => what.to_string(),
+        };
+        let mut rows = Vec::new();
+        match &side.state {
+            State::Off => {}
+            State::Waiting | State::Busy => rows.push(SettingRow::new(
+                id.name(),
+                "Waiting for Bitwarden…",
+                controls(Some(spinner("bitwarden-busy")), disconnect),
+            )),
+            State::Ready => {
+                let lock = small_button("lock-bitwarden", "Lock").on_click(Self::on(
+                    view,
+                    |view, _, cx| {
+                        view.passwords
+                            .update(cx, |passwords, cx| passwords.lock_bitwarden(cx));
+                    },
+                ));
+                rows.push(SettingRow::new(
+                    id.name(),
+                    signed_in_as(&logins(side.entries.len())),
+                    controls(Some(lock.into_any_element()), disconnect),
+                ));
+            }
+            State::Problem(problem @ (Problem::Locked | Problem::WrongPassword)) => {
+                rows.push(
+                    SettingRow::new(id.name(), signed_in_as("Locked"), disconnect).problem(
+                        (*problem == Problem::WrongPassword).then(|| passwords::told(id, problem)),
+                    ),
+                );
+                rows.push(self.master_password_row(false, view));
+            }
+            State::Problem(problem @ (Problem::SignedOut | Problem::NeedsTerminal)) => {
+                let said = (*problem == Problem::NeedsTerminal).then(|| {
+                    "Finish signing in with bw login in a terminal, then retry.".to_string()
+                });
+                let control = if said.is_some() {
+                    controls(Some(retry()), disconnect)
+                } else {
+                    disconnect.into_any_element()
+                };
+                rows.push(
+                    SettingRow::new(id.name(), "Sign in to your Bitwarden account.", control)
+                        .problem(said),
+                );
+                rows.push(SettingRow::named(
+                    "Email",
+                    div()
+                        .w(px(PICKER_WIDTH))
+                        .child(InputGroup::new("bitwarden-email", self.email.clone())),
+                ));
+                rows.push(self.master_password_row(true, view));
+            }
+            State::Problem(problem) => {
+                rows.push(
+                    SettingRow::new(
+                        id.name(),
+                        if *problem == Problem::NotInstalled {
+                            "Fill and save logins from Bitwarden."
+                        } else {
+                            "Connected"
+                        },
+                        controls((*problem != Problem::NotInstalled).then(retry), disconnect),
+                    )
+                    .problem(Some(passwords::told(id, problem))),
+                );
+                if *problem == Problem::NotInstalled {
+                    rows.push(setup(id, view));
+                }
+            }
+        }
+        rows
+    }
+
+    /// The master password of Bitwarden, and the button that unlocks with
+    /// it, or signs in.
+    fn master_password_row(&self, sign_in: bool, view: &WeakEntity<Self>) -> SettingRow {
+        let unlock = small_button(
+            "unlock-bitwarden",
+            if sign_in { "Sign in" } else { "Unlock" },
+        )
+        .variant(ButtonVariant::Primary)
+        .on_click(Self::on(view, move |view, _, cx| {
+            view.unlock_bitwarden(sign_in, cx)
+        }));
+        SettingRow::new(
+            "Master password",
+            "Kept in memory until you lock Bitwarden or quit.",
+            div()
+                .flex()
+                .items_center()
+                .gap(px(tokens::SPACE_2))
+                .child(
+                    div().w(px(PICKER_WIDTH)).child(
+                        PasswordInput::new(
+                            "bitwarden-master-password",
+                            self.master_password.clone(),
+                        )
+                        .shape(Shape::Rounded),
+                    ),
+                )
+                .child(unlock),
+        )
+    }
+
+    /// The logins of older versions, to move into a manager, and the copies
+    /// they set aside.
+    fn legacy(&self, view: &WeakEntity<Self>, cx: &App) -> Option<AnyElement> {
+        let passwords = self.passwords.read(cx);
+        let legacy = passwords.legacy();
+        let count = legacy.count();
+        let mut rows = Vec::new();
+        let moved = legacy.moved.as_ref().map(|(to, moved)| {
+            let mut said = format!("Moved {} to {}.", logins(moved.moved), to.name());
+            if moved.there_already > 0 {
+                said.push_str(&format!(" {} were there already.", moved.there_already));
+            }
+            (said, moved, *to)
+        });
+        match &legacy.state {
+            LegacyState::None => {}
+            LegacyState::Unread | LegacyState::Reading => rows.push(SettingRow::new(
+                "Logins from an older version",
+                "Reading…",
+                spinner("legacy-reading"),
+            )),
+            LegacyState::Readable => {
+                let ready: Vec<ManagerId> = ManagerId::ALL
+                    .into_iter()
+                    .filter(|id| {
+                        passwords.is_connected(*id) && passwords.side(*id).state == State::Ready
+                    })
+                    .collect();
+                let hint = if ready.is_empty() {
+                    format!(
+                        "{} are stored on this computer. Connect and unlock a password manager to move them.",
+                        logins(count)
+                    )
+                } else {
+                    format!(
+                        "{} are stored on this computer. Move them to your password manager to delete this copy.",
+                        logins(count)
+                    )
+                };
+                let problem = moved
+                    .as_ref()
+                    .filter(|(_, moved, _)| !moved.failed.is_empty())
+                    .map(|(said, moved, to)| {
+                        let (site, problem) = &moved.failed[0];
+                        format!(
+                            "{said} {} failed, {site} first: {}",
+                            moved.failed.len(),
+                            passwords::told(*to, problem)
+                        )
+                    });
+                let buttons = div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(tokens::SPACE_2))
+                    .children(ready.into_iter().map(|id| {
+                        small_button(
+                            ("move-legacy", id as usize),
+                            format!("Move to {}", id.name()),
+                        )
+                        .variant(ButtonVariant::Primary)
+                        .on_click(Self::on(view, move |view, _, cx| {
+                            view.passwords
+                                .update(cx, |passwords, cx| passwords.move_legacy(id, cx));
+                        }))
+                    }))
+                    .child(
+                        small_button("delete-legacy", "Delete without moving")
+                            .variant(ButtonVariant::DangerOutline)
+                            .on_click(Self::on(view, |view, _, cx| {
+                                view.confirming = Some(Confirm::DeleteLegacy);
+                                cx.notify();
+                            })),
+                    );
+                rows.push(
+                    SettingRow::new("Logins from an older version", hint, buttons)
+                        .problem(problem)
+                        .tall(),
+                );
+            }
+            LegacyState::Unreadable(why) => rows.push(
+                SettingRow::new(
+                    "Logins from an older version",
+                    unreadable(*why),
+                    small_button("delete-unreadable-legacy", "Delete")
+                        .variant(ButtonVariant::DangerOutline)
+                        .on_click(Self::on(view, |view, _, cx| {
+                            view.confirming = Some(Confirm::DeleteLegacy);
+                            cx.notify();
+                        })),
+                )
+                .tall(),
+            ),
+            LegacyState::Moving(to) => rows.push(SettingRow::new(
+                "Logins from an older version",
+                format!("Moving {} to {}…", logins(count), to.name()),
+                spinner("legacy-moving"),
+            )),
+            LegacyState::Deleted => rows.push(SettingRow::named(
+                match &moved {
+                    Some((said, _, _)) => format!("{said} The copy on this computer is deleted."),
+                    None => "The logins from an older version are deleted.".to_string(),
+                },
+                div(),
+            )),
+        }
+        if !legacy.set_aside.is_empty() {
+            let copies = match legacy.set_aside.len() {
+                1 => "1 unreadable copy".to_string(),
+                count => format!("{count} unreadable copies"),
+            };
+            rows.push(SettingRow::new(
+                copies,
+                "Older versions kept these files when they couldn't read your logins.",
+                small_button("delete-copies", "Delete")
+                    .variant(ButtonVariant::DangerOutline)
+                    .on_click(Self::on(view, |view, _, cx| {
+                        view.confirming = Some(Confirm::DeleteCopies);
+                        cx.notify();
+                    })),
+            ));
+        }
+        (!rows.is_empty()).then(|| card(Card::new().title("Move your logins"), rows))
+    }
+
+    /// The logins the managers listed, that match what the user typed.
+    fn list(&self, view: &WeakEntity<Self>, cx: &App) -> AnyElement {
+        let passwords = self.passwords.read(cx);
+        let entries = passwords.entries();
+        let query = self.search.read(cx).text().trim().to_lowercase();
+        let matching: Vec<&Entry> = entries
+            .iter()
+            .copied()
+            .filter(|entry| {
+                query.is_empty()
+                    || entry.site().to_lowercase().contains(&query)
+                    || entry.username.to_lowercase().contains(&query)
+                    || entry.title.to_lowercase().contains(&query)
+            })
+            .collect();
+        let empty = |title: &str, hint: &str| {
+            Card::new()
                 .child(
                     CardBody::new().child(
-                        EmptyState::new(title)
-                            .hint(hint)
+                        EmptyState::new(title.to_string())
+                            .hint(hint.to_string())
                             .icon(IconName::Lock)
                             .size(EmptyStateSize::Block),
                     ),
                 )
-                .into_any_element();
+                .into_any_element()
+        };
+        if matching.is_empty() {
+            return if !self.settings.password_managers.any() {
+                empty(
+                    "No password manager connected",
+                    "Connect 1Password or Bitwarden to fill and save logins.",
+                )
+            } else if entries.is_empty() {
+                empty(
+                    "No logins to show",
+                    "Unlock your password manager to see them.",
+                )
+            } else {
+                empty("No logins match", "Try another word.")
+            };
         }
         let colors = cx.theme().colors();
-        let last = listed.len() - 1;
-        let rows = listed.into_iter().enumerate().map(|(place, login)| {
-            let view = view.clone();
-            let id = login.id;
-            let username = if login.username.is_empty() {
-                div().text_color(colors.ink_3).child("No username")
-            } else {
-                div().text_color(colors.ink_2).child(login.username)
-            };
-            div()
-                .id(("saved-login", id.0))
-                .flex()
-                .items_center()
-                .gap(px(tokens::SPACE_3))
-                .min_h(px(ROW_HEIGHT))
-                .px(px(tokens::SPACE_3))
-                .text_size(px(tokens::TEXT_SM))
-                .cursor_pointer()
-                .hover(|row| row.bg(colors.hover))
-                .when(place < last, |row| {
-                    row.border_b_1().border_color(colors.line_soft)
-                })
-                .when(place == last, |row| row.rounded_b(px(tokens::RADIUS_CARD)))
-                .on_click(move |_, _, cx| {
-                    let _ = view.update(cx, |view, cx| view.select(Some(id), cx));
-                })
-                .child(
-                    Icon::new(IconName::Globe)
-                        .size(px(SITE_ICON))
-                        .color(colors.ink_3),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(colors.ink)
-                        .child(login.site),
-                )
-                .child(
-                    username
-                        .flex_shrink(1.)
-                        .min_w_0()
-                        .max_w(px(260.))
-                        .truncate(),
-                )
-                .child(
-                    Icon::new(IconName::CaretRight)
-                        .size(px(14.))
-                        .color(colors.ink_3),
-                )
-        });
-        Card::new()
-            .title("Saved passwords")
-            .children(rows)
-            .into_any_element()
-    }
-
-    /// The login `id` alone: its site, user name and password, and what
-    /// can be done with it. `None` once it is no longer saved.
-    fn details(&self, id: LoginId, view: &WeakEntity<Self>, cx: &App) -> Option<AnyElement> {
-        let login = self.passwords.read(cx).store().get(id)?;
-        let colors = cx.theme().colors();
-        let act = |guarded: Guarded| {
-            let view = view.clone();
-            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                let _ = view.update(cx, |view, cx| view.check_then(guarded, window, cx));
-            }
-        };
-        let small = |name: &'static str, icon: IconName, tip: &'static str| {
-            Button::new(name)
-                .icon(icon)
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::Xs)
-                .shape(Shape::Rounded)
-                .muted()
-                .tooltip(tip, None::<SharedString>)
-        };
-        // The password is the last of them: the footer's own line parts it
-        // from the actions.
-        let field = |label: &'static str, value: AnyElement, actions: Vec<AnyElement>| {
-            CardBody::new().divided(label != "Password").child(
+        let total = matching.len();
+        let shown = total.min(SHOWN_AT_MOST);
+        let rows = matching
+            .into_iter()
+            .take(shown)
+            .enumerate()
+            .map(|(place, entry)| {
+                let username = if entry.username.is_empty() {
+                    div().text_color(colors.ink_3).child("No username")
+                } else {
+                    div().text_color(colors.ink_2).child(entry.username.clone())
+                };
+                let open = {
+                    let view = view.clone();
+                    let entry = entry.clone();
+                    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                        let _ = view.update(cx, |view, cx| view.open(&entry, window, cx));
+                    }
+                };
                 div()
+                    .id(("manager-login", place))
                     .flex()
                     .items_center()
                     .gap(px(tokens::SPACE_3))
-                    .min_h(px(24.))
+                    .min_h(px(ROW_HEIGHT))
+                    .px(px(tokens::SPACE_3))
+                    .text_size(px(tokens::TEXT_SM))
+                    .cursor_pointer()
+                    .hover(|row| row.bg(colors.hover))
+                    .when(place + 1 < shown, |row| {
+                        row.border_b_1().border_color(colors.line_soft)
+                    })
+                    .when(place + 1 == shown, |row| {
+                        row.rounded_b(px(tokens::RADIUS_CARD))
+                    })
+                    .on_click(open)
+                    .child(
+                        Icon::new(IconName::Globe)
+                            .size(px(SITE_ICON))
+                            .color(colors.ink_3),
+                    )
                     .child(
                         div()
-                            .w(px(LABEL_WIDTH))
-                            .flex_none()
-                            .text_size(px(tokens::TEXT_SM))
-                            .text_color(colors.ink_2)
-                            .child(label),
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(colors.ink)
+                            .child(entry.site()),
                     )
-                    .child(div().flex_1().min_w_0().child(value))
+                    .child(
+                        username
+                            .flex_shrink(1.)
+                            .min_w_0()
+                            .max_w(px(220.))
+                            .truncate(),
+                    )
                     .child(
                         div()
-                            .flex()
                             .flex_none()
-                            .items_center()
-                            .gap(px(2.))
-                            .children(actions),
-                    ),
-            )
-        };
-        let text = |text: SharedString| div().truncate().child(text).into_any_element();
-
-        let site: SharedString = login.origin.site().into();
-        let card = Card::new().title(site.clone());
-        let card = match &self.editing {
-            Some(editing) if editing.id == id => {
-                let save = {
-                    let view = view.clone();
-                    move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                        let _ = view.update(cx, |view, cx| view.save_edit(cx));
-                    }
-                };
-                let cancel = {
-                    let view = view.clone();
-                    move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                        let _ = view.update(cx, |view, cx| {
-                            view.editing = None;
-                            view.said = None;
-                            cx.notify();
-                        });
-                    }
-                };
-                card.child(field(
-                    "Website",
-                    text(login.origin.as_str().to_string().into()),
-                    Vec::new(),
-                ))
-                .child(field(
-                    "Username",
-                    InputGroup::new("edit-username", editing.username.clone()).into_any_element(),
-                    Vec::new(),
-                ))
-                .child(field(
-                    "Password",
-                    PasswordInput::new("edit-password", editing.password.clone())
-                        .shape(Shape::Rounded)
-                        .into_any_element(),
-                    Vec::new(),
-                ))
-                .child(
-                    CardFooter::new()
-                        .child(div().flex_1())
-                        .child(
-                            Button::new("edit-cancel")
-                                .label("Cancel")
-                                .variant(ButtonVariant::Ghost)
-                                .size(ButtonSize::Sm)
-                                .shape(Shape::Rounded)
-                                .on_click(cancel),
-                        )
-                        .child(
-                            Button::new("edit-save")
-                                .label("Save")
-                                .variant(ButtonVariant::Primary)
-                                .size(ButtonSize::Sm)
-                                .shape(Shape::Rounded)
-                                .on_click(save),
-                        ),
-                )
-            }
-            _ => {
-                let username: SharedString = login.username.clone().into();
-                let copy_username = (!username.is_empty()).then(|| {
-                    let username = username.clone();
-                    let view = view.clone();
-                    small("copy-username", IconName::Copy, "Copy username")
-                        .on_click(move |_, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(username.to_string()));
-                            let _ = view.update(cx, |view, cx| {
-                                view.said = Some("Username copied".into());
-                                cx.notify();
-                            });
-                        })
-                        .into_any_element()
-                });
-                let username = if username.is_empty() {
-                    div()
-                        .text_color(colors.ink_3)
-                        .child("No username")
-                        .into_any_element()
-                } else {
-                    text(username)
-                };
-                let shown = self.revealed == Some(id);
-                let reveal = if shown {
-                    let view = view.clone();
-                    small("hide-password", IconName::EyeSlash, "Hide password").on_click(
-                        move |_, _, cx| {
-                            let _ = view.update(cx, |view, cx| {
-                                view.revealed = None;
-                                cx.notify();
-                            });
-                        },
+                            .w(px(72.))
+                            .text_color(colors.ink_3)
+                            .child(entry.manager.name()),
                     )
-                } else {
-                    small("show-password", IconName::Eye, "Show password")
-                        .on_click(act(Guarded::Reveal(id)))
-                };
-                let password = if shown {
-                    text(login.password.expose().to_string().into())
-                } else {
-                    text(HIDDEN.into())
-                };
-                let (who, view_to_delete) = (deleted_login(&site, &login.username), view.clone());
-                card.child(field(
-                    "Website",
-                    text(login.origin.as_str().to_string().into()),
-                    Vec::new(),
-                ))
-                .child(field(
-                    "Username",
-                    username,
-                    copy_username.into_iter().collect(),
-                ))
-                .child(field(
-                    "Password",
-                    password,
-                    vec![
-                        reveal.into_any_element(),
-                        small("copy-password", IconName::Copy, "Copy password")
-                            .on_click(act(Guarded::Copy(id)))
-                            .into_any_element(),
-                    ],
-                ))
-                .child(
-                    CardFooter::new()
-                        .child(
-                            Button::new("edit-login")
-                                .icon(IconName::PencilSimple)
-                                .label("Edit")
-                                .size(ButtonSize::Sm)
-                                .shape(Shape::Rounded)
-                                .on_click(act(Guarded::Edit(id))),
-                        )
-                        .child(
-                            Button::new("delete-login")
-                                .icon(IconName::Trash)
-                                .label("Delete")
-                                .variant(ButtonVariant::DangerOutline)
-                                .size(ButtonSize::Sm)
-                                .shape(Shape::Rounded)
-                                .on_click(move |_, _, cx| {
-                                    let _ = view_to_delete.update(cx, |view, cx| {
-                                        view.deleting = Some((id, who.clone()));
-                                        cx.notify();
-                                    });
-                                }),
-                        ),
-                )
-            }
+                    .child(
+                        Icon::new(IconName::ArrowSquareOut)
+                            .size(px(14.))
+                            .color(colors.ink_3),
+                    )
+            });
+        let title = if total > shown {
+            format!("Logins · {shown} of {total}, search to find the rest")
+        } else {
+            "Logins".to_string()
         };
-        Some(card.into_any_element())
+        Card::new().title(title).children(rows).into_any_element()
     }
 
-    /// Whether Navi offers to save passwords, and the sites it never offers
-    /// for.
-    fn saving(&self, cx: &mut Context<Self>) -> AnyElement {
-        let view = cx.weak_entity();
-        let offer = Switch::new(
-            "offer-saving-passwords",
-            self.settings.offer_saving_passwords,
-        )
-        .on_change(move |on, window, cx| {
-            let _ = view.update(cx, |view, cx| {
-                view.change_settings(|settings| settings.offer_saving_passwords = on, window, cx)
-            });
-        });
-        let never: Vec<LoginOrigin> = self
-            .passwords
-            .read(cx)
-            .store()
-            .never_saved()
-            .cloned()
-            .collect();
+    /// Whether the browser offers to save passwords, and the sites it never
+    /// offers for.
+    fn saving(&self, view: &WeakEntity<Self>) -> AnyElement {
+        let offer = {
+            let view = view.clone();
+            Switch::new(
+                "offer-saving-passwords",
+                self.settings.offer_saving_passwords,
+            )
+            .on_change(move |on, window, cx| {
+                let _ = view.update(cx, |view, cx| {
+                    view.change_settings(
+                        |settings| settings.offer_saving_passwords = on,
+                        window,
+                        cx,
+                    )
+                });
+            })
+        };
+        let never: Vec<LoginOrigin> = self.settings.never_saved_on().cloned().collect();
         let mut rows = vec![SettingRow::new(
             "Offer to save passwords",
-            "Asks when you sign in. Private windows never ask.",
+            "Asks when you sign in, and saves to your password manager. Private windows never ask.",
             offer,
         )];
         rows.extend(never.into_iter().enumerate().map(|(place, origin)| {
-            let passwords = self.passwords.clone();
+            let view = view.clone();
             SettingRow::new(
                 origin.site(),
                 "Never saved",
-                Button::new(("never-saved-remove", place))
-                    .label("Remove")
-                    .size(ButtonSize::Sm)
-                    .shape(Shape::Rounded)
-                    .on_click(move |_, _, cx| {
-                        let removed = passwords.update(cx, |passwords, cx| {
-                            passwords.set_never_saved(&origin, false, cx)
+                small_button(("never-saved-remove", place), "Remove").on_click(
+                    move |_, window, cx| {
+                        let _ = view.update(cx, |view, cx| {
+                            view.change_settings(
+                                |settings| settings.set_never_saves_on(&origin, false),
+                                window,
+                                cx,
+                            )
                         });
-                        if let Err(error) = removed {
-                            log::error!("a site could not be taken off the list: {error:#}");
-                        }
-                    }),
+                    },
+                ),
             )
         }));
         card(Card::new().title("Saving"), rows)
     }
 
-    /// The password managers whose logins Navi offers with its own.
-    fn managers(&self, cx: &mut Context<Self>) -> AnyElement {
-        let passwords = self.passwords.read(cx);
-        let mut rows = Vec::new();
-        for id in [SourceId::Bitwarden, SourceId::OnePassword] {
-            let Some(manager) = passwords.manager(id) else {
-                continue;
-            };
-            let on = match id {
-                SourceId::Bitwarden => self.settings.password_managers.bitwarden,
-                _ => self.settings.password_managers.one_password,
-            };
-            let tool = if id == SourceId::Bitwarden {
-                "bw"
-            } else {
-                "op"
-            };
-            let standing: String = match &manager.standing {
-                Standing::NotInstalled => format!("Install its command-line tool, {tool}, first."),
-                Standing::Off => format!("Offer its logins with yours, through {tool}."),
-                Standing::Reading => "Reading…".into(),
-                Standing::SignedOut => format!("Run {tool} login first."),
-                Standing::Locked if id == SourceId::Bitwarden => {
-                    "Locked. Run bw unlock and paste the session below.".into()
-                }
-                Standing::Locked => "Locked. Unlock it in the 1Password app.".into(),
-                Standing::Read(count) => match count {
-                    1 => "1 login available.".to_string(),
-                    count => format!("{count} logins available."),
-                },
-                Standing::Failed(why) => format!("Couldn't read it: {why}"),
-            };
-            let view = cx.weak_entity();
-            let switch = Switch::new(("password-manager", id as usize), on)
-                .disabled(!manager.is_installed())
-                .on_change(move |on, window, cx| {
-                    let _ = view.update(cx, |view, cx| {
-                        view.change_settings(
-                            |settings| match id {
-                                SourceId::Bitwarden => settings.password_managers.bitwarden = on,
-                                _ => settings.password_managers.one_password = on,
-                            },
-                            window,
-                            cx,
-                        )
-                    });
-                });
-            let passwords = self.passwords.clone();
-            let control = div()
-                .flex()
-                .items_center()
-                .gap(px(tokens::SPACE_3))
-                .when(on && manager.is_installed(), |control| {
-                    control.child(
-                        Button::new(("read-manager", id as usize))
-                            .label("Reload")
-                            .size(ButtonSize::Sm)
-                            .shape(Shape::Rounded)
-                            .disabled(manager.standing == Standing::Reading)
-                            .on_click(move |_, _, cx| {
-                                passwords.update(cx, |passwords, cx| passwords.read(id, cx))
-                            }),
-                    )
-                })
-                .child(switch);
-            rows.push(SettingRow::new(id.name(), standing, control));
-            if id == SourceId::Bitwarden && on && manager.standing == Standing::Locked {
-                let unlock = cx.listener(|view, _: &ClickEvent, _, cx| {
-                    let session = Secret::new(view.session.read(cx).text());
-                    view.session.update(cx, |field, cx| field.set_text("", cx));
-                    view.passwords.update(cx, |passwords, cx| {
-                        passwords.set_bitwarden_session(session, cx)
-                    });
-                });
-                rows.push(
-                    SettingRow::new(
-                        "Bitwarden session",
-                        "Kept in memory until you quit. Your master password is never seen or stored.",
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(tokens::SPACE_2))
-                            .child(
-                                div().w(px(220.)).child(
-                                    PasswordInput::new("bitwarden-session", self.session.clone())
-                                        .shape(Shape::Rounded),
-                                ),
-                            )
-                            .child(
-                                Button::new("bitwarden-unlock")
-                                    .label("Unlock")
-                                    .size(ButtonSize::Sm)
-                                    .shape(Shape::Rounded)
-                                    .on_click(unlock),
-                            ),
-                    )
-                    .tall(),
-                );
-            }
-        }
-        card(Card::new().title("Password managers"), rows)
-    }
-
-    /// The dialogs of the page: deleting a login, exporting, and asking in
-    /// place of the system.
-    fn dialogs(&self, view: &WeakEntity<Self>) -> [AlertDialog; 3] {
-        let update = |change: fn(&mut Self, &mut Window, &mut Context<Self>)| {
+    fn dialog(&self, view: &WeakEntity<Self>) -> AlertDialog {
+        let (title, description, action) = match self.confirming {
+            Some(Confirm::DeleteCopies) => (
+                "Delete unreadable copies?",
+                "These files can't be read, so their logins are lost either way.",
+                "Delete",
+            ),
+            _ => (
+                "Delete old logins?",
+                "This deletes the logins stored on this computer without moving them. You can't undo this.",
+                "Delete",
+            ),
+        };
+        let confirm = {
             let view = view.clone();
-            move |window: &mut Window, cx: &mut App| {
+            move |_: &mut Window, cx: &mut App| {
                 let _ = view.update(cx, |view, cx| {
-                    change(view, window, cx);
+                    match view.confirming.take() {
+                        Some(Confirm::DeleteLegacy) => view
+                            .passwords
+                            .update(cx, |passwords, cx| passwords.delete_legacy(cx)),
+                        Some(Confirm::DeleteCopies) => view
+                            .passwords
+                            .update(cx, |passwords, cx| passwords.delete_set_aside(cx)),
+                        None => {}
+                    }
                     cx.notify();
                 });
             }
         };
-        let deleting = AlertDialog::new("confirm-delete-password", self.deleting.is_some())
-            .title("Delete password?")
-            .description(match &self.deleting {
-                Some((_, who)) => format!("This deletes {who}. You can't undo this."),
-                None => String::new(),
-            })
-            .action("Delete")
+        let cancel = {
+            let view = view.clone();
+            move |_: &mut Window, cx: &mut App| {
+                let _ = view.update(cx, |view, cx| {
+                    view.confirming = None;
+                    cx.notify();
+                });
+            }
+        };
+        AlertDialog::new("confirm-passwords", self.confirming.is_some())
+            .title(title)
+            .description(description)
+            .action(action)
             .danger()
-            .on_cancel(update(|view, _, _| view.deleting = None))
-            .on_action(update(|view, _, cx| {
-                let Some((id, _)) = view.deleting.take() else {
-                    return;
-                };
-                let removed = view
-                    .passwords
-                    .update(cx, |passwords, cx| passwords.remove(id, cx));
-                match removed {
-                    Ok(_) => {
-                        if view.selected == Some(id) {
-                            view.select(None, cx);
-                        }
-                        view.said = Some("Password deleted".into());
-                    }
-                    Err(error) => {
-                        view.said = Some(format!("Couldn't delete it: {error:#}").into());
-                    }
-                }
-            }));
-        let warning = AlertDialog::new("confirm-export-passwords", self.warning_export)
-            .title("Export passwords?")
-            .description(
-                "Anyone who opens the file can read every password in it. Delete it once you've \
-                 imported it elsewhere.",
-            )
-            .action("Export")
-            .on_cancel(update(|view, _, _| view.warning_export = false))
-            .on_action(update(|view, window, cx| {
-                view.warning_export = false;
-                view.check_then(Guarded::Export, window, cx);
-            }));
-        let instead = self.asking_instead.as_ref();
-        let asking_instead = AlertDialog::new("confirm-without-system", instead.is_some())
-            .title(instead.map_or("", |(guarded, _)| guarded.question()))
-            .description(
-                "Your system can't confirm it's you here. Anyone at this computer can \
-                 answer, so lock it when you leave.",
-            )
-            .action(instead.map_or("", |(guarded, _)| guarded.action()))
-            .on_cancel(update(|view, _, _| view.asking_instead = None))
-            .on_action(update(|view, window, cx| {
-                if let Some((guarded, _)) = view.asking_instead.take() {
-                    view.carry_out(guarded, window, cx);
-                }
-            }));
-        [deleting, warning, asking_instead]
+            .on_cancel(cancel)
+            .on_action(confirm)
     }
 }
 
 impl Render for PasswordsPage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Bitwarden's tool says where it stands without asking the user:
+        // it is asked as the page opens. 1Password waits for its button.
+        if !self.checked {
+            self.checked = true;
+            self.passwords.update(cx, |passwords, cx| {
+                if passwords.side(ManagerId::Bitwarden).state == State::Waiting {
+                    passwords.ask(ManagerId::Bitwarden, cx);
+                }
+                passwords.read_legacy(cx);
+            });
+        }
         let view = cx.weak_entity();
-        let colors = cx.theme().colors();
-        let none = self.passwords.read(cx).store().is_empty();
-        let import = cx.listener(|view, _: &ClickEvent, _, cx| view.import(cx));
-        let export = cx.listener(|view, _: &ClickEvent, _, cx| {
-            view.warning_export = true;
-            cx.notify();
-        });
-        let (standing, failed) = self.standing(cx);
         let header = PageHeader::new("Passwords")
-            .description(if failed { "" } else { standing.as_ref() }.to_string())
-            .action(
-                Button::new("import-passwords")
-                    .icon(IconName::UploadSimple)
-                    .label("Import")
-                    .size(ButtonSize::Sm)
-                    .shape(Shape::Rounded)
-                    .tooltip(
-                        "From a CSV file of another browser or password manager",
-                        None::<SharedString>,
-                    )
-                    .on_click(import),
-            )
-            .action(
-                Button::new("export-passwords")
-                    .icon(IconName::DownloadSimple)
-                    .label("Export")
-                    .size(ButtonSize::Sm)
-                    .shape(Shape::Rounded)
-                    .tooltip("To a CSV file. It isn't encrypted.", None::<SharedString>)
-                    .disabled(none)
-                    .on_click(export),
-            );
-        let line = |text: SharedString, color| {
-            div()
-                .text_size(px(tokens::TEXT_SM))
-                .text_color(color)
-                .child(text)
-                .into_any_element()
-        };
-
+            .description("Your logins stay in your password manager.".to_string());
+        let mut managers = self.one_password(&view, cx);
+        managers.extend(self.bitwarden(&view, cx));
         let mut children = vec![header.into_any_element()];
-        if failed {
-            children.push(line(standing, colors.red));
+        children.extend(self.legacy(&view, cx));
+        children.push(card(Card::new().title("Password managers"), managers));
+        if !self.passwords.read(cx).entries().is_empty() {
+            children.push(
+                InputGroup::new("passwords-search", self.search.clone())
+                    .start(IconName::MagnifyingGlass)
+                    .into_any_element(),
+            );
         }
-        if let Some(said) = self.said.clone() {
-            children.push(line(said, colors.ink_2));
-        }
-        let details = self
-            .selected
-            .and_then(|selected| self.details(selected, &view, cx));
-        match details {
-            Some(details) => {
-                let back = cx.listener(|view, _: &ClickEvent, _, cx| view.select(None, cx));
-                children.push(
-                    div()
-                        .child(
-                            Button::new("all-passwords")
-                                .icon(IconName::CaretLeft)
-                                .label("All passwords")
-                                .variant(ButtonVariant::Ghost)
-                                .size(ButtonSize::Sm)
-                                .shape(Shape::Rounded)
-                                .on_click(back),
-                        )
-                        .into_any_element(),
-                );
-                children.push(details);
-            }
-            None => {
-                children.push(
-                    InputGroup::new("passwords-search", self.search.clone())
-                        .start(IconName::MagnifyingGlass)
-                        .into_any_element(),
-                );
-                children.push(self.list(&view, cx));
-                children.push(self.saving(cx));
-                children.push(self.managers(cx));
-            }
-        }
-        children.extend(self.dialogs(&view).map(IntoElement::into_any_element));
+        children.push(self.list(&view, cx));
+        children.push(self.saving(&view));
+        children.push(self.dialog(&view).into_any_element());
         built_in_page::column("passwords-page", children)
     }
 }
 
-/// The login being deleted, as the question names it.
-fn deleted_login(site: &str, username: &str) -> SharedString {
-    if username.is_empty() {
-        format!("the password for {site}").into()
-    } else {
-        format!("the password of {username} for {site}").into()
+/// A small button of a row.
+fn small_button(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>) -> Button {
+    Button::new(id)
+        .label(label)
+        .size(ButtonSize::Sm)
+        .shape(Shape::Rounded)
+}
+
+fn spinner(id: &'static str) -> AnyElement {
+    Spinner::new(id).size(px(16.)).into_any_element()
+}
+
+/// `action`, then `last`, side by side.
+fn controls(action: Option<AnyElement>, last: impl IntoElement) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(tokens::SPACE_2))
+        .children(action)
+        .child(last)
+        .into_any_element()
+}
+
+/// `count` logins, in words.
+fn logins(count: usize) -> String {
+    match count {
+        1 => "1 login".to_string(),
+        count => format!("{count} logins"),
     }
 }
 
-/// What the user is told once `count` passwords were written to `path`.
-fn exported_to(count: usize, path: &str) -> String {
-    let passwords = match count {
-        1 => "1 password".to_string(),
-        count => format!("{count} passwords"),
+/// Why the logins of older versions cannot be read, for the user.
+fn unreadable(why: Unreadable) -> &'static str {
+    match why {
+        Unreadable::NoKey => "These logins can't be read on this computer: their key is gone.",
+        Unreadable::Damaged => "These logins can't be read: the file changed or its key did.",
+        Unreadable::NotAStore => "This file of logins can't be read.",
+    }
+}
+
+/// The steps to install the tool of `id` and set it up, and a retry.
+fn setup(id: ManagerId, view: &WeakEntity<PasswordsPage>) -> SettingRow {
+    let (steps, link): (&[&str], &str) = match id {
+        ManagerId::OnePassword => (
+            &[
+                "1. Install the 1Password app and 1Password CLI.",
+                "2. In 1Password, open Settings › Developer and turn on Integrate with 1Password CLI.",
+                "3. Retry.",
+            ],
+            ONE_PASSWORD_SETUP,
+        ),
+        ManagerId::Bitwarden => (
+            &["1. Install the Bitwarden CLI.", "2. Retry."],
+            BITWARDEN_SETUP,
+        ),
     };
-    format!("Exported {passwords} to {path}. Delete the file once you're done with it.")
+    let open = PasswordsPage::on(view, move |view, window, cx| {
+        view.intend(Intent::OpenInNewTab(link.to_string()), window, cx);
+    });
+    let retry = PasswordsPage::on(view, move |view, _, cx| {
+        if id == ManagerId::OnePassword && !view.passwords.read(cx).is_connected(id) {
+            view.pick_one_password(cx);
+        } else {
+            view.passwords
+                .update(cx, |passwords, cx| passwords.ask(id, cx));
+        }
+    });
+    SettingRow::new(
+        format!("Set up {}", id.name()),
+        steps.join(
+            "
+",
+        ),
+        controls(
+            Some(
+                small_button(("setup-guide", id as usize), "Setup guide")
+                    .variant(ButtonVariant::Ghost)
+                    .icon(IconName::ArrowSquareOut)
+                    .on_click(open)
+                    .into_any_element(),
+            ),
+            small_button(("setup-retry", id as usize), "Retry").on_click(retry),
+        ),
+    )
+    .tall()
 }
 
 #[cfg(test)]
@@ -999,23 +1025,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_login_to_delete_is_named_by_its_site_and_user() {
-        assert_eq!(
-            deleted_login("example.com", "ada"),
-            "the password of ada for example.com"
-        );
-        assert_eq!(
-            deleted_login("example.com", ""),
-            "the password for example.com"
-        );
+    fn logins_are_counted_in_words() {
+        assert_eq!(logins(1), "1 login");
+        assert_eq!(logins(0), "0 logins");
+        assert_eq!(logins(12), "12 logins");
     }
 
     #[test]
-    fn an_export_says_how_many_passwords_went_where() {
-        assert_eq!(
-            exported_to(1, "C:/x.csv"),
-            "Exported 1 password to C:/x.csv. Delete the file once you're done with it."
-        );
-        assert!(exported_to(3, "x.csv").starts_with("Exported 3 passwords"));
+    fn no_text_of_the_page_has_the_browser_as_its_subject() {
+        for why in [
+            Unreadable::NoKey,
+            Unreadable::Damaged,
+            Unreadable::NotAStore,
+        ] {
+            assert!(!unreadable(why).contains("Navi"));
+        }
     }
 }

@@ -301,56 +301,82 @@ version see the [README](../README.md); for how it is built, see
 
 ## Passwords
 
-- Saving: when the user signs in to a page with a password (a form with a
-  password is sent, or the form goes once they pressed to send it), a
-  prompt over the page's corner offers to save it, or to update the one
-  saved under the same name. "Never for this site" is remembered, and
-  listed in the settings. A private tab or window never offers to save, and
-  may fill. Turning off "Offer to save passwords" stops the prompt.
-- A login is saved for the origin the browser saw the form at (scheme, host
-  and port), never for what the page says it is. Those saved for other
-  hosts of the same site (`accounts.example.com` for `example.com`, as the
-  public suffix list says) are offered apart, and never filled but by the
-  user's choice. A login saved over HTTPS is never offered on plain HTTP.
+Navi keeps no password. The user's password manager does: 1Password or
+Bitwarden, or both, connected on the Passwords page (`about:passwords`,
+the command "Passwords") and reached through the tool each publishes for
+the command line, `op` and `bw`. Their browser extensions are not
+supported: Navi has mods instead, and no mod can reach the passwords.
+
+- 1Password: through `op` and the 1Password app, with "Integrate with
+  1Password CLI" on in the app's Developer settings. The user picks the
+  account and the vault new logins go to; only their ids are kept, in
+  `settings.json`. The app asks the user to approve Navi (Windows Hello,
+  Touch ID or the system's password) the first time it runs the tool, and
+  again once ten minutes went by without it: Navi does nothing to keep the
+  approval alive. Nothing is asked as Navi starts: 1Password is listed the
+  first time the user goes into a login field, or presses Unlock on the
+  Passwords page.
+- Bitwarden: through `bw`. The user signs in or unlocks on the Passwords
+  page with their master password, which goes to the tool in a variable of
+  its environment and is wiped once given. The session key `bw` answers
+  with stays in memory until the user locks Bitwarden, disconnects it, or
+  quits, and goes to each run in `BW_SESSION`, never on the command line.
+  Bitwarden is fetched from its server on unlock and every ten minutes while
+  unlocked. An account that asks for a code of two-step login, or of a new
+  device, signs in once with `bw login` in a terminal. Logins that ask for
+  the master password again are left out.
+- What Navi keeps in memory is what each manager lists without passwords:
+  ids, titles, names and addresses. The password of a login is asked for as
+  it is filled, given to the page, and dropped. Secrets go to the tools on
+  their input or in their environment, never among their arguments.
 - Filling: when the user goes into the name or password field of a login
   form with a press or a key, the list of logins for its origin opens under
-  the field; choosing one fills both fields as typing would, so the page's
-  scripts hear it. The field keeps the keyboard: Down and Up move through
-  the list, Enter fills with the login highlighted, Escape closes it; with
-  none highlighted, Enter is the page's. Nothing is filled without the user
-  choosing. A frame of
-  another origin inside the page is filled only with the logins of its own
-  origin. The command "Fill password" (`fill-password`, `Ctrl+Shift+L` as
-  in Bitwarden) fills the field the user was last in with the one login
-  there is, or opens the list. A page that has its own use for the key
-  keeps it.
-- The passwords are kept in `passwords.vault` in the profile, encrypted
-  (XChaCha20-Poly1305) under a random key the system keeps for the user's
-  account: the Credential Manager on Windows, the keychain on macOS. A copy
-  of the profile alone does not open them. A file that cannot be decrypted
-  is set aside next to it and never overwritten; the settings say so. When
-  the system cannot be asked for the key, nothing is saved that run.
-- The settings have a Passwords section: search, the list by site and name,
-  showing, copying and changing a password, deleting one (which asks
-  first), and the sites never saved for. Showing, copying, changing and
-  exporting first ask Windows Hello that it is the user. Where Windows
-  Hello is not set up, and on macOS for now, the browser asks in a dialog
-  of its own instead, which stops a slip but not someone at a computer left
-  unlocked: the dialog says so.
-- Import from the CSV files of Chrome, Edge, Brave, Helium, Firefox, Safari,
-  Bitwarden, 1Password and Proton Pass; a login already saved is kept as it
-  is. Export to the CSV Chrome reads, after a warning that the file is not
-  encrypted.
-- Password managers: the logins of Bitwarden and 1Password can be offered
-  with Navi's own, through their command-line tools (`bw`, `op`), turned on
-  in the settings, which say whether the tool is installed. The user signs
-  in and unlocks the manager themselves: for Bitwarden they paste the
-  session `bw unlock` prints, kept in memory until the browser quits.
-  Navi never sees or keeps a master password, and runs the tools with
-  arguments of its own only. Bitwarden logins that ask for the master
-  password again are left out. Navi saves to its own store only.
-- Browser extensions, password managers' among them, are not supported:
-  Navi has mods instead, and no mod can reach the passwords.
+  the field, each with its manager; choosing one fills both fields as typing
+  would, so the page's scripts hear it. The field keeps the keyboard: Down
+  and Up move through the list, Enter fills with the login highlighted,
+  Escape closes it; with none highlighted, Enter is the page's. A locked
+  manager has one row, "Unlock 1Password" or "Unlock Bitwarden": 1Password
+  asks its app again; Bitwarden opens the Passwords page for the master
+  password. Nothing is filled without the user choosing. A frame of another
+  origin inside the page is filled only with the logins of its own origin.
+  The command "Fill password" (`fill-password`, `Ctrl+Shift+L` as in
+  Bitwarden) fills the field the user was last in with the one login there
+  is, or opens the list. A page that has its own use for the key keeps it.
+- Logins match by the origin the browser saw the form at (scheme, host and
+  port), never by what the page says it is. Those kept for other hosts of
+  the same site (`accounts.example.com` for `example.com`, as the public
+  suffix list says) are offered apart, and never filled but by the user's
+  choice. A login kept for HTTPS is never offered on plain HTTP.
+- Saving: when the user signs in to a page with a password (a form with a
+  password is sent, or the form goes once they pressed to send it), a
+  prompt over the page's corner offers to save it in the manager, naming
+  it ("1Password · Private"), with a choice between the two when both are
+  connected. When the manager has a login under the same name for the
+  origin, Navi asks it for the password, compares, and offers to update the
+  login when it changed. A login Navi just filled is never offered again.
+  1Password items with a passkey are not updated: the user is told to
+  update them in 1Password, as its tool would drop the passkey. With no
+  manager connected, nothing is offered. "Never for this site" is kept in
+  `settings.json` (the origin alone) and listed on the Passwords page. A
+  private tab or window never offers to save, and may fill. Turning off
+  "Offer to save passwords" stops the prompt.
+- The Passwords page shows each manager and where it stands (not
+  installed, with the steps to set it up; locked; the number of logins),
+  connects and disconnects them, and lists the logins with their site,
+  name and manager. Choosing one opens it in the manager: 1Password's
+  link (`start.1password.com/open/i`), Bitwarden's web vault. Navi shows,
+  copies and edits no password itself.
+- Logins kept by older versions of Navi (`passwords.vault` in the profile,
+  encrypted under a key the Credential Manager or the keychain kept): the
+  Passwords page offers to move them to a connected manager, tagged "Navi"
+  in 1Password, skipping those the manager already has with the same
+  password. Once every one is there, the file and its key are deleted; until
+  then the file is only read. "Delete without moving" deletes them after
+  asking. Unreadable copies older versions set aside
+  (`passwords.vault.unreadable-…`) are deleted after asking. The sites
+  never saved on move to `settings.json`.
+- Chromium's own password manager is off: it never offers to save, fill or
+  sign in by itself, and its `Login Data` file stays empty.
 - Passkeys are left to the sites and the system: Navi adds nothing to them.
 
 ## Downloads
