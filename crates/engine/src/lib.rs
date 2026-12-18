@@ -77,6 +77,7 @@ mod menu_keys;
 mod privacy;
 mod renderer;
 mod sound;
+mod storages;
 #[cfg(windows)]
 mod win32;
 
@@ -749,6 +750,22 @@ pub enum Storage {
     /// What the engine is set to tell sites, and to refuse them, holds there
     /// as everywhere.
     Private,
+    /// Apart from the profile's and from every other storage, on disk with
+    /// the profile, from one run to the next: the storage named by this
+    /// number, which the application chose. The pages given the same one
+    /// share it. What the engine is set to tell sites, and to refuse them,
+    /// holds there as everywhere. See [`Engine::forget_storage`] and
+    /// [`sweep_storages`].
+    Separate(u64),
+}
+
+/// Deletes what the separate storages not named in `kept` left in the
+/// engine's folder `profile_dir`, as [`Config::profile_dir`] names it: those
+/// the application forgot while the engine held their files, and any other
+/// no longer wanted. To be called as the browser starts, before a page is
+/// opened in a storage not kept; it works on a thread of its own.
+pub fn sweep_storages(profile_dir: &std::path::Path, kept: &[u64]) {
+    storages::sweep(profile_dir, kept);
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1279,6 +1296,15 @@ impl Engine {
     /// when there is none.
     pub fn keep_private_storage(&self, kept: bool) {
         backend::ask(backend::Op::KeepPrivateStorage(kept));
+    }
+
+    /// Deletes the separate storage `id` (see [`Storage::Separate`]) with
+    /// all that sites stored there: its cookies at once, the rest once the
+    /// pages still in it have closed, or, for what Chromium holds until it
+    /// quits, at the next start (see [`sweep_storages`]). No page is opened
+    /// in it again: one asked for is not opened, and told as closed.
+    pub fn forget_storage(&self, id: u64) {
+        backend::ask(backend::Op::ForgetStorage(id));
     }
 
     /// Makes `pages` the visible ones of `host`, side by side: each is at

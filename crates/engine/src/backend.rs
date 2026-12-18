@@ -21,6 +21,7 @@ use crate::{
     platform, privacy,
     renderer::RendererSide,
     sound::{self, Listening},
+    storages,
 };
 use cef::{args::Args, *};
 use futures::channel::mpsc::UnboundedSender;
@@ -96,6 +97,8 @@ pub enum Op {
     /// Look for what plays in a page.
     Listen(PageId),
     KeepPrivateStorage(bool),
+    /// Delete the separate storage named so.
+    ForgetStorage(u64),
     Find {
         page: PageId,
         text: String,
@@ -516,7 +519,8 @@ pub fn start(config: &Config, events: UnboundedSender<Event>) -> Result<(), Star
         let _ = SCRIPTER.set(scripter.clone());
     }
     privacy::configure(config);
-    languages::configure(&config.languages.spelled);
+    languages::configure(&config.languages.told, &config.languages.spelled);
+    storages::configure(&config.profile_dir);
     // Says which version of CEF's interface the engine was written
     // against. A helper process says so as it starts; so does the program
     // itself where it is one of them, but not where they are a program of
@@ -539,10 +543,11 @@ pub fn start(config: &Config, events: UnboundedSender<Event>) -> Result<(), Star
         // Without a cache path of its own, CEF keeps cookies and site data in
         // memory only and forgets them when the application closes.
         cache_path: path(&config.profile_dir.join("default")),
-        // Tabs are restored between runs, so the sessions of their sites are too.
-        persist_session_cookies: 1,
+        // Tabs are restored between runs, so the sessions of their sites are
+        // too. Each separate storage is made the same.
+        persist_session_cookies: storages::PERSIST_SESSION_COOKIES,
         log_file: path(&config.profile_dir.join(LOG)),
-        accept_language_list: CefString::from(languages::told(&config.languages.told).as_str()),
+        accept_language_list: CefString::from(languages::told_now()),
         background_color: background,
         ..Default::default()
     };
@@ -820,7 +825,7 @@ fn carry_out(op: Op) {
             if was_shown {
                 lay_out();
             }
-            leave_private_storage();
+            leave_storages();
             if let Some(host) = browser.and_then(|browser| browser.host()) {
                 // The tools of a page that is gone have nothing to show.
                 host.close_dev_tools();
@@ -1068,7 +1073,7 @@ fn carry_out(op: Op) {
                 Some(None) => {
                     state(|state| state.pages.remove(&page));
                     platform::page_gone(page);
-                    leave_private_storage();
+                    leave_storages();
                     send_page(page, PageEvent::Closed);
                 }
                 None => {}
@@ -1077,7 +1082,11 @@ fn carry_out(op: Op) {
         Op::Listen(page) => listen(page),
         Op::KeepPrivateStorage(kept) => {
             state(|state| state.private_storage_kept = kept);
-            leave_private_storage();
+            leave_storages();
+        }
+        Op::ForgetStorage(id) => {
+            storages::forget(id);
+            leave_storages();
         }
         Op::BlockThirdPartyCookies(block) => privacy::block_third_party_cookies(block),
         Op::LookUpNames(lookup) => privacy::look_up_names(&lookup),
@@ -1221,23 +1230,16 @@ fn open(page: PageId, host: HostWindow, url: &str, storage: Storage) {
         background_color: opaque(DOCUMENT_BACKGROUND),
         ..Default::default()
     };
-    let mut context = match storage {
-        Storage::Profile => pages_context(),
-        Storage::Private => {
-            let context = private_context();
-            if context.is_none() {
-                // Opened with the profile's storage, it would leave there
-                // what the user was told is not kept.
-                log::error!(
-                    "{page:?} is not opened: there is nowhere apart to keep what it stores"
-                );
-                state(|state| state.pages.remove(&page));
-                platform::page_gone(page);
-                return send_page(page, PageEvent::Closed);
-            }
-            context
-        }
-    };
+    let mut context = context_of(storage);
+    if context.is_none() && storage != Storage::Profile {
+        // Opened with the profile's storage, it would leave there what the
+        // user was told is kept apart, and find there what they were told
+        // is not.
+        log::error!("{page:?} is not opened: there is nowhere apart to keep what it stores");
+        state(|state| state.pages.remove(&page));
+        platform::page_gone(page);
+        return send_page(page, PageEvent::Closed);
+    }
     if context.is_none() {
         log::warn!("{page:?} is opened without its workers' requests asked about");
     }
@@ -2081,7 +2083,6 @@ wrap_browser_process_handler! {
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
             privacy::set_preferences();
-            languages::set_at_start();
             state(|state| state.ready = true);
             wake_now();
         }
@@ -2587,7 +2588,7 @@ wrap_life_span_handler! {
             if gone {
                 platform::page_gone(page);
                 login_forms::forget(page);
-                leave_private_storage();
+                leave_storages();
                 refuse_permissions(|pending| pending.page == page);
                 cancel_sign_ins(|pending| pending.page == page);
                 end_dialogs(|pending| pending.page == page);
@@ -3644,12 +3645,22 @@ fn kept_settings(asked: u32) -> Vec<ContentSettingTypes> {
 /// answers to prompts, and how often each origin's prompts were put off,
 /// which it counts to refuse by itself for a week after the third time.
 ///
-/// Pages are made without a request context of their own (see `open`), so
-/// all of it is in the global one.
+/// Each profile the pages use keeps its own: that of the global context,
+/// which the pages of the profile's storage share, the private pages' one,
+/// and each separate storage's. Permissions are the user's for a site,
+/// whichever storage its page is in: all of them forget.
 fn forget_permissions(origins: &[String]) {
-    let Some(context) = request_context_get_global_context() else {
-        return;
-    };
+    let shared = request_context_get_global_context();
+    let private = state(|state| state.private_context.clone());
+    for context in shared.iter().chain(&private) {
+        forget_permissions_in(context, origins);
+    }
+    storages::forget_permissions(origins);
+}
+
+/// Has the profile of `context` forget what it kept about permissions for
+/// `origins`: see [`forget_permissions`].
+pub(crate) fn forget_permissions_in(context: &RequestContext, origins: &[String]) {
     let settings = kept_settings(u32::MAX);
     // Without an address CEF sets what holds for every origin.
     for origin in origins.iter().filter(|origin| !origin.is_empty()) {
@@ -3666,20 +3677,31 @@ fn forget_permissions(origins: &[String]) {
         }
     }
     for origin in origins {
-        forgive(origin);
+        forgive_in(context, origin);
     }
 }
 
 /// Takes away Chromium's count of the prompts `origin` had put off or left
-/// unanswered, by which it comes to refuse without asking.
+/// unanswered, by which it comes to refuse without asking: in every
+/// profile the pages use, which keeps its own count.
 fn forgive(origin: &str) {
+    let shared = request_context_get_global_context();
+    let private = state(|state| state.private_context.clone());
+    for context in shared
+        .into_iter()
+        .chain(private)
+        .chain(storages::ready_contexts())
+    {
+        forgive_in(&context, origin);
+    }
+}
+
+/// Takes away the count of [`forgive`] in the profile of `context`.
+fn forgive_in(context: &RequestContext, origin: &str) {
     // Without an address CEF sets what holds for every origin.
     if origin.is_empty() {
         return;
     }
-    let Some(context) = request_context_get_global_context() else {
-        return;
-    };
     let origin = CefString::from(origin);
     // No value takes the count away: Chromium removes it so itself.
     context.set_website_setting(
@@ -3782,10 +3804,22 @@ wrap_permission_handler! {
 //
 // The requests of pages come here as well, once their own `PageRequests`
 // let them through: those were asked about, and are left alone.
+//
+// The handler of a separate storage also hears when Chromium has made its
+// profile, which is then given what the engine sets in one.
 wrap_request_context_handler! {
-    struct WorkerRequests;
+    struct WorkerRequests {
+        separate: Option<u64>,
+    }
 
     impl RequestContextHandler {
+        /// On the main thread, before any browser of the context is made.
+        fn on_request_context_initialized(&self, request_context: Option<&mut RequestContext>) {
+            if let (Some(id), Some(context)) = (self.separate, request_context) {
+                storages::initialized(id, context);
+            }
+        }
+
         /// Called on CEF's network thread: nothing here touches the
         /// engine's state.
         fn resource_request_handler(
@@ -3836,8 +3870,25 @@ wrap_request_context_handler! {
 /// is the one the engine sets up; only who is asked differs.
 fn pages_context() -> Option<RequestContext> {
     let mut shared = request_context_get_global_context()?;
-    let mut workers = WorkerRequests::new();
+    let mut workers = WorkerRequests::new(None);
     request_context_cef_create_context_shared(Some(&mut shared), Some(&mut workers))
+}
+
+/// What asks about the requests of the workers of a storage's sites: that
+/// of the separate storage `separate`, or of another.
+pub(crate) fn worker_requests(separate: Option<u64>) -> RequestContextHandler {
+    WorkerRequests::new(separate)
+}
+
+/// Where a page, or a popup over pages, with `storage` keeps what sites
+/// store. `None` when there is nowhere: a private or separate one that CEF
+/// could not make, or a separate one forgotten.
+pub(crate) fn context_of(storage: Storage) -> Option<RequestContext> {
+    match storage {
+        Storage::Profile => pages_context(),
+        Storage::Private => private_context(),
+        Storage::Separate(id) => storages::context(id),
+    }
 }
 
 /// Where the private pages keep what sites store: in memory, apart from the
@@ -3850,18 +3901,20 @@ fn private_context() -> Option<RequestContext> {
     }
     // With no place on disk, CEF keeps everything in memory.
     let settings = RequestContextSettings::default();
-    let mut workers = WorkerRequests::new();
+    let mut workers = WorkerRequests::new(None);
     let context = request_context_create_context(Some(&settings), Some(&mut workers))?;
     log::debug!("private pages have a storage of their own");
     state(|state| state.private_context = Some(context.clone()));
     Some(context)
 }
 
-/// Lets go of the private pages' storage once no page uses it and the
-/// application does not keep it: CEF does away with it, and all that was
-/// kept there, when the last of their browsers is closed. Private pages
-/// opened later start from nothing.
-fn leave_private_storage() {
+/// Lets go of the storages no page uses that are not wanted any more: the
+/// private pages' one, once the application does not keep it, which CEF
+/// does away with, and all that was kept there, when the last of their
+/// browsers is closed, so that private pages opened later start from
+/// nothing; and the separate ones the application forgot, whose folders
+/// are deleted (see [`storages::release`]).
+fn leave_storages() {
     let left = state(|state| {
         let used = state
             .pages
@@ -3876,6 +3929,17 @@ fn leave_private_storage() {
     if left.is_some() {
         log::debug!("the private pages' storage is let go");
     }
+    let in_use: HashSet<u64> = state(|state| {
+        state
+            .pages
+            .values()
+            .filter_map(|page| match page.storage {
+                Storage::Separate(id) => Some(id),
+                _ => None,
+            })
+            .collect()
+    });
+    storages::release(|id| in_use.contains(&id));
 }
 
 wrap_request_handler! {

@@ -1520,6 +1520,7 @@ dependencies = [
  "raw-window-handle",
  "serde",
  "serde_json",
+ "tempfile",
  "url",
  "windows-sys 0.61.2",
 ]

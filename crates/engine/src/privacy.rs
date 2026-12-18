@@ -208,13 +208,51 @@ fn with_features(already: &str, more: &[&str]) -> String {
     all.join(",")
 }
 
+/// The name of every preference the engine sets in a profile: those of
+/// [`profile_preferences`]. A preference changed while the engine runs is
+/// set in every profile the pages use, and must be one of these, or the
+/// profiles made later would be left as Chromium has them.
+const PROFILE_PREFERENCES: &[&str] = &[
+    "webrtc.ip_handling_policy",
+    "net.network_prediction_options",
+    "privacy_sandbox.first_party_sets_enabled",
+    "autofill.profile_enabled",
+    "autofill.credit_card_enabled",
+    COOKIE_CONTROLS,
+    crate::languages::SPELLED,
+];
+
+/// Every preference a profile of pages is given, with the value it is to
+/// have now: those set whatever the user chose, then those that follow
+/// what the user chose. `spelled` is what spelling is checked in.
+fn profile_preferences(spelled: &[String]) -> Vec<(&'static str, Setting<'_>)> {
+    let mut preferences = PREFERENCES.to_vec();
+    preferences.push((
+        COOKIE_CONTROLS,
+        Setting::Number(i32::from(BLOCK_THIRD_PARTY_COOKIES.load(Ordering::Relaxed))),
+    ));
+    preferences.push((crate::languages::SPELLED, Setting::List(spelled)));
+    preferences
+}
+
+/// Gives a profile every preference the engine sets, as it is now: the
+/// profile the engine starts with, and that of each separate storage of
+/// pages as it is made (see [`crate::Storage::Separate`]). On the main
+/// thread, once the profile is there.
+pub(crate) fn prepare_profile(context: &impl ImplPreferenceManager) {
+    let spelled = crate::languages::spelled();
+    for (name, setting) in profile_preferences(&spelled) {
+        set_in(context, name, setting);
+    }
+}
+
 /// Sets the profile's preferences. To be called on the main thread once
 /// CEF's context is initialized: there is no profile before.
 pub fn set_preferences() {
-    for (name, setting) in PREFERENCES {
-        set_preference(name, *setting);
+    match request_context_get_global_context() {
+        Some(context) => prepare_profile(&context),
+        None => log::debug!("the preferences were not set: CEF has no context yet"),
     }
-    block_third_party_cookies(BLOCK_THIRD_PARTY_COOKIES.load(Ordering::Relaxed));
     let lookup = NAME_LOOKUP
         .lock()
         .map(|lookup| lookup.clone())
@@ -242,19 +280,26 @@ pub fn look_up_names(lookup: &NameLookup) {
 /// part of another site's page. It holds at once, for the pages already
 /// open too, and Chromium keeps it in the profile. On the main thread.
 pub fn block_third_party_cookies(block: bool) {
+    BLOCK_THIRD_PARTY_COOKIES.store(block, Ordering::Relaxed);
     set_preference(COOKIE_CONTROLS, Setting::Number(i32::from(block)));
 }
 
-/// Sets one preference of the profile and logs what Chromium made of it.
-///
-/// Pages are made without a request context of their own, so the profile
-/// is the one of the global context.
+/// Sets one preference in every profile the pages use, and logs what
+/// Chromium made of it: the profile of the global context, which the pages
+/// of the profile's storage share, and that of each separate storage made
+/// so far. One made later is given it as it is made.
 pub(crate) fn set_preference(name: &str, setting: Setting) {
-    let Some(context) = request_context_get_global_context() else {
-        log::debug!("preference {name} was not set: CEF has no context yet");
-        return;
-    };
-    set_in(&context, name, setting);
+    debug_assert!(
+        PROFILE_PREFERENCES.contains(&name),
+        "{name} would be missing from the profiles made later: add it to `profile_preferences`"
+    );
+    match request_context_get_global_context() {
+        Some(context) => set_in(&context, name, setting),
+        None => log::debug!("preference {name} was not set: CEF has no context yet"),
+    }
+    for context in crate::storages::ready_contexts() {
+        set_in(&context, name, setting);
+    }
 }
 
 /// Sets one preference in what keeps it, and logs what Chromium made of it.
@@ -499,6 +544,24 @@ mod tests {
             ),
             "Reporting,LensOverlay,New"
         );
+    }
+
+    #[test]
+    fn every_profile_is_given_every_preference_the_engine_sets() {
+        let spelled = vec!["fr".to_string()];
+        let given = profile_preferences(&spelled);
+        let names: Vec<&str> = given.iter().map(|(name, _)| *name).collect();
+        assert_eq!(names, PROFILE_PREFERENCES);
+        // Those that follow the user's choices, as they are now.
+        assert!(given.iter().any(|(name, setting)| *name == COOKIE_CONTROLS
+            && matches!(setting, Setting::Number(_))));
+        assert!(given.iter().any(|(name, setting)| *name == crate::languages::SPELLED
+            && matches!(setting, Setting::List(languages) if *languages == spelled.as_slice())));
+        // Each once: the last would otherwise win over the first.
+        let mut unique = names.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), names.len());
     }
 
     #[test]
