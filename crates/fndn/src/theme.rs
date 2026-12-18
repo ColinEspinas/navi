@@ -1,7 +1,7 @@
 //! Which mode the application is in, and the colors and shadows that go with it.
 
 use crate::tokens::{self, Palette, ShadowLayer, Shadows};
-use gpui::{App, BoxShadow, Global, Rgba, SharedString, WindowAppearance, point, px};
+use gpui::{App, BoxShadow, Global, Hsla, Rgba, SharedString, WindowAppearance, point, px};
 use std::sync::{Mutex, PoisonError};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -231,14 +231,24 @@ impl ActiveTheme for App {
 pub fn elevation(layers: &[ShadowLayer]) -> Vec<BoxShadow> {
     layers
         .iter()
-        .map(|layer| BoxShadow {
-            color: layer.color.into(),
-            offset: point(px(layer.x), px(layer.y)),
-            blur_radius: px(layer.blur),
-            spread_radius: px(layer.spread),
-            inset: false,
-        })
+        .map(|layer| css_shadow(layer.color, layer.x, layer.y, layer.blur, layer.spread))
         .collect()
+}
+
+/// A shadow as CSS writes it, with its blur in CSS's terms.
+///
+/// CSS's blur radius is twice the deviation of the Gaussian it blurs by,
+/// while GPUI takes `blur_radius` as that deviation itself: given CSS's
+/// number, a shadow would spread twice as far and look twice as heavy as
+/// fndn draws it. Every shadow taken from fndn goes through here.
+pub fn css_shadow(color: impl Into<Hsla>, x: f32, y: f32, blur: f32, spread: f32) -> BoxShadow {
+    BoxShadow {
+        color: color.into(),
+        offset: point(px(x), px(y)),
+        blur_radius: px(blur / 2.),
+        spread_radius: px(spread),
+        inset: false,
+    }
 }
 
 #[cfg(test)]

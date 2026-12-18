@@ -86,7 +86,7 @@ pub use components::{
 };
 pub use elevated::Elevated;
 pub use icon::{Icon, IconName};
-pub use theme::{ActiveTheme, Mode, Theme, elevation};
+pub use theme::{ActiveTheme, Mode, Theme, css_shadow, elevation};
 
 /// Prepares an application to use the design system: its fonts, its theme and
 /// the keys of its text fields.

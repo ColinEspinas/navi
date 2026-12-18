@@ -10,14 +10,14 @@
 //! never the colour of the hover, which would hide it.
 
 use crate::{
-    ActiveTheme as _, Elevated as _, Icon, IconName, ProgressRing, Tooltip, elevation,
+    ActiveTheme as _, Elevated as _, Icon, IconName, ProgressRing, Tooltip, css_shadow, elevation,
     motion::{self, faded, mix},
     tokens,
 };
 use gpui::{
     App, BoxShadow, ClickEvent, ElementId, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, RenderOnce, Rgba, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, hsla, point, prelude::FluentBuilder as _, px,
+    Styled as _, Window, div, point, prelude::FluentBuilder as _, px,
 };
 use std::sync::Arc;
 
@@ -326,7 +326,7 @@ impl RenderOnce for Button {
                         colors.inset,
                         hovered,
                     ))
-                    .elevated(px(radius), elevation(shadows.btn)),
+                    .elevated(px(radius), edge_of(elevation(shadows.btn))),
                 ButtonVariant::Primary => button.bg(colors.ink).opacity(1. - 0.1 * hovered),
                 ButtonVariant::Secondary => {
                     button.bg(mix(colors.hover_2, colors.line_strong, hovered))
@@ -340,22 +340,13 @@ impl RenderOnce for Button {
                     .bg(mix(colors.surface, colors.red, hovered))
                     .elevated(
                         px(radius),
-                        vec![
-                            BoxShadow {
-                                color: faded(colors.red, 0.55 + 0.45 * hovered).into(),
-                                offset: point(px(0.), px(0.)),
-                                blur_radius: px(0.),
-                                spread_radius: px(1.),
-                                inset: false,
-                            },
-                            BoxShadow {
-                                color: hsla(0., 0., 0., 0.05),
-                                offset: point(px(0.), px(1.)),
-                                blur_radius: px(2.),
-                                spread_radius: px(0.),
-                                inset: false,
-                            },
-                        ],
+                        vec![css_shadow(
+                            faded(colors.red, 0.55 + 0.45 * hovered),
+                            0.,
+                            0.,
+                            0.,
+                            1.,
+                        )],
                     ),
             })
             .when(self.disabled, |button| button.opacity(0.5))
@@ -440,4 +431,14 @@ mod tests {
         assert_eq!(beyond(grey(0.5), grey(0.9)), grey(1.));
         assert_eq!(beyond(grey(0.3), grey(0.1)), grey(0.));
     }
+}
+
+/// The edge of an elevation alone: its ring, without the shadow under it.
+/// Navi's buttons lie flat, edged by a line; only what floats casts a
+/// shadow.
+fn edge_of(shadows: Vec<BoxShadow>) -> Vec<BoxShadow> {
+    shadows
+        .into_iter()
+        .filter(|shadow| shadow.blur_radius == px(0.) && shadow.offset == point(px(0.), px(0.)))
+        .collect()
 }

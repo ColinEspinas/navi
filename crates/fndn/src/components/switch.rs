@@ -5,13 +5,13 @@
 //! end to the other, whatever made the change.
 
 use crate::{
-    ActiveTheme as _,
+    ActiveTheme as _, css_shadow,
     motion::{self, Timing, mix},
 };
 use gpui::{
-    App, BoxShadow, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, StatefulInteractiveElement as _, Styled as _, Window, div, hsla, point,
-    prelude::FluentBuilder as _, px,
+    App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce,
+    StatefulInteractiveElement as _, Styled as _, Window, div, hsla, prelude::FluentBuilder as _,
+    px,
 };
 use std::sync::Arc;
 
@@ -121,13 +121,7 @@ impl RenderOnce for Switch {
                     .size(px(thumb))
                     .rounded(px(thumb / 2.))
                     .bg(mix(colors.on_accent, colors.on_ink, tint))
-                    .shadow(vec![BoxShadow {
-                        color: hsla(0., 0., 0., 0.2),
-                        offset: point(px(0.), px(1.)),
-                        blur_radius: px(2.),
-                        spread_radius: px(0.),
-                        inset: false,
-                    }]),
+                    .shadow(vec![css_shadow(hsla(0., 0., 0., 0.2), 0., 1., 2., 0.)]),
             )
             .when(!self.disabled, |switch| {
                 switch.cursor_pointer().on_hover(on_hover).when_some(
