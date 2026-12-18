@@ -340,6 +340,7 @@ fn problem(said: &str) -> Problem {
         "two step",
         "new device",
         "verification code",
+        "code is required",
         "captcha",
     ]) {
         Problem::NeedsTerminal
@@ -550,6 +551,9 @@ mod tests {
             problem("Two-step login code is required."),
             Problem::NeedsTerminal
         );
+        // What it says without `--nointeraction`'s prompt for the code
+        // of a new device or of two-step login.
+        assert_eq!(problem("Code is required."), Problem::NeedsTerminal);
         assert_eq!(problem("Not found."), Problem::Failed("Not found.".into()));
     }
 
