@@ -15,7 +15,7 @@ use browser_core::{
 use engine::Corners;
 use engine::{
     Credentials, DialogAnswer, DialogRequestId, Edit, Engine, HostWindow, MediaControl, Overlay,
-    PageId, PermissionAnswer, PermissionRequestId, Rect, SignInRequestId, Storage, Zoom,
+    PageId, PageView, PermissionAnswer, PermissionRequestId, Rect, SignInRequestId, Storage, Zoom,
 };
 use gpui::{App, Bounds, Focusable as _, NativeView, Pixels, Point, Window};
 use std::{
@@ -297,8 +297,15 @@ impl Pages {
             if self.views.contains_key(tab) {
                 continue;
             }
-            let Some(view) = self.engine.page_view(page_of(*tab)) else {
-                continue;
+            let view = match self.engine.page_view(page_of(*tab)) {
+                Some(PageView::Free(view)) => view,
+                // The window the page came from lets go of its view as it
+                // draws again: it is put in here on a frame after that.
+                Some(PageView::Held) => {
+                    window.refresh();
+                    continue;
+                }
+                None => continue,
             };
             // SAFETY: the engine hands over a live view of the kind the
             // window's system embeds, which is in no window yet, and leaves

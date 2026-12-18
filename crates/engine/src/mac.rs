@@ -345,12 +345,27 @@ fn is_empty(view: &AnyObject) -> bool {
     }
 }
 
-/// The holder of a page, for the application to put in its window. `None`
-/// for a page that is not open.
-pub fn page_view(page: PageId) -> Option<NonNull<c_void>> {
+/// The holder of a page, wherever it is.
+fn holder_of(page: PageId) -> Option<NonNull<c_void>> {
     HOLDERS.with_borrow(|holders| {
         let holder = holders.get(&page)?;
         NonNull::new(Retained::as_ptr(holder).cast_mut().cast())
+    })
+}
+
+/// The holder of a page, for the application to put in its window. `None`
+/// for a page that is not open. A holder that is in a view still is in the
+/// window that showed its page before the page moved: put in another
+/// window then, it would be taken out of it as the first one lets go.
+pub fn page_view(page: PageId) -> Option<crate::PageView> {
+    HOLDERS.with_borrow(|holders| {
+        let holder = holders.get(&page)?;
+        // SAFETY: the holder is a live view.
+        let superview: *mut AnyObject = unsafe { msg_send![&**holder, superview] };
+        if !superview.is_null() {
+            return Some(crate::PageView::Held);
+        }
+        NonNull::new(Retained::as_ptr(holder).cast_mut().cast()).map(crate::PageView::Free)
     })
 }
 
@@ -367,7 +382,7 @@ pub fn page_window(_host: HostWindow, page: PageId) -> WindowInfo {
         runtime_style: RuntimeStyle::ALLOY,
         ..Default::default()
     };
-    let Some(holder) = page_view(page) else {
+    let Some(holder) = holder_of(page) else {
         return window;
     };
     // SAFETY: the holder is a live view.
@@ -498,9 +513,11 @@ pub fn in_front(_host: HostWindow) -> bool {
     true
 }
 
-/// Whether a page's view can go from one host window to another: not
-/// here yet, where the application puts each view in its window itself.
-pub const PAGES_MOVE: bool = false;
+/// Whether a page's view can go from one host window to another. Here the
+/// application puts each page's holder in its window itself: the window
+/// it leaves lets go of it, and the one it goes to puts it in.
+pub const PAGES_MOVE: bool = true;
 
-/// Pages do not move from one window to another here: see [`PAGES_MOVE`].
+/// The application moves the holder of a page from window to window: see
+/// [`page_view`].
 pub fn adopt(_window: *mut c_void, _host: HostWindow) {}

@@ -127,6 +127,18 @@ pub struct DownloadId(pub u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct DevToolsCall(pub u64);
 
+/// The view of a page, where the application puts it in its window: see
+/// [`Engine::page_view`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageView {
+    /// In no window: the window that is to show the page puts it in.
+    Free(std::ptr::NonNull<std::ffi::c_void>),
+    /// Still in the window that showed the page before it moved, which
+    /// lets go of it as it draws again: the one it moved to puts it in
+    /// after that.
+    Held,
+}
+
 /// A rectangle in device pixels, relative to the host window's content.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Rect {
@@ -1512,7 +1524,7 @@ impl Engine {
     /// from [`Engine::open_page`] until the page has closed, and a page
     /// opened again under the same name has another. `None` where the engine
     /// places its pages in the host window by itself.
-    pub fn page_view(&self, page: PageId) -> Option<std::ptr::NonNull<std::ffi::c_void>> {
+    pub fn page_view(&self, page: PageId) -> Option<PageView> {
         platform::page_view(page)
     }
 

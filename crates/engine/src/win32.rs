@@ -38,7 +38,7 @@ pub fn page_opening(_page: PageId) {}
 
 /// The engine places its pages in the host window by itself: there is no
 /// view to hand to the application.
-pub fn page_view(_page: PageId) -> Option<std::ptr::NonNull<c_void>> {
+pub fn page_view(_page: PageId) -> Option<crate::PageView> {
     None
 }
 
