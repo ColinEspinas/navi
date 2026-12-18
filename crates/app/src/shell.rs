@@ -1164,6 +1164,8 @@ impl Shell {
                     (false, Some(peek)) => self.close_tab(peek),
                     // Then the restyle panel over the page.
                     (false, None) if self.is_restyling() => self.close_restyle(),
+                    // Then reader view, as its own Escape does in the page.
+                    (false, None) if self.reading_in_view() => self.toggle_reader(cx),
                     // Then, in a mini window, the window itself.
                     (false, None) if self.mini_escaped(window, cx) => return,
                     _ => {}
