@@ -156,13 +156,19 @@ fn copied(text: &str, selected: &Range<usize>, masked: bool) -> Option<String> {
     (!masked && !selected.is_empty()).then(|| text[selected.clone()].to_string())
 }
 
-/// Binds the editing keys of every text field, as the platform has them.
+/// Binds the editing keys of every text field and text area, as the
+/// platform has them.
 pub(crate) fn bind_keys(cx: &mut App) {
+    bind_keys_in(KEY_CONTEXT, cx);
+    bind_keys_in(super::text_area::KEY_CONTEXT, cx);
+}
+
+fn bind_keys_in(context: &'static str, cx: &mut App) {
     let mac = cfg!(target_os = "macos");
     // The chord on this platform, of the two a binding is written with:
     // elsewhere, then on macOS.
     let on = |elsewhere: &'static str, macos: &'static str| if mac { macos } else { elsewhere };
-    let context = Some(KEY_CONTEXT);
+    let context = Some(context);
     let mut bindings = vec![
         KeyBinding::new("backspace", Backspace, context),
         KeyBinding::new("shift-backspace", Backspace, context),

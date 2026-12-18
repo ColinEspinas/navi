@@ -84,6 +84,7 @@ pub use components::{
     table::{Column, Table},
     tabs::Tabs,
     tag::{Tag, TagSize, TagTone, TagVariant},
+    text_area::{TextArea, TextAreaEvent},
     text_field::{TextEdit, TextField, TextFieldEvent, TextFieldMenu, on_text_field_menu},
     toast::Toast,
     toggle_group::{Toggle, ToggleGroup},
