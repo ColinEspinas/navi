@@ -42,6 +42,7 @@ mod feed_fetch;
 mod find_bar;
 mod helpers;
 mod history_page;
+mod installed;
 mod keys;
 mod link_drop;
 mod link_status;

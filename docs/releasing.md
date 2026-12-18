@@ -15,7 +15,8 @@ Navi on Windows and macOS, refuses a tag that is not the version in
 
 | File | For |
 | --- | --- |
-| `Navi-windows-x64.zip` | People installing on Windows, and the browsers updating there. |
+| `Navi-windows-x64-setup.exe` | People installing on Windows: installs for the user alone, in their own programs folder (`scripts/installer-windows.ps1`, `packaging/`). |
+| `Navi-windows-x64.zip` | The browsers updating on Windows, and people who would rather unzip it. |
 | `Navi-macos-arm64.dmg` | People installing on a Mac. |
 | `Navi-macos-arm64.zip` | The browsers updating on a Mac: the application alone. |
 | `navi-release.json` | The manifest the browsers read: the version, and each package's address, size and SHA-256. |
