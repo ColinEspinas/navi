@@ -21,7 +21,7 @@ browser tells for measuring:
 
 | Line | Level | Says |
 |---|---|---|
-| `start: the profile is open after N ms` | info | Then `the engine started`, `the main window was made`, `the first frame was drawn`, `the sidebar listed the tabs`, `the page in view loaded`: each step of a start, once. |
+| `start: the profile is open after N ms` | info | Then `the engine started`, `the window was made`, `the first frame was drawn`, `the sidebar listed the tabs`, `the page in view loaded`: each step of a start, once. |
 | `frames: N in S s, X ms each, the slowest Y ms` | debug | The frames a window drew, tallied about once a second while it draws: from the start of the shell's render to the end of its paint. A window with nothing changing draws none, so no line. |
 | `session.json saved: N bytes in X ms` | debug | Each file of the profile written, its size and the time it took. A file is not written again with what it already holds. |
 
@@ -64,7 +64,7 @@ rows. Delete the Credential Manager entries a profile for trying makes
 |---|---|
 | Profile open | 1 ms |
 | Engine started | 480–670 ms |
-| Main window made | 670–890 ms |
+| Window made | 670–890 ms |
 | First frame drawn | 690–900 ms |
 | Sidebar listed the tabs | the same frame |
 | Page in view loaded | 0.99–1.14 s |

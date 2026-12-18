@@ -202,6 +202,17 @@ version see the [README](../README.md); for how it is built, see
   brings it. Tabs picked together move together. The command bar finds
   the tabs of the other windows too ("Other window"), and choosing one
   brings its window forward on it.
+- Dragging a tab out of its window: past the window's edge, the window
+  under the pointer shows where the tab would land, with the line a link
+  dragged there shows, and takes it when it is let go; let go over no
+  window of the browser, it opens a new window there, the tab under the
+  pointer as it was. A window partly behind another program's window takes
+  the tab only where it shows. A pinned tab or favorite stays in its window, which `Escape`
+  also brings a tab back to. A private tab goes only to a private window,
+  or a new one.
+- On a Mac, the menu bar's File menu has "New Window" and "New Private
+  Window", and its Window menu "Move Tab to New Window" and the windows
+  open.
 - Spaces: the tabs of a window are in spaces, each with its own pinned tabs,
   its other tabs and its active tab, under a name and a mark: an icon and,
   if the user gives it one, a colour that tints it. A window shows one space
@@ -1240,8 +1251,9 @@ version see the [README](../README.md); for how it is built, see
   the browser"**, **Allow** or **Don't allow**. While one acts, a bar at the
   bottom of the window says **"Claude is using the browser"**, and **Stop**
   ends its connection.
-- Outside clients reach only the window in front, and the chat only its own,
-  and never a private tab. No tool reads
+- Outside clients act in the window in front, and the chat in its own,
+  unless they name a tab or a window of `list_windows`; never in a private
+  tab. No tool reads
   cookies, passwords or the history, or changes the settings.
 - `navi mcp` starts the browser when a tool is first called and it isn't
   running.

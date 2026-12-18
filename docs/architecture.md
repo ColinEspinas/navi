@@ -72,6 +72,17 @@ updated from inside its own update.
 A tab of a window's own moves to another window by the same path
 (`browser::move_tabs`): taken out of the session with its page, taken in
 there. A mini window's "Open in space" is that move to the window in front.
+So is a tab dragged out of its window (`shell/tab_carry.rs`): GPUI keeps one
+drag for the whole application, and the window the tab was taken in
+(`tab_drag::Taken`) follows the pointer past its edge, finds the window
+under it (`crate::screen`: the system's answer on Windows, the browser's
+windows front first elsewhere) and has that one show the landing as links
+do; let go there, or over no window, the tab moves.
+
+The engine's keyboard is one for every window: a window gives it to its
+page or takes it back as it comes to the front, and a request from a window
+behind another is dropped by the engine, as focusing that window would
+bring it forward.
 
 `session.json` holds the window in front as one window always did, the
 others beside it (`other_windows`), and the windows closed while others

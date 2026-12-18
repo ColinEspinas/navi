@@ -640,9 +640,26 @@ Answered:
   of their own in it, after the spaces. A quit key was needed on Windows to
   keep every window (closing them one by one keeps only the last):
   `Command::Quit`, `Ctrl+Shift+Q`, `⌘Q` staying the menu bar's on a Mac.
-- Open: step 8 (dragging tabs between windows; needs a real mouse to
-  check), step 9 (macOS: menu bar items, live page moves), step 10 (AI
-  tools and mods: `list_windows`, `move_tab`, the `window` argument;
-  the command names `new-window` and `move-tab-to-new-window` are listed in
-  `docs/mods.md` already). Docs for steps 1 to 7 are written; this note
-  goes once the rest is done.
+- Steps 8, 10 and 11 are done, and step 9 but for the live page moves.
+  - Step 8, dragging: seen with events posted to the windows (not the real
+    mouse) on Windows: a tab carried out of a window showing its landing
+    line in the window under it and joining it there, live; one let go over
+    no window opening a new window where it was let go; a favorite staying
+    put; dragging inside a window unchanged. The window under the pointer
+    was found by the windows' frames for that test, as the test windows
+    were behind another program's; `WindowFromPoint`, the drag past the
+    window's edge with the real mouse (its capture) and `Escape` during a
+    carry out are untried. Changed from the plan: no preview window
+    outside the windows (the carried tab is drawn in its own window only),
+    and the window hovered shows the link line, not a gap.
+  - Found while testing it: with several windows the keyboard went back and
+    forth between them for ever, each focus request bringing its window
+    to the front. The engine now drops a request from a window behind
+    another.
+  - Step 9: the File menu (New Window, New Private Window) and Move Tab to
+    New Window in the Window menu, which GPUI makes the windows menu; each
+    shows the keymap's keys. Checked for the target only, never run on a
+    Mac, nor the carry there.
+- Open: `PAGES_MOVE` on macOS (risk 5): the holder `NSView` moved from one
+  window to another, which needs a Mac to try. Until then a moved page
+  opens again on its address there. This note goes once it is done.

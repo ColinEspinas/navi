@@ -83,7 +83,7 @@ Some chords are left alone on purpose:
   `⌃⌥` a PC gives with `Alt+Shift`; Arc's split keys (`Ctrl+Shift+=`,
   `Ctrl+Shift+-`) are not taken, as `=` and `-` move from layout to layout
   (on AZERTY `-` is the key of `6`).
-- `Ctrl+N` and `Ctrl+Shift+W` are left for a new window and closing one.
+- `Ctrl+Shift+W` is left for closing a window.
 - The system's keys: `Alt+F4`, `Alt+Tab`, the Windows key; `⌘Q`, `⌘H`,
   `⌘M`, `⌘Tab`, `⌘Space` on a Mac.
 
