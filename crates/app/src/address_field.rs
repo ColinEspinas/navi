@@ -42,6 +42,18 @@ const PANEL_GAP: f32 = 6.;
 /// from the end of the field as from its top and bottom.
 const BUTTON: f32 = 24.;
 
+/// What the field says on the settings at `url`: the section, after the
+/// general one, which is the settings themselves.
+fn settings_shown(url: &str) -> &'static str {
+    use browser_core::settings_sections::Section;
+    match Section::of_url(url).unwrap_or_default() {
+        Section::General => BuiltIn::Settings.title(),
+        Section::Appearance => "Settings · Appearance",
+        Section::Privacy => "Settings · Privacy",
+        Section::Shortcuts => "Settings · Shortcuts",
+    }
+}
+
 /// The corners of a field `height` tall, as fndn's controls have them: the
 /// chip's up to 28px, the control's from 32px.
 fn radius(height: f32) -> f32 {
@@ -112,7 +124,9 @@ impl AddressField {
             None | Some((Some(BuiltIn::NewTab), _)) => {
                 (IconName::MagnifyingGlass, "Search or enter an address")
             }
-            Some((Some(page @ BuiltIn::Settings), _)) => (IconName::Gear, page.title()),
+            Some((Some(BuiltIn::Settings), url)) => (IconName::Gear, settings_shown(url)),
+            // The address typed, which names no page.
+            Some((Some(BuiltIn::NoSuchPage), url)) => (IconName::File, address::display(url)),
             Some((Some(page @ BuiltIn::History), _)) => {
                 (IconName::ClockCounterClockwise, page.title())
             }

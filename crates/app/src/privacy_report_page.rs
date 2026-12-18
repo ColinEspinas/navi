@@ -15,7 +15,7 @@ use crate::{
     shell::{Forgetting, Intent, IntentHandler},
 };
 use blocker::Ledger;
-use browser_core::{Command, Settings, calendar::Clock};
+use browser_core::{Settings, calendar::Clock};
 use fndn::{
     Button, ButtonSize, ButtonVariant, Card, CardBody, EmptyState, EmptyStateSize, IconName,
     PageHeader, Shape, tokens,
@@ -175,7 +175,6 @@ impl RenderOnce for PrivacyReportPage {
                     .variant(ButtonVariant::Secondary)
                     .on_click(move |_, window, cx| {
                         on_intent(Intent::ShowSettingsSection(Section::Privacy), window, cx);
-                        on_intent(Intent::Run(Command::OpenSettings), window, cx);
                     }),
             );
         let mut children = vec![header.into_any_element()];

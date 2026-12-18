@@ -334,6 +334,13 @@ version see the [README](../README.md); for how it is built, see
   entries they add, each with its mod's name, found by its title, its
   words or its mod's name. A mod's command that no view of that mod runs
   in the window is listed disabled, "Not running".
+- The command bar and the palette find the sections of the settings by
+  name, and the settings people look for by theirs or by a few words
+  ("keyboard", "theme", "dark mode", "clear on quit", "default browser",
+  "Claude helpers", "dns"): the row opens the settings on that section,
+  scrolled to the card the setting is in. A mini window has the main
+  window show them. The words are kept in one table,
+  `crates/core/src/settings_sections.rs`.
 - Search suggestions, off until the user turns them on in the settings: the
   command bar then lists, after its own rows, the searches that the chosen
   search engine suggests for what is typed (DuckDuckGo, Google and Wikipedia
@@ -808,6 +815,26 @@ version see the [README](../README.md); for how it is built, see
   motion and layout; the blocker, the cookies, the sites' settings, the history
   and clearing it, the list of downloads and forgetting it; the keyboard
   shortcuts. They are kept in `settings.json` in the profile.
+- Each section of the settings has an address: `about:settings` (General),
+  `about:settings/appearance`, `about:settings/privacy`,
+  `about:settings/shortcuts` (`about:settings/general` too, whatever the
+  case, with or without a slash at the end). Picking a section in the list
+  sends the tab to its address, which the address field shows ("Settings ·
+  Privacy") and the session keeps: the tab comes back on that section.
+  Built-in pages have no history of their own, so Back and Forward do not
+  go from section to section. Each section opens at its top.
+- An `about:` address that names no page (`about:nothing`, a section the
+  settings have not) shows "No such page", the address, and the pages
+  there are, each with its address and a button that opens it. The engine
+  is never sent it. `about:blank` (and `about:srcdoc`) stay the engine's.
+- Chrome addresses typed by hand lead to the browser's own page where
+  there is one: `chrome://settings` (and its `/privacy`, `/appearance`,
+  `/shortcuts`), `chrome://history`, `chrome://downloads`,
+  `chrome://password-manager`, `chrome://apps`, `chrome://newtab`. The
+  engine's own pages that it shows in a browser that draws its own
+  (`chrome://version`, `chrome://gpu`, `chrome://chrome-urls`…) open as
+  they are; the engine refuses every other one, and the tab stays as it
+  was.
 - Keyboard shortcuts are changed in Settings → Shortcuts. Every command
   that can have a key is listed, in a card for what it acts on (Tabs,
   Spaces, Page, Window, Tools), with its keys; the commands the mods that
