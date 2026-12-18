@@ -82,6 +82,14 @@ pub(crate) fn handler_for(page: PageId, url: &str) -> Option<ResourceRequestHand
         .cloned()?;
     let path = path_of(url, &origin)?;
     let found = answer(path);
+    log::debug!(
+        "{page:?} loads {path} of its own: {}",
+        if found.is_some() {
+            "found"
+        } else {
+            "not found"
+        }
+    );
     Some(LocalRequest::new(Arc::new(Mutex::new(found))))
 }
 
@@ -107,6 +115,18 @@ wrap_resource_request_handler! {
     }
 
     impl ResourceRequestHandler {
+        /// The request goes on, to the answer below: left to CEF's default,
+        /// it would be cancelled.
+        fn on_before_resource_load(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _request: Option<&mut Request>,
+            _callback: Option<&mut Callback>,
+        ) -> ReturnValue {
+            ReturnValue::CONTINUE
+        }
+
         fn resource_handler(
             &self,
             _browser: Option<&mut Browser>,

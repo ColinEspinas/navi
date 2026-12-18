@@ -56,6 +56,8 @@ pub enum Op {
         host: HostWindow,
         url: String,
         storage: Storage,
+        /// It is never shown and never takes the keyboard.
+        unseen: bool,
     },
     Close(PageId),
     /// The pages to make the visible ones of a window, at their places
@@ -130,6 +132,8 @@ pub enum Op {
         /// The file the content goes to and the most of it taken, when it
         /// is not held in memory.
         into: Option<(PathBuf, u64)>,
+        /// The user agent the request names, in place of the engine's.
+        user_agent: Option<String>,
     },
     Request {
         id: FetchId,
@@ -301,6 +305,9 @@ struct Page {
     listening: Option<Listening>,
     /// Where the page keeps what sites store.
     storage: Storage,
+    /// A page of the application's own that is never shown: it never
+    /// takes the keyboard, which Chromium gives a page as it loads.
+    unseen: bool,
     /// What the page's keys said about asking for its menu.
     menu_keys: MenuKeys,
     /// The application muted the page.
@@ -828,7 +835,8 @@ fn carry_out(op: Op) {
             host,
             url,
             storage,
-        } => open(page, host, &url, storage),
+            unseen,
+        } => open(page, host, &url, storage, unseen),
         Op::Close(page) => {
             playing::forget(page, true);
             refuse_permissions(|pending| pending.page == page);
@@ -1113,7 +1121,12 @@ fn carry_out(op: Op) {
         Op::BlockThirdPartyCookies(block) => privacy::block_third_party_cookies(block),
         Op::LookUpNames(lookup) => privacy::look_up_names(&lookup),
         Op::CheckSpellingIn(spelled) => languages::check_spelling_in(&spelled),
-        Op::Fetch { id, url, into } => fetch(id, &url, into),
+        Op::Fetch {
+            id,
+            url,
+            into,
+            user_agent,
+        } => fetch(id, &url, into, user_agent.as_deref()),
         Op::Request { id, request } => send_request(id, request, false),
         Op::Stream { id, request } => send_request(id, request, true),
         Op::CancelFetch(id) => {
@@ -1220,7 +1233,7 @@ fn carry_out(op: Op) {
     }
 }
 
-fn open(page: PageId, host: HostWindow, url: &str, storage: Storage) {
+fn open(page: PageId, host: HostWindow, url: &str, storage: Storage, unseen: bool) {
     // A page told which colour scheme the user prefers is told once it is
     // created, and its first document must not come before: a site that
     // reads the preference once, as it starts, would keep the system's.
@@ -1252,6 +1265,7 @@ fn open(page: PageId, host: HostWindow, url: &str, storage: Storage) {
                 quietly: false,
                 listening: None,
                 storage,
+                unseen,
                 menu_keys: MenuKeys::default(),
                 muted: false,
             },
@@ -1414,7 +1428,7 @@ fn heard(page: PageId, browser: Option<&mut Browser>, message: &[u8]) -> bool {
 
 /// Starts fetching `url` for the application, into a file when one is
 /// named with the most bytes it may take.
-fn fetch(id: FetchId, url: &str, into: Option<(PathBuf, u64)>) {
+fn fetch(id: FetchId, url: &str, into: Option<(PathBuf, u64)>, user_agent: Option<&str>) {
     let saved = into.is_some();
     let failed = move || {
         send(if saved {
@@ -1428,6 +1442,11 @@ fn fetch(id: FetchId, url: &str, into: Option<(PathBuf, u64)>) {
     };
     request.set_url(Some(&CefString::from(url)));
     request.set_method(Some(&CefString::from("GET")));
+    if let Some(user_agent) = user_agent {
+        let mut headers = CefStringMultimap::new();
+        headers.append("User-Agent", user_agent);
+        request.set_header_map(Some(&mut headers));
+    }
     // Neither read from the cache the pages use nor written to it: what the
     // browser asks for itself leaves no trace there.
     request.set_flags(sys::cef_urlrequest_flags_t::UR_FLAG_DISABLE_CACHE.0 as c_int);
@@ -2350,6 +2369,11 @@ wrap_focus_handler! {
     }
 
     impl FocusHandler {
+        /// A page that is never shown is kept from the keyboard.
+        fn on_set_focus(&self, _browser: Option<&mut Browser>, _source: FocusSource) -> c_int {
+            state(|state| state.pages.get(&self.page).is_some_and(|page| page.unseen)).into()
+        }
+
         /// The page has the keyboard. That is news when the application
         /// did not give it: the user pressed in the page. Not when the
         /// application is about to give the keyboard somewhere. Nor when
