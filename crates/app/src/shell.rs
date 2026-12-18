@@ -258,6 +258,9 @@ pub enum Intent {
     Go(String),
     /// Make these the settings.
     ChangeSettings(Settings),
+    /// Something that held the keys for a moment lets go of them: they go
+    /// back to whoever has them now, the shell or the page.
+    ReturnKeys,
     /// Make these the settings, which differ in what the blocker does on
     /// the site in view: its page is loaded again under them.
     ChangeBlockingHere(Settings),
@@ -1073,6 +1076,7 @@ impl Shell {
             Intent::ResizeSplit(tab, shares) => self.session.resize_split(tab, &shares),
             Intent::Go(url) => self.go(&url),
             Intent::ChangeSettings(settings) => self.change_settings(settings, cx),
+            Intent::ReturnKeys => self.give_keyboard(window, cx),
             Intent::ChangeBlockingHere(settings) => {
                 self.change_settings(settings, cx);
                 // What the page already loaded stays as it is: it is loaded

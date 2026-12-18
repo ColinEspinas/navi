@@ -198,9 +198,9 @@ impl Shared {
             editing.said = said.map(|said| (command, said));
             cx.notify();
         });
-        // The row stops listening, so keys go back to the window.
-        window.blur(cx);
         (self.on_intent)(Intent::ChangeSettings(changed), window, cx);
+        // The row stops listening: the keys go back to the window.
+        (self.on_intent)(Intent::ReturnKeys, window, cx);
     }
 }
 
@@ -372,12 +372,13 @@ impl Row {
 
         let leave = {
             let editing = shared.editing.clone();
+            let on_intent = shared.on_intent.clone();
             move |window: &mut Window, cx: &mut App| {
                 editing.update(cx, |editing, cx| {
                     editing.waiting = None;
                     cx.notify();
                 });
-                window.blur(cx);
+                on_intent(Intent::ReturnKeys, window, cx);
             }
         };
         let keyed = {
