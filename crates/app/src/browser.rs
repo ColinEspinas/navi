@@ -1697,6 +1697,9 @@ pub fn open_window(browser: &Entity<Browser>, kind: WindowKind, launch: Vec<Stri
         }
         let shell = cx.new(|cx| Shell::new(browser, kind, host, window, cx));
         shell.update(cx, |shell, cx| shell.launched(&launch, window, cx));
+        if let WindowKind::Main = kind {
+            crate::timing::reached(crate::timing::Step::WindowOpened);
+        }
         // Links dragged onto the window from a page or another program,
         // which open among its tabs: a mini window has none to show.
         let drags = matches!(kind, WindowKind::Main | WindowKind::Private)

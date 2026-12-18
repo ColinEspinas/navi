@@ -700,6 +700,8 @@ pub struct Shell {
     settings_scroll: SettingsScroll,
     window_title: String,
     save_scheduled: bool,
+    /// The frames the window drew, told to the log.
+    frames: crate::timing::Frames,
     /// Where the window is on the screen, for the main window, saved with
     /// its session.
     placement: Option<browser_core::session::WindowPlacement>,
@@ -1054,6 +1056,7 @@ impl Shell {
             settings_scroll: SettingsScroll::default(),
             window_title: String::new(),
             save_scheduled: false,
+            frames: crate::timing::Frames::default(),
             placement: matches!(kind, WindowKind::Main)
                 .then(|| crate::window_placement::of(window, cx)),
             sleeping: Sleeping::default(),
@@ -2086,14 +2089,19 @@ impl Shell {
                 loading,
                 can_go_back,
                 can_go_forward,
-            } => self.session.update(
-                tab,
-                PageUpdate::Load {
-                    loading,
-                    can_go_back,
-                    can_go_forward,
-                },
-            ),
+            } => {
+                if !loading && self.session.in_view_id() == Some(tab) {
+                    crate::timing::reached(crate::timing::Step::FirstPageLoaded);
+                }
+                self.session.update(
+                    tab,
+                    PageUpdate::Load {
+                        loading,
+                        can_go_back,
+                        can_go_forward,
+                    },
+                )
+            }
             PageEvent::Progress(progress) => {
                 self.session.update(tab, PageUpdate::Progress(progress))
             }
@@ -4114,6 +4122,7 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let began = std::time::Instant::now();
         let colors = cx.theme().colors();
         // The lists of tabs say where they are as they are drawn.
         crate::link_drop::forget_lists(window);
@@ -4817,6 +4826,7 @@ impl Render for Shell {
         let rows_shown = frame.sidebar.is_some()
             && !self.sidebar_folded
             && (docked.is_some() || self.compact.is_shown());
+        let lists_tabs = rows_shown && !faces.is_empty();
         self.mark_naming(&mut faces, rows_shown);
         let blocker = in_view.filter(|tab| tab.has_page()).map(|tab| {
             let refused = shared
@@ -5319,6 +5329,8 @@ impl Render for Shell {
             })
             // The tabs Ctrl+Tab goes through, while it is held.
             .children(tab_switcher)
+            // Last, to tell once the frame is painted.
+            .child(self.frames.marker(began, lists_tabs))
     }
 }
 
