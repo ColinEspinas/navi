@@ -204,10 +204,11 @@ pub(crate) fn context(id: u64) -> Option<RequestContext> {
 }
 
 /// Chromium made the profile of the storage `id`: it is given what the
-/// engine sets in a profile, and has the permissions forgotten that were
+/// engine sets in a profile and the rules the user set for sites, and has the permissions forgotten that were
 /// asked to be while it was being made. On the main thread.
 pub(crate) fn initialized(id: u64, context: &RequestContext) {
     crate::privacy::prepare_profile(context);
+    crate::backend::give_site_rules(context);
     let forgetting = storages(|storages| {
         let separate = storages.contexts.get_mut(&id)?;
         separate.ready = true;

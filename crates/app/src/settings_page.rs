@@ -25,7 +25,7 @@ use crate::{
     profile_mods::StoppedViews,
     setting_row::SettingRow,
     shell::{Forgetting, Intent, IntentHandler},
-    sidebar,
+    sidebar, site_panel,
     updating::Status as UpdateStatus,
 };
 use browser_core::{
@@ -40,12 +40,13 @@ use browser_core::{
     mods::Mods,
     recent_tabs::CtrlTab,
     settings::{Appearance, Languages, Motion},
+    site_settings::{SiteChoices, SiteSettings},
     sleep::SleepAfter,
 };
 use choices::{Choices, window_picture};
 use fndn::{
-    ActiveTheme as _, AlertDialog, Button, ButtonSize, ButtonVariant, GlideList, Icon, IconName,
-    InputGroup, Mode, SegmentedControl, Select, Shape, Switch, TextField, tokens,
+    ActiveTheme as _, AlertDialog, Button, ButtonSize, ButtonVariant, Collapsible, GlideList, Icon,
+    IconName, InputGroup, Mode, SegmentedControl, Select, Shape, Switch, TextField, tokens,
 };
 use gpui::{
     AnyElement, App, ClickEvent, FontWeight, InteractiveElement as _, IntoElement,
@@ -176,9 +177,10 @@ pub struct SettingsPage {
     /// Whether Navi is the system's browser; `None` where it cannot be told.
     default_browser: Option<bool>,
     blocking: BlockingReport,
-    /// The sites the user decided permissions for, in the order of the
+    /// The sites with settings of their own, in the order of the
     /// alphabet.
     decided: Vec<Decided>,
+    permissions: Permissions,
     /// The keys in force, and the ones before the user's changes.
     keymap: Keymap,
     base_keymap: Keymap,
@@ -216,11 +218,36 @@ fn missing_row(arranged: &Arranged) -> Option<SettingRow> {
     ))
 }
 
-/// What the user decided about the permissions of one site.
+/// What the user chose for one site with settings of its own.
 struct Decided {
     site: SharedString,
-    /// Each permission with its decision, in one line.
+    /// Each permission with its decision, and what else differs from the
+    /// defaults, in one line.
     decisions: SharedString,
+    choices: SiteChoices,
+}
+
+/// The sites with settings of their own: permissions decided, or other
+/// choices than the defaults, in the order of the alphabet.
+fn decided(permissions: &Permissions, sites: &SiteSettings) -> Vec<Decided> {
+    let mut named: Vec<&str> = permissions.sites().chain(sites.sites()).collect();
+    named.sort_unstable();
+    named.dedup();
+    named
+        .into_iter()
+        .map(|site| {
+            let choices = sites.choices(site);
+            let said: Vec<String> = [permissions.summary(site), choices.summary()]
+                .into_iter()
+                .filter(|said| !said.is_empty())
+                .collect();
+            Decided {
+                site: site.to_string().into(),
+                decisions: said.join(" · ").into(),
+                choices,
+            }
+        })
+        .collect()
 }
 
 impl SettingsPage {
@@ -262,18 +289,20 @@ impl SettingsPage {
             updates: UpdateStatus::NotChecked,
             default_browser: None,
             blocking,
-            decided: permissions
-                .sites()
-                .map(|site| Decided {
-                    site: site.to_string().into(),
-                    decisions: permissions.summary(site).into(),
-                })
-                .collect(),
+            decided: decided(permissions, &SiteSettings::default()),
+            permissions: permissions.clone(),
             keymap: keymap.clone(),
             base_keymap: keymap.clone(),
             ai_tools: AiTools::default(),
             on_intent,
         }
+    }
+
+    /// Says what the user chose for sites beyond their permissions: those
+    /// sites are listed with the others.
+    pub fn site_settings(mut self, sites: &SiteSettings) -> Self {
+        self.decided = decided(&self.permissions, sites);
+        self
     }
 
     /// Says what the keys were before the user changed them: the ones the
@@ -915,39 +944,66 @@ impl SettingsPage {
         cards
     }
 
-    /// The card of the permissions: what the user decided for each site,
-    /// and the buttons that have it forgotten.
-    fn permissions(&self) -> AnyElement {
-        let card_of =
-            |description: &'static str| Group::new().title("Permissions").description(description);
+    /// The card of the sites' settings: each site with settings of its
+    /// own, which unfolds to change them or reset them, and the button
+    /// that resets them all.
+    fn permissions(&self, cx: &App) -> AnyElement {
+        let card_of = |description: &'static str| {
+            Group::new().title("Site settings").description(description)
+        };
         // As the card of what was refused: with nothing to list, its header
         // says so.
         if self.decided.is_empty() {
-            return card_of("No site has asked yet.").into_any_element();
+            return card_of("No site has settings of its own yet.").into_any_element();
         }
-        let mut rows: Vec<SettingRow> = self
+        let line = cx.theme().colors().line_soft;
+        let sites: Vec<AnyElement> = self
             .decided
             .iter()
             .enumerate()
             .map(|(place, decided)| {
                 let (site, on_intent) = (decided.site.to_string(), self.on_intent.clone());
-                SettingRow::new(
-                    decided.site.clone(),
-                    decided.decisions.clone(),
+                // Changes are made for the site, whatever its page.
+                let url = format!("https://{site}/");
+                let mut rows = site_panel::site_rows(
+                    &format!("settings-site-{place}"),
+                    &url,
+                    decided.choices,
+                    &self.permissions,
+                    &self.on_intent,
+                );
+                rows.push(SettingRow::new(
+                    "Reset",
+                    "Back to the defaults. The site asks again.",
                     Button::new(("forget-permissions", place))
-                        .label("Forget")
+                        .label("Reset")
                         .size(ButtonSize::Sm)
                         .shape(Shape::Rounded)
                         .on_click(move |_, window, cx| {
                             on_intent(Intent::ForgetPermissions(site.clone()), window, cx)
                         }),
-                )
+                ));
+                let last = rows.len() - 1;
+                div()
+                    .border_b_1()
+                    .border_color(line)
+                    .child(
+                        Collapsible::new(("settings-site", place), decided.site.clone())
+                            .meta(decided.decisions.clone())
+                            .inset(tokens::SPACE_3)
+                            .children(
+                                rows.into_iter()
+                                    .enumerate()
+                                    .map(|(at, row)| row.dense().divided(at < last)),
+                            ),
+                    )
+                    .into_any_element()
             })
             .collect();
         let on_intent = self.on_intent.clone();
-        rows.push(SettingRow::new(
+        let reset_all = SettingRow::new(
             "Reset all",
-            "Every site asks again.",
+            "Every site has the defaults and asks again.",
             Button::new("forget-all-permissions")
                 .label("Reset all")
                 .size(ButtonSize::Sm)
@@ -955,8 +1011,11 @@ impl SettingsPage {
                 .on_click(move |_, window, cx| {
                     on_intent(Intent::AskToForget(Forgetting::Decisions), window, cx)
                 }),
-        ));
-        card(card_of("What you allowed or blocked for each site."), rows)
+        );
+        card_of("Sites with their own settings.")
+            .children(sites)
+            .child(reset_all)
+            .into_any_element()
     }
 
     /// The card of the app links: the schemes the user has opened without
@@ -1215,7 +1274,7 @@ impl SettingsPage {
         cards.extend([
             self.cookies(),
             self.connections(window, cx),
-            self.permissions(),
+            self.permissions(cx),
             self.app_links(),
             self.passwords_and_autofill(),
             // What the browser keeps of where you went, on this computer
@@ -1426,5 +1485,52 @@ fn ctrl_tab_label() -> &'static str {
         "Control-Tab goes to"
     } else {
         "Ctrl+Tab goes to"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use browser_core::permissions::{Decision, Permission};
+
+    #[test]
+    fn a_site_is_listed_once_with_all_that_is_its_own() {
+        let mut permissions = Permissions::default();
+        permissions.decide("https://b.example/", Permission::Camera, Decision::Allowed);
+        permissions.decide(
+            "https://a.example/",
+            Permission::Location,
+            Decision::Refused,
+        );
+        let mut sites = SiteSettings::default();
+        sites.set(
+            "https://b.example/",
+            SiteChoices {
+                javascript: false,
+                ..SiteChoices::default()
+            },
+        );
+        sites.set(
+            "https://c.example/",
+            SiteChoices {
+                popups: true,
+                ..SiteChoices::default()
+            },
+        );
+        let listed: Vec<(String, String)> = decided(&permissions, &sites)
+            .into_iter()
+            .map(|decided| (decided.site.to_string(), decided.decisions.to_string()))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                ("a.example".to_string(), "Location blocked".to_string()),
+                (
+                    "b.example".to_string(),
+                    "Camera allowed · JavaScript off".to_string()
+                ),
+                ("c.example".to_string(), "Pop-ups allowed".to_string()),
+            ]
+        );
     }
 }

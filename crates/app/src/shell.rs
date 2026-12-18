@@ -76,6 +76,7 @@ use crate::{
     settings_page::{BlockingReport, Section, SettingsPage},
     sidebar::{self, Sidebar, SidebarEdge},
     sign_in_prompt::{self, SignInPrompt, SignInPromptEvent},
+    site_panel::SitePanel,
     space_bar::{self, Spaces},
     stopped_page::StoppedPage,
     system, system_menu, tab_drag,
@@ -94,9 +95,10 @@ use browser_core::{
     downloads::DownloadState,
     layouts::{Hidden, Native, Placed},
     mods::ViewPlace,
-    permissions::Decision,
+    permissions::{self as site_permissions, Decision},
     session::{self, PageUpdate},
     settings::{Side, Top},
+    site_settings::SiteChoices,
     suggest::{self, Sources, Suggestion},
 };
 use engine::{
@@ -306,6 +308,19 @@ pub enum Intent {
     ChangeBlockingHere(Settings),
     /// The pointer was pressed outside the blocker's panel.
     DismissBlockingPanel,
+    /// Make these the choices for the site of this address: the page in
+    /// view is loaded again under them.
+    ChangeSite(String, SiteChoices),
+    /// Decide this permission for the site of this address, or have the
+    /// site ask again with none.
+    SetPermission(String, site_permissions::Permission, Option<Decision>),
+    /// Clear all the site of the page in view stored.
+    ClearSiteData,
+    /// Give the page in view its own size back, from the site's settings,
+    /// which stay open.
+    ResetSiteZoom,
+    /// The pointer was pressed outside the site's settings.
+    DismissSitePanel,
     /// Start counting what the blocker refuses over.
     ForgetBlockingCounts,
     /// Show another section of the settings.
@@ -333,6 +348,10 @@ pub enum Intent {
     DismissDownloads,
     /// Stop receiving this file.
     CancelDownload(browser_core::downloads::DownloadId),
+    /// Pause this download.
+    PauseDownload(browser_core::downloads::DownloadId),
+    /// Have this download go on from what arrived.
+    ResumeDownload(browser_core::downloads::DownloadId),
     /// Show this file where it is, in the system's file manager.
     RevealDownload(browser_core::downloads::DownloadId),
     /// Open this file with the program the system has for it.
@@ -547,6 +566,8 @@ pub struct Shell {
     notice: Option<PageNotice>,
     /// The tab whose page the blocker's panel is open for.
     blocking_panel: Option<TabId>,
+    /// The tab whose site's settings are open.
+    site_panel: Option<TabId>,
     /// The tab each download under way was asked for in, of the downloads
     /// begun in this window.
     downloading: HashMap<DownloadId, TabId>,
@@ -884,6 +905,7 @@ impl Shell {
             carrying: false,
             notice: None,
             blocking_panel: None,
+            site_panel: None,
             downloading: HashMap::new(),
             downloads_open: false,
             full_screen: None,
@@ -951,6 +973,7 @@ impl Shell {
         let in_view = self.session.in_view_id();
         // A command leaves the blocker's panel, unless it is the panel's own.
         let panel = self.blocking_panel.take();
+        let site_panel = self.site_panel.take();
         // So it does the panel of the downloads.
         let downloads_were_open = std::mem::take(&mut self.downloads_open);
         // A command closes the menu of the page.
@@ -1299,6 +1322,14 @@ impl Shell {
                 };
                 self.bar = None;
             }
+            Command::ShowSiteSettings => {
+                let page = self.session.in_view().filter(|tab| tab.has_page());
+                self.site_panel = match (site_panel, page) {
+                    (None, Some(tab)) => Some(tab.id()),
+                    _ => None,
+                };
+                self.bar = None;
+            }
         }
         self.settle(window, cx);
     }
@@ -1329,6 +1360,31 @@ impl Shell {
                 self.with_page(|pages, tab| pages.reload(tab, false));
             }
             Intent::DismissBlockingPanel => self.blocking_panel = None,
+            Intent::DismissSitePanel => self.site_panel = None,
+            Intent::ResetSiteZoom => self.with_page(|pages, tab| pages.zoom(tab, Zoom::Reset)),
+            Intent::ChangeSite(url, choices) => {
+                self.browser.update(cx, |browser, cx| {
+                    browser.set_site_choices(&url, choices, cx)
+                });
+                // What the page already loaded stays as it is: it is loaded
+                // again, under the new choices.
+                self.with_page(|pages, tab| pages.reload(tab, false));
+            }
+            Intent::SetPermission(url, permission, decision) => {
+                self.browser.update(cx, |browser, cx| {
+                    browser.set_permission(&url, permission, decision, cx)
+                });
+            }
+            Intent::ClearSiteData => {
+                let in_view = self.session.in_view().filter(|tab| tab.has_page());
+                if let Some((tab, url)) = in_view.map(|tab| (tab.id(), tab.url().to_string())) {
+                    self.browser
+                        .read(cx)
+                        .clear_site_data(pages::page_of(tab), &url);
+                    self.with_page(|pages, tab| pages.reload(tab, false));
+                    self.tell(tab, "Site data cleared", cx);
+                }
+            }
             Intent::CheckForUpdates => self
                 .browser
                 .update(cx, |browser, cx| browser.check_for_updates(cx)),
@@ -1378,7 +1434,15 @@ impl Shell {
                 .update(cx, |browser, cx| browser.copy_shipped_mod(&id, cx)),
             Intent::DismissDownloads => self.downloads_open = false,
             // The list says it stopped when the engine does.
-            Intent::CancelDownload(download) => self.browser.read(cx).cancel_download(download),
+            Intent::CancelDownload(download) => self
+                .browser
+                .update(cx, |browser, cx| browser.cancel_download(download, cx)),
+            Intent::PauseDownload(download) => self
+                .browser
+                .update(cx, |browser, _| browser.pause_download(download)),
+            Intent::ResumeDownload(download) => self
+                .browser
+                .update(cx, |browser, cx| browser.resume_download(download, cx)),
             Intent::RevealDownload(download) => {
                 let revealed = self
                     .browser
@@ -1490,12 +1554,12 @@ impl Shell {
                     *chosen = choice;
                 }
             }
-            Intent::ForgetPermissions(site) => self.browser.update(cx, |browser, cx| {
-                browser.forget_permissions(Some(&site), cx)
-            }),
+            Intent::ForgetPermissions(site) => self
+                .browser
+                .update(cx, |browser, cx| browser.reset_sites(Some(&site), cx)),
             Intent::ForgetAllPermissions => self
                 .browser
-                .update(cx, |browser, cx| browser.forget_permissions(None, cx)),
+                .update(cx, |browser, cx| browser.reset_sites(None, cx)),
             Intent::ForgetVisited(url) => self
                 .browser
                 .update(cx, |browser, cx| browser.forget_visited(&url, cx)),
@@ -1617,6 +1681,12 @@ impl Shell {
             } => self.browser.update(cx, |browser, cx| {
                 browser.download_received(download.0, bytes, of, per_second, cx)
             }),
+            halt @ (DownloadEvent::Paused | DownloadEvent::Interrupted) => {
+                let paused = halt == DownloadEvent::Paused;
+                self.browser.update(cx, |browser, cx| {
+                    browser.download_halted(download.0, paused, cx)
+                });
+            }
             DownloadEvent::Ended(end) => {
                 if let Some(tab) = self.downloading.remove(&download) {
                     self.pages.download_ended(tab);
@@ -1699,6 +1769,18 @@ impl Shell {
         }
         window.activate_window();
         self.settle(window, cx);
+    }
+
+    /// Brings `tab` into view, and the window forward, when the tab is in
+    /// this window. `false` when it is not.
+    pub fn reveal_tab(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.session.tab(tab).is_none() {
+            return false;
+        }
+        self.session.activate(tab);
+        window.activate_window();
+        self.settle(window, cx);
+        true
     }
 
     /// Follows links dragged over the window, and opens those let go on
@@ -2062,6 +2144,12 @@ impl Shell {
                 self.sleep_heard(tab, sound, cx);
             }
             PageEvent::Media(media) => self.media_told(tab, media, cx),
+            PageEvent::Notified(notification) => self
+                .browser
+                .update(cx, |browser, _| browser.notify(tab, page, notification)),
+            PageEvent::NotificationClosed(id) => self
+                .browser
+                .update(cx, |browser, _| browser.notification_closed(tab, page, id)),
             PageEvent::Audible => self.media_heard(tab, cx),
             PageEvent::KeyPressed(press) => {
                 if self.login_list_key(&press, window, cx)
@@ -2298,6 +2386,9 @@ impl Shell {
         if self.bar.is_some() || self.blocking_panel != in_view {
             self.blocking_panel = None;
         }
+        if self.bar.is_some() || self.site_panel != in_view {
+            self.site_panel = None;
+        }
         if self.bar.is_some() {
             self.downloads_open = false;
         } else {
@@ -2393,6 +2484,7 @@ impl Shell {
         self.pages.set_inert(
             self.bar.is_some()
                 || self.blocking_panel.is_some()
+                || self.site_panel.is_some()
                 || self.downloads_open
                 || self.menu.is_some()
                 || self.spaces.is_open()
@@ -2465,6 +2557,16 @@ impl Shell {
             })
             .map(|download| download.name())
             .collect()
+    }
+
+    /// Whether what arrived of every download under way is kept when the
+    /// browser quits, to go on from: none is a private tab's.
+    fn downloads_kept_at_quit(&self, cx: &App) -> bool {
+        self.browser
+            .read(cx)
+            .downloads()
+            .receiving()
+            .all(|download| download.url().is_some())
     }
 
     /// The user asks for the window to be closed: whether it may close now.
@@ -2595,11 +2697,23 @@ impl Shell {
                 "Closing the window",
             )
         };
-        let description = match receiving.as_slice() {
-            [one] => format!(
+        // Quitting keeps what arrived of each, but a private tab's, to go
+        // on from at the next start.
+        let resumable = self.closing_ends_browser(cx) && self.downloads_kept_at_quit(cx);
+        let description = match (receiving.as_slice(), resumable) {
+            ([one], true) => {
+                format!(
+                    "“{one}” is still downloading. It stops, and you can resume it from Downloads."
+                )
+            }
+            (many, true) => format!(
+                "{} files are still downloading. They stop, and you can resume them from Downloads.",
+                many.len()
+            ),
+            ([one], false) => format!(
                 "“{one}” is still downloading. {stops} cancels it, and you will have to start it again."
             ),
-            many => format!(
+            (many, false) => format!(
                 "{} files are still downloading. {stops} cancels them, and you will have to start them again.",
                 many.len()
             ),
@@ -2668,9 +2782,9 @@ impl Shell {
         let (id, title, description, action) = match forgetting {
             Forgetting::Decisions => (
                 "forget-all-decisions",
-                "Reset site permissions?",
-                "Every site asks again the next time it needs a permission.",
-                "Reset permissions",
+                "Reset site settings?",
+                "Every site goes back to the defaults and asks again the next time it needs a permission.",
+                "Reset settings",
             ),
             Forgetting::Downloads => (
                 "forget-all-downloads",
@@ -4359,6 +4473,7 @@ impl Render for Shell {
                     on_intent.clone(),
                 )
                 .base_keymap(shared.base_keymap())
+                .site_settings(shared.site_settings())
                 .pages_remembered(shared.history().len())
                 .stopped_views(shared.mods().stopped_views().clone())
                 .updates(shared.updating().read(cx).status().clone())
@@ -4476,7 +4591,20 @@ impl Render for Shell {
             on_intent.clone(),
         )
         .trusted_anyway(in_view.is_some_and(|tab| shared.is_trusted_anyway(tab.url())))
-        .reader(in_view.and_then(|tab| self.reader_offered(tab.id())));
+        .reader(in_view.and_then(|tab| self.reader_offered(tab.id())))
+        .site_panel(in_view.filter(|tab| tab.has_page()).map(|tab| {
+            SitePanel::new(
+                self.site_panel == Some(tab.id()),
+                tab.url(),
+                shared.site_settings().choices(tab.url()),
+                shared.permissions(),
+                shared
+                    .engine()
+                    .zoom_of(pages::page_of(tab.id()))
+                    .unwrap_or(1.),
+                on_intent.clone(),
+            )
+        }));
         // The downloads have their button once there is one, or when asked for.
         let downloads = (!shared.downloads().is_empty() || self.downloads_open).then(|| {
             DownloadsButton::new(

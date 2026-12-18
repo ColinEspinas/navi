@@ -43,6 +43,10 @@ struct Row {
     has_file: bool,
     /// It ended without its file, and can be fetched again.
     again: bool,
+    /// It is being received, and can be paused.
+    pausable: bool,
+    /// It waits, and can go on from what arrived.
+    resumable: bool,
 }
 
 impl Row {
@@ -58,6 +62,8 @@ impl Row {
             progress: download.progress(),
             has_file: download.has_file(),
             again: download.again().is_some(),
+            pausable: download.can_pause(),
+            resumable: download.can_resume(),
         }
     }
 }
@@ -117,7 +123,7 @@ impl DownloadsPage {
     fn row(&self, row: &Row, divided: bool, cx: &App) -> AnyElement {
         let colors = cx.theme().colors();
         let id = row.id as usize;
-        let receiving = row.state == DownloadState::Receiving;
+        let under_way = row.state.is_under_way();
         let small = |name: (&'static str, usize), icon: IconName, tip: &'static str| {
             Button::new(name)
                 .icon(icon)
@@ -136,6 +142,15 @@ impl DownloadsPage {
             .disabled(!row.has_file)
             .on_click(self.send(Intent::RevealDownload(row.id)))
         });
+        // A download being received pauses; one that waits goes on.
+        let pause = row.pausable.then(|| {
+            small(("pause-download", id), IconName::Pause, "Pause")
+                .on_click(self.send(Intent::PauseDownload(row.id)))
+        });
+        let resume = row.resumable.then(|| {
+            small(("resume-download", id), IconName::Play, "Resume")
+                .on_click(self.send(Intent::ResumeDownload(row.id)))
+        });
         let again = row.again.then(|| {
             small(
                 ("download-again", id),
@@ -144,7 +159,7 @@ impl DownloadsPage {
             )
             .on_click(self.send(Intent::DownloadAgain(row.id)))
         });
-        let dismiss = if receiving {
+        let dismiss = if under_way {
             small(("cancel-download", id), IconName::X, "Cancel download")
                 .on_click(self.send(Intent::CancelDownload(row.id)))
         } else {
@@ -157,7 +172,7 @@ impl DownloadsPage {
             .min_w_0()
             .truncate()
             .font_weight(FontWeight::MEDIUM)
-            .when(!receiving && !row.has_file, |name| {
+            .when(!under_way && !row.has_file, |name| {
                 name.text_color(colors.ink_2)
             })
             .when(row.has_file, |name| {
@@ -190,7 +205,7 @@ impl DownloadsPage {
                             .min_w_0()
                             .gap(px(tokens::SPACE_1))
                             .child(name)
-                            .when(receiving, |column| {
+                            .when(under_way, |column| {
                                 column.child(
                                     Progress::new(("download-progress", id), row.progress)
                                         .size(ProgressSize::Sm),
@@ -211,6 +226,8 @@ impl DownloadsPage {
                             .items_center()
                             .gap(px(2.))
                             .children(reveal)
+                            .children(pause)
+                            .children(resume)
                             .children(again)
                             .child(dismiss),
                     ),
@@ -221,10 +238,7 @@ impl DownloadsPage {
 
 impl Render for DownloadsPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let any_ended = self
-            .rows
-            .iter()
-            .any(|row| row.state != DownloadState::Receiving);
+        let any_ended = self.rows.iter().any(|row| !row.state.is_under_way());
         // With no downloads at all, there is nothing to clear or search.
         let empty = self.rows.is_empty();
         let mut header = PageHeader::new("Downloads");

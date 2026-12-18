@@ -4,7 +4,7 @@
 use anyhow::{Context as _, Result};
 use browser_core::{
     Downloads, History, Permissions, Session, Settings, TabIds, downloads::DownloadsSnapshot,
-    session::SessionSnapshot, store,
+    session::SessionSnapshot, site_settings::SiteSettings, store,
 };
 use std::path::{Path, PathBuf};
 
@@ -181,6 +181,15 @@ impl Profile {
 
     pub fn save_permissions(&self, permissions: &Permissions) {
         self.save("permissions.json", permissions);
+    }
+
+    /// What the user chose for sites beyond their permissions, or nothing.
+    pub fn load_site_settings(&self) -> SiteSettings {
+        self.load("site-settings.json").unwrap_or_default()
+    }
+
+    pub fn save_site_settings(&self, sites: &SiteSettings) {
+        self.save("site-settings.json", sites);
     }
 
     /// The downloads as they were left, or none. One the browser closed on

@@ -12,14 +12,15 @@ use crate::{
     Hider, Hiding, HostWindow, KeyPress, Leaving, LoadFailure, LoginFrame, MediaControl,
     MoreHiding, Overlay, PageEvent, PageId, PageLook, Permission, PermissionAnswer,
     PermissionRequestId, Pointed, Rect, RequestFilter, ResourceKind, ResourceRequest, Scripter,
-    SignInRequestId, Sound, StartError, Stoppage, Storage, Styler, Zoom,
+    SignInRequestId, SiteRules, Sound, StartError, Stoppage, Storage, Styler, Zoom,
     app_link::is_app_link,
     autofill_forms, background, dev_tools, hiding, keys, languages,
     layout::{Arrangement, Placement},
     login_forms,
     menu_keys::MenuKeys,
-    platform, playing, privacy,
+    notifications, platform, playing, privacy,
     renderer::RendererSide,
+    site_rules,
     sound::{self, Listening},
     storages,
 };
@@ -29,7 +30,7 @@ use std::{
     cell::RefCell,
     collections::{HashMap, HashSet, VecDeque},
     fs::File,
-    io::{BufWriter, Write},
+    io::{BufWriter, Seek, Write},
     os::raw::c_int,
     path::PathBuf,
     sync::{
@@ -92,6 +93,10 @@ pub enum Op {
     Zoom(PageId, Zoom),
     AnswerPermission(PermissionRequestId, PermissionAnswer),
     ForgetPermissions(Vec<String>),
+    SetSiteRules(Vec<String>, SiteRules),
+    ClickNotification(PageId, crate::NotificationId),
+    BlockAutoplayOn(Vec<String>),
+    ClearSiteData(PageId, Vec<String>),
     AnswerSignIn(SignInRequestId, Option<Credentials>),
     AnswerDialog(DialogRequestId, DialogAnswer),
     CloseIfAgreed(PageId),
@@ -145,6 +150,15 @@ pub enum Op {
     CancelFetch(FetchId),
     SaveDownload(DownloadId, PathBuf),
     CancelDownload(DownloadId),
+    PauseDownload(DownloadId),
+    ResumeDownload(DownloadId),
+    /// Fetch the rest of a download of an earlier run into its file.
+    ContinueDownload {
+        id: FetchId,
+        url: String,
+        file: PathBuf,
+        from: u64,
+    },
     BlockThirdPartyCookies(bool),
     LookUpNames(crate::NameLookup),
     CheckSpellingIn(Vec<String>),
@@ -155,10 +169,21 @@ pub enum Op {
 struct Download {
     /// What says where the file goes, until it was said.
     place: Option<BeforeDownloadCallback>,
-    /// What stops the download: Chromium gives it with each of its reports.
+    /// What stops, pauses and resumes the download: Chromium gives it
+    /// with each of its reports.
     stop: Option<DownloadItemCallback>,
     /// It is to stop as soon as there is something to stop it with.
     cancelled: bool,
+    /// What the application was last told of it, that it waits or broke:
+    /// told once each time it comes to that.
+    halted: Option<Halt>,
+}
+
+/// Why a download that has not ended receives nothing.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Halt {
+    Paused,
+    Interrupted,
 }
 
 /// Something being fetched for the application.
@@ -190,6 +215,20 @@ struct Sink {
     written: u64,
     /// When the application was last told how far it is.
     told: Instant,
+    /// The file goes on from what it holds, this many bytes, if the server
+    /// sends what comes after them: decided as the first bytes come.
+    /// Such a file is never removed.
+    continues: Option<Continuing>,
+}
+
+/// Where a file that goes on from an earlier run stands.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Continuing {
+    /// Nothing arrived yet: whether the server sends the rest or the whole
+    /// is not known.
+    From(u64),
+    /// Writing goes on.
+    Decided,
 }
 
 /// How often the application is told how far a file is, at most.
@@ -207,7 +246,58 @@ impl Sink {
             limit,
             written: 0,
             told: Instant::now(),
+            continues: None,
         }
+    }
+
+    /// A file that holds the first `from` bytes of what is fetched, to go
+    /// on from. Nothing in it changes before the first bytes come.
+    fn continuing(path: PathBuf, from: u64) -> Self {
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .map(BufWriter::new);
+        if let Err(error) = &file {
+            log::warn!("{} could not be opened: {error}", path.display());
+        }
+        Self {
+            path,
+            file: file.ok(),
+            limit: u64::MAX,
+            written: from,
+            told: Instant::now(),
+            continues: Some(Continuing::From(from)),
+        }
+    }
+
+    /// Before the first bytes of a file that goes on: what the server
+    /// answered says whether they follow what the file holds, or are the
+    /// start of the whole. `false` when the file cannot take them.
+    fn begin(&mut self, status: c_int, range: Option<&str>) -> bool {
+        let Some(Continuing::From(from)) = self.continues else {
+            return true;
+        };
+        self.continues = Some(Continuing::Decided);
+        let at = match (status, range) {
+            (206, Some(range)) if range_starts_at(range) == Some(from) => from,
+            (200, _) => 0,
+            _ => {
+                log::warn!("a download does not go on: {status} {range:?}");
+                self.file = None;
+                return false;
+            }
+        };
+        log::debug!("{} goes on from {at}", self.path.display());
+        let placed = self.file.as_mut().map(|file| {
+            file.get_mut().set_len(at)?;
+            file.seek(std::io::SeekFrom::Start(at))
+        });
+        if !matches!(placed, Some(Ok(_))) {
+            self.file = None;
+            return false;
+        }
+        self.written = at;
+        true
     }
 
     /// Writes what arrived. `false` when no more is to come: the file
@@ -251,11 +341,41 @@ impl Sink {
         } else {
             Ok(self.written)
         };
-        if result.is_err() {
+        // A file that goes on keeps what it holds, to go on from later.
+        if result.is_err() && self.continues.is_none() {
             let _ = std::fs::remove_file(&self.path);
         }
         result
     }
+}
+
+/// Where the part a server sends begins, as its `Content-Range` says:
+/// `bytes 500-999/1000` begins at 500.
+fn range_starts_at(range: &str) -> Option<u64> {
+    let rest = range.trim().strip_prefix("bytes")?.trim_start();
+    rest.split('-').next()?.trim().parse().ok()
+}
+
+/// Whether a download that broke for `reason` can go on, from what arrived
+/// or from the start, as Chromium resumes them; `false` for what going on
+/// cannot mend: the server refused the file, or the system did.
+fn can_go_on(reason: DownloadInterruptReason) -> bool {
+    use DownloadInterruptReason as Reason;
+    ![
+        Reason::FILE_NAME_TOO_LONG,
+        Reason::FILE_TOO_LARGE,
+        Reason::FILE_VIRUS_INFECTED,
+        Reason::FILE_BLOCKED,
+        Reason::FILE_SECURITY_CHECK_FAILED,
+        Reason::FILE_SAME_AS_SOURCE,
+        Reason::NETWORK_INVALID_REQUEST,
+        Reason::SERVER_BAD_CONTENT,
+        Reason::SERVER_UNAUTHORIZED,
+        Reason::SERVER_FORBIDDEN,
+        Reason::SERVER_CROSS_ORIGIN_REDIRECT,
+        Reason::USER_CANCELED,
+    ]
+    .contains(&reason)
 }
 
 /// The most that is fetched for the application in one request.
@@ -452,6 +572,12 @@ struct State {
     /// Where the private pages keep what sites store, while there is one.
     /// See `private_context`.
     private_context: Option<RequestContext>,
+    /// The sites where nothing plays by itself: each page is given them as
+    /// it is made. See `site_rules`.
+    autoplay_blocked: Vec<String>,
+    /// What the user chose for JavaScript and pop-ups, by origin, where it
+    /// is not the default: given to each request context as it is made.
+    site_rules: HashMap<String, SiteRules>,
     /// The windows of browsers that are done closing, to destroy at the next
     /// pump. See `do_close`.
     doomed_windows: Vec<isize>,
@@ -1079,6 +1205,10 @@ fn carry_out(op: Op) {
             }
         }
         Op::ForgetPermissions(origins) => forget_permissions(&origins),
+        Op::SetSiteRules(origins, rules) => set_site_rules(&origins, rules),
+        Op::ClickNotification(page, notification) => click_notification(page, &notification),
+        Op::BlockAutoplayOn(sites) => block_autoplay_on(sites),
+        Op::ClearSiteData(page, origins) => clear_site_data(page, &origins),
         Op::AnswerSignIn(request, credentials) => {
             // Gone when the request was over before the answer came.
             if let Some(pending) = state(|state| state.sign_ins.remove(&request)) {
@@ -1173,6 +1303,27 @@ fn carry_out(op: Op) {
                 stop.cancel();
             }
         }
+        Op::PauseDownload(id) => {
+            let control = state(|state| state.downloads.get(&id)?.stop.clone());
+            if let Some(control) = control {
+                control.pause();
+            }
+        }
+        Op::ResumeDownload(id) => {
+            let control = state(|state| state.downloads.get(&id)?.stop.clone());
+            if let Some(control) = control {
+                // Chromium goes on from what is in the file where the server
+                // says the file did not change, and from the start where it
+                // cannot tell.
+                control.resume();
+            }
+        }
+        Op::ContinueDownload {
+            id,
+            url,
+            file,
+            from,
+        } => continue_download(id, &url, file, from),
         Op::OpenDevTools(page, at) => {
             if let Some(host) = browser_of(page).and_then(|browser| browser.host()) {
                 let window = platform::tools_window();
@@ -1489,6 +1640,45 @@ fn fetch(id: FetchId, url: &str, into: Option<(PathBuf, u64)>) {
     }
 }
 
+/// Fetches the rest of a download of an earlier run into `file`, which
+/// holds its first `from` bytes. See [`crate::Engine::continue_download`].
+fn continue_download(id: FetchId, url: &str, file: PathBuf, from: u64) {
+    let failed = || send(Event::Saved(id, Err(FetchError::Network)));
+    let Some(mut request) = request_create() else {
+        return failed();
+    };
+    request.set_url(Some(&CefString::from(url)));
+    request.set_method(Some(&CefString::from("GET")));
+    if from > 0 {
+        let mut headers = CefStringMultimap::new();
+        headers.append("Range", &format!("bytes={from}-"));
+        request.set_header_map(Some(&mut headers));
+    }
+    // The user's download, as the page's was: with their cookies and the
+    // credentials stored for the site, and kept out of the pages' cache.
+    let flags = sys::cef_urlrequest_flags_t::UR_FLAG_DISABLE_CACHE.0
+        | sys::cef_urlrequest_flags_t::UR_FLAG_ALLOW_STORED_CREDENTIALS.0;
+    request.set_flags(flags as c_int);
+    let fetch = Fetch {
+        sink: Some(Sink::continuing(file, from)),
+        ..Fetch::default()
+    };
+    state(|state| state.fetches.insert(id, fetch));
+    let mut client = FetchClient::new(id);
+    let running = urlrequest_create(Some(&mut request), Some(&mut client), None);
+    let started = running.is_some();
+    let _over = state(|state| match state.fetches.get_mut(&id) {
+        Some(fetch) if started => {
+            fetch.request = running;
+            None
+        }
+        _ => state.fetches.remove(&id),
+    });
+    if !started {
+        failed();
+    }
+}
+
 /// Sends a request of the application's own, whose answer is told whatever
 /// its status: whole, or in pieces as it arrives when `streamed`.
 fn send_request(id: FetchId, asked: crate::Request, streamed: bool) {
@@ -1576,6 +1766,20 @@ wrap_urlrequest_client! {
             // valid until this call returns.
             let bytes = unsafe { std::slice::from_raw_parts(data, data_length) };
             let id = self.id;
+            // What the server answered, for a file that goes on: read
+            // before the state is borrowed, as it calls into CEF.
+            let continues = state(|state| {
+                let sink = state.fetches.get(&id)?.sink.as_ref()?;
+                matches!(sink.continues, Some(Continuing::From(_))).then_some(())
+            });
+            let answered = continues.and_then(|()| {
+                let response = request.as_ref()?.response()?;
+                let range = CefString::from(&response.header_by_name(Some(&CefString::from(
+                    "Content-Range",
+                ))))
+                .to_string();
+                Some((response.status(), (!range.is_empty()).then_some(range)))
+            });
             let mut progress = None;
             let mut piece = false;
             let too_large = state(|state| {
@@ -1590,6 +1794,11 @@ wrap_urlrequest_client! {
                     return fetch.too_large;
                 }
                 if let Some(sink) = &mut fetch.sink {
+                    if let Some((status, range)) = &answered
+                        && !sink.begin(*status, range.as_deref())
+                    {
+                        return true;
+                    }
                     let goes_on = sink.take(bytes);
                     progress = sink.progress().filter(|_| goes_on);
                     return !goes_on;
@@ -2163,6 +2372,25 @@ wrap_browser_process_handler! {
     struct EngineProcessHandler;
 
     impl BrowserProcessHandler {
+        /// A renderer is started: it is told where nothing plays by itself
+        /// before its first document. Those that run already are told by a
+        /// message when that changes. See `site_rules`.
+        fn on_before_child_process_launch(&self, command_line: Option<&mut CommandLine>) {
+            let Some(command_line) = command_line else { return };
+            let kind = CefString::from(&command_line.switch_value(Some(&CefString::from("type"))))
+                .to_string();
+            if kind != "renderer" {
+                return;
+            }
+            let blocked = state(|state| site_rules::sites_said(&state.autoplay_blocked));
+            if !blocked.is_empty() {
+                command_line.append_switch_with_value(
+                    Some(&CefString::from(site_rules::AUTOPLAY_BLOCKED)),
+                    Some(&CefString::from(blocked.as_str())),
+                );
+            }
+        }
+
         fn on_context_initialized(&self) {
             privacy::set_preferences();
             state(|state| state.ready = true);
@@ -2264,6 +2492,9 @@ wrap_client! {
             let Some(message) = message else { return 0 };
             let frame = frame.map(|frame| &*frame);
             if playing::heard(self.page, frame, message) {
+                return 1;
+            }
+            if notification_heard(self.page, frame, message) {
                 return 1;
             }
             let browser = browser.map(|browser| &*browser);
@@ -2483,45 +2714,73 @@ wrap_download_handler! {
                 return;
             };
             let id = DownloadId(item.id());
+            let broke = (item.is_interrupted() != 0).then(|| item.interrupt_reason());
             let end = if item.is_complete() != 0 {
                 Some(DownloadEnd::Saved)
             } else if item.is_canceled() != 0 {
                 Some(DownloadEnd::Cancelled)
-            } else if item.is_interrupted() != 0 {
-                log::warn!(
-                    "a download broke: {:?}",
-                    item.interrupt_reason()
-                );
+            } else if let Some(reason) = broke.filter(|reason| !can_go_on(*reason)) {
+                log::warn!("a download broke for good: {reason:?}");
                 Some(DownloadEnd::Failed)
             } else {
                 None
             };
-            // What the application knows of the download, and whether it
-            // asked to stop it before there was a way to.
-            let (known, placed, stop_now) = state(|state| {
+            let halt = if broke.is_some() {
+                Some(Halt::Interrupted)
+            } else if item.is_paused() != 0 {
+                Some(Halt::Paused)
+            } else {
+                None
+            };
+            // What the application knows of the download, whether it asked
+            // to stop it before there was a way to, and whether it is told
+            // that it halted: once each time it does.
+            let (known, placed, stop_now, newly_halted) = state(|state| {
                 if end.is_some() {
                     let known = state.downloads.remove(&id);
-                    return (known.is_some(), true, false);
+                    return (known.is_some(), true, false, false);
                 }
                 let Some(download) = state.downloads.get_mut(&id) else {
                     // Not asked for yet: `on_before_download` comes first
                     // for the application.
-                    return (false, false, false);
+                    return (false, false, false, false);
                 };
                 let first = download.stop.is_none();
                 download.stop = callback.as_deref().cloned();
-                (true, download.place.is_none(), download.cancelled && first)
+                let newly_halted = halt.is_some() && download.halted != halt;
+                download.halted = halt;
+                (
+                    true,
+                    download.place.is_none(),
+                    download.cancelled && first,
+                    newly_halted,
+                )
             });
-            if stop_now && let Some(callback) = callback {
-                callback.cancel();
+            if let Some(callback) = callback {
+                // One that broke for good keeps nothing of what arrived.
+                if stop_now || (end == Some(DownloadEnd::Failed) && broke.is_some()) {
+                    callback.cancel();
+                }
             }
             if !known {
                 return;
             }
-            match end {
-                Some(end) => send(Event::Download(id, DownloadEvent::Ended(end))),
+            match (end, halt) {
+                (Some(end), _) => send(Event::Download(id, DownloadEvent::Ended(end))),
+                (None, Some(halt)) if newly_halted => {
+                    if let Some(reason) = broke {
+                        log::info!("a download broke and can go on: {reason:?}");
+                    }
+                    send(Event::Download(
+                        id,
+                        match halt {
+                            Halt::Paused => DownloadEvent::Paused,
+                            Halt::Interrupted => DownloadEvent::Interrupted,
+                        },
+                    ));
+                }
                 // Nothing arrives before the application said where to.
-                None if placed => send(Event::Download(
+                (None, None) if placed => send(Event::Download(
                     id,
                     DownloadEvent::Received {
                         bytes: u64::try_from(item.received_bytes()).unwrap_or(0),
@@ -2530,7 +2789,7 @@ wrap_download_handler! {
                         per_second: u64::try_from(item.current_speed()).unwrap_or(0),
                     },
                 )),
-                None => {}
+                _ => {}
             }
         }
     }
@@ -3813,6 +4072,211 @@ pub(crate) fn forget_permissions_in(context: &RequestContext, origins: &[String]
     }
 }
 
+/// A message came from a frame of `page`. `true` when it was one about
+/// its notifications, which the application is told.
+fn notification_heard(page: PageId, frame: Option<&Frame>, message: &ProcessMessage) -> bool {
+    let text = |text: CefStringUserfree| CefString::from(&text).to_string();
+    if text(message.name()) != notifications::REPORT {
+        return false;
+    }
+    let (Some(frame), Some(arguments)) = (frame, message.argument_list()) else {
+        return true;
+    };
+    let Some(report) = notifications::read(&text(arguments.string(0))) else {
+        log::debug!("a frame of {page:?} told of a notification in a form not read");
+        return true;
+    };
+    log::debug!("a frame of {page:?} shows or closes a notification");
+    let frame_id = text(frame.identifier());
+    let event = match report {
+        notifications::Report::Shown {
+            number,
+            title,
+            body,
+            tag,
+        } => PageEvent::Notified(crate::Notification {
+            id: crate::NotificationId {
+                frame: frame_id,
+                number,
+            },
+            url: text(frame.url()),
+            title,
+            body,
+            tag,
+        }),
+        notifications::Report::Closed(number) => {
+            PageEvent::NotificationClosed(crate::NotificationId {
+                frame: frame_id,
+                number,
+            })
+        }
+    };
+    send_page(page, event);
+    true
+}
+
+/// Tells the frame of `page` that showed `notification` that the user
+/// clicked it. A frame that is gone hears nothing.
+fn click_notification(page: PageId, notification: &crate::NotificationId) {
+    let Some(frame) = browser_of(page).and_then(|browser| {
+        browser.frame_by_identifier(Some(&CefString::from(notification.frame.as_str())))
+    }) else {
+        return;
+    };
+    let Some(mut message) = process_message_create(Some(&CefString::from(notifications::CLICK)))
+    else {
+        return;
+    };
+    if let Some(list) = message.argument_list() {
+        list.set_string(
+            0,
+            Some(&CefString::from(notification.number.to_string().as_str())),
+        );
+    }
+    frame.send_process_message(ProcessId::RENDERER, Some(&mut message));
+}
+
+/// Every request context the pages use, each keeping its own cookies and
+/// site settings: the profile's, which the pages of the profile share, and
+/// the one of the private pages while there is one. What is set for a
+/// site goes to each.
+fn every_context() -> Vec<RequestContext> {
+    let mut contexts: Vec<RequestContext> =
+        request_context_get_global_context().into_iter().collect();
+    contexts.extend(state(|state| state.private_context.clone()));
+    // Those of separate spaces that Chromium has made; one made later is
+    // given the rules as it is (see [`storages::initialized`]).
+    contexts.extend(storages::ready_contexts());
+    contexts
+}
+
+/// Sets Chromium's settings for JavaScript and pop-ups for `origins`, in
+/// every request context, and keeps them for those made later.
+fn set_site_rules(origins: &[String], rules: SiteRules) {
+    let default = SiteRules {
+        javascript: true,
+        popups: false,
+    };
+    state(|state| {
+        for origin in origins {
+            if rules == default {
+                state.site_rules.remove(origin);
+            } else {
+                state.site_rules.insert(origin.clone(), rules);
+            }
+        }
+    });
+    for context in every_context() {
+        apply_site_rules(&context, origins, rules);
+    }
+}
+
+/// Gives a request context just made what the user chose for each site.
+/// Any context the pages use is to be given them.
+pub(crate) fn give_site_rules(context: &RequestContext) {
+    let rules: Vec<(String, SiteRules)> = state(|state| {
+        state
+            .site_rules
+            .iter()
+            .map(|(origin, rules)| (origin.clone(), *rules))
+            .collect()
+    });
+    for (origin, rules) in rules {
+        apply_site_rules(context, &[origin], rules);
+    }
+}
+
+/// Sets Chromium's settings for JavaScript and pop-ups for `origins` in
+/// `context`. A default is set as no setting of the site's own.
+fn apply_site_rules(context: &RequestContext, origins: &[String], rules: SiteRules) {
+    let javascript = if rules.javascript {
+        ContentSettingValues::DEFAULT
+    } else {
+        ContentSettingValues::BLOCK
+    };
+    let popups = if rules.popups {
+        ContentSettingValues::ALLOW
+    } else {
+        ContentSettingValues::DEFAULT
+    };
+    // Without an address CEF sets what holds for every origin.
+    for origin in origins.iter().filter(|origin| !origin.is_empty()) {
+        let origin = CefString::from(origin.as_str());
+        context.set_content_setting(
+            Some(&origin),
+            Some(&origin),
+            ContentSettingTypes::JAVASCRIPT,
+            javascript,
+        );
+        context.set_content_setting(
+            Some(&origin),
+            Some(&origin),
+            ContentSettingTypes::POPUPS,
+            popups,
+        );
+    }
+}
+
+/// Keeps the sites where nothing plays by itself, for the pages made from
+/// now on, and tells every frame of the pages open: their renderers run
+/// what they load next under it.
+fn block_autoplay_on(sites: Vec<String>) {
+    let said = site_rules::sites_said(&sites);
+    let browsers: Vec<Browser> = state(|state| {
+        state.autoplay_blocked = sites;
+        state
+            .pages
+            .values()
+            .filter_map(|page| page.browser.clone())
+            .collect()
+    });
+    for browser in browsers {
+        let mut identifiers = CefStringList::new();
+        browser.frame_identifiers(Some(&mut identifiers));
+        for identifier in identifiers {
+            let Some(frame) =
+                browser.frame_by_identifier(Some(&CefString::from(identifier.as_str())))
+            else {
+                continue;
+            };
+            let Some(mut message) =
+                process_message_create(Some(&CefString::from(site_rules::AUTOPLAY_BLOCKED)))
+            else {
+                continue;
+            };
+            if let Some(list) = message.argument_list() {
+                list.set_string(0, Some(&CefString::from(said.as_str())));
+            }
+            frame.send_process_message(ProcessId::RENDERER, Some(&mut message));
+        }
+    }
+}
+
+/// Clears all `origins` stored: their cookies in every request context,
+/// and, through the developer tools of `page`, their storage of every
+/// kind in the page's own.
+fn clear_site_data(page: PageId, origins: &[String]) {
+    let host = browser_of(page).and_then(|browser| browser.host());
+    for origin in origins.iter().filter(|origin| !origin.is_empty()) {
+        if let Some(host) = &host {
+            host.send_dev_tools_message(Some(site_rules::clear_request(origin).as_bytes()));
+        }
+        let url = CefString::from(origin.as_str());
+        for context in every_context() {
+            if let Some(cookies) = context.cookie_manager(None) {
+                cookies.delete_cookies(Some(&url), None, None);
+            }
+        }
+    }
+    log::info!("{page:?} had what {} origins stored cleared", origins.len());
+}
+
+/// The zoom of `page` now, as a factor: a level is a power of 1.2.
+pub fn zoom_now(page: PageId) -> Option<f32> {
+    let level = browser_of(page)?.host()?.zoom_level();
+    Some(1.2f64.powf(level) as f32)
+}
+
 /// Takes away Chromium's count of the prompts `origin` had put off or left
 /// unanswered, by which it comes to refuse without asking: in every
 /// profile the pages use, which keeps its own count.
@@ -4037,6 +4501,7 @@ fn private_context() -> Option<RequestContext> {
     let context = request_context_create_context(Some(&settings), Some(&mut workers))?;
     log::debug!("private pages have a storage of their own");
     state(|state| state.private_context = Some(context.clone()));
+    give_site_rules(&context);
     Some(context)
 }
 
@@ -4824,5 +5289,23 @@ mod tests {
         assert_eq!(kind_of(ResourceType::XHR), Some(ResourceKind::Fetch));
         assert_eq!(kind_of(ResourceType::PING), Some(ResourceKind::Ping));
         assert_eq!(kind_of(ResourceType::PREFETCH), Some(ResourceKind::Other));
+    }
+
+    #[test]
+    fn a_part_sent_is_found_where_it_begins() {
+        assert_eq!(range_starts_at("bytes 500-999/1000"), Some(500));
+        assert_eq!(range_starts_at("bytes 0-99/*"), Some(0));
+        assert_eq!(range_starts_at(" bytes  42-"), Some(42));
+        assert_eq!(range_starts_at("bytes */1000"), None);
+        assert_eq!(range_starts_at("items 1-2/3"), None);
+    }
+
+    #[test]
+    fn a_download_refused_for_good_is_not_taken_up_again() {
+        assert!(can_go_on(DownloadInterruptReason::NETWORK_FAILED));
+        assert!(can_go_on(DownloadInterruptReason::NETWORK_DISCONNECTED));
+        assert!(can_go_on(DownloadInterruptReason::FILE_NO_SPACE));
+        assert!(!can_go_on(DownloadInterruptReason::SERVER_FORBIDDEN));
+        assert!(!can_go_on(DownloadInterruptReason::USER_CANCELED));
     }
 }

@@ -56,7 +56,10 @@ tempfile.workspace = true
 gpui_renderer_d3d11 = "=0.3.0"
 # The toolkit's version, with what a drop target is made of.
 windows = { version = "0.62", features = [
+    "Data_Xml_Dom",
+    "Foundation",
     "Security_Credentials_UI",
+    "UI_Notifications",
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
