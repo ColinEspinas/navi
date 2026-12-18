@@ -64,6 +64,7 @@ mod app_link;
 mod backend;
 pub use backend::{LOG, trusted_site};
 mod background;
+mod dev_tools;
 mod hiding;
 mod keys;
 mod languages;
@@ -107,6 +108,12 @@ pub struct FetchId(pub u64);
 /// it runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct DownloadId(pub u32);
+
+/// Names a call of the developer tools protocol made with
+/// [`Engine::call_dev_tools`]. The application chooses the ids and does not
+/// reuse one while its call waits for an answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct DevToolsCall(pub u64);
 
 /// A rectangle in device pixels, relative to the host window's content.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -198,6 +205,9 @@ pub enum Event {
     /// that start was given besides its switches, as another program gives
     /// the address of a link to open.
     Launched { arguments: Vec<String> },
+    /// The answer to a call made with [`Engine::call_dev_tools`]: its
+    /// result, as the JSON object the protocol gives, or what went wrong.
+    DevToolsAnswered(DevToolsCall, Result<String, String>),
 }
 
 impl fmt::Debug for Event {
@@ -226,6 +236,13 @@ impl fmt::Debug for Event {
             Event::Launched { arguments } => f
                 .debug_struct("Launched")
                 .field("arguments", arguments)
+                .finish(),
+            // A result may be megabytes, a picture of the page: its length
+            // says enough.
+            Event::DevToolsAnswered(call, result) => f
+                .debug_tuple("DevToolsAnswered")
+                .field(call)
+                .field(&result.as_ref().map(String::len))
                 .finish(),
         }
     }
@@ -1631,6 +1648,25 @@ impl Engine {
     /// by itself.
     pub fn fill_login(&self, page: PageId, at: &LoginFrame, login: Credentials) {
         backend::ask(backend::Op::FillLogin(page, at.clone(), login));
+    }
+
+    /// Calls `method` of the developer tools protocol in a page, with
+    /// `params`, a JSON object, and tells its answer as
+    /// [`Event::DevToolsAnswered`]: what the browser does in a page on the
+    /// user's behalf, as reading it or pressing in it, through the
+    /// protocol's own means (`Runtime`, `DOM`, `Input`, `Page`...).
+    ///
+    /// A page whose browser is not made yet, or that is gone, has the call
+    /// answered with an error at once. A page that closes before it
+    /// answers never answers: whoever waits gives up after a while. The
+    /// parameters are not logged: they may hold what the user types.
+    pub fn call_dev_tools(&self, page: PageId, call: DevToolsCall, method: &str, params: &str) {
+        backend::ask(backend::Op::CallDevTools {
+            page,
+            call,
+            method: method.to_string(),
+            params: dev_tools::Params(params.to_string()),
+        });
     }
 }
 

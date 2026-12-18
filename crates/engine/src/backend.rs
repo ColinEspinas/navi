@@ -14,7 +14,7 @@ use crate::{
     RequestFilter, ResourceKind, ResourceRequest, Scripter, SignInRequestId, Sound, StartError,
     Stoppage, Storage, Styler, Zoom,
     app_link::is_app_link,
-    background, hiding, keys, languages,
+    background, dev_tools, hiding, keys, languages,
     layout::{Arrangement, Placement},
     login_forms,
     menu_keys::MenuKeys,
@@ -109,6 +109,13 @@ pub enum Op {
     Print(PageId),
     Download(PageId, String),
     FillLogin(PageId, LoginFrame, Credentials),
+    /// A call of the developer tools protocol the application makes.
+    CallDevTools {
+        page: PageId,
+        call: crate::DevToolsCall,
+        method: String,
+        params: dev_tools::Params,
+    },
     Fetch {
         id: FetchId,
         url: String,
@@ -1146,6 +1153,12 @@ fn carry_out(op: Op) {
             }
         }
         Op::FillLogin(page, at, login) => login_forms::fill(page, &at, login),
+        Op::CallDevTools {
+            page,
+            call,
+            method,
+            params,
+        } => call_dev_tools(page, call, &method, &params.0),
     }
 }
 
@@ -1223,6 +1236,30 @@ fn open(page: PageId, host: HostWindow, url: &str, storage: Storage) {
         None,
         context.as_mut(),
     );
+}
+
+/// Makes a call of the application's in a page's developer tools session:
+/// its answer comes to the page's [`PageAnswers`]. One that cannot be made
+/// is answered with why at once.
+fn call_dev_tools(page: PageId, call: crate::DevToolsCall, method: &str, params: &str) {
+    let Some(host) = browser_of(page).and_then(|browser| browser.host()) else {
+        return send(Event::DevToolsAnswered(
+            call,
+            Err("the page is not open".to_string()),
+        ));
+    };
+    match dev_tools::message(call, method, params) {
+        Ok(message) => {
+            if host.send_dev_tools_message(Some(message.as_bytes())) == 0 {
+                dev_tools::not_sent(&message);
+                send(Event::DevToolsAnswered(
+                    call,
+                    Err("the page did not take the call".to_string()),
+                ));
+            }
+        }
+        Err(error) => send(Event::DevToolsAnswered(call, Err(error))),
+    }
 }
 
 /// Tells a page which colour scheme the user prefers.
@@ -1613,6 +1650,12 @@ wrap_dev_tools_message_observer! {
             success: c_int,
             result: Option<&[u8]>,
         ) {
+            if dev_tools::is_call(message_id) {
+                if let Some(event) = dev_tools::answered(message_id, success != 0, result) {
+                    send(event);
+                }
+                return;
+            }
             if message_id >= hiding::FIRST_REQUEST {
                 return names_answered(self.page, message_id, success != 0, result);
             }
