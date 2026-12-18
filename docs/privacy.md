@@ -88,7 +88,7 @@ cache, service workers) in one of three places, chosen by its tab
 
 - The profile's, in `<profile>/engine/default`: the tabs of every space
   that is not separate.
-- A separate space's, in `<profile>/engine/spaces/<16 hex digits>`: the
+- A separate space's, in `<profile>/engine/space-<16 hex digits>`: the
   digits are the space's storage, random, saved with the space in
   `session.json`. Each is a Chromium profile of its own, a CEF request
   context made the first time a page of that space opens
@@ -112,7 +112,7 @@ in use to do it.
 A separate space made to share again, or deleted, has its cookies and cache
 deleted at once, and its folder once no page uses it; when the engine still
 holds a file of it, the folder goes at the next start, which deletes every
-folder under `spaces` that no saved space names. Turned on again, a space
+`space-` folder that no saved space names. Turned on again, a space
 gets a new, empty storage. There is no "clear browsing data" yet; when there
 is, it is to cover every storage.
 

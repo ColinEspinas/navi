@@ -2,9 +2,11 @@
 //! [`Storage::Separate`] keep what sites store, apart from the profile's and
 //! from each other's, from one run to the next.
 //!
-//! Each is a request context of CEF's with a cache path of its own, under
-//! the engine's folder of the profile: `spaces/<sixteen hex digits>`. To
-//! Chromium it is a profile of its own, with its own cookies, site data,
+//! Each is a request context of CEF's with a cache path of its own, in
+//! the engine's folder of the profile: `space-<sixteen hex digits>`, next
+//! to the engine's own profile, for CEF makes a profile on disk only for a
+//! folder right in that one (any other path gets one kept in memory, as
+//! private pages have). To Chromium it is a profile of its own, with its own cookies, site data,
 //! cache, preferences and answers to permission prompts. It is made when a
 //! page first needs it, and kept for the rest of the run.
 //!
@@ -23,9 +25,13 @@
 //! handlers, whichever its storage.
 //!
 //! A storage the application no longer wants is forgotten: its cookies and
-//! cache are cleared at once, its context let go once no page uses it, and
-//! its folder deleted then, or, if Chromium still holds its files, as the
-//! browser next starts (see [`sweep`]).
+//! cache are cleared at once, and its context let go a moment after the
+//! last browser in it closed, from the pump: letting go of the last of it
+//! has Chromium unload its profile, which it must not do while one of its
+//! browsers is still being destroyed. Its folder is deleted then, once
+//! Chromium let go of its files, or else as the browser next starts (see
+//! [`sweep`]). It is renamed first, which Windows refuses while a file in
+//! it is open: a profile Chromium still holds is never half deleted.
 //!
 //! [`Storage::Separate`]: crate::Storage::Separate
 
@@ -34,11 +40,11 @@ use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
-/// The folder the separate storages are in, in the engine's folder.
-const FOLDER: &str = "spaces";
+/// How the folder of a separate storage starts, in the engine's folder.
+const PREFIX: &str = "space-";
 
 /// Whether CEF keeps the cookies of a session from one run to the next:
 /// as the engine's own profile does, for tabs are restored between runs.
@@ -46,8 +52,14 @@ pub(crate) const PERSIST_SESSION_COOKIES: i32 = 1;
 
 /// How often, and how far apart, the folder of a storage that was forgotten
 /// is tried to be deleted while the browser runs.
-const DELETE_TRIES: u32 = 10;
+const DELETE_TRIES: u32 = 20;
 const DELETE_WAIT: Duration = Duration::from_millis(500);
+
+/// How long after its last browser closed a storage forgotten is let go.
+const RETIRE_AFTER: Duration = Duration::from_secs(2);
+
+/// How the folder of a storage being deleted ends, renamed.
+const DELETING: &str = "-deleting";
 
 #[derive(Default)]
 struct Storages {
@@ -57,8 +69,10 @@ struct Storages {
     contexts: HashMap<u64, Separate>,
     /// The storages the application forgot: never made again in this run.
     forgotten: HashSet<u64>,
-    /// Those of them let go, their folder being deleted.
+    /// Those of them no page uses any more, to be let go.
     released: HashSet<u64>,
+    /// The contexts of those, with when they are let go.
+    retiring: Vec<(u64, Option<RequestContext>, Instant)>,
 }
 
 struct Separate {
@@ -80,11 +94,12 @@ fn storages<R>(f: impl FnOnce(&mut Storages) -> R) -> R {
 
 /// The folder of the storage `id` in the engine's folder `root`.
 pub fn folder(root: &Path, id: u64) -> PathBuf {
-    root.join(FOLDER).join(format!("{id:016x}"))
+    root.join(format!("{PREFIX}{id:016x}"))
 }
 
-/// The storage a folder of [`FOLDER`] is, by its name.
+/// The storage a folder of the engine's is, by its name.
 fn id_of(name: &str) -> Option<u64> {
+    let name = name.strip_prefix(PREFIX)?;
     if name.len() != 16 || !name.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return None;
     }
@@ -93,14 +108,29 @@ fn id_of(name: &str) -> Option<u64> {
 
 /// The storages that have a folder in `root`.
 fn on_disk(root: &Path) -> Vec<u64> {
-    let Ok(entries) = std::fs::read_dir(root.join(FOLDER)) else {
+    folders(root)
+        .iter()
+        .filter_map(|name| id_of(name))
+        .collect()
+}
+
+/// The names of the folders in `root`.
+fn folders(root: &Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(root) else {
         return Vec::new();
     };
     entries
         .flatten()
         .filter(|entry| entry.path().is_dir())
-        .filter_map(|entry| id_of(&entry.file_name().to_string_lossy()))
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
         .collect()
+}
+
+/// Whether `name` is that of the folder of a storage being deleted.
+fn is_deleting(name: &str) -> bool {
+    name.strip_prefix(PREFIX)
+        .and_then(|name| name.strip_suffix(DELETING))
+        .is_some_and(|id| id_of(&format!("{PREFIX}{id}")).is_some())
 }
 
 /// Says where the separate storages are. Called once, as the engine starts.
@@ -114,10 +144,10 @@ pub(crate) fn configure(root: &Path) {
 /// called as the browser starts, before a page is opened in a storage that
 /// is not kept.
 pub fn sweep(root: &Path, kept: &[u64]) {
-    let doomed: Vec<PathBuf> = on_disk(root)
+    let doomed: Vec<PathBuf> = folders(root)
         .into_iter()
-        .filter(|id| !kept.contains(id))
-        .map(|id| folder(root, id))
+        .filter(|name| is_deleting(name) || id_of(name).is_some_and(|id| !kept.contains(&id)))
+        .map(|name| root.join(name))
         .collect();
     if doomed.is_empty() {
         return;
@@ -245,33 +275,61 @@ pub(crate) fn forget(id: u64) {
         if let Some(cookies) = context.cookie_manager(None) {
             cookies.delete_cookies(None, None, None);
         }
-        context.clear_http_cache(None);
+        // CEF 158 calls the callback whether given one or not: without one,
+        // it calls through nothing and the browser crashes.
+        context.clear_http_cache(Some(&mut Cleared::new()));
     }
 }
 
-/// Lets go of the storages that were forgotten and that no page uses any
-/// more, as `in_use` says, and deletes their folders.
+// Told that the cache of a storage forgotten is cleared: nothing to do.
+wrap_completion_callback! {
+    struct Cleared;
+
+    impl CompletionCallback {
+        fn on_complete(&self) {
+            log::debug!("the cache of a storage forgotten is cleared");
+        }
+    }
+}
+
+/// Has the storages that were forgotten and that no page or browser uses
+/// any more, as `in_use` says, let go in a moment (see [`retire_due`]).
+/// May be called from CEF's callbacks.
 pub(crate) fn release(in_use: impl Fn(u64) -> bool) {
-    let (released, root): (Vec<(u64, Option<RequestContext>)>, Option<PathBuf>) =
-        storages(|storages| {
-            let released: Vec<u64> = storages
-                .forgotten
-                .iter()
-                .filter(|id| !storages.released.contains(id) && !in_use(**id))
-                .copied()
-                .collect();
-            let released = released
-                .into_iter()
-                .map(|id| {
-                    storages.released.insert(id);
-                    let context = storages.contexts.remove(&id);
-                    (id, context.map(|separate| separate.context))
-                })
-                .collect();
-            (released, storages.root.clone())
-        });
+    storages(|storages| {
+        let released: Vec<u64> = storages
+            .forgotten
+            .iter()
+            .filter(|id| !storages.released.contains(id) && !in_use(**id))
+            .copied()
+            .collect();
+        let when = Instant::now() + RETIRE_AFTER;
+        for id in released {
+            storages.released.insert(id);
+            let context = storages.contexts.remove(&id);
+            let context = context.map(|separate| separate.context);
+            storages.retiring.push((id, context, when));
+        }
+    });
+}
+
+/// Lets go of the storages released a moment ago, and deletes their
+/// folders. From the pump, outside CEF's callbacks: letting go of the last
+/// of a context has Chromium unload its profile.
+pub(crate) fn retire_due() {
+    let now = Instant::now();
+    let (due, root) = storages(|storages| {
+        if storages.retiring.is_empty() {
+            return (Vec::new(), None);
+        }
+        let (due, waiting) = std::mem::take(&mut storages.retiring)
+            .into_iter()
+            .partition(|(_, _, when)| *when <= now);
+        storages.retiring = waiting;
+        (due, storages.root.clone())
+    });
     let Some(root) = root else { return };
-    for (id, context) in released {
+    for (id, context, _) in due {
         // The last of it the engine holds goes here.
         drop(context);
         log::debug!("the storage {id:016x} is let go");
@@ -284,16 +342,24 @@ pub(crate) fn release(in_use: impl Fn(u64) -> bool) {
     }
 }
 
-/// Deletes the folder of a storage that was let go. Chromium lets go of its
-/// files a moment after the last page in it closed, or only as the browser
-/// quits: what is still there then is deleted at the next start.
+/// Deletes the folder of a storage that was let go, once Chromium let go
+/// of its files: a moment after, or only as the browser quits, and then it
+/// is deleted at the next start. Renamed first, so that it is deleted whole
+/// or not at all.
 fn delete_folder(path: &Path) {
+    let mut deleting = path.as_os_str().to_owned();
+    deleting.push(DELETING);
+    let deleting = PathBuf::from(deleting);
     for _ in 0..DELETE_TRIES {
-        std::thread::sleep(DELETE_WAIT);
-        if std::fs::remove_dir_all(path).is_ok() || !path.exists() {
-            log::info!("{} was deleted", path.display());
+        if std::fs::rename(path, &deleting).is_ok() {
+            match std::fs::remove_dir_all(&deleting) {
+                Ok(()) => log::info!("{} was deleted", path.display()),
+                // What is left goes at the next start.
+                Err(error) => log::warn!("{} could not be deleted: {error}", path.display()),
+            }
             return;
         }
+        std::thread::sleep(DELETE_WAIT);
     }
     log::info!(
         "{} is held by the engine: it is deleted at the next start",
@@ -309,13 +375,14 @@ mod tests {
     fn a_storage_is_known_by_the_name_of_its_folder() {
         let root = Path::new("engine");
         let path = folder(root, 0x00ab_cdef_0123_4567);
-        assert_eq!(path, root.join("spaces").join("00abcdef01234567"));
+        assert_eq!(path, root.join("space-00abcdef01234567"));
         let name = path
             .file_name()
             .map(|name| name.to_string_lossy().into_owned());
         assert_eq!(name.as_deref().and_then(id_of), Some(0x00ab_cdef_0123_4567));
         assert_eq!(id_of("default"), None);
-        assert_eq!(id_of("00abcdef0123456"), None);
+        assert_eq!(id_of("00abcdef01234567"), None);
+        assert_eq!(id_of("space-00abcdef0123456"), None);
     }
 
     #[test]
@@ -324,18 +391,25 @@ mod tests {
         for id in [1, 2, 3] {
             std::fs::create_dir_all(folder(root.path(), id)).expect("a storage's folder");
         }
+        // One whose deletion was cut short: swept too.
+        let cut_short = root.path().join(format!("space-{:016x}{DELETING}", 4));
+        std::fs::create_dir_all(&cut_short).expect("a storage's folder");
         // Not a storage's: left alone.
-        let other = root.path().join(FOLDER).join("notes");
+        let other = root.path().join("default");
         std::fs::create_dir_all(&other).expect("another folder");
+        let odd = root.path().join("space-notes-deleting");
+        std::fs::create_dir_all(&odd).expect("another folder");
         sweep(root.path(), &[2]);
         // The sweep runs on a thread of its own.
         for _ in 0..100 {
-            if on_disk(root.path()) == [2] {
+            if on_disk(root.path()) == [2] && !cut_short.exists() {
                 break;
             }
             std::thread::sleep(Duration::from_millis(20));
         }
         assert_eq!(on_disk(root.path()), [2]);
+        assert!(!cut_short.exists());
         assert!(other.is_dir());
+        assert!(odd.is_dir());
     }
 }

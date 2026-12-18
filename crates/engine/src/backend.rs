@@ -427,6 +427,10 @@ struct State {
     private_storage_kept: bool,
     /// The browsers CEF has created and not yet destroyed.
     live_browsers: usize,
+    /// The separate storage of each of those browsers in one, by the
+    /// browser's identifier: a storage is not let go while a browser of it
+    /// is still closing.
+    separate_browsers: HashMap<c_int, u64>,
     /// Where the private pages keep what sites store, while there is one.
     /// See `private_context`.
     private_context: Option<RequestContext>,
@@ -698,6 +702,8 @@ pub fn pump() {
     }
     destroy_doomed_windows();
     do_message_loop_work();
+    // Outside CEF's callbacks, which letting go of a storage must be.
+    storages::retire_due();
     report_zoom();
     let again = state(|state| {
         state.pumping = false;
@@ -2521,6 +2527,9 @@ wrap_life_span_handler! {
             let wanted = state(|state| {
                 state.live_browsers += 1;
                 let entry = state.pages.get_mut(&page)?;
+                if let Storage::Separate(id) = entry.storage {
+                    state.separate_browsers.insert(browser.identifier(), id);
+                }
                 entry.browser = Some(browser.clone());
                 entry.answers = answers;
                 Some((
@@ -2569,6 +2578,10 @@ wrap_life_span_handler! {
 
         fn on_before_close(&self, browser: Option<&mut Browser>) {
             let page = self.page;
+            let closed = browser.as_ref().map(|browser| browser.identifier());
+            let left_storage = state(|state| {
+                closed.and_then(|closed| state.separate_browsers.remove(&closed))
+            });
             let gone = state(|state| {
                 state.live_browsers = state.live_browsers.saturating_sub(1);
                 // The entry is still there when the window was destroyed from
@@ -2594,6 +2607,9 @@ wrap_life_span_handler! {
                 end_dialogs(|pending| pending.page == page);
                 // Not one the application closed: it is told.
                 send_page(page, PageEvent::Closed);
+            } else if left_storage.is_some() {
+                // The last browser of a storage forgotten may be this one.
+                leave_storages();
             }
         }
     }
@@ -3929,6 +3945,7 @@ fn leave_storages() {
     if left.is_some() {
         log::debug!("the private pages' storage is let go");
     }
+    // In use by a page, or by a browser that is still closing.
     let in_use: HashSet<u64> = state(|state| {
         state
             .pages
@@ -3937,6 +3954,7 @@ fn leave_storages() {
                 Storage::Separate(id) => Some(id),
                 _ => None,
             })
+            .chain(state.separate_browsers.values().copied())
             .collect()
     });
     storages::release(|id| in_use.contains(&id));
