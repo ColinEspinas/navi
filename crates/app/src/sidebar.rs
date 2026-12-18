@@ -772,16 +772,11 @@ impl RenderOnce for Sidebar {
                         presence: shown,
                         leaving,
                     };
-                    let row = tab_row(
-                        tab,
+                    let around = Around {
+                        onto: is_onto,
                         mates,
-                        fold,
-                        is_onto,
-                        &drag,
-                        on_intent.clone(),
-                        window,
-                        cx,
-                    );
+                    };
+                    let row = tab_row(tab, around, fold, &drag, on_intent.clone(), window, cx);
                     // A tab a folder holds is a level further in.
                     div()
                         .relative()
@@ -1330,13 +1325,18 @@ fn split_rows(rows: impl IntoIterator<Item = (Option<SplitEnd>, bool)>) -> Vec<S
     splits
 }
 
+/// What is around a tab's row in the list, as it is drawn.
+struct Around {
+    /// A carried tab would be let go onto it.
+    onto: bool,
+    /// The tabs of its split, itself among them, when it is in one.
+    mates: Option<Rc<Vec<TabFace>>>,
+}
+
 fn tab_row(
     tab: Present<TabFace>,
-    // The tabs of its split, itself among them, when it is in one.
-    mates: Option<Rc<Vec<TabFace>>>,
+    around: Around,
     fold: Fold,
-    // A carried tab would be let go onto it.
-    onto: bool,
     drag: &TabDrag,
     on_intent: IntentHandler,
     window: &mut Window,
@@ -1346,6 +1346,7 @@ fn tab_row(
     let Present {
         item: tab, leaving, ..
     } = tab;
+    let Around { onto, mates } = around;
     let id = tab.id;
 
     // Each state of the row is a colour or an opacity that fades.
