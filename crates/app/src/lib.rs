@@ -87,6 +87,8 @@ mod tab_name;
 mod tab_strip;
 mod tab_switcher;
 mod top_bar;
+mod translate_button;
+mod translation;
 mod update_button;
 mod updating;
 mod user_check;

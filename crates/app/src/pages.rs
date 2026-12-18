@@ -307,6 +307,11 @@ impl Pages {
         self.views.get(&tab).cloned()
     }
 
+    /// The window the pages are in, as the engine knows it.
+    pub fn host(&self) -> HostWindow {
+        self.host
+    }
+
     /// Whether pages leave the mouse to the shell: see [`Pages::set_inert`].
     pub fn is_inert(&self) -> bool {
         self.inert

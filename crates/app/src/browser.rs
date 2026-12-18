@@ -34,6 +34,7 @@ use crate::{
     shell::Shell,
     system,
     system_notifications::{self, Notifications},
+    translation::Translations,
     updating::Updating,
     window_controls,
 };
@@ -168,6 +169,8 @@ pub struct Browser {
     mod_sharing: Entity<ModSharing>,
     /// The saved addresses and cards.
     autofill: Entity<Autofill>,
+    /// What translating pages needs: the engine and the models kept.
+    translations: Entity<Translations>,
     /// The user asked to quit and start again on the version that is
     /// ready.
     restart_to_update: bool,
@@ -284,6 +287,8 @@ impl Browser {
         let autofill = cx.new(|_| Autofill::open(profile.directory(), profile.is_for_trying()));
         // What the pages offer changes with the addresses and cards.
         cx.observe(&autofill, |_, _, cx| cx.notify()).detach();
+        let translations =
+            cx.new(|_| Translations::new(engine.clone(), profile.directory().join("translations")));
         let mut browser = Self {
             _mods_watch: mods_watch,
             history: profile.load_history(),
@@ -312,6 +317,7 @@ impl Browser {
             passwords,
             mod_sharing,
             autofill,
+            translations,
             restart_to_update: false,
             restart_in_safe_mode: None,
             trusted_anyway: HashSet::new(),
@@ -445,6 +451,10 @@ impl Browser {
 
     pub fn updating(&self) -> &Entity<Updating> {
         &self.updating
+    }
+
+    pub fn translations(&self) -> &Entity<Translations> {
+        &self.translations
     }
 
     pub fn passwords(&self) -> &Entity<Passwords> {
@@ -1656,6 +1666,10 @@ pub fn saving(browser: &Entity<Browser>, fetch: FetchId, saved: u64, cx: &mut Ap
     if Resuming::asked(fetch) {
         return browser.update(cx, |browser, cx| browser.download_going(fetch, saved, cx));
     }
+    if Translations::asked(fetch) {
+        let translations = browser.read(cx).translations.clone();
+        return translations.update(cx, |translations, cx| translations.saving(fetch, saved, cx));
+    }
     let updating = browser.read(cx).updating.clone();
     updating.update(cx, |updating, cx| updating.saving(fetch, saved, cx));
 }
@@ -1671,6 +1685,10 @@ pub fn saved(
         return browser.update(cx, |browser, cx| {
             browser.download_went_on(fetch, result, cx)
         });
+    }
+    if Translations::asked(fetch) {
+        let translations = browser.read(cx).translations.clone();
+        return translations.update(cx, |translations, cx| translations.saved(fetch, result, cx));
     }
     let updating = browser.read(cx).updating.clone();
     updating.update(cx, |updating, cx| updating.saved(fetch, result, cx));
@@ -1690,6 +1708,12 @@ pub fn fetched(
         let (updating, blocking) = (browser.updating.clone(), browser.blocking.clone());
         if Updating::asked(fetch) {
             return updating.update(cx, |updating, cx| updating.fetched(fetch, result, cx));
+        }
+        if Translations::asked(fetch) {
+            let translations = browser.translations.clone();
+            return translations.update(cx, |translations, cx| {
+                translations.fetched(fetch, result, cx)
+            });
         }
         if ModSharing::asked(fetch) {
             let (mods, sharing) = (browser.mods().mods().clone(), browser.mod_sharing.clone());

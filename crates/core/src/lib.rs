@@ -44,6 +44,7 @@ pub mod store;
 pub mod suggest;
 pub mod themes;
 pub mod tracking;
+pub mod translation;
 pub mod web_panels;
 
 pub use built_in::BuiltIn;

@@ -1227,6 +1227,8 @@ mod tests {
         Command::ShowArchive,
         Command::RenameTab,
         Command::RestyleSite,
+        // Neither Chrome nor Firefox teaches one.
+        Command::TranslatePage,
     ];
 
     #[test]
