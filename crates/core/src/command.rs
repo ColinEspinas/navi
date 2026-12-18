@@ -10,6 +10,9 @@ pub enum Command {
     NewTab,
     /// As `NewTab`, for a private tab: one that leaves nothing behind.
     NewPrivateTab,
+    /// Opens a normal window beside the others, on the space shown where it
+    /// is run, with the command bar open to say what its first tab shows.
+    NewWindow,
     /// Opens a private window: another window of the browser, whose every
     /// tab is private and which closes with its last tab.
     NewPrivateWindow,
@@ -279,6 +282,7 @@ impl Command {
     pub const LISTED: &[Command] = &[
         Command::NewTab,
         Command::NewPrivateTab,
+        Command::NewWindow,
         Command::NewPrivateWindow,
         Command::NewMiniWindow,
         Command::CloseTab,
@@ -408,7 +412,7 @@ impl Command {
             | FillPassword | GoToPrompt | ViewSource | ToggleBlocking | ShowBlocking
             | ShowSiteSettings | ForgetSite | InstallSiteAsApp | KeepSiteAwake | AddWebPanel
             | AddPageToNotes => CommandGroup::Page,
-            NewPrivateWindow | NewMiniWindow | OpenInSpace | SplitView | UnsplitView
+            NewWindow | NewPrivateWindow | NewMiniWindow | OpenInSpace | SplitView | UnsplitView
             | ToggleSidebar | FocusNextArea | FocusPreviousArea | FocusSidebar
             | ToggleFullScreen | ToggleChat | ShowCommands => CommandGroup::Window,
             ToggleNotes | NewNote | ExportNotes | ShowWelcome | ShowWhatsNew => CommandGroup::Tools,
@@ -422,6 +426,7 @@ impl Command {
         match self {
             Command::NewTab => "New tab",
             Command::NewPrivateTab => "New private tab",
+            Command::NewWindow => "New window",
             Command::NewPrivateWindow => "New private window",
             Command::NewMiniWindow => "New mini window",
             Command::OpenInSpace => "Open in space",

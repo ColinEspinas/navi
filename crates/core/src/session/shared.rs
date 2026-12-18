@@ -334,6 +334,25 @@ impl Session {
         given
     }
 
+    /// The pinned tab or favorite `from` of another window gave up its page
+    /// to this one: the tab here takes what the page is doing, where it is,
+    /// whether it loads and how far, whether it can go back or forward,
+    /// and how it stopped working, as that window had it. The page goes on
+    /// as it was and tells nothing of it again.
+    pub fn carry_on(&mut self, from: &Tab) {
+        let Some(tab) = self.tab_mut(from.id) else {
+            return;
+        };
+        tab.url.clone_from(&from.url);
+        tab.title.clone_from(&from.title);
+        tab.loading = from.loading;
+        tab.progress = from.progress;
+        tab.can_go_back = from.can_go_back;
+        tab.can_go_forward = from.can_go_forward;
+        tab.stopped = from.stopped;
+        tab.failed = from.failed;
+    }
+
     /// Takes in a tab another window's session gave up, as
     /// [`Session::take_in`] does, at `position` among the tabs of the space
     /// `space`, never among its pinned ones, or after them past the end. A
@@ -628,6 +647,34 @@ mod tests {
         assert_eq!(a.active_id(), Some(own));
         // A tab of its own is not given up so.
         assert!(a.give_up(&[own], &[]).is_empty());
+    }
+
+    #[test]
+    fn a_page_given_up_goes_on_as_it_was_in_the_window_that_takes_it() {
+        let (mut a, mut b) = two_windows();
+        let tab = pin(&mut a, "https://pinned.example/");
+        a.activate(tab);
+        a.update(
+            tab,
+            crate::session::PageUpdate::Url("https://pinned.example/b".into()),
+        );
+        a.update(
+            tab,
+            crate::session::PageUpdate::Load {
+                loading: false,
+                can_go_back: true,
+                can_go_forward: false,
+            },
+        );
+        follow(&a, &mut b);
+        b.activate(tab);
+        let state = a.tab(tab).expect("pinned").clone();
+        a.give_up(&[tab], &[]);
+        b.carry_on(&state);
+        let moved = b.tab(tab).expect("pinned");
+        assert!(!moved.is_loading());
+        assert!(moved.can_go_back());
+        assert_eq!(moved.url(), "https://pinned.example/b");
     }
 
     #[test]

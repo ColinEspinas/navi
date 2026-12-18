@@ -5,8 +5,15 @@
 
 use super::Shell;
 use crate::{browser, pages::Released};
-use browser_core::{TabId, session::Shared};
+use browser_core::{Tab, TabId, session::Shared};
 use gpui::{Context, Window};
+
+/// The page of a pinned tab or a favorite a window gave up for another to
+/// take in, and the tab as it had it: what its page is doing goes on.
+pub struct GivenUp {
+    pub released: Released,
+    pub tab: Tab,
+}
 
 impl Shell {
     /// Whether the window shares the spaces, the pinned tabs and the
@@ -32,8 +39,9 @@ impl Shell {
             .map(|tab| tab.id())
             .collect();
         let browser = self.browser.clone();
-        for (tab, released) in browser::claim(&browser, self.handle, &wanted, cx) {
-            self.pages.adopt(tab, released);
+        for given in browser::claim(&browser, self.handle, &wanted, cx) {
+            self.pages.adopt(given.tab.id(), given.released);
+            self.session.carry_on(&given.tab);
         }
         let Some(shared) = self.session.shared() else {
             return;
@@ -53,8 +61,9 @@ impl Shell {
         tab: TabId,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<Released> {
+    ) -> Option<GivenUp> {
         let before = self.tabs_by_use();
+        let doing = self.session.tab(tab)?.clone();
         if self.session.give_up(&[tab], &before).is_empty() {
             return None;
         }
@@ -62,7 +71,10 @@ impl Shell {
             .then(|| self.pages.release(tab))
             .flatten();
         self.settle(window, cx);
-        released
+        released.map(|released| GivenUp {
+            released,
+            tab: doing,
+        })
     }
 
     /// Follows the shared part `shared` another window published.

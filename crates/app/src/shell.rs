@@ -158,6 +158,8 @@ mod web_panels;
 mod welcoming;
 mod windows;
 
+pub use windows::GivenUp;
+
 /// How many places to go the command bar offers.
 const SUGGESTIONS: usize = 7;
 /// How long changes wait before they are written to the profile, so that a
@@ -1397,6 +1399,16 @@ impl Shell {
                 }
                 return self.open_bar(Listing::Places, window, cx);
             }
+            Command::NewWindow => {
+                // Beside this one, on its space; from a window that shares
+                // nothing, beside the window in front, on its space.
+                let beside = self.shares().then(|| {
+                    let placement = crate::window_placement::new_beside(window, cx);
+                    (self.session.shown_space_id(), placement)
+                });
+                let browser = self.browser.clone();
+                cx.defer(move |cx| browser::open_new_window(&browser, beside, cx));
+            }
             Command::NewPrivateWindow => {
                 // Opened from outside this window: the new one is made
                 // while nothing else is.
@@ -2366,10 +2378,15 @@ impl Shell {
     /// Whether the page of `tab` is this window's: the tab is one of its
     /// tabs or peeks, or the page outlives it in this window, for what it
     /// downloads.
+    ///
+    /// A pinned tab or a favorite is in every normal window: its page is
+    /// the one window's that holds it.
     pub fn has_page_of(&self, tab: TabId) -> bool {
-        self.session.tab(tab).is_some()
-            || self.pages.holds(tab)
-            || self.is_translator(pages::page_of(tab))
+        let own = self
+            .session
+            .tab(tab)
+            .is_some_and(|tab| tab.pinned_address().is_none() || !self.shares());
+        own || self.pages.holds(tab) || self.is_translator(pages::page_of(tab))
     }
 
     /// Takes in what a page of this window reports.

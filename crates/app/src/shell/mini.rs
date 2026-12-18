@@ -143,6 +143,7 @@ fn fate(command: Command, peeking: bool, app: bool) -> Fate {
         | Command::ForgetSite
         | Command::CapturePage
         | Command::ShareQrCode
+        | Command::NewWindow
         | Command::NewPrivateWindow
         | Command::NewMiniWindow
         | Command::RestartInSafeMode
@@ -429,6 +430,11 @@ impl Shell {
     /// The name of the space shown.
     pub fn shown_space_name(&self) -> &str {
         self.session.shown_space().name()
+    }
+
+    /// The space shown.
+    pub fn shown_space_id(&self) -> browser_core::SpaceId {
+        self.session.shown_space_id()
     }
 
     /// What a mini window shows: its bar, and the page under it.

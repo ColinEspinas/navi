@@ -740,6 +740,7 @@ const PLACED_SPACES: u8 = 9;
 const MAC_KEYS: &[(&str, Command)] = &[
     ("cmd-t", Command::NewTab),
     ("cmd-shift-n", Command::NewPrivateTab),
+    ("cmd-n", Command::NewWindow),
     ("alt-shift-cmd-n", Command::NewPrivateWindow),
     ("cmd-w", Command::CloseTab),
     ("cmd-shift-t", Command::ReopenClosedTab),
@@ -808,6 +809,7 @@ const MAC_KEYS: &[(&str, Command)] = &[
 const PC_KEYS: &[(&str, Command)] = &[
     ("ctrl-t", Command::NewTab),
     ("ctrl-shift-n", Command::NewPrivateTab),
+    ("ctrl-n", Command::NewWindow),
     ("alt-shift-n", Command::NewPrivateWindow),
     ("ctrl-w", Command::CloseTab),
     ("ctrl-f4", Command::CloseTab),
@@ -1367,6 +1369,19 @@ mod tests {
         let private = chord("ctrl-shift-n");
         assert_eq!(keymap.command_for(&private), Some(Command::NewPrivateTab));
         assert!(keymap.page_first().all(|chord| *chord != private));
+    }
+
+    #[test]
+    fn a_new_window_has_the_chord_every_browser_gives_it() {
+        let (pc, mac) = (
+            Keymap::standard_for(Keyboard::Pc),
+            Keymap::standard_for(Keyboard::Mac),
+        );
+        let new = chord("ctrl-n");
+        assert_eq!(pc.command_for(&new), Some(Command::NewWindow));
+        assert_eq!(mac.command_for(&chord("cmd-n")), Some(Command::NewWindow));
+        // No page takes it: it is the browser's, as in other browsers.
+        assert!(pc.page_first().all(|chord| *chord != new));
     }
 
     #[test]

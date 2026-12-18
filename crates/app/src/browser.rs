@@ -72,7 +72,7 @@ mod put_aside;
 mod windows;
 
 pub use clearing::cleared;
-pub use windows::{claim, open_saved_windows, publish};
+pub use windows::{claim, open_new_window, open_saved_windows, publish};
 
 /// How long the browser waits, as it quits, for the icons of sites to be
 /// written or deleted.
@@ -1056,7 +1056,12 @@ impl Browser {
         let Some(by) = self.notifications.clicked(key) else {
             return;
         };
-        for handle in self.windows() {
+        // The window that holds the page first: a pinned tab is in each.
+        let holder = self
+            .windows()
+            .into_iter()
+            .find(|handle| handle.read(cx).is_ok_and(|shell| shell.has_page_of(by.tab)));
+        for handle in holder.into_iter().chain(self.windows()) {
             let shown = handle
                 .update(cx, |shell, window, cx| shell.reveal_tab(by.tab, window, cx))
                 .unwrap_or(false);

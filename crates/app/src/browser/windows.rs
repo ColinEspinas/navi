@@ -11,9 +11,9 @@
 //! browser's copy already. See `docs/architecture.md`.
 
 use super::{Browser, Restored, WindowKind};
-use crate::{pages::Released, shell::Shell};
+use crate::shell::{GivenUp, Shell};
 use browser_core::{
-    TabId,
+    Session, SpaceId, TabId,
     session::{SessionSnapshot, Shared, WindowPlacement, WindowSnapshot},
     windows::{Holders, WindowKey},
 };
@@ -174,6 +174,41 @@ pub fn open_saved_windows(browser: &Entity<Browser>, launch: Vec<String>, cx: &m
     }
 }
 
+/// Opens a normal window beside the others, with no tab of its own: on the
+/// space and at the place `beside` says, or else beside the window in
+/// front, on its space. Its command bar is open to say what its first tab
+/// shows. With no normal window open since the start, the windows as they
+/// were left open instead.
+pub fn open_new_window(
+    browser: &Entity<Browser>,
+    beside: Option<(SpaceId, WindowPlacement)>,
+    cx: &mut App,
+) {
+    let Some(shared) = browser.read(cx).shared().cloned() else {
+        return super::open_normal_window(browser, Vec::new(), cx);
+    };
+    let beside = beside.or_else(|| {
+        let front = browser.read(cx).front_window()?;
+        front
+            .update(cx, |shell, window, cx| {
+                let placement = crate::window_placement::new_beside(window, cx);
+                (shell.shown_space_id(), placement)
+            })
+            .ok()
+    });
+    let mut session = Session::sharing(&shared, browser.read(cx).tab_ids());
+    let placement = beside.map(|(space, placement)| {
+        session.show_space(space);
+        placement
+    });
+    let restored = Restored {
+        session,
+        placement,
+        greets: false,
+    };
+    super::open_window_with(browser, WindowKind::Normal, Vec::new(), Some(restored), cx);
+}
+
 /// The window `handle` wants the pages of `wanted`, the pinned tabs and
 /// favorites it has awake: those another window holds are given up there,
 /// and handed back with what that window knew of them, for this one to
@@ -184,7 +219,7 @@ pub fn claim(
     handle: WindowHandle<Shell>,
     wanted: &[TabId],
     cx: &mut App,
-) -> Vec<(TabId, Released)> {
+) -> Vec<GivenUp> {
     let key = key_of(handle.window_id());
     let taken = browser.update(cx, |browser, _| {
         let taken = browser.together.holders.claim(key, wanted);
@@ -200,9 +235,7 @@ pub fn claim(
     let mut released = Vec::new();
     for (tab, from) in taken {
         let given = from.update(cx, |shell, window, cx| shell.give_up_page(tab, window, cx));
-        if let Ok(Some(page)) = given {
-            released.push((tab, page));
-        }
+        released.extend(given.ok().flatten());
     }
     browser.update(cx, |browser, _| browser.together.busy = false);
     released

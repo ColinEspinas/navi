@@ -367,7 +367,7 @@ fn command_icon(command: Command) -> IconName {
     match command {
         Command::NewTab => IconName::Plus,
         Command::NewPrivateTab => IconName::Detective,
-        Command::NewPrivateWindow => IconName::AppWindow,
+        Command::NewWindow | Command::NewPrivateWindow => IconName::AppWindow,
         Command::NewMiniWindow => IconName::Browsers,
         Command::OpenInSpace => IconName::ArrowsOutSimple,
         Command::AddWebPanel => IconName::SidebarSimple,
