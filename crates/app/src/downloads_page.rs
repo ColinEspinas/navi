@@ -120,7 +120,7 @@ impl DownloadsPage {
         }
     }
 
-    fn row(&self, row: &Row, divided: bool, cx: &App) -> AnyElement {
+    fn row(&self, row: &Row, divided: bool, window: &mut Window, cx: &mut App) -> AnyElement {
         let colors = cx.theme().colors();
         let id = row.id as usize;
         let under_way = row.state.is_under_way();
@@ -176,9 +176,16 @@ impl DownloadsPage {
                 name.text_color(colors.ink_2)
             })
             .when(row.has_file, |name| {
-                name.cursor_pointer()
-                    .hover(|name| name.underline())
-                    .on_click(self.send(Intent::OpenDownload(row.id)))
+                fndn::focus::pressable(
+                    name,
+                    &("download-name", id).into(),
+                    tokens::RADIUS_CHIP,
+                    window,
+                    cx,
+                )
+                .cursor_pointer()
+                .hover(|name| name.underline())
+                .on_click(self.send(Intent::OpenDownload(row.id)))
             })
             .child(row.name.clone());
         let about: SharedString = match &row.site {
@@ -237,7 +244,7 @@ impl DownloadsPage {
 }
 
 impl Render for DownloadsPage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let any_ended = self.rows.iter().any(|row| !row.state.is_under_way());
         // With no downloads at all, there is nothing to clear or search.
         let empty = self.rows.is_empty();
@@ -286,7 +293,7 @@ impl Render for DownloadsPage {
                     shown
                         .into_iter()
                         .enumerate()
-                        .map(|(place, row)| self.row(row, place < last, cx)),
+                        .map(|(place, row)| self.row(row, place < last, window, cx)),
                 )
                 .into_any_element()
         };

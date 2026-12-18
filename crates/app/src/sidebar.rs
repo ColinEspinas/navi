@@ -757,7 +757,9 @@ impl RenderOnce for Sidebar {
                         .opacity(turn.fade)
                         .child(list),
                 )
-                .children(link_line),
+                .children(link_line)
+                // The row the keys go to is brought into view.
+                .child(fndn::focus::keep_in_view(&scroll)),
             on_intent.clone(),
             sidebar_folders::landed(
                 &rows_in_order,

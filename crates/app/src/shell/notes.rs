@@ -358,6 +358,7 @@ impl Shell {
                         // what is behind the pages, the colour of the page
                         // in view.
                         .bg(crate::material::canvas(cx))
+                        .track_focus(&self.notes_focus)
                         .child(panel),
                 )
                 .into_any_element(),

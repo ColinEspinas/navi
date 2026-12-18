@@ -39,9 +39,10 @@ use fndn::{
     tokens,
 };
 use gpui::{
-    AnyElement, App, Entity, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent,
-    Modifiers, ModifiersChangedEvent, ParentElement as _, Rgba, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, ElementId, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    KeyDownEvent, Modifiers, ModifiersChangedEvent, MouseButton, ParentElement as _, Rgba,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use std::rc::Rc;
 
@@ -78,6 +79,9 @@ struct Editing {
     said: Option<(Invocation, Said)>,
     /// "Reset all" was pressed, and waits to be confirmed.
     resetting_all: bool,
+    /// The box of keys the waiting started from: the keys go back to it
+    /// once it stops.
+    back: Option<FocusHandle>,
 }
 
 #[derive(Clone)]
@@ -376,6 +380,7 @@ impl Shared {
         (self.on_intent)(Intent::ChangeSettings(changed), window, cx);
         // The row stops listening: the keys go back to the window.
         (self.on_intent)(Intent::ReturnKeys, window, cx);
+        self.go_back(window, cx);
     }
 
     /// Makes `chord` the one key of `command`, taken from the command that
@@ -408,8 +413,9 @@ impl Shared {
         );
     }
 
-    /// Stops waiting for keys, leaving them as they were.
-    fn leave(&self, window: &mut Window, cx: &mut App) {
+    /// Stops waiting for keys, leaving them as they were. With `back`, the
+    /// keys go back to the box; a press elsewhere leaves them there.
+    fn leave(&self, back: bool, window: &mut Window, cx: &mut App) {
         self.editing.update(cx, |editing, cx| {
             editing.waiting = None;
             editing.held = Modifiers::default();
@@ -417,6 +423,18 @@ impl Shared {
             cx.notify();
         });
         (self.on_intent)(Intent::ReturnKeys, window, cx);
+        if back {
+            self.go_back(window, cx);
+        } else {
+            self.editing.update(cx, |editing, _| editing.back = None);
+        }
+    }
+
+    /// The keys go back to the box the waiting started from.
+    fn go_back(&self, window: &mut Window, cx: &mut App) {
+        if let Some(back) = self.editing.update(cx, |editing, _| editing.back.take()) {
+            window.focus(&back, cx);
+        }
     }
 
     /// The keys pressed for `command`: given to it, held while another
@@ -579,15 +597,27 @@ impl Row {
             .h(px(HEIGHT))
             .px(px(6.))
             .rounded(px(tokens::RADIUS_CONTROL));
+        // The box is reached with Tab, and Enter or Space has it wait for
+        // keys, as a press of the pointer does. Its place in the order is
+        // kept while it waits, for the keys to come back to it.
+        let chip = fndn::focus::handle(
+            &ElementId::from(("shortcut-keys", self.index)),
+            !waiting,
+            window,
+            cx,
+        );
         if !waiting {
+            let ringed = fndn::focus::shows(&chip, window);
             let start = {
                 let (editing, focus) = (shared.editing.clone(), shared.focus.clone());
+                let chip = chip.clone();
                 move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
                     editing.update(cx, |editing, cx| {
                         editing.waiting = Some(command.clone());
                         editing.held = Modifiers::default();
                         editing.clash = None;
                         editing.said = None;
+                        editing.back = Some(chip.clone());
                         cx.notify();
                     });
                     window.focus(&focus, cx);
@@ -624,15 +654,32 @@ impl Row {
                     )
                     .into_any_element()
             };
-            // The pencil says the keys can be changed, once pointed at.
-            let pencil = div().flex().items_center().opacity(hovered).child(
-                Icon::new(IconName::PencilSimple)
-                    .size(px(12.))
-                    .color(colors.ink_3),
-            );
+            // The pencil says the keys can be changed, once pointed at or
+            // reached with the keys.
+            let pencil = div()
+                .flex()
+                .items_center()
+                .opacity(if ringed { 1. } else { hovered })
+                .child(
+                    Icon::new(IconName::PencilSimple)
+                        .size(px(12.))
+                        .color(colors.ink_3),
+                );
             return at_rest
                 .bg(mix(CLEAR, colors.hover, hovered))
                 .cursor_pointer()
+                .track_focus(&chip)
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                // The ring of a field with the keys, as the box has while it
+                // waits.
+                .when(ringed, |chip| {
+                    chip.elevated(
+                        px(tokens::RADIUS_CONTROL),
+                        focus_ring(colors.accent, colors.accent_tint),
+                    )
+                    .relative()
+                    .child(fndn::focus::noted())
+                })
                 .on_hover(on_hover)
                 .on_click(start)
                 .child(keys)
@@ -649,7 +696,7 @@ impl Row {
                 let alone = !keystroke.modifiers.modified();
                 let clash = shared.editing.read(cx).clash.clone();
                 match keystroke.key.as_str() {
-                    "escape" if alone => return shared.leave(window, cx),
+                    "escape" if alone => return shared.leave(true, window, cx),
                     "enter" if alone && clash.is_some() => {
                         if let Some(clash) = clash {
                             shared.give(command.clone(), clash.chord, window, cx);
@@ -682,12 +729,14 @@ impl Row {
         };
         let cancel = {
             let shared = shared.clone();
-            move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| shared.leave(window, cx)
+            move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+                shared.leave(true, window, cx)
+            }
         };
         let leave = {
             let shared = shared.clone();
             move |_: &gpui::MouseDownEvent, window: &mut Window, cx: &mut App| {
-                shared.leave(window, cx)
+                shared.leave(false, window, cx)
             }
         };
         let held_now = shared.editing.read(cx).held;

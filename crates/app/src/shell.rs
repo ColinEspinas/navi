@@ -622,6 +622,10 @@ pub struct Shell {
     page_focus: FocusHandle,
     /// What has the keys while they are among the sidebar's buttons.
     sidebar_focus: FocusHandle,
+    /// Round the notes and the chat beside the page: Tab goes through the
+    /// controls inside the one that has the keys.
+    notes_focus: FocusHandle,
+    chat_focus: FocusHandle,
     /// The row of the sidebar the keys are on, while the sidebar has them,
     /// and where it was among the rows: see [`crate::sidebar_keys`].
     sidebar_keys: Option<(crate::sidebar_keys::Spot, usize)>,
@@ -1042,6 +1046,8 @@ impl Shell {
             keyboard: None,
             page_focus,
             sidebar_focus: cx.focus_handle(),
+            notes_focus: cx.focus_handle(),
+            chat_focus: cx.focus_handle(),
             sidebar_keys: None,
             sidebar_folded: false,
             compact: compact::Compact::default(),

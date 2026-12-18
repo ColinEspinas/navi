@@ -19,7 +19,8 @@ use fndn::{
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FontWeight, Image,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div, px,
+    StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use std::{rc::Rc, sync::Arc};
 
@@ -117,7 +118,7 @@ impl HistoryPage {
     }
 
     /// The list of what was closed: the main window, the tabs of this one.
-    fn closed_card(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn closed_card(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors();
         let last = self.closed.len().saturating_sub(1);
         let rows = self.closed.iter().enumerate().map(|(place, row)| {
@@ -150,6 +151,15 @@ impl HistoryPage {
                         .child(
                             div()
                                 .id(("closed-link", place))
+                                .map(|link| {
+                                    fndn::focus::pressable(
+                                        link,
+                                        &("closed-link", place).into(),
+                                        tokens::RADIUS_CHIP,
+                                        window,
+                                        cx,
+                                    )
+                                })
                                 .min_w_0()
                                 .truncate()
                                 .cursor_pointer()
@@ -245,7 +255,7 @@ impl HistoryPage {
 }
 
 impl Render for HistoryPage {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = cx.weak_entity();
         let remembered = self.history.len();
 
@@ -323,11 +333,11 @@ impl Render for HistoryPage {
                 .column(Column::new("Page"))
                 .column(Column::new("Visited").width(px(WHEN_WIDTH)).numeric())
                 .column(Column::actions())
-                .rows(rows.len(), move |range, _, cx| {
+                .rows(rows.len(), move |range, window, cx| {
                     rows[range.clone()]
                         .iter()
                         .zip(range)
-                        .map(|(row, index)| row.cells(index, page.clone(), cx))
+                        .map(|(row, index)| row.cells(index, page.clone(), window, cx))
                         .collect()
                 })
                 .into_any_element()
@@ -336,7 +346,7 @@ impl Render for HistoryPage {
         // What was closed stands over the pages visited, while nothing is
         // looked for.
         let looking = !self.search.read(cx).text().trim().is_empty();
-        let closed = (!self.closed.is_empty() && !looking).then(|| self.closed_card(cx));
+        let closed = (!self.closed.is_empty() && !looking).then(|| self.closed_card(window, cx));
 
         div()
             .flex()
@@ -365,7 +375,13 @@ impl Render for HistoryPage {
 
 impl Row {
     /// The row's cells, in the order of the table's columns.
-    fn cells(&self, index: usize, page: WeakEntity<HistoryPage>, cx: &App) -> Vec<AnyElement> {
+    fn cells(
+        &self,
+        index: usize,
+        page: WeakEntity<HistoryPage>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Vec<AnyElement> {
         let colors = cx.theme().colors();
         let icon = site_icons::mark(self.icon.clone(), SITE_ICON, cx);
         // The row's menu, on a quiet button: forget the page, or its site.
@@ -406,6 +422,15 @@ impl Row {
             .child(
                 div()
                     .id(("history-link", index))
+                    .map(|link| {
+                        fndn::focus::pressable(
+                            link,
+                            &("history-link", index).into(),
+                            tokens::RADIUS_CHIP,
+                            window,
+                            cx,
+                        )
+                    })
                     .min_w_0()
                     .truncate()
                     .cursor_pointer()

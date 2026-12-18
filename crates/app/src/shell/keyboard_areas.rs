@@ -205,6 +205,7 @@ impl Shell {
             })
             .or_else(|| (!lines.is_empty()).then_some(0));
         self.sidebar_keys = at.map(|at| (lines[at].spot.clone(), at));
+        fndn::focus::reveal();
         // They are given anew, from wherever they are.
         self.keyboard = None;
     }
@@ -282,6 +283,8 @@ impl Shell {
             Act::Go(spot) => {
                 let at = place(&spot).unwrap_or(0);
                 self.sidebar_keys = Some((spot, at));
+                // A row out of sight scrolls into view.
+                fndn::focus::reveal();
                 cx.notify();
             }
             Act::Leave => {
@@ -383,6 +386,8 @@ impl Shell {
         let scope = match self.keyboard {
             Some(Keyboard::Shell) => self.page_focus.clone(),
             Some(Keyboard::Sidebar) => self.sidebar_focus.clone(),
+            Some(Keyboard::Notes) => self.notes_focus.clone(),
+            Some(Keyboard::Chat) => self.chat_focus.clone(),
             _ => return false,
         };
         fndn::focus::cycle(&scope, forward, window, cx);
