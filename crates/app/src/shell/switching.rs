@@ -3,9 +3,9 @@
 //!
 //! The window remembers the order its tabs were used in (see
 //! [`RecentTabs`]). A press of Ctrl+Tab starts a [`Cycle`] through the tabs
-//! of the space shown, in that order; each Tab while Ctrl is held goes one
-//! further, Shift+Tab one back, and letting go of Ctrl goes to the tab
-//! reached. A quick press goes to the tab the user was on before and shows
+//! of the space shown and the favorites, in that order; each Tab while
+//! Ctrl is held goes one further, Shift+Tab one back, and letting go of
+//! Ctrl goes to the tab reached. A quick press goes to the tab the user was on before and shows
 //! nothing; held longer than [`SHOW_AFTER`], the list of the tabs comes, in
 //! the middle of the window, at once: it answers the keys.
 //!
@@ -79,7 +79,7 @@ impl Shell {
             return;
         }
         self.bar = None;
-        let tabs: Vec<TabId> = self.session.tabs().iter().map(|tab| tab.id()).collect();
+        let tabs = self.session.tabs_at_hand();
         let all: Vec<TabId> = self.session.all_tabs().map(|tab| tab.id()).collect();
         self.switching.recent.keep_only(all);
         let active = self.session.active_id();
@@ -139,7 +139,7 @@ impl Shell {
             return;
         };
         self.pages.set_overlay(Over::TabSwitcher, None, 1.);
-        let open: Vec<TabId> = self.session.tabs().iter().map(|tab| tab.id()).collect();
+        let open = self.session.tabs_at_hand();
         if let (true, Some(cycle)) = (go, going.cycle.keep_only(&open)) {
             self.go_to_recent(cycle.reached());
         }
@@ -190,7 +190,7 @@ impl Shell {
 
     /// The list of the tabs, while it is on show.
     pub(super) fn tab_switcher(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let open: Vec<TabId> = self.session.tabs().iter().map(|tab| tab.id()).collect();
+        let open = self.session.tabs_at_hand();
         // A tab closed meanwhile leaves the list; with none left, the
         // cycle is over.
         let going = self.switching.cycle.as_mut()?;
