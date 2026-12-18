@@ -69,6 +69,7 @@ mod space_popover;
 mod stopped_page;
 mod system;
 mod system_menu;
+mod system_notifications;
 mod tab_drag;
 mod tab_face;
 mod tab_menu;

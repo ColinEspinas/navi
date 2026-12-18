@@ -75,6 +75,7 @@ mod logins;
 mod mac;
 mod media;
 mod menu_keys;
+mod notifications;
 mod playing;
 mod privacy;
 mod renderer;
@@ -176,6 +177,26 @@ impl HostWindow {
             _ => None,
         }
     }
+}
+
+/// A notification a page shows. See [`PageEvent::Notified`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Notification {
+    pub id: NotificationId,
+    /// The address of the document that shows it: whose it is.
+    pub url: String,
+    pub title: String,
+    pub body: String,
+    /// One with the tag of another of the page takes its place. Empty for
+    /// none.
+    pub tag: String,
+}
+
+/// Which notification of a page it is: its frame, and its number there.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct NotificationId {
+    pub frame: String,
+    pub number: u64,
 }
 
 /// What the pages of a site may do, of what Chromium keeps for each site:
@@ -981,6 +1002,14 @@ pub enum PageEvent {
     /// time it changes, and with nothing playing once the page's documents
     /// are gone.
     Media(Media),
+    /// A document of the page shows a notification, which Chromium allows
+    /// it to show: the application shows it as the system's own. A click on
+    /// it is told back with [`Engine::click_notification`]. The
+    /// notifications of a service worker are not told: Chromium shows them,
+    /// as it shows every one elsewhere than on Windows.
+    Notified(Notification),
+    /// The document closed a notification it showed.
+    NotificationClosed(NotificationId),
     /// Chromium heard the page begin to sound, whatever plays it: a media
     /// element, Web Audio, a call. It does not tell when the sound ends:
     /// [`Engine::listen`] finds out. Told only where [`TELLS_AUDIBLE`].
@@ -1351,6 +1380,12 @@ impl Engine {
     /// media of that kind: see [`PageEvent::Media`].
     pub fn control_media(&self, page: PageId, control: MediaControl) {
         backend::ask(backend::Op::ControlMedia(page, control));
+    }
+
+    /// The user clicked the notification `notification` of `page`: the
+    /// document that showed it hears the click, if it is still there.
+    pub fn click_notification(&self, page: PageId, notification: NotificationId) {
+        backend::ask(backend::Op::ClickNotification(page, notification));
     }
 
     /// Shows the video that plays in a page in picture in picture, in a

@@ -18,7 +18,7 @@ use crate::{
     layout::{Arrangement, Placement},
     login_forms,
     menu_keys::MenuKeys,
-    platform, playing, privacy,
+    notifications, platform, playing, privacy,
     renderer::RendererSide,
     site_rules,
     sound::{self, Listening},
@@ -91,6 +91,7 @@ pub enum Op {
     AnswerPermission(PermissionRequestId, PermissionAnswer),
     ForgetPermissions(Vec<String>),
     SetSiteRules(Vec<String>, SiteRules),
+    ClickNotification(PageId, crate::NotificationId),
     BlockAutoplayOn(Vec<String>),
     ClearSiteData(PageId, Vec<String>),
     AnswerSignIn(SignInRequestId, Option<Credentials>),
@@ -1163,6 +1164,7 @@ fn carry_out(op: Op) {
         }
         Op::ForgetPermissions(origins) => forget_permissions(&origins),
         Op::SetSiteRules(origins, rules) => set_site_rules(&origins, rules),
+        Op::ClickNotification(page, notification) => click_notification(page, &notification),
         Op::BlockAutoplayOn(sites) => block_autoplay_on(sites),
         Op::ClearSiteData(page, origins) => clear_site_data(page, &origins),
         Op::AnswerSignIn(request, credentials) => {
@@ -2430,6 +2432,9 @@ wrap_client! {
             let Some(message) = message else { return 0 };
             let frame = frame.map(|frame| &*frame);
             if playing::heard(self.page, frame, message) {
+                return 1;
+            }
+            if notification_heard(self.page, frame, message) {
                 return 1;
             }
             let heard = login_forms::heard(self.page, browser.map(|browser| &*browser), frame, message);
@@ -3976,6 +3981,70 @@ fn forget_permissions(origins: &[String]) {
     for origin in origins {
         forgive(origin);
     }
+}
+
+/// A message came from a frame of `page`. `true` when it was one about
+/// its notifications, which the application is told.
+fn notification_heard(page: PageId, frame: Option<&Frame>, message: &ProcessMessage) -> bool {
+    let text = |text: CefStringUserfree| CefString::from(&text).to_string();
+    if text(message.name()) != notifications::REPORT {
+        return false;
+    }
+    let (Some(frame), Some(arguments)) = (frame, message.argument_list()) else {
+        return true;
+    };
+    let Some(report) = notifications::read(&text(arguments.string(0))) else {
+        log::debug!("a frame of {page:?} told of a notification in a form not read");
+        return true;
+    };
+    log::debug!("a frame of {page:?} shows or closes a notification");
+    let frame_id = text(frame.identifier());
+    let event = match report {
+        notifications::Report::Shown {
+            number,
+            title,
+            body,
+            tag,
+        } => PageEvent::Notified(crate::Notification {
+            id: crate::NotificationId {
+                frame: frame_id,
+                number,
+            },
+            url: text(frame.url()),
+            title,
+            body,
+            tag,
+        }),
+        notifications::Report::Closed(number) => {
+            PageEvent::NotificationClosed(crate::NotificationId {
+                frame: frame_id,
+                number,
+            })
+        }
+    };
+    send_page(page, event);
+    true
+}
+
+/// Tells the frame of `page` that showed `notification` that the user
+/// clicked it. A frame that is gone hears nothing.
+fn click_notification(page: PageId, notification: &crate::NotificationId) {
+    let Some(frame) = browser_of(page).and_then(|browser| {
+        browser.frame_by_identifier(Some(&CefString::from(notification.frame.as_str())))
+    }) else {
+        return;
+    };
+    let Some(mut message) = process_message_create(Some(&CefString::from(notifications::CLICK)))
+    else {
+        return;
+    };
+    if let Some(list) = message.argument_list() {
+        list.set_string(
+            0,
+            Some(&CefString::from(notification.number.to_string().as_str())),
+        );
+    }
+    frame.send_process_message(ProcessId::RENDERER, Some(&mut message));
 }
 
 /// Every request context the pages use, each keeping its own cookies and

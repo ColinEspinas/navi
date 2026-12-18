@@ -32,11 +32,12 @@ use crate::{
     search_suggestions::SearchSuggestions,
     shell::Shell,
     system,
+    system_notifications::{self, Notifications},
     updating::Updating,
     window_controls,
 };
 use browser_core::{
-    Downloads, History, Keymap, Permissions, Settings, TabIds,
+    Downloads, History, Keymap, Permissions, Settings, TabId, TabIds,
     address::{self, Search},
     downloads::{DownloadId, DownloadState},
     layouts::Arranged,
@@ -166,6 +167,8 @@ pub struct Browser {
     permissions: Permissions,
     /// What the user chose for sites beyond their permissions.
     site_settings: SiteSettings,
+    /// The notifications of pages, shown as the system's.
+    notifications: Notifications<NotifiedBy>,
     /// Where the tabs of every window are named from.
     tab_ids: TabIds,
     /// The windows open, the first opened first.
@@ -259,6 +262,7 @@ impl Browser {
             visits_revision: 0,
             permissions: profile.load_permissions(),
             site_settings: profile.load_site_settings(),
+            notifications: Notifications::new(profile.is_for_trying()),
             downloads: profile.load_downloads(),
             resuming: Resuming::default(),
             keymap,
@@ -290,6 +294,7 @@ impl Browser {
             agent: crate::agent::Agent::default(),
         };
         browser.give_engine_site_settings();
+        browser.hear_notification_clicks(cx);
         browser.look_for_downloads(cx);
         browser.follow_ai_control(cx);
         browser
@@ -822,6 +827,78 @@ impl Browser {
             .clear_site_data(page, permissions::origins_of(address::site_of(url)));
     }
 
+    /// The page `page`, of the tab `tab`, shows a notification: it is
+    /// shown as the system's, unless the user blocked notifications for its
+    /// site.
+    pub fn notify(&mut self, tab: TabId, page: engine::PageId, notification: engine::Notification) {
+        if self
+            .permissions
+            .decision(&notification.url, Permission::Notifications)
+            == Some(Decision::Refused)
+        {
+            log::info!("a notification of a site where they are blocked is not shown");
+            return;
+        }
+        self.notifications.show(system_notifications::Shown {
+            title: notification.title,
+            body: notification.body,
+            site: address::site_shown(&notification.url).to_string(),
+            tag: notification.tag,
+            from: NotifiedBy {
+                tab,
+                page,
+                id: notification.id,
+            },
+        });
+    }
+
+    /// The page closed a notification it showed: it goes from the screen.
+    pub fn notification_closed(
+        &mut self,
+        tab: TabId,
+        page: engine::PageId,
+        id: engine::NotificationId,
+    ) {
+        self.notifications.close(&NotifiedBy { tab, page, id });
+    }
+
+    /// Waits on the clicks on the notifications shown, for as long as the
+    /// browser runs.
+    fn hear_notification_clicks(&mut self, cx: &mut Context<Self>) {
+        let Some(mut clicks) = self.notifications.clicks() else {
+            return;
+        };
+        cx.spawn(async move |browser, cx| {
+            use futures::StreamExt as _;
+            while let Some(key) = clicks.next().await {
+                if browser
+                    .update(cx, |browser, cx| browser.notification_clicked(key, cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// The user clicked a notification: the window and the tab of the page
+    /// that showed it come forward, and the page hears the click.
+    fn notification_clicked(&mut self, key: system_notifications::Key, cx: &mut Context<Self>) {
+        let Some(by) = self.notifications.clicked(key) else {
+            return;
+        };
+        for handle in self.windows() {
+            let shown = handle
+                .update(cx, |shell, window, cx| shell.reveal_tab(by.tab, window, cx))
+                .unwrap_or(false);
+            if shown {
+                break;
+            }
+        }
+        self.engine.click_notification(by.page, by.id);
+    }
+
     /// Tells the engine every choice kept for a site: Chromium keeps them
     /// too, but not for the private pages, and the profile is what counts.
     fn give_engine_site_settings(&self) {
@@ -1263,6 +1340,14 @@ fn watch_mods(mods: &ProfileMods, cx: &mut Context<Browser>) -> Option<ModsWatch
     })
     .detach();
     Some(watch)
+}
+
+/// Who showed a notification: the page, its tab, and the notification there.
+#[derive(Clone, Debug, PartialEq)]
+struct NotifiedBy {
+    tab: TabId,
+    page: engine::PageId,
+    id: engine::NotificationId,
 }
 
 /// How a download a page asked for begins.

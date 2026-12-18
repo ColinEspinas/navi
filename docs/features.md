@@ -348,6 +348,13 @@ version see the [README](../README.md); for how it is built, see
   gives it and Escape puts the question off. The settings list the sites
   with what was decided for each, and forget it for one site or for all of
   them: the site then asks again. Forgetting it for all of them asks first.
+- Notifications: a page allowed to show notifications has them shown as
+  the system's own, on Windows a toast with the page's title and text and
+  the site under them. A newer one of the same site and tag takes the
+  place of the one before, and one the page closes goes. A click on it
+  brings the window and the tab forward, and the page hears the click. A
+  site the user blocked shows none. The notifications of service workers,
+  and every one on macOS, are still Chromium's own small window.
 - Site settings: the glyph at the start of the address field (the lock, or
   the globe) opens a card for the site of the page in view, also run as
   "Site settings" from the command bar. It shows the page's zoom, which

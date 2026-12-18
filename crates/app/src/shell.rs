@@ -1640,6 +1640,18 @@ impl Shell {
         self.settle(window, cx);
     }
 
+    /// Brings `tab` into view, and the window forward, when the tab is in
+    /// this window. `false` when it is not.
+    pub fn reveal_tab(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.session.tab(tab).is_none() {
+            return false;
+        }
+        self.session.activate(tab);
+        window.activate_window();
+        self.settle(window, cx);
+        true
+    }
+
     /// Follows links dragged over the window, and opens those let go on
     /// the tabs where they were let go, the first of them in view.
     pub fn link_drag(&mut self, drag: LinkDrag, window: &mut Window, cx: &mut Context<Self>) {
@@ -1989,6 +2001,12 @@ impl Shell {
                 self.sleep_heard(tab, sound, cx);
             }
             PageEvent::Media(media) => self.media_told(tab, media, cx),
+            PageEvent::Notified(notification) => self
+                .browser
+                .update(cx, |browser, _| browser.notify(tab, page, notification)),
+            PageEvent::NotificationClosed(id) => self
+                .browser
+                .update(cx, |browser, _| browser.notification_closed(tab, page, id)),
             PageEvent::Audible => self.media_heard(tab, cx),
             PageEvent::KeyPressed(press) => {
                 if self.login_list_key(&press, window, cx) {
