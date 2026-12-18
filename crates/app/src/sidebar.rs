@@ -8,7 +8,9 @@
 //! the rows narrow to squares. The page beside it follows its edge. The rows
 //! share one highlight that glides with the pointer; the active tab's row is
 //! filled, and a row that is pressed takes the same fill. A tab that opens
-//! makes its room, and one that closes gives it back.
+//! makes its room, and one that closes gives it back. A click with `Ctrl`
+//! or `Shift` held picks tabs together (see [`browser_core::TabSelection`]):
+//! their rows are washed with the accent.
 //! The pinned tabs come first, and a hairline rules them off from the others
 //! while there are both. A pinned tab's row has a pin where the others have
 //! their close button. A tab is dragged to another place among those of its
@@ -42,7 +44,7 @@ use crate::{
     sidebar_live::{self, LiveFace},
     space_bar::{self, SpaceBar, Spaces},
     tab_drag::{self, Group, Row, Slots, SplitRows, TabDrag},
-    tab_face::{SplitEnd, TOOL, TabFace, tool},
+    tab_face::{SplitEnd, TOOL, TabFace, pick_of, tool},
     tab_name::{self, TabNameAsk},
     tab_strip::{moved, scroll_showing},
     update_button::UpdateButton,
@@ -655,6 +657,11 @@ impl RenderOnce for Sidebar {
             ))
         });
         drag.arrange(&mut tabs, |row| !row.leaving);
+        // A tab picked with others, carried, takes them along.
+        let carrying_picked = tabs
+            .iter()
+            .filter_map(|row| row.item.tab())
+            .any(|tab| tab.picked && drag.carries(tab.id));
         // The row a carried tab would be let go onto.
         let onto = drag.onto().and_then(|row| rows_in_order.get(row).copied());
 
@@ -746,6 +753,7 @@ impl RenderOnce for Sidebar {
                     // While a tab is carried, the rows of a split close up
                     // on its place, or open to take it in.
                     face.split = drag.split_end(Row::Tab(face.id), face.split);
+                    face.carried_along = carrying_picked && face.picked;
                     let tab = Present {
                         item: face,
                         presence: shown,
@@ -1179,12 +1187,16 @@ fn carried(tab: &TabFace, fold: Fold, window: &mut Window, cx: &mut App) -> AnyE
         .text_size(px(tokens::TEXT_SM))
         .font_weight(FontWeight::MEDIUM)
         .text_color(colors.ink)
-        .child(row(
-            tab.key("tab-carried"),
-            tab.icon(GLYPH, window, cx),
-            tab.title.clone(),
-            fold,
-        ))
+        .child(
+            row(
+                tab.key("tab-carried"),
+                tab.icon(GLYPH, window, cx),
+                tab.title.clone(),
+                fold,
+            )
+            // Picked with others, it says how many it carries.
+            .children(tab.carried_count()),
+        )
         .into_any_element()
 }
 
@@ -1266,6 +1278,20 @@ fn tab_row(
         window,
         cx,
     );
+    // A tab picked with others is washed with the accent, and drawn faint
+    // while another of them is carried, which takes it along.
+    let picked = tab.picked(window, cx);
+    let along = motion::follow(
+        tab.key("tab-carried-along"),
+        if tab.carried_along {
+            crate::tab_face::CARRIED_ALONG
+        } else {
+            1.
+        },
+        Timing::FAST,
+        window,
+        cx,
+    );
     let (hovered, on_hover) = motion::hover(tab.key("tab-hover"), window, cx);
     let leading = tab.icon(GLYPH, window, cx);
     // Named, the row is the field its name is changed in, as a folder's
@@ -1330,12 +1356,21 @@ fn tab_row(
 
     row(tab.key("tab"), leading, tab.title.clone(), fold)
         .font_weight(FontWeight::MEDIUM)
-        .bg(mix(
-            faded(colors.hover, beside),
-            colors.hover_2,
-            active.max(onto),
+        .bg(TabFace::picked_fill(
+            mix(
+                faded(colors.hover, beside),
+                colors.hover_2,
+                active.max(onto),
+            ),
+            picked,
+            cx,
         ))
-        .text_color(mix(colors.ink_2, colors.ink, active.max(beside)))
+        .text_color(mix(
+            colors.ink_2,
+            colors.ink,
+            active.max(beside).max(picked),
+        ))
+        .when(along < 1., |row| row.opacity(along))
         .map(|row| in_split(row, tab.split, cx))
         .when(tab.keyed, |row| {
             row.child(crate::sidebar_keys::ring(ROW_RADIUS, cx))
@@ -1387,14 +1422,15 @@ fn tab_row(
             )
         })
         .when(!leaving, |row| {
-            // A second click names the tab, in its row.
+            // A second click names the tab, in its row. With `Ctrl` or
+            // `Shift` held, a click picks it with others.
             let activate = {
                 let on_intent = on_intent.clone();
                 move |event: &ClickEvent, window: &mut Window, cx: &mut App| match event
                     .click_count()
                 {
                     2 => on_intent(Intent::TabName(TabNameAsk::Rename(id, None)), window, cx),
-                    _ => on_intent(Intent::Activate(id), window, cx),
+                    _ => on_intent(Intent::PickTab(id, pick_of(event, cx)), window, cx),
                 }
             };
             row.when(hinted, |row| {

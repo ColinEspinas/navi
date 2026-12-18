@@ -67,6 +67,21 @@ impl Shell {
             Invocation::Command(command) if aimed_tab::follows(*command) => self.aimed_tab(window),
             _ => None,
         };
+        // On a tab picked with others, it acts on all of them. A peek over
+        // the tab in view is what such a key is about first.
+        let active = self.session.active_id();
+        let peeking = aimed.is_none() && self.session.in_view_id() != active;
+        let picked = match invocation {
+            Invocation::Command(command) if !peeking => {
+                let order = self.pickable();
+                aimed_tab::spread(*command, aimed.or(active), &self.selection.in_order(&order))
+                    .map(|tabs| (*command, tabs))
+            }
+            _ => None,
+        };
+        if let Some((command, tabs)) = picked {
+            return self.run_on_picked(command, tabs, window, cx);
+        }
         match (invocation, aimed) {
             // The row of a tab that is gone, still drawn as it leaves: the
             // key has nothing to act on.

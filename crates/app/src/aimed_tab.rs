@@ -10,6 +10,10 @@
 //!   among the favorites, or its tab in the strip;
 //! - otherwise the tab in view, as from the command bar.
 //!
+//! When that tab is one of the tabs picked together (see
+//! [`browser_core::TabSelection`]), most of these commands act on all of
+//! them: see [`spread`].
+//!
 //! Under the pointer means under it in the window as last drawn, where the
 //! pointer is now: a row that moved away from a pointer that stayed still
 //! is no longer under it, and the one that took its place is. On Windows a
@@ -54,6 +58,26 @@ pub fn follows(command: Command) -> bool {
             | Command::ReloadFresh
             | Command::CopyAddress
     )
+}
+
+/// Whether `command`, asked for with its key on a tab picked with others
+/// (see [`browser_core::TabSelection`]), acts on all the tabs picked. Naming
+/// a tab and ending its split are about that tab alone.
+pub fn spreads(command: Command) -> bool {
+    follows(command) && !matches!(command, Command::RenameTab | Command::UnsplitView)
+}
+
+/// The tabs `command`, asked for with its key, acts on when it would act on
+/// `target`, with `picked` the tabs picked together in their order: all of
+/// them when `target` is one and the command [spreads](spreads); `None`
+/// when it acts on `target` alone.
+pub fn spread<T: Copy + PartialEq>(
+    command: Command,
+    target: Option<T>,
+    picked: &[T],
+) -> Option<Vec<T>> {
+    let target = target?;
+    (spreads(command) && picked.len() >= 2 && picked.contains(&target)).then(|| picked.to_vec())
 }
 
 /// The tab a command about one tab acts on in place of the active tab
@@ -164,6 +188,37 @@ mod tests {
         );
         // On a folder's row, no tab is aimed at, and none under the pointer.
         assert_eq!(aimed(Keys::OnOther, Some("pointed"), Some("active")), None);
+    }
+
+    #[test]
+    fn a_key_on_a_tab_picked_with_others_acts_on_all_of_them() {
+        let picked = ["a", "b", "c"];
+        assert_eq!(
+            spread(Command::CloseTab, Some("b"), &picked),
+            Some(picked.to_vec())
+        );
+        // On a tab that is not picked, on that tab alone.
+        assert_eq!(spread(Command::CloseTab, Some("d"), &picked), None);
+        assert_eq!(spread(Command::CloseTab, None, &picked), None);
+        // One tab picked is no selection.
+        assert_eq!(spread(Command::TogglePinned, Some("a"), &["a"]), None);
+        // Naming a tab and ending its split stay about one tab.
+        assert_eq!(spread(Command::RenameTab, Some("a"), &picked), None);
+        assert_eq!(spread(Command::UnsplitView, Some("a"), &picked), None);
+        for command in [
+            Command::CloseTab,
+            Command::DuplicateTab,
+            Command::TogglePinned,
+            Command::ToggleFavorite,
+            Command::PutTabToSleep,
+            Command::ToggleMuted,
+            Command::Reload,
+            Command::ReloadFresh,
+            Command::CopyAddress,
+        ] {
+            assert!(spreads(command), "{command:?}");
+        }
+        assert!(!spreads(Command::NewTab));
     }
 
     #[test]

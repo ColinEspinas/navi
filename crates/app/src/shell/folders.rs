@@ -131,9 +131,17 @@ impl Shell {
                     highlighted: None,
                 });
             }
-            FolderAsk::Place(tab, place) => self.session.place_pinned(tab, place),
+            // A tab let go among the pinned ones: those picked with it come
+            // along.
+            FolderAsk::Place(tab, place) => {
+                self.land_carried(tab, |session| session.place_pinned(tab, place));
+            }
             FolderAsk::FoldTogether(tab, onto) => {
+                let picked = self.picked_with(tab);
                 if let Some(folder) = self.session.fold_together(tab, onto) {
+                    if let Some(tabs) = picked {
+                        self.session.gather(tab, &tabs);
+                    }
                     self.rename_folder(folder, cx);
                 }
             }

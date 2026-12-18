@@ -7,9 +7,12 @@
 //!
 //! A tab goes to another space of its window from here: the menu names each
 //! of the others.
+//!
+//! On a tab picked with others, the menu is the one of all the tabs picked
+//! ([`picked_groups`]): what it offers is done to each of them.
 
 use crate::context_menu::{Action, Item};
-use browser_core::{Session, Tab, space};
+use browser_core::{Session, Tab, TabId, space};
 
 /// The actions for `tab`, one of the tabs of `session`, in the groups the
 /// menu rules off.
@@ -127,6 +130,77 @@ pub fn groups(session: &Session, tab: &Tab) -> Vec<Vec<Item>> {
                 Item::new("Pin this address", Action::PinHere),
             ],
         );
+    }
+    groups
+}
+
+/// The actions for `tabs`, two tabs or more picked together (see
+/// [`browser_core::TabSelection`]), in the order the list shows them: each
+/// is done to all of them. `muted` is whether every one whose page runs is
+/// muted, `None` when none has a page running.
+pub fn picked_groups(session: &Session, tabs: &[TabId], muted: Option<bool>) -> Vec<Vec<Item>> {
+    let picked: Vec<&Tab> = tabs.iter().filter_map(|tab| session.tab(*tab)).collect();
+    let pages: Vec<&Tab> = picked
+        .iter()
+        .copied()
+        .filter(|tab| tab.built_in().is_none())
+        .collect();
+    let pin = if picked.iter().all(|tab| tab.is_pinned()) {
+        Item::new("Unpin", Action::UnpinTab)
+    } else {
+        Item::new("Pin", Action::PinTab).enabled(
+            picked
+                .iter()
+                .any(|tab| !tab.is_pinned() && !tab.is_private()),
+        )
+    };
+    // A split is of tabs of one kind; more than it holds are refused with
+    // a word.
+    let one_kind = picked
+        .windows(2)
+        .all(|pair| pair[0].is_pinned() == pair[1].is_pinned());
+    let addresses: Vec<&str> = pages.iter().map(|tab| tab.url()).collect();
+    let mut groups = vec![
+        vec![
+            Item::new("Reload", Action::ReloadTab).enabled(picked.iter().any(|tab| tab.has_page())),
+            Item::new("Duplicate", Action::DuplicateTab).enabled(!pages.is_empty()),
+            pin,
+            Item::new(
+                "Copy addresses",
+                Action::Copy {
+                    text: addresses.join("\n"),
+                    told: "Links copied",
+                },
+            )
+            .enabled(!addresses.is_empty()),
+            Item::new("Open in split view", Action::SplitWith).enabled(one_kind),
+            Item::new("Add to favorites", Action::AddToFavorites)
+                .enabled(picked.iter().any(|tab| !tab.is_private())),
+        ],
+        vec![
+            Item::new("Put to sleep", Action::SleepTab)
+                .enabled(pages.iter().any(|tab| tab.has_page())),
+            Item::new(format!("Close {} tabs", picked.len()), Action::CloseTab),
+        ],
+    ];
+    if let (Some(muted), Some(last)) = (muted, groups.last_mut()) {
+        last.insert(0, sound(muted));
+    }
+    // The other spaces, in their order, as for one tab.
+    let here = tabs.first().and_then(|tab| session.space_of(*tab));
+    let spaces: Vec<Item> = session
+        .spaces()
+        .iter()
+        .filter(|space| Some(space.id()) != here)
+        .map(|space| {
+            Item::new(
+                format!("Move to {}", space.name()),
+                Action::MoveToSpace(space.id()),
+            )
+        })
+        .collect();
+    if !spaces.is_empty() {
+        groups.insert(1, spaces);
     }
     groups
 }
@@ -268,6 +342,92 @@ mod tests {
                 text: "https://example.org/".into(),
                 told: "Link copied"
             }
+        );
+    }
+
+    fn shown_picked(
+        session: &Session,
+        tabs: &[TabId],
+        muted: Option<bool>,
+    ) -> Vec<Vec<(String, bool)>> {
+        picked_groups(session, tabs, muted)
+            .iter()
+            .map(|group| {
+                group
+                    .iter()
+                    .map(|item| (item.label.to_string(), item.enabled))
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn tabs_picked_together_have_one_menu_for_all_of_them() {
+        let (session, tabs) = session_of(&[
+            "https://example.org/",
+            BuiltIn::Settings.url(),
+            "https://example.com/",
+        ]);
+        assert_eq!(
+            shown_picked(&session, &tabs, Some(false)),
+            [
+                vec![
+                    row("Reload", true),
+                    row("Duplicate", true),
+                    row("Pin", true),
+                    row("Copy addresses", true),
+                    row("Open in split view", true),
+                    row("Add to favorites", true),
+                ],
+                vec![
+                    row("Mute", true),
+                    row("Put to sleep", true),
+                    row("Close 3 tabs", true),
+                ],
+            ]
+        );
+        // The addresses of the pages, one a line; a built-in page has none.
+        let groups = picked_groups(&session, &tabs, None);
+        assert_eq!(
+            groups[0][3].action,
+            Action::Copy {
+                text: "https://example.org/\nhttps://example.com/".into(),
+                told: "Links copied"
+            }
+        );
+        // With no page running, nothing to mute.
+        assert_eq!(groups[1].len(), 2);
+    }
+
+    #[test]
+    fn tabs_picked_together_are_unpinned_together_and_split_of_one_kind() {
+        let (mut session, tabs) = session_of(&["a", "b", "c"]);
+        session.pin(tabs[0]);
+        let picked = shown_picked(&session, &tabs, None);
+        assert_eq!(picked[0][2], row("Pin", true));
+        assert_eq!(picked[0][4], row("Open in split view", false));
+        session.pin(tabs[1]);
+        session.pin(tabs[2]);
+        let picked = shown_picked(&session, &tabs, None);
+        assert_eq!(picked[0][2], row("Unpin", true));
+        assert_eq!(picked[0][4], row("Open in split view", true));
+        // Muted all, they are let be heard together.
+        assert_eq!(
+            shown_picked(&session, &tabs, Some(true))[1][0],
+            row("Unmute", true)
+        );
+    }
+
+    #[test]
+    fn tabs_picked_together_move_to_another_space_together() {
+        let (mut session, tabs) = session_of(&["a", "b"]);
+        let work = session
+            .add_space("Work", SpaceIcon::Code, None)
+            .expect("a session that is kept has spaces");
+        let groups = picked_groups(&session, &tabs, None);
+        assert_eq!(
+            groups[1],
+            [Item::new("Move to Work", Action::MoveToSpace(work))]
         );
     }
 

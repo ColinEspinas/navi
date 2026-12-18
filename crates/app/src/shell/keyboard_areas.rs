@@ -301,6 +301,9 @@ impl Shell {
                 fndn::focus::reveal();
                 cx.notify();
             }
+            // Escape leaves the tabs picked together first, and the rows
+            // after.
+            Act::Leave if self.leave_selection(cx) => {}
             Act::Leave => {
                 self.sidebar_keys = None;
                 self.settle(window, cx);

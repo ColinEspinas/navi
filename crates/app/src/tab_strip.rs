@@ -328,6 +328,9 @@ impl RenderOnce for TabStrip {
             ))
         });
         drag.arrange(&mut tabs, |tab| !tab.leaving);
+        let carrying_picked = tabs
+            .iter()
+            .any(|tab| tab.item.picked && drag.carries(tab.item.id));
 
         let mut left = 0.;
         let mut pill = None;
@@ -401,7 +404,9 @@ impl RenderOnce for TabStrip {
                     // current item, as the sidebar's active tab does.
                     .bg(colors.hover_2)
             }))
-            .children(placed.into_iter().map(|(tab, width, offset)| {
+            .children(placed.into_iter().map(|(mut tab, width, offset)| {
+                // A tab picked with others, carried, takes them along.
+                tab.item.carried_along = carrying_picked && tab.item.picked;
                 let tab = if drag.carries(tab.item.id) {
                     landing_place(width, cx)
                 } else {
@@ -486,7 +491,14 @@ fn carried(tab: &TabFace, width: f32, window: &mut Window, cx: &mut App) -> AnyE
         .font_family(cx.theme().font_family())
         .text_size(px(tokens::TEXT_SM))
         .text_color(colors.ink)
+        .flex()
+        .items_center()
         .child(face(tab, width, window, cx).w(px(width)))
+        // Picked with others, it says how many it carries.
+        .children(
+            tab.carried_count()
+                .map(|count| div().flex_none().pr(px(INSET)).child(count)),
+        )
         .into_any_element()
 }
 
@@ -572,6 +584,20 @@ fn strip_tab(
         window,
         cx,
     );
+    // A tab picked with others is washed with the accent, and drawn faint
+    // while another of them is carried, which takes it along.
+    let picked = tab.picked(window, cx);
+    let along = motion::follow(
+        tab.key("strip-tab-carried-along"),
+        if tab.carried_along {
+            crate::tab_face::CARRIED_ALONG
+        } else {
+            1.
+        },
+        Timing::FAST,
+        window,
+        cx,
+    );
     let (hovered, on_hover) = motion::hover(tab.key("strip-tab-hover"), window, cx);
     let titled = width >= TITLED_FROM;
 
@@ -623,15 +649,19 @@ fn strip_tab(
         .relative()
         .w(px(width * presence))
         .mr(px(GAP * presence))
-        .opacity(presence)
+        .opacity(presence * along)
         .rounded(px(tokens::RADIUS_CHIP))
-        .bg(faded(colors.hover, beside * (1. - active)))
+        .bg(TabFace::picked_fill(
+            faded(colors.hover, beside * (1. - active)),
+            picked,
+            cx,
+        ))
         .map(|face| in_split(face, tab.split, (width + GAP) * presence, cx))
         // Hover is a colour, as on every single-choice strip.
         .text_color(mix(
             colors.ink_2,
             colors.ink,
-            active.max(hovered).max(beside),
+            active.max(hovered).max(beside).max(picked),
         ))
         .cursor_pointer()
         .on_hover(on_hover)
@@ -651,7 +681,13 @@ fn strip_tab(
                         let asked = crate::tab_name::TabNameAsk::Rename(id, Some(at));
                         on_intent(Intent::TabName(asked), window, cx)
                     }
-                    _ => on_intent(Intent::Activate(id), window, cx),
+                    // With `Ctrl` or `Shift` held, a click picks it with
+                    // others.
+                    _ => on_intent(
+                        Intent::PickTab(id, crate::tab_face::pick_of(event, cx)),
+                        window,
+                        cx,
+                    ),
                 }
             };
             tab.when(hinted, |tab| {

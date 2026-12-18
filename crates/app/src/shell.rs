@@ -143,6 +143,7 @@ mod live_folders;
 mod logins;
 mod mini;
 mod notes;
+mod picking;
 mod put_aside;
 mod reader;
 mod restyle;
@@ -311,6 +312,9 @@ impl Forgetting {
 pub enum Intent {
     Run(Command),
     Activate(TabId),
+    /// This tab of the list was clicked, with the keys held that say how
+    /// it is picked: see [`browser_core::TabSelection`].
+    PickTab(TabId, browser_core::Pick),
     Close(TabId),
     /// Move this tab to this position among the tabs, counted from 0.
     MoveTab(TabId, usize),
@@ -505,6 +509,9 @@ struct Menu {
 enum About {
     /// A tab, pointed at among the tabs.
     Tab(TabId),
+    /// Tabs picked together, in the order of the list: the menu of a tab
+    /// pointed at among them.
+    Tabs(Vec<TabId>),
     /// A place in this tab's page. The menu goes when that page is no
     /// longer the one in view.
     Page(TabId),
@@ -545,7 +552,8 @@ impl Menu {
     fn tab(&self) -> Option<TabId> {
         match self.about {
             About::Tab(tab) | About::Page(tab) => Some(tab),
-            About::Field(_)
+            About::Tabs(_)
+            | About::Field(_)
             | About::Spaces
             | About::Folder(_)
             | About::LiveFolder(_)
@@ -647,6 +655,15 @@ pub struct Shell {
     /// and is not what a key's command about one tab acts on (see
     /// [`crate::aimed_tab`]).
     keys_led_at: Option<Point<Pixels>>,
+    /// The tabs picked together in the list, to act on at once: see
+    /// [`picking`].
+    selection: browser_core::TabSelection,
+    /// The selection was last changed by a key (Escape left it): the tabs
+    /// look picked or not at once.
+    selection_by_keys: bool,
+    /// A tab picked with others is carried over the page area, and whether
+    /// they would make a split of their own there: see [`split_drop`].
+    picked_over_page: Option<bool>,
     sidebar_folded: bool,
     /// The sidebar, or the bar at the top, kept out of the way until the
     /// pointer reaches its edge, as the layout may have it.
@@ -1080,6 +1097,9 @@ impl Shell {
             keys_before: None,
             sidebar_keys: None,
             keys_led_at: None,
+            selection: browser_core::TabSelection::default(),
+            selection_by_keys: false,
+            picked_over_page: None,
             sidebar_folded: false,
             compact: compact::Compact::default(),
             switching: switching::Switching::default(),
@@ -1613,8 +1633,12 @@ impl Shell {
                 self.session.activate(tab);
                 self.sidebar_keys_follow(tab, cx);
             }
+            Intent::PickTab(tab, pick) => return self.pick_tab(tab, pick, window, cx),
             Intent::Close(tab) => self.close_tab(tab),
-            Intent::MoveTab(tab, position) => self.session.move_to(tab, position),
+            // A tab let go among the tabs: those picked with it come along.
+            Intent::MoveTab(tab, position) => {
+                self.land_carried(tab, |session| session.move_to(tab, position));
+            }
             Intent::ResizeSplit(tab, shares) => self.session.resize_split(tab, &shares),
             Intent::Split(asked) => self.on_split(asked, cx),
             Intent::SplitBeside(tab, beside, after) => self.split_beside(tab, beside, after, cx),
@@ -1792,6 +1816,9 @@ impl Shell {
                     Some((About::Tab(tab) | About::Page(tab), action)) => {
                         return self.take(tab, action, window, cx);
                     }
+                    Some((About::Tabs(tabs), action)) => {
+                        return self.take_on_picked(tabs, action, window, cx);
+                    }
                     // A field's menu offers what is done to its text, and
                     // no more.
                     Some((About::Field(field), Action::Edit(edit))) => {
@@ -1849,12 +1876,24 @@ impl Shell {
                 self.session.show_space(space);
                 self.bar = None;
             }
-            Intent::MoveToSpace(tab, space) => self.move_tab_to_space(tab, space, cx),
+            // A tab let go on a space's mark takes those picked with it.
+            Intent::MoveToSpace(tab, space) => {
+                for tab in self.carried_with(tab) {
+                    self.move_tab_to_space(tab, space, cx);
+                }
+            }
             Intent::AnswerPasswordOffer(number, answer) => {
                 self.answer_password_offer(number, answer, cx)
             }
             Intent::AnswerAutofillOffer(number, answer) => {
                 self.answer_autofill_offer(number, answer, cx)
+            }
+            // A tab let go among the favorites takes those picked with it,
+            // in their order.
+            Intent::Favorite(FavoriteAsk::Place(tab, at)) => {
+                for (offset, tab) in self.carried_with(tab).into_iter().enumerate() {
+                    self.on_favorite(FavoriteAsk::Place(tab, at.map(|at| at + offset)));
+                }
             }
             Intent::Favorite(asked) => self.on_favorite(asked),
             Intent::Archive(asked) => self.on_archive(asked, cx),
@@ -2453,6 +2492,13 @@ impl Shell {
                 {
                     return self.settle(window, cx);
                 }
+                // Escape the page made nothing of leaves the tabs picked
+                // together.
+                let escape =
+                    press.key == "escape" && !(press.ctrl || press.shift || press.alt || press.cmd);
+                if escape && self.leave_selection(cx) {
+                    return self.settle(window, cx);
+                }
                 let contexts = self.key_contexts(true);
                 let command = self
                     .keymap(cx)
@@ -2743,10 +2789,16 @@ impl Shell {
         if self.typing != in_view {
             self.typing = None;
         }
+        // The tabs picked together are those still listed in the space
+        // shown.
+        self.keep_selection();
         // A menu goes with what it is about, and closes for the command
         // bar.
         let gone = self.menu.as_ref().is_some_and(|menu| match menu.about {
             About::Tab(tab) => self.bar.is_some() || self.session.tab(tab).is_none(),
+            About::Tabs(ref tabs) => {
+                self.bar.is_some() || tabs.iter().all(|tab| self.session.tab(*tab).is_none())
+            }
             // A page that is not shown, another being in view or this one
             // having stopped working, has no place to have a menu at.
             About::Page(tab) => self.bar.is_some() || shown != Some(tab),
@@ -3432,8 +3484,12 @@ impl Shell {
         .detach();
     }
 
-    /// Opens the menu of a tab, where the user pointed at it.
+    /// Opens the menu of a tab, where the user pointed at it: of all the
+    /// tabs picked with it, when it is picked with others.
     fn open_tab_menu(&mut self, tab: TabId, at: Point<Pixels>) {
+        if self.open_picked_menu(tab, at) {
+            return;
+        }
         let Some(groups) = self
             .session
             .tab(tab)
@@ -4282,6 +4338,12 @@ impl Shell {
             cx.stop_propagation();
             return;
         }
+        // Escape, with no page to have it, leaves the tabs picked together.
+        let escape = event.keystroke.key == "escape" && !event.keystroke.modifiers.modified();
+        if escape && self.keyboard == Some(Keyboard::Shell) && self.leave_selection(cx) {
+            cx.stop_propagation();
+            return;
+        }
         let contexts = self.key_contexts(false);
         let command = keys::chord_of_keystroke(&event.keystroke)
             .and_then(|chord| self.keymap(cx).action_for(&chord, &contexts).cloned());
@@ -5005,6 +5067,14 @@ impl Render for Shell {
         }
         for face in &mut favorite_faces {
             face.keyed = keyed == Some(Spot::Favorite(face.id));
+        }
+        // The tabs picked together look so, and one of them carried takes
+        // the others along.
+        let picked = self.selection.in_order(&self.pickable());
+        for face in &mut faces {
+            face.picked = picked.contains(&face.id);
+            face.carries = if face.picked { picked.len() } else { 1 };
+            face.picked_at_once = self.selection_by_keys;
         }
         // A tab is named in its row while the sidebar shows its rows.
         let rows_shown = frame.sidebar.is_some()

@@ -11,6 +11,10 @@
 //! place to another. It fades in and out; reduced motion drops its travel
 //! and keeps the fade. Over a split that is full, or for a tab that cannot
 //! join it, nothing is drawn, and letting go tells why.
+//!
+//! A tab picked with others (see [`super::picking`]) carries them all: let
+//! go anywhere over the page area, two to four of one kind are shown in a
+//! split of their own, and the frame covers the whole area meanwhile.
 
 use super::{
     Intent, IntentHandler, Shell,
@@ -45,12 +49,18 @@ impl Shell {
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
-        // Where the tab's pane would be, as fractions of the page area.
-        let place = self.split_view.dropping.and_then(|dropping| {
-            let joined = self.joined_if_dropped(dropping)?;
-            let at = joined.tabs().position(|joining| joining == dropping.tab)?;
-            split::pane_place(&joined, at)
-        });
+        // Where the tab's pane would be, as fractions of the page area. Tabs
+        // picked together would take all of it, in a split of their own.
+        let picked = self.picked_over_page.filter(|_| tab_drag::in_progress(cx));
+        let place = match picked {
+            Some(true) => Some([0., 0., 1., 1.]),
+            Some(false) => None,
+            None => self.split_view.dropping.and_then(|dropping| {
+                let joined = self.joined_if_dropped(dropping)?;
+                let at = joined.tabs().position(|joining| joining == dropping.tab)?;
+                split::pane_place(&joined, at)
+            }),
+        };
         let shown = motion::follow(
             "split-drop-shown",
             if place.is_some() { 1. } else { 0. },
@@ -113,6 +123,19 @@ impl Shell {
                   cx: &mut App| {
                 shell
                     .update(cx, |shell, cx| {
+                        // A tab picked with others carries them over the
+                        // page, to be shown together.
+                        let picked = at.and_then(|(tab, _, _)| shell.picked_split_fits(tab));
+                        if shell.picked_over_page != picked {
+                            shell.picked_over_page = picked;
+                            cx.notify();
+                        }
+                        if let Some(fits) = picked {
+                            if shell.split_view.dropping.take().is_some() {
+                                cx.notify();
+                            }
+                            return fits;
+                        }
                         let dropping = at.and_then(|(tab, pointer, size)| {
                             let active = shell.session.active_id()?;
                             let places = split::pane_places(shell.session.split_of(active), active);
@@ -130,6 +153,20 @@ impl Shell {
         };
         // Let go where it cannot join, the shell says why.
         let take = move |tab, window: &mut Window, cx: &mut App| {
+            // Tabs picked together are shown in a split of their own.
+            let picked = shell
+                .update(cx, |shell, cx| {
+                    let picked = shell.picked_over_page.take().is_some();
+                    if picked {
+                        shell.drop_picked_on_page(tab, cx);
+                        shell.settle(window, cx);
+                    }
+                    picked
+                })
+                .unwrap_or(false);
+            if picked {
+                return;
+            }
             let dropping = shell
                 .update(cx, |shell, _| shell.split_view.dropping.take())
                 .ok()

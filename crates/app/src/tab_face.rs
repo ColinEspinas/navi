@@ -7,14 +7,14 @@
 
 use crate::shell::{Intent, IntentHandler};
 use crate::site_icons::{self, SiteIcons};
-use browser_core::{BuiltIn, Session, Tab, TabId, address, media::Sound};
+use browser_core::{BuiltIn, Pick, Session, Tab, TabId, address, media::Sound};
 use fndn::{
     ActiveTheme as _, Button, ButtonSize, ButtonVariant, Icon, IconName, Shape, Spinner,
-    motion::{self, Timing},
+    motion::{self, Timing, mix},
 };
 use gpui::{
-    App, ElementId, Image, IntoElement, ParentElement as _, SharedString, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    App, ClickEvent, ElementId, Image, IntoElement, ParentElement as _, Rgba, SharedString,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use std::sync::Arc;
 
@@ -53,6 +53,18 @@ pub struct TabFace {
     pub split_room: bool,
     /// The tab is in the page area beside the active one.
     pub beside: bool,
+    /// The tab is picked with others, to act on at once: see
+    /// [`browser_core::TabSelection`].
+    pub picked: bool,
+    /// How many tabs a drag of this one carries: the tabs picked with it,
+    /// or itself alone.
+    pub carries: usize,
+    /// It is picked, and another tab picked with it is carried: it goes
+    /// where that one is let go, and is drawn faint meanwhile.
+    pub carried_along: bool,
+    /// The selection last changed from the keyboard (Escape left it): the
+    /// tab looks picked or not at once.
+    pub picked_at_once: bool,
     /// Where the tab is among those of its space, counted from 0.
     pub position: usize,
     /// The tab is pinned, and closing it would put it back to sleep at its
@@ -156,6 +168,10 @@ impl TabFace {
             split: None,
             split_room: false,
             beside: false,
+            picked: false,
+            carries: 1,
+            carried_along: false,
+            picked_at_once: false,
             position: 0,
             sound: None,
             tidied: tab.is_tidied(),
@@ -208,6 +224,35 @@ impl TabFace {
         ElementId::NamedInteger(name.into(), self.id.as_u64())
     }
 
+    /// How far the tab looks picked, from 0 to 1: its fill fades in and out
+    /// as the pointer picks it, and is there or gone at once when the keys
+    /// left the selection.
+    pub fn picked(&self, window: &mut Window, cx: &mut App) -> f32 {
+        motion::follow(
+            self.key("tab-picked"),
+            if self.picked { 1. } else { 0. },
+            Timing::FAST.unless(self.picked_at_once),
+            window,
+            cx,
+        )
+    }
+
+    /// The fill `fill` of the tab, washed with the accent as far as it is
+    /// `picked`: fndn's selected row.
+    pub fn picked_fill(fill: Rgba, picked: f32, cx: &App) -> Rgba {
+        mix(fill, cx.theme().colors().accent, PICKED_TINT * picked)
+    }
+
+    /// The count of tabs a drag of this one carries, beside it as it is
+    /// carried, when it carries others along.
+    pub fn carried_count(&self) -> Option<impl IntoElement + use<>> {
+        (self.carries > 1).then(|| {
+            fndn::Count::new(self.carries.to_string())
+                .variant(fndn::CountVariant::Boxed)
+                .size(fndn::CountSize::Sm)
+        })
+    }
+
     /// The tab's icon, which gives its place to a spinner while the page
     /// loads: the two share one cell and cross-fade. It fills what holds it.
     /// A glyph that stands in for a site's icon is `glyph` wide.
@@ -253,6 +298,19 @@ impl TabFace {
                 )
             })
     }
+}
+
+/// How much of the accent washes a tab picked with others: the wash of
+/// fndn's selected rows, a little stronger on the sidebar's canvas.
+const PICKED_TINT: f32 = 0.12;
+/// How much of a tab carried along with another shows while it is.
+pub const CARRIED_ALONG: f32 = 0.5;
+
+/// How a click on a tab picks it, as the keys held say: `Ctrl` (`Cmd` on a
+/// Mac) and `Shift` (see [`Pick`]).
+pub fn pick_of(event: &ClickEvent, cx: &App) -> Pick {
+    let held = event.modifiers();
+    Pick::held(held.secondary(cx), held.shift)
 }
 
 /// A quiet icon button, as the bars around the page have them.
