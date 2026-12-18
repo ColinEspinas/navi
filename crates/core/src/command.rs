@@ -53,7 +53,8 @@ pub enum Command {
     /// picture, in a window of its own over the others, or brings it back.
     PictureInPicture,
     /// Shows the active tab side by side with a new tab, whose command bar
-    /// opens: the two make a split. A tab of a split is split no further.
+    /// opens: the two make a split. A split with room takes the new tab at
+    /// the end of its line.
     SplitView,
     /// Ends the split the active tab is in: it is shown alone again, and
     /// the other tabs stay where they are.

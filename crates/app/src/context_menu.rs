@@ -82,6 +82,8 @@ pub enum Action {
     SplitWith,
     /// Ends the split the tab is in.
     Unsplit,
+    /// The tab leaves its split, which the others stay in.
+    LeaveSplit,
     /// Moves the tab to this space, after the tabs of its kind there.
     MoveToSpace(SpaceId),
     /// Has the space of the tab claim the site of its address, its links

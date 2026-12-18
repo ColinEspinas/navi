@@ -241,24 +241,36 @@ version see the [README](../README.md); for how it is built, see
   told in a small pill at the bottom left corner of the page, cut short
   when too long, without `https://`. It fades in as a tooltip does and out
   faster once the pointer leaves the link, and takes no pointer itself.
-- Split view: two tabs side by side in the page area. "Open in split
-  view" in a tab's menu shows that tab on the right of the one in view;
-  "Split with new tab" in the menu of the tab in view, or the "Split view"
-  command (`Alt+Shift+V`), shows a new tab there, with the command bar open in it. The
-  two open from the tab that was alone, and close back to one, in one move;
-  each page is put in its place once its frame is there. A divider between
-  them resizes them, down to a width a page can still be read in, and a
-  double click on it shares the area evenly again. One side is the one the
-  user is on, ringed: the keys, the address field, zoom, find, the commands
-  and a peek are its own, and a press in the other side moves there.
-  Going to either tab shows both; going to another tab leaves the split as
-  it is. The two stand together in the sidebar and the tab strip, framed as
-  one, and move together. "Unsplit view" in the menu of either, or the
-  "Unsplit view" command (`Alt+Shift+U`), shows them one at a time again; closing one, putting
-  it to sleep or moving it to another space does too. A split is of pinned
-  tabs or of others, not both. It is kept with the session, with the share
-  each side has, unless one side is private; a private window splits its
-  tabs too.
+- Split view: two tabs to four in the page area, as in Arc, in a row, in a
+  column, or four in a grid of two rows of two. "Open in split view" in a
+  tab's menu shows that tab at the end of the split in view, or on the
+  right of the tab in view; "Split with new tab" in the menu of the tab in
+  view, or the "Split view" command (`Alt+Shift+V`), shows a new tab there,
+  with the command bar open in it. A tab dragged from the sidebar or the
+  tab strip over the page joins the tabs in view at the edge it is let go
+  nearest: at their side from the left or the right, over or under them
+  from the top or the bottom. While it is carried, a tinted frame shows
+  where its pane would be, gliding from edge to edge (only fading with
+  reduced motion); a fourth tab let go across a line of three makes the
+  grid, and over a full split nothing is shown. Two open from the tab that
+  was alone, and close back to one, in one move; each page is put in its
+  place once its frame is there. A divider between each two panes resizes
+  them, down to a size a page can still be read in, and a double click on
+  it shares the room evenly again; in a grid one divider moves both
+  columns and one both rows. One pane is the one the user is on, ringed:
+  the keys, the address field, zoom, find, the commands and a peek are its
+  own, and a press in another pane moves there. Going to any of its tabs
+  shows them all; going to another tab leaves the split as it is. They
+  stand together in the sidebar and the tab strip, framed as one, and move
+  together. "Remove from split view" in the menu of a tab of a split of
+  three or more takes that tab out and leaves the others together, a grid
+  becoming a row; "Unsplit view" in the menu of any, or the "Unsplit view"
+  command (`Alt+Shift+U`), shows them one at a time again. Closing one,
+  putting it to sleep or moving it to another space takes it out the same
+  way. A split is of pinned tabs or of others, not both. It is kept with
+  the session, with its arrangement and the share of each pane, unless one
+  is private; a version that knows no grid shows one as a row. A private
+  window splits its tabs too.
 
 ## The command bar, the new tab page and the history
 

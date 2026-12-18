@@ -92,7 +92,7 @@ A page shown in a card over the page of the active tab, which stays in view arou
 _Avoid_: preview, popup, modal, overlay, little window
 
 **Split**:
-Tabs of one space shown side by side in the page area, each in its share of it, with a divider between them that resizes them. Going to any of them shows them all; going to another tab leaves the split as it is. Its tabs stay next to each other in the list, and are all pinned or none. Closing one, putting it to sleep or moving it to another space ends the split. The **Session** keeps it, unless one of its tabs is private. Two tabs for now.
+Two to four tabs of one space shown together in the page area, in a row, a column, or four in a grid of two rows of two, each in its share of it, with dividers between them that resize them. Going to any of them shows them all; going to another tab leaves the split as it is. Its tabs stay next to each other in the list, and are all pinned or none. A tab joins it at an edge of the page area; one that leaves it, closed, put to sleep or moved to another space, leaves the others together while they are two or more. The **Session** keeps it, unless one of its tabs is private.
 _Avoid_: split screen, tiling, tab group
 
 **Focused side**:

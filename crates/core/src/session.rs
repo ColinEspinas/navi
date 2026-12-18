@@ -46,7 +46,7 @@ pub use folders::{
     EntrySnapshot, Folder, FolderId, NEW_FOLDER, PinnedPlace, PinnedRow, PinnedTree, place_between,
 };
 use serde::{Deserialize, Serialize};
-pub use split::{Split, SplitSnapshot};
+pub use split::{Arrangement, Edge, GridShares, MOST_TABS, Split, SplitSnapshot};
 use std::sync::{
     Arc,
     atomic::{AtomicU64, Ordering},

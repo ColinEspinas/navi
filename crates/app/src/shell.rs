@@ -36,6 +36,7 @@ mod layout_views;
 mod media;
 mod sleeping;
 mod split;
+mod split_drop;
 
 use crate::{
     address_field::{AddressField, BlockerHere, Shown},
@@ -284,6 +285,8 @@ pub enum Intent {
     /// Share the page area between the tabs of the split this tab is in
     /// this way, from the left.
     ResizeSplit(TabId, Vec<f32>),
+    /// Something about a split: see [`split::SplitAsk`].
+    Split(split::SplitAsk),
     /// Give the sidebar its own width again, and open it.
     ResetSidebarWidth,
     /// Go to this address, in the active tab.
@@ -1247,6 +1250,7 @@ impl Shell {
             Intent::Close(tab) => self.close_tab(tab),
             Intent::MoveTab(tab, position) => self.session.move_to(tab, position),
             Intent::ResizeSplit(tab, shares) => self.session.resize_split(tab, &shares),
+            Intent::Split(asked) => self.on_split(asked),
             Intent::ResetSidebarWidth => {
                 self.sidebar_folded = false;
                 self.sidebar_dragged = None;
@@ -3039,6 +3043,9 @@ impl Shell {
             Action::Unsplit => {
                 self.session.unsplit(tab);
             }
+            Action::LeaveSplit => {
+                self.session.leave_split_alone(tab);
+            }
             Action::CloseOtherTabs => {
                 // The pinned tabs are kept: each is closed on its own.
                 let others: Vec<TabId> = self
@@ -3895,8 +3902,8 @@ impl Render for Shell {
                 });
             })
         };
-        let shown = self.shown_with_shares();
-        let layout = self.split_view.lay_out(shown.clone(), window, cx);
+        let (shown, shape) = self.shown_with_shares();
+        let layout = self.split_view.lay_out(shown.clone(), shape, window, cx);
         // A page that took the whole screen has all of the window: the
         // shell shows nothing around it, nor the pages beside it.
         let whole = self.screen_given
@@ -4532,7 +4539,7 @@ impl Render for Shell {
             })
             .collect();
         let page = if active.is_some() {
-            split::Row {
+            let panes = split::Panes {
                 panes,
                 layout,
                 catch_presses: peek.is_some(),
@@ -4540,7 +4547,8 @@ impl Render for Shell {
                 shell: shell.clone(),
                 on_intent: on_intent.clone(),
             }
-            .render(window, cx)
+            .render(window, cx);
+            self.split_drop(panes, shell.clone(), on_intent.clone(), window, cx)
         } else {
             // With no tab, the page area shows where a new one would start.
             PageArea::new(content_of(None, None, false), on_area_at(Some(0)))

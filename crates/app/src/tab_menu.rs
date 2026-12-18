@@ -32,13 +32,23 @@ pub fn groups(session: &Session, tab: &Tab) -> Vec<Vec<Item>> {
     // one.
     let sleeps =
         tab.has_page() && (session.active_id() != Some(tab.id()) || session.tabs().len() > 1);
-    // A tab of a split leaves it. Another is shown beside the active tab,
-    // and the active tab beside a new one.
-    let split = match session.active_id() {
-        _ if session.split_of(tab.id()).is_some() => Item::new("Unsplit view", Action::Unsplit),
-        Some(active) if active == tab.id() => Item::new("Split with new tab", Action::SplitWith),
-        active => Item::new("Open in split view", Action::SplitWith)
-            .enabled(active.is_some_and(|active| session.can_split(active, tab.id()))),
+    // The tabs of a split are shown alone again, and one of three or more
+    // leaves the others together. Another tab joins the active tab's
+    // split, or makes one with it; the active tab is shown beside a new
+    // one.
+    let split = match (session.split_of(tab.id()), session.active_id()) {
+        (Some(split), _) if split.tabs().count() > 2 => vec![
+            Item::new("Remove from split view", Action::LeaveSplit),
+            Item::new("Unsplit view", Action::Unsplit),
+        ],
+        (Some(_), _) => vec![Item::new("Unsplit view", Action::Unsplit)],
+        (None, Some(active)) if active == tab.id() => {
+            vec![Item::new("Split with new tab", Action::SplitWith)]
+        }
+        (None, active) => vec![
+            Item::new("Open in split view", Action::SplitWith)
+                .enabled(active.is_some_and(|active| session.can_join(active, tab.id()))),
+        ],
     };
     let mut groups = vec![
         vec![
@@ -54,11 +64,11 @@ pub fn groups(session: &Session, tab: &Tab) -> Vec<Vec<Item>> {
                 },
             )
             .enabled(page),
-            split,
-            // Nor to keep in every space.
-            Item::new("Add to favorites", Action::AddToFavorites).enabled(!tab.is_private()),
         ]
         .into_iter()
+        .chain(split)
+        // Nor to keep in every space.
+        .chain([Item::new("Add to favorites", Action::AddToFavorites).enabled(!tab.is_private())])
         .chain(naming(tab))
         .collect(),
         vec![
@@ -443,9 +453,32 @@ mod tests {
         }
         let tab = session.tab(tabs[1]).expect("a tab of the session");
         assert_eq!(groups(&session, tab)[0][4].action, Action::Unsplit);
-        // The active tab is in a split already.
+        // The active tab's split takes it.
         assert_eq!(
             shown(&session, tabs[0])[0][4],
+            row("Open in split view", true)
+        );
+    }
+
+    #[test]
+    fn a_tab_of_a_split_of_three_or_more_leaves_it_alone() {
+        let (mut session, tabs) = session_of(&["a", "b", "c", "d", "e"]);
+        session.split(tabs[0], tabs[1]);
+        session.join_split(tabs[0], tabs[2], browser_core::Edge::Right);
+        assert_eq!(
+            shown(&session, tabs[1])[0][4..6],
+            [
+                row("Remove from split view", true),
+                row("Unsplit view", true)
+            ]
+        );
+        let tab = session.tab(tabs[1]).expect("a tab of the session");
+        assert_eq!(groups(&session, tab)[0][4].action, Action::LeaveSplit);
+        // Four are as many as a split has.
+        session.join_split(tabs[0], tabs[3], browser_core::Edge::Right);
+        session.activate(tabs[0]);
+        assert_eq!(
+            shown(&session, tabs[4])[0][4],
             row("Open in split view", false)
         );
     }
