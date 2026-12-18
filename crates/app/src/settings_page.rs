@@ -17,6 +17,7 @@ mod ai_tools;
 mod choices;
 mod group;
 mod shortcuts;
+mod translation;
 
 use crate::{
     blocking::{Blocking, Status},
@@ -54,6 +55,7 @@ use group::Group;
 
 pub use ai_tools::AiTools;
 use std::{rc::Rc, sync::Arc};
+pub use translation::TranslationReport;
 
 const SELECT_WIDTH: f32 = 176.;
 /// The list of sections, as wide as the sidebar's rows need for their names.
@@ -182,6 +184,8 @@ pub struct SettingsPage {
     base_keymap: Keymap,
     /// What is said of the AI tools that may control the browser.
     ai_tools: AiTools,
+    /// The models kept for translating pages.
+    translations: TranslationReport,
     on_intent: IntentHandler,
 }
 
@@ -270,6 +274,7 @@ impl SettingsPage {
             keymap: keymap.clone(),
             base_keymap: keymap.clone(),
             ai_tools: AiTools::default(),
+            translations: TranslationReport::default(),
             on_intent,
         }
     }
@@ -488,6 +493,7 @@ impl SettingsPage {
                     languages,
                 )],
             ),
+            self.translation_card(),
         ]
     }
 

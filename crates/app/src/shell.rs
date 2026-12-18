@@ -131,6 +131,7 @@ mod reader;
 mod restyle;
 mod spaces;
 mod switching;
+mod translation;
 
 /// How many places to go the command bar offers.
 const SUGGESTIONS: usize = 7;
@@ -294,6 +295,10 @@ pub enum Intent {
     ChangeBlockingHere(Settings),
     /// The pointer was pressed outside the blocker's panel.
     DismissBlockingPanel,
+    /// Translate the page in view, or show its original, or keep what
+    /// the user says about translating; the button in the address field
+    /// and its panel ask for these.
+    Translation(crate::translate_button::Act),
     /// Start counting what the blocker refuses over.
     ForgetBlockingCounts,
     /// Show another section of the settings.
@@ -610,6 +615,8 @@ pub struct Shell {
     restyling: restyle::Restyling,
     /// Which pages have an article, and which show it in reader view.
     reading: reader::Reading,
+    /// The languages of the pages, and those translated.
+    translating: translation::Translating,
     /// The views mods add to the sidebar.
     mod_views: Entity<ModViews>,
     /// The views mods add to the new tab page.
@@ -886,6 +893,7 @@ impl Shell {
             logins: logins::Logins::default(),
             restyling: restyle::Restyling::default(),
             reading: reader::Reading::default(),
+            translating: translation::Translating::default(),
         };
         if shell.session.active().is_none() || shell.session.is_private() {
             // Nothing to come back to, or nothing but the pinned tabs of a
@@ -1077,6 +1085,7 @@ impl Shell {
             }
             Command::RestyleSite => self.toggle_restyle(cx),
             Command::ReaderView => self.toggle_reader(cx),
+            Command::TranslatePage => self.toggle_translation(cx),
             Command::KeepPeek => {
                 if let Some(peek) = self.peek_in_view() {
                     self.session.keep(peek);
@@ -1251,6 +1260,7 @@ impl Shell {
                 self.with_page(|pages, tab| pages.reload(tab, false));
             }
             Intent::DismissBlockingPanel => self.blocking_panel = None,
+            Intent::Translation(act) => self.translation_act(act, cx),
             Intent::CheckForUpdates => self
                 .browser
                 .update(cx, |browser, cx| browser.check_for_updates(cx)),
@@ -1650,7 +1660,9 @@ impl Shell {
     /// tabs or peeks, or the page outlives it in this window, for what it
     /// downloads.
     pub fn has_page_of(&self, tab: TabId) -> bool {
-        self.session.tab(tab).is_some() || self.pages.holds(tab)
+        self.session.tab(tab).is_some()
+            || self.pages.holds(tab)
+            || self.is_translator(pages::page_of(tab))
     }
 
     /// Takes in what a page of this window reports.
@@ -1661,6 +1673,9 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.is_translator(page) {
+            return self.translator_event(event);
+        }
         let tab = pages::tab_of(page);
         // The last words of a page whose tab was closed, or went to a
         // built-in page, are not heard.
@@ -1702,6 +1717,7 @@ impl Shell {
         }
         self.restyle_page_event(tab, &event);
         self.reader_page_event(tab, &event, cx);
+        self.translation_page_event(tab, &event, cx);
         if self.login_event(tab, private, &event, window, cx) {
             return;
         }
@@ -2285,6 +2301,7 @@ impl Shell {
         self.pages.set_inert(
             self.bar.is_some()
                 || self.blocking_panel.is_some()
+                || self.translation_panel_open()
                 || self.downloads_open
                 || self.menu.is_some()
                 || self.spaces.is_open()
@@ -2442,6 +2459,7 @@ impl Shell {
                 });
             }
             self.pages.close_all();
+            self.close_translator();
         }
         let handle = self.handle;
         self.browser
@@ -4208,6 +4226,9 @@ impl Render for Shell {
                 .updates(shared.updating().read(cx).status().clone())
                 .default_browser(shared.is_default_browser())
                 .downloads_remembered(shared.downloads().ended())
+                .translations(crate::settings_page::TranslationReport::of(
+                    shared.translations().read(cx),
+                ))
                 .ai_tools(crate::settings_page::AiTools {
                     setup: crate::agent::setup_line(
                         shared
@@ -4312,7 +4333,8 @@ impl Render for Shell {
             on_intent.clone(),
         )
         .trusted_anyway(in_view.is_some_and(|tab| shared.is_trusted_anyway(tab.url())))
-        .reader(in_view.and_then(|tab| self.reader_offered(tab.id())));
+        .reader(in_view.and_then(|tab| self.reader_offered(tab.id())))
+        .translate(in_view.and_then(|tab| self.translate_here(tab, cx)));
         // The downloads have their button once there is one, or when asked for.
         let downloads = (!shared.downloads().is_empty() || self.downloads_open).then(|| {
             DownloadsButton::new(

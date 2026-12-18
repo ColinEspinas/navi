@@ -31,6 +31,7 @@ use crate::{
     search_suggestions::SearchSuggestions,
     shell::Shell,
     system,
+    translation::Translations,
     updating::Updating,
     window_controls,
 };
@@ -149,6 +150,8 @@ pub struct Browser {
     /// The mods added from links, checked for updates, or found in the
     /// gallery.
     mod_sharing: Entity<ModSharing>,
+    /// What translating pages needs: the engine and the models kept.
+    translations: Entity<Translations>,
     /// The user asked to quit and start again on the version that is
     /// ready.
     restart_to_update: bool,
@@ -252,6 +255,8 @@ impl Browser {
             .then(|| watch_mods(&mods, cx))
             .flatten();
         let mod_sharing = cx.new(|_| ModSharing::new(engine.clone(), profile.mods_directory()));
+        let translations =
+            cx.new(|_| Translations::new(engine.clone(), profile.directory().join("translations")));
         let mut browser = Self {
             _mods_watch: mods_watch,
             history: profile.load_history(),
@@ -276,6 +281,7 @@ impl Browser {
             updating,
             passwords,
             mod_sharing,
+            translations,
             restart_to_update: false,
             restart_in_safe_mode: None,
             trusted_anyway: HashSet::new(),
@@ -406,6 +412,10 @@ impl Browser {
 
     pub fn updating(&self) -> &Entity<Updating> {
         &self.updating
+    }
+
+    pub fn translations(&self) -> &Entity<Translations> {
+        &self.translations
     }
 
     pub fn passwords(&self) -> &Entity<Passwords> {
@@ -1263,6 +1273,10 @@ pub fn download_state(end: engine::DownloadEnd) -> DownloadState {
 
 /// Takes in how far a file fetched for the browser itself is.
 pub fn saving(browser: &Entity<Browser>, fetch: FetchId, saved: u64, cx: &mut App) {
+    if Translations::asked(fetch) {
+        let translations = browser.read(cx).translations.clone();
+        return translations.update(cx, |translations, cx| translations.saving(fetch, saved, cx));
+    }
     let updating = browser.read(cx).updating.clone();
     updating.update(cx, |updating, cx| updating.saving(fetch, saved, cx));
 }
@@ -1274,6 +1288,10 @@ pub fn saved(
     result: Result<u64, FetchError>,
     cx: &mut App,
 ) {
+    if Translations::asked(fetch) {
+        let translations = browser.read(cx).translations.clone();
+        return translations.update(cx, |translations, cx| translations.saved(fetch, result, cx));
+    }
     let updating = browser.read(cx).updating.clone();
     updating.update(cx, |updating, cx| updating.saved(fetch, result, cx));
 }
@@ -1292,6 +1310,12 @@ pub fn fetched(
         let (updating, blocking) = (browser.updating.clone(), browser.blocking.clone());
         if Updating::asked(fetch) {
             return updating.update(cx, |updating, cx| updating.fetched(fetch, result, cx));
+        }
+        if Translations::asked(fetch) {
+            let translations = browser.translations.clone();
+            return translations.update(cx, |translations, cx| {
+                translations.fetched(fetch, result, cx)
+            });
         }
         if ModSharing::asked(fetch) {
             let (mods, sharing) = (browser.mods().mods().clone(), browser.mod_sharing.clone());
