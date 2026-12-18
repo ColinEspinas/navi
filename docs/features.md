@@ -1267,6 +1267,25 @@ version see the [README](../README.md); for how it is built, see
   by hand, an application still in its disk image, or one in a folder it
   may not write to says so and does not update.
 
+## What's new
+
+- `about:whats-new` tells what each version changed, the newest first: a
+  card with the version and its date, and for each change a title, one
+  plain line and, when there is one, a picture with rounded corners. The
+  versions before it are folded under **Earlier versions**, each opened by
+  its row.
+- The first start after an update tells "Updated to 0.2.0" over the page
+  in view for ten seconds, with a **What's new** button that opens the
+  page. It is told once, in the main window, a second and a half after it
+  opens, and stays as the user goes from tab to tab. A new profile is not
+  told: the welcome covers it. The profile keeps the version that last ran
+  on it in `last-version.json`; one that has none was last run by a
+  version that kept none, and is told.
+- "What's new" in the command palette shows the page, and so does **What's
+  new** beside the version in **Settings → General → Updates**.
+- The notes are `crates/app/assets/whats-new/releases.json`, the pictures
+  beside it, built into the browser: see [releasing.md](releasing.md).
+
 ## Importing from another browser
 
 - "Import from a browser", in the command palette or the general settings,

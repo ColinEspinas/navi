@@ -195,6 +195,14 @@ _Avoid_: start page, home page, blank page
 The **Built-in page** a new **Profile** opens on, once: a few short steps, each skippable, to **Import** from another browser, make this the default browser, and pick a **Layout** and a theme. It ends on a new tab. A command shows it again.
 _Avoid_: onboarding, first-run wizard, setup assistant, tour
 
+**What's new**:
+The **Built-in page** that tells what each **Release** changed, the newest first, from the **Release notes**. The first start after an **Update** offers it in a **Notice**; it never opens by itself.
+_Avoid_: changelog, release page, update tour
+
+**Release notes**:
+What a **Release** changed, written before it is published: for each change a title, one plain line, and a picture when there is one. They are a file of the repository, built into the browser.
+_Avoid_: changelog, patch notes
+
 **Session**:
 The user's spaces and their tabs, and the windows that show them. What every window shares: the spaces, their pinned tabs and **Folders**, and the **Favorites**. What each **Window** has of its own: where it is on the screen, the space it shows, and in each space its own tabs, their order, and the tab active there. It is restored when the browser starts again.
 _Avoid_: window state, workspace
@@ -275,7 +283,7 @@ The bar that floats over a corner of the page while the user looks for a text in
 _Avoid_: search bar, find box, find toolbar
 
 **Notice**:
-A few words told for a moment over a corner of the page about what was just done: the page's new zoom, that its address was copied, or that a download began or ended. When what was done closed the tab it is told over, it is told over what is in view in its place, a **Built-in page** among them.
+A few words told for a moment over a corner of the page about what was just done: the page's new zoom, that its address was copied, or that a download began or ended. When what was done closed the tab it is told over, it is told over what is in view in its place, a **Built-in page** among them. One with something to do about it has a button for it and one that closes it; one about the window, as that it was updated, is told over whatever is in view.
 _Avoid_: toast, badge, snackbar
 
 **Capture**:

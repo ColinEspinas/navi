@@ -4,7 +4,8 @@ A release is made by pushing a tag that names the version the workspace
 has in `Cargo.toml`:
 
 1. Set `version` under `[workspace.package]` in `Cargo.toml` to the new
-   version, commit, and push.
+   version and write the release's notes (see [What's new](#whats-new)
+   below), commit both together, and push.
 2. Tag that commit `v<version>` and push the tag: `git tag v0.2.0` then
    `git push origin v0.2.0`.
 
@@ -19,6 +20,48 @@ Navi on Windows and macOS, refuses a tag that is not the version in
 | `Navi-macos-arm64.zip` | The browsers updating on a Mac: the application alone. |
 | `navi-release.json` | The manifest the browsers read: the version, and each package's address, size and SHA-256. |
 | `navi-release.json.sig` | Its Ed25519 signature. |
+
+## What's new
+
+The first start after an update offers the "What's new" page
+(`about:whats-new`), which shows the notes in
+`crates/app/assets/whats-new/releases.json`. Before a release, add its
+notes at the top of `releases`, newest first:
+
+```json
+{
+  "version": "0.2.0",
+  "date": "2027-01-15",
+  "items": [
+    {
+      "title": "Pick tabs together",
+      "line": "Ctrl or Shift and a click picks several tabs.",
+      "image": "pick-tabs.png"
+    }
+  ]
+}
+```
+
+- `version` is the one set in `Cargo.toml`, written as it is there,
+  without a `v`. `date` is the day of the release, as `2027-01-15`.
+- Each item is one change the user will notice: a `title` of a few words,
+  and a `line`, one plain sentence of what it does. Leave out fixes no one
+  would look for. Never make Navi the subject: "Tabs open faster", not
+  "Navi now opens tabs faster".
+- `image` names a picture in the same folder, or is `""` for none. A PNG
+  or a JPEG, of 1 MB at most: it is in every download. Capture the window
+  at 100% scale on a test profile, crop it to what the item tells of, and
+  keep a width of about 1200 pixels. Every file in the folder is built into
+  the browser, so one no item names is refused.
+
+`cargo test -p browser whats_new` checks the file: that it reads, that the
+versions are newest first and the newest is the one in `Cargo.toml`, and
+that each picture named is there. The release's build runs it too, so a
+release without its notes does not go out.
+
+To see the notice on a test profile, set the version it last ran in its
+`last-version.json` to an older one, as `{ "version": "0.0.1" }`, or
+delete the file, and start the browser on it.
 
 ## The signing key
 
