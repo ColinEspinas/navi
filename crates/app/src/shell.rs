@@ -84,7 +84,7 @@ use browser_core::{
     address,
     calendar::Clock,
     downloads::DownloadState,
-    layouts::{Native, Placed},
+    layouts::{Hidden, Native, Placed},
     mods::ViewPlace,
     permissions::Decision,
     session::{self, PageUpdate},
@@ -117,11 +117,13 @@ use std::{
 
 mod agent;
 mod chat;
+mod compact;
 mod folders;
 mod importing;
 mod invoking;
 mod logins;
 mod spaces;
+mod switching;
 
 /// How many places to go the command bar offers.
 const SUGGESTIONS: usize = 7;
@@ -497,6 +499,12 @@ pub struct Shell {
     focus_handle: FocusHandle,
     keyboard: Option<Keyboard>,
     sidebar_folded: bool,
+    /// The sidebar, or the bar at the top, kept out of the way until the
+    /// pointer reaches its edge, as the layout may have it.
+    compact: compact::Compact,
+    /// The order the tabs were used in, and going through them with
+    /// Ctrl+Tab.
+    switching: switching::Switching,
     /// The width the sidebar's edge was last dragged to, while it is
     /// dragged: it is kept in the settings once the edge is let go.
     sidebar_dragged: Option<f32>,
@@ -814,6 +822,8 @@ impl Shell {
             focus_handle: cx.focus_handle(),
             keyboard: None,
             sidebar_folded: false,
+            compact: compact::Compact::default(),
+            switching: switching::Switching::default(),
             sidebar_dragged: None,
             sidebar_resizing: false,
             carrying: false,
@@ -1043,6 +1053,8 @@ impl Shell {
             }
             Command::NextTab => self.session.activate_next(),
             Command::PreviousTab => self.session.activate_previous(),
+            Command::RecentTab => self.recent_tab(false, window, cx),
+            Command::RecentTabBack => self.recent_tab(true, window, cx),
             Command::MoveTabEarlier | Command::MoveTabLater => {
                 // At either end of the tabs there is no further to go.
                 let position = active.and_then(|tab| self.session.position(tab));
@@ -1097,7 +1109,14 @@ impl Shell {
             }
             Command::SelectTab(position) => self.session.activate_position(usize::from(position)),
             Command::SelectLastTab => self.session.activate_last(),
-            Command::ToggleSidebar => self.sidebar_folded = !self.sidebar_folded,
+            Command::ToggleSidebar => {
+                // What hides until the pointer reaches it is shown or hidden
+                // at once; a sidebar beside the page folds.
+                let hides = self.browser.read(cx).layout().frame.hidden().is_some();
+                if !self.toggle_hidden(hides) {
+                    self.sidebar_folded = !self.sidebar_folded;
+                }
+            }
             Command::ToggleFullScreen => self.toggle_full_screen(window, cx),
             Command::Back => self.with_page(Pages::go_back),
             Command::Forward => self.with_page(Pages::go_forward),
@@ -2963,6 +2982,11 @@ impl Shell {
     }
 
     fn keyboard_owner(&self) -> Keyboard {
+        // Going through the tabs with Ctrl+Tab hears the keys until Ctrl is
+        // let go.
+        if self.switching.takes_keys() {
+            return Keyboard::Shell;
+        }
         // A question about the spaces, the folders or an import is answered
         // before anything else.
         if self.spaces.is_open() || self.folders.is_open() || self.importing.is_open() {
@@ -3526,6 +3550,10 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.switching_key(event, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         if event.keystroke.key == "escape" && tab_drag::cancel(window, cx) {
             cx.stop_propagation();
             cx.notify();
@@ -3568,6 +3596,7 @@ impl Render for Shell {
         let colors = cx.theme().colors();
         // The lists of tabs say where they are as they are drawn.
         crate::link_drop::forget_lists(window);
+        self.note_tab_in_use();
         // The window as its layout has it, with the views of mods that
         // layout and the tabs ask for running.
         let arranged = self.browser.read(cx).layout().clone();
@@ -3809,6 +3838,16 @@ impl Render for Shell {
             self.pages.set_area(place, None, 1.);
         }
         self.pages.keep_places(shown.len());
+        // What hides until the pointer reaches its edge: nothing while a
+        // page has the whole screen.
+        let hidden = arranged.frame.hidden().filter(|_| !whole);
+        match hidden {
+            Some(_) => {
+                let in_use = self.hidden_in_use(cx);
+                self.follow_hidden(in_use, cx);
+            }
+            None => self.forget_hidden(),
+        }
 
         let active = self.session.active();
         // The peek over the active tab is what the user is on: what is
@@ -3906,6 +3945,8 @@ impl Render for Shell {
                 .update(cx, |page, _| page.follow(&settings, on_intent.clone()));
         }
         let frame = arranged.frame;
+        // The sidebar stands beside the page only while it does not hide.
+        let docked = frame.sidebar.filter(|_| hidden.is_none());
         // The sidebar's edge was let go: the width it was dragged to is
         // kept, for every window.
         let resizing = self.sidebar_resizing && cx.has_active_drag();
@@ -3927,7 +3968,7 @@ impl Render for Shell {
         // their room, and over the bar at the top for what of them the
         // sidebar is not under, which is all of them without one.
         let lights = window_controls::leading_room(window);
-        let lights_on_bar = match frame.sidebar {
+        let lights_on_bar = match docked {
             Some(Side::Left) if lights > 0. => {
                 let sidebar = Sidebar::width_now(self.sidebar_folded, sidebar_width, window, cx);
                 (lights - sidebar).max(0.)
@@ -4249,14 +4290,15 @@ impl Render for Shell {
                 .media(media_row.clone())
                 .links_over(self.links_over.clone())
                 .spaces(spaces.clone())
-                .folded(self.sidebar_folded)
+                .folded(self.sidebar_folded && docked.is_some())
                 .sized(sidebar_width, side, resizing)
                 .blocks(blocks)
                 .toolbar_views(sidebar_views)
-                .lights(side == Side::Left && lights > 0.)
+                .lights(side == Side::Left && lights > 0. && docked.is_some())
                 // The window's buttons are at its top right corner: a bar
-                // that holds them runs over a sidebar on the right.
-                .under_top_bar(side == Side::Right)
+                // that holds them runs over a sidebar on the right, and
+                // over one that lies over the page.
+                .under_top_bar(side == Side::Right || docked.is_none())
         });
         let (top_bar, sidebar) = match (frame.top, sidebar) {
             (Top::Bare, Some(sidebar)) => (
@@ -4301,9 +4343,19 @@ impl Render for Shell {
             ),
         };
         // Beside a sidebar on the left, the bar starts where the page does.
-        let top_bar = match frame.sidebar {
+        let top_bar = match docked {
             Some(Side::Left) => top_bar.inset(0.),
             _ => top_bar.inset(GUTTER),
+        };
+        // What hides is drawn over the page, out of the window's flow.
+        let mut sidebar = sidebar;
+        let (top_bar, hidden_content) = match hidden {
+            Some(Hidden::Sidebar(_)) => (
+                Some(top_bar),
+                sidebar.take().map(IntoElement::into_any_element),
+            ),
+            Some(Hidden::Top) => (None, Some(top_bar.into_any_element())),
+            None => (Some(top_bar), None),
         };
 
         // The page keeps a gutter on the sides the sidebar is not on.
@@ -4388,12 +4440,14 @@ impl Render for Shell {
                 .flex()
                 .flex_1()
                 .min_h_0()
-                .when(frame.sidebar != Some(Side::Left), |row| row.child(gutter()))
+                .when(docked != Some(Side::Left), |row| row.child(gutter()))
                 .child(page)
                 .children(chat)
-                .when(frame.sidebar != Some(Side::Right), |row| {
-                    row.child(gutter())
-                });
+                .when(docked != Some(Side::Right), |row| row.child(gutter()));
+            // A bar at the top that hides leaves a strip along the top, the
+            // one that brings it.
+            let top_strip = (hidden == Some(Hidden::Top))
+                .then(|| div().flex_none().h(px(Self::top_edge(window))).bg(canvas));
             let page_column = |top_bar: Option<TopBar>| {
                 div()
                     .flex()
@@ -4401,18 +4455,19 @@ impl Render for Shell {
                     .flex_1()
                     .min_w_0()
                     .children(top_bar)
+                    .children(top_strip)
                     .child(page_row)
                     .child(div().flex_none().h(px(GUTTER)).bg(canvas))
             };
             // A sidebar on the left stands beside the bar at the top; one on the
             // right stands under it.
-            let window_box = match (frame.sidebar, sidebar) {
+            let window_box = match (docked, sidebar) {
                 (Some(Side::Left), Some(sidebar)) => div()
                     .flex()
                     .size_full()
                     .child(sidebar)
-                    .child(page_column(Some(top_bar))),
-                (_, sidebar) => div().flex().flex_col().size_full().child(top_bar).child(
+                    .child(page_column(top_bar)),
+                (_, sidebar) => div().flex().flex_col().size_full().children(top_bar).child(
                     div()
                         .flex()
                         .flex_1()
@@ -4454,6 +4509,26 @@ impl Render for Shell {
 
         let agent_dialog = self.agent_dialog(window, cx);
         let agent_bar = self.agent_bar(cx);
+        // What hides, over the page, and the strip that brings it.
+        let (hidden_edge, hidden_panel) = match (hidden, hidden_content) {
+            (Some(hidden), Some(content)) => {
+                let top = TopBar::height(frame.top);
+                let place = match hidden {
+                    Hidden::Sidebar(side) => compact::Place::Sidebar {
+                        side,
+                        top,
+                        width: sidebar_width,
+                    },
+                    Hidden::Top => compact::Place::Top { height: top },
+                };
+                (
+                    Some(self.hidden_edge(hidden, top, window, cx)),
+                    self.hidden_panel(place, content, window, cx),
+                )
+            }
+            _ => (None, None),
+        };
+        let tab_switcher = self.tab_switcher(cx);
         // No background of its own: where the page shows, nothing is drawn.
         div()
             .id("shell")
@@ -4473,6 +4548,8 @@ impl Render for Shell {
                 shell.edit_page(Edit::Redo, window, cx);
             }))
             .child(layout)
+            .children(hidden_edge)
+            .children(hidden_panel)
             .child(self.downloads_at_quit_dialog(cx))
             .children(Forgetting::ALL.map(|forgetting| self.forgetting_dialog(forgetting, cx)))
             .child(self.space_dialogs(cx))
@@ -4541,7 +4618,7 @@ impl Render for Shell {
                 let page_height = window.viewport_size().height - px(top + GUTTER);
                 let from_top = px(top) + page_height * new_tab_page::FIELD_FROM_TOP;
                 // The bar is in the middle of the page, whatever is beside it.
-                let beside = |side: Side| match frame.sidebar {
+                let beside = |side: Side| match docked {
                     Some(at) if at == side => {
                         px(Sidebar::width(self.sidebar_folded, sidebar_width) + tokens::SPACE_4)
                     }
@@ -4565,6 +4642,8 @@ impl Render for Shell {
                     .when(bar_open, |scrim| scrim.occlude());
                 shell.child(scrim.child(over_page))
             })
+            // The tabs Ctrl+Tab goes through, while it is held.
+            .children(tab_switcher)
     }
 }
 

@@ -19,6 +19,25 @@ version see the [README](../README.md); for how it is built, see
   sidebar, the address can have a bar of its own at the top. The layouts
   are mods: a mod can add one, with options shown under it in the settings,
   and its own order of what the sidebar holds.
+- Hidden sidebar (Zen's compact mode, Arc's hidden sidebar): the option
+  "Hide the sidebar" of the sidebar layouts gives the page the full width.
+  Moving the pointer to the window's edge on the sidebar's side slides the
+  sidebar in over the page, which is not resized; it slides away 300 ms
+  after the pointer left it, but not while one of its menus, the command
+  bar its address opened, a panel, a dialog or a drag is under way. The
+  toggle sidebar key (`Ctrl+Shift+B`) shows and hides it at once. In the
+  tab strip and the compact row, "Hide the top bar" does the same with the
+  bar at the top, from the window's top edge. Under reduced motion it fades
+  instead of sliding.
+- `Ctrl+Tab` goes to the tab used before, and back again with a second
+  press, as in Helium, Vivaldi and Firefox. Held, each `Tab` goes one tab
+  further back in the order they were used, `Shift+Tab` one forward, and a
+  list of those tabs in the middle of the window shows where it is;
+  letting go of `Ctrl` goes there. Escape puts the list away, Enter goes at
+  once, and a click on a row goes to it. Only the tabs of the space shown
+  are listed. Settings → General → Tabs can have it go to the next tab of
+  the list instead; `Ctrl+Page Down` and `Ctrl+Page Up` always do. On a Mac
+  it is Control-Tab, as in Safari and Chrome.
 - The tabs are in the order the user gives them: a tab is dragged to another
   place among the others, in the sidebar or in the strip, and the others make
   room where it would land. Let go away from the tabs, it stays where it was,

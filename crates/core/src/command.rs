@@ -17,6 +17,14 @@ pub enum Command {
     ReopenClosedTab,
     NextTab,
     PreviousTab,
+    /// Goes to the tab the user was on before, as the settings have
+    /// Ctrl+Tab do: held, it goes further back through the tabs in the
+    /// order they were used, with the list of them shown. Set to the order
+    /// of the list, it is `NextTab`.
+    RecentTab,
+    /// As `RecentTab`, the other way: to the tab used longest ago, or to
+    /// the previous tab of the list.
+    RecentTabBack,
     /// Moves the active tab one place towards the start of the tabs. At the
     /// first place it stays there.
     MoveTabEarlier,
@@ -148,6 +156,8 @@ impl Command {
         Command::ReopenClosedTab,
         Command::NextTab,
         Command::PreviousTab,
+        Command::RecentTab,
+        Command::RecentTabBack,
         Command::MoveTabEarlier,
         Command::MoveTabLater,
         Command::DuplicateTab,
@@ -230,6 +240,8 @@ impl Command {
             Command::ReopenClosedTab => "Reopen closed tab",
             Command::NextTab => "Next tab",
             Command::PreviousTab => "Previous tab",
+            Command::RecentTab => "Last used tab",
+            Command::RecentTabBack => "Last used tab, backwards",
             Command::MoveTabEarlier => "Move tab earlier",
             Command::MoveTabLater => "Move tab later",
             Command::DuplicateTab => "Duplicate tab",

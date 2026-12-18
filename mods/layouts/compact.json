@@ -1,5 +1,14 @@
 {
   "name": "Compact",
   "description": "One row at the top holds the address and the tabs.",
-  "window": { "sidebar": "none", "top": "one-row" }
+  "window": { "sidebar": "none", "top": "one-row" },
+  "options": {
+    "autohide": {
+      "kind": "switch",
+      "label": "Hide the top bar",
+      "description": "The page takes the full height. Move the pointer to the top of the window to show the bar over it.",
+      "default": false,
+      "set": { "on": { "window": { "autohide": true } } }
+    }
+  }
 }

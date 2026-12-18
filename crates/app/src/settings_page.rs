@@ -35,6 +35,7 @@ use browser_core::{
     dns::{DnsServer, SecureDns},
     layouts::{Arranged, Availability, OptionKind, OptionValue, WindowLayout},
     mods::Mods,
+    recent_tabs::CtrlTab,
     settings::{Appearance, Languages, Motion},
     sleep::SleepAfter,
 };
@@ -384,6 +385,17 @@ impl SettingsPage {
             .on_change(
                 self.change(|settings, choice| settings.sleep_tabs_after = SleepAfter::ALL[choice]),
             );
+        let ctrl_tab = CtrlTab::ALL
+            .iter()
+            .fold(
+                Select::new(
+                    "ctrl-tab",
+                    position(&CtrlTab::ALL, self.settings.ctrl_tab),
+                    px(SELECT_WIDTH),
+                ),
+                |select, choice| select.option(choice.label()),
+            )
+            .on_change(self.change(|settings, choice| settings.ctrl_tab = CtrlTab::ALL[choice]));
         vec![
             card(
                 Group::new().title("Startup"),
@@ -406,6 +418,11 @@ impl SettingsPage {
                         "Unload tabs you haven't used for this long. Tabs playing sound, \
                          downloading or holding typed text stay loaded.",
                         sleep,
+                    ),
+                    SettingRow::new(
+                        ctrl_tab_label(),
+                        "Hold the keys to go further back through your recent tabs.",
+                        ctrl_tab,
                     ),
                     SettingRow::new(
                         "Picture in picture on leave",
@@ -1355,4 +1372,14 @@ fn card(card: Group, rows: Vec<SettingRow>) -> AnyElement {
             .map(|(place, row)| row.divided(place < last)),
     )
     .into_any_element()
+}
+
+/// The name of the setting of where Ctrl+Tab goes, by the key as the
+/// keyboard has it.
+fn ctrl_tab_label() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Control-Tab goes to"
+    } else {
+        "Ctrl+Tab goes to"
+    }
 }

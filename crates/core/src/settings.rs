@@ -6,6 +6,7 @@
 use crate::dns::SecureDns;
 use crate::layouts::{self, Arranged, OptionValue, OptionValues, WindowLayout};
 use crate::mods::{Mods, Switched};
+use crate::recent_tabs::CtrlTab;
 use crate::sleep::SleepAfter;
 use crate::{
     KeyChanges,
@@ -31,6 +32,9 @@ pub struct Settings {
     /// Whether a video that plays goes into picture in picture when its tab
     /// is left, and comes back when it is gone back to.
     pub picture_in_picture_on_leave: bool,
+    /// Where Ctrl+Tab goes: to the tab used before, or to the next one of
+    /// the list.
+    pub ctrl_tab: CtrlTab,
     /// The bang of the engine a plain search goes to.
     search: String,
     /// Whether that engine is asked what it suggests for what is typed in
@@ -117,6 +121,7 @@ impl Default for Settings {
             motion: Motion::default(),
             sleep_tabs_after: SleepAfter::default(),
             picture_in_picture_on_leave: false,
+            ctrl_tab: CtrlTab::default(),
             search: "ddg".to_string(),
             mods_off: BTreeSet::new(),
             mods_on: BTreeSet::new(),
@@ -583,7 +588,8 @@ mod tests {
             frame_of(&settings, &settings.layout),
             Frame {
                 sidebar: Some(Side::Right),
-                top: Top::Address
+                top: Top::Address,
+                autohide: false
             }
         );
         // Without a sidebar the address is at the top already.
@@ -591,7 +597,8 @@ mod tests {
             frame_of(&settings, "layouts/tab-strip"),
             Frame {
                 sidebar: None,
-                top: Top::TabsOverAddress
+                top: Top::TabsOverAddress,
+                autohide: false
             }
         );
         assert!(
