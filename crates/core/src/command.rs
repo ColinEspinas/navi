@@ -116,6 +116,8 @@ pub enum Command {
     ShowPrivacyReport,
     /// Shows every download, on a page of its own.
     ShowAllDownloads,
+    /// Opens the chat with Claude beside the page, or puts it away.
+    ToggleChat,
     /// Quits, and starts again with none of the user's mods and none of
     /// their changes to the keys, until the next normal start.
     RestartInSafeMode,
@@ -174,6 +176,7 @@ impl Command {
         Command::ShowPasswords,
         Command::ShowMods,
         Command::ShowPrivacyReport,
+        Command::ToggleChat,
         Command::OpenSettings,
         Command::ShowCommands,
         Command::RestartInSafeMode,
@@ -254,6 +257,7 @@ impl Command {
             Command::ShowMods => "Mods",
             Command::ShowPrivacyReport => "Privacy report",
             Command::ShowAllDownloads => "All downloads",
+            Command::ToggleChat => "Chat with Claude",
             Command::RestartInSafeMode => "Restart in safe mode",
         }
     }

@@ -17,6 +17,7 @@ mod blocking_figures;
 mod blocking_panel;
 mod browser;
 mod built_in_page;
+mod chat;
 mod cli;
 mod command_bar;
 mod context_menu;

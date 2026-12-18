@@ -115,6 +115,7 @@ use std::{
 };
 
 mod agent;
+mod chat;
 mod invoking;
 mod logins;
 mod spaces;
@@ -369,6 +370,8 @@ enum Keyboard {
     /// A question of the shell's own, which the user answers before
     /// anything else: about the spaces.
     Dialog,
+    /// The chat beside the page.
+    Chat,
 }
 
 /// A context menu, open where the user asked for it.
@@ -468,6 +471,8 @@ pub struct Shell {
     asking_to_forget: Option<Forgetting>,
     /// What is shown of the AI tools that act on the window.
     agent_ui: agent::AgentUi,
+    /// The chat with Claude beside the page.
+    chat_ui: chat::ChatUi,
     /// What the user is asked about the spaces, while it is up.
     spaces: spaces::SpaceQuestions,
     /// What the command bar lists, while it is open.
@@ -780,6 +785,7 @@ impl Shell {
             downloads_at_quit: DownloadsAtQuit::NotAsked,
             asking_to_forget: None,
             agent_ui: agent::AgentUi::default(),
+            chat_ui: chat::ChatUi::default(),
             bar: None,
             search_suggestions: SearchSuggestions::default(),
             focus_handle: cx.focus_handle(),
@@ -953,6 +959,10 @@ impl Shell {
                 self.show(BuiltIn::Mods);
             }
             Command::ShowPrivacyReport => self.show(BuiltIn::PrivacyReport),
+            Command::ToggleChat => {
+                self.bar = None;
+                self.toggle_chat(window, cx);
+            }
             Command::ShowAllDownloads => {
                 if self.tab_on(BuiltIn::Downloads).is_none() {
                     self.downloads_page.update(cx, DownloadsPage::reset);
@@ -1655,6 +1665,11 @@ impl Shell {
             PageEvent::TookKeyboard => {
                 self.answering = None;
                 self.typing = None;
+                // Nor in the chat.
+                if self.chat_ui.has_keys() {
+                    self.chat_ui.let_go_of_keys();
+                    self.keyboard = None;
+                }
                 // The page under a peek is looked at, not used: the keys
                 // go back to where they belong.
                 if self.session.peek_over(tab).is_some() {
@@ -2883,6 +2898,9 @@ impl Shell {
         if let (None, Some(_), Some(asking)) = (self.bar, self.answering, self.prompt_in_view()) {
             return Keyboard::Prompt(asking.tab);
         }
+        if self.bar.is_none() && self.chat_ui.has_keys() {
+            return Keyboard::Chat;
+        }
         // The peek over a tab has the keys, not the page under it.
         match (self.bar, self.session.in_view()) {
             (Some(_), _) => Keyboard::Bar,
@@ -2941,6 +2959,10 @@ impl Shell {
             Keyboard::Dialog => {
                 self.pages.take_keyboard();
                 self.spaces.take_keys(window, cx);
+            }
+            Keyboard::Chat => {
+                self.pages.take_keyboard();
+                self.give_chat_keys(window, cx);
             }
         }
         self.keyboard = Some(owner);
@@ -4259,12 +4281,14 @@ impl Render for Shell {
         let layout = if whole {
             div().flex().size_full().child(page)
         } else {
+            let chat = self.chat_column(window, cx);
             let page_row = div()
                 .flex()
                 .flex_1()
                 .min_h_0()
                 .when(frame.sidebar != Some(Side::Left), |row| row.child(gutter()))
                 .child(page)
+                .children(chat)
                 .when(frame.sidebar != Some(Side::Right), |row| {
                     row.child(gutter())
                 });

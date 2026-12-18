@@ -367,6 +367,7 @@ impl Keymap {
             "ctrl-alt-right",
             "ctrl-alt-left",
             "cmd-shift-l",
+            "cmd-e",
         ]
         .map(|chord| chord.parse().expect("the standard chords are well formed"))
         .to_vec();
@@ -393,6 +394,7 @@ impl Keymap {
             Chord::new("right", false, true, true),
             Chord::new("left", false, true, true),
             Chord::new("l", true, true, false),
+            Chord::new("e", true, false, false),
         ];
         keymap
     }
@@ -597,6 +599,7 @@ const MAC_KEYS: &[(&str, Command)] = &[
     ("ctrl-shift-a", Command::GoToPrompt),
     ("cmd-,", Command::OpenSettings),
     ("cmd-shift-l", Command::FillPassword),
+    ("cmd-e", Command::ToggleChat),
     ("escape", Command::ClosePeek),
     ("cmd-o", Command::KeepPeek),
 ];
@@ -655,6 +658,7 @@ const PC_KEYS: &[(&str, Command)] = &[
     ("ctrl-o", Command::KeepPeek),
     ("ctrl-,", Command::OpenSettings),
     ("ctrl-shift-l", Command::FillPassword),
+    ("ctrl-e", Command::ToggleChat),
 ];
 
 /// The user's own changes to which key runs which command, made in the
