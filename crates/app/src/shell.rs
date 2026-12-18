@@ -1036,7 +1036,7 @@ impl Shell {
         })
         .detach();
 
-        let command_bar = cx.new(|cx| CommandBar::new(shortcuts, window, cx));
+        let command_bar = cx.new(|cx| CommandBar::new(browser.downgrade(), shortcuts, window, cx));
         cx.subscribe_in(&command_bar, window, Self::bar_event)
             .detach();
         let shell = cx.weak_entity();
@@ -1086,7 +1086,8 @@ impl Shell {
         )
         .detach();
         let passwords = browser.read(cx).passwords().clone();
-        let passwords_page = cx.new(|cx| PasswordsPage::new(passwords, window, cx));
+        let passwords_page =
+            cx.new(|cx| PasswordsPage::new(passwords, browser.downgrade(), window, cx));
         let autofill = browser.read(cx).autofill().clone();
         let autofill_page = cx.new(|cx| AutofillPage::new(autofill, cx));
         let mods_page = cx.new(|cx| ModsPage::new(browser.clone(), window, cx));

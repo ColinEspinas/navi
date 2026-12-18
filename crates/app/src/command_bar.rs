@@ -65,6 +65,8 @@ pub enum CommandBarEvent {
 }
 
 pub struct CommandBar {
+    /// Where the icons of sites are kept, for the rows of pages.
+    browser: gpui::WeakEntity<crate::browser::Browser>,
     field: Entity<TextField>,
     listing: Listing,
     rows: Vec<Suggestion>,
@@ -112,6 +114,7 @@ impl CommandBar {
     }
 
     pub fn new(
+        browser: gpui::WeakEntity<crate::browser::Browser>,
         shortcuts: HashMap<Invocation, SharedString>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -122,6 +125,7 @@ impl CommandBar {
         })
         .detach();
         Self {
+            browser,
             field,
             listing: Listing::Places,
             rows: Vec::new(),
@@ -285,9 +289,26 @@ impl CommandBar {
                 },
             ),
         };
+        // A page's row shows its site's icon once one is known.
+        let page = match &self.rows[index] {
+            Suggestion::Go(Destination::Address(url))
+            | Suggestion::SwitchToTab { url, .. }
+            | Suggestion::PutInSplit { url, .. }
+            | Suggestion::Visited { url, .. }
+            | Suggestion::Reopen(Closed::Tab { url, .. }) => Some(url.as_str()),
+            _ => None,
+        };
+        let favicon = page.and_then(|url| {
+            let browser = self.browser.upgrade()?;
+            browser.read(cx).icons().get(address::site_of(url)).cloned()
+        });
+        let leading = match favicon {
+            Some(favicon) => crate::site_icons::mark(Some(favicon), 14., cx),
+            None => Icon::new(icon).size(px(14.)).into_any_element(),
+        };
         OptionRow::new(("suggestion", index), text)
             .height(ROW_HEIGHT)
-            .leading(Icon::new(icon).size(px(14.)))
+            .leading(leading)
             .description(description)
             // A command shows its chord.
             .when_some(shortcut, |row, keys| row.meta(Kbd::new(keys)))

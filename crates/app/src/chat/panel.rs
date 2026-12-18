@@ -1591,6 +1591,16 @@ impl Chat {
         }
         let colors = cx.theme().colors();
         let rows = self.offered.iter().enumerate().map(|(at, offered)| {
+            // A tab shows its site's icon once one is known.
+            let favicon = match offered {
+                Offered::Tab(tab) => self
+                    .browser
+                    .read(cx)
+                    .icons()
+                    .get(browser_core::address::site_of(&tab.url))
+                    .cloned(),
+                Offered::Prompt(_) => None,
+            };
             let (icon, name, aside) = match offered {
                 Offered::Tab(tab) => (
                     IconName::Globe,
@@ -1612,7 +1622,13 @@ impl Chat {
                 .cursor_pointer()
                 .when(at == self.highlighted, |row| row.bg(colors.hover))
                 .hover(move |row| row.bg(colors.hover))
-                .child(Icon::new(icon).size(px(13.)).color(colors.ink_3))
+                .child(match favicon {
+                    Some(favicon) => crate::site_icons::mark(Some(favicon), 13., cx),
+                    None => Icon::new(icon)
+                        .size(px(13.))
+                        .color(colors.ink_3)
+                        .into_any_element(),
+                })
                 .child(one_line().child(name))
                 .when(!aside.is_empty(), |row| {
                     row.child(

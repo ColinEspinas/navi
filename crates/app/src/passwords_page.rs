@@ -59,6 +59,8 @@ enum Confirm {
 
 pub struct PasswordsPage {
     passwords: Entity<Passwords>,
+    /// Where the icons of sites are kept, for the rows of logins.
+    browser: gpui::WeakEntity<crate::browser::Browser>,
     /// The settings, as the page was last drawn with them.
     settings: Settings,
     on_intent: Option<IntentHandler>,
@@ -71,7 +73,12 @@ pub struct PasswordsPage {
 }
 
 impl PasswordsPage {
-    pub fn new(passwords: Entity<Passwords>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        passwords: Entity<Passwords>,
+        browser: gpui::WeakEntity<crate::browser::Browser>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let search = cx.new(|cx| TextField::new(window, cx).placeholder("Search logins"));
         cx.subscribe(&search, |_, _, event, cx| match event {
             TextFieldEvent::Changed => cx.notify(),
@@ -83,6 +90,7 @@ impl PasswordsPage {
         cx.observe(&passwords, |_, _, cx| cx.notify()).detach();
         Self {
             passwords,
+            browser,
             settings: Settings::default(),
             on_intent: None,
             search,
@@ -468,6 +476,7 @@ impl PasswordsPage {
             };
         }
         let colors = cx.theme().colors();
+        let browser = self.browser.upgrade();
         let total = matching.len();
         let shown = total.min(SHOWN_AT_MOST);
         let rows = matching
@@ -504,11 +513,12 @@ impl PasswordsPage {
                         row.rounded_b(px(tokens::RADIUS_CARD))
                     })
                     .on_click(open)
-                    .child(
-                        Icon::new(IconName::Globe)
-                            .size(px(SITE_ICON))
-                            .color(colors.ink_3),
-                    )
+                    .child({
+                        let favicon = browser.as_ref().and_then(|browser| {
+                            browser.read(cx).icons().get(&entry.site()).cloned()
+                        });
+                        crate::site_icons::mark(favicon, SITE_ICON, cx)
+                    })
                     .child(
                         div()
                             .flex_1()
