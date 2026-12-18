@@ -140,6 +140,7 @@ mod invoking;
 mod live_folders;
 mod logins;
 mod mini;
+mod notes;
 mod put_aside;
 mod reader;
 mod restyle;
@@ -453,6 +454,8 @@ enum Keyboard {
     Dialog,
     /// The chat beside the page.
     Chat,
+    /// The notes beside the page.
+    Notes,
 }
 
 /// A context menu, open where the user asked for it.
@@ -571,6 +574,7 @@ pub struct Shell {
     agent_ui: agent::AgentUi,
     /// The chat with Claude beside the page.
     chat_ui: chat::ChatUi,
+    notes_ui: notes::NotesUi,
     /// What the user is asked about the spaces, while it is up.
     spaces: spaces::SpaceQuestions,
     folders: folders::FolderQuestions,
@@ -786,6 +790,10 @@ impl Shell {
             cx.notify();
         })
         .detach();
+        // The notes the panel and the strip show are written in every
+        // window.
+        let notes = browser.read(cx).notes().clone();
+        cx.observe(&notes, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&browser, |shell, browser, event, cx| match event {
             BrowserEvent::KeymapChanged => {
                 let shortcuts = shortcuts_of(browser.read(cx).keymap());
@@ -986,6 +994,7 @@ impl Shell {
             asking_to_forget: None,
             agent_ui: agent::AgentUi::default(),
             chat_ui: chat::ChatUi::default(),
+            notes_ui: notes::NotesUi::default(),
             bar: None,
             search_suggestions: SearchSuggestions::default(),
             focus_handle: cx.focus_handle(),
@@ -1229,6 +1238,24 @@ impl Shell {
             Command::ToggleChat => {
                 self.bar = None;
                 self.toggle_chat(window, cx);
+            }
+            Command::ToggleNotes => {
+                self.bar = None;
+                self.toggle_notes(window, cx);
+            }
+            Command::NewNote => {
+                self.bar = None;
+                self.new_note(window, cx);
+            }
+            Command::AddPageToNotes => {
+                self.bar = None;
+                if let Some(tab) = self.session.in_view_id() {
+                    return self.add_to_notes(tab, None, window, cx);
+                }
+            }
+            Command::ExportNotes => {
+                self.bar = None;
+                self.export_notes(cx);
             }
             Command::ShowAllDownloads => {
                 if self.tab_on(BuiltIn::Downloads).is_none() {
@@ -2088,9 +2115,10 @@ impl Shell {
             PageEvent::TookKeyboard => {
                 self.answering = None;
                 self.typing = None;
-                // Nor in the chat.
-                if self.chat_ui.has_keys() {
+                // Nor in the chat, nor in the notes.
+                if self.chat_ui.has_keys() || self.notes_ui.has_keys() {
                     self.chat_ui.let_go_of_keys();
+                    self.notes_ui.let_go_of_keys();
                     self.keyboard = None;
                 }
                 // The page under a peek is looked at, not used: the keys
@@ -3393,6 +3421,7 @@ impl Shell {
             // Offered by the menu of a live folder only.
             Action::Live(_) => {}
             Action::AddAsPanel => return self.add_web_panel_of(tab, window, cx),
+            Action::AddToNotes(quote) => return self.add_to_notes(tab, quote, window, cx),
             Action::InstallAsApp => return self.offer_install(tab, window, cx),
             // Offered by the menu of an app window only.
             Action::OpenAppInBrowser | Action::UninstallApp => {}
@@ -3449,6 +3478,9 @@ impl Shell {
         }
         if self.bar.is_none() && self.chat_ui.has_keys() {
             return Keyboard::Chat;
+        }
+        if self.bar.is_none() && self.notes_ui.has_keys() {
+            return Keyboard::Notes;
         }
         // The peek over a tab has the keys, not the page under it.
         match (self.bar, self.session.in_view()) {
@@ -3519,6 +3551,10 @@ impl Shell {
             Keyboard::Chat => {
                 self.pages.take_keyboard();
                 self.give_chat_keys(window, cx);
+            }
+            Keyboard::Notes => {
+                self.pages.take_keyboard();
+                self.give_notes_keys(window, cx);
             }
         }
         self.keyboard = Some(owner);
@@ -5023,6 +5059,7 @@ impl Render for Shell {
                 .child(self.mini_layout(page, window, cx))
         } else {
             let panel = self.web_panel_column(true, window, cx);
+            let notes = self.notes_column(true, window, cx);
             let chat = self.chat_column(window, cx);
             let strip = self.web_panel_strip(cx);
             let page_row = div()
@@ -5042,6 +5079,7 @@ impl Render for Shell {
                         .child(page),
                 )
                 .children(panel)
+                .children(notes)
                 .children(chat)
                 .children(strip)
                 .when(docked != Some(Side::Right), |row| row.child(gutter()));

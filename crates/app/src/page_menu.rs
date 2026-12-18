@@ -71,14 +71,24 @@ pub fn groups(pointed: &Pointed, here: Here, keymap: &Keymap) -> Vec<Vec<Item>> 
     }
     if let Some(field) = pointed.field {
         groups.push(edits(field));
-    } else if let Some(selection) = pointed.selection.as_deref().map(one_line) {
-        groups.push(vec![
+    } else if let Some(selected) = pointed.selection.as_deref() {
+        let selection = one_line(selected);
+        let mut items = vec![
             Item::new("Copy", Action::Edit(Edit::Copy)).keys(held("c")),
             Item::new(
                 format!("Search for \u{201c}{}\u{201d}", shortened(&selection)),
                 Action::Search(selection.clone()),
             ),
-        ]);
+        ];
+        // The quote keeps its lines. A peek's page is not the tab's: what
+        // is added is the tab's own.
+        if !here.in_peek {
+            items.push(Item::new(
+                "Add to notes",
+                Action::AddToNotes(Some(selected.to_string())),
+            ));
+        }
+        groups.push(items);
     }
     if groups.is_empty() {
         let run = |command: Command| {
@@ -90,6 +100,12 @@ pub fn groups(pointed: &Pointed, here: Here, keymap: &Keymap) -> Vec<Vec<Item>> 
             run(Command::Reload),
             run(Command::Print),
         ]);
+        if !here.in_peek {
+            groups.push(vec![
+                Item::new("Add page to notes", Action::AddToNotes(None))
+                    .keys(shortcut(keymap, Command::AddPageToNotes)),
+            ]);
+        }
     }
     groups.push(vec![Item::new("Inspect", Action::Inspect(pointed.at))]);
     groups
@@ -249,8 +265,13 @@ mod tests {
         let groups = groups(&pointed(), here, &Keymap::standard());
         assert_eq!(
             labels(&groups),
-            [vec!["Back", "Forward", "Reload", "Print"], vec!["Inspect"]]
+            [
+                vec!["Back", "Forward", "Reload", "Print"],
+                vec!["Add page to notes"],
+                vec!["Inspect"]
+            ]
         );
+        assert_eq!(groups[1][0].action, Action::AddToNotes(None));
         let enabled: Vec<bool> = groups[0].iter().map(|item| item.enabled).collect();
         assert_eq!(enabled, [true, false, true, true]);
         // As the keymap has it for this system's keyboard.
@@ -320,13 +341,42 @@ mod tests {
             labels(&groups)[0],
             [
                 "Copy",
-                "Search for \u{201c}the quick brown fox jump\u{2026}\u{201d}"
+                "Search for \u{201c}the quick brown fox jump\u{2026}\u{201d}",
+                "Add to notes"
             ]
         );
         assert_eq!(
             groups[0][1].action,
             Action::Search("the quick brown fox jumps over the lazy dog".into())
         );
+        // The quote keeps its lines.
+        assert_eq!(
+            groups[0][2].action,
+            Action::AddToNotes(Some(
+                "the quick brown\n  fox jumps over the lazy dog".into()
+            ))
+        );
+    }
+
+    #[test]
+    fn a_peek_adds_nothing_to_the_notes() {
+        let here = Here {
+            in_peek: true,
+            ..Here::default()
+        };
+        let selected = Pointed {
+            selection: Some("words".into()),
+            ..pointed()
+        };
+        for pointed in [pointed(), selected] {
+            let groups = groups(&pointed, here, &Keymap::standard());
+            assert!(
+                groups
+                    .iter()
+                    .flatten()
+                    .all(|item| !matches!(item.action, Action::AddToNotes(_)))
+            );
+        }
     }
 
     #[test]

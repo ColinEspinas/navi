@@ -471,6 +471,7 @@ impl Keymap {
             "cmd-shift-m",
             "cmd-e",
             "cmd-shift-s",
+            "cmd-shift-o",
         ]
         .map(|chord| chord.parse().expect("the standard chords are well formed"))
         .to_vec();
@@ -500,6 +501,7 @@ impl Keymap {
             Chord::new("m", true, true, false),
             Chord::new("e", true, false, false),
             Chord::new("s", true, true, false),
+            Chord::new("o", true, true, false),
         ];
         keymap
     }
@@ -745,6 +747,7 @@ const MAC_KEYS: &[(&str, Command)] = &[
     ("cmd-,", Command::OpenSettings),
     ("cmd-shift-l", Command::FillPassword),
     ("cmd-e", Command::ToggleChat),
+    ("cmd-shift-o", Command::ToggleNotes),
     ("cmd-alt-r", Command::ReaderView),
     ("escape", Command::ClosePeek),
     ("cmd-o", Command::KeepPeek),
@@ -808,6 +811,7 @@ const PC_KEYS: &[(&str, Command)] = &[
     ("ctrl-,", Command::OpenSettings),
     ("ctrl-shift-l", Command::FillPassword),
     ("ctrl-e", Command::ToggleChat),
+    ("ctrl-shift-o", Command::ToggleNotes),
     ("alt-shift-r", Command::ReaderView),
 ];
 
@@ -1402,6 +1406,11 @@ mod tests {
         Command::SaveSession,
         Command::OpenSession,
         Command::ShowSessions,
+        // The notes have their key; what is done in them is done from
+        // their panel, the page's menu or the command bar.
+        Command::NewNote,
+        Command::AddPageToNotes,
+        Command::ExportNotes,
     ];
 
     #[test]

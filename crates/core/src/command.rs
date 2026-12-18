@@ -211,6 +211,14 @@ pub enum Command {
     OpenSession,
     /// Shows the saved sessions, on a page of their own.
     ShowSessions,
+    /// Opens the notes beside the page, or puts them away.
+    ToggleNotes,
+    /// Opens the notes beside the page on a new note, ready to be typed in.
+    NewNote,
+    /// Adds a link to the page in view to the note open, or to a new note.
+    AddPageToNotes,
+    /// Writes every note in one Markdown file in the downloads folder.
+    ExportNotes,
 }
 
 /// What a command acts on, as the commands are sorted where they are all
@@ -325,6 +333,10 @@ impl Command {
         Command::ShowPrivacyReport,
         Command::ToggleChat,
         Command::AddWebPanel,
+        Command::ToggleNotes,
+        Command::NewNote,
+        Command::AddPageToNotes,
+        Command::ExportNotes,
         Command::InstallSiteAsApp,
         Command::ShowApps,
         Command::OpenSettings,
@@ -369,9 +381,12 @@ impl Command {
             | ZoomOut | ResetZoom | Print | CapturePage | ShareQrCode | FindInPage | FindNext
             | FindPrevious | ReaderView | TranslatePage | RestyleSite | PictureInPicture
             | FillPassword | GoToPrompt | ViewSource | ToggleBlocking | ShowBlocking
-            | ShowSiteSettings | ForgetSite | InstallSiteAsApp | AddWebPanel => CommandGroup::Page,
+            | ShowSiteSettings | ForgetSite | InstallSiteAsApp | AddWebPanel | AddPageToNotes => {
+                CommandGroup::Page
+            }
             NewPrivateWindow | NewMiniWindow | OpenInSpace | SplitView | UnsplitView
             | ToggleSidebar | ToggleFullScreen | ToggleChat | ShowCommands => CommandGroup::Window,
+            ToggleNotes | NewNote | ExportNotes => CommandGroup::Tools,
             // What is left opens a page or a panel of the browser's own.
             _ => CommandGroup::Tools,
         }
@@ -465,6 +480,10 @@ impl Command {
             Command::SaveSession => "Save tabs as session…",
             Command::OpenSession => "Open session…",
             Command::ShowSessions => "Saved sessions",
+            Command::ToggleNotes => "Notes",
+            Command::NewNote => "New note",
+            Command::AddPageToNotes => "Add page to notes",
+            Command::ExportNotes => "Export notes",
         }
     }
 }

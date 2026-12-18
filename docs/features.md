@@ -193,6 +193,30 @@ version see the [README](../README.md); for how it is built, see
   sign-ins) is refused. The panels are kept in the profile, and the chat
   with Claude opens beside an open panel. A private window and a mini
   window show none.
+- Notes: plain text written beside the page, kept in the profile and the
+  same in every space and window. The notes button stands first in the
+  panels' strip (it shows once there is a note or a panel), and `Ctrl+Shift+O`
+  (`Cmd+Shift+O` on macOS), "Notes" in the command bar, opens and puts
+  away the notes in the column the web panels use, at their width; one of
+  the two is open at a time, and the chat with Claude opens beside them.
+  The list has a search field (every word typed, in a note's text or its
+  page's title or address) and the notes edited last first, each with its
+  first line as title, a few words of the rest, when it was edited and the
+  site it was taken on. "New note" (the pencil, or the command bar) opens
+  an empty one, kept from its first letter; a note emptied is not kept.
+  Light Markdown (`#` headings, `-` lists, `>` quotes, links) is written
+  as text and shown plain in the list. What is typed is saved within half a
+  second. "Add to notes", in the menu of a selection, puts the text quoted,
+  with a link to the page, into the note open in the column, or into a new
+  one; "Add page to notes", in the page's menu and the command bar, puts a
+  link to the page the same way. A link in a note opens in a new tab when
+  pressed with `Ctrl` (`Cmd` on macOS) held, or from the chips under the
+  note, which name the sites linked to; with `Shift` held it is peeked at
+  instead. Delete (the bin) offers **Undo** in the list for ten seconds.
+  "Export notes" (the arrow in the list's head, or the command bar) writes
+  every note in one Markdown file to the downloads folder. Clearing
+  browsing data leaves the notes as they are. A mini window shows none,
+  and its menus add nothing to the notes.
 - Separate spaces: the card of a space (new, or its mark's "Rename space")
   has a switch, "Separate sign-ins": what sites store for that space's tabs
   (cookies, site data, the cache) is then its own, so a site can be signed

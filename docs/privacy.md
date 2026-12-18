@@ -129,6 +129,25 @@ reader. The folders, their feeds, the posts listed and which were read are
 kept in the profile's `session.json`, with the space; a private window has
 no live folder and fetches nothing for one.
 
+## Notes
+
+The notes are kept in the profile, in `notes.json`, on this computer only:
+nothing of them is sent anywhere, and they are the same in every space.
+Each is written whole to a file beside it, then put in its place, within
+half a second of the last change and when the browser quits; a file that
+cannot be read is set aside as `notes.json.damaged` (`.damaged-2` and
+on when that name is taken) and the notes start empty; one that cannot even
+be moved is never written over. Nothing goes into a note unless the user puts it there: "Add to
+notes" and "Add page to notes" keep the text chosen and the page's title
+and address, and nothing is taken from pages on its own. A private window
+shows the notes as any window does, and a private tab's text or page can
+be added to them, as the user asks it; what is added stays once the
+private tabs are gone, as a file saved from one does. Clearing browsing
+data does not touch the notes, nor does clear on quit; a note goes when
+the user deletes it. "Export notes" writes a copy in the downloads folder,
+which stays there. The AI tools that drive the browser have no command that
+reads or writes the notes.
+
 ## What sites store, and where
 
 Every page keeps what sites store (cookies, local storage, IndexedDB, the
@@ -215,6 +234,8 @@ What each choice deletes, over the range:
   microphone, the location, notifications and the rest, and the engine's
   own answers for those sites, in every storage. A decision kept by a
   version that did not note when it was made goes only for all time.
+
+The notes are not among the choices: clearing leaves them as they are.
 
 What a ranged clearing leaves, then: the site data of an origin neither
 visited in the range nor among the cookies deleted (a site stored something

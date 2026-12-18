@@ -430,5 +430,9 @@ fn command_icon(command: Command) -> IconName {
         Command::SaveSession | Command::OpenSession | Command::ShowSessions => {
             IconName::BookmarkSimple
         }
+        Command::ToggleNotes => IconName::Notepad,
+        Command::NewNote => IconName::NotePencil,
+        Command::AddPageToNotes => IconName::NotePencil,
+        Command::ExportNotes => IconName::UploadSimple,
     }
 }

@@ -143,6 +143,8 @@ impl Shell {
             return;
         };
         self.hide_web_panel(cx);
+        // One panel at a time beside the page.
+        self.put_notes_away(cx);
         let page = match self.web_panels.pages.get_mut(&id) {
             Some(page) => {
                 page.hidden_since = None;
@@ -156,7 +158,7 @@ impl Shell {
     }
 
     /// Puts the panel that is open away: its page stays, out of sight.
-    fn hide_web_panel(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn hide_web_panel(&mut self, cx: &mut Context<Self>) {
         if let Some(open) = self.web_panels.open.take()
             && let Some(page) = self.web_panels.pages.get_mut(&open)
         {
@@ -860,15 +862,18 @@ impl Shell {
         }
     }
 
-    /// The strip of the panels' icons, on the right of the page: one to
-    /// open each, and one that adds the site in view. `None` with no panel,
-    /// or in a window that shows none.
+    /// The strip of the panels' icons, on the right of the page: the
+    /// notes', one to open each panel, and one that adds the site in view.
+    /// `None` with neither panels nor notes to show.
     pub(super) fn web_panel_strip(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let with_panels =
+            !self.browser.read(cx).settings().web_panels.is_empty() && self.shows_web_panels();
+        let notes = self.notes_tile(with_panels, cx);
+        if !with_panels {
+            return notes.map(|notes| self.panel_strip(Some(notes), Vec::new(), None, cx));
+        }
         let shared = self.browser.read(cx);
         let panels = &shared.settings().web_panels;
-        if panels.is_empty() || !self.shows_web_panels() {
-            return None;
-        }
         let colors = cx.theme().colors();
         let shell = cx.weak_entity();
         let under_menu = self.menu.is_some();
@@ -917,20 +922,31 @@ impl Shell {
             .on_click(move |_, window, cx| {
                 let _ = shell.update(cx, |shell, cx| shell.run(Command::AddWebPanel, window, cx));
             });
-        Some(
-            div()
-                .flex()
-                .flex_col()
-                .flex_none()
-                .items_end()
-                .gap(px(INSET))
-                .w(px(STRIP))
-                .h_full()
-                .bg(crate::material::canvas(cx))
-                .children(tiles)
-                .child(add)
-                .into_any_element(),
-        )
+        Some(self.panel_strip(notes, tiles, Some(add.into_any_element()), cx))
+    }
+
+    /// The strip itself: the notes' button, then the panels', then the one
+    /// that adds a panel.
+    fn panel_strip(
+        &self,
+        notes: Option<AnyElement>,
+        tiles: Vec<AnyElement>,
+        add: Option<AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .items_end()
+            .gap(px(INSET))
+            .w(px(STRIP))
+            .h_full()
+            .bg(crate::material::canvas(cx))
+            .children(notes)
+            .children(tiles)
+            .children(add)
+            .into_any_element()
     }
 }
 
