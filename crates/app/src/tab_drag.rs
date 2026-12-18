@@ -1260,11 +1260,19 @@ impl TabDrag {
         .on_mouse_up_out(MouseButton::Left, {
             let kept = self.kept.clone();
             move |_, window, cx| {
-                if in_progress(cx) {
+                // Let go over another place that takes tabs, a space's mark
+                // or a pane, it is that place's: the list lets it be, and
+                // does not first take it out of its split, as it would a tab
+                // let go beside the list.
+                let taken_elsewhere = cx
+                    .try_global::<OverTaker>()
+                    .is_some_and(|over| over.0.is_some());
+                if in_progress(cx) && !taken_elsewhere {
                     let_go(window, cx);
                 } else {
                     // The drag was ended before the button was let go, by
-                    // Escape: letting go asks for nothing more.
+                    // Escape, or the tab is taken elsewhere: letting go asks
+                    // for nothing more here.
                     kept.update(cx, |kept, _| kept.held = None);
                 }
             }
