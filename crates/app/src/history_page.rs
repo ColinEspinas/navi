@@ -6,6 +6,7 @@
 //! it tells the shell what the user asked for.
 
 use crate::built_in_page::{COLUMN_MARGIN, COLUMN_WIDTH};
+use crate::site_icons::SiteIcons;
 use browser_core::{
     History, address,
     calendar::{Clock, Period},
@@ -21,7 +22,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, StyledImage as _, WeakEntity, Window, div, img,
     px,
 };
-use std::{collections::HashMap, rc::Rc, sync::Arc};
+use std::{rc::Rc, sync::Arc};
 
 /// The measure of the column: wide enough for a title beside its site.
 const PERIOD_WIDTH: f32 = 176.;
@@ -47,7 +48,7 @@ pub struct HistoryPage {
     history: History,
     /// Which state of the shell's history and icons this page copied.
     revision: Option<u64>,
-    icons: HashMap<String, Arc<Image>>,
+    icons: SiteIcons,
     clock: Clock,
     /// The rows the table shows: what of the history is left once narrowed.
     rows: Rc<[Row]>,
@@ -75,7 +76,7 @@ impl HistoryPage {
             period: Period::default(),
             history: History::new(),
             revision: None,
-            icons: HashMap::new(),
+            icons: SiteIcons::default(),
             clock,
             rows: Rc::new([]),
         }
@@ -87,7 +88,7 @@ impl HistoryPage {
     pub fn show(
         &mut self,
         history: &History,
-        icons: &HashMap<String, Arc<Image>>,
+        icons: &SiteIcons,
         revision: u64,
         clock: Clock,
         cx: &mut Context<Self>,

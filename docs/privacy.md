@@ -166,8 +166,11 @@ What each choice deletes, over the range:
 
 - History: the visited pages last visited in the range, whole, with their
   visits and how often they were typed, which is what the address field
-  completes from; the archived tabs closed in the range. All time empties
-  both.
+  completes from; the archived tabs closed in the range; and the kept icons
+  of the sites of those pages and tabs, even a site also visited before the
+  range (when its icon was last used would tell when it was visited). All
+  time empties all three. The icons already shown in open windows stay
+  until the browser quits.
 - Cookies and site data: in each storage, the cookies made in the range (by
   their creation date; all of them for all time), and the site data of the
   origins found, of every kind Chromium's `Storage.clearDataForOrigin`
@@ -201,9 +204,9 @@ for or after 20 seconds.
 
 "Forget this site" (the command bar, a history row's menu, the site
 settings card) asks first, then forgets a site (its host without `www.`,
-with its subdomains): its pages in the history and the archive, its
-permissions and other site settings, and in every storage, private pages'
-included, all its cookies and every kind of its site data
+with its subdomains): its pages in the history and the archive, its kept
+icon, its permissions and other site settings, and in every storage,
+private pages' included, all its cookies and every kind of its site data
 (`http://` and `https://`, with and without `www.`). "Clear site data"
 in the site settings card does the same for what the site stored only.
 
@@ -269,6 +272,16 @@ What is not covered, and what it costs:
   page forgets one or all of them, and clearing the history empties it
   too. It stays on the machine. For the archive to close tabs, the session
   keeps when each tab was last seen.
+- Site icons: the icon a page reports is kept in `<profile>/icons`, one
+  PNG of 64 pixels at most per site, named after the site (its host
+  without `www.`), so that pinned tabs, favorites, web panels and the
+  new-tab page show it at the next start before any page loads. Only web
+  pages' icons are kept, never a private tab's or a private window's. It
+  holds 2,000 icons at most, those used least recently going first (a
+  file's modification time is when it was last written or shown), which
+  tells, like the history, which sites were visited and roughly when.
+  Clearing the history deletes them (see above), and so do clear on quit
+  and "Forget this site". It stays on the machine.
 - Sites are told the languages listed in the system, which tells them a
   little of who reads: the settings can have every site told English
   instead. Either way a page's scripts are told the same as its server.

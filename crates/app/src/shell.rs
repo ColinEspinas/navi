@@ -2002,9 +2002,6 @@ impl Shell {
                 self.session.update(tab, PageUpdate::Progress(progress))
             }
             PageEvent::LinkHovered(link) => self.link_hovered(tab, link, window, cx),
-            // The icons are shown wherever their site is named: that of a
-            // site seen in a private tab alone would tell of it.
-            PageEvent::Icon(_) if private => {}
             PageEvent::Icon(png) => {
                 // When too many are kept, those of the sites of this
                 // window's tabs stay.
@@ -2014,7 +2011,7 @@ impl Shell {
                     .map(|tab| address::site_of(tab.url()))
                     .collect();
                 self.browser.update(cx, |browser, cx| {
-                    browser.remember_icon(address::site_of(&url), png, open, cx);
+                    browser.remember_icon(&url, png, private, open, cx);
                     cx.notify();
                 });
             }

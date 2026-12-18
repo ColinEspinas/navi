@@ -365,9 +365,9 @@ impl Shell {
                     .map(|tab| address::site_of(tab.url()))
                     .chain([site.as_str()])
                     .collect();
-                let png = png.clone();
+                let (url, png) = (panel.url.clone(), png.clone());
                 self.browser.update(cx, |browser, cx| {
-                    browser.remember_icon(&site, png, open, cx);
+                    browser.remember_icon(&url, png, false, open, cx);
                     cx.notify();
                 });
             }
