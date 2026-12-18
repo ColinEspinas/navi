@@ -15,7 +15,7 @@ mod discovery;
 mod text;
 mod xml;
 
-pub use discovery::feeds_in_page;
+pub use discovery::{feeds_in_page, icon_in_page};
 use std::fmt;
 
 /// What a feed says of itself and of its items.
@@ -25,6 +25,10 @@ pub struct Feed {
     pub title: String,
     /// The address of the site it is the feed of, when it says.
     pub site: Option<String>,
+    /// The address of the icon it names for its site, when it names one:
+    /// an Atom feed's `icon`, an RSS channel's `image`, a JSON Feed's
+    /// `favicon` or else its `icon`.
+    pub icon: Option<String>,
     /// Its items, in the order the feed has them.
     pub entries: Vec<Entry>,
 }
@@ -78,6 +82,12 @@ pub fn parse(body: &[u8], address: &str) -> Result<Feed, FeedError> {
 /// names in its head: see [`feeds_in_page`].
 pub fn feeds_in(body: &[u8], address: &str) -> Vec<String> {
     feeds_in_page(&decoded(body), address)
+}
+
+/// The address of the icon the page `body`, fetched from `address`, names
+/// in its head: see [`icon_in_page`].
+pub fn icon_in(body: &[u8], address: &str) -> Option<String> {
+    icon_in_page(&decoded(body), address)
 }
 
 /// `body` as text. UTF-8 most often; a document that is not, and says it
@@ -220,6 +230,10 @@ fn json_feed(document: &str, address: &str) -> Result<Feed, FeedError> {
             .map(|title| text::plain(&title))
             .unwrap_or_default(),
         site: string(&value, "home_page_url").and_then(|site| resolve(&base, &site)),
+        // The favicon is the small one, made for a list.
+        icon: string(&value, "favicon")
+            .or_else(|| string(&value, "icon"))
+            .and_then(|icon| resolve(&base, &icon)),
         entries,
     })
 }
@@ -487,5 +501,35 @@ mod tests {
         );
         // A page is not a feed.
         assert_eq!(parse(page, ADDRESS), Err(FeedError::NotAFeed));
+        let page = br#"<head><link rel="icon" href="/favicon.png"></head>"#;
+        assert_eq!(
+            icon_in(page, "https://blog.example/").as_deref(),
+            Some("https://blog.example/favicon.png")
+        );
+    }
+
+    #[test]
+    fn the_icon_a_feed_names_is_read() {
+        let rss = read(
+            r#"<rss version="2.0"><channel><title>T</title>
+              <image><url>/logo.png</url><title>T</title><link>https://blog.example/</link></image>
+            </channel></rss>"#,
+        );
+        assert_eq!(rss.icon.as_deref(), Some("https://blog.example/logo.png"));
+        let atom = read(
+            r#"<feed xmlns="http://www.w3.org/2005/Atom"><title>T</title>
+              <logo>/wide.png</logo><icon>/square.png</icon></feed>"#,
+        );
+        assert_eq!(
+            atom.icon.as_deref(),
+            Some("https://blog.example/square.png")
+        );
+        let json = read(
+            r#"{ "version": "https://jsonfeed.org/version/1.1", "title": "T",
+                 "icon": "/big.png", "favicon": "/small.png", "items": [] }"#,
+        );
+        assert_eq!(json.icon.as_deref(), Some("https://blog.example/small.png"));
+        let bare = read(r#"<feed xmlns="http://www.w3.org/2005/Atom"><title>T</title></feed>"#);
+        assert_eq!(bare.icon, None);
     }
 }

@@ -1,13 +1,19 @@
-//! Finding a site's feeds from its page.
+//! Finding a site's feeds, and its icon, from its page.
 //!
 //! A site names its feeds in the head of its pages, as
 //! `<link rel="alternate" type="application/rss+xml" href="/feed">`. The
 //! user may give the address of the site rather than of its feed: its page
 //! is then read up to the end of its head, the links that name a feed are
 //! taken in their order, and their addresses resolved against the page's,
-//! or its `<base>`'s.
+//! or its `<base>`'s. Its icon is named there too, as
+//! `<link rel="icon" href="/favicon.png">`: for a site that has none at
+//! `/favicon.ico`.
 
 use super::text;
+
+/// The side of an icon, in pixels, a row of a list is best drawn from:
+/// twice its own, for a screen of two pixels to the point.
+const ICON_SIDE: u32 = 32;
 
 /// The types of document a link names a feed by. Plain JSON is not one:
 /// WordPress names its API's pages that way.
@@ -94,11 +100,36 @@ fn after_raw<'a>(rest: &'a str, name: &str) -> &'a str {
     }
 }
 
-/// The addresses of the feeds the page at `address` names in its head, in
-/// their order, each once. Only web addresses are taken.
-pub fn feeds_in_page(html: &str, address: &str) -> Vec<String> {
+/// A link of the head of a page: its tag, and its address resolved
+/// against the page's, or its `<base>`'s, when it is a web address.
+struct Link {
+    tag: Tag,
+    url: String,
+}
+
+impl Link {
+    /// Whether one of the words of its `rel` is `word`.
+    fn is(&self, word: &str) -> bool {
+        self.tag.attribute("rel").is_some_and(|rel| {
+            rel.split_ascii_whitespace()
+                .any(|each| each.eq_ignore_ascii_case(word))
+        })
+    }
+
+    /// Its `type`, in lower case, without its parameters.
+    fn kind(&self) -> Option<String> {
+        let kind = self.tag.attribute("type")?;
+        kind.split(';')
+            .next()
+            .map(|kind| kind.trim().to_ascii_lowercase())
+    }
+}
+
+/// The links the head of the page at `address` has, in their order, that
+/// lead to web addresses.
+fn links_in_head(html: &str, address: &str) -> Vec<Link> {
     let mut base = address.to_string();
-    let mut found: Vec<String> = Vec::new();
+    let mut found = Vec::new();
     let mut rest = html;
     while let Some(at) = rest.find('<') {
         rest = &rest[at + 1..];
@@ -128,34 +159,69 @@ pub fn feeds_in_page(html: &str, address: &str) -> Vec<String> {
                 }
             }
             "link" => {
-                let alternate = tag.attribute("rel").is_some_and(|rel| {
-                    rel.split_ascii_whitespace()
-                        .any(|word| word.eq_ignore_ascii_case("alternate"))
-                });
-                let kind = tag
-                    .attribute("type")
-                    .map(|kind| kind.trim().to_ascii_lowercase());
-                let feed = kind.is_some_and(|kind| {
-                    FEED_TYPES.iter().any(|feed| {
-                        kind.split(';')
-                            .next()
-                            .is_some_and(|kind| kind.trim() == *feed)
-                    })
-                });
                 let href = tag.attribute("href").map(str::trim).unwrap_or("");
-                if alternate
-                    && feed
-                    && !href.is_empty()
+                if !href.is_empty()
                     && let Some(url) = super::resolve(&base, href)
-                    && !found.contains(&url)
                 {
-                    found.push(url);
+                    found.push(Link { tag, url });
                 }
             }
             _ => {}
         }
     }
     found
+}
+
+/// The addresses of the feeds the page at `address` names in its head, in
+/// their order, each once. Only web addresses are taken.
+pub fn feeds_in_page(html: &str, address: &str) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for link in links_in_head(html, address) {
+        let feed = link
+            .kind()
+            .is_some_and(|kind| FEED_TYPES.contains(&kind.as_str()));
+        if link.is("alternate") && feed && !found.contains(&link.url) {
+            found.push(link.url);
+        }
+    }
+    found
+}
+
+/// The address of the icon the page at `address` names in its head, for a
+/// row of a list: of its `icon` links, a picture nearest
+/// [`ICON_SIDE`] pixels and no smaller when it says its sizes, else the
+/// first that says none, else a drawing (SVG); the icon made for a phone's
+/// home screen when it names no other. Only a web address is taken.
+pub fn icon_in_page(html: &str, address: &str) -> Option<String> {
+    let links = links_in_head(html, address);
+    let icons = links.iter().filter(|link| link.is("icon"));
+    // What an icon is worth: the lower, the better.
+    let worth = |link: &Link| -> u32 {
+        let svg = link.kind().as_deref() == Some("image/svg+xml")
+            || link.url.to_ascii_lowercase().ends_with(".svg");
+        if svg {
+            return 3_000;
+        }
+        let side = link.tag.attribute("sizes").and_then(|sizes| {
+            sizes
+                .split_ascii_whitespace()
+                .filter_map(|size| {
+                    let (width, _) = size.split_once(['x', 'X'])?;
+                    width.parse::<u32>().ok()
+                })
+                .max()
+        });
+        match side {
+            Some(side) if side >= ICON_SIDE => side - ICON_SIDE,
+            // Smaller than the row draws it: blurred, kept for want of better.
+            Some(side) => 1_000 + ICON_SIDE - side,
+            None => 500,
+        }
+    };
+    icons
+        .min_by_key(|link| worth(link))
+        .or_else(|| links.iter().find(|link| link.is("apple-touch-icon")))
+        .map(|link| link.url.clone())
 }
 
 #[cfg(test)]
@@ -207,6 +273,40 @@ mod tests {
             feeds_in_page(page, "https://blog.example/"),
             ["https://blog.example/real"]
         );
+    }
+
+    #[test]
+    fn the_icon_a_head_names_is_the_one_best_for_a_row() {
+        // As blog.rust-lang.org names its own.
+        let page = r##"<head>
+            <link rel="apple-touch-icon" sizes="180x180" href="/images/apple-touch-icon.png">
+            <link rel="icon" type="image/png" sizes="16x16" href="/images/favicon-16x16.png">
+            <link rel="icon" type="image/png" sizes="32x32" href="/images/favicon-32x32.png">
+            <link rel="icon" type="image/svg+xml" href="/images/favicon.svg">
+            <link rel="mask-icon" href="/images/safari-pinned-tab.svg" color="#5bbad5">
+            </head>"##;
+        assert_eq!(
+            icon_in_page(page, "https://blog.example/").as_deref(),
+            Some("https://blog.example/images/favicon-32x32.png")
+        );
+        // One that says no size is taken over a drawing, and an old
+        // "shortcut icon" is an icon.
+        let page = r#"<head><link rel="icon" href="/i.svg">
+            <link rel="shortcut icon" href="/favicon.png"></head>"#;
+        assert_eq!(
+            icon_in_page(page, "https://blog.example/").as_deref(),
+            Some("https://blog.example/favicon.png")
+        );
+        // The phone's icon, for want of any other.
+        let page = r#"<head><link rel="apple-touch-icon" href="/touch.png"></head>
+            <body><link rel="icon" href="/not-in-head.png"></body>"#;
+        assert_eq!(
+            icon_in_page(page, "https://blog.example/").as_deref(),
+            Some("https://blog.example/touch.png")
+        );
+        assert_eq!(icon_in_page("<head></head>", "https://blog.example/"), None);
+        let page = r#"<head><link rel="icon" href="data:image/png;base64,AAAA"></head>"#;
+        assert_eq!(icon_in_page(page, "https://blog.example/"), None);
     }
 
     #[test]

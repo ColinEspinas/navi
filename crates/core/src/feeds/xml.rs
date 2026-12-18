@@ -280,6 +280,10 @@ fn rss<'a>(channel: &Element, items: impl Iterator<Item = &'a Element>, address:
             .map(text::plain)
             .unwrap_or_default(),
         site,
+        icon: channel
+            .child("image")
+            .and_then(|image| image.text_of("url"))
+            .and_then(|url| super::resolve(address, url)),
         entries,
     }
 }
@@ -356,6 +360,10 @@ fn atom(feed: &Element, address: &str) -> Feed {
     Feed {
         title: feed.child("title").map(atom_text).unwrap_or_default(),
         site: atom_alternate(feed, &base),
+        // Its icon is square, made for a list; its logo is wide.
+        icon: feed
+            .child("icon")
+            .and_then(|icon| super::resolve(&based(icon, &base), icon.text.trim())),
         entries,
     }
 }

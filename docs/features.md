@@ -90,9 +90,14 @@ version see the [README](../README.md); for how it is built, see
   (`browser_core::feeds`), with their CDATA, entities, relative links and
   loosely written dates. The folder lists the newest 10 posts (5 or 25 by
   choice) over the pinned tabs, as rows like asleep tabs: the post's title,
-  the icon of its site, and a dot while it is unread. A click opens the post
-  in a new tab of the space, at the end, and marks it read; a middle click
-  opens it behind. A closed folder shows a dot when it holds unread posts.
+  the icon of its site, and a dot while it is unread. A site no page gave
+  an icon for has one fetched, once a run and without cookies: its
+  `/favicon.ico`, else the icon its feed names (Atom `icon`, RSS `image`,
+  JSON Feed `favicon` or `icon`), else the one its home page names in its
+  head; a picture is then kept in the profile as a page's icon is. A click
+  opens the post in a new tab of the space, at the end, and marks it read;
+  a middle click opens it behind. A closed folder shows a dot when it holds
+  unread posts.
   Its menu: "Mark all as read", "Refresh", "Edit feed" (its name, address,
   how often it is fetched and how many posts it lists), "Delete". The feeds
   are fetched a few seconds after the window opens when they are due, and

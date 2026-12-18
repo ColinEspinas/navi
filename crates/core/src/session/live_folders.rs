@@ -105,6 +105,9 @@ pub struct LiveFolder {
     feed: String,
     /// The address of the site it is the feed of.
     site: String,
+    /// The address of the icon its feed names for the site, if it names
+    /// one.
+    icon: Option<String>,
     every: RefreshEvery,
     /// How many items it lists.
     count: usize,
@@ -139,6 +142,12 @@ impl LiveFolder {
     /// The address of the site the feed is of: its icon is the items'.
     pub fn site(&self) -> &str {
         &self.site
+    }
+
+    /// The address of the icon its feed names for its site: the one to
+    /// fetch when the site has none of its own.
+    pub fn icon(&self) -> Option<&str> {
+        self.icon.as_deref()
     }
 
     pub fn every(&self) -> RefreshEvery {
@@ -221,6 +230,7 @@ impl LiveFolder {
             name: self.name.clone(),
             feed: self.feed.clone(),
             site: self.site.clone(),
+            icon: self.icon.clone(),
             every: self.every,
             count: self.count,
             open: self.open,
@@ -249,6 +259,8 @@ pub struct LiveFolderSnapshot {
     pub feed: String,
     #[serde(default)]
     pub site: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     #[serde(default)]
     pub every: RefreshEvery,
     #[serde(default = "shown_count")]
@@ -353,6 +365,7 @@ impl Session {
             name: String::new(),
             feed: address.to_string(),
             site: address.to_string(),
+            icon: None,
             every: RefreshEvery::default(),
             count: SHOWN,
             open: true,
@@ -406,6 +419,7 @@ impl Session {
         if !change.feed.trim().is_empty() && change.feed.trim() != folder.feed {
             folder.feed = change.feed.trim().to_string();
             folder.site = folder.feed.clone();
+            folder.icon = None;
             folder.items.clear();
             folder.read_before.clear();
             forget_fetch(folder);
@@ -466,6 +480,7 @@ impl Session {
                 },
                 feed: saved.feed,
                 site,
+                icon: saved.icon,
                 every: saved.every,
                 count,
                 open: saved.open,
@@ -503,6 +518,7 @@ fn refresh(folder: &mut LiveFolder, refreshed: Refreshed, now: u64) {
             modified,
         } => {
             folder.take_entries(&feed.entries);
+            folder.icon = feed.icon;
             folder.etag = etag;
             folder.modified = modified;
             folder.failure = None;
@@ -535,6 +551,7 @@ mod tests {
             feed: feeds::Feed {
                 title: "The Blog".into(),
                 site: Some("https://blog.example/".into()),
+                icon: Some("https://blog.example/icon.png".into()),
                 // The first is the newest.
                 entries: ids
                     .iter()
@@ -569,6 +586,7 @@ mod tests {
         let folder = session.live_folder(id).expect("there");
         assert_eq!(folder.name(), "The Blog");
         assert_eq!(folder.site(), "https://blog.example/");
+        assert_eq!(folder.icon(), Some("https://blog.example/icon.png"));
         assert_eq!(folder.feed(), FEED);
         assert!(folder.is_open());
         assert_eq!(ids(folder), [("c", false), ("b", false), ("a", false)]);
@@ -584,6 +602,7 @@ mod tests {
             feed: feeds::Feed {
                 title: " ".into(),
                 site: None,
+                icon: None,
                 entries: Vec::new(),
             },
             etag: None,
@@ -729,6 +748,7 @@ mod tests {
             assert_eq!(folder.checked_at(), Some(NOW + 1));
             assert_eq!(folder.failure(), Some("not a feed"));
             assert_eq!(folder.validators(), (Some("\"v1\""), None));
+            assert_eq!(folder.icon(), Some("https://blog.example/icon.png"));
         }
     }
 

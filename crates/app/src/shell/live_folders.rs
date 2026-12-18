@@ -15,7 +15,9 @@
 //!
 //! Opening an item opens a tab of the space shown on its address, as a link
 //! would, and marks it read. The items show the icon of their site: the one
-//! its pages gave, or else the site's `/favicon.ico`, fetched once a run.
+//! its pages gave, or else one fetched once a run: the site's
+//! `/favicon.ico`, or the icon its feed names, or the one its home page
+//! names in its head. One fetched is kept in the profile as a page's is.
 
 use super::{About, Menu, Shell};
 use crate::{
@@ -54,8 +56,8 @@ use std::{
 const FIRST_LOOK: Duration = Duration::from_secs(5);
 /// How often the window looks for feeds that are due.
 const LOOK_EVERY: Duration = Duration::from_secs(60);
-/// How long a site's icon kept in the profile is waited for, before its
-/// `/favicon.ico` is fetched.
+/// How long a site's icon kept in the profile is waited for, before it is
+/// fetched.
 const ICON_ON_DISK_WAIT: Duration = Duration::from_secs(2);
 /// The pause between two fetches: the feeds are fetched one at a time.
 const BETWEEN: Duration = Duration::from_secs(1);
@@ -320,6 +322,56 @@ fn picture_format(bytes: &[u8]) -> Option<ImageFormat> {
     }
 }
 
+/// Fetches an icon for the site at `origin`: its `/favicon.ico`, or else
+/// `named`, the one its feed names, or else the one its home page names in
+/// its head. The picture found, and what it is.
+async fn fetch_icon(
+    engine: &Engine,
+    executor: &BackgroundExecutor,
+    origin: &str,
+    named: Option<String>,
+) -> Option<(ImageFormat, Vec<u8>)> {
+    let picture = async |url: &str| {
+        let asking = Asking {
+            icon: true,
+            ..Asking::default()
+        };
+        let answer = feed_fetch::get(engine, executor, url, &asking).await.ok()?;
+        picture_format(&answer.body).map(|format| (format, answer.body))
+    };
+    if let Some(found) = picture(&format!("{origin}/favicon.ico")).await {
+        return Some(found);
+    }
+    if let Some(named) = named
+        && let Some(found) = picture(&named).await
+    {
+        return Some(found);
+    }
+    let home = feed_fetch::get(engine, executor, &format!("{origin}/"), &Asking::default())
+        .await
+        .ok()?;
+    let named = feeds::icon_in(&home.body, &home.url)?;
+    picture(&named).await
+}
+
+/// `bytes`, a picture of `format`, as a PNG, for the profile to keep it:
+/// `None` for a drawing, which it does not keep, and for what cannot be
+/// read.
+fn as_png(format: ImageFormat, bytes: &[u8]) -> Option<Vec<u8>> {
+    let format = match format {
+        ImageFormat::Png => return Some(bytes.to_vec()),
+        ImageFormat::Ico => image::ImageFormat::Ico,
+        ImageFormat::Jpeg => image::ImageFormat::Jpeg,
+        ImageFormat::Gif => image::ImageFormat::Gif,
+        ImageFormat::Webp => image::ImageFormat::WebP,
+        _ => return None,
+    };
+    let picture = image::load_from_memory_with_format(bytes, format).ok()?;
+    let mut png = std::io::Cursor::new(Vec::new());
+    picture.write_to(&mut png, image::ImageFormat::Png).ok()?;
+    Some(png.into_inner())
+}
+
 /// The site's own address: where its `/favicon.ico` is.
 fn origin_of(url: &str) -> Option<String> {
     let url = url::Url::parse(url).ok()?;
@@ -482,15 +534,15 @@ impl Shell {
     /// Asks for the icons of the sites of the live folders that no page
     /// gave one for.
     fn ask_live_icons(&mut self, cx: &mut Context<Self>) {
-        let sites: Vec<String> = self
+        let sites: Vec<(String, Option<String>)> = self
             .session
             .spaces()
             .iter()
             .flat_map(|space| space.live_folders())
-            .map(|folder| folder.site().to_string())
+            .map(|folder| (folder.site().to_string(), folder.icon().map(str::to_string)))
             .collect();
-        for site in sites {
-            self.ask_live_icon(&site, cx);
+        for (site, named) in sites {
+            self.ask_live_icon(&site, named, cx);
         }
     }
 
@@ -549,8 +601,11 @@ impl Shell {
     }
 
     /// Asks for the icon of `site` when no page gave one, in this run or
-    /// before (the profile keeps those): its `/favicon.ico`, once a run.
-    fn ask_live_icon(&mut self, site: &str, cx: &mut Context<Self>) {
+    /// before (the profile keeps those), once a run: its `/favicon.ico`,
+    /// or else `named`, the one its feed names, or else the one its home
+    /// page names. A picture the profile can keep is kept there, as a page's
+    /// icon is.
+    fn ask_live_icon(&mut self, site: &str, named: Option<String>, cx: &mut Context<Self>) {
         let host = address::site_of(site).to_string();
         let known = self.browser.read(cx).icons().get(&host).is_some()
             || self.folders.live.icons.contains_key(&host);
@@ -574,20 +629,25 @@ impl Shell {
             if kept {
                 return;
             }
-            let asking = Asking {
-                icon: true,
-                ..Asking::default()
-            };
-            let url = format!("{origin}/favicon.ico");
-            let Ok(answer) = feed_fetch::get(&engine, &executor, &url, &asking).await else {
+            let Some((format, bytes)) = fetch_icon(&engine, &executor, &origin, named).await else {
+                log::debug!("no icon found for {origin}");
                 return;
             };
-            let Some(format) = picture_format(&answer.body) else {
-                return;
-            };
-            let icon = Arc::new(Image::from_bytes(format, answer.body));
+            let png = as_png(format, &bytes);
+            let icon = Arc::new(Image::from_bytes(format, bytes));
             let _ = shell.update(cx, |shell, cx| {
                 shell.folders.live.icons.insert(host, icon);
+                if let Some(png) = png {
+                    let private = shell.session.is_private();
+                    let open: HashSet<&str> = shell
+                        .session
+                        .all_tabs()
+                        .map(|tab| address::site_of(tab.url()))
+                        .collect();
+                    shell.browser.update(cx, |browser, cx| {
+                        browser.remember_icon(&origin, png, private, open, cx);
+                    });
+                }
                 cx.notify();
             });
         })
