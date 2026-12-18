@@ -248,7 +248,7 @@ A short prefix such as `!w` that sends a search to a particular search engine. T
 _Avoid_: keyword search, shortcut
 
 **Suggestion**:
-One row the command bar offers for the text typed: go to its destination, switch to an open tab, return to a page visited before, or run a command.
+One row the command bar offers for the text typed: go to its destination, switch to an open tab, reopen a tab or the **Main window** that was closed, return to a page visited before, or run a command.
 _Avoid_: completion, result, autocomplete
 
 **Search suggestion**:

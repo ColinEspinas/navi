@@ -9,7 +9,7 @@
 use browser_core::{
     Command, Invocation,
     address::{self, Destination},
-    suggest::Suggestion,
+    suggest::{Closed, Suggestion},
 };
 use fndn::{
     ActiveTheme as _, Elevated as _, GlideList, Icon, IconName, Kbd, OptionRow, TextField,
@@ -251,6 +251,17 @@ impl CommandBar {
                     (IconName::ClockCounterClockwise, title.clone(), shown)
                 }
             }
+            // What was closed says so, as the history page lists it.
+            Suggestion::Reopen(Closed::Tab { title, url, .. }) => (
+                IconName::ArrowCounterClockwise,
+                title.clone(),
+                format!("Recently closed · {}", address::display(url)),
+            ),
+            Suggestion::Reopen(Closed::Window { label, spaces }) => (
+                IconName::AppWindow,
+                label.clone(),
+                format!("Recently closed · {spaces}"),
+            ),
             // A setting says where it is: a section is in the settings.
             Suggestion::Setting(place) => (
                 crate::settings_page::section_icon(place.section),

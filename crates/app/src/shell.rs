@@ -56,7 +56,7 @@ use crate::{
     failed_page::FailedPage,
     favorites_grid::FavoriteAsk,
     find_bar::{self, FindBar, FindBarEvent, Found},
-    history_page::{HistoryPage, HistoryPageEvent},
+    history_page::{self, HistoryPage, HistoryPageEvent},
     keys,
     link_drop::{LinkDrag, LinksOver},
     mod_view::{self, ModViews, ModViewsEvent},
@@ -3699,6 +3699,7 @@ impl Shell {
                     search: shared.search(),
                     now: now(),
                     palette: &palette,
+                    closed_window: shared.closed_window(),
                 };
                 let rows = suggest::suggestions(&text, &sources, SUGGESTIONS);
                 self.ask_search_engine(&text, cx);
@@ -4013,6 +4014,14 @@ impl Shell {
             CommandBarEvent::Chosen(Suggestion::Setting(place)) => {
                 self.bar = None;
                 return self.open_setting(place, window, cx);
+            }
+            CommandBarEvent::Chosen(Suggestion::Reopen(closed)) => {
+                self.bar = None;
+                let which = match closed {
+                    suggest::Closed::Tab { back, .. } => history_page::Reopen::Tab(*back),
+                    suggest::Closed::Window { .. } => history_page::Reopen::Window,
+                };
+                return self.reopen_listed(which, window, cx);
             }
         }
         self.bar = None;

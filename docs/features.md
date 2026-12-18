@@ -353,6 +353,15 @@ version see the [README](../README.md); for how it is built, see
   current address) that opens addresses, searches, switches to open tabs,
   returns to visited pages and runs the commands it is given the name of.
   Bangs such as `!w`, `!gh`, `!mdn` are resolved locally.
+- What was closed, in the command bar, as in Chrome and Arc: with nothing
+  typed it lists first the main window when it was closed while another
+  stayed open ("Window · 4 tabs", its spaces' names beside it), then the
+  last tabs closed in the window, three rows at most, each marked
+  "Recently closed". What is typed finds
+  them too, after the open tabs: a tab by its name, title or address, the
+  window by "window" or its spaces' names. Choosing one reopens that one,
+  where it was, as `Ctrl+Shift+T` reopens the last. A private window keeps
+  none of its closed tabs, so none is ever offered.
 - A command palette (`Ctrl+Shift+P`): the command bar listing every command
   with its chord, the browser's first, then those the mods give and the
   entries they add, each with its mod's name, found by its title, its
