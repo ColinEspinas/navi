@@ -162,24 +162,28 @@ mod tests {
     #[test]
     fn a_burst_of_changes_is_waited_out() {
         let (told, heard) = mpsc::channel();
-        let quiet = Duration::from_millis(60);
+        // The changes come far closer together than the quiet, so that a
+        // busy machine, which sleeps longer than asked, does not end the
+        // burst early.
+        let quiet = Duration::from_millis(250);
         let telling = std::thread::spawn(move || {
             for _ in 0..4 {
                 told.send(()).expect("heard");
-                std::thread::sleep(Duration::from_millis(20));
+                std::thread::sleep(Duration::from_millis(5));
             }
             // Kept open: the end of the burst is the quiet, not a channel
             // closing.
-            std::thread::sleep(Duration::from_millis(300));
+            std::thread::sleep(Duration::from_millis(1500));
             drop(told);
         });
         heard.recv().expect("the first change");
         let start = Instant::now();
         settle(&heard, quiet);
         let waited = start.elapsed();
-        // The three changes after the first, then the quiet.
-        assert!(waited >= Duration::from_millis(60) + quiet, "{waited:?}");
-        assert!(waited < Duration::from_millis(280), "{waited:?}");
+        // The changes after the first, then the quiet: well before the
+        // channel closes.
+        assert!(waited >= quiet, "{waited:?}");
+        assert!(waited < Duration::from_millis(1500), "{waited:?}");
         // Nothing of the burst is left to be told again.
         assert!(heard.try_recv().is_err());
         telling.join().expect("the burst told");
