@@ -56,7 +56,7 @@ pub use downloads::Downloads;
 pub use history::History;
 pub use invocation::Invocation;
 pub use key_context::KeyContext;
-pub use keymap::{Chord, KeyChanges, Keyboard, Keymap, NotGivable};
+pub use keymap::{Chord, KeyChanges, KeyQuery, Keyboard, Keymap, NotGivable};
 pub use permissions::Permissions;
 pub use session::{
     Arrangement, Edge, FolderId, GridShares, NEW_FOLDER, PinnedPlace, PinnedRow, Placement,
