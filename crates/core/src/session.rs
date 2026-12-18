@@ -36,6 +36,7 @@
 
 mod favorites;
 mod folders;
+pub mod live_folders;
 mod split;
 
 use crate::{
@@ -427,6 +428,8 @@ pub struct Space {
     storage: Option<StorageId>,
     /// The sites it claims, as [`space::claimed_site`] writes them.
     claimed: Vec<String>,
+    /// Its live folders: see [`live_folders`].
+    live: Vec<live_folders::LiveFolder>,
 }
 
 impl Space {
@@ -442,6 +445,7 @@ impl Space {
             outline: Vec::new(),
             storage: None,
             claimed: Vec::new(),
+            live: Vec::new(),
         }
     }
 
@@ -561,6 +565,10 @@ pub struct SpaceSnapshot {
     /// any claims none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sites: Vec<String>,
+    /// Its live folders, with what they last read of their feeds. A space
+    /// saved before there were live folders has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub live_folders: Vec<live_folders::LiveFolderSnapshot>,
 }
 
 impl SpaceSnapshot {
@@ -577,6 +585,7 @@ impl SpaceSnapshot {
             active_favorite: None,
             storage: None,
             sites: Vec::new(),
+            live_folders: Vec::new(),
         }
     }
 }
@@ -785,6 +794,7 @@ impl Session {
                 .filter(|(_, tab)| tab.pinned || !pinned_only)
                 .partition(|(_, tab)| tab.pinned);
             let outline = saved.outline;
+            let live = saved.live_folders;
             let mut active = None;
             // Each tab brought back, by its position in the file.
             let mut brought = vec![None; saved_tabs];
@@ -797,6 +807,7 @@ impl Session {
             }
             session.bring_back_splits(at, &saved.splits, &brought);
             session.bring_back_outline(at, &outline, &brought);
+            session.bring_back_live_folders(at, live);
             if !pinned_only {
                 let favorite = saved
                     .active_favorite
@@ -864,6 +875,7 @@ impl Session {
                 outline: space.outline_snapshot(&kept),
                 storage: space.storage,
                 sites: space.claimed.clone(),
+                live_folders: live_folders::saved(space),
             }
         });
         SessionSnapshot {

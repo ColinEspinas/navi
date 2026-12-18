@@ -154,7 +154,7 @@ pub fn newest(entries: &[Entry], count: usize) -> Vec<Entry> {
         .collect();
     if entries.iter().all(|entry| entry.published.is_some()) {
         // Stable: two items of one date keep the feed's order.
-        entries.sort_by(|a, b| b.published.cmp(&a.published));
+        entries.sort_by_key(|entry| std::cmp::Reverse(entry.published));
     }
     entries.truncate(count);
     entries
