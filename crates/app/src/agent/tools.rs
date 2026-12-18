@@ -341,9 +341,82 @@ pub const TOOLS: &[Tool] = &[
     },
 ];
 
-/// The tool named `name`.
+/// The tools only the chat inside the browser is given: the one the model
+/// asks the user with before an action they should agree to, and the one
+/// Claude Code asks permission for a tool with (`--permission-prompt-tool`,
+/// which it keeps from the model).
+pub const CHAT_TOOLS: &[Tool] = &[
+    Tool {
+        name: "ask_user",
+        description: "Ask the user to allow an action before you do it: they see it in the chat with Allow and Deny. Call it before you submit a payment or a purchase, post or publish anything, send a message or an email, or delete data. Give `question` as one short line naming the action and the site, like: Buy 2 tickets for 40 EUR on example.com. Returns whether the user allowed it.",
+        read_only: true,
+        schema: || {
+            object(
+                json!({ "question": { "type": "string", "description": "The action to allow, in one short line." } }),
+                &["question"],
+            )
+        },
+    },
+    Tool {
+        name: PERMISSION_PROMPT,
+        description: "Claude Code's permission prompt: asks the user in the chat whether a tool may run.",
+        read_only: true,
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "tool_name": { "type": "string", "description": "The tool that asks to run." },
+                    "input": { "type": "object", "description": "Its input." },
+                    "tool_use_id": { "type": "string", "description": "The call." },
+                },
+                "required": ["tool_name"],
+            })
+        },
+    },
+];
+
+/// The name of the chat's permission prompt tool.
+pub const PERMISSION_PROMPT: &str = "permission_prompt";
+
+/// The tool named `name`, of those every client is given.
 pub fn tool(name: &str) -> Option<&'static Tool> {
     TOOLS.iter().find(|tool| tool.name == name)
+}
+
+/// The tool named `name`, of those the chat inside the browser is given:
+/// every client's, and the [`CHAT_TOOLS`].
+pub fn chat_tool(name: &str) -> Option<&'static Tool> {
+    tool(name).or_else(|| CHAT_TOOLS.iter().find(|tool| tool.name == name))
+}
+
+/// What the user is asked to allow, through the [`CHAT_TOOLS`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ask {
+    /// An action the model is about to take, in its words.
+    Action(String),
+    /// Claude Code asks whether a tool may run, with its input.
+    Permission { tool: String, input: Value },
+}
+
+impl Ask {
+    /// What the tool answers once the user said `allowed`, as the model,
+    /// or Claude Code, reads it.
+    pub fn answer(&self, allowed: bool) -> ToolResult {
+        match (self, allowed) {
+            (Ask::Action(_), true) => ToolResult::text("The user allowed it. Go ahead."),
+            (Ask::Action(_), false) => ToolResult::text(
+                "The user said no. Don't do it, and don't try another way: ask them what they want instead.",
+            ),
+            // Claude Code reads one text holding its decision as JSON.
+            (Ask::Permission { input, .. }, true) => {
+                ToolResult::text(json!({ "behavior": "allow", "updatedInput": input }).to_string())
+            }
+            (Ask::Permission { .. }, false) => ToolResult::text(
+                json!({ "behavior": "deny", "message": "The user denied this in the chat." })
+                    .to_string(),
+            ),
+        }
+    }
 }
 
 /// Where to scroll.
@@ -464,6 +537,23 @@ pub enum ToolCall {
     CheckMod {
         id: String,
     },
+    /// Asks the user, in the chat: only the chat inside the browser calls
+    /// it.
+    AskUser(Ask),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AskArgs {
+    question: String,
+}
+
+/// What Claude Code gives its permission prompt: the tool, and its input.
+/// What else it adds is let be.
+#[derive(Deserialize)]
+struct PermissionArgs {
+    tool_name: String,
+    input: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -596,6 +686,7 @@ pub const REFUSED_COMMANDS: &[Command] = &[
     Command::RestartInSafeMode,
     Command::ToggleBlocking,
     Command::CopyAddress,
+    Command::ToggleChat,
 ];
 
 /// The commands an agent may run, in the order the palette lists them.
@@ -757,6 +848,20 @@ impl ToolCall {
             "check_mod" => ToolCall::CheckMod {
                 id: super::mods::mod_id(&args::<ModArgs>(arguments)?.id)?,
             },
+            "ask_user" => {
+                let AskArgs { question } = args(arguments)?;
+                if question.trim().is_empty() {
+                    return Err("Give the action to allow as `question`.".into());
+                }
+                ToolCall::AskUser(Ask::Action(question.trim().chars().take(500).collect()))
+            }
+            PERMISSION_PROMPT => {
+                let PermissionArgs { tool_name, input } = args(arguments)?;
+                ToolCall::AskUser(Ask::Permission {
+                    tool: tool_name.trim().chars().take(200).collect(),
+                    input: input.unwrap_or_else(|| json!({})),
+                })
+            }
             _ => return Err(format!("There is no tool named {name:?}.")),
         })
     }
@@ -790,6 +895,8 @@ impl ToolCall {
             ToolCall::ReadMod { .. } => "read_mod",
             ToolCall::WriteModFile { .. } => "write_mod_file",
             ToolCall::CheckMod { .. } => "check_mod",
+            ToolCall::AskUser(Ask::Action(_)) => "ask_user",
+            ToolCall::AskUser(Ask::Permission { .. }) => PERMISSION_PROMPT,
         }
     }
 
@@ -1042,6 +1149,60 @@ mod tests {
         let mcp = result.to_mcp();
         assert_eq!(mcp["content"][1]["mimeType"], "image/png");
         assert_eq!(ToolResult::from_mcp(&mcp), Some(result));
+    }
+
+    #[test]
+    fn asking_the_user_reads_a_question_or_claude_code_s_permission_request() {
+        assert_eq!(
+            ToolCall::read(
+                "ask_user",
+                Some(json!({ "question": " Buy 2 tickets on example.com " }))
+            ),
+            Ok(ToolCall::AskUser(Ask::Action(
+                "Buy 2 tickets on example.com".into()
+            )))
+        );
+        // As Claude Code calls its permission prompt tool, with a field
+        // more than the schema names.
+        let asked = ToolCall::read(
+            PERMISSION_PROMPT,
+            Some(json!({
+                "tool_name": "Write",
+                "input": { "file_path": "a.txt", "content": "x" },
+                "tool_use_id": "toolu_1",
+                "permission_suggestions": []
+            })),
+        )
+        .expect("read");
+        let ToolCall::AskUser(ask) = asked else {
+            panic!("an ask");
+        };
+        let allowed = ask.answer(true);
+        let Content::Text(text) = &allowed.content[0] else {
+            panic!("text");
+        };
+        let decision: Value = serde_json::from_str(text).expect("JSON");
+        assert_eq!(decision["behavior"], "allow");
+        assert_eq!(decision["updatedInput"]["file_path"], "a.txt");
+        let Content::Text(text) = &ask.answer(false).content[0] else {
+            panic!("text");
+        };
+        let decision: Value = serde_json::from_str(text).expect("JSON");
+        assert_eq!(decision["behavior"], "deny");
+        assert!(decision["message"].is_string());
+        assert!(ToolCall::read("ask_user", Some(json!({ "question": " " }))).is_err());
+        // Listed to the chat alone.
+        assert!(tool("ask_user").is_none());
+        assert!(chat_tool("ask_user").is_some());
+        assert!(chat_tool(PERMISSION_PROMPT).is_some());
+        assert!(chat_tool("read_page").is_some());
+        assert!(
+            ToolCall::read(
+                "ask_user",
+                Some(json!({ "question": "x", "tool_name": "Write" }))
+            )
+            .is_err()
+        );
     }
 
     #[test]
