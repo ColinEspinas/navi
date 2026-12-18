@@ -236,6 +236,7 @@ fn hold_profile(
     {
         // Let go before the new version wants it.
         drop(alone);
+        install.made_known();
         match install.start(false) {
             Ok(()) => return Held::HandedOver,
             Err(error) => log::error!("the new version could not be started: {error}"),
