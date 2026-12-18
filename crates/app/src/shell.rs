@@ -254,6 +254,8 @@ pub enum Intent {
     ResizeSplit(TabId, Vec<f32>),
     /// Go to this address, in the active tab.
     Go(String),
+    /// Open this address in a new tab.
+    OpenInNewTab(String),
     /// Make these the settings.
     ChangeSettings(Settings),
     /// Make these the settings, which differ in what the blocker does on
@@ -1066,6 +1068,9 @@ impl Shell {
             Intent::MoveTab(tab, position) => self.session.move_to(tab, position),
             Intent::ResizeSplit(tab, shares) => self.session.resize_split(tab, &shares),
             Intent::Go(url) => self.go(&url),
+            Intent::OpenInNewTab(url) => {
+                self.session.open(&url, Placement::End, true);
+            }
             Intent::ChangeSettings(settings) => self.change_settings(settings, cx),
             Intent::ChangeBlockingHere(settings) => {
                 self.change_settings(settings, cx);

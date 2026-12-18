@@ -1,23 +1,26 @@
 //! What a window does with the login forms of its pages: it offers to save
-//! the password the user signed in with, and lists the logins it has under
-//! the field the user went into, to fill the form with the one chosen.
+//! the password the user signed in with in their password manager, and
+//! lists the logins the managers have under the field the user went into,
+//! to fill the form with the one chosen.
 //!
 //! The engine says which frame of a page the user was in, and its origin,
 //! which the engine read from what the browser knows of the frame and never
 //! from the page: the logins offered and filled are those of that origin,
 //! and those of the rest of its site, apart, for the user to choose. Nothing
-//! is filled that the user did not choose. A private tab never offers to
-//! save, and may fill.
+//! is filled that the user did not choose. The password is asked of the
+//! manager as it is filled, and dropped once given to the page. A private
+//! tab never offers to save, and may fill. With no manager connected,
+//! nothing is offered.
 
 use super::{Shell, pages};
 use crate::{
-    login_list::{self, LoginList},
+    login_list::{self, LoginList, Row},
     password_prompt::{self, Answer},
-    passwords,
+    passwords::{self, Offer},
 };
 use browser_core::{
-    TabId,
-    passwords::{LoginId, LoginOrigin, Offer, Secret, source::Offered},
+    BuiltIn, TabId,
+    passwords::{LoginOrigin, Secret, manager::ManagerId},
 };
 use engine::{Credentials, KeyPress, LoginField, LoginFrame, PageEvent, Rect};
 use fndn::motion::{self, Timing};
@@ -63,8 +66,9 @@ struct SaveOffer {
     origin: LoginOrigin,
     username: String,
     password: Secret,
-    /// The login saved under the same name, when the offer is to change it.
-    update: Option<LoginId>,
+    /// To save in one of the managers, or to update the login one has
+    /// under the same name.
+    offer: Offer,
 }
 
 #[derive(Clone)]
@@ -74,8 +78,6 @@ struct Field {
     origin: LoginOrigin,
     /// Where it is in its page, in the units of the page's place.
     bounds: Rect,
-    /// What the sources had for its origin when the user went in.
-    offered: Vec<Offered>,
 }
 
 impl Shell {
@@ -124,18 +126,17 @@ impl Shell {
         let Some(origin) = LoginOrigin::of(&at.origin) else {
             return;
         };
-        let offered = self.browser.read(cx).passwords().read(cx).offered(&origin);
-        log::debug!(
-            "the user went into a {field:?} field of {origin}: {} logins to offer",
-            offered.len()
-        );
-        self.logins.list_open = !offered.is_empty();
+        // A manager not asked yet is asked now: its logins fill the list
+        // as they come.
+        let passwords = self.browser.read(cx).passwords().clone();
+        passwords.update(cx, |passwords, cx| passwords.wake(cx));
+        log::debug!("the user went into a {field:?} field of {origin}");
+        self.logins.list_open = true;
         self.logins.field = Some(Field {
             tab,
             at: at.clone(),
             origin,
             bounds,
-            offered,
         });
         self.logins.highlighted = None;
         self.logins.list_pressed = false;
@@ -184,44 +185,64 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         // Nothing of a private tab is kept.
-        if private || !self.browser.read(cx).settings().offer_saving_passwords {
+        let settings = self.browser.read(cx).settings();
+        if private || !settings.offer_saving_passwords || !settings.password_managers.any() {
             return;
         }
         let Some(origin) = LoginOrigin::of(&at.origin) else {
             return;
         };
-        let offer =
-            self.browser
-                .read(cx)
-                .passwords()
-                .read(cx)
-                .offer(&origin, &login.name, &login.password);
-        let update = match offer {
-            Offer::Nothing => return,
-            Offer::Save => None,
-            Offer::Update(id) => Some(id),
-        };
-        self.logins.offers_made += 1;
-        self.logins.offers.retain(|offer| offer.tab != tab);
-        self.logins.offers.push(SaveOffer {
-            number: self.logins.offers_made,
-            tab,
-            origin,
-            username: login.name.clone(),
-            password: Secret::new(login.password.as_str()),
-            update,
+        if settings.never_saves_on(&origin) {
+            return;
+        }
+        let password = Secret::new(login.password.as_str());
+        let passwords = self.browser.read(cx).passwords().clone();
+        let offer = passwords.update(cx, |passwords, cx| {
+            passwords.offer(&origin, &login.name, password.clone(), cx)
         });
-        cx.notify();
+        let username = login.name.clone();
+        cx.spawn(async move |shell, cx| {
+            let offer = offer.await;
+            if offer == Offer::Nothing {
+                return;
+            }
+            let _ = shell.update(cx, |shell, cx| {
+                shell.logins.offers_made += 1;
+                shell.logins.offers.retain(|offer| offer.tab != tab);
+                shell.logins.offers.push(SaveOffer {
+                    number: shell.logins.offers_made,
+                    tab,
+                    origin,
+                    username,
+                    password,
+                    offer,
+                });
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// The offer to save over the page of `tab`, as the prompt shows it.
-    pub(super) fn password_offer_over(&self, tab: TabId) -> Option<password_prompt::Offered> {
+    pub(super) fn password_offer_over(
+        &self,
+        tab: TabId,
+        cx: &App,
+    ) -> Option<password_prompt::Offered> {
         let offer = self.logins.offers.iter().find(|offer| offer.tab == tab)?;
+        let passwords = self.browser.read(cx).passwords().read(cx);
+        let named = |manager: ManagerId| (manager, passwords.destination(manager).into());
+        let (to, update) = match &offer.offer {
+            Offer::Nothing => return None,
+            Offer::Save(managers) => (managers.iter().copied().map(named).collect(), false),
+            Offer::Update(entry) => (vec![named(entry.manager)], true),
+        };
         Some(password_prompt::Offered {
             number: offer.number,
             site: offer.origin.site().into(),
             username: offer.username.clone().into(),
-            update: offer.update.is_some(),
+            to,
+            update,
         })
     }
 
@@ -243,18 +264,42 @@ impl Shell {
         let offer = self.logins.offers.remove(at);
         self.pages
             .set_overlay(pages::Over::PasswordPrompt, None, 1.);
+        let to = match answer {
+            Answer::NotNow => return cx.notify(),
+            Answer::Never => {
+                let mut settings = self.browser.read(cx).settings().clone();
+                settings.set_never_saves_on(&offer.origin, true);
+                self.change_settings(settings, cx);
+                return cx.notify();
+            }
+            Answer::Save(to) => to,
+        };
         let passwords = self.browser.read(cx).passwords().clone();
-        let done = passwords.update(cx, |passwords, cx| match answer {
-            Answer::NotNow => Ok(()),
-            Answer::Never => passwords.set_never_saved(&offer.origin, true, cx),
-            Answer::Save => passwords
-                .save(&offer.origin, &offer.username, offer.password.clone(), cx)
-                .map(|saved| log::info!("a login was saved for {}: {saved:?}", offer.origin)),
+        let saving = passwords.update(cx, |passwords, cx| match &offer.offer {
+            Offer::Update(entry) => passwords.update(entry, offer.password.clone(), cx),
+            _ => passwords.save(
+                to,
+                &offer.origin,
+                &offer.username,
+                offer.password.clone(),
+                cx,
+            ),
         });
-        if let Err(error) = done {
-            log::error!("the login could not be saved: {error:#}");
-            self.tell(offer.tab, "Couldn't save the password", cx);
-        }
+        let tab = offer.tab;
+        cx.spawn(async move |shell, cx| {
+            let said = match saving.await {
+                Ok(()) => {
+                    log::info!("a login was saved in {} for {}", to.name(), offer.origin);
+                    format!("Saved to {}", to.name())
+                }
+                Err(problem) => {
+                    log::warn!("a login could not be saved in {}: {problem}", to.name());
+                    passwords::told(to, &problem)
+                }
+            };
+            let _ = shell.update(cx, |shell, cx| shell.tell(tab, said, cx));
+        })
+        .detach();
         cx.notify();
     }
 
@@ -282,6 +327,26 @@ impl Shell {
         (tab.built_in().is_none()).then(|| tab.id())
     }
 
+    /// The rows of the list under the field the user was last in: the
+    /// logins the managers have for its origin, then the rest of its site,
+    /// then a row for each manager that is locked.
+    fn rows(&self, cx: &App) -> Vec<Row> {
+        let Some(field) = &self.logins.field else {
+            return Vec::new();
+        };
+        let (offered, locked) = self
+            .browser
+            .read(cx)
+            .passwords()
+            .read(cx)
+            .offered(&field.origin);
+        offered
+            .into_iter()
+            .map(Row::Login)
+            .chain(locked.into_iter().map(Row::Unlock))
+            .collect()
+    }
+
     /// The command to fill a password: fills the field the user was last
     /// in, in the page in view, with the one login there is for its origin,
     /// or opens the list of them to choose from.
@@ -289,26 +354,25 @@ impl Shell {
         let Some(tab) = self.site_in_view() else {
             return;
         };
-        let Some(field) = self.logins.field.as_mut().filter(|field| field.tab == tab) else {
+        let Some(field) = self.logins.field.as_ref().filter(|field| field.tab == tab) else {
             self.tell(tab, "Click a sign-in field first", cx);
             return;
         };
-        // What the sources have may have changed since.
-        field.offered = self
-            .browser
-            .read(cx)
-            .passwords()
-            .read(cx)
-            .offered(&field.origin);
-        let exact = field
-            .offered
+        let site = field.origin.site();
+        let passwords = self.browser.read(cx).passwords().clone();
+        passwords.update(cx, |passwords, cx| passwords.wake(cx));
+        let rows = self.rows(cx);
+        let exact = rows
             .iter()
-            .filter(|offered| !offered.same_site)
+            .filter(|row| matches!(row, Row::Login(login) if !login.same_site))
             .count();
-        if field.offered.is_empty() {
-            let site = field.origin.site();
-            self.tell(tab, format!("No saved password for {site}"), cx);
-        } else if exact == 1 && field.offered.len() == 1 {
+        if rows.is_empty() {
+            if self.browser.read(cx).settings().password_managers.any() {
+                self.tell(tab, format!("No saved password for {site}"), cx);
+            } else {
+                self.tell(tab, "Connect a password manager first", cx);
+            }
+        } else if exact == 1 && rows.len() == 1 {
             self.fill_with(0, window, cx);
         } else {
             self.logins.list_open = true;
@@ -317,37 +381,57 @@ impl Shell {
         }
     }
 
-    /// Fills the field the user was in with the login at `row` of its list.
-    fn fill_with(&mut self, row: usize, _window: &mut Window, cx: &mut Context<Self>) {
+    /// Fills the field the user was in with the login at `row` of its
+    /// list, or unlocks the manager of the row.
+    fn fill_with(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(field) = self.logins.field.clone() else {
             return;
         };
-        let Some(offered) = field.offered.get(row) else {
+        let Some(row) = self.rows(cx).into_iter().nth(row) else {
             return;
         };
         self.close_login_list(cx);
-        let giving = self
-            .browser
-            .read(cx)
-            .passwords()
-            .read(cx)
-            .give(offered, &field.origin);
-        let given = passwords::given(giving, cx);
-        let engine = self.engine.clone();
-        cx.spawn(async move |shell, cx| match given.await {
-            Ok((name, password)) => engine.fill_login(
-                pages::page_of(field.tab),
-                &field.at,
-                Credentials {
-                    name,
-                    password: password.expose().to_string(),
-                },
-            ),
-            Err(error) => {
-                log::warn!("a login could not be filled: {error:#}");
-                let _ = shell.update(cx, |shell, cx| {
-                    shell.tell(field.tab, "Couldn't get the password", cx);
+        let passwords = self.browser.read(cx).passwords().clone();
+        let login = match row {
+            Row::Unlock(ManagerId::OnePassword) => {
+                passwords.update(cx, |passwords, cx| {
+                    passwords.ask(ManagerId::OnePassword, cx)
                 });
+                return;
+            }
+            // Its master password is asked on the passwords page.
+            Row::Unlock(ManagerId::Bitwarden) => {
+                self.show(BuiltIn::Passwords);
+                self.settle(window, cx);
+                return;
+            }
+            Row::Login(login) => login,
+        };
+        let revealed = passwords.update(cx, |passwords, cx| passwords.reveal(&login.entry, cx));
+        let engine = self.engine.clone();
+        cx.spawn(async move |shell, cx| match revealed.await {
+            Ok(revealed) => {
+                passwords.update(cx, |passwords, _| {
+                    passwords.remember_filled(
+                        &login.entry,
+                        &field.origin,
+                        &revealed.username,
+                        &revealed.password,
+                    );
+                });
+                engine.fill_login(
+                    pages::page_of(field.tab),
+                    &field.at,
+                    Credentials {
+                        name: revealed.username.clone(),
+                        password: revealed.password.expose().to_string(),
+                    },
+                );
+            }
+            Err(problem) => {
+                log::warn!("a login could not be filled: {problem}");
+                let said = passwords::told(login.entry.manager, &problem);
+                let _ = shell.update(cx, |shell, cx| shell.tell(field.tab, said, cx));
             }
         })
         .detach();
@@ -363,14 +447,10 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.keys_of_list().contains(press) {
+        if !self.keys_of_list(cx).contains(press) {
             return false;
         }
-        let rows = self
-            .logins
-            .field
-            .as_ref()
-            .map_or(0, |field| field.offered.len());
+        let rows = self.rows(cx).len();
         match press.key.as_str() {
             "down" => {
                 self.logins.highlighted =
@@ -397,14 +477,15 @@ impl Shell {
     /// The keys the list takes from the page while it is open over it:
     /// Enter only while a login is highlighted, so that it otherwise signs
     /// in as the page has it.
-    fn keys_of_list(&self) -> Vec<KeyPress> {
+    fn keys_of_list(&self, cx: &App) -> Vec<KeyPress> {
         let in_view = self.site_in_view();
         let open = self.logins.list_open
             && self
                 .logins
                 .field
                 .as_ref()
-                .is_some_and(|field| Some(field.tab) == in_view && !field.offered.is_empty());
+                .is_some_and(|field| Some(field.tab) == in_view)
+            && !self.rows(cx).is_empty();
         if !open {
             return Vec::new();
         }
@@ -425,7 +506,7 @@ impl Shell {
     /// Has the pages leave the list's keys to the window while it is open,
     /// and give them back once it is not.
     fn hold_keys_of_list(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let keys = self.keys_of_list();
+        let keys = self.keys_of_list(cx);
         if keys == self.logins.keys_held {
             return;
         }
@@ -449,7 +530,8 @@ impl Shell {
             .field
             .as_ref()
             .filter(|field| self.logins.list_open && Some(field.tab) == in_view);
-        let Some(field) = field else {
+        let rows = self.rows(cx);
+        let Some(field) = field.filter(|_| !rows.is_empty()) else {
             self.pages.set_overlay(pages::Over::LoginList, None, 1.);
             return None;
         };
@@ -487,15 +569,16 @@ impl Shell {
                     .set_overlay(pages::Over::LoginList, overlay, scale);
             });
         });
+        let highlighted = self.logins.highlighted.filter(|row| *row < rows.len());
         let list = LoginList::new(
-            field.offered.clone(),
+            rows,
             bounds.width as f32,
             on_choose,
             on_point,
             on_press,
             on_bounds,
         )
-        .highlighted(self.logins.highlighted);
+        .highlighted(highlighted);
         Some(
             deferred(anchored().position(at).snap_to_window().child(list))
                 .with_priority(1)
@@ -518,7 +601,7 @@ impl Shell {
         let offered = self
             .site_in_view()
             .filter(|tab| asked_over != Some(*tab))
-            .and_then(|tab| Some((tab, self.password_offer_over(tab)?)));
+            .and_then(|tab| Some((tab, self.password_offer_over(tab, cx)?)));
         let showing = offered.is_some();
         if showing {
             self.logins.prompt_last = offered;

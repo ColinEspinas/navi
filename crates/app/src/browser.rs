@@ -22,7 +22,7 @@ use crate::{
     appearance,
     blocking::{Blocking, Guard},
     keys,
-    passwords::Passwords,
+    passwords::{Passwords, PasswordsEvent},
     profile::Profile,
     profile_mods::{ModStores, ProfileMods},
     search_suggestions::SearchSuggestions,
@@ -210,16 +210,25 @@ impl Browser {
         });
         // What the settings say of updates changes as a version comes.
         cx.observe(&updating, |_, _, cx| cx.notify()).detach();
-        let passwords = cx.new(|cx| {
+        let passwords = cx.new(|_| {
             Passwords::open(
                 profile.directory(),
                 profile.is_for_trying(),
-                settings.password_managers,
-                cx,
+                settings.password_managers.clone(),
             )
         });
         // What the settings and the pages offer changes with the logins.
         cx.observe(&passwords, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&passwords, |browser, _, event, cx| match event {
+            PasswordsEvent::NeverSave(origins) => {
+                let mut settings = browser.settings.clone();
+                for origin in origins {
+                    settings.set_never_saves_on(origin, true);
+                }
+                browser.change_settings(settings, cx);
+            }
+        })
+        .detach();
         let mut browser = Self {
             history: profile.load_history(),
             history_unsaved: false,
@@ -394,7 +403,7 @@ impl Browser {
             self.engine.look_up_names(name_lookup(&settings.secure_dns));
         }
         if self.settings.password_managers != settings.password_managers {
-            let managers = settings.password_managers;
+            let managers = settings.password_managers.clone();
             self.passwords
                 .update(cx, |passwords, cx| passwords.follow(managers, cx));
         }
