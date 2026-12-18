@@ -51,8 +51,8 @@ use fndn::{
 use gpui::{
     AnyElement, App, AppContext as _, Axis, Context, Div, ElementId, Entity, Global,
     InteractiveElement, IntoElement, MouseButton, ParentElement as _, Pixels, Point, Render,
-    ScrollHandle, Stateful, StatefulInteractiveElement as _, StyleRefinement, Styled as _, Window,
-    div, px,
+    ScrollHandle, Size, Stateful, StatefulInteractiveElement as _, StyleRefinement, Styled as _,
+    Window, div, px,
 };
 use std::{
     collections::HashMap,
@@ -553,6 +553,39 @@ pub fn taking<E: InteractiveElement>(
             if under && was != Some(key) {
                 cx.set_global(OverTaker(Some(key)));
             } else if !under && was == Some(key) {
+                cx.set_global(OverTaker(None));
+            }
+        })
+        .on_drop::<DraggedTab>(move |dragged, window, cx| {
+            cx.set_global(OverTaker(None));
+            take(dragged.0, window, cx);
+        })
+}
+
+/// Has `element` hear a tab carried over it: `over` is told the tab and
+/// where the pointer is in the element, from its corner, with the
+/// element's size, or `None` once the pointer is away from it, and says
+/// whether the element would take the tab there. `take` is given a tab
+/// let go over it. `key` tells it from the others that take tabs.
+pub fn carried_over<E: InteractiveElement>(
+    element: E,
+    key: u64,
+    over: impl Fn(Option<(TabId, Point<Pixels>, Size<Pixels>)>, &mut Window, &mut App) -> bool + 'static,
+    take: impl Fn(TabId, &mut Window, &mut App) + 'static,
+) -> E {
+    element
+        .on_drag_move::<DraggedTab>(move |moved, window, cx| {
+            let bounds = moved.bounds;
+            let pointer = moved.event.position;
+            let tab = moved.drag(cx).0;
+            let at = bounds
+                .contains(&pointer)
+                .then(|| (tab, pointer - bounds.origin, bounds.size));
+            let takes = over(at, window, cx);
+            let was = cx.default_global::<OverTaker>().0;
+            if takes && was != Some(key) {
+                cx.set_global(OverTaker(Some(key)));
+            } else if !takes && was == Some(key) {
                 cx.set_global(OverTaker(None));
             }
         })

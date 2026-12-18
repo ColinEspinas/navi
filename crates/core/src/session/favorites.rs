@@ -21,6 +21,17 @@ impl Session {
         &self.favorites
     }
 
+    /// The tabs the user goes between in the space shown, as Ctrl+Tab
+    /// does: the favorites, which are in every space, then the space's own
+    /// tabs, in their order.
+    pub fn tabs_at_hand(&self) -> Vec<TabId> {
+        self.favorites
+            .iter()
+            .chain(self.tabs())
+            .map(|tab| tab.id)
+            .collect()
+    }
+
     /// Whether `id` names a favorite.
     pub fn is_favorite(&self, id: TabId) -> bool {
         self.favorites.iter().any(|tab| tab.id == id)
@@ -172,6 +183,7 @@ impl Session {
                     title: saved.title.clone(),
                 }));
                 tab.title = saved.title;
+                tab.name = saved.name.as_deref().and_then(super::tab_name);
                 tab.seen_at = saved.seen_at;
                 self.favorites.push(tab);
                 id
@@ -324,6 +336,20 @@ mod tests {
         assert_eq!(favorite_urls(&session), ["b", "a", "c"]);
         // They are listed first, and gone to by their place.
         assert_eq!(&session.listed_tabs()[..3], [tabs[1], tabs[0], tabs[2]]);
+    }
+
+    #[test]
+    fn the_tabs_at_hand_are_the_favorites_and_those_of_the_space_shown() {
+        let (mut session, tabs) = session_of(&["a", "fav", "b"]);
+        session.add_favorite(tabs[1], None);
+        assert_eq!(session.tabs_at_hand(), [tabs[1], tabs[0], tabs[2]]);
+        let work = session
+            .add_space("Work", SpaceIcon::Code, None)
+            .expect("a space");
+        session.show_space(work);
+        let other = session.open("c", Placement::End, true);
+        // The favorite is at hand in every space; the tabs of Home are not.
+        assert_eq!(session.tabs_at_hand(), [tabs[1], other]);
     }
 
     #[test]

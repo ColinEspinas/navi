@@ -251,10 +251,13 @@ impl Shell {
                     shell.change_settings(settings, cx);
                 }
             }));
+        // Short of room, it narrows: the page keeps its own (see the page
+        // row in the shell).
         Some(
             div()
                 .flex()
-                .flex_none()
+                .flex_shrink(1.)
+                .min_w_0()
                 .h_full()
                 .when(resizing, |column| column.cursor_col_resize())
                 // The edge follows the pointer, wherever it goes while it
@@ -268,7 +271,15 @@ impl Shell {
                     },
                 ))
                 .child(edge)
-                .child(div().w(px(width)).h_full().child(chat))
+                .child(
+                    div()
+                        .flex_shrink(1.)
+                        .min_w_0()
+                        .overflow_hidden()
+                        .w(px(width))
+                        .h_full()
+                        .child(chat),
+                )
                 .into_any_element(),
         )
     }

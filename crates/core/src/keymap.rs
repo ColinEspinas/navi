@@ -370,6 +370,7 @@ impl Keymap {
             "cmd-shift-l",
             "cmd-shift-m",
             "cmd-e",
+            "cmd-shift-s",
         ]
         .map(|chord| chord.parse().expect("the standard chords are well formed"))
         .to_vec();
@@ -398,6 +399,7 @@ impl Keymap {
             Chord::new("l", true, true, false),
             Chord::new("m", true, true, false),
             Chord::new("e", true, false, false),
+            Chord::new("s", true, true, false),
         ];
         keymap
     }
@@ -582,6 +584,7 @@ const MAC_KEYS: &[(&str, Command)] = &[
     ("cmd-l", Command::EditAddress),
     ("cmd-shift-c", Command::CopyAddress),
     ("cmd-p", Command::Print),
+    ("cmd-shift-s", Command::CapturePage),
     ("cmd-f", Command::FindInPage),
     ("cmd-g", Command::FindNext),
     ("cmd-shift-g", Command::FindPrevious),
@@ -599,6 +602,7 @@ const MAC_KEYS: &[(&str, Command)] = &[
     ("cmd-alt-u", Command::ViewSource),
     ("cmd-shift-p", Command::ShowCommands),
     ("cmd-y", Command::ShowHistory),
+    ("cmd-shift-backspace", Command::ClearBrowsingData),
     ("cmd-shift-j", Command::ShowDownloads),
     ("ctrl-shift-a", Command::GoToPrompt),
     ("cmd-,", Command::OpenSettings),
@@ -637,6 +641,7 @@ const PC_KEYS: &[(&str, Command)] = &[
     ("f6", Command::EditAddress),
     ("ctrl-shift-c", Command::CopyAddress),
     ("ctrl-p", Command::Print),
+    ("ctrl-shift-s", Command::CapturePage),
     ("ctrl-f", Command::FindInPage),
     ("f3", Command::FindNext),
     ("shift-f3", Command::FindPrevious),
@@ -658,6 +663,7 @@ const PC_KEYS: &[(&str, Command)] = &[
     ("ctrl-u", Command::ViewSource),
     ("ctrl-shift-p", Command::ShowCommands),
     ("ctrl-h", Command::ShowHistory),
+    ("ctrl-shift-delete", Command::ClearBrowsingData),
     ("ctrl-j", Command::ShowDownloads),
     ("alt-shift-a", Command::GoToPrompt),
     ("escape", Command::ClosePeek),
@@ -1203,22 +1209,41 @@ mod tests {
         Command::PictureInPicture,
         Command::ToggleBlocking,
         Command::ShowBlocking,
+        Command::ShowSiteSettings,
         Command::NewSpace,
         Command::RenameSpace,
         Command::DeleteSpace,
         Command::NewFolder,
         Command::ImportFromBrowser,
         Command::ShowPasswords,
+        Command::ShowAutofill,
         Command::ShowMods,
         Command::AddMod,
         Command::ShowPrivacyReport,
         // The downloads panel has the key browsers teach for downloads.
         Command::ShowAllDownloads,
         Command::RestartInSafeMode,
-        // Arc has none for either.
+        // Arc's for its Little Arc holds Ctrl and Alt at a PC, which type
+        // letters on many keyboards; a mod can give it one.
+        Command::NewMiniWindow,
+        // Vivaldi and Edge have none.
+        Command::AddWebPanel,
+        // Arc has none for these.
         Command::ToggleFavorite,
         Command::ShowArchive,
+        Command::RenameTab,
         Command::RestyleSite,
+        // One that deletes, and is asked first.
+        Command::ForgetSite,
+        // Neither Chrome nor Firefox teaches one.
+        Command::TranslatePage,
+        // Chrome and Edge have none.
+        Command::InstallSiteAsApp,
+        Command::ShowApps,
+        // Chrome and Edge have none for this one.
+        Command::ShareQrCode,
+        // Seen once, on a new profile.
+        Command::ShowWelcome,
     ];
 
     #[test]

@@ -57,7 +57,7 @@ impl Shell {
             self.session.open(tab.url, Placement::End, true);
         } else {
             self.session
-                .bring_back_left(&tab.url, &tab.title, &tab.space);
+                .bring_back_left(&tab.url, &tab.title, tab.tab_name.as_deref(), &tab.space);
         }
         self.bar = None;
     }

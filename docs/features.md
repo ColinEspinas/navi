@@ -34,8 +34,8 @@ version see the [README](../README.md); for how it is built, see
   further back in the order they were used, `Shift+Tab` one forward, and a
   list of those tabs in the middle of the window shows where it is;
   letting go of `Ctrl` goes there. Escape puts the list away, Enter goes at
-  once, and a click on a row goes to it. Only the tabs of the space shown
-  are listed. Settings → General → Tabs can have it go to the next tab of
+  once, and a click on a row goes to it. Only the favorites and the tabs of
+  the space shown are listed. Settings → General → Tabs can have it go to the next tab of
   the list instead; `Ctrl+Page Down` and `Ctrl+Page Up` always do. On a Mac
   it is Control-Tab, as in Safari and Chrome.
 - The tabs are in the order the user gives them: a tab is dragged to another
@@ -142,6 +142,24 @@ version see the [README](../README.md); for how it is built, see
   the list, where it is let go, or from its menu ("Remove from
   favorites"), which puts it in the space shown after the pinned tabs. A
   private tab is never one, and a private window shows none.
+- Web panels, as Vivaldi's and Edge's: a site kept at hand beside the
+  page, whatever tab is in view. "Add this site as a panel" in the command
+  bar, "Add as panel" in a tab's menu, or the **+** under the panels adds
+  the page in view. The panels' icons stand in a narrow strip on the right
+  of the page; pressing one opens its panel in a column beside the page
+  (400 pixels wide until its edge is dragged, from 320 to 720, the width
+  kept for every panel; a double click on the edge puts it back), and
+  pressing it again puts it away. The column has the page's icon and
+  title, **Back**, **Reload**, **Open in new tab** and **Close panel**.
+  Put away, the panel's page stays as it was, and sleeps after the time
+  tabs sleep after unless it plays sound. Each icon's menu moves it up or
+  down, has it ask sites for their mobile version ("Use mobile version"),
+  or removes it. A link the panel opens in a new tab opens as a tab of the
+  window, and one followed with `Shift` held is peeked at over the tab in
+  view; what a panel's page would ask the user (permissions, dialogs,
+  sign-ins) is refused. The panels are kept in the profile, and the chat
+  with Claude opens beside an open panel. A private window and a mini
+  window show none.
 - Separate spaces: the card of a space (new, or its mark's "Rename space")
   has a switch, "Separate sign-ins": what sites store for that space's tabs
   (cookies, site data, the cache) is then its own, so a site can be signed
@@ -168,6 +186,18 @@ version see the [README](../README.md); for how it is built, see
   copy its address, move it to another space, put it to sleep, close it,
   or close every other tab that is not pinned. The tab in view is
   duplicated with `Ctrl+Shift+K` too, as in Edge.
+- Renaming a tab, as in Arc and Zen: "Rename" in a tab's menu, a double
+  click on its row, or the "Rename tab" command for the tab in view. In the
+  sidebar the row becomes the field, the name all selected; Enter keeps it,
+  Escape leaves it as it was, and a press elsewhere keeps it. A tab with no
+  row to write in (a favorite, a tab of the strip, a sidebar folded or
+  hidden) is named in a small card by where it was asked for. The name
+  shows in place of the page's title in the sidebar, the strip, a
+  favorite's tooltip, the list `Ctrl+Tab` goes through, the window's title
+  and the command bar, which finds the tab by either. It stays as the tab
+  goes elsewhere, sleeps, is pinned, closed and reopened, and is kept with
+  the session. "Reset name" in the menu, or a name of nothing, gives the
+  page's title back.
 - The session is restored on start, with its spaces and the space that was
   shown; only the active tab of that space is loaded, the others stay asleep
   until used.
@@ -204,8 +234,9 @@ version see the [README](../README.md); for how it is built, see
   address. Each is restored, into the space it was in or the one shown if
   that space is gone, or forgotten; the whole archive is cleared at once,
   after asking. It keeps 30 days and 500 tabs at most.
-- Peek: a link clicked with `Shift` held, or "Peek at link" in the page's
-  menu, opens in a card over the page it is on, which stays in view around
+- Peek: a link clicked with `Shift` held, a link the pointer rests on
+  while `Shift` is pressed and held for a moment (as in Arc), or "Peek at
+  link" in the page's menu, opens in a card over the page it is on, which stays in view around
   the card, dimmed. The card names the page and its site, and has a button
   that makes a tab of it (`Ctrl+O`) and one that closes it (Escape, or
   `Ctrl+W`); a press beside the card closes it too. A page in a peek that
@@ -224,24 +255,40 @@ version see the [README](../README.md); for how it is built, see
   kept with the session, nor reopened once closed; a page that says that
   what was done in it may be lost has the user asked before it closes, as
   in a tab.
-- Split view: two tabs side by side in the page area. "Open in split
-  view" in a tab's menu shows that tab on the right of the one in view;
-  "Split with new tab" in the menu of the tab in view, or the "Split view"
-  command (`Alt+Shift+V`), shows a new tab there, with the command bar open in it. The
-  two open from the tab that was alone, and close back to one, in one move;
-  each page is put in its place once its frame is there. A divider between
-  them resizes them, down to a width a page can still be read in, and a
-  double click on it shares the area evenly again. One side is the one the
-  user is on, ringed: the keys, the address field, zoom, find, the commands
-  and a peek are its own, and a press in the other side moves there.
-  Going to either tab shows both; going to another tab leaves the split as
-  it is. The two stand together in the sidebar and the tab strip, framed as
-  one, and move together. "Unsplit view" in the menu of either, or the
-  "Unsplit view" command (`Alt+Shift+U`), shows them one at a time again; closing one, putting
-  it to sleep or moving it to another space does too. A split is of pinned
-  tabs or of others, not both. It is kept with the session, with the share
-  each side has, unless one side is private; a private window splits its
-  tabs too.
+- The address of the link under the pointer, or reached with Tab, is
+  told in a small pill at the bottom left corner of the page, cut short
+  when too long, without `https://`. It fades in as a tooltip does and out
+  faster once the pointer leaves the link, and takes no pointer itself.
+- Split view: two tabs to four in the page area, as in Arc, in a row, in a
+  column, or four in a grid of two rows of two. "Open in split view" in a
+  tab's menu shows that tab at the end of the split in view, or on the
+  right of the tab in view; "Split with new tab" in the menu of the tab in
+  view, or the "Split view" command (`Alt+Shift+V`), shows a new tab there,
+  with the command bar open in it. A tab dragged from the sidebar or the
+  tab strip over the page joins the tabs in view at the edge it is let go
+  nearest: at their side from the left or the right, over or under them
+  from the top or the bottom. While it is carried, a tinted frame shows
+  where its pane would be, gliding from edge to edge (only fading with
+  reduced motion); a fourth tab let go across a line of three makes the
+  grid, and over a full split nothing is shown. Two open from the tab that
+  was alone, and close back to one, in one move; each page is put in its
+  place once its frame is there. A divider between each two panes resizes
+  them, down to a size a page can still be read in, and a double click on
+  it shares the room evenly again; in a grid one divider moves both
+  columns and one both rows. One pane is the one the user is on, ringed:
+  the keys, the address field, zoom, find, the commands and a peek are its
+  own, and a press in another pane moves there. Going to any of its tabs
+  shows them all; going to another tab leaves the split as it is. They
+  stand together in the sidebar and the tab strip, framed as one, and move
+  together. "Remove from split view" in the menu of a tab of a split of
+  three or more takes that tab out and leaves the others together, a grid
+  becoming a row; "Unsplit view" in the menu of any, or the "Unsplit view"
+  command (`Alt+Shift+U`), shows them one at a time again. Closing one,
+  putting it to sleep or moving it to another space takes it out the same
+  way. A split is of pinned tabs or of others, not both. It is kept with
+  the session, with its arrangement and the share of each pane, unless one
+  is private; a version that knows no grid shows one as a row. A private
+  window splits its tabs too.
 
 ## The command bar, the new tab page and the history
 
@@ -266,9 +313,25 @@ version see the [README](../README.md); for how it is built, see
   until the engine answers for it, so the list does not empty at each key.
 - A new tab page with the sites visited most.
 - A history page (`Ctrl+H`): the pages visited, the last first, searched by
-  word and narrowed to a period. A page can be forgotten on its own, or all
-  of them at once, which empties the archive too. It links to the archived
-  tabs.
+  word and narrowed to a period. A row's menu removes its page, or forgets
+  its whole site. It links to the archived tabs, and to clearing browsing
+  data.
+- Clear browsing data (`Ctrl+Shift+Delete`, `Cmd+Shift+Backspace` on
+  macOS, also from the command bar, Settings → Privacy and the history
+  page): a dialog with a time range (the last hour, day, week, 4 weeks, all
+  time) and what to clear: the history (with the archived tabs and what the
+  address field completes from), cookies and site data, cached images and
+  files (always all of them), the downloads list (not the files), site
+  permissions. In a window with separate spaces, it clears what sites
+  stored in every space or in one. It stays up until the engine is done,
+  then says so over the page. What each deletes is in
+  [privacy.md](privacy.md#clearing-browsing-data).
+- Forget this site, from the command bar, a history row's menu or the site
+  settings card: after asking, its history, permissions, site settings,
+  cookies and site data go, in every space.
+- Clear on quit, in Settings → Privacy, off unless turned on: the cookies
+  and site data, the history, or both, cleared each time the browser quits,
+  and at the next start if it did not get to.
 
 ## Blocking and privacy
 
@@ -343,6 +406,24 @@ version see the [README](../README.md); for how it is built, see
   what is set there is kept for every page. Escape, Close, the button or
   the command again leave it. The address and the history stay the page's,
   and going to another page leaves it too.
+- Translate: a page in a language the user does not read (see the languages
+  below) gets a quiet button in the address field, beside reader view's. It
+  opens a small panel: **Translate** puts the page in the user's first
+  language in place, keeping its links and layout, and **Show original**
+  puts it back. Text comes translated as it scrolls into view, and so does
+  what the page adds later. The first time from a language, its model
+  downloads from Mozilla (about 25 MB from French), with the button's ring
+  showing how far; after that it works offline. It is all done on the
+  computer, with Firefox's engine and models: no text of the page is sent
+  anywhere. Two languages that are not English go through English. The
+  panel's switches keep, for the page's language on its site, **Always
+  translate** (as it loads) or **Never translate** (the button goes); a
+  private tab translates but keeps neither. The **Translate page** command
+  does the same from the command bar, offered or not. The language is the
+  one the page names, checked against its text, or the one its text plainly
+  is. Settings > General > Translation turns the button off, lists the
+  languages downloaded with their size and deletes them, and lists the
+  sites' choices. See `docs/adr/0004-translation-on-device.md`.
 - Restyle this site: the command opens a panel over the page's corner that
   changes how the site looks, without code. **Hide parts** picks parts of
   the page under the pointer, outlined with their name, and each click
@@ -355,6 +436,22 @@ version see the [README](../README.md); for how it is built, see
   panel's switch turns off, **Share** saves as a `.zip` in the downloads,
   and the bin deletes. A restyle covers the site's subdomains, as any
   mod's styles do.
+- Capture: the **Capture page** command, `Ctrl+Shift+S` (`⌘⇧S` on a Mac)
+  or **Capture** in a tab's menu lays a layer over the page, dimmed, with a
+  crosshair: dragging over it marks an area, with its size in pixels beside
+  it, which is captured when the button is let go. The bar at its top
+  captures what of the page is in view, or the whole page from its top,
+  cut at 16384 pixels; Escape or its close button leaves without a picture.
+  A picture has the screen's pixels, at the page's zoom. It is shown in a
+  card at the page's corner: **Save** keeps it as a PNG in the Downloads
+  folder, listed with the downloads, then **Show** finds it in its folder;
+  **Copy** puts it on the clipboard. Nothing is kept of a picture that is
+  not saved, and one saved from a private tab is not listed.
+- Share as QR code: the command, or the item in a tab's menu, shows the
+  page's address as a QR code in a card at the page's corner, the address
+  under it; **Save image** keeps it as a PNG in the Downloads folder. Only a
+  web address (`http` or `https`) is shared so, and one too long for a
+  code is told so.
 - `Ctrl+Shift+C` copies the address of the page. That, and a page's new zoom,
   is told for a moment over the page's corner.
 - `Ctrl+U` opens the source of the page, or of a file, in a tab next to it.
@@ -363,7 +460,8 @@ version see the [README](../README.md); for how it is built, see
 - The usual keys while a page has the keyboard: close, reopen, next and
   previous tab, tab by number, back, forward, reload, zoom, print, developer
   tools. A page that has its own use for `Ctrl+P`, `Ctrl+D`, `Ctrl+U`,
-  `Ctrl+O`, `Ctrl+Shift+K`, Escape or the keys that find keeps it.
+  `Ctrl+O`, `Ctrl+Shift+K`, `Ctrl+Shift+S`, Escape or the keys that find
+  keeps it.
   While a page loads, the button that reloads stops it instead; on a Mac
   `⌘.` stops it too. A PC has no key for it: Escape closes the peek.
 - A PC gives with `Alt+Shift` what a Mac gives with `⌃⌥` (split view, the
@@ -422,6 +520,30 @@ version see the [README](../README.md); for how it is built, see
   gives it and Escape puts the question off. The settings list the sites
   with what was decided for each, and forget it for one site or for all of
   them: the site then asks again. Forgetting it for all of them asks first.
+- Notifications: a page allowed to show notifications has them shown as
+  the system's own, on Windows a toast with the page's title and text and
+  the site under them. A newer one of the same site and tag takes the
+  place of the one before, and one the page closes goes. A click on it
+  brings the window and the tab forward, and the page hears the click. A
+  site the user blocked shows none. The notifications of service workers,
+  and every one on macOS, are still Chromium's own small window.
+- Site settings: the glyph at the start of the address field (the lock, or
+  the globe) opens a card for the site of the page in view, also run as
+  "Site settings" from the command bar. It shows the page's zoom, which
+  Chromium keeps for each host in the profile, with a button back to 100%;
+  JavaScript on or off and pop-ups allowed or blocked, Chromium's own
+  settings, set for the site's origins in every request context the pages
+  use; autoplay, "Block sound" (Chromium's rule: what plays by itself
+  starts muted) or "Block" (nothing starts before the user interacts with
+  the page, by a script run in each document of the site); and Ask, Allow
+  or Block for notifications, the camera, the microphone and the location,
+  the decisions the prompt keeps. A change to JavaScript, pop-ups or
+  autoplay loads the page again. "Clear site data" asks once more in place,
+  then clears the site's cookies, storage, caches and workers, in every
+  space, and loads the page again once it is done; "Forget this site" goes
+  further (see above). The choices are kept in `site-settings.json` in the profile;
+  Settings → Privacy lists every site with settings of its own, unfolds
+  each to change them, and resets one site or all of them.
 - Signing in: a site that will not answer before the user says who they are
   (HTTP authentication), or a proxy on the way to it, has them asked for a
   name and a password, in a prompt over the same corner of the page. The
@@ -446,7 +568,7 @@ version see the [README](../README.md); for how it is built, see
   user stays on one, with the tabs of the pages that closed for it kept,
   to load again when gone to. Before that, a download still in progress
   has the user asked whether to quit all the same: it stops with the
-  browser and does not pick up where it was. A page that asks again can be stopped from asking, with a
+  browser, and can be resumed from the downloads at the next start. A page that asks again can be stopped from asking, with a
   checkbox in its prompt: what it asks after that is answered for it, as
   not agreed to, until the tab loads a page anew.
 - A link for another program (`mailto:`, a call, a meeting, an editor) is
@@ -540,19 +662,75 @@ supported: Navi has mods instead, and no mod can reach the passwords.
   sign in by itself, and its `Login Data` file stays empty.
 - Passkeys are left to the sites and the system: Navi adds nothing to them.
 
+## Addresses and cards
+
+- Saved addresses hold a name, an organization, the street (in lines), the
+  city, the region, the postal code, the country, a phone and an email.
+  Saved cards hold the name on the card, its number and its expiry: never
+  its security code, which is not read from forms either.
+- Filling: when the user goes into a field of a form that asks for an
+  address or a card, with a press or a key, the list of saved addresses or
+  cards opens under it, its last row opening their page. Choosing one fills
+  every field of that part of the form (a shipping and a billing address
+  are two parts) as typing would, lists included, so the page's scripts
+  hear it; a field that already holds something is left as it is, but
+  for the one the user is in, and the security code is left to them. Down, Up, Enter and Escape work as in the
+  login list. Typing in the field closes the list. A card number shows as
+  "Visa •••• 4242" in the list: the number itself goes only into the page.
+- Reading a form: the fields' `autocomplete` attributes first, which name
+  what each asks for (`shipping street-address`, `cc-number`), then their
+  name, id, label and placeholder, read as words in English, French,
+  German and Spanish. A form is taken as an address
+  only when it asks three parts of one (two when the page says so), and as
+  a card only when it asks for a card number: a sign-in, a newsletter, a
+  search or a coupon field brings no list.
+- Saving: when the user sends a form with an address (a street and a city
+  or postal code) or a card number, a prompt over the page's corner offers
+  to save it ("Save this card?", "Save this address?"), or to update the
+  one saved when it adds to it: the same card with a later expiry, the
+  same street and postal code with a phone or an email more. A card is
+  offered first, then the address. "Never for this site" is remembered
+  for addresses and cards apart, and listed on their page. A private tab
+  or window never offers to save, and may fill. "Offer to save addresses"
+  and "Offer to save cards" on the page turn the prompt off.
+- The page "Addresses and cards" (`about:autofill`, the command of that
+  name, Settings > Privacy > Passwords and autofill, or the list's last
+  row) lists, adds, changes and deletes them (deleting asks first). A card
+  number shows in full only after Windows Hello confirms it is the user,
+  and changing a card asks the same; on macOS, and where Windows Hello is
+  not set up, the browser asks in a dialog of its own, which stops a slip
+  but not someone at a computer left unlocked.
+- They are kept in `autofill.vault` in the profile, encrypted
+  (XChaCha20-Poly1305) under a random key of their own that the system
+  keeps for the user's account (the Credential Manager on Windows, the
+  keychain on macOS), apart from the passwords' key. A file that cannot be
+  decrypted is set aside and never overwritten, and the page says so.
+- A form whose fields are in frames of their own, as some payment forms
+  put each card field in a frame of the payment provider, is filled only
+  in the frame of the field the user went into.
+
 ## Downloads
 
 - Downloads: a file a page gives is saved in the Downloads folder, under a
   name that takes no other file's place. A button beside the address shows
   how far the files have come, and its list (`Ctrl+J`) says the size and the
-  time left of each, stops one, or shows one in its folder. A tab opened for
+  time left of each, pauses, resumes or stops one, or shows one in its
+  folder. A tab opened for
   a file alone closes by itself. The list is kept between runs, in
   `downloads.json` in the profile: the last hundred downloads, with where
   their files are and how they ended. Where one came from is kept only while
   it is needed: for one that ended without its file, and never for a private
   tab's. One the browser was closed on comes back as not finished, and one
-  whose file was moved or deleted says so. One that did not finish, failed or
-  was stopped can be downloaded again, from the start, in its place. A download is taken out of the list on
+  whose file was moved or deleted says so. A download whose connection
+  broke says "Interrupted" and resumes where it stopped (Chromium also
+  tries again by itself, asking the server for the rest). Quitting while a
+  download runs asks first; what arrived is then kept beside the file, as
+  `<name>.part`, and at the next start the download is listed as
+  "Stopped" with Resume, which asks the server for the rest, with the
+  user's cookies; a server that does not send parts sends the whole file
+  again. A private tab's download keeps nothing and cannot be resumed. One
+  that failed or was stopped can be downloaded again, from the start, in its
+  place. A download is taken out of the list on
   its own, or all of them at once, there or in the settings; the files stay.
 
 ## When a page fails
@@ -593,7 +771,7 @@ supported: Navi has mods instead, and no mod can reach the passwords.
 ## Settings and appearance
 
 - Settings (`Ctrl+,`), sorted in tabs: startup and search engine; theme,
-  motion and layout; the blocker, the cookies, the permissions, the history
+  motion and layout; the blocker, the cookies, the sites' settings, the history
   and clearing it, the list of downloads and forgetting it; the keyboard
   shortcuts. They are kept in `settings.json` in the profile.
 - Keyboard shortcuts are changed in Settings → Shortcuts: a command's keys
@@ -761,6 +939,22 @@ supported: Navi has mods instead, and no mod can reach the passwords.
   program does to have a link opened, the browser opens it in a new tab.
   Started while it already runs on the same profile, it starts nothing new:
   the window that is there comes forward and opens what was given.
+- Mini window, as Arc's Little Arc: while the browser runs, a link another
+  program hands over opens in a small window of its own (900 by 650,
+  centred on the screen the browser is on) that shows the page and a bar
+  above it: the site's icon, the page's title and site, **Open in
+  <space>** and the window's buttons. **Open in <space>** (or `Ctrl+O`, as
+  for a peek) makes the page a tab of the space shown in the main window,
+  as it is, with its history and what was typed in it; on macOS its address
+  opens there instead. Escape, when the page makes nothing of it, and
+  `Ctrl+W` close the window. A link the page opens in a new tab, and the
+  commands about tabs or the browser's own pages, go to the main window.
+  There may be several; none is kept for the next start. A site a space
+  claims still opens in that space. **Settings → General → Startup → Links
+  from other apps open in** chooses between **A small window** and **A new
+  tab**: a new profile starts with the small window, a profile from before
+  it with the new tab. "New mini window" in the command bar opens one on
+  nothing yet, its command bar open; it has no key, which a mod can give.
 - On macOS the system gives links to the running browser the same way,
   whether they start it or come while it runs.
 - Settings → General → Startup says whether Navi is the default browser,
@@ -768,6 +962,46 @@ supported: Navi has mods instead, and no mod can reach the passwords.
   Windows Navi lists itself among the browsers, for its user alone (it opens
   `http` and `https` links and `.htm`, `.html` and `.xhtml` files), and
   opens the system's settings at its page, where the user chooses it.
+
+## Installed apps
+
+- "Install this site as an app" in the command bar, or **Install as app…**
+  in a tab's menu, opens a card for the site of the tab: its icon, a
+  **Name** field and **Separate sign-ins**, then **Install**. Private tabs
+  and the browser's own pages cannot be installed. The name offered is the
+  web app manifest's `name` (or `short_name`), else the page's title. The
+  icon is the manifest's best (a square one of 256 pixels or more, the
+  smallest such; else the largest), else the page's own icons, else the
+  site's icon, else the site's initial on a tile; the page draws it at 256,
+  48, 32 and 16 pixels, a small icon made larger by whole times its size so
+  that it stays sharp.
+- Installed, the app opens in a window of its own (1100 by 760), on the
+  manifest's `start_url`, or the page it was installed from. Its bar has
+  the app's icon and the page's title, Back, Forward and Reload, a menu
+  (**Open in browser**, **App settings**, **Uninstall…**) and the window's
+  buttons. The app keeps to its scope: the manifest's `scope`, else the
+  origin it starts at. A link the user follows to another site opens in
+  the main window; a page of the same site out of the scope stays, the bar
+  then naming the site. What the page opens in a new window opens in
+  another window of the app within the scope, and in the main window out
+  of it. Commands about tabs and the browser's own pages go to the main
+  window, as from a mini window; Escape does not close an app's window.
+- On Windows each app gets a shortcut in the Start menu, in **Navi Apps**
+  (**Navi Apps (profile for trying)** for a profile named by
+  `BROWSER_PROFILE`), with its icon: it starts the browser with `--app
+  <id>`. Started so while the browser runs, the app's window comes forward,
+  or opens; when it does not run, the browser starts with the app's window
+  alone. The app's windows carry the shortcut's AppUserModelID, so the
+  taskbar groups them apart from the browser, under the app's icon, and
+  pinning one pins the app. On macOS each app is a small application in
+  `~/Applications/Navi Apps` that starts the browser the same way.
+- **Separate sign-ins** gives the app cookies and site data of its own, as
+  a separate space has; otherwise it shares the browser's, and is signed in
+  wherever the browser is.
+- The **Apps** page (`about:apps`, "Apps" in the command bar, **Settings →
+  General → Apps**) lists the apps with their icon and site, **Open** and
+  **Uninstall**. Uninstalling, after a question, closes the app's windows
+  and deletes its shortcut, its icons and its own sign-ins.
 
 ## Updates
 
@@ -809,16 +1043,38 @@ supported: Navi has mods instead, and no mod can reach the passwords.
   running. When it is done a notice says what came: "Imported 2 spaces, 31
   pinned tabs and 4812 pages of history".
 
+## The welcome
+
+- A new profile opens on the welcome, a page of the browser's own at
+  `about:welcome`, in a tab of the main window. A profile that has a
+  `session.json` or a `settings.json` never shows it by itself; "Show
+  welcome" in the command palette shows it again, from its first step.
+- Three short steps, each skippable, with their markers at the top:
+  **Import** lists the browsers found, Arc first, each with what it has
+  and an **Import** button that brings all of it at once (as the import
+  dialog does, without passwords or cookies), then says what came:
+  "Imported 2 spaces, 1 favorite and 6 pinned tabs". **Default browser**
+  offers **Make default**, the same as in the settings, or **Not now**; it
+  is left out where the browser is already the default or the system
+  cannot say. **Layout** has the layouts and the theme as small pictures
+  of the window, and the option that hides the sidebar or the top bar:
+  each is taken at once, around the page.
+- The last step names the keys of the command bar and of a new tab, and
+  Shift and a click for a peek. **Start browsing** opens a new tab: in the
+  first space brought, when spaces came, where the space the welcome was
+  in goes if it held nothing else.
+- A step that comes fades in and rises 8 pixels into place over 250 ms;
+  under reduced motion it only fades.
+
 ## Not built yet
 
 Not built yet: a layout's window material (blur), which is read but not
 drawn; changing the keymap from the settings, which a mod does for now;
-asking macOS that it is the user before a password is shown; Linux.
+asking macOS that it is the user before a password or a card number is
+shown; Linux.
 On macOS the menus are the system's own, as its users expect of every
 application; on Windows and Linux they are the browser's, as they are in
 the browsers of those systems.
-A download under way ends when the browser is closed: the list names it as
-not finished at the next start, and there is no way yet to take it up again.
 
 Nothing is done yet against a site recognising the browser by what it can
 read of the machine (fonts, canvas, screen, graphics card).

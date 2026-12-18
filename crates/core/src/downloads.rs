@@ -10,8 +10,9 @@
 //! The list is kept in the profile. [`Downloads::snapshot`] is what is
 //! written of it, and [`Downloads::restore`] makes of that the list of the
 //! next run, where a download the browser closed on is one that did not
-//! finish. Only so many downloads are remembered, and the user can have any
-//! that ended forgotten.
+//! finish. What it had received may be kept beside it, in a file of its own,
+//! to go on from. Only so many downloads are remembered, and the user can
+//! have any that ended forgotten.
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -26,19 +27,39 @@ const DOWNLOADS_KEPT: usize = 100;
 /// named by the list itself, from the other end of the numbers.
 pub type DownloadId = u32;
 
+/// Where the ids of the files the browser saves itself start: far past the
+/// engine's, which count from the start, and short of the earlier runs',
+/// which count back from the end.
+const SAVED_IDS: DownloadId = 1 << 31;
+
 /// Where a download is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum DownloadState {
     Receiving,
+    /// The user paused it. What arrived is kept, to go on from.
+    Paused,
+    /// The transfer broke before the end. What arrived is kept, to go on
+    /// from.
+    Interrupted,
     /// The whole file is in its place.
     Saved,
     /// The user stopped it. No file is left.
     Cancelled,
     /// It broke before the end. No file is left.
     Failed,
-    /// The browser closed, or stopped, while it was being received.
+    /// The browser closed, or stopped, while it was under way.
     Unfinished,
+}
+
+impl DownloadState {
+    /// It has not ended: it is being received, or waits to go on.
+    pub fn is_under_way(self) -> bool {
+        matches!(
+            self,
+            DownloadState::Receiving | DownloadState::Paused | DownloadState::Interrupted
+        )
+    }
 }
 
 /// A file a page gave to keep.
@@ -56,6 +77,13 @@ pub struct Download {
     /// Where it was fetched from, to fetch it again: never known of a
     /// private tab's download.
     url: Option<String>,
+    /// The file that holds what arrived of it, apart from where it goes,
+    /// to go on from: of one the browser closed on, and of one that goes
+    /// on from such a file.
+    partial: Option<PathBuf>,
+    /// When it began, in seconds since the Unix epoch: unknown of those
+    /// kept by a version that did not say.
+    began: Option<u64>,
 }
 
 impl Download {
@@ -74,15 +102,36 @@ impl Download {
         self.url.as_deref()
     }
 
-    /// Where to fetch it again from: of a download that ended without its
-    /// file, when where it came from is known.
+    /// Where to fetch it again from, from the start: of a download that
+    /// ended without its file and cannot go on from what arrived, when
+    /// where it came from is known.
     pub fn again(&self) -> Option<&str> {
         match self.state {
-            DownloadState::Cancelled | DownloadState::Failed | DownloadState::Unfinished => {
-                self.url.as_deref()
-            }
-            DownloadState::Receiving | DownloadState::Saved => None,
+            DownloadState::Cancelled | DownloadState::Failed => self.url.as_deref(),
+            DownloadState::Unfinished if self.partial.is_none() => self.url.as_deref(),
+            _ => None,
         }
+    }
+
+    /// Whether it can be paused: it is being received.
+    pub fn can_pause(&self) -> bool {
+        self.state == DownloadState::Receiving
+    }
+
+    /// Whether it can go on from what arrived: it was paused or broke, or
+    /// the browser closed on it and kept what had arrived.
+    pub fn can_resume(&self) -> bool {
+        match self.state {
+            DownloadState::Paused | DownloadState::Interrupted => true,
+            DownloadState::Unfinished => self.partial.is_some() && self.url.is_some(),
+            _ => false,
+        }
+    }
+
+    /// The file that holds what arrived of it, apart from where it goes:
+    /// it goes on from there, and not in the engine that began it.
+    pub fn partial(&self) -> Option<&Path> {
+        self.partial.as_deref()
     }
 
     /// The file's name, without its directory.
@@ -97,11 +146,17 @@ impl Download {
         self.state
     }
 
-    /// How much of the file has arrived, from 0 to 1, while it is being
-    /// received. `None` once it has ended, and while its size is not known.
+    /// The size of the whole file, when it is known.
+    pub fn size(&self) -> Option<u64> {
+        self.size
+    }
+
+    /// How much of the file has arrived, from 0 to 1, while it is under
+    /// way. `None` once it has ended, and while its size is not known.
     pub fn progress(&self) -> Option<f32> {
         let size = self.size.filter(|&size| size > 0)?;
-        (self.state == DownloadState::Receiving)
+        self.state
+            .is_under_way()
             .then(|| (self.received as f64 / size as f64).min(1.) as f32)
     }
 
@@ -119,7 +174,12 @@ impl Download {
             DownloadState::Saved => format!("{} · Done", size_said(self.received)),
             DownloadState::Cancelled => "Cancelled".to_string(),
             DownloadState::Failed => "Failed".to_string(),
-            DownloadState::Unfinished => "Interrupted".to_string(),
+            DownloadState::Unfinished if self.partial.is_some() => {
+                format!("Stopped · {}", self.so_far())
+            }
+            DownloadState::Unfinished => "Stopped".to_string(),
+            DownloadState::Paused => format!("Paused · {}", self.so_far()),
+            DownloadState::Interrupted => format!("Interrupted · {}", self.so_far()),
             DownloadState::Receiving => {
                 let Some(size) = self.size.filter(|&size| size >= self.received) else {
                     return size_said(self.received);
@@ -131,6 +191,14 @@ impl Download {
                     None => so_far,
                 }
             }
+        }
+    }
+
+    /// What arrived, and of how much when that is known: `1.2 MB of 4.0 MB`.
+    fn so_far(&self) -> String {
+        match self.size.filter(|&size| size >= self.received) {
+            Some(size) => format!("{} of {}", size_said(self.received), size_said(size)),
+            None => size_said(self.received),
         }
     }
 }
@@ -180,7 +248,8 @@ pub struct DownloadsSnapshot {
 #[serde(rename_all = "kebab-case")]
 struct Kept {
     path: PathBuf,
-    /// The size of the file, in bytes, once it is saved.
+    /// The size of the file, in bytes: of one saved, and of one that did
+    /// not end when the server said it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     size: Option<u64>,
     state: DownloadState,
@@ -188,6 +257,15 @@ struct Kept {
     /// it is needed for, to fetch it again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     url: Option<String>,
+    /// The file that holds what arrived of one that did not end, to go on
+    /// from, and how much it held.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    partial: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    received: Option<u64>,
+    /// When it began, in seconds since the Unix epoch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    began: Option<u64>,
 }
 
 /// The downloads the user made, newest first: those of this run, and those
@@ -202,27 +280,39 @@ impl Downloads {
         Self::default()
     }
 
-    /// Brings back the list an earlier run left. A download that was being
-    /// received then did not finish: the browser closed on it, and nothing
-    /// more arrives.
+    /// Brings back the list an earlier run left. A download that was under
+    /// way then did not finish: the browser closed on it, and nothing more
+    /// arrives, unless it goes on from what was kept of it.
     pub fn restore(snapshot: DownloadsSnapshot) -> Self {
         let list = snapshot
             .downloads
             .into_iter()
             // Named from the far end of the ids, where no teller comes.
             .zip((0..=DownloadId::MAX).rev())
-            .map(|(kept, id)| Download {
-                id,
-                path: kept.path,
-                received: kept.size.unwrap_or(0),
-                size: None,
-                per_second: 0,
-                state: match kept.state {
-                    DownloadState::Receiving => DownloadState::Unfinished,
+            .map(|(kept, id)| {
+                let state = match kept.state {
+                    under_way if under_way.is_under_way() => DownloadState::Unfinished,
                     ended => ended,
-                },
-                gone: false,
-                url: kept.url,
+                };
+                let saved = state == DownloadState::Saved;
+                Download {
+                    id,
+                    path: kept.path,
+                    received: if saved {
+                        kept.size.unwrap_or(0)
+                    } else {
+                        kept.received.unwrap_or(0)
+                    },
+                    size: (!saved).then_some(kept.size).flatten(),
+                    per_second: 0,
+                    state,
+                    gone: false,
+                    url: kept.url,
+                    partial: (state == DownloadState::Unfinished)
+                        .then_some(kept.partial)
+                        .flatten(),
+                    began: kept.began,
+                }
             })
             .collect();
         let mut downloads = Self { list };
@@ -239,14 +329,24 @@ impl Downloads {
                 // A path that cannot be written as text is left out: it
                 // would keep the whole list from being written.
                 .filter(|download| download.path.to_str().is_some())
-                .map(|download| Kept {
-                    path: download.path.clone(),
-                    size: (download.state == DownloadState::Saved).then_some(download.received),
-                    state: download.state,
-                    url: match download.state {
-                        DownloadState::Saved => None,
-                        _ => download.url.clone(),
-                    },
+                .map(|download| {
+                    let saved = download.state == DownloadState::Saved;
+                    let goes_on = download.partial.is_some()
+                        && (download.state.is_under_way()
+                            || download.state == DownloadState::Unfinished);
+                    Kept {
+                        path: download.path.clone(),
+                        size: if saved {
+                            Some(download.received)
+                        } else {
+                            download.size.filter(|_| goes_on)
+                        },
+                        state: download.state,
+                        url: (!saved).then(|| download.url.clone()).flatten(),
+                        partial: download.partial.clone().filter(|_| goes_on),
+                        received: goes_on.then_some(download.received),
+                        began: download.began,
+                    }
                 })
                 .collect(),
         }
@@ -273,7 +373,7 @@ impl Downloads {
                 || self
                     .list
                     .iter()
-                    .any(|other| other.state == DownloadState::Receiving && other.path == path)
+                    .any(|other| other.state.is_under_way() && other.path == path)
         };
         let first = directory.join(&name);
         if !taken(&first) {
@@ -299,40 +399,114 @@ impl Downloads {
                 state: DownloadState::Receiving,
                 gone: false,
                 url: None,
+                partial: None,
+                began: None,
             },
         );
         self.forget_oldest();
     }
 
+    /// Says when a download began, in seconds since the Unix epoch: the
+    /// list is cleared by the time downloads began.
+    pub fn began_at(&mut self, id: DownloadId, at: u64) {
+        if let Some(download) = self.list.iter_mut().find(|download| download.id == id) {
+            download.began = Some(at);
+        }
+    }
+
     /// Says where a download being received is fetched from, so that it
     /// can be fetched again if it does not finish.
     pub fn fetched_from(&mut self, id: DownloadId, url: String) {
-        if let Some(download) = self.receiving_mut(id) {
+        if let Some(download) = self.under_way_mut(id) {
             download.url = Some(url);
         }
     }
 
     /// So many `bytes` of a download have arrived, `of` its whole size when
-    /// that is known, at so many `per_second`.
+    /// that is known, at so many `per_second`. One that was paused or
+    /// broke is received again.
     pub fn receive(&mut self, id: DownloadId, bytes: u64, of: Option<u64>, per_second: u64) {
-        if let Some(download) = self.receiving_mut(id) {
+        if let Some(download) = self.under_way_mut(id) {
+            download.state = DownloadState::Receiving;
             download.received = bytes;
             download.size = of;
             download.per_second = per_second;
         }
     }
 
+    /// A download was paused: it waits, with what arrived.
+    pub fn pause(&mut self, id: DownloadId) {
+        if let Some(download) = self.under_way_mut(id) {
+            download.state = DownloadState::Paused;
+            download.per_second = 0;
+        }
+    }
+
+    /// A download broke before the end: it waits to go on.
+    pub fn interrupt(&mut self, id: DownloadId) {
+        if let Some(download) = self.under_way_mut(id) {
+            download.state = DownloadState::Interrupted;
+            download.per_second = 0;
+        }
+    }
+
+    /// What arrived of a download that has not ended is kept at
+    /// `partial`, to go on from at the next start.
+    pub fn keep_partial(&mut self, id: DownloadId, partial: PathBuf) {
+        if let Some(download) = self.under_way_mut(id) {
+            download.partial = Some(partial);
+        }
+    }
+
+    /// A download the browser closed on goes on from what was kept of it:
+    /// it is received again, from its file of what arrived. `false` when
+    /// it cannot.
+    pub fn go_on(&mut self, id: DownloadId) -> bool {
+        let Some(download) = self.list.iter_mut().find(|download| download.id == id) else {
+            return false;
+        };
+        let can = download.can_resume() && download.partial.is_some();
+        if can {
+            download.state = DownloadState::Receiving;
+            download.per_second = 0;
+        }
+        can
+    }
+
+    /// The file of what arrived of a download the browser closed on is
+    /// gone: it cannot go on, and can only be fetched again from the start.
+    pub fn lose_partial(&mut self, id: DownloadId) {
+        if let Some(download) = self
+            .list
+            .iter_mut()
+            .find(|download| download.id == id && download.state == DownloadState::Unfinished)
+        {
+            download.partial = None;
+        }
+    }
+
     /// A download is over: it was `Saved`, `Cancelled` or it `Failed`.
-    /// Answers the download as it ended, or `None` when it was not being
-    /// received.
+    /// Answers the download as it ended, or `None` when it was not under
+    /// way.
     pub fn end(&mut self, id: DownloadId, state: DownloadState) -> Option<&Download> {
-        let download = self.receiving_mut(id)?;
+        let download = self.under_way_mut(id)?;
         download.state = state;
+        download.per_second = 0;
         if state == DownloadState::Saved {
             // The last report may have come before the last bytes.
             download.received = download.size.unwrap_or(download.received);
         }
+        if !state.is_under_way() {
+            download.partial = None;
+        }
         Some(download)
+    }
+
+    /// A download that went on from its file of what arrived is whole,
+    /// and that file was moved to `path`, where it is saved.
+    pub fn saved_at(&mut self, id: DownloadId, path: PathBuf) -> Option<&Download> {
+        self.under_way_mut(id)?.path = path;
+        self.end(id, DownloadState::Saved)
     }
 
     /// Looks for the files of the saved downloads: `exists` says whether
@@ -345,16 +519,43 @@ impl Downloads {
     }
 
     /// Forgets one download that has ended. Its file stays. One that is
-    /// being received is not forgotten: it is to be stopped first.
+    /// under way is not forgotten: it is to be stopped first.
     pub fn forget(&mut self, id: DownloadId) {
         self.list
-            .retain(|download| download.id != id || download.state == DownloadState::Receiving);
+            .retain(|download| download.id != id || download.state.is_under_way());
+    }
+
+    /// Forgets the downloads that have ended and began since `since`, in
+    /// seconds since the Unix epoch, or all those that have ended when it
+    /// is `None`. One not known to have begun since is kept. Their files
+    /// stay. Tells how many went.
+    pub fn forget_since(&mut self, since: Option<u64>) -> usize {
+        let before = self.list.len();
+        self.list.retain(|download| {
+            let within = match (since, download.began) {
+                (None, _) => true,
+                (Some(since), Some(began)) => began >= since,
+                (Some(_), None) => false,
+            };
+            download.state.is_under_way() || !within
+        });
+        before - self.list.len()
     }
 
     /// Forgets the downloads that have ended. Their files stay.
     pub fn clear(&mut self) {
+        self.list.retain(|download| download.state.is_under_way());
+    }
+
+    /// The files of what arrived that forgetting `id`, or all that ended,
+    /// leaves to no download: nothing goes on from them any more.
+    pub fn partials_forgotten(&self, id: Option<DownloadId>) -> Vec<PathBuf> {
         self.list
-            .retain(|download| download.state == DownloadState::Receiving);
+            .iter()
+            .filter(|download| !download.state.is_under_way())
+            .filter(|download| id.is_none_or(|id| download.id == id))
+            .filter_map(|download| download.partial.clone())
+            .collect()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -370,7 +571,7 @@ impl Downloads {
     pub fn ended(&self) -> usize {
         self.list
             .iter()
-            .filter(|download| download.state != DownloadState::Receiving)
+            .filter(|download| !download.state.is_under_way())
             .count()
     }
 
@@ -379,17 +580,18 @@ impl Downloads {
         self.list.iter()
     }
 
-    /// The downloads that have not ended.
+    /// The downloads that have not ended: being received, or waiting to go
+    /// on.
     pub fn receiving(&self) -> impl Iterator<Item = &Download> {
         self.list
             .iter()
-            .filter(|download| download.state == DownloadState::Receiving)
+            .filter(|download| download.state.is_under_way())
     }
 
-    /// How far the downloads being received have come together, from 0 to
-    /// 1: what has arrived of all they have to bring. `None` when nothing
-    /// is being received. Those of unknown size count for nothing: with
-    /// only them, the answer is 0.
+    /// How far the downloads under way have come together, from 0 to 1:
+    /// what has arrived of all they have to bring. `None` when none is
+    /// under way. Those of unknown size count for nothing: with only them,
+    /// the answer is 0.
     pub fn progress(&self) -> Option<f32> {
         let mut receiving = self.receiving().peekable();
         receiving.peek()?;
@@ -405,19 +607,32 @@ impl Downloads {
         })
     }
 
-    fn receiving_mut(&mut self, id: DownloadId) -> Option<&mut Download> {
+    /// Lists a file the browser wrote itself, at `path`, `size` bytes, as
+    /// a download saved whole: a capture of a page. It is named from ids
+    /// no engine download reaches.
+    pub fn add_saved(&mut self, path: PathBuf, size: u64) -> DownloadId {
+        let id = (SAVED_IDS..=DownloadId::MAX)
+            .find(|id| self.list.iter().all(|download| download.id != *id))
+            .unwrap_or(SAVED_IDS);
+        self.begin(id, path);
+        self.receive(id, size, Some(size), 0);
+        self.end(id, DownloadState::Saved);
+        id
+    }
+
+    fn under_way_mut(&mut self, id: DownloadId) -> Option<&mut Download> {
         self.list
             .iter_mut()
-            .find(|download| download.id == id && download.state == DownloadState::Receiving)
+            .find(|download| download.id == id && download.state.is_under_way())
     }
 
     /// Keeps the list within what is remembered: the oldest downloads that
-    /// have ended leave it. One that is being received never does.
+    /// have ended leave it. One that is under way never does.
     fn forget_oldest(&mut self) {
         let over = self.list.len().saturating_sub(DOWNLOADS_KEPT);
         let mut ended_kept = self.ended().saturating_sub(over);
         self.list.retain(|download| {
-            if download.state == DownloadState::Receiving {
+            if download.state.is_under_way() {
                 return true;
             }
             let kept = ended_kept > 0;
@@ -425,6 +640,25 @@ impl Downloads {
             kept
         });
     }
+}
+
+/// Where what arrived of a download going to `path` is kept between runs,
+/// beside it: under its name with `.part` after it, or with a number too
+/// when that is taken. `exists` says whether there is a file at a path.
+pub fn partial_place(path: &Path, exists: impl Fn(&Path) -> bool) -> PathBuf {
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "download".to_string());
+    let at = |suffix: String| path.with_file_name(format!("{name}{suffix}.part"));
+    let first = at(String::new());
+    if !exists(&first) {
+        return first;
+    }
+    (1u32..)
+        .map(|number| at(format!(".{number}")))
+        .find(|place| !exists(place))
+        .unwrap_or(first)
 }
 
 /// A name a file can have, from what a page calls it: without a directory,
@@ -478,6 +712,26 @@ mod tests {
             .next()
             .map(Download::status)
             .unwrap_or_default()
+    }
+
+    #[test]
+    fn a_file_the_browser_saves_is_listed_as_a_download_saved_whole() {
+        let mut downloads = receiving(1, "report.pdf");
+        let first = downloads.add_saved(directory().join("capture.png"), 2 * KB);
+        let second = downloads.add_saved(directory().join("capture (1).png"), KB);
+        assert_ne!(first, second);
+        assert!(first > 1 && second > 1);
+        let newest = downloads.iter().next().expect("listed");
+        assert_eq!(newest.name(), "capture (1).png");
+        assert!(newest.has_file());
+        assert_eq!(newest.status(), "1 KB · Done");
+        // The engine's download goes on as it was.
+        assert_eq!(downloads.receiving().count(), 1);
+        let kept = Downloads::restore(downloads.snapshot());
+        assert_eq!(
+            kept.iter().nth(1).map(Download::status),
+            Some("2 KB · Done".into())
+        );
     }
 
     #[test]
@@ -639,6 +893,34 @@ mod tests {
         let names: Vec<String> = downloads.iter().map(Download::name).collect();
         assert_eq!(names, ["second.txt"]);
         assert!(!downloads.any_ended());
+    }
+
+    #[test]
+    fn clearing_a_span_forgets_the_downloads_that_began_in_it() {
+        const NOW: u64 = 1_800_000_000;
+        let mut downloads = Downloads::new();
+        for (id, name, began) in [
+            (1, "old.txt", Some(NOW - 7200)),
+            (2, "recent.txt", Some(NOW - 60)),
+            (3, "unknown.txt", None),
+        ] {
+            downloads.begin(id, directory().join(name));
+            if let Some(began) = began {
+                downloads.began_at(id, began);
+            }
+            downloads.end(id, DownloadState::Saved);
+        }
+        // When each began is kept from one start to the next.
+        let mut downloads = restarted(&downloads);
+        downloads.begin(4, directory().join("receiving.txt"));
+        downloads.began_at(4, NOW);
+        assert_eq!(downloads.forget_since(Some(NOW - 3600)), 1);
+        let names: Vec<String> = downloads.iter().map(Download::name).collect();
+        assert_eq!(names, ["receiving.txt", "unknown.txt", "old.txt"]);
+        // The whole of the time forgets whatever ended, known or not.
+        assert_eq!(downloads.forget_since(None), 2);
+        let names: Vec<String> = downloads.iter().map(Download::name).collect();
+        assert_eq!(names, ["receiving.txt"]);
     }
 
     #[test]
@@ -808,7 +1090,7 @@ mod tests {
         let mut downloads = restarted(&downloads);
         let unfinished = downloads.iter().next().expect("the download kept");
         assert_eq!(unfinished.state(), DownloadState::Unfinished);
-        assert_eq!(unfinished.status(), "Interrupted");
+        assert_eq!(unfinished.status(), "Stopped");
         // Nothing arrives any more: no bar is drawn, nothing counts as
         // under way, and there is no file to show.
         assert_eq!(unfinished.progress(), None);
@@ -820,7 +1102,7 @@ mod tests {
         let place = downloads.place(&directory(), "disk.iso", |_| false);
         assert_eq!(place, directory().join("disk.iso"));
         // It stays so at the start after, and can be cleared as what ended.
-        assert_eq!(statuses(&restarted(&downloads)), ["Interrupted"]);
+        assert_eq!(statuses(&restarted(&downloads)), ["Stopped"]);
         downloads.clear();
         assert!(downloads.is_empty());
     }
@@ -832,7 +1114,7 @@ mod tests {
         // The engine counts its downloads from the start again.
         downloads.receive(1, MB, Some(4 * MB), MB);
         assert!(downloads.end(1, DownloadState::Saved).is_none());
-        assert_eq!(statuses(&downloads), ["Interrupted"]);
+        assert_eq!(statuses(&downloads), ["Stopped"]);
     }
 
     #[test]
@@ -907,6 +1189,9 @@ mod tests {
             size: Some(KB),
             state: DownloadState::Saved,
             url: None,
+            partial: None,
+            received: None,
+            began: None,
         };
         let snapshot = DownloadsSnapshot {
             downloads: (0..DOWNLOADS_KEPT + 20)
@@ -939,7 +1224,7 @@ mod tests {
         assert_eq!(read, downloads.snapshot());
         assert_eq!(
             statuses(&Downloads::restore(read)),
-            ["Interrupted", "Cancelled", "4.0 MB · Done"]
+            ["Stopped", "Cancelled", "4.0 MB · Done"]
         );
     }
 
@@ -959,5 +1244,148 @@ mod tests {
         ] {
             assert!(serde_json::from_str::<DownloadsSnapshot>(damaged).is_err());
         }
+    }
+
+    #[test]
+    fn a_paused_download_waits_with_what_arrived() {
+        let mut downloads = receiving(1, "disk.iso");
+        downloads.receive(1, 3 * MB / 2, Some(4 * MB), MB);
+        let first = |downloads: &Downloads| downloads.iter().next().cloned().expect("a download");
+        assert!(first(&downloads).can_pause());
+        assert!(!first(&downloads).can_resume());
+
+        downloads.pause(1);
+        assert_eq!(status(&downloads), "Paused · 1.5 MB of 4.0 MB");
+        assert!(!first(&downloads).can_pause());
+        assert!(first(&downloads).can_resume());
+        // It is still under way: its bar stays, it counts, and its name is
+        // taken.
+        assert_eq!(first(&downloads).progress(), Some(0.375));
+        assert_eq!(downloads.receiving().count(), 1);
+        assert!(!downloads.any_ended());
+        let place = downloads.place(&directory(), "disk.iso", |_| false);
+        assert_eq!(place, directory().join("disk (1).iso"));
+        // Nor is it forgotten.
+        downloads.forget(1);
+        assert_eq!(names(&downloads), ["disk.iso"]);
+
+        // What arrives again has it received again.
+        downloads.receive(1, 2 * MB, Some(4 * MB), MB);
+        assert_eq!(first(&downloads).state(), DownloadState::Receiving);
+        assert_eq!(status(&downloads), "2.0 MB of 4.0 MB · 2 s left");
+    }
+
+    #[test]
+    fn a_download_that_broke_can_go_on_or_be_cancelled() {
+        let mut downloads = receiving(1, "disk.iso");
+        downloads.receive(1, MB, Some(4 * MB), MB);
+        downloads.interrupt(1);
+        assert_eq!(status(&downloads), "Interrupted · 1.0 MB of 4.0 MB");
+        assert!(downloads.iter().all(Download::can_resume));
+        // Nothing to fetch again from the start: it goes on.
+        assert!(downloads.iter().all(|download| download.again().is_none()));
+        downloads.end(1, DownloadState::Cancelled);
+        assert_eq!(status(&downloads), "Cancelled");
+        assert!(!downloads.iter().any(Download::can_resume));
+    }
+
+    #[test]
+    fn what_arrived_is_kept_beside_the_file_under_a_free_name() {
+        let path = directory().join("disk.iso");
+        assert_eq!(
+            partial_place(&path, |_| false),
+            directory().join("disk.iso.part")
+        );
+        let taken = directory().join("disk.iso.part");
+        assert_eq!(
+            partial_place(&path, |place| place == taken),
+            directory().join("disk.iso.1.part")
+        );
+    }
+
+    #[test]
+    fn a_download_the_browser_closed_on_goes_on_from_what_was_kept() {
+        let mut downloads = receiving(1, "disk.iso");
+        downloads.fetched_from(1, "https://example.org/disk.iso".into());
+        downloads.receive(1, 8 * MB, Some(40 * MB), MB);
+        downloads.keep_partial(1, directory().join("disk.iso.part"));
+
+        let mut downloads = restarted(&downloads);
+        let id = id_of(&downloads, "disk.iso");
+        let stopped = downloads.iter().next().cloned().expect("the download kept");
+        assert_eq!(stopped.state(), DownloadState::Unfinished);
+        assert_eq!(stopped.status(), "Stopped · 8.0 MB of 40.0 MB");
+        assert!(stopped.can_resume());
+        assert_eq!(stopped.again(), None);
+        assert_eq!(
+            stopped.partial(),
+            Some(directory().join("disk.iso.part").as_path())
+        );
+        // It stays so at the start after.
+        assert_eq!(
+            statuses(&restarted(&downloads)),
+            ["Stopped · 8.0 MB of 40.0 MB"]
+        );
+
+        // It goes on, from its file of what arrived, and is received.
+        assert!(downloads.go_on(id));
+        downloads.receive(id, 10 * MB, Some(40 * MB), MB);
+        assert_eq!(status(&downloads), "10.0 MB of 40.0 MB · 30 s left");
+        // Paused, it keeps going on from that file.
+        downloads.pause(id);
+        assert!(
+            downloads
+                .iter()
+                .all(|download| download.partial().is_some())
+        );
+        assert!(downloads.go_on(id));
+        let saved = downloads
+            .saved_at(id, directory().join("disk (1).iso"))
+            .map(Download::status);
+        assert_eq!(saved.as_deref(), Some("40.0 MB · Done"));
+        assert_eq!(names(&downloads), ["disk (1).iso"]);
+        assert!(
+            downloads
+                .iter()
+                .all(|download| download.partial().is_none())
+        );
+    }
+
+    #[test]
+    fn a_download_closed_on_without_what_arrived_starts_again() {
+        let mut downloads = receiving(1, "disk.iso");
+        downloads.fetched_from(1, "https://example.org/disk.iso".into());
+        downloads.receive(1, 8 * MB, Some(40 * MB), MB);
+        let mut downloads = restarted(&downloads);
+        let id = id_of(&downloads, "disk.iso");
+        assert_eq!(statuses(&downloads), ["Stopped"]);
+        assert!(!downloads.iter().any(Download::can_resume));
+        assert!(!downloads.go_on(id));
+        assert_eq!(
+            downloads.iter().next().and_then(Download::again),
+            Some("https://example.org/disk.iso")
+        );
+    }
+
+    #[test]
+    fn forgetting_a_stopped_download_gives_up_what_arrived() {
+        let mut downloads = receiving(1, "disk.iso");
+        downloads.fetched_from(1, "https://example.org/disk.iso".into());
+        downloads.keep_partial(1, directory().join("disk.iso.part"));
+        downloads.begin(2, directory().join("other.bin"));
+        downloads.keep_partial(2, directory().join("other.bin.part"));
+        let downloads = restarted(&downloads);
+        assert_eq!(
+            downloads.partials_forgotten(None),
+            [
+                directory().join("other.bin.part"),
+                directory().join("disk.iso.part")
+            ]
+        );
+        let id = id_of(&downloads, "disk.iso");
+        assert_eq!(
+            downloads.partials_forgotten(Some(id)),
+            [directory().join("disk.iso.part")]
+        );
     }
 }

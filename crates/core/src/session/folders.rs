@@ -1160,6 +1160,7 @@ mod tests {
                         TabSnapshot {
                             url: "a".into(),
                             title: String::new(),
+                            name: None,
                             pinned: true,
                             pinned_at: None,
                             seen_at: None,
@@ -1167,6 +1168,7 @@ mod tests {
                         TabSnapshot {
                             url: "b".into(),
                             title: String::new(),
+                            name: None,
                             pinned: true,
                             pinned_at: None,
                             seen_at: None,

@@ -7,9 +7,11 @@
 
 pub mod address;
 pub mod archive;
+pub mod autofill;
 pub mod blocking;
 pub mod built_in;
 pub mod calendar;
+pub mod clearing;
 pub mod command;
 pub mod dns;
 pub mod downloads;
@@ -20,6 +22,7 @@ pub mod key_context;
 pub mod keymap;
 pub mod languages;
 pub mod layouts;
+pub mod links_from_apps;
 pub mod media;
 pub mod mod_commands;
 pub mod mod_network;
@@ -30,16 +33,21 @@ pub mod permissions;
 pub mod reader;
 pub mod recent_tabs;
 pub mod restyle;
+pub mod sealed;
 pub mod search_suggestions;
 pub mod session;
 pub mod settings;
 pub mod site_additions;
+pub mod site_settings;
 pub mod sleep;
 pub mod space;
 pub mod store;
 pub mod suggest;
 pub mod themes;
 pub mod tracking;
+pub mod translation;
+pub mod web_apps;
+pub mod web_panels;
 
 pub use built_in::BuiltIn;
 pub use command::Command;
@@ -50,8 +58,8 @@ pub use key_context::KeyContext;
 pub use keymap::{Chord, KeyChanges, Keyboard, Keymap, NotGivable};
 pub use permissions::Permissions;
 pub use session::{
-    FolderId, NEW_FOLDER, PinnedPlace, PinnedRow, Placement, Session, Space, SpaceId, Tab, TabId,
-    TabIds, place_between,
+    Arrangement, Edge, FolderId, GridShares, NEW_FOLDER, PinnedPlace, PinnedRow, Placement,
+    Session, Space, SpaceId, Split, Tab, TabId, TabIds, place_between,
 };
 pub use settings::Settings;
 pub use space::{SpaceColor, SpaceIcon, StorageId};

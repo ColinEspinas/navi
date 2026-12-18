@@ -19,8 +19,12 @@ psl = "2"
 semver = "1"
 serde.workspace = true
 serde_json.workspace = true
+# The SHA-256 of what is downloaded for translating pages, and the
+# decompression of its models: see `src/translation/store.rs`.
+ruzstd = "0.8"
 # What is remembered of a password filled, to know it when the user signs
-# in with it: a salted hash, never the password.
+# in with it: a salted hash, never the password. Also the SHA-256 of the
+# translation files.
 sha2 = "0.11"
 url = "2"
 zeroize = "1"

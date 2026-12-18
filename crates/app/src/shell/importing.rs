@@ -76,7 +76,7 @@ impl Importing {
 
 /// Where the browsers keep their data on this computer, or in the folder
 /// [`IMPORT_FROM`] names.
-fn roots() -> Option<Roots> {
+pub(super) fn roots() -> Option<Roots> {
     if let Some(folder) = std::env::var_os(IMPORT_FROM).filter(|folder| !folder.is_empty()) {
         let folder = PathBuf::from(folder);
         return Some(if cfg!(target_os = "macos") {

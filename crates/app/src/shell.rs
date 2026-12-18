@@ -32,18 +32,22 @@
 //! they go to the archive: see [`archiving`].
 
 mod archiving;
+mod autofill;
 mod layout_views;
 mod media;
 mod sleeping;
 mod split;
+mod split_drop;
 
 use crate::{
     address_field::{AddressField, BlockerHere, Shown},
     app_links::AppLinks,
     app_menu, appearance,
     archive_page::{ArchiveAsk, ArchivePage},
+    autofill_page::AutofillPage,
+    autofill_prompt::{self, AutofillPrompt},
     blocking_panel::{self, BlockingPanel},
-    browser::{self, Begun, Browser, BrowserEvent, Closing},
+    browser::{self, Begun, Browser, BrowserEvent, Closing, WindowKind},
     command_bar::{CommandBar, CommandBarEvent, Listing},
     context_menu::{self, Action, ContextMenu},
     dialog_prompt::{self, DialogPrompt, DialogPromptEvent, Heard, Question},
@@ -72,6 +76,7 @@ use crate::{
     settings_page::{BlockingReport, Section, SettingsPage},
     sidebar::{self, Sidebar, SidebarEdge},
     sign_in_prompt::{self, SignInPrompt, SignInPromptEvent},
+    site_panel::SitePanel,
     space_bar::{self, Spaces},
     stopped_page::StoppedPage,
     system, system_menu, tab_drag,
@@ -90,9 +95,10 @@ use browser_core::{
     downloads::DownloadState,
     layouts::{Hidden, Native, Placed},
     mods::ViewPlace,
-    permissions::Decision,
+    permissions::{self as site_permissions, Decision},
     session::{self, PageUpdate},
     settings::{Side, Top},
+    site_settings::SiteChoices,
     suggest::{self, Sources, Suggestion},
 };
 use engine::{
@@ -120,17 +126,26 @@ use std::{
 };
 
 mod agent;
+mod capturing;
 mod chat;
+mod clearing;
 mod compact;
 mod favorites;
 mod folders;
+mod hovering;
 mod importing;
+mod installed_app;
 mod invoking;
 mod logins;
+mod mini;
 mod reader;
 mod restyle;
 mod spaces;
 mod switching;
+mod tab_names;
+mod translation;
+mod web_panels;
+mod welcoming;
 
 /// How many places to go the command bar offers.
 const SUGGESTIONS: usize = 7;
@@ -277,9 +292,13 @@ pub enum Intent {
     Close(TabId),
     /// Move this tab to this position among the tabs, counted from 0.
     MoveTab(TabId, usize),
+    /// Something about the name the user gives a tab.
+    TabName(crate::tab_name::TabNameAsk),
     /// Share the page area between the tabs of the split this tab is in
     /// this way, from the left.
     ResizeSplit(TabId, Vec<f32>),
+    /// Something about a split: see [`split::SplitAsk`].
+    Split(split::SplitAsk),
     /// Give the sidebar its own width again, and open it.
     ResetSidebarWidth,
     /// Go to this address, in the active tab.
@@ -296,6 +315,23 @@ pub enum Intent {
     ChangeBlockingHere(Settings),
     /// The pointer was pressed outside the blocker's panel.
     DismissBlockingPanel,
+    /// Make these the choices for the site of this address: the page in
+    /// view is loaded again under them.
+    ChangeSite(String, SiteChoices),
+    /// Decide this permission for the site of this address, or have the
+    /// site ask again with none.
+    SetPermission(String, site_permissions::Permission, Option<Decision>),
+    /// Clear all the site of the page in view stored.
+    ClearSiteData,
+    /// Give the page in view its own size back, from the site's settings,
+    /// which stay open.
+    ResetSiteZoom,
+    /// The pointer was pressed outside the site's settings.
+    DismissSitePanel,
+    /// Translate the page in view, or show its original, or keep what
+    /// the user says about translating; the button in the address field
+    /// and its panel ask for these.
+    Translation(crate::translate_button::Act),
     /// Start counting what the blocker refuses over.
     ForgetBlockingCounts,
     /// Show another section of the settings.
@@ -323,6 +359,10 @@ pub enum Intent {
     DismissDownloads,
     /// Stop receiving this file.
     CancelDownload(browser_core::downloads::DownloadId),
+    /// Pause this download.
+    PauseDownload(browser_core::downloads::DownloadId),
+    /// Have this download go on from what arrived.
+    ResumeDownload(browser_core::downloads::DownloadId),
     /// Show this file where it is, in the system's file manager.
     RevealDownload(browser_core::downloads::DownloadId),
     /// Open this file with the program the system has for it.
@@ -360,17 +400,26 @@ pub enum Intent {
     ForgetPermissions(String),
     /// Forget what was decided about the permissions of every site.
     ForgetAllPermissions,
-    ClearHistory,
     /// Ask the user whether to forget this, and forget it if they agree.
     AskToForget(Forgetting),
     /// Show this space of the window.
     ShowSpace(SpaceId),
     /// The user answered the offer to save a password with this number.
     AnswerPasswordOffer(u64, password_prompt::Answer),
+    /// The user answered the offer to save an address or a card with this
+    /// number.
+    AnswerAutofillOffer(u64, autofill_prompt::Answer),
     /// Something about the favorites.
     Favorite(FavoriteAsk),
     /// Something about the tabs the archive keeps.
     Archive(ArchiveAsk),
+    /// Open the window of this installed app.
+    OpenApp(browser_core::web_apps::AppId),
+    /// Ask the user whether to uninstall this app, and uninstall it if they
+    /// agree.
+    AskToUninstallApp(browser_core::web_apps::AppId),
+    /// Something about the welcome.
+    Welcome(crate::welcome_page::WelcomeAsk),
 }
 
 pub type IntentHandler = Rc<dyn Fn(Intent, &mut Window, &mut App)>;
@@ -425,6 +474,10 @@ enum About {
     Spaces,
     /// A folder of the pinned tabs.
     Folder(browser_core::FolderId),
+    /// A web panel, by its id in the list.
+    WebPanel(u64),
+    /// The installed app of the window.
+    App,
 }
 
 /// The keys shown next to the commands of the command bar: for each
@@ -448,7 +501,11 @@ impl Menu {
     fn tab(&self) -> Option<TabId> {
         match self.about {
             About::Tab(tab) | About::Page(tab) => Some(tab),
-            About::Field(_) | About::Spaces | About::Folder(_) => None,
+            About::Field(_)
+            | About::Spaces
+            | About::Folder(_)
+            | About::WebPanel(_)
+            | About::App => None,
         }
     }
 
@@ -484,6 +541,8 @@ pub struct Shell {
     /// The page of the saved logins, which keeps what the user is doing
     /// there from one drawing to the next.
     passwords_page: Entity<PasswordsPage>,
+    /// The page of the saved addresses and cards, as the passwords page.
+    autofill_page: Entity<AutofillPage>,
     mods_page: Entity<ModsPage>,
     downloads_page: Entity<DownloadsPage>,
     archive_page: Entity<ArchivePage>,
@@ -505,6 +564,13 @@ pub struct Shell {
     spaces: spaces::SpaceQuestions,
     folders: folders::FolderQuestions,
     importing: importing::Importing,
+    /// The dialogs that clear browsing data and forget a site.
+    clearing: clearing::Clearing,
+    /// The welcome a new profile opens on.
+    welcoming: welcoming::Welcoming,
+    /// The card that installs a site as an app, and the question before
+    /// one is uninstalled.
+    installing: installed_app::Installing,
     /// What the command bar lists, while it is open.
     bar: Option<Listing>,
     /// What the search engine suggests for the text in the command bar, for
@@ -530,6 +596,8 @@ pub struct Shell {
     notice: Option<PageNotice>,
     /// The tab whose page the blocker's panel is open for.
     blocking_panel: Option<TabId>,
+    /// The tab whose site's settings are open.
+    site_panel: Option<TabId>,
     /// The tab each download under way was asked for in, of the downloads
     /// begun in this window.
     downloading: HashMap<DownloadId, TabId>,
@@ -595,6 +663,8 @@ pub struct Shell {
     peek_under: Option<TabId>,
     /// The tabs in the page area as they were last drawn, and how they move.
     split_view: split::SplitView,
+    /// The link under the pointer in a page.
+    hovering: hovering::Hovering,
     /// The section of the settings last on show: the settings are found as
     /// they were left.
     settings_section: Section,
@@ -608,10 +678,16 @@ pub struct Shell {
     archiving: archiving::Archiving,
     /// What the window offers of saved logins over its pages.
     logins: logins::Logins,
+    /// What the window offers of saved addresses and cards over its pages.
+    forms: autofill::Forms,
     /// The restyle panel, while it is open.
     restyling: restyle::Restyling,
+    /// What captures the page in view and shares its address.
+    capturing: capturing::Capturing,
     /// Which pages have an article, and which show it in reader view.
     reading: reader::Reading,
+    /// The languages of the pages, and those translated.
+    translating: translation::Translating,
     /// The views mods add to the sidebar.
     mod_views: Entity<ModViews>,
     /// The views mods add to the new tab page.
@@ -619,14 +695,18 @@ pub struct Shell {
     /// The other views of mods the window runs: those its layout places,
     /// the pages of mods, the one open over it.
     layout_views: layout_views::LayoutViews,
+    /// What the window keeps of being a mini window, when it is one.
+    mini: mini::Mini,
+    /// The web panels beside the page.
+    web_panels: web_panels::WebPanelsUi,
 }
 
 impl Shell {
     /// The shell of a window just opened: the main window, whose tabs are
-    /// the session kept between runs, or a private one.
+    /// the session kept between runs, a private one, or a mini window.
     pub fn new(
         browser: Entity<Browser>,
-        private: bool,
+        kind: WindowKind,
         host: HostWindow,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -635,21 +715,44 @@ impl Shell {
             .window_handle()
             .downcast::<Shell>()
             .expect("the window is the shell's");
-        browser.update(cx, |browser, _| browser.window_opened(handle, private));
+        browser.update(cx, |browser, _| browser.window_opened(handle, kind));
+        let private = kind == WindowKind::Private;
         let shared = browser.read(cx);
         let engine = shared.engine().clone();
-        let session = match private {
+        let mut app = None;
+        let mut welcomed = false;
+        let session = match kind {
+            // An app's window starts where the app does.
+            WindowKind::App(id) => {
+                let (session, window) = installed_app::app_session(
+                    shared.apps().get(id),
+                    shared.app_icon(id),
+                    shared.tab_ids(),
+                    &engine,
+                );
+                app = window;
+                session
+            }
             // A private window starts on a private tab of its own, ready to
-            // go somewhere.
-            true => {
-                let mut session = Session::private(shared.tab_ids());
+            // go somewhere, and a mini window on a tab of its own.
+            WindowKind::Private | WindowKind::Mini => {
+                let mut session = match private {
+                    true => Session::private(shared.tab_ids()),
+                    false => Session::drawing_from(shared.tab_ids()),
+                };
                 session.open(BuiltIn::NewTab.url(), Placement::End, true);
                 session
             }
-            false => shared
-                .profile()
-                .load_session(shared.settings().restore_tabs, shared.tab_ids()),
+            WindowKind::Main => {
+                let mut session = shared
+                    .profile()
+                    .load_session(shared.settings().restore_tabs, shared.tab_ids());
+                // A new profile opens on the welcome.
+                welcomed = welcoming::greet(&mut session, shared.profile());
+                session
+            }
         };
+        let welcoming = welcoming::Welcoming::new(&session, welcomed, shared.is_default_browser());
         let shortcuts = shortcuts_of(shared.keymap());
         // What all windows share is drawn again in each when it changes.
         // The settings may say tabs sleep sooner, or later.
@@ -673,6 +776,7 @@ impl Shell {
             }
             // The views of mods follow the browser themselves.
             BrowserEvent::ModsChanged | BrowserEvent::ModStoreWritten { .. } => {}
+            BrowserEvent::Cleared(id) => shell.clearing_done(*id, cx),
         })
         .detach();
 
@@ -715,13 +819,19 @@ impl Shell {
                 HistoryPageEvent::Forget(url) => {
                     shell.handle(Intent::ForgetVisited(url.clone()), window, cx)
                 }
-                HistoryPageEvent::Clear => shell.handle(Intent::ClearHistory, window, cx),
+                HistoryPageEvent::Clear => shell.run(Command::ClearBrowsingData, window, cx),
+                HistoryPageEvent::ForgetSite(site) => {
+                    shell.ask_to_forget_site(site.clone());
+                    cx.notify();
+                }
                 HistoryPageEvent::ShowArchive => shell.run(Command::ShowArchive, window, cx),
             },
         )
         .detach();
         let passwords = browser.read(cx).passwords().clone();
         let passwords_page = cx.new(|cx| PasswordsPage::new(passwords, window, cx));
+        let autofill = browser.read(cx).autofill().clone();
+        let autofill_page = cx.new(|cx| AutofillPage::new(autofill, cx));
         let mods_page = cx.new(|cx| ModsPage::new(browser.clone(), window, cx));
         let downloads_page = cx.new(|cx| DownloadsPage::new(window, cx));
         let archive_page = cx.new(|cx| ArchivePage::new(clock(), window, cx));
@@ -819,6 +929,9 @@ impl Shell {
             spaces,
             folders,
             importing,
+            clearing: clearing::Clearing::new(),
+            welcoming,
+            installing: installed_app::Installing::default(),
             pages: Pages::new(engine.clone(), host),
             engine,
             browser,
@@ -831,6 +944,7 @@ impl Shell {
             find_at_once: false,
             history_page,
             passwords_page,
+            autofill_page,
             mods_page,
             downloads_page,
             archive_page,
@@ -852,6 +966,7 @@ impl Shell {
             carrying: false,
             notice: None,
             blocking_panel: None,
+            site_panel: None,
             downloading: HashMap::new(),
             downloads_open: false,
             full_screen: None,
@@ -879,6 +994,7 @@ impl Shell {
             peek_leaving: None,
             peek_under: None,
             split_view: split::SplitView::default(),
+            hovering: hovering::Hovering::default(),
             settings_section: Section::default(),
             window_title: String::new(),
             save_scheduled: false,
@@ -886,13 +1002,21 @@ impl Shell {
             media: media::WindowMedia::default(),
             archiving: archiving::Archiving::default(),
             logins: logins::Logins::default(),
+            forms: autofill::Forms::default(),
             restyling: restyle::Restyling::default(),
+            capturing: capturing::Capturing::default(),
             reading: reader::Reading::default(),
+            mini: mini::Mini::new(kind, app),
+            web_panels: web_panels::WebPanelsUi::default(),
+            translating: translation::Translating::default(),
         };
-        if shell.session.active().is_none() || shell.session.is_private() {
+        if shell.session.active().is_none()
+            || matches!(kind, WindowKind::Private | WindowKind::Mini)
+        {
             // Nothing to come back to, or nothing but the pinned tabs of a
             // user who starts without the others: ready to go somewhere.
-            // So is a private window, which comes back to nothing.
+            // So is a private window, which comes back to nothing, and a
+            // mini window until it is given its link.
             shell.open_bar(Listing::Places, window, cx);
         } else {
             shell.settle(window, cx);
@@ -903,12 +1027,18 @@ impl Shell {
     /// Runs a command, whatever asked for it.
     pub fn run(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
         log::debug!("running {command:?}");
+        // A mini window runs what is about its page, and leaves the rest to
+        // the main window.
+        if self.mini_runs(command, window, cx) {
+            return;
+        }
         let active = self.session.active_id();
         // A command about the page is about the one the user is on: the
         // peek, when the active tab has one over it.
         let in_view = self.session.in_view_id();
         // A command leaves the blocker's panel, unless it is the panel's own.
         let panel = self.blocking_panel.take();
+        let site_panel = self.site_panel.take();
         // So it does the panel of the downloads.
         let downloads_were_open = std::mem::take(&mut self.downloads_open);
         // A command closes the menu of the page.
@@ -967,8 +1097,21 @@ impl Shell {
                 // Opened from outside this window: the new one is made
                 // while nothing else is.
                 let browser = self.browser.clone();
-                cx.defer(move |cx| browser::open_window(&browser, true, Vec::new(), cx));
+                cx.defer(move |cx| {
+                    browser::open_window(&browser, WindowKind::Private, Vec::new(), cx)
+                });
             }
+            Command::NewMiniWindow => {
+                // On nothing yet: its command bar is open to say where.
+                let browser = self.browser.clone();
+                cx.defer(move |cx| {
+                    browser::open_window(&browser, WindowKind::Mini, Vec::new(), cx)
+                });
+                self.bar = None;
+            }
+            // Only a mini window has a page to open elsewhere: see
+            // `mini_runs`.
+            Command::OpenInSpace => {}
             Command::EditAddress => return self.open_bar(Listing::Places, window, cx),
             Command::FindInPage => {
                 // A page that stopped working has nothing to look in.
@@ -1012,6 +1155,14 @@ impl Shell {
                 }
                 self.show(BuiltIn::Passwords);
             }
+            Command::ShowAutofill => {
+                // A page opened anew starts on the lists, every card number
+                // hidden.
+                if self.tab_on(BuiltIn::Autofill).is_none() {
+                    self.autofill_page.update(cx, AutofillPage::reset);
+                }
+                self.show(BuiltIn::Autofill);
+            }
             Command::ShowMods => {
                 // Whoever looks at the mods sees them as their files are.
                 self.browser
@@ -1026,6 +1177,17 @@ impl Shell {
                     .update(cx, |page, cx| page.open_adding(window, cx));
             }
             Command::ShowPrivacyReport => self.show(BuiltIn::PrivacyReport),
+            Command::ShowApps => self.show(BuiltIn::Apps),
+            Command::ShowWelcome => self.show_welcome(cx),
+            Command::InstallSiteAsApp => {
+                if let Some(tab) = self.session.in_view_id() {
+                    return self.offer_install(tab, window, cx);
+                }
+            }
+            Command::AddWebPanel => {
+                self.bar = None;
+                return self.add_web_panel_in_view(window, cx);
+            }
             Command::ToggleChat => {
                 self.bar = None;
                 self.toggle_chat(window, cx);
@@ -1071,14 +1233,24 @@ impl Shell {
                 let over =
                     panel.is_some() || downloads_were_open || menu_was_open || self.bar.is_some();
                 match (over, self.peek_in_view()) {
+                    // What captures the page in view, or shows its QR
+                    // code, is over the peek too.
+                    (false, _) if self.capture_escaped() => {}
                     (false, Some(peek)) => self.close_tab(peek),
                     // Then the restyle panel over the page.
                     (false, None) if self.is_restyling() => self.close_restyle(),
+                    // Then reader view, as its own Escape does in the page.
+                    (false, None) if self.reading_in_view() => self.toggle_reader(cx),
+                    // Then, in a mini window, the window itself.
+                    (false, None) if self.mini_escaped(window, cx) => return,
                     _ => {}
                 }
             }
             Command::RestyleSite => self.toggle_restyle(cx),
+            Command::CapturePage => self.start_capture(cx),
+            Command::ShareQrCode => self.toggle_qr_code(cx),
             Command::ReaderView => self.toggle_reader(cx),
+            Command::TranslatePage => self.toggle_translation(cx),
             Command::KeepPeek => {
                 if let Some(peek) = self.peek_in_view() {
                     self.session.keep(peek);
@@ -1108,6 +1280,12 @@ impl Shell {
                     self.duplicate(tab);
                 }
                 self.bar = None;
+            }
+            Command::RenameTab => {
+                self.bar = None;
+                if let Some(tab) = active {
+                    self.rename_tab(tab, None, cx);
+                }
             }
             Command::TogglePinned => {
                 let pinned = self.session.active().map(|tab| tab.is_pinned());
@@ -1216,9 +1394,19 @@ impl Shell {
             | Command::DeleteSpace => self.run_on_spaces(command, cx),
             Command::NewFolder => self.new_folder(cx),
             Command::ImportFromBrowser => self.open_import(window, cx),
+            Command::ClearBrowsingData => self.open_clearing(),
+            Command::ForgetSite => self.ask_to_forget_site_in_view(),
             Command::ShowBlocking => {
                 let page = self.session.in_view().filter(|tab| tab.has_page());
                 self.blocking_panel = match (panel, page) {
+                    (None, Some(tab)) => Some(tab.id()),
+                    _ => None,
+                };
+                self.bar = None;
+            }
+            Command::ShowSiteSettings => {
+                let page = self.session.in_view().filter(|tab| tab.has_page());
+                self.site_panel = match (site_panel, page) {
                     (None, Some(tab)) => Some(tab.id()),
                     _ => None,
                 };
@@ -1236,6 +1424,7 @@ impl Shell {
             Intent::Close(tab) => self.close_tab(tab),
             Intent::MoveTab(tab, position) => self.session.move_to(tab, position),
             Intent::ResizeSplit(tab, shares) => self.session.resize_split(tab, &shares),
+            Intent::Split(asked) => self.on_split(asked),
             Intent::ResetSidebarWidth => {
                 self.sidebar_folded = false;
                 self.sidebar_dragged = None;
@@ -1256,6 +1445,23 @@ impl Shell {
                 self.with_page(|pages, tab| pages.reload(tab, false));
             }
             Intent::DismissBlockingPanel => self.blocking_panel = None,
+            Intent::DismissSitePanel => self.site_panel = None,
+            Intent::ResetSiteZoom => self.with_page(|pages, tab| pages.zoom(tab, Zoom::Reset)),
+            Intent::ChangeSite(url, choices) => {
+                self.browser.update(cx, |browser, cx| {
+                    browser.set_site_choices(&url, choices, cx)
+                });
+                // What the page already loaded stays as it is: it is loaded
+                // again, under the new choices.
+                self.with_page(|pages, tab| pages.reload(tab, false));
+            }
+            Intent::SetPermission(url, permission, decision) => {
+                self.browser.update(cx, |browser, cx| {
+                    browser.set_permission(&url, permission, decision, cx)
+                });
+            }
+            Intent::ClearSiteData => self.clear_site_data_in_view(cx),
+            Intent::Translation(act) => self.translation_act(act, cx),
             Intent::CheckForUpdates => self
                 .browser
                 .update(cx, |browser, cx| browser.check_for_updates(cx)),
@@ -1305,7 +1511,15 @@ impl Shell {
                 .update(cx, |browser, cx| browser.copy_shipped_mod(&id, cx)),
             Intent::DismissDownloads => self.downloads_open = false,
             // The list says it stopped when the engine does.
-            Intent::CancelDownload(download) => self.browser.read(cx).cancel_download(download),
+            Intent::CancelDownload(download) => self
+                .browser
+                .update(cx, |browser, cx| browser.cancel_download(download, cx)),
+            Intent::PauseDownload(download) => self
+                .browser
+                .update(cx, |browser, _| browser.pause_download(download)),
+            Intent::ResumeDownload(download) => self
+                .browser
+                .update(cx, |browser, cx| browser.resume_download(download, cx)),
             Intent::RevealDownload(download) => {
                 let revealed = self
                     .browser
@@ -1352,6 +1566,7 @@ impl Shell {
             }
             Intent::OpenTabMenu(tab, at) => self.open_tab_menu(tab, at),
             Intent::Folder(asked) => return self.on_folder(asked, window, cx),
+            Intent::TabName(asked) => return self.on_tab_name(asked, window, cx),
             Intent::ToggleMuted(tab) => self.toggle_muted(tab),
             Intent::ControlMedia(tab, control) => self.control_media(tab, control),
             Intent::OpenSpacesMenu(at) => {
@@ -1404,6 +1619,10 @@ impl Shell {
                     Some((About::Folder(folder), action)) => {
                         return self.take_on_folder(folder, action, window, cx);
                     }
+                    Some((About::WebPanel(panel), action)) => {
+                        return self.take_on_web_panel(panel, action, window, cx);
+                    }
+                    Some((About::App, action)) => return self.take_on_app(action, window, cx),
                     Some((About::Field(_) | About::Spaces, _)) | None => {}
                 }
             }
@@ -1413,19 +1632,18 @@ impl Shell {
                     *chosen = choice;
                 }
             }
-            Intent::ForgetPermissions(site) => self.browser.update(cx, |browser, cx| {
-                browser.forget_permissions(Some(&site), cx)
-            }),
+            Intent::ForgetPermissions(site) => self
+                .browser
+                .update(cx, |browser, cx| browser.reset_sites(Some(&site), cx)),
             Intent::ForgetAllPermissions => self
                 .browser
-                .update(cx, |browser, cx| browser.forget_permissions(None, cx)),
+                .update(cx, |browser, cx| browser.reset_sites(None, cx)),
             Intent::ForgetVisited(url) => self
                 .browser
                 .update(cx, |browser, cx| browser.forget_visited(&url, cx)),
-            Intent::ClearHistory => self
-                .browser
-                .update(cx, |browser, cx| browser.clear_history(cx)),
             Intent::AskToForget(forgetting) => self.asking_to_forget = Some(forgetting),
+            Intent::OpenApp(id) => self.open_app(id, cx),
+            Intent::AskToUninstallApp(id) => self.installing.ask_to_uninstall(id),
             Intent::ShowSpace(space) => {
                 self.session.show_space(space);
                 self.bar = None;
@@ -1434,8 +1652,12 @@ impl Shell {
             Intent::AnswerPasswordOffer(number, answer) => {
                 self.answer_password_offer(number, answer, cx)
             }
+            Intent::AnswerAutofillOffer(number, answer) => {
+                self.answer_autofill_offer(number, answer, cx)
+            }
             Intent::Favorite(asked) => self.on_favorite(asked),
             Intent::Archive(asked) => self.on_archive(asked, cx),
+            Intent::Welcome(asked) => self.welcome_asked(asked, window, cx),
         }
         self.settle(window, cx);
     }
@@ -1537,6 +1759,12 @@ impl Shell {
             } => self.browser.update(cx, |browser, cx| {
                 browser.download_received(download.0, bytes, of, per_second, cx)
             }),
+            halt @ (DownloadEvent::Paused | DownloadEvent::Interrupted) => {
+                let paused = halt == DownloadEvent::Paused;
+                self.browser.update(cx, |browser, cx| {
+                    browser.download_halted(download.0, paused, cx)
+                });
+            }
             DownloadEvent::Ended(end) => {
                 if let Some(tab) = self.downloading.remove(&download) {
                     self.pages.download_ended(tab);
@@ -1607,14 +1835,30 @@ impl Shell {
             .iter()
             .filter_map(|argument| address::of_launch(argument))
         {
-            // In the space that claims its site, if one does.
-            self.session.open_claimed(url);
+            if self.mini.is_on() {
+                self.mini_open(url);
+            } else {
+                // In the space that claims its site, if one does.
+                self.session.open_claimed(url);
+            }
             // The command bar was open to go somewhere, and this is
             // somewhere: it is not left over the page that comes.
             self.bar = None;
         }
         window.activate_window();
         self.settle(window, cx);
+    }
+
+    /// Brings `tab` into view, and the window forward, when the tab is in
+    /// this window. `false` when it is not.
+    pub fn reveal_tab(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.session.tab(tab).is_none() {
+            return false;
+        }
+        self.session.activate(tab);
+        window.activate_window();
+        self.settle(window, cx);
+        true
     }
 
     /// Follows links dragged over the window, and opens those let go on
@@ -1655,7 +1899,9 @@ impl Shell {
     /// tabs or peeks, or the page outlives it in this window, for what it
     /// downloads.
     pub fn has_page_of(&self, tab: TabId) -> bool {
-        self.session.tab(tab).is_some() || self.pages.holds(tab)
+        self.session.tab(tab).is_some()
+            || self.pages.holds(tab)
+            || self.is_translator(pages::page_of(tab))
     }
 
     /// Takes in what a page of this window reports.
@@ -1666,7 +1912,14 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.is_translator(page) {
+            return self.translator_event(event);
+        }
         let tab = pages::tab_of(page);
+        // A web panel's page is no tab's.
+        if self.web_panel_event(tab, &event, window, cx) {
+            return;
+        }
         // The last words of a page whose tab was closed, or went to a
         // built-in page, are not heard.
         let private = self.session.tab(tab).is_some_and(|tab| tab.is_private());
@@ -1707,14 +1960,20 @@ impl Shell {
         }
         self.restyle_page_event(tab, &event);
         self.reader_page_event(tab, &event, cx);
-        if self.login_event(tab, private, &event, window, cx) {
+        self.translation_page_event(tab, &event, cx);
+        if self.login_event(tab, private, &event, window, cx)
+            || self.form_event(tab, private, &event, window, cx)
+        {
             return;
         }
         match event {
             // Heard above, by `login_event`.
             PageEvent::LoginFieldEntered { .. }
             | PageEvent::LoginFieldLeft
-            | PageEvent::SignedIn { .. } => {}
+            | PageEvent::SignedIn { .. }
+            | PageEvent::FormFieldEntered { .. }
+            | PageEvent::FormFieldLeft
+            | PageEvent::FormSent { .. } => {}
             PageEvent::Title(title) => {
                 // Where a private tab goes is not written down.
                 if !private {
@@ -1747,6 +2006,7 @@ impl Shell {
             PageEvent::Progress(progress) => {
                 self.session.update(tab, PageUpdate::Progress(progress))
             }
+            PageEvent::LinkHovered(link) => self.link_hovered(tab, link, window, cx),
             // The icons are shown wherever their site is named: that of a
             // site seen in a private tab alone would tell of it.
             PageEvent::Icon(_) if private => {}
@@ -1968,9 +2228,17 @@ impl Shell {
                 self.sleep_heard(tab, sound, cx);
             }
             PageEvent::Media(media) => self.media_told(tab, media, cx),
+            PageEvent::Notified(notification) => self
+                .browser
+                .update(cx, |browser, _| browser.notify(tab, page, notification)),
+            PageEvent::NotificationClosed(id) => self
+                .browser
+                .update(cx, |browser, _| browser.notification_closed(tab, page, id)),
             PageEvent::Audible => self.media_heard(tab, cx),
             PageEvent::KeyPressed(press) => {
-                if self.login_list_key(&press, window, cx) {
+                if self.login_list_key(&press, window, cx)
+                    || self.autofill_list_key(&press, window, cx)
+                {
                     return self.settle(window, cx);
                 }
                 let contexts = self.key_contexts(true);
@@ -2024,9 +2292,10 @@ impl Shell {
     }
 
     /// Writes the session and the history to the profile. The session of a
-    /// private window is kept nowhere.
+    /// private window is kept nowhere, nor is a mini window's.
     fn save(&mut self, cx: &mut Context<Self>) {
-        let session = (!self.session.is_private()).then_some(&self.session);
+        let kept = !self.session.is_private() && !self.mini.is_on();
+        let session = kept.then_some(&self.session);
         self.browser.update(cx, |browser, _| {
             if let Some(session) = session {
                 browser.profile().save_session(session);
@@ -2144,6 +2413,9 @@ impl Shell {
     /// engine's pages, who has the keyboard, the window's title, what is
     /// drawn and, a little later, what is saved.
     fn settle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A mini window keeps to its one tab, before pages are made for
+        // others.
+        self.mini_keeps_one_tab(cx);
         // Said before the pages are made: what a private tab's page is
         // refused is not written down.
         let private = self
@@ -2164,6 +2436,7 @@ impl Shell {
         }
         self.media_follow_view(cx);
         self.forget_logins_of_closed_tabs();
+        self.forget_forms_of_closed_tabs();
         let mut last_closed = false;
         for page in closed {
             self.browser.read(cx).forget_page(page, cx);
@@ -2179,7 +2452,8 @@ impl Shell {
         }
         // A private window closes with its last tab, as its close button
         // would: the user is asked first about the downloads it would stop.
-        if self.session.is_private()
+        // So does a mini window.
+        if (self.session.is_private() || self.mini.closes_without_tab())
             && self.session.tabs().is_empty()
             && self.downloads_at_quit == DownloadsAtQuit::NotAsked
             && self.close_asked(window, cx) == Closing::Closed
@@ -2195,6 +2469,9 @@ impl Shell {
             .map(|tab| tab.id());
         if self.bar.is_some() || self.blocking_panel != in_view {
             self.blocking_panel = None;
+        }
+        if self.bar.is_some() || self.site_panel != in_view {
+            self.site_panel = None;
         }
         if self.bar.is_some() {
             self.downloads_open = false;
@@ -2262,8 +2539,9 @@ impl Shell {
             About::Page(tab) => self.bar.is_some() || shown != Some(tab),
             // The command bar's own field has a menu as any other has.
             About::Field(_) => false,
-            About::Spaces => self.bar.is_some(),
+            About::Spaces | About::App => self.bar.is_some(),
             About::Folder(folder) => self.bar.is_some() || self.session.folder(folder).is_none(),
+            About::WebPanel(panel) => self.bar.is_some() || self.web_panel_gone(panel, cx),
         });
         if gone {
             self.menu = None;
@@ -2290,13 +2568,18 @@ impl Shell {
         self.pages.set_inert(
             self.bar.is_some()
                 || self.blocking_panel.is_some()
+                || self.site_panel.is_some()
+                || self.translation_panel_open()
                 || self.downloads_open
                 || self.menu.is_some()
                 || self.spaces.is_open()
                 || self.folders.is_open()
                 || self.importing.is_open()
+                || self.clearing.is_open()
+                || self.installing.is_open()
                 || self.layout_views.overlay.is_some()
                 || self.agent_asking()
+                || self.capturing.is_selecting()
                 || on_dialog,
         );
         self.sync_backdrop(cx);
@@ -2308,7 +2591,7 @@ impl Shell {
         let title = self
             .session
             .active()
-            .map_or(WINDOW_TITLE, |tab| tab.title());
+            .map_or(WINDOW_TITLE, |tab| tab.label());
         // The system lists a private window as such among the others.
         let title = if self.session.is_private() {
             format!("{title} (Private)")
@@ -2362,6 +2645,16 @@ impl Shell {
             })
             .map(|download| download.name())
             .collect()
+    }
+
+    /// Whether what arrived of every download under way is kept when the
+    /// browser quits, to go on from: none is a private tab's.
+    fn downloads_kept_at_quit(&self, cx: &App) -> bool {
+        self.browser
+            .read(cx)
+            .downloads()
+            .receiving()
+            .all(|download| download.url().is_some())
     }
 
     /// The user asks for the window to be closed: whether it may close now.
@@ -2447,6 +2740,7 @@ impl Shell {
                 });
             }
             self.pages.close_all();
+            self.close_translator();
         }
         let handle = self.handle;
         self.browser
@@ -2492,11 +2786,23 @@ impl Shell {
                 "Closing the window",
             )
         };
-        let description = match receiving.as_slice() {
-            [one] => format!(
+        // Quitting keeps what arrived of each, but a private tab's, to go
+        // on from at the next start.
+        let resumable = self.closing_ends_browser(cx) && self.downloads_kept_at_quit(cx);
+        let description = match (receiving.as_slice(), resumable) {
+            ([one], true) => {
+                format!(
+                    "“{one}” is still downloading. It stops, and you can resume it from Downloads."
+                )
+            }
+            (many, true) => format!(
+                "{} files are still downloading. They stop, and you can resume them from Downloads.",
+                many.len()
+            ),
+            ([one], false) => format!(
                 "“{one}” is still downloading. {stops} cancels it, and you will have to start it again."
             ),
-            many => format!(
+            (many, false) => format!(
                 "{} files are still downloading. {stops} cancels them, and you will have to start them again.",
                 many.len()
             ),
@@ -2565,9 +2871,9 @@ impl Shell {
         let (id, title, description, action) = match forgetting {
             Forgetting::Decisions => (
                 "forget-all-decisions",
-                "Reset site permissions?",
-                "Every site asks again the next time it needs a permission.",
-                "Reset permissions",
+                "Reset site settings?",
+                "Every site goes back to the defaults and asks again the next time it needs a permission.",
+                "Reset settings",
             ),
             Forgetting::Downloads => (
                 "forget-all-downloads",
@@ -2922,6 +3228,11 @@ impl Shell {
         {
             last.insert(0, tab_menu::sound(self.is_muted(tab)));
         }
+        // Capturing and sharing come before putting to sleep and closing.
+        if let Some(about) = self.session.tab(tab) {
+            let at = groups.len().saturating_sub(1);
+            groups.insert(at, tab_menu::sharing(about));
+        }
         self.menu = Some(Menu {
             about: About::Tab(tab),
             at,
@@ -3013,11 +3324,32 @@ impl Shell {
             Action::ClaimSite(claim) => self.claim_site(tab, claim, cx),
             Action::BackToPinned => self.session.back_to_pin(tab),
             Action::PinHere => self.session.pin_here(tab),
+            Action::RenameTab => {
+                // The card, where it has to be, stands by the menu.
+                let at = self
+                    .menu_last
+                    .as_ref()
+                    .filter(|menu| matches!(menu.about, About::Tab(about) if about == tab))
+                    .map(|menu| menu.at);
+                self.rename_tab(tab, at, cx);
+            }
+            Action::ResetTabName => self.session.reset_tab_name(tab),
+            Action::CaptureTab => self.capture_tab(tab, cx),
+            Action::ShareTabAsQrCode => self.share_tab_as_qr_code(tab, cx),
             // Offered by the menu of a folder only.
             Action::RenameFolder | Action::DeleteFolder => {}
+            Action::AddAsPanel => return self.add_web_panel_of(tab, window, cx),
+            Action::InstallAsApp => return self.offer_install(tab, window, cx),
+            // Offered by the menu of an app window only.
+            Action::OpenAppInBrowser | Action::UninstallApp => {}
+            // Offered by the menu of a web panel only.
+            Action::ShiftPanel { .. } | Action::PanelMobile(_) | Action::RemovePanel => {}
             Action::SplitWith => return self.split_with(tab, window, cx),
             Action::Unsplit => {
                 self.session.unsplit(tab);
+            }
+            Action::LeaveSplit => {
+                self.session.leave_split_alone(tab);
             }
             Action::CloseOtherTabs => {
                 // The pinned tabs are kept: each is closed on its own.
@@ -3040,9 +3372,14 @@ impl Shell {
         if self.switching.takes_keys() {
             return Keyboard::Shell;
         }
-        // A question about the spaces, the folders or an import is answered
-        // before anything else.
-        if self.spaces.is_open() || self.folders.is_open() || self.importing.is_open() {
+        // A question about the spaces, the folders, an import, an app or
+        // clearing is answered before anything else.
+        if self.spaces.is_open()
+            || self.folders.is_open()
+            || self.importing.is_open()
+            || self.installing.is_open()
+            || self.clearing.is_open()
+        {
             return Keyboard::Dialog;
         }
         // The menu of a text field leaves the keys where they are.
@@ -3066,7 +3403,11 @@ impl Shell {
             // those that bring it back.
             // Nor does a page while a tab is carried: Escape puts the tab
             // back, and a page would keep that key to itself.
-            (None, Some(tab)) if tab.has_working_page() && !self.carrying => {
+            // Nor while an area of it is drawn to capture: Escape puts the
+            // layer away.
+            (None, Some(tab))
+                if tab.has_working_page() && !self.carrying && !self.capture_takes_keys() =>
+            {
                 Keyboard::Page(tab.id())
             }
             (None, _) => Keyboard::Shell,
@@ -3118,6 +3459,7 @@ impl Shell {
                 self.spaces.take_keys(window, cx);
                 self.folders.take_keys(window, cx);
                 self.importing.take_keys(window, cx);
+                self.installing.take_keys(window, cx);
             }
             Keyboard::Chat => {
                 self.pages.take_keyboard();
@@ -3817,6 +4159,10 @@ impl Render for Shell {
         let password_offered = self.password_prompt_in_view(window, cx);
         let on_password_prompt = self.password_prompt_bounds(cx);
         let login_list = self.login_list(window, cx);
+        // The offer to save an address or a card, after the password's.
+        let autofill_offered = self.autofill_prompt_in_view(window, cx);
+        let on_autofill_prompt = self.autofill_prompt_bounds(cx);
+        let autofill_list = self.autofill_list(window, cx);
 
         let shell = cx.weak_entity();
         // The restyle panel stands where the find bar does, when it is not.
@@ -3875,8 +4221,8 @@ impl Render for Shell {
                 });
             })
         };
-        let shown = self.shown_with_shares();
-        let layout = self.split_view.lay_out(shown.clone(), window, cx);
+        let (shown, shape) = self.shown_with_shares();
+        let layout = self.split_view.lay_out(shown.clone(), shape, window, cx);
         // A page that took the whole screen has all of the window: the
         // shell shows nothing around it, nor the pages beside it.
         let whole = self.screen_given
@@ -3898,7 +4244,11 @@ impl Render for Shell {
         self.pages.keep_places(shown.len());
         // What hides until the pointer reaches its edge: nothing while a
         // page has the whole screen.
-        let hidden = arranged.frame.hidden().filter(|_| !whole);
+        // A mini window has its own bar, which never hides.
+        let hidden = arranged
+            .frame
+            .hidden()
+            .filter(|_| !whole && !self.mini.is_on());
         match hidden {
             Some(_) => {
                 let in_use = self.hidden_in_use(cx);
@@ -4018,6 +4368,15 @@ impl Render for Shell {
             self.passwords_page
                 .update(cx, |page, _| page.follow(&settings, on_intent.clone()));
         }
+        // So does the page of the addresses and cards.
+        let autofill_shown = shown.iter().any(|(tab, _)| {
+            self.session.tab(*tab).and_then(Tab::built_in) == Some(BuiltIn::Autofill)
+        });
+        if autofill_shown {
+            let settings = self.browser.read(cx).settings().clone();
+            self.autofill_page
+                .update(cx, |page, _| page.follow(&settings, on_intent.clone()));
+        }
         let frame = arranged.frame;
         // The sidebar stands beside the page only while it does not hide.
         let docked = frame.sidebar.filter(|_| hidden.is_none());
@@ -4135,6 +4494,20 @@ impl Render for Shell {
                             .into_any_element(),
                             shown: *shown,
                         })
+                    })
+                    .or_else(|| {
+                        let (_, offered, shown) = autofill_offered
+                            .as_ref()
+                            .filter(|(over, _, _)| *over == tab.id())?;
+                        Some(Floating {
+                            element: AutofillPrompt::new(
+                                offered.clone(),
+                                on_intent.clone(),
+                                on_autofill_prompt.clone(),
+                            )
+                            .into_any_element(),
+                            shown: *shown,
+                        })
                     }),
                 waited: self
                     .waiting_last
@@ -4172,6 +4545,7 @@ impl Render for Shell {
                     on_peek_area.clone(),
                 )
                 .within(radius)
+                .link(self.link_status(peek.id()))
                 .into_any_element(),
                 whole: peek_whole,
             }
@@ -4208,11 +4582,15 @@ impl Render for Shell {
                     on_intent.clone(),
                 )
                 .base_keymap(shared.base_keymap())
+                .site_settings(shared.site_settings())
                 .pages_remembered(shared.history().len())
                 .stopped_views(shared.mods().stopped_views().clone())
                 .updates(shared.updating().read(cx).status().clone())
                 .default_browser(shared.is_default_browser())
                 .downloads_remembered(shared.downloads().ended())
+                .translations(crate::settings_page::TranslationReport::of(
+                    shared.translations().read(cx),
+                ))
                 .ai_tools(crate::settings_page::AiTools {
                     setup: crate::agent::setup_line(
                         shared
@@ -4238,10 +4616,27 @@ impl Render for Shell {
             Some((_, Some(BuiltIn::Passwords))) => {
                 Content::BuiltIn(self.passwords_page.clone().into_any_element())
             }
+            Some((_, Some(BuiltIn::Autofill))) => {
+                Content::BuiltIn(self.autofill_page.clone().into_any_element())
+            }
             Some((_, Some(BuiltIn::Mods))) => {
                 Content::BuiltIn(self.mods_page.clone().into_any_element())
             }
             Some((tab, Some(BuiltIn::ModPage))) => Content::BuiltIn(self.mod_page(tab.id(), cx)),
+            Some((_, Some(BuiltIn::Apps))) => Content::BuiltIn(
+                crate::apps_page::AppsPage::new(
+                    shared
+                        .apps()
+                        .iter()
+                        .map(|app| (app.clone(), shared.app_icon(app.id)))
+                        .collect(),
+                    on_intent.clone(),
+                )
+                .into_any_element(),
+            ),
+            Some((_, Some(BuiltIn::Welcome))) => {
+                Content::BuiltIn(self.welcome_page(shared, on_intent.clone()))
+            }
             Some((_, Some(BuiltIn::PrivacyReport))) => Content::BuiltIn(
                 PrivacyReportPage::new(
                     shared.settings(),
@@ -4283,6 +4678,11 @@ impl Render for Shell {
         for face in faces.iter_mut().chain(&mut favorite_faces) {
             face.under_menu = menu_open;
         }
+        // A tab is named in its row while the sidebar shows its rows.
+        let rows_shown = frame.sidebar.is_some()
+            && !self.sidebar_folded
+            && (docked.is_some() || self.compact.is_shown());
+        self.mark_naming(&mut faces, rows_shown);
         let blocker = in_view.filter(|tab| tab.has_page()).map(|tab| {
             let refused = shared
                 .blocking()
@@ -4317,7 +4717,21 @@ impl Render for Shell {
             on_intent.clone(),
         )
         .trusted_anyway(in_view.is_some_and(|tab| shared.is_trusted_anyway(tab.url())))
-        .reader(in_view.and_then(|tab| self.reader_offered(tab.id())));
+        .reader(in_view.and_then(|tab| self.reader_offered(tab.id())))
+        .site_panel(in_view.filter(|tab| tab.has_page()).map(|tab| {
+            SitePanel::new(
+                self.site_panel == Some(tab.id()),
+                tab.url(),
+                shared.site_settings().choices(tab.url()),
+                shared.permissions(),
+                shared
+                    .engine()
+                    .zoom_of(pages::page_of(tab.id()))
+                    .unwrap_or(1.),
+                on_intent.clone(),
+            )
+        }))
+        .translate(in_view.and_then(|tab| self.translate_here(tab, cx)));
         // The downloads have their button once there is one, or when asked for.
         let downloads = (!shared.downloads().is_empty() || self.downloads_open).then(|| {
             DownloadsButton::new(
@@ -4482,6 +4896,7 @@ impl Render for Shell {
                 };
                 let page = PageArea::new(content, on_area_at(pane.place))
                     .notice(told)
+                    .link(tab.and_then(|tab| self.link_status(tab.id())))
                     .whole(whole)
                     .moving(!layout.settled)
                     .into_any_element();
@@ -4506,7 +4921,7 @@ impl Render for Shell {
             })
             .collect();
         let page = if active.is_some() {
-            split::Row {
+            let panes = split::Panes {
                 panes,
                 layout,
                 catch_presses: peek.is_some(),
@@ -4514,7 +4929,8 @@ impl Render for Shell {
                 shell: shell.clone(),
                 on_intent: on_intent.clone(),
             }
-            .render(window, cx)
+            .render(window, cx);
+            self.split_drop(panes, shell.clone(), on_intent.clone(), window, cx)
         } else {
             // With no tab, the page area shows where a new one would start.
             PageArea::new(content_of(None, None, false), on_area_at(Some(0)))
@@ -4522,16 +4938,37 @@ impl Render for Shell {
                 .into_any_element()
         };
         let layout = if whole {
+            // No panel is beside a page that has the whole window.
+            self.web_panel_column(false, window, cx);
             div().flex().size_full().child(page)
+        } else if self.mini.is_on() {
+            div()
+                .flex()
+                .size_full()
+                .child(self.mini_layout(page, window, cx))
         } else {
+            let panel = self.web_panel_column(true, window, cx);
             let chat = self.chat_column(window, cx);
+            let strip = self.web_panel_strip(cx);
             let page_row = div()
                 .flex()
                 .flex_1()
                 .min_h_0()
                 .when(docked != Some(Side::Left), |row| row.child(gutter()))
-                .child(page)
+                // A web panel and the chat narrow before the page is made
+                // narrower than a pane can be: they never push the strip
+                // out of the window.
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_w(px(split::LEAST_WIDTH))
+                        .h_full()
+                        .child(page),
+                )
+                .children(panel)
                 .children(chat)
+                .children(strip)
                 .when(docked != Some(Side::Right), |row| row.child(gutter()));
             // A bar at the top that hides leaves a strip along the top, the
             // one that brings it.
@@ -4618,6 +5055,7 @@ impl Render for Shell {
             _ => (None, None),
         };
         let tab_switcher = self.tab_switcher(cx);
+        let capture_layers = self.capture_layers(shell.clone(), window, cx);
         // No background of its own: where the page shows, nothing is drawn.
         div()
             .id("shell")
@@ -4643,7 +5081,10 @@ impl Render for Shell {
             .children(Forgetting::ALL.map(|forgetting| self.forgetting_dialog(forgetting, cx)))
             .child(self.space_dialogs(cx))
             .child(self.folder_dialogs(cx))
+            .child(self.tab_name_card(cx))
             .child(self.import_dialog(cx))
+            .child(self.clearing_dialogs(cx))
+            .children(self.install_dialogs(cx))
             // What AI tools do: the bar while one acts, the question before.
             .children(agent_bar)
             .child(agent_dialog)
@@ -4651,6 +5092,9 @@ impl Render for Shell {
             .children(self.overlay(frame, window, cx))
             // Under the field the user is in, over the page.
             .children(login_list)
+            .children(autofill_list)
+            // What captures the page in view, and its QR code.
+            .children(capture_layers)
             // Drawn after everything else, so over it, and kept inside the
             // window: a menu asked for near an edge opens inward.
             .children(
@@ -4707,8 +5151,10 @@ impl Render for Shell {
                 let page_height = window.viewport_size().height - px(top + GUTTER);
                 let from_top = px(top) + page_height * new_tab_page::FIELD_FROM_TOP;
                 // The bar is in the middle of the page, whatever is beside it.
+                // A mini window has no sidebar, whatever the layout.
+                let mini = self.mini.is_on();
                 let beside = |side: Side| match docked {
-                    Some(at) if at == side => {
+                    Some(at) if at == side && !mini => {
                         px(Sidebar::width(self.sidebar_folded, sidebar_width) + tokens::SPACE_4)
                     }
                     _ => px(GUTTER + tokens::SPACE_4),

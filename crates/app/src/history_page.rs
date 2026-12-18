@@ -1,5 +1,5 @@
 //! The history page: the pages the user visited, the last first, to find one
-//! again, to forget one or to forget them all.
+//! again, to forget one or a whole site, or to clear browsing data.
 //!
 //! The page holds what narrows the list (the words typed, the period) and a
 //! copy of the history as the shell last gave it. It changes nothing itself:
@@ -11,8 +11,8 @@ use browser_core::{
     calendar::{Clock, Period},
 };
 use fndn::{
-    ActiveTheme as _, AlertDialog, Button, ButtonSize, ButtonVariant, Column, EmptyState,
-    EmptyStateSize, Icon, IconName, InputGroup, PageHeader, Select, Shape, Table, TextField,
+    ActiveTheme as _, Button, ButtonSize, ButtonVariant, Column, EmptyState, EmptyStateSize, Icon,
+    IconName, InputGroup, Menu, MenuItem, PageHeader, Select, Shape, Table, TextField,
     TextFieldEvent, tokens,
 };
 use gpui::{
@@ -33,7 +33,9 @@ pub enum HistoryPageEvent {
     Open(String),
     /// Forget this visited page.
     Forget(String),
-    /// Forget every page.
+    /// Ask whether to forget this site, and forget it.
+    ForgetSite(String),
+    /// Ask what browsing data to clear.
     Clear,
     /// Show the tabs the archive keeps.
     ShowArchive,
@@ -49,8 +51,6 @@ pub struct HistoryPage {
     clock: Clock,
     /// The rows the table shows: what of the history is left once narrowed.
     rows: Rc<[Row]>,
-    /// The user was asked whether to forget everything.
-    confirming: bool,
 }
 
 struct Row {
@@ -78,7 +78,6 @@ impl HistoryPage {
             icons: HashMap::new(),
             clock,
             rows: Rc::new([]),
-            confirming: false,
         }
     }
 
@@ -111,7 +110,6 @@ impl HistoryPage {
     /// the page itself outlives the tab it is shown in.
     pub fn reset(&mut self, cx: &mut Context<Self>) {
         self.period = Period::default();
-        self.confirming = false;
         self.search.update(cx, |search, cx| search.set_text("", cx));
         self.narrow(cx);
     }
@@ -159,17 +157,13 @@ impl Render for HistoryPage {
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(HistoryPageEvent::ShowArchive))),
             )
             .action(
-                Button::new("clear-history")
+                Button::new("clear-browsing-data")
                     .icon(IconName::Trash)
-                    .label("Clear history")
+                    .label("Clear browsing data")
                     .size(ButtonSize::Sm)
                     .shape(Shape::Rounded)
                     .variant(ButtonVariant::Secondary)
-                    .disabled(remembered == 0)
-                    .on_click(cx.listener(|page, _, _, cx| {
-                        page.confirming = true;
-                        cx.notify();
-                    })),
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(HistoryPageEvent::Clear))),
             );
 
         let period = Period::ALL
@@ -235,33 +229,6 @@ impl Render for HistoryPage {
                 .into_any_element()
         };
 
-        let confirm = AlertDialog::new("confirm-clear-history", self.confirming)
-            .title("Clear history?")
-            .description(clearing_does(remembered))
-            .action("Clear history")
-            .danger()
-            .on_cancel({
-                let page = page.clone();
-                move |_, cx| {
-                    page.update(cx, |page, cx| {
-                        page.confirming = false;
-                        cx.notify();
-                    })
-                    .ok();
-                }
-            })
-            .on_action({
-                let page = page.clone();
-                move |_, cx| {
-                    page.update(cx, |page, cx| {
-                        page.confirming = false;
-                        cx.emit(HistoryPageEvent::Clear);
-                        cx.notify();
-                    })
-                    .ok();
-                }
-            });
-
         div()
             .flex()
             .flex_col()
@@ -283,7 +250,6 @@ impl Render for HistoryPage {
                     .child(filters)
                     .child(list),
             )
-            .child(confirm)
     }
 }
 
@@ -303,22 +269,33 @@ impl Row {
                 .color(colors.ink_3)
                 .into_any_element(),
         };
-        // The quiet button that closes a tab in the sidebar, here to forget
-        // the row's page.
-        let forget = Button::new(("forget-page", index))
-            .icon(IconName::X)
-            .variant(ButtonVariant::Ghost)
-            .size(ButtonSize::Xs)
-            .shape(Shape::Rounded)
-            .muted()
-            .tooltip("Remove from history", None::<SharedString>)
-            .on_click({
-                let (page, url) = (page.clone(), self.url.clone());
-                move |_, _, cx| {
-                    page.update(cx, |_, cx| cx.emit(HistoryPageEvent::Forget(url.clone())))
-                        .ok();
-                }
-            });
+        // The row's menu, on a quiet button: forget the page, or its site.
+        let forget = Menu::new(
+            ("history-row-menu", index),
+            Button::new(("history-row-more", index))
+                .icon(IconName::DotsThree)
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Xs)
+                .shape(Shape::Rounded)
+                .muted(),
+        )
+        .item(MenuItem::new("Remove from history").icon(Some(IconName::X)))
+        .item(
+            MenuItem::new(format!("Forget {}", self.site))
+                .icon(Some(IconName::MinusCircle))
+                .danger(true)
+                .disabled(self.site.is_empty()),
+        )
+        .on_choose({
+            let (page, url, site) = (page.clone(), self.url.clone(), self.site.to_string());
+            move |action, _, cx| {
+                let event = match action {
+                    0 => HistoryPageEvent::Forget(url.clone()),
+                    _ => HistoryPageEvent::ForgetSite(site.clone()),
+                };
+                page.update(cx, |_, cx| cx.emit(event)).ok();
+            }
+        });
         let url = self.url.clone();
         let visited = div()
             .flex()
@@ -360,16 +337,4 @@ impl Row {
             forget.into_any_element(),
         ]
     }
-}
-
-/// What the user is told before the history is forgotten.
-pub fn clearing_does(pages_remembered: usize) -> String {
-    let pages = match pages_remembered {
-        1 => "1 page".to_string(),
-        pages => format!("{pages} pages"),
-    };
-    format!(
-        "This deletes {pages} from your history. Open tabs, cookies and site data stay. You \
-         can't undo this."
-    )
 }

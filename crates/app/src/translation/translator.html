@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Translator</title>
+<link rel="icon" href="data:,">
+<!-- The page that translates text for the others: never shown. -->
+<script>
+  // What went wrong loading the scripts, for the browser to tell.
+  addEventListener('error', (event) => {
+    globalThis.translatorProblem = `${event.message} (${event.filename || (event.target && event.target.src) || 'the page'})`;
+  }, true);
+</script>
+<script src="/bergamot-translator.js"></script>
+<script src="/translator.js"></script>

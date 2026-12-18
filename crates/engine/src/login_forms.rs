@@ -20,10 +20,17 @@ struct Frames {
     /// holds it, by the holder's name: how a field of a frame is placed in
     /// the page.
     entered: HashMap<String, Place>,
-    /// A field entered in a frame whose place in the page is not known yet:
-    /// its holder tells it a moment later.
-    waiting: Option<(Frame, LoginField, Place, String)>,
+    /// Fields entered in a frame whose place in the page is not known yet,
+    /// and what is told of each once it is: its holder tells it a moment
+    /// later.
+    waiting: Vec<(Frame, Place, Placed)>,
 }
+
+/// What is told of a field once its place in the page is known.
+type Placed = Box<dyn FnOnce(Rect)>;
+
+/// The most fields kept waiting for their frame's place.
+const MOST_WAITING: usize = 4;
 
 thread_local! {
     static FRAMES: RefCell<HashMap<PageId, Frames>> = RefCell::new(HashMap::new());
@@ -76,10 +83,10 @@ pub fn heard(
             let waiting = FRAMES.with_borrow_mut(|frames| {
                 let frames = frames.entry(page).or_default();
                 frames.entered.insert(identifier, place);
-                frames.waiting.take()
+                std::mem::take(&mut frames.waiting)
             });
-            if let Some((frame, field, place, origin)) = waiting {
-                entered(page, browser, frame, field, place, origin);
+            for (frame, place, placed) in waiting {
+                place_in_page(page, browser, frame, place, placed);
             }
         }
         Report::Leave => send_page(page, PageEvent::LoginFieldLeft),
@@ -107,6 +114,27 @@ fn entered(
     place: Place,
     origin: String,
 ) {
+    let at = LoginFrame {
+        frame: FrameId(text(frame.identifier())),
+        origin,
+    };
+    let placed = move |bounds| send_page(page, PageEvent::LoginFieldEntered { at, field, bounds });
+    place_in_page(page, browser, frame, place, Box::new(placed));
+}
+
+/// Has `placed` told where `place`, a place in `frame`, is in the page,
+/// once that is known: at once for the page's own document, or a frame
+/// whose holders told where it starts; once they did for another.
+///
+/// The holders tell it as the user goes into a frame, through the script of
+/// the login forms, which runs in every document.
+pub(crate) fn place_in_page(
+    page: PageId,
+    browser: &Browser,
+    frame: Frame,
+    place: Place,
+    placed: Placed,
+) {
     let mut x = place.x;
     let mut y = place.y;
     let mut inner = frame.clone();
@@ -118,8 +146,11 @@ fn entered(
         });
         let Some(start) = known else {
             FRAMES.with_borrow_mut(|frames| {
-                frames.entry(page).or_default().waiting =
-                    Some((frame.clone(), field, place, origin.clone()));
+                let waiting = &mut frames.entry(page).or_default().waiting;
+                if waiting.len() >= MOST_WAITING {
+                    drop(waiting.remove(0));
+                }
+                waiting.push((frame.clone(), place, placed));
             });
             return;
         };
@@ -139,17 +170,7 @@ fn entered(
         width: units(place.width),
         height: units(place.height),
     };
-    send_page(
-        page,
-        PageEvent::LoginFieldEntered {
-            at: LoginFrame {
-                frame: FrameId(text(frame.identifier())),
-                origin,
-            },
-            field,
-            bounds,
-        },
-    );
+    placed(bounds);
 }
 
 /// Has the frame `at` names fill its login with `login`, if its document

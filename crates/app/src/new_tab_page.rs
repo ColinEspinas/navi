@@ -163,8 +163,8 @@ impl RenderOnce for NewTabPage {
                     .size(EmptyStateSize::Block)
                     .icon(IconName::Detective)
                     .hint(
-                        "Navi saves no history here and clears site data when you close the \
-                         last private tab. Downloads stay.",
+                        "No history is saved here, and site data goes when you close the last \
+                         private tab. Downloads stay.",
                     ),
             )
         } else if self.sites.is_empty() {

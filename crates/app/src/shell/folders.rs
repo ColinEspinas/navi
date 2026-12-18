@@ -16,12 +16,21 @@ use browser_core::{FolderId, NEW_FOLDER};
 use fndn::{AlertDialog, TextField};
 use gpui::{App, AppContext as _, Context, Entity, Focusable as _, IntoElement, Window};
 
-/// The questions the shell puts to the user about the folders.
+/// The questions the shell puts to the user about the folders, and about
+/// the name of a tab, which is changed in its row too.
 pub(super) struct FolderQuestions {
-    /// The field a folder's name is changed in, in its row.
-    name: Entity<TextField>,
+    /// The field a folder's name is changed in, in its row, and so is a
+    /// tab's: see [`super::tab_names`].
+    pub(super) name: Entity<TextField>,
     /// The folder whose name is being changed.
     renaming: Option<FolderId>,
+    /// The tab whose name is being changed, while it is.
+    pub(super) naming: Option<super::tab_names::Naming>,
+    /// The last tab that was, for its card to fade with what it said.
+    pub(super) named_last: Option<super::tab_names::Naming>,
+    /// The row of the tab being named has the field, this frame: no card
+    /// is drawn for it.
+    pub(super) naming_in_row: std::cell::Cell<bool>,
     /// The folder the user is asked whether to delete, while the question
     /// is up.
     deleting: Option<FolderId>,
@@ -35,6 +44,9 @@ impl FolderQuestions {
         Self {
             name: cx.new(|cx| TextField::new(window, cx)),
             renaming: None,
+            naming: None,
+            named_last: None,
+            naming_in_row: std::cell::Cell::new(false),
             deleting: None,
             deleting_words: (String::new(), String::new()),
         }
@@ -43,13 +55,18 @@ impl FolderQuestions {
     /// Whether a question about the folders is up: it has the keys, and
     /// the pages have no pointer.
     pub(super) fn is_open(&self) -> bool {
-        self.renaming.is_some() || self.deleting.is_some()
+        self.renaming.is_some() || self.naming.is_some() || self.deleting.is_some()
+    }
+
+    /// Leaves the name of the folder being renamed as it was.
+    pub(super) fn forget_renaming(&mut self) {
+        self.renaming = None;
     }
 
     /// Gives the keys to the question that is up.
     pub(super) fn take_keys(&self, window: &mut Window, cx: &mut App) {
         // The question of a deletion takes them itself as it opens.
-        if self.renaming.is_some() {
+        if self.renaming.is_some() || self.naming.is_some() {
             let focus = self.name.focus_handle(cx);
             if !focus.is_focused(window) {
                 window.focus(&focus, cx);
@@ -164,6 +181,7 @@ impl Shell {
         };
         // The sidebar is where the row is: a folded one opens.
         self.sidebar_folded = false;
+        self.folders.naming = None;
         self.folders.renaming = Some(folder);
         self.folders.name.update(cx, |field, cx| {
             field.set_placeholder(NEW_FOLDER, cx);
@@ -226,6 +244,9 @@ impl Shell {
         self.folders
             .deleting
             .take_if(|folder| session.folder(*folder).is_none());
+        self.folders
+            .naming
+            .take_if(|naming| session.tab(naming.tab).is_none());
     }
 }
 

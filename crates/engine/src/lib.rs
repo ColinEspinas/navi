@@ -61,23 +61,32 @@
 compile_error!("the engine supports Windows and macOS so far");
 
 mod app_link;
+mod autofill;
+mod autofill_forms;
 mod backend;
 pub use backend::{LOG, trusted_site};
 mod background;
+mod clearing;
 mod dev_tools;
 mod hiding;
 mod keys;
 mod languages;
 mod layout;
+mod links;
+pub use links::LeadsOut;
+mod local_files;
+pub use local_files::{Answer as LocalAnswer, LocalFile};
 mod login_forms;
 mod logins;
 #[cfg(target_os = "macos")]
 mod mac;
 mod media;
 mod menu_keys;
+mod notifications;
 mod playing;
 mod privacy;
 mod renderer;
+mod site_rules;
 mod sound;
 mod storages;
 #[cfg(windows)]
@@ -178,6 +187,34 @@ impl HostWindow {
     }
 }
 
+/// A notification a page shows. See [`PageEvent::Notified`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Notification {
+    pub id: NotificationId,
+    /// The address of the document that shows it: whose it is.
+    pub url: String,
+    pub title: String,
+    pub body: String,
+    /// One with the tag of another of the page takes its place. Empty for
+    /// none.
+    pub tag: String,
+}
+
+/// Which notification of a page it is: its frame, and its number there.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct NotificationId {
+    pub frame: String,
+    pub number: u64,
+}
+
+/// What the pages of a site may do, of what Chromium keeps for each site:
+/// see [`Engine::set_site_rules`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SiteRules {
+    pub javascript: bool,
+    pub popups: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Zoom {
     In,
@@ -215,6 +252,9 @@ pub enum Event {
     /// The answer to a call made with [`Engine::call_dev_tools`]: its
     /// result, as the JSON object the protocol gives, or what went wrong.
     DevToolsAnswered(DevToolsCall, Result<String, String>),
+    /// What [`Engine::clear`] was asked to clear is cleared, as far as the
+    /// storages it named are.
+    Cleared(ClearingId),
 }
 
 impl fmt::Debug for Event {
@@ -257,6 +297,7 @@ impl fmt::Debug for Event {
                 .field(call)
                 .field(&result.as_ref().map(String::len))
                 .finish(),
+            Event::Cleared(id) => f.debug_tuple("Cleared").field(id).finish(),
         }
     }
 }
@@ -284,7 +325,8 @@ pub enum DownloadEvent {
         /// shows none: the page was opened for this download.
         page_shows: Option<String>,
     },
-    /// So much of the file has arrived.
+    /// So much of the file has arrived. Told again once a paused or broken
+    /// download goes on.
     Received {
         bytes: u64,
         /// The size of the whole file, when the server said it.
@@ -292,6 +334,15 @@ pub enum DownloadEvent {
         /// How fast it arrives now, in bytes per second.
         per_second: u64,
     },
+    /// The download waits, paused with [`Engine::pause_download`], until
+    /// [`Engine::resume_download`]. What arrived stays in its file.
+    Paused,
+    /// The transfer broke before the end: the connection was lost, or the
+    /// server stopped answering. What arrived stays in its file, and
+    /// [`Engine::resume_download`] goes on from there where the server
+    /// allows it, from the start where it does not. The engine may also go
+    /// on by itself.
+    Interrupted,
     /// The download is over. Nothing more is told of it.
     Ended(DownloadEnd),
 }
@@ -303,7 +354,8 @@ pub enum DownloadEnd {
     Saved,
     /// It was stopped with [`Engine::cancel_download`]. No file is left.
     Cancelled,
-    /// The transfer broke, or the file could not be written. No file is left.
+    /// It cannot go on: the server refused it, or the file could not be
+    /// written. No file is left.
     Failed,
 }
 
@@ -611,6 +663,45 @@ pub struct LoginFrame {
     pub origin: String,
 }
 
+/// A field of a form, as its page describes it: what the engine tells of
+/// the fields of a form the user went into, never what is in them, for the
+/// shell to read what each asks for. Every text is cut to 200 characters.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FormField {
+    /// An `<input>`'s type (`text`, `email`, `tel`...), or `select`, or
+    /// `textarea`.
+    pub kind: String,
+    /// Its `autocomplete` attribute.
+    pub autocomplete: String,
+    pub name: String,
+    pub id: String,
+    /// The text of its label, or what `aria-label` says.
+    pub label: String,
+    pub placeholder: String,
+    /// The most characters it takes, when the page says.
+    pub max_length: Option<u32>,
+}
+
+/// What to fill in one field of a form: see [`Engine::fill_form`].
+#[derive(Clone, PartialEq, Eq)]
+pub struct FormFill {
+    /// The field's place among the fields told with
+    /// [`PageEvent::FormFieldEntered`].
+    pub index: usize,
+    /// What may go in it, the best first: a field of text takes the first,
+    /// a list the first of its options that reads as one of them.
+    pub values: Vec<String>,
+}
+
+impl fmt::Debug for FormFill {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // What goes in it may be a card's number.
+        f.debug_struct("FormFill")
+            .field("index", &self.index)
+            .finish_non_exhaustive()
+    }
+}
+
 /// What the user pointed at in a page when they asked for its menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pointed {
@@ -807,6 +898,46 @@ pub enum Storage {
     Separate(u64),
 }
 
+/// Names a clearing asked with [`Engine::clear`]. The application chooses
+/// the ids.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ClearingId(pub u64);
+
+/// What sites stored, to delete: see [`Engine::clear`]. The private pages'
+/// storage is reached only when asked: it is gone with them anyway.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Clearing {
+    /// The profile's storage is cleared (see [`Storage::Profile`]).
+    pub profile: bool,
+    /// These separate storages are (see [`Storage::Separate`]): those not
+    /// made yet in this run are made for it, and a forgotten one is passed
+    /// over.
+    pub separate: Vec<u64>,
+    /// Only the cookies made within this long before now go: all of them
+    /// when `None`.
+    pub made_within: Option<Duration>,
+    /// Cookies and site data go: the cookies as `made_within` and `sites`
+    /// say, and the site data of `origins` and of the origins of the
+    /// cookies deleted. With neither a time nor sites, that of every origin
+    /// the engine finds in the storage goes too. The HTTP sign-ins given to
+    /// sites go with them.
+    pub cookies: bool,
+    /// The cache goes, whole.
+    pub cache: bool,
+    /// The private pages' storage is too, while there is one.
+    pub private: bool,
+    /// The origins whose site data goes, as `https://example.com`.
+    pub origins: Vec<String>,
+    /// Only the cookies of these sites go: hosts without `www.`, as
+    /// `example.com`, with what any of their subdomains share with them
+    /// and nothing else of the others.
+    pub sites: Option<Vec<String>>,
+    /// The pages opened, or sent elsewhere, while it is under way load once
+    /// it is done: what they store, or read, as they load does not race
+    /// with what is cleared. For a clearing as the browser starts.
+    pub before_pages: bool,
+}
+
 /// Deletes what the separate storages not named in `kept` left in the
 /// engine's folder `profile_dir`, as [`Config::profile_dir`] names it: those
 /// the application forgot while the engine held their files, and any other
@@ -833,6 +964,9 @@ pub enum PageEvent {
     NewDocument,
     /// How much of the page has loaded, from 0 to 1.
     Progress(f32),
+    /// The pointer is over a link to this address, or over none any more
+    /// when `None`: what Chromium puts in its status bubble.
+    LinkHovered(Option<String>),
     /// The site's icon, as a PNG file. Sent when the page names another
     /// icon than the one it had.
     Icon(Vec<u8>),
@@ -988,6 +1122,14 @@ pub enum PageEvent {
     /// time it changes, and with nothing playing once the page's documents
     /// are gone.
     Media(Media),
+    /// A document of the page shows a notification, which Chromium allows
+    /// it to show: the application shows it as the system's own. A click on
+    /// it is told back with [`Engine::click_notification`]. The
+    /// notifications of a service worker are not told: Chromium shows them,
+    /// as it shows every one elsewhere than on Windows.
+    Notified(Notification),
+    /// The document closed a notification it showed.
+    NotificationClosed(NotificationId),
     /// Chromium heard the page begin to sound, whatever plays it: a media
     /// element, Web Audio, a call. It does not tell when the sound ends:
     /// [`Engine::listen`] finds out. Told only where [`TELLS_AUDIBLE`].
@@ -1073,6 +1215,27 @@ pub enum PageEvent {
     SignedIn {
         at: LoginFrame,
         login: Credentials,
+    },
+    /// The user went into a field of a form that may ask for an address or
+    /// a card, in the page or in a frame of it, with a press or a key: the
+    /// field at `focused` among `fields`, those of its form. Told for the
+    /// documents of the web alone. See [`Engine::fill_form`] for what may
+    /// follow.
+    FormFieldEntered {
+        at: LoginFrame,
+        fields: Vec<FormField>,
+        focused: usize,
+        /// Where the field is, as [`PageEvent::LoginFieldEntered`] says.
+        bounds: Rect,
+    },
+    /// The field told by [`PageEvent::FormFieldEntered`] is no longer
+    /// where it was, or the user left it or typed in it.
+    FormFieldLeft,
+    /// The user sent a form of a page, or of a frame of it: its fields and
+    /// what was in each. Nothing of it is kept by the engine.
+    FormSent {
+        at: LoginFrame,
+        fields: Vec<(FormField, String)>,
     },
 }
 
@@ -1257,7 +1420,26 @@ impl Engine {
     /// be called from the top of the event loop. Afterwards the other methods
     /// do nothing.
     pub fn shut_down(&self) {
-        backend::stop();
+        backend::stop(None);
+    }
+
+    /// As [`Engine::shut_down`], once `clearing` is done (see
+    /// [`Engine::clear`]), or has taken as long as it may: some seconds.
+    /// Tells whether it was done. Nothing is told of it as an event.
+    pub fn shut_down_clearing(&self, clearing: Clearing) -> bool {
+        backend::stop(Some(clearing))
+    }
+
+    /// Deletes what sites stored, in the storages `clearing` names, and
+    /// tells [`Event::Cleared`] with `id` once it is done. The pages open
+    /// there stay open, with what they hold in memory.
+    ///
+    /// Site data is reached origin by origin: an origin the application
+    /// does not give, and the engine does not find (see
+    /// [`Clearing::cookies`]), keeps its site data. The cache has no time
+    /// nor site in it here: it is cleared whole, or not at all.
+    pub fn clear(&self, id: ClearingId, clearing: Clearing) {
+        backend::ask(backend::Op::Clear(id, clearing));
     }
 
     /// The keys the application keeps for itself. When one is pressed while a
@@ -1297,7 +1479,31 @@ impl Engine {
             host,
             url: url.to_string(),
             storage,
+            unseen: false,
         });
+    }
+
+    /// As [`Engine::open_page`], for a page of the application's own that
+    /// works out of sight, such as one that runs a program for it: it is
+    /// never to be shown, and never takes the keyboard.
+    pub fn open_unseen_page(&self, page: PageId, host: HostWindow, url: &str, storage: Storage) {
+        platform::page_opening(page);
+        backend::ask(backend::Op::Open {
+            page,
+            host,
+            url: url.to_string(),
+            storage,
+            unseen: true,
+        });
+    }
+
+    /// Has `page` load what it asks of `origin` from what `answer` gives
+    /// for each path, and not from the network: for a page of the
+    /// browser's own, whose files are on the machine. No other page is
+    /// answered for that origin. It holds until the page is closed; called
+    /// before [`Engine::open_page`], it holds from its first request.
+    pub fn serve_locally(&self, page: PageId, origin: &str, answer: LocalAnswer) {
+        local_files::serve(page, origin, answer);
     }
 
     /// Destroys a page.
@@ -1311,7 +1517,22 @@ impl Engine {
     }
 
     pub fn close_page(&self, page: PageId) {
+        local_files::forget(page);
         backend::ask(backend::Op::Close(page));
+    }
+
+    /// Whether a page can go from one window of the application to another
+    /// with all it holds: see [`Engine::move_page`].
+    pub fn pages_move(&self) -> bool {
+        platform::PAGES_MOVE
+    }
+
+    /// Moves a page the engine has made already to another window of the
+    /// application, where [`Engine::pages_move`] says pages can: it keeps
+    /// its document, its history and what was typed in it, and is hidden
+    /// until that window shows it. No other window shows it any longer.
+    pub fn move_page(&self, page: PageId, host: HostWindow) {
+        backend::ask(backend::Op::Move(page, host));
     }
 
     /// Closes a page unless the user would rather stay on it. A page that
@@ -1358,6 +1579,12 @@ impl Engine {
     /// media of that kind: see [`PageEvent::Media`].
     pub fn control_media(&self, page: PageId, control: MediaControl) {
         backend::ask(backend::Op::ControlMedia(page, control));
+    }
+
+    /// The user clicked the notification `notification` of `page`: the
+    /// document that showed it hears the click, if it is still there.
+    pub fn click_notification(&self, page: PageId, notification: NotificationId) {
+        backend::ask(backend::Op::ClickNotification(page, notification));
     }
 
     /// Shows the video that plays in a page in picture in picture, in a
@@ -1497,6 +1724,15 @@ impl Engine {
         backend::ask(backend::Op::Navigate(page, url.to_string()));
     }
 
+    /// Has the links the user follows in `page` to an address `leads_out`
+    /// says leads out of it be told as [`PageEvent::OpenRequested`], and not
+    /// followed; with `None`, every link is followed again. It holds for
+    /// the page under this name, opened or not yet: an installed app's
+    /// window hands the links to other sites to the browser.
+    pub fn hand_out_links(&self, page: PageId, leads_out: Option<LeadsOut>) {
+        links::hand_out(page, leads_out);
+    }
+
     pub fn go_back(&self, page: PageId) {
         backend::ask(backend::Op::GoBack(page));
     }
@@ -1616,6 +1852,36 @@ impl Engine {
         ));
     }
 
+    /// Sets whether the pages of `origins`, written as who asks for a
+    /// permission is (`https://example.org/`), run JavaScript and open the
+    /// pop-ups they ask for by themselves. Chromium keeps it in the
+    /// profile, for every request context the pages use; a page already
+    /// loaded follows it once loaded again. The defaults are JavaScript on
+    /// and pop-ups blocked.
+    pub fn set_site_rules(&self, origins: impl IntoIterator<Item = String>, rules: SiteRules) {
+        backend::ask(backend::Op::SetSiteRules(
+            origins.into_iter().collect(),
+            rules,
+        ));
+    }
+
+    /// Has nothing play by itself in the pages of these sites, named as
+    /// the application names them (a host without `www.`, with its port),
+    /// in place of those named before: their media wait for the user to
+    /// interact with the frame they are in. Elsewhere Chromium's own rule
+    /// holds, by which what plays by itself starts muted. A document
+    /// already loaded follows it once loaded again.
+    pub fn block_autoplay_on(&self, sites: Vec<String>) {
+        backend::ask(backend::Op::BlockAutoplayOn(sites));
+    }
+
+    /// The zoom of `page` now, as a factor of its own size: 1 for none.
+    /// Chromium keeps a zoom for each host, in the profile. `None` while
+    /// the page is not open.
+    pub fn zoom_of(&self, page: PageId) -> Option<f32> {
+        backend::zoom_now(page)
+    }
+
     /// Refuses third-party cookies, or gives them back: those of a site
     /// that is only a part of another site's page, as a frame, an image or
     /// a script in it. Refused, such a site cannot tell that it is the same
@@ -1673,6 +1939,7 @@ impl Engine {
             id,
             url: url.to_string(),
             into: None,
+            user_agent: None,
         });
     }
 
@@ -1712,6 +1979,19 @@ impl Engine {
             id,
             url: url.to_string(),
             into: Some((file.to_path_buf(), limit)),
+            user_agent: None,
+        });
+    }
+
+    /// As [`Engine::fetch_into`], naming `user_agent` instead of the
+    /// engine's: for a server that refuses Chromium's, as Mozilla's
+    /// attachments of Firefox's settings do.
+    pub fn fetch_into_as(&self, id: FetchId, url: &str, user_agent: &str, file: &Path, limit: u64) {
+        backend::ask(backend::Op::Fetch {
+            id,
+            url: url.to_string(),
+            into: Some((file.to_path_buf(), limit)),
+            user_agent: Some(user_agent.to_string()),
         });
     }
 
@@ -1726,6 +2006,38 @@ impl Engine {
     /// of it. It ends as [`DownloadEnd::Cancelled`].
     pub fn cancel_download(&self, id: DownloadId) {
         backend::ask(backend::Op::CancelDownload(id));
+    }
+
+    /// Pauses a download being received: it is told as
+    /// [`DownloadEvent::Paused`], and keeps what arrived.
+    pub fn pause_download(&self, id: DownloadId) {
+        backend::ask(backend::Op::PauseDownload(id));
+    }
+
+    /// Has a paused or broken download go on, from where it stopped when
+    /// the server allows it. It is told as received again.
+    pub fn resume_download(&self, id: DownloadId) {
+        backend::ask(backend::Op::ResumeDownload(id));
+    }
+
+    /// Fetches the rest of a file the browser had begun to download in an
+    /// earlier run: `file` holds its first `from` bytes, and the server is
+    /// asked for what comes after them. A server that sends the whole file
+    /// instead has it written from the start.
+    ///
+    /// The request carries the user's cookies, as the page's download did,
+    /// and goes through the engine's network stack; it does not pass the
+    /// [`RequestFilter`]. [`Event::Saving`] tells how many bytes the file
+    /// holds as they arrive, and [`Event::Saved`] how it ended. Whatever
+    /// the end, nothing is removed: what arrived stays in `file`, to go on
+    /// from later. [`Engine::cancel_fetch`] stops it.
+    pub fn continue_download(&self, id: FetchId, url: &str, file: &Path, from: u64) {
+        backend::ask(backend::Op::ContinueDownload {
+            id,
+            url: url.to_string(),
+            file: file.to_path_buf(),
+            from,
+        });
     }
 
     /// Has the system's own dialog offer to print a page.
@@ -1782,6 +2094,20 @@ impl Engine {
         backend::ask(backend::Op::FillLogin(page, at.clone(), login));
     }
 
+    /// Fills the form the user was last in, in the frame `at` names, with
+    /// `fills`: each field named by its place among those told with
+    /// [`PageEvent::FormFieldEntered`], as if typed, so that the page's
+    /// scripts hear it. A field the user filled already is left as it is,
+    /// but the one they are in. Nothing is filled when the document of that
+    /// frame is no longer of `at`'s origin, which is checked by the browser
+    /// and again in the frame.
+    ///
+    /// To be asked only for what the user chose: the engine fills nothing
+    /// by itself.
+    pub fn fill_form(&self, page: PageId, at: &LoginFrame, fills: Vec<FormFill>) {
+        backend::ask(backend::Op::FillForm(page, at.clone(), fills));
+    }
+
     /// Calls `method` of the developer tools protocol in a page, with
     /// `params`, a JSON object, and tells its answer as
     /// [`Event::DevToolsAnswered`]: what the browser does in a page on the
@@ -1804,6 +2130,6 @@ impl Engine {
 
 impl Drop for Engine {
     fn drop(&mut self) {
-        backend::stop();
+        backend::stop(None);
     }
 }
