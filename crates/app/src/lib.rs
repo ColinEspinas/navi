@@ -351,9 +351,15 @@ async fn drive_engine(
                 Some(Event::Fetched(fetch, result)) => {
                     cx.update(|cx| browser::fetched(&browser, fetch, result, cx));
                 }
-                // Only the views of mods send requests of their own.
+                // The views of mods and the chat send requests of their own.
                 Some(Event::Answered(fetch, result)) => {
-                    cx.update(|cx| mod_view::answered(fetch, result, cx));
+                    if !chat::answered(fetch, &result) {
+                        cx.update(|cx| mod_view::answered(fetch, result, cx));
+                    }
+                }
+                // Only the chat's requests are streamed.
+                Some(Event::Received(fetch, status, bytes)) => {
+                    chat::received(fetch, status, bytes);
                 }
                 // Only the tools of AI agents call the developer tools.
                 Some(Event::DevToolsAnswered(call, result)) => {

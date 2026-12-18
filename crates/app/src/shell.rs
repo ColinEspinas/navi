@@ -4100,6 +4100,7 @@ impl Render for Shell {
                     ),
                     connected: shared.agent().connected(),
                     problem: shared.agent().problem().map(str::to_string),
+                    chat_key: crate::chat::ApiKeyStore::of(shared.profile()),
                 })
                 .into_any_element(),
             ),

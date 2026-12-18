@@ -1207,7 +1207,7 @@ impl RenderOnce for SettingsPage {
         let cards = match section {
             Section::General => {
                 let mut cards = self.general();
-                cards.push(self.ai_tools_card(cx));
+                cards.push(self.ai_tools_card(window, cx));
                 cards
             }
             Section::Appearance => self.appearance(cx),

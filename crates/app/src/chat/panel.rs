@@ -1,12 +1,18 @@
 //! The chat with Claude, beside the page: the conversation, and the field
 //! the user writes in, with the tabs that go with what they write.
 //!
-//! It keeps Claude Code running while the conversation goes on: each
-//! message is written to it, and what it says is drawn as it comes. It acts
-//! in its own window through the browser's tools, by the `navi mcp` it
-//! starts, which the browser knows by the token given to it.
+//! It reaches Claude one of two ways. With Claude Code, it keeps the
+//! program running while the conversation goes on: each message is written
+//! to it, and what it says is drawn as it comes; it acts in its own window
+//! through the browser's tools, by the `navi mcp` it starts, which the
+//! browser knows by the token given to it. With the user's API key, it
+//! sends the conversation to Anthropic itself and runs the tools in the
+//! browser (see [`super::api`]).
 
 use super::{
+    api::{self, Conversation},
+    api_http::{self, EngineTransport},
+    api_key::ApiKeyStore,
     claude_code::{self, Heard, Running},
     markdown::{self, Block, Inline, Mark},
     mention::{self, TabChoice},
@@ -14,25 +20,27 @@ use super::{
     transcript::{Asking, Part, SharedTab, Step, Transcript, Turn, TurnState},
 };
 use crate::{
-    agent::{self, Ask, ChatLink, ToolCall, tools::Content},
+    agent::{self, Ask, ChatLink, ToolCall, tools::Content, tools::ToolResult},
     browser::Browser,
     shell::Shell,
 };
-use browser_core::address::site_shown;
+use browser_core::{address::site_shown, settings::SavedPrompt};
+use engine::FetchId;
 use fndn::{
-    ActiveTheme as _, Button, ButtonSize, ButtonVariant, Icon, IconName, Spinner, TextField,
-    TextFieldEvent, tokens,
+    ActiveTheme as _, Button, ButtonSize, ButtonVariant, Icon, IconName, Spinner, TextArea,
+    TextAreaEvent, tokens,
 };
-use futures::StreamExt as _;
+use futures::{StreamExt as _, channel::oneshot};
 use gpui::{
-    AnyElement, App, AppContext as _, Context, ElementId, Entity, EventEmitter, FocusHandle,
-    Focusable, FontStyle, FontWeight, HighlightStyle, InteractiveElement as _, InteractiveText,
-    IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, StyledText, Task, UnderlineStyle, WeakEntity,
-    Window, WindowHandle, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, AsyncApp, Context, ElementId, Entity, EventEmitter,
+    FocusHandle, Focusable, FontStyle, FontWeight, HighlightStyle, InteractiveElement as _,
+    InteractiveText, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Render,
+    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, StyledText, Task,
+    UnderlineStyle, WeakEntity, Window, WindowHandle, div, prelude::FluentBuilder as _, px,
 };
 use serde_json::Value;
 use std::{
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     path::PathBuf,
     rc::Rc,
@@ -47,6 +55,13 @@ const STOPPING_AT_MOST: Duration = Duration::from_secs(5);
 const ANSWER_SHOWN: usize = 1200;
 /// Steps in a row from this many on are folded under one line.
 const FOLDED_FROM: usize = 3;
+/// The most lines the field grows to before it scrolls.
+const COMPOSER_LINES: usize = 8;
+/// The tabs named with `@` shown in the row under the field: more fold
+/// into one chip that counts them.
+const NAMED_SHOWN: usize = 2;
+/// How far the conversation scrolls before the header draws its rule.
+const RULE_FROM: f32 = 2.;
 
 /// What the chat asks of the window it is in.
 pub enum ChatEvent {
@@ -59,6 +74,8 @@ pub enum ChatEvent {
     Pressed,
     /// The user is done typing: the keys go back to the page.
     ReturnKeys,
+    /// Show the settings, where the API key is kept.
+    ShowSettings,
 }
 
 /// The tab in view, as the chat may share it.
@@ -77,11 +94,48 @@ pub struct Here {
     pub active: Option<ActiveTab>,
 }
 
-/// Why the chat can't go on.
+/// What is offered for what is being typed: tabs for `@`, saved prompts
+/// for `/`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Problem {
-    /// Claude Code isn't on this computer.
-    NoClaudeCode,
+enum Offered {
+    Tab(TabChoice),
+    Prompt(SavedPrompt),
+}
+
+/// How the chat reaches Claude.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Way {
+    ClaudeCode,
+    ApiKey,
+}
+
+/// Where the user's answer to a question goes: back to Claude Code by the
+/// browser's tools, or to the turn the chat runs itself.
+enum Reply {
+    ClaudeCode(sync_mpsc::Sender<Value>),
+    Api(oneshot::Sender<bool>),
+}
+
+impl Reply {
+    fn give(self, ask: &Ask, allowed: bool) {
+        match self {
+            Reply::ClaudeCode(reply) => {
+                let _ = reply.send(agent::answered(&ask.answer(allowed)));
+            }
+            Reply::Api(reply) => {
+                let _ = reply.send(allowed);
+            }
+        }
+    }
+}
+
+/// The conversation with the API, kept by the chat.
+struct ApiSession {
+    conversation: Rc<RefCell<Conversation>>,
+    /// The request under way.
+    current: Rc<Cell<Option<FetchId>>>,
+    /// The turn under way: let go, it stops.
+    turn: Option<Task<()>>,
 }
 
 /// Claude Code, running for this chat.
@@ -100,18 +154,22 @@ pub struct Chat {
     window: WindowHandle<Shell>,
     transcript: Transcript,
     session: Option<Session>,
-    composer: Entity<TextField>,
+    api: Option<ApiSession>,
+    composer: Entity<TextArea>,
     /// The page in view goes with the next message.
     share_page: bool,
     /// The tabs named with `@` for the next message.
     named: Vec<TabChoice>,
-    /// The tabs offered for the `@` being typed, and the one highlighted.
-    offered: Vec<TabChoice>,
+    /// What is offered for the `@` or `/` being typed, and the one
+    /// highlighted.
+    offered: Vec<Offered>,
     highlighted: usize,
     here: Here,
-    problem: Option<Problem>,
+    /// Where Claude Code is, looked for when the chat opens and again
+    /// when it starts over.
+    claude_code: Option<PathBuf>,
     /// The questions put to the user, waiting for their answer, by number.
-    asks: HashMap<u64, (Ask, sync_mpsc::Sender<Value>)>,
+    asks: HashMap<u64, (Ask, Reply)>,
     asked: u64,
     /// The pages of a message are being read before it is sent.
     sending: bool,
@@ -144,10 +202,15 @@ impl Chat {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let composer =
-            cx.new(|cx| TextField::new(window, cx).placeholder("Ask Claude. Type @ to add a tab."));
+        let composer = cx.new(|cx| {
+            TextArea::new(window, cx)
+                .placeholder("Ask Claude. Type @ to add a tab.")
+                .most_lines(COMPOSER_LINES)
+                .submit_on_enter(true)
+        });
         cx.subscribe(&composer, |chat, _, event, cx| match event {
-            TextFieldEvent::Changed => chat.composer_changed(cx),
+            TextAreaEvent::Changed => chat.composer_changed(cx),
+            TextAreaEvent::Submit => chat.send(cx),
         })
         .detach();
         // The program and the browser's hold on it go with the chat.
@@ -157,15 +220,14 @@ impl Chat {
             window: handle,
             transcript: Transcript::default(),
             session: None,
+            api: None,
             composer,
             share_page: true,
             named: Vec::new(),
             offered: Vec::new(),
             highlighted: 0,
             here: Here::default(),
-            problem: claude_code::find()
-                .is_none()
-                .then_some(Problem::NoClaudeCode),
+            claude_code: claude_code::find(),
             asks: HashMap::new(),
             asked: 0,
             sending: false,
@@ -195,15 +257,42 @@ impl Chat {
         self.sending || self.transcript.is_running()
     }
 
+    /// How the chat reaches Claude now: with the API key when the user
+    /// chose it, or when there is no Claude Code; none when neither is
+    /// there.
+    fn way(&self, cx: &App) -> Option<Way> {
+        let with_key = self.browser.read(cx).settings().chat_with_key;
+        let kept = self.key_store(cx).is_kept();
+        match (with_key, kept, self.claude_code.is_some()) {
+            (true, true, _) | (false, true, false) => Some(Way::ApiKey),
+            (false, _, true) => Some(Way::ClaudeCode),
+            _ => None,
+        }
+    }
+
+    fn key_store(&self, cx: &App) -> ApiKeyStore {
+        ApiKeyStore::of(self.browser.read(cx).profile())
+    }
+
     fn composer_changed(&mut self, cx: &mut Context<Self>) {
         let text = self.composer.read(cx).text().to_string();
-        let offered: Vec<TabChoice> = match mention::typing(&text) {
-            Some((_, query)) => mention::matches(query, &self.here.tabs)
+        let offered: Vec<Offered> = if let Some(query) = mention::prompt_typing(&text) {
+            let prompts = self.browser.read(cx).settings().chat_prompts();
+            mention::prompts_matching(query, prompts)
                 .into_iter()
-                .filter(|tab| !self.named.iter().any(|named| named.id == tab.id))
                 .cloned()
-                .collect(),
-            None => Vec::new(),
+                .map(Offered::Prompt)
+                .collect()
+        } else {
+            match mention::typing(&text) {
+                Some((_, query)) => mention::matches(query, &self.here.tabs)
+                    .into_iter()
+                    .filter(|tab| !self.named.iter().any(|named| named.id == tab.id))
+                    .cloned()
+                    .map(Offered::Tab)
+                    .collect(),
+                None => Vec::new(),
+            }
         };
         if offered != self.offered {
             self.highlighted = 0;
@@ -212,45 +301,67 @@ impl Chat {
         cx.notify();
     }
 
-    /// Names the tab offered at `at` for the next message.
-    fn name_tab(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(tab) = self.offered.get(at).cloned() else {
+    /// Takes what is offered at `at`: names the tab for the next message,
+    /// or puts the saved prompt in the field.
+    fn pick(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(offered) = self.offered.get(at).cloned() else {
             return;
         };
         let text = self.composer.read(cx).text().to_string();
-        if let Some((at, _)) = mention::typing(&text) {
-            let kept = mention::without(&text, at);
-            self.composer
-                .update(cx, |field, cx| field.set_text(kept, cx));
+        match offered {
+            Offered::Tab(tab) => {
+                if let Some((at, _)) = mention::typing(&text) {
+                    let kept = mention::without(&text, at);
+                    self.composer
+                        .update(cx, |field, cx| field.set_text(kept, cx));
+                }
+                self.named.push(tab);
+            }
+            Offered::Prompt(prompt) => {
+                self.composer
+                    .update(cx, |field, cx| field.set_text(prompt.text, cx));
+            }
         }
-        self.named.push(tab);
         self.offered.clear();
         self.take_keys(window, cx);
         cx.notify();
     }
 
-    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    /// The keys that move in what is offered, before the field has them.
+    fn offer_keys(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
-        if modifiers.control || modifiers.alt || modifiers.platform {
+        if self.offered.is_empty()
+            || modifiers.control
+            || modifiers.alt
+            || modifiers.platform
+            || modifiers.shift
+            || self.composer.read(cx).is_composing()
+        {
             return;
         }
-        let offering = !self.offered.is_empty();
+        let count = self.offered.len();
         match keystroke.key.as_str() {
-            "down" if offering => {
-                self.highlighted = (self.highlighted + 1) % self.offered.len();
-            }
-            "up" if offering => {
-                self.highlighted = (self.highlighted + self.offered.len() - 1) % self.offered.len();
-            }
-            "enter" | "tab" if offering => self.name_tab(self.highlighted, window, cx),
-            "escape" if offering => self.offered.clear(),
-            "enter" if !modifiers.shift => self.send(cx),
-            "escape" => cx.emit(ChatEvent::ReturnKeys),
+            "down" => self.highlighted = (self.highlighted + 1) % count,
+            "up" => self.highlighted = (self.highlighted + count - 1) % count,
+            "enter" | "tab" => self.pick(self.highlighted, window, cx),
+            "escape" => self.offered.clear(),
             _ => return,
         }
         cx.stop_propagation();
         cx.notify();
+    }
+
+    fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let keystroke = &event.keystroke;
+        let modifiers = keystroke.modifiers;
+        if keystroke.key == "escape"
+            && !(modifiers.control || modifiers.alt || modifiers.platform || modifiers.shift)
+        {
+            cx.emit(ChatEvent::ReturnKeys);
+            cx.stop_propagation();
+            cx.notify();
+        }
     }
 
     /// Sends what the user wrote, with the pages that go with it.
@@ -321,12 +432,37 @@ impl Chat {
         .detach();
     }
 
-    /// Writes a message to Claude Code, starting it first if it isn't
-    /// running.
+    /// Sends a message on, the way the chat reaches Claude: the one the
+    /// conversation began with while it goes on.
     fn deliver(&mut self, message: &str, cx: &mut Context<Self>) {
         if !self.transcript.is_running() {
             return;
         }
+        if self.claude_code.is_none() {
+            self.claude_code = claude_code::find();
+        }
+        let way = if self.session.is_some() {
+            Some(Way::ClaudeCode)
+        } else if self.api.is_some() {
+            Some(Way::ApiKey)
+        } else {
+            self.way(cx)
+        };
+        match way {
+            Some(Way::ClaudeCode) => self.deliver_to_claude_code(message, cx),
+            Some(Way::ApiKey) => self.deliver_to_api(message, cx),
+            None => {
+                self.transcript.end(TurnState::Failed(
+                    "Install Claude Code or add an API key to start.".into(),
+                ));
+                cx.notify();
+            }
+        }
+    }
+
+    /// Writes a message to Claude Code, starting it first if it isn't
+    /// running.
+    fn deliver_to_claude_code(&mut self, message: &str, cx: &mut Context<Self>) {
         if self.session.is_none()
             && let Err(why) = self.start_session(cx)
         {
@@ -347,14 +483,80 @@ impl Chat {
         cx.notify();
     }
 
+    /// Sends the conversation to Anthropic with the user's API key, and
+    /// runs the turn: the tools Claude calls are carried out here.
+    fn deliver_to_api(&mut self, message: &str, cx: &mut Context<Self>) {
+        let key = match self.key_store(cx).read() {
+            Ok(Some(key)) => key,
+            Ok(None) => {
+                self.transcript.end(TurnState::Failed(
+                    "No API key is saved. Add one in Settings, under Claude and AI tools.".into(),
+                ));
+                cx.notify();
+                return;
+            }
+            Err(why) => {
+                self.transcript.end(TurnState::Failed(why));
+                cx.notify();
+                return;
+            }
+        };
+        let browser = self.browser.read(cx);
+        let model = api::model(browser.settings().chat_model.as_deref());
+        let engine = browser.engine().clone();
+        let session = self.api.get_or_insert_with(|| ApiSession {
+            conversation: Rc::default(),
+            current: Rc::default(),
+            turn: None,
+        });
+        session.conversation.borrow_mut().ask(message);
+        let (conversation, current) = (session.conversation.clone(), session.current.clone());
+        let (browser, window) = (self.browser.downgrade(), self.window);
+        log::info!("chat: a message goes to the Messages API, for {model}");
+        session.turn = Some(cx.spawn(async move |chat, cx| {
+            let mut transport = EngineTransport::new(engine, current);
+            let mut tools = InBrowser {
+                browser,
+                window,
+                chat: chat.clone(),
+                cx: cx.clone(),
+            };
+            let mut heard_cx = cx.clone();
+            api::turn(
+                &conversation,
+                &model,
+                key.as_str(),
+                &mut transport,
+                &mut tools,
+                |said| {
+                    let _ = chat.update(&mut heard_cx, |chat, cx| chat.heard_api(said, cx));
+                },
+            )
+            .await;
+        }));
+        cx.notify();
+    }
+
+    /// What the turn with the API says, as it goes.
+    fn heard_api(&mut self, said: Said, cx: &mut Context<Self>) {
+        if let Said::Ended { failed, .. } = &said {
+            log::info!(
+                "chat: a turn with the API ended{}",
+                if *failed { " badly" } else { "" }
+            );
+            self.stopping = false;
+        }
+        self.transcript.hear(said);
+        cx.notify();
+    }
+
     /// Starts Claude Code for this chat, its `navi mcp` known to the
     /// browser.
     fn start_session(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
-        let Some(program) = claude_code::find() else {
-            self.problem = Some(Problem::NoClaudeCode);
+        self.claude_code = claude_code::find();
+        let Some(program) = self.claude_code.clone() else {
             return Err("Claude Code isn't installed on this computer.".into());
         };
-        self.problem = None;
         let browser = self.browser.read(cx);
         let folder = browser
             .mods()
@@ -389,7 +591,7 @@ impl Chat {
             let chat = chat.clone();
             // Not while the browser is busy with the call that asks.
             cx.defer(move |cx| {
-                let _ = chat.update(cx, |chat, cx| chat.ask(ask, reply, cx));
+                let _ = chat.update(cx, |chat, cx| chat.ask(ask, Reply::ClaudeCode(reply), cx));
             });
         });
         let link = ChatLink {
@@ -417,7 +619,8 @@ impl Chat {
         Ok(())
     }
 
-    /// Ends Claude Code, and the browser's hold on its tools.
+    /// Ends Claude Code, and the browser's hold on its tools, or the
+    /// conversation with the API.
     fn end_session(&mut self, cx: &mut App) {
         if let Some(mut session) = self.session.take() {
             session.running.end();
@@ -426,9 +629,12 @@ impl Chat {
             self.browser
                 .update(cx, |browser, cx| browser.chat_ended(&token, cx));
         }
+        if let Some(api) = self.api.take() {
+            api_http::give_up(self.browser.read(cx).engine(), &api.current);
+        }
         // What waits on the user's answer is let go: refused.
         for (_, (ask, reply)) in self.asks.drain() {
-            let _ = reply.send(agent::answered(&ask.answer(false)));
+            reply.give(&ask, false);
         }
         self.stopping = false;
     }
@@ -478,16 +684,23 @@ impl Chat {
     }
 
     /// The user stops the turn under way: Claude Code is asked to stop it,
-    /// and ended if it doesn't in a moment.
+    /// and ended if it doesn't in a moment; the turn with the API is let
+    /// go at once.
     fn stop(&mut self, cx: &mut Context<Self>) {
         for (_, (ask, reply)) in self.asks.drain() {
-            let _ = reply.send(agent::answered(&ask.answer(false)));
+            reply.give(&ask, false);
         }
         self.transcript.end(TurnState::Stopped);
         if self.sending {
             // Nothing was sent yet: the pages being read are let go.
             self.sending = false;
             self.sent += 1;
+        } else if let Some(api) = self.api.as_mut() {
+            api.turn = None;
+            api_http::give_up(self.browser.read(cx).engine(), &api.current);
+            api.conversation
+                .borrow_mut()
+                .interrupted("The user stopped this before it ran.");
         } else if let Some(session) = self.session.as_mut() {
             session.interrupts += 1;
             let sent = session.running.send(&stream::interrupt(session.interrupts));
@@ -525,9 +738,9 @@ impl Chat {
     }
 
     /// Claude asks the user something, in the turn under way.
-    pub fn ask(&mut self, ask: Ask, reply: sync_mpsc::Sender<Value>, cx: &mut Context<Self>) {
+    fn ask(&mut self, ask: Ask, reply: Reply, cx: &mut Context<Self>) {
         if !self.transcript.is_running() {
-            let _ = reply.send(agent::answered(&ask.answer(false)));
+            reply.give(&ask, false);
             return;
         }
         self.asked += 1;
@@ -543,10 +756,22 @@ impl Chat {
                 "chat: the user {} a question",
                 if allowed { "allowed" } else { "refused" }
             );
-            let _ = reply.send(agent::answered(&ask.answer(allowed)));
+            reply.give(&ask, allowed);
             self.transcript.answer(number, allowed);
             cx.notify();
         }
+    }
+
+    /// Saves a message the user sent, to send it again with `/`.
+    fn save_prompt(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.browser.update(cx, |browser, cx| {
+            let mut changed = browser.settings().clone();
+            if changed.save_chat_prompt(text).is_some() {
+                log::info!("chat: a prompt is saved");
+                browser.change_settings(changed, cx);
+            }
+        });
+        cx.notify();
     }
 
     /// Puts a starting text in the field.
@@ -555,6 +780,34 @@ impl Chat {
             .update(cx, |field, cx| field.set_text(text.to_string(), cx));
         self.take_keys(window, cx);
         cx.notify();
+    }
+}
+
+/// What carries out the tools of a turn with the API: in the chat's own
+/// window, as the tools of `navi mcp` are, and the questions in the chat.
+struct InBrowser {
+    browser: WeakEntity<Browser>,
+    window: WindowHandle<Shell>,
+    chat: WeakEntity<Chat>,
+    cx: AsyncApp,
+}
+
+impl api::Tools for InBrowser {
+    async fn run(&mut self, call: ToolCall) -> ToolResult {
+        match call {
+            ToolCall::AskUser(ask) => {
+                let (give, take) = oneshot::channel();
+                let asked = self.chat.update(&mut self.cx, |chat, cx| {
+                    chat.ask(ask.clone(), Reply::Api(give), cx)
+                });
+                let allowed = asked.is_ok() && take.await.unwrap_or(false);
+                ask.answer(allowed)
+            }
+            call => {
+                agent::driver::run_in(self.browser.clone(), Some(self.window), call, &mut self.cx)
+                    .await
+            }
+        }
     }
 }
 
@@ -590,6 +843,15 @@ fn glyph(tool: &str) -> IconName {
             IconName::Package
         }
         _ => IconName::Terminal,
+    }
+}
+
+/// What names a tab: its title, or its address without one.
+fn tab_name(tab: &TabChoice) -> &str {
+    if tab.title.trim().is_empty() {
+        &tab.url
+    } else {
+        &tab.title
     }
 }
 
@@ -938,16 +1200,41 @@ impl Chat {
 
     /// What the user sent, in a bubble at the end, with the tabs that went
     /// with it.
-    fn sent(&self, turn: &Turn, cx: &Context<Self>) -> AnyElement {
+    fn sent(&self, at: usize, turn: &Turn, cx: &Context<Self>) -> AnyElement {
         let colors = cx.theme().colors();
-        let shared = (!turn.shared.is_empty()).then(|| {
+        let saved = self
+            .browser
+            .read(cx)
+            .settings()
+            .chat_prompts()
+            .iter()
+            .any(|prompt| prompt.text == turn.asked.trim());
+        let text = turn.asked.clone();
+        let save = Button::new(ElementId::Name(format!("chat-save-{at}").into()))
+            .icon(IconName::BookmarkSimple)
+            .variant(ButtonVariant::Ghost)
+            .size(ButtonSize::Xs)
+            .muted()
+            .disabled(saved)
+            .tooltip(
+                if saved {
+                    "Saved as a prompt"
+                } else {
+                    "Save as prompt"
+                },
+                None::<SharedString>,
+            )
+            .on_click(cx.listener(move |chat, _, _, cx| chat.save_prompt(&text, cx)));
+        let shared = {
             div()
                 .flex()
                 .flex_wrap()
+                .items_center()
                 .justify_end()
                 .gap(px(tokens::SPACE_1))
                 .text_size(px(tokens::TEXT_2XS))
                 .text_color(colors.ink_3)
+                .child(save)
                 .children(turn.shared.iter().map(|tab| {
                     div()
                         .flex()
@@ -966,7 +1253,7 @@ impl Chat {
                             tab.title.clone()
                         }))
                 }))
-        });
+        };
         div()
             .flex()
             .flex_col()
@@ -981,7 +1268,7 @@ impl Chat {
                     .bg(colors.field)
                     .child(turn.asked.clone()),
             )
-            .children(shared)
+            .child(shared)
             .into_any_element()
     }
 
@@ -1080,36 +1367,61 @@ impl Chat {
             .flex()
             .flex_col()
             .gap(px(tokens::SPACE_3))
-            .child(self.sent(turn, cx))
+            .child(self.sent(at, turn, cx))
             .child(answer)
             .children(status)
             .children(mods)
             .into_any_element()
     }
 
-    /// What says how to install Claude Code, which the chat runs on.
+    /// What says how to set the chat up: Claude Code, or an API key.
     fn install(&self, cx: &Context<Self>) -> AnyElement {
         let colors = cx.theme().colors();
+        let with_key = self.browser.read(cx).settings().chat_with_key;
+        let (heading, text) = if with_key {
+            (
+                "Add your API key",
+                "You chose to chat with an Anthropic API key. Save it in Settings, under Claude and AI tools.",
+            )
+        } else {
+            (
+                "Set up the chat",
+                "Install Claude Code and run claude in a terminal once to sign in: the chat uses your Claude plan. \
+                 Or add an Anthropic API key in Settings.",
+            )
+        };
+        let settings = Button::new("chat-use-key")
+            .label(if with_key {
+                "Open settings"
+            } else {
+                "Use an API key"
+            })
+            .icon(IconName::Lock)
+            .size(ButtonSize::Sm)
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::ShowSettings)));
+        let install = (!with_key).then(|| {
+            Button::new("chat-install")
+                .label("Install Claude Code")
+                .icon(IconName::ArrowSquareOut)
+                .size(ButtonSize::Sm)
+                .on_click(cx.listener(|_, _, _, cx| {
+                    cx.emit(ChatEvent::Open(claude_code::INSTALL_URL.into()))
+                }))
+        });
         div()
             .flex()
             .flex_col()
             .gap(px(tokens::SPACE_3))
             .pt(px(tokens::SPACE_6))
-            .child(title("The chat needs Claude Code"))
-            .child(div().text_color(colors.ink_2).child(
-                "Install Claude Code, then run claude in a terminal once to sign in. \
-                     The chat uses your Claude plan through it.",
-            ))
+            .child(title(heading))
+            .child(div().text_color(colors.ink_2).child(text))
             .child(
-                div().child(
-                    Button::new("chat-install")
-                        .label("How to install")
-                        .icon(IconName::ArrowSquareOut)
-                        .size(ButtonSize::Sm)
-                        .on_click(cx.listener(|_, _, _, cx| {
-                            cx.emit(ChatEvent::Open(claude_code::INSTALL_URL.into()))
-                        })),
-                ),
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(6.))
+                    .children(install)
+                    .child(settings),
             )
             .into_any_element()
     }
@@ -1117,37 +1429,44 @@ impl Chat {
     /// What the chat shows before anything is asked.
     fn starting(&self, cx: &Context<Self>) -> AnyElement {
         let colors = cx.theme().colors();
-        if self.problem == Some(Problem::NoClaudeCode) {
+        if self.way(cx).is_none() {
             return self.install(cx);
         }
+        // Nothing of a private tab is offered to be sent.
+        let private = self
+            .here
+            .active
+            .as_ref()
+            .is_some_and(|active| active.why_not.is_some());
         let suggestion = |id: &'static str, label: &'static str, text: &'static str| {
             Button::new(id)
                 .label(label)
                 .size(ButtonSize::Sm)
                 .on_click(cx.listener(move |chat, _, window, cx| chat.suggest(text, window, cx)))
         };
+        let suggestions = (!private).then(|| {
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(6.))
+                .child(suggestion(
+                    "chat-summarize",
+                    "Summarize this page",
+                    "Summarize this page",
+                ))
+                .child(suggestion(
+                    "chat-make-mod",
+                    "Make a mod…",
+                    "Make a mod that ",
+                ))
+        });
         div()
             .flex()
             .flex_col()
             .gap(px(tokens::SPACE_3))
             .pt(px(tokens::SPACE_6))
             .child(title("Ask about your tabs, or have Claude act in them"))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(6.))
-                    .child(suggestion(
-                        "chat-summarize",
-                        "Summarize this page",
-                        "Summarize this page",
-                    ))
-                    .child(suggestion(
-                        "chat-make-mod",
-                        "Make a mod…",
-                        "Make a mod that ",
-                    )),
-            )
+            .children(suggestions)
             .child(
                 div()
                     .text_size(px(tokens::TEXT_XS))
@@ -1160,31 +1479,28 @@ impl Chat {
             .into_any_element()
     }
 
-    /// The tabs that go with the next message: the page in view, and those
-    /// named with `@`.
+    /// The tabs that go with the next message, on one line: the page in
+    /// view, and those named with `@`, past the first few counted in one
+    /// chip.
     fn going_with(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let colors = cx.theme().colors();
         let mut chips: Vec<AnyElement> = Vec::new();
         if let Some(active) = &self.here.active {
             chips.push(match &active.why_not {
-                Some(why) => div()
-                    .flex()
-                    .items_center()
+                Some(why) => one_line()
+                    .flex_none()
                     .h(px(24.))
                     .px(px(6.))
+                    .flex()
+                    .items_center()
                     .text_size(px(tokens::TEXT_XS))
                     .text_color(colors.ink_3)
                     .child(why.clone())
                     .into_any_element(),
                 None => {
                     let on = self.share_page;
-                    let name = if active.tab.title.trim().is_empty() {
-                        &active.tab.url
-                    } else {
-                        &active.tab.title
-                    };
                     Button::new("chat-this-page")
-                        .label(cut(name, 28))
+                        .label(cut(tab_name(&active.tab), 60))
                         .icon(if on { IconName::Check } else { IconName::Globe })
                         .variant(if on {
                             ButtonVariant::Secondary
@@ -1192,6 +1508,7 @@ impl Chat {
                             ButtonVariant::Ghost
                         })
                         .size(ButtonSize::Xs)
+                        .shrinks()
                         .tooltip(
                             if on {
                                 "This page goes with your message"
@@ -1208,14 +1525,16 @@ impl Chat {
                 }
             });
         }
-        for named in &self.named {
+        let (shown, folded) = self.named.split_at(self.named.len().min(NAMED_SHOWN));
+        for named in shown {
             let id = named.id;
             chips.push(
                 Button::new(ElementId::Name(format!("chat-named-{id}").into()))
-                    .label(cut(&named.title, 24))
+                    .label(cut(tab_name(named), 60))
                     .icon(IconName::X)
                     .variant(ButtonVariant::Secondary)
                     .size(ButtonSize::Xs)
+                    .shrinks()
                     .tooltip("Leave this tab out", None::<SharedString>)
                     .on_click(cx.listener(move |chat, _, _, cx| {
                         chat.named.retain(|named| named.id != id);
@@ -1224,25 +1543,52 @@ impl Chat {
                     .into_any_element(),
             );
         }
+        if !folded.is_empty() {
+            let names = folded
+                .iter()
+                .map(|tab| cut(tab_name(tab), 40))
+                .collect::<Vec<_>>()
+                .join(", ");
+            chips.push(
+                Button::new("chat-named-more")
+                    .label(format!("+{}", folded.len()))
+                    .variant(ButtonVariant::Secondary)
+                    .size(ButtonSize::Xs)
+                    .tooltip(format!("Also: {names}"), None::<SharedString>)
+                    .into_any_element(),
+            );
+        }
         (!chips.is_empty()).then(|| {
             div()
                 .flex()
-                .flex_wrap()
+                .items_center()
+                .min_w_0()
+                .overflow_hidden()
                 .gap(px(tokens::SPACE_1))
                 .children(chips)
                 .into_any_element()
         })
     }
 
-    /// The tabs offered for the `@` being typed.
+    /// What is offered for the `@` or `/` being typed.
     fn offered(&self, cx: &Context<Self>) -> Option<AnyElement> {
         if self.offered.is_empty() {
             return None;
         }
         let colors = cx.theme().colors();
-        let rows = self.offered.iter().enumerate().map(|(at, tab)| {
+        let rows = self.offered.iter().enumerate().map(|(at, offered)| {
+            let (icon, name, aside) = match offered {
+                Offered::Tab(tab) => (
+                    IconName::Globe,
+                    tab_name(tab).to_string(),
+                    site_shown(&tab.url).to_string(),
+                ),
+                Offered::Prompt(prompt) => {
+                    (IconName::BookmarkSimple, prompt.name.clone(), String::new())
+                }
+            };
             div()
-                .id(ElementId::Name(format!("chat-offer-{}", tab.id).into()))
+                .id(ElementId::Name(format!("chat-offer-{at}").into()))
                 .flex()
                 .items_center()
                 .gap(px(tokens::SPACE_2))
@@ -1252,19 +1598,21 @@ impl Chat {
                 .cursor_pointer()
                 .when(at == self.highlighted, |row| row.bg(colors.hover))
                 .hover(move |row| row.bg(colors.hover))
-                .child(Icon::new(IconName::Globe).size(px(13.)).color(colors.ink_3))
-                .child(one_line().child(tab.title.clone()))
-                .child(
-                    div()
-                        .flex_none()
-                        .max_w(px(120.))
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_size(px(tokens::TEXT_XS))
-                        .text_color(colors.ink_3)
-                        .child(site_shown(&tab.url).to_string()),
-                )
-                .on_click(cx.listener(move |chat, _, window, cx| chat.name_tab(at, window, cx)))
+                .child(Icon::new(icon).size(px(13.)).color(colors.ink_3))
+                .child(one_line().child(name))
+                .when(!aside.is_empty(), |row| {
+                    row.child(
+                        div()
+                            .flex_none()
+                            .max_w(px(120.))
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_size(px(tokens::TEXT_XS))
+                            .text_color(colors.ink_3)
+                            .child(aside),
+                    )
+                })
+                .on_click(cx.listener(move |chat, _, window, cx| chat.pick(at, window, cx)))
         });
         Some(
             div()
@@ -1296,12 +1644,21 @@ impl Render for Chat {
         }
         let busy = self.busy();
         let empty = self.composer.read(cx).text().trim().is_empty();
+        // Scrolled, the conversation passes under the header: a hairline
+        // parts them.
+        let ruled = scrolled > px(RULE_FROM);
         let header = div()
             .flex()
             .flex_none()
             .items_center()
             .gap(px(tokens::SPACE_2))
             .h(px(44.))
+            .border_b_1()
+            .border_color(if ruled {
+                colors.line.into()
+            } else {
+                gpui::transparent_black()
+            })
             .pl(px(tokens::SPACE_3))
             .pr(px(tokens::SPACE_2))
             .child(
@@ -1344,7 +1701,8 @@ impl Render for Chat {
                 .enumerate()
                 .map(|(at, turn)| self.turn(at, turn, cx))
                 .collect();
-            let install = (self.problem == Some(Problem::NoClaudeCode)).then(|| self.install(cx));
+            let install =
+                (self.way(cx).is_none() && !self.transcript.is_running()).then(|| self.install(cx));
             div()
                 .flex()
                 .flex_col()
@@ -1381,16 +1739,23 @@ impl Render for Chat {
             .child(
                 div()
                     .flex()
-                    .items_center()
+                    .items_end()
                     .gap(px(6.))
                     .min_h(px(40.))
+                    .py(px(6.))
                     .pl(px(tokens::SPACE_3))
                     .pr(px(6.))
                     .rounded(px(tokens::RADIUS_CONTROL))
                     .border_1()
                     .border_color(colors.line)
                     .bg(colors.field)
-                    .child(div().flex_1().min_w_0().child(self.composer.clone()))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .py(px(4.))
+                            .child(self.composer.clone()),
+                    )
                     .child(action),
             );
         div()
@@ -1408,6 +1773,7 @@ impl Render for Chat {
                 MouseButton::Left,
                 cx.listener(|_, _, _, cx| cx.emit(ChatEvent::Pressed)),
             )
+            .capture_key_down(cx.listener(Self::offer_keys))
             .on_key_down(cx.listener(Self::key_down))
             .child(header)
             .child(
@@ -1422,8 +1788,9 @@ impl Render for Chat {
                         // longer moves the conversation.
                         if event.delta.pixel_delta(window.line_height()).y > px(0.) {
                             chat.at_end = false;
-                            cx.notify();
                         }
+                        // The header's rule follows the scroll.
+                        cx.notify();
                     }))
                     .px(px(tokens::SPACE_3))
                     .pb(px(tokens::SPACE_3))
