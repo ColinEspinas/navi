@@ -6,7 +6,9 @@
 //! The window counts how long each of its tabs goes unseen (see
 //! [`sleep::may_sleep`]: the active tab is seen all along) and looks when
 //! the next one is due, with a single timer, set again whenever what it
-//! waits for changes: nothing runs every so often.
+//! waits for changes: nothing runs every so often. The tabs of a site the
+//! user keeps awake, in its settings or from a tab's menu, are not counted:
+//! they sleep only when the user puts one to sleep.
 //!
 //! A tab that is due stays awake while:
 //!
@@ -149,7 +151,10 @@ impl Shell {
     pub(super) fn follow_sleep(&mut self, cx: &mut Context<Self>) {
         let now = Instant::now();
         let sleeping = &mut self.sleeping;
-        sleeping.clock.follow(sleep::may_sleep(&self.session), now);
+        let sites = self.browser.read(cx).site_settings();
+        sleeping
+            .clock
+            .follow(sleep::may_sleep(&self.session, sites), now);
         let session = &self.session;
         let has_page = |tab: &TabId| session.tab(*tab).is_some_and(Tab::has_working_page);
         sleeping.capturing.retain(has_page);
@@ -216,7 +221,11 @@ impl Shell {
                 .clock
                 .due(now, after, |tab| sleeping.in_question(tab));
             for tab in due {
-                if self.kept_awake(tab) {
+                // Kept awake in another window since this one last
+                // followed the session: no longer counted.
+                if self.site_kept_awake(tab, cx) {
+                    self.sleeping.clock.forget(tab);
+                } else if self.kept_awake(tab) {
                     self.sleeping.seen_again(tab, now);
                 } else if !self.session.tab(tab).is_some_and(Tab::has_working_page) {
                     // Nothing runs in the page to play or to lose: one that
@@ -245,6 +254,13 @@ impl Shell {
             || self.asking.iter().any(|asking| asking.tab == tab)
     }
 
+    /// Whether the user keeps the site of `tab` awake.
+    fn site_kept_awake(&self, tab: TabId, cx: &gpui::App) -> bool {
+        self.session
+            .tab(tab)
+            .is_some_and(|tab| self.browser.read(cx).site_settings().kept_awake(tab.url()))
+    }
+
     /// The engine found what plays in the page of `tab`. Silent, the page
     /// is closed for its tab to sleep, unless the tab was gone to since, or
     /// something else keeps it awake now.
@@ -258,7 +274,11 @@ impl Shell {
         let now = Instant::now();
         let after = sleep_after(self.browser.read(cx).settings());
         let still_due = after.is_some_and(|after| self.sleeping.clock.is_due(tab, now, after));
-        if sound == Sound::Silent && still_due && !self.kept_awake(tab) {
+        if sound == Sound::Silent
+            && still_due
+            && !self.kept_awake(tab)
+            && !self.site_kept_awake(tab, cx)
+        {
             if self.pages.close_quietly(tab) {
                 self.sleeping.closing.insert(tab, Asked::Unseen);
             }
@@ -266,6 +286,15 @@ impl Shell {
             log::debug!("{tab:?} stays awake: it is heard as {sound:?}");
             self.sleeping.seen_again(tab, now);
         }
+    }
+
+    /// The page of `tab` goes to another window: nothing is waited on here
+    /// of it any more. Whether it films or listens goes with it, for
+    /// [`Shell::capturing`] there.
+    pub(super) fn sleep_let_go(&mut self, tab: TabId) -> bool {
+        self.sleeping.listening.remove(&tab);
+        self.sleeping.closing.remove(&tab);
+        self.sleeping.capturing.remove(&tab)
     }
 
     /// The page of `tab` films or listens, or stopped. A tab that stops is

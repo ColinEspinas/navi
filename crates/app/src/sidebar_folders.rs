@@ -1,7 +1,7 @@
 //! The folders of the pinned tabs, as the sidebar lists them.
 //!
 //! The pinned tabs of a space are an outline (see
-//! [`browser_core::PinnedRow`]): a folder's row comes before what it holds,
+//! [`browser_core::OutlineRow`]): a folder's row comes before what it holds,
 //! which is drawn a level further in while the folder is open. The rows
 //! follow fndn's tree view at the sidebar's size: a level is 26px, the
 //! caret's 20px box and the gap after it, so a tab's glyph is under its
@@ -12,16 +12,23 @@
 //! so every glyph stays in its middle.
 //!
 //! A folder's row takes a tab let go onto it, as a pinned tab's row does,
-//! which makes a folder of the two: see [`crate::tab_drag`].
+//! which makes a folder of the two: see [`crate::tab_drag`]. While a tab is
+//! carried over the middle of a row, that row is washed with the accent,
+//! edged with it, and says what letting go there does.
+//!
+//! The other tabs have an outline too, whose folders are their groups
+//! (see [`browser_core::session::groups`]): a group's row is a folder's,
+//! drawn alike, and a tab let go onto another of them makes a group of
+//! the two, or joins its group.
 
 use crate::{
     context_menu,
     shell::{Intent, IntentHandler},
     sidebar::{Fold, ROW_GAP, ROW_HEIGHT, ROW_INSET, ROW_RADIUS, row},
     tab_drag::Row,
-    tab_face::TabFace,
+    tab_face::{TabFace, UnreadMark},
 };
-use browser_core::{FolderId, PinnedPlace, PinnedRow, TabId};
+use browser_core::{FolderId, OutlinePlace, OutlineRow, TabId};
 use fndn::{
     ActiveTheme as _, IconName, TextField, Tooltip, focus_ring,
     motion::{self, Present, Timing, faded},
@@ -42,29 +49,38 @@ const CARET: f32 = 13.;
 /// under the middle of that level's caret.
 const GUIDE_AT: f32 = ROW_INSET + 10.;
 
-/// What the user asks of the folders of the pinned tabs, and of where a
-/// pinned tab goes among them.
+/// What the user asks of the folders and the groups, and of where a tab
+/// goes among them.
 #[derive(Clone, Debug, PartialEq)]
 pub enum FolderAsk {
-    /// Open the folder, or close it.
+    /// Open the folder or the group, or close it.
     Toggle(FolderId),
-    /// Open the folder's menu, at this place of the window.
+    /// Open the menu of the folder or the group, at this place of the
+    /// window.
     Menu(FolderId, Point<Pixels>),
-    /// Put this tab at this place of the outline, pinning it if it is not.
-    Place(TabId, PinnedPlace),
-    /// Make a folder of these two pinned tabs, where the second is.
+    /// Put this tab at this place of the outline of the pinned tabs,
+    /// pinning it if it is not.
+    Place(TabId, OutlinePlace),
+    /// Put this tab at this place of the outline of the other tabs,
+    /// unpinning it if it is pinned.
+    PlaceUnpinned(TabId, OutlinePlace),
+    /// Make a folder of these two pinned tabs, or a group of these two
+    /// others, where the second is; or put the first in the group of the
+    /// second.
     FoldTogether(TabId, TabId),
     /// Name the folder being renamed as its field says, or leave its name
     /// as it was.
     Renamed(bool),
 }
 
-/// A folder as its row shows it.
+/// A folder, or a group, as its row shows it.
 #[derive(Clone)]
 pub struct FolderFace {
     pub id: FolderId,
     pub name: SharedString,
     pub open: bool,
+    /// A folder of the pinned tabs, and not a group of the others.
+    pub pinned: bool,
     pub depth: usize,
     /// How many tabs it holds, at every level.
     pub tabs: usize,
@@ -74,10 +90,12 @@ pub struct FolderFace {
     pub under_menu: bool,
     /// Its row has the keys of the sidebar.
     pub keyed: bool,
+    /// What the pages of the tabs it holds say is unread, all together.
+    pub unread: Option<UnreadMark>,
 }
 
-/// A row of the sidebar's list: a tab, at a level of the outline when it is
-/// pinned, or a folder.
+/// A row of the sidebar's list: a tab, at a level of the outline of its
+/// kind, or a folder or a group.
 #[derive(Clone)]
 pub enum Item {
     Tab { face: TabFace, depth: usize },
@@ -96,7 +114,7 @@ impl Item {
     pub fn pinned(&self) -> bool {
         match self {
             Item::Tab { face, .. } => face.pinned,
-            Item::Folder(_) => true,
+            Item::Folder(folder) => folder.pinned,
         }
     }
 
@@ -106,116 +124,294 @@ impl Item {
             Item::Folder(_) => None,
         }
     }
-}
 
-/// The folders of the pinned tabs, as the shell gives them to the sidebar.
-#[derive(Clone, Default)]
-pub struct Pinned {
-    /// The rows of the outline, in order: see [`browser_core::Session::pinned_rows`].
-    pub rows: Vec<PinnedRow>,
-    /// The folder whose name is being changed, and its field.
-    pub renaming: Option<(FolderId, Entity<TextField>)>,
-    /// The folder whose row has the keys of the sidebar.
-    pub keyed: Option<FolderId>,
-}
-
-/// The rows of the sidebar, in order: the pinned ones as the outline has
-/// them, a tab that a closed folder holds left out, then the others. Without
-/// an outline, the pinned tabs are at its top.
-pub fn items(tabs: Vec<TabFace>, pinned: Option<&Pinned>, under_menu: bool) -> Vec<Item> {
-    let Some(pinned) = pinned.filter(|pinned| !pinned.rows.is_empty()) else {
-        return tabs
-            .into_iter()
-            .map(|face| Item::Tab { face, depth: 0 })
-            .collect();
-    };
-    let (mut pinned_faces, others): (HashMap<TabId, TabFace>, Vec<TabFace>) = {
-        let (pinned_faces, others): (Vec<TabFace>, Vec<TabFace>) =
-            tabs.into_iter().partition(|face| face.pinned);
-        (
-            pinned_faces
-                .into_iter()
-                .map(|face| (face.id, face))
-                .collect(),
-            others,
-        )
-    };
-    let mut items = Vec::with_capacity(pinned.rows.len() + others.len());
-    for row in &pinned.rows {
-        match row {
-            PinnedRow::Tab { id, depth } => {
-                if let Some(face) = pinned_faces.remove(id) {
-                    items.push(Item::Tab {
-                        face,
-                        depth: *depth,
-                    });
-                }
-            }
-            PinnedRow::Folder {
-                folder,
-                depth,
-                tabs,
-            } => items.push(Item::Folder(FolderFace {
-                id: folder.id(),
-                name: folder.name().to_string().into(),
-                open: folder.is_open(),
-                depth: *depth,
-                tabs: *tabs,
-                renaming: pinned
-                    .renaming
-                    .as_ref()
-                    .filter(|(renamed, _)| *renamed == folder.id())
-                    .map(|(_, field)| field.clone()),
-                under_menu,
-                keyed: pinned.keyed == Some(folder.id()),
-            })),
+    /// What letting a carried tab go onto this row does, as the row says
+    /// it while the tab is over it.
+    pub fn onto_label(&self) -> &'static str {
+        match self {
+            Item::Tab { face, .. } if face.pinned => "New folder",
+            Item::Tab { depth, .. } if *depth > 0 => "Add to group",
+            Item::Tab { .. } => "New group",
+            Item::Folder(folder) if folder.pinned => "Add to folder",
+            Item::Folder(_) => "Add to group",
         }
     }
-    items.extend(others.into_iter().map(|face| Item::Tab { face, depth: 0 }));
+}
+
+/// The outlines of the tabs of the space shown, as the shell gives them to
+/// the sidebar.
+#[derive(Clone, Default)]
+pub struct Outline {
+    /// The rows of the pinned tabs, in order: see
+    /// [`browser_core::Session::pinned_rows`].
+    pub pinned: Vec<OutlineRow>,
+    /// The rows of the others, in order: see
+    /// [`browser_core::Session::group_rows`].
+    pub groups: Vec<OutlineRow>,
+    /// The folder or group whose name is being changed, and its field.
+    pub renaming: Option<(FolderId, Entity<TextField>)>,
+    /// The folder or group whose row has the keys of the sidebar.
+    pub keyed: Option<FolderId>,
+    /// What the pages of the tabs each folder holds say is unread.
+    pub unread: HashMap<FolderId, UnreadMark>,
+}
+
+impl Outline {
+    /// Whether the other tabs are in a group: their rows are then those of
+    /// their outline, and not each tab at the top.
+    pub fn has_groups(&self) -> bool {
+        self.groups
+            .iter()
+            .any(|row| matches!(row, OutlineRow::Folder { .. }))
+    }
+
+    /// The items of `rows`, of the pinned tabs or the others, the tabs by
+    /// their faces among `faces`: a tab a closed folder holds has no row.
+    fn items_of(
+        &self,
+        rows: &[OutlineRow],
+        faces: Vec<TabFace>,
+        pinned: bool,
+        under_menu: bool,
+        items: &mut Vec<Item>,
+    ) {
+        let mut faces: HashMap<TabId, TabFace> =
+            faces.into_iter().map(|face| (face.id, face)).collect();
+        for row in rows {
+            match row {
+                OutlineRow::Tab { id, depth } => {
+                    if let Some(face) = faces.remove(id) {
+                        items.push(Item::Tab {
+                            face,
+                            depth: *depth,
+                        });
+                    }
+                }
+                OutlineRow::Folder {
+                    folder,
+                    depth,
+                    tabs,
+                } => items.push(Item::Folder(FolderFace {
+                    id: folder.id(),
+                    name: folder.name().to_string().into(),
+                    open: folder.is_open(),
+                    pinned,
+                    depth: *depth,
+                    tabs: *tabs,
+                    renaming: self
+                        .renaming
+                        .as_ref()
+                        .filter(|(renamed, _)| *renamed == folder.id())
+                        .map(|(_, field)| field.clone()),
+                    under_menu,
+                    keyed: self.keyed == Some(folder.id()),
+                    unread: self.unread.get(&folder.id()).copied(),
+                })),
+            }
+        }
+    }
+}
+
+/// The rows of the sidebar, in order: the pinned ones as their outline has
+/// them, then the others as theirs does, a tab that a closed folder or
+/// group holds left out. Without folders, the pinned tabs are at the top,
+/// and without groups, the others each at the top after them.
+pub fn items(tabs: Vec<TabFace>, outline: Option<&Outline>, under_menu: bool) -> Vec<Item> {
+    let flat = |faces: Vec<TabFace>| faces.into_iter().map(|face| Item::Tab { face, depth: 0 });
+    let Some(outline) =
+        outline.filter(|outline| !outline.pinned.is_empty() || outline.has_groups())
+    else {
+        return flat(tabs).collect();
+    };
+    let (pinned, others): (Vec<TabFace>, Vec<TabFace>) =
+        tabs.into_iter().partition(|face| face.pinned);
+    let mut items = Vec::with_capacity(pinned.len() + others.len() + outline.groups.len());
+    match outline.pinned.is_empty() {
+        true => items.extend(flat(pinned)),
+        false => outline.items_of(&outline.pinned, pinned, true, under_menu, &mut items),
+    }
+    match outline.has_groups() {
+        true => outline.items_of(&outline.groups, others, false, under_menu, &mut items),
+        false => items.extend(flat(others)),
+    }
     items
 }
 
+/// Where links let go at each gap among `items`, the rows of the others
+/// when they have groups, open: the position among all the tabs of the
+/// space of the tab after the gap, or after the last. `from` is the
+/// position of the first of the others. A closed group's tabs, not
+/// listed, are all before the row after it.
+pub fn link_positions(items: &[Item], from: usize) -> Vec<usize> {
+    gaps(
+        items.iter().map(|item| match item {
+            Item::Tab { face, depth } => Spot::Tab {
+                depth: *depth,
+                position: face.position,
+            },
+            Item::Folder(folder) => Spot::Group { tabs: folder.tabs },
+        }),
+        from,
+    )
+}
+
+/// A row of the others, as [`gaps`] counts them.
+#[derive(Clone, Copy)]
+enum Spot {
+    Tab { depth: usize, position: usize },
+    Group { tabs: usize },
+}
+
+/// See [`link_positions`].
+fn gaps(spots: impl IntoIterator<Item = Spot>, from: usize) -> Vec<usize> {
+    let mut gaps = Vec::new();
+    let mut next = from;
+    // Where the tabs of the group the rows are in end.
+    let mut group_end: Option<usize> = None;
+    for spot in spots {
+        let top = !matches!(spot, Spot::Tab { depth, .. } if depth > 0);
+        if top && let Some(end) = group_end.take() {
+            next = next.max(end);
+        }
+        match spot {
+            Spot::Tab { position, .. } => {
+                gaps.push(position);
+                next = position + 1;
+            }
+            Spot::Group { tabs } => {
+                gaps.push(next);
+                group_end = Some(next + tabs);
+            }
+        }
+    }
+    if let Some(end) = group_end {
+        next = next.max(end);
+    }
+    gaps.push(next);
+    gaps
+}
+
+/// The rows of `rows` but that of `tab`.
+fn without(rows: &[OutlineRow], tab: TabId) -> Vec<OutlineRow> {
+    rows.iter()
+        .filter(|row| !matches!(row, OutlineRow::Tab { id, .. } if *id == tab))
+        .cloned()
+        .collect()
+}
+
 /// What a tab let go among the rows asks for. `items` are the rows as they
-/// were drawn before it was taken, and `pinned_tabs` how many tabs of the
-/// space are pinned, those a closed folder holds too.
-pub fn landed(items: &[Row], rows: &[PinnedRow], pinned_tabs: usize) -> crate::tab_drag::Place {
+/// were drawn before it was taken, `outline` their outlines, and
+/// `pinned_tabs` how many tabs of the space are pinned, those a closed
+/// folder holds too.
+pub fn landed(items: &[Row], outline: &Outline, pinned_tabs: usize) -> crate::tab_drag::Place {
     let items = items.to_vec();
-    let rows = rows.to_vec();
+    let pinned = outline.pinned.clone();
+    let pinned_rows = pinned.len();
+    // Without a group, the others are each at the top, in the list's order.
+    let groups = outline.has_groups().then(|| outline.groups.clone());
+    // What a tab let go at the position `to` among the rows asks for: it
+    // goes after the row above where it was let go.
+    let moved = move |tab: TabId, to: usize, items: &[Row]| {
+        let from = items.iter().position(|row| *row == Row::Tab(tab))?;
+        if from < pinned.len() {
+            let place = browser_core::place_between(&without(&pinned, tab), to);
+            return Some(Intent::Folder(FolderAsk::Place(tab, place)));
+        }
+        // Among the others, which follow every pinned row.
+        let to = to - pinned.len();
+        Some(match &groups {
+            Some(groups) => {
+                let place = browser_core::place_between(&without(groups, tab), to);
+                Intent::Folder(FolderAsk::PlaceUnpinned(tab, place))
+            }
+            None => Intent::MoveTab(tab, to + pinned_tabs),
+        })
+    };
     std::rc::Rc::new(move |landed| {
         use crate::tab_drag::Landed;
         match landed {
+            Landed::IntoSplit { tab, beside, after } => {
+                Some(Intent::SplitBeside(tab, beside, after))
+            }
+            Landed::OutOfSplit { tab, to } => Some(Intent::OutOfSplit(
+                tab,
+                moved(tab, to, &items).map(Box::new),
+            )),
+            Landed::Moved { tab, to } => moved(tab, to, &items),
             Landed::Clicked(tab) => Some(Intent::Activate(tab)),
             Landed::Onto { tab, row } => match items.get(row)? {
-                Row::Folder(folder) => Some(Intent::Folder(FolderAsk::Place(
-                    tab,
-                    PinnedPlace {
+                // Into the folder or the group, at its end.
+                Row::Folder(folder) => {
+                    let place = OutlinePlace {
                         folder: Some(*folder),
                         index: usize::MAX,
-                    },
-                ))),
+                    };
+                    Some(Intent::Folder(match row < pinned_rows {
+                        true => FolderAsk::Place(tab, place),
+                        false => FolderAsk::PlaceUnpinned(tab, place),
+                    }))
+                }
                 Row::Tab(onto) if *onto != tab => {
                     Some(Intent::Folder(FolderAsk::FoldTogether(tab, *onto)))
                 }
                 Row::Tab(_) => None,
             },
-            Landed::Moved { tab, to } => {
-                let from = items.iter().position(|row| *row == Row::Tab(tab))?;
-                if from < rows.len() {
-                    // Among the pinned rows: after the row above where it
-                    // was let go.
-                    let others: Vec<PinnedRow> = rows
-                        .iter()
-                        .filter(|row| !matches!(row, PinnedRow::Tab { id, .. } if *id == tab))
-                        .cloned()
-                        .collect();
-                    let place = browser_core::place_between(&others, to);
-                    Some(Intent::Folder(FolderAsk::Place(tab, place)))
-                } else {
-                    // Among the others, which follow every pinned tab.
-                    Some(Intent::MoveTab(tab, to - rows.len() + pinned_tabs))
-                }
-            }
         }
+    })
+}
+
+/// What a row shows of a carried tab that would be let go onto it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Onto {
+    /// The tab is over the middle of the row, and would be let go onto it.
+    pub now: bool,
+    /// What letting it go there does: see [`Item::onto_label`].
+    pub says: &'static str,
+}
+
+/// How much of the accent washes over a row a tab would be let go onto: a
+/// little more than over a tab picked with others, to tell the two apart.
+const ONTO_TINT: f32 = 0.16;
+
+/// How far a row is the target of a carried tab, which fades in and out
+/// as the tab comes over its middle and leaves it.
+pub fn onto_shown(key: gpui::ElementId, onto: Onto, window: &mut Window, cx: &mut App) -> f32 {
+    let target = if onto.now { 1. } else { 0. };
+    motion::follow(key, target, Timing::FAST, window, cx)
+}
+
+/// The fill of a row that is `shown` the target of a carried tab, over its
+/// own `fill`: washed with the accent.
+pub fn onto_fill(fill: gpui::Rgba, shown: f32, cx: &App) -> gpui::Rgba {
+    motion::mix(fill, cx.theme().colors().accent, ONTO_TINT * shown)
+}
+
+/// The edge of a row that is `shown` the target of a carried tab: a line
+/// of the accent inside it, laid over it.
+pub fn onto_edge(shown: f32, cx: &App) -> Option<AnyElement> {
+    (shown > 0.).then(|| {
+        div()
+            .absolute()
+            .inset_0()
+            .rounded(px(ROW_RADIUS))
+            .border_1()
+            .border_color(faded(cx.theme().colors().accent, shown))
+            .into_any_element()
+    })
+}
+
+/// What a row that is `shown` the target of a carried tab says letting the
+/// tab go does, at its end. The rail has no room for it.
+pub fn onto_says(onto: Onto, shown: f32, fold: Fold, cx: &App) -> Option<AnyElement> {
+    let opacity = shown * fold.copy();
+    (opacity > 0. && !onto.says.is_empty()).then(|| {
+        div()
+            .flex_none()
+            .opacity(opacity)
+            .text_size(px(fndn::tokens::TEXT_XS))
+            .text_color(cx.theme().colors().accent)
+            .child(onto.says)
+            .into_any_element()
     })
 }
 
@@ -243,12 +439,13 @@ pub fn guides(depth: usize, fold: Fold, cx: &App) -> impl Iterator<Item = AnyEle
     })
 }
 
-/// A folder's row: its caret, which turns down while it is open, and its
-/// name, or the field that changes it. A click opens or closes it.
+/// A folder's row, or a group's: its caret, which turns down while it is
+/// open, and its name, or the field that changes it. A click opens or
+/// closes it.
 pub fn folder_row(
     folder: Present<FolderFace>,
     fold: Fold,
-    onto: bool,
+    onto: Onto,
     // Nothing tells a name while a tab is carried.
     carrying: bool,
     on_intent: IntentHandler,
@@ -270,15 +467,9 @@ pub fn folder_row(
         window,
         cx,
     );
-    // The row a carried tab would be let go onto takes the fill of the
-    // place it would land at.
-    let onto = motion::follow(
-        key("folder-onto"),
-        if onto { 1. } else { 0. },
-        Timing::FAST,
-        window,
-        cx,
-    );
+    // The row a carried tab would be let go onto is washed with the accent
+    // and says what letting it go does.
+    let shown = onto_shown(key("folder-onto"), onto, window, cx);
     let caret = svg()
         .path(IconName::CaretRight.path())
         .flex_none()
@@ -296,11 +487,25 @@ pub fn folder_row(
     let row = row(key("folder"), caret, text, fold)
         .font_weight(FontWeight::MEDIUM)
         .text_color(colors.ink_2)
-        .bg(faded(colors.hover_2, onto))
+        .bg(onto_fill(faded(colors.hover_2, 0.), shown, cx))
         .active(|row| row.bg(colors.hover_2))
+        .children(onto_says(onto, shown, fold, cx))
+        .children(onto_edge(shown, cx))
         .when(folder.keyed && renaming.is_none(), |row| {
             row.child(crate::sidebar_keys::ring(ROW_RADIUS, cx))
-        });
+        })
+        // Closed, it says what its tabs have unread, as a live folder does;
+        // open, its tabs say it.
+        .children(
+            folder
+                .unread
+                .filter(|_| !folder.open && renaming.is_none() && fold.copy() > 0.)
+                .map(|mark| {
+                    div()
+                        .opacity(fold.copy())
+                        .child(crate::tab_face::unread_end(mark, cx))
+                }),
+        );
     let row = match renaming {
         // The row is then a field the keys are in: the surface and the
         // accent ring, the name where it was. Enter keeps the name, Escape
@@ -371,22 +576,55 @@ fn renaming_field(field: Entity<TextField>, fold: Fold) -> AnyElement {
         .into_any_element()
 }
 
-/// The tabs that are listed, of `tabs`: all but the pinned ones a closed
-/// folder holds.
-pub fn listed(tabs: &[TabFace], pinned: &Pinned) -> Vec<TabFace> {
-    if pinned.rows.is_empty() {
-        return tabs.to_vec();
-    }
-    let shown: HashSet<TabId> = pinned
-        .rows
-        .iter()
-        .filter_map(|row| match row {
-            PinnedRow::Tab { id, .. } => Some(*id),
-            PinnedRow::Folder { .. } => None,
-        })
-        .collect();
+/// The tabs that are listed, of `tabs`: all but those a closed folder or
+/// group holds.
+pub fn listed(tabs: &[TabFace], outline: &Outline) -> Vec<TabFace> {
+    let shown = |rows: &[OutlineRow]| -> HashSet<TabId> {
+        rows.iter()
+            .filter_map(|row| match row {
+                OutlineRow::Tab { id, .. } => Some(*id),
+                OutlineRow::Folder { .. } => None,
+            })
+            .collect()
+    };
+    let pinned = (!outline.pinned.is_empty()).then(|| shown(&outline.pinned));
+    let others = outline.has_groups().then(|| shown(&outline.groups));
     tabs.iter()
-        .filter(|tab| !tab.pinned || shown.contains(&tab.id))
+        .filter(|tab| {
+            let rows = if tab.pinned { &pinned } else { &others };
+            rows.as_ref().is_none_or(|rows| rows.contains(&tab.id))
+        })
         .cloned()
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tab(depth: usize, position: usize) -> Spot {
+        Spot::Tab { depth, position }
+    }
+
+    #[test]
+    fn links_land_before_each_row_of_the_others_and_after_the_last() {
+        // Two pinned tabs, then c, an open group of d and e, and f.
+        let rows = [
+            tab(0, 2),
+            Spot::Group { tabs: 2 },
+            tab(1, 3),
+            tab(1, 4),
+            tab(0, 5),
+        ];
+        assert_eq!(gaps(rows, 2), [2, 3, 3, 4, 5, 6]);
+    }
+
+    #[test]
+    fn links_land_past_the_tabs_a_closed_group_hides() {
+        // A closed group of three, the second of them in view, then g.
+        let rows = [Spot::Group { tabs: 3 }, tab(1, 1), tab(0, 3)];
+        assert_eq!(gaps(rows, 0), [0, 1, 3, 4]);
+        // Closed and last, with none in view.
+        assert_eq!(gaps([tab(0, 0), Spot::Group { tabs: 2 }], 0), [0, 1, 3]);
+    }
 }

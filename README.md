@@ -154,11 +154,15 @@ way.
 
 ## Keys
 
-The ones used most, as a Windows keyboard has them. The settings list all of
-them. On a Mac they are given with `⌘` where another browser there would:
-`⌘T`, `⌘L`, `⌘W`, `⌘⇧T`, `⌘F`, `⌘[` and `⌘]` for back and forward, `⌘,`
-for the settings, and `⌃Tab` from tab to tab. Keys a PC gives with
-`Alt+Shift` a Mac gives with `⌃⌥`, and `⌘.` stops a page loading.
+The ones used most, as a Windows keyboard has them; they are Arc's where
+Arc has one. The settings list all of them, and
+[docs/keyboard.md](docs/keyboard.md) has the Mac's beside them. On a Mac
+they are given with `⌘` where another browser there would: `⌘T`, `⌘L`,
+`⌘W`, `⌘⇧T`, `⌘F`, `⌘[` and `⌘]` for back and forward, `⌘,` for the
+settings, `⌘S` for the sidebar, `⌃Tab` from tab to tab, `⌥⌘↓`/`↑` and
+`⌥⌘→`/`←` from tab to tab and space to space as in Arc, `⌃1` to `⌃9` for
+the spaces. Keys a PC gives with `Alt+Shift` a Mac gives with `⌃⌥`, and
+`⌘.` stops a page loading.
 
 | Keys | What they do |
 | --- | --- |
@@ -169,8 +173,10 @@ for the settings, and `⌃Tab` from tab to tab. Keys a PC gives with
 | `Ctrl+Shift+P` | Command palette |
 | `Ctrl+W` | Close tab |
 | `Ctrl+Shift+T` | Reopen closed tab |
-| `Ctrl+Tab`, `Ctrl+Shift+Tab` | Next and previous tab |
+| `Ctrl+Tab`, `Ctrl+Shift+Tab` | Last used tab, and back |
+| `Ctrl+Page Down`, `Ctrl+Page Up`, `Alt+Shift+↓`, `Alt+Shift+↑` | Next and previous tab |
 | `Ctrl+1` to `Ctrl+8`, `Ctrl+9` | Tab by position, last tab |
+| `Alt+1` to `Alt+9` | Space by position |
 | `Ctrl+Shift+Page Up`, `Ctrl+Shift+Page Down` | Move the tab earlier or later |
 | `Ctrl+D` | Pin or unpin the tab |
 | `Ctrl+Shift+K` | Duplicate the tab |
@@ -179,7 +185,8 @@ for the settings, and `⌃Tab` from tab to tab. Keys a PC gives with
 | `Shift` and a click on a link | Peek at the link |
 | `Ctrl+O`, `Esc` | Make a tab of the peek, close the peek |
 | `Ctrl+Shift+N`, `Alt+Shift+N` | New private tab, new private window |
-| `Ctrl+Shift+B` | Fold or unfold the sidebar |
+| `Ctrl+S`, `Ctrl+Shift+B` | Fold or unfold the sidebar |
+| `Alt+Shift+P` | Picture in picture |
 | `F11` | Full screen |
 | `Alt+Left`, `Alt+Right` | Back and forward |
 | `Ctrl+R`, `Ctrl+Shift+R` | Reload, reload without the cache |
@@ -191,9 +198,9 @@ for the settings, and `⌃Tab` from tab to tab. Keys a PC gives with
 | `Ctrl+Shift+L` | Fill a password from your password manager |
 | `Alt+Shift+A` | Give the keys to the prompt a page shows, and back |
 
-A page that has its own use for `Ctrl+F`, `Ctrl+G`, `Ctrl+P`, `Ctrl+D`,
-`Ctrl+U`, `Ctrl+O`, `Esc`, `Ctrl+Shift+K`, `Ctrl+Shift+L` or
-`Alt+Shift+Left`/`Right` keeps it. `Ctrl+K`, `Ctrl+B` and `Ctrl+S` are left to web
+A page that has its own use for `Ctrl+S`, `Ctrl+F`, `Ctrl+G`, `Ctrl+P`,
+`Ctrl+D`, `Ctrl+U`, `Ctrl+O`, `Esc`, `Ctrl+Shift+K`, `Ctrl+Shift+L` or the
+`Alt+Shift` arrows keeps it. `Ctrl+K` and `Ctrl+B` are left to web
 applications.
 
 ## Status

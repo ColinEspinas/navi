@@ -2,7 +2,7 @@
 
 use super::Timing;
 use gpui::{App, ElementId, Entity, Window};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// A value that goes to where it is sent, from wherever it is. Sent somewhere
 /// else on its way, it turns from where it has got to: nothing jumps and
@@ -118,6 +118,8 @@ pub fn follow_from(
 
 struct Hover {
     on: bool,
+    /// When the pointer came onto the element, while it is on it.
+    since: Option<Instant>,
     amount: Follower,
 }
 
@@ -128,14 +130,43 @@ pub fn hover(
     window: &mut Window,
     cx: &mut App,
 ) -> (f32, impl Fn(&bool, &mut Window, &mut App) + 'static) {
+    hover_after(key, Duration::ZERO, window, cx)
+}
+
+/// As [`hover`], for an element the pointer only counts as on once it has
+/// rested there for `rest`: a thin one the pointer crosses on its way
+/// elsewhere, such as the edge a panel is resized by, which would flash.
+pub fn hover_after(
+    key: impl Into<ElementId>,
+    rest: Duration,
+    window: &mut Window,
+    cx: &mut App,
+) -> (f32, impl Fn(&bool, &mut Window, &mut App) + 'static) {
     let hover: Entity<Hover> = window.use_keyed_state(key, cx, |_, _| Hover {
         on: false,
+        since: None,
         amount: Follower::at(0.),
     });
     let timing = Timing::FAST.in_effect(cx);
+    // On Windows, when the pointer leaves the window, for a page's own
+    // window above all, the element is told nothing of it and would stay
+    // hovered until the pointer came back: the window knows, and is drawn
+    // again when it loses the pointer. Elsewhere the window's check is
+    // whether it is active, which says nothing of the pointer.
+    //
+    // The element's own hover is kept, not cleared: the element is told of
+    // it only as the pointer crosses its edge, so a window that loses the
+    // pointer for a moment while it rests on the element would otherwise
+    // leave it unhovered under the pointer until it left and came back.
+    let in_window = !cfg!(windows) || window.is_window_hovered();
     let (amount, moving) = hover.update(cx, |hover, _| {
-        hover.amount.send(if hover.on { 1. } else { 0. }, timing);
-        (hover.amount.value(), hover.amount.is_moving())
+        let rested = hover.since.is_none_or(|since| since.elapsed() >= rest);
+        let on = hover.on && in_window && rested;
+        hover.amount.send(if on { 1. } else { 0. }, timing);
+        // While the pointer rests, the frames go on until it has rested
+        // long enough.
+        let waiting = hover.on && in_window && !rested;
+        (hover.amount.value(), hover.amount.is_moving() || waiting)
     });
     if moving {
         window.request_animation_frame();
@@ -144,6 +175,7 @@ pub fn hover(
         hover.update(cx, |hover, cx| {
             if hover.on != *on {
                 hover.on = *on;
+                hover.since = on.then(Instant::now);
                 cx.notify();
             }
         });

@@ -139,7 +139,7 @@ impl AppsPage {
 }
 
 impl RenderOnce for AppsPage {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let header = PageHeader::new("Apps")
             .description("Sites installed as apps open in their own window.");
         let mut children = vec![header.into_any_element()];
@@ -166,6 +166,6 @@ impl RenderOnce for AppsPage {
                 .collect();
             children.push(Card::new().children(rows).into_any_element());
         }
-        built_in_page::column("apps-page", children)
+        built_in_page::column(window, cx, "apps-page", children)
     }
 }

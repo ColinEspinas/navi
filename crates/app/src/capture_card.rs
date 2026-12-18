@@ -314,6 +314,9 @@ impl CaptureLayer {
     }
 }
 
+/// How far the picture sits inside the capture card's edge.
+const INSET: f32 = 4.;
+
 /// The card of a capture just taken, over the page's bottom corner.
 pub struct CaptureCard {
     pub page: Bounds<Pixels>,
@@ -357,6 +360,7 @@ impl CaptureCard {
         let keep = if self.saved {
             Button::new("capture-show")
                 .label("Show")
+                .variant(ButtonVariant::Ghost)
                 .icon(IconName::FolderOpen)
                 .size(ButtonSize::Sm)
                 .tooltip("Show in folder", None::<SharedString>)
@@ -364,6 +368,7 @@ impl CaptureCard {
         } else {
             Button::new("capture-save")
                 .label("Save")
+                .variant(ButtonVariant::Ghost)
                 .icon(IconName::DownloadSimple)
                 .size(ButtonSize::Sm)
                 .tooltip("Save to Downloads", None::<SharedString>)
@@ -377,6 +382,10 @@ impl CaptureCard {
             .flex()
             .flex_col()
             .w(px(CARD_WIDTH))
+            // The picture sits inside the card's edge, its corners nested in
+            // the card's: GPUI clips to rectangles, so a picture taken to the
+            // edge would show its square corners past the card's round ones.
+            .p(px(INSET))
             .rounded(px(tokens::RADIUS_CARD))
             .bg(colors.surface)
             .text_size(px(tokens::TEXT_SM))
@@ -398,15 +407,13 @@ impl CaptureCard {
                 div()
                     .flex()
                     .justify_center()
-                    .h(px(thumbnail_height))
-                    .overflow_hidden()
-                    .rounded_t(px(tokens::RADIUS_CARD))
+                    .h(px(thumbnail_height - INSET))
+                    .rounded(px(tokens::RADIUS_CARD - INSET))
                     .bg(colors.inset)
-                    .border_b_1()
-                    .border_color(colors.line)
                     .child(
                         img(self.thumbnail.clone())
                             .size_full()
+                            .rounded(px(tokens::RADIUS_CARD - INSET))
                             .object_fit(ObjectFit::Contain),
                     ),
             )
@@ -415,9 +422,9 @@ impl CaptureCard {
                     .flex()
                     .items_center()
                     .gap(px(tokens::SPACE_1))
-                    .py(px(6.))
-                    .pl(px(tokens::SPACE_3))
-                    .pr(px(6.))
+                    .pt(px(INSET))
+                    .pl(px(tokens::SPACE_3 - INSET))
+                    .pr(px(2.))
                     .child(
                         div()
                             .flex_1()

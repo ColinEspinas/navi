@@ -3,19 +3,18 @@
 //! whose session holds that one tab and is kept nowhere.
 //!
 //! Its bar names the page and has two things to do with it: open it in
-//! the main window, as a tab of the space shown there, or close the window
-//! (Escape does, when the page makes nothing of it). Opened in the main
+//! the window in front, as a tab of the space shown there, or close the window
+//! (Escape does, when the page makes nothing of it). Opened in that
 //! window, the page goes as it is where pages can move from one window to
 //! another; elsewhere its address is opened there.
 //!
-//! What a mini window has no room for goes to the main window: a link the
+//! What a mini window has no room for goes to the window in front: a link the
 //! page opens in a new tab, and the commands about tabs and about the
 //! browser's own pages.
 
 use super::{Closing, GUTTER, Shell, installed_app::AppWindow};
 use crate::{
-    browser::{self, WindowKind},
-    pages::Released,
+    browser::{self, MoveTo, NewWindowAt, WindowKind},
     tab_face::{SITE_ICON, TOOL, TabFace},
     window_controls::{self, window_controls},
 };
@@ -30,7 +29,7 @@ use std::time::Duration;
 /// How tall the bar of a mini window is: the one row of the layouts that
 /// have one, room for a button of the working size.
 const BAR: f32 = 40.;
-/// How long a mini window whose page went to the main window stays, empty,
+/// How long a mini window whose page went to the window in front stays, empty,
 /// before it closes: the engine moves the page out of it first. Closed
 /// sooner, the page would go with it.
 const LEAVING: Duration = Duration::from_millis(300);
@@ -41,9 +40,9 @@ pub(super) struct Mini {
     on: bool,
     /// The installed app the window is of, when it is an app's.
     app: Option<AppWindow>,
-    /// The tab the window is on: any other is the main window's.
+    /// The tab the window is on: any other is the window in front's.
     tab: Option<TabId>,
-    /// Its page went to the main window: it closes, and nothing else of it
+    /// Its page went to the window in front: it closes, and nothing else of it
     /// is done.
     leaving: bool,
 }
@@ -67,7 +66,7 @@ impl Mini {
     }
 
     /// Whether the window is to close once its tab is gone: a mini window
-    /// whose page did not go to the main window.
+    /// whose page did not go to the window in front.
     pub(super) fn closes_without_tab(&self) -> bool {
         self.on && !self.leaving
     }
@@ -78,15 +77,15 @@ impl Mini {
 enum Fate {
     /// Runs it, about its page, as any window does.
     Here,
-    /// Has the main window run it, and come forward: it is about tabs, or
+    /// Has the window in front run it, and come forward: it is about tabs, or
     /// about the browser's own pages.
-    Main,
+    Front,
     /// Nothing: it is about the tab as one of a list, which the window has
     /// none of.
     Nothing,
     /// Closes the window.
     Close,
-    /// Opens its page in the main window.
+    /// Opens its page in the window in front.
     OpenInSpace,
 }
 
@@ -103,7 +102,7 @@ fn fate(command: Command, peeking: bool, app: bool) -> Fate {
             if app =>
         {
             Fate::Nothing
-        }| Command::InstallSiteAsApp if app => Fate::Nothing,
+        }
         // With a peek open, closing and keeping are the peek's.
         Command::CloseTab | Command::ClosePeek | Command::KeepPeek if peeking => Fate::Here,
         Command::CloseTab => Fate::Close,
@@ -143,20 +142,26 @@ fn fate(command: Command, peeking: bool, app: bool) -> Fate {
         | Command::ForgetSite
         | Command::CapturePage
         | Command::ShareQrCode
+        | Command::NewWindow
         | Command::NewPrivateWindow
         | Command::NewMiniWindow
         | Command::RestartInSafeMode
+        | Command::Quit
         | Command::InstallSiteAsApp
+        | Command::KeepSiteAwake
         | Command::SummarizePeek
         // What is added goes in a new note: the window shows no notes.
         | Command::AddPageToNotes
         | Command::ExportNotes => Fate::Here,
         Command::DuplicateTab
         | Command::TogglePinned
+        // Its page is no tab of a list to group.
+        | Command::GroupTab
         | Command::ToggleFavorite
         | Command::PutTabToSleep
         | Command::MoveTabEarlier
         | Command::MoveTabLater
+        | Command::MoveTabToNewWindow
         | Command::SplitView
         | Command::UnsplitView
         | Command::ToggleSidebar
@@ -199,18 +204,19 @@ fn fate(command: Command, peeking: bool, app: bool) -> Fate {
         | Command::ClearBrowsingData
         | Command::ShowApps
         | Command::ShowWelcome
+        | Command::ShowWhatsNew
         // A mini window has no space of its own to save or open into.
         | Command::SaveSession
         | Command::OpenSession
         | Command::ShowSessions
         | Command::ToggleNotes
-        | Command::NewNote => Fate::Main,
+        | Command::NewNote => Fate::Front,
     }
 }
 
 impl Shell {
     /// Whether `command`, asked of a mini window, is taken care of here:
-    /// sent to the main window, dropped, or about the window itself. What
+    /// sent to the window in front, dropped, or about the window itself. What
     /// is left is run as in any window.
     pub(super) fn mini_runs(
         &mut self,
@@ -225,10 +231,10 @@ impl Shell {
         match fate(command, self.peek_in_view().is_some(), app) {
             Fate::Here => false,
             Fate::Nothing => true,
-            Fate::Main => {
+            Fate::Front => {
                 self.bar = None;
                 let browser = self.browser.clone();
-                cx.defer(move |cx| browser::run_in_main_window(&browser, command, cx));
+                cx.defer(move |cx| browser::run_in_front_window(&browser, command, cx));
                 self.settle(window, cx);
                 true
             }
@@ -299,7 +305,7 @@ impl Shell {
     }
 
     /// Keeps a mini window on its one tab: any other the page or a command
-    /// opened goes to the main window, before a page is made for it here.
+    /// opened goes to the window in front, before a page is made for it here.
     pub(super) fn mini_keeps_one_tab(&mut self, cx: &mut Context<Self>) {
         if !self.mini.on || self.mini.leaving {
             return;
@@ -341,11 +347,11 @@ impl Shell {
         }
         if !urls.is_empty() {
             let browser = self.browser.clone();
-            cx.defer(move |cx| browser::open_in_main_window(&browser, urls, cx));
+            cx.defer(move |cx| browser::open_in_front_window(&browser, urls, cx));
         }
     }
 
-    /// Opens the page of a mini window in the main window, as a tab of the
+    /// Opens the page of a mini window in the window in front, as a tab of the
     /// space shown there, and closes the mini window. Where the engine can
     /// move it, the page goes as it is, with its history and what was
     /// typed in it; elsewhere, and for a page that has shown nothing yet,
@@ -357,8 +363,8 @@ impl Shell {
         let Some(id) = self.mini_tab() else {
             return;
         };
-        let Some(main) = self.browser.read(cx).main_window() else {
-            // No main window to go to: one opens on the address.
+        if self.browser.read(cx).front_window().is_none() {
+            // No normal window to go to: one opens on the address.
             let urls = self
                 .session
                 .tab(id)
@@ -366,25 +372,30 @@ impl Shell {
                 .map(|tab| vec![tab.url().to_string()])
                 .unwrap_or_default();
             let browser = self.browser.clone();
-            cx.defer(move |cx| browser::open_in_main_window(&browser, urls, cx));
+            cx.defer(move |cx| browser::open_in_front_window(&browser, urls, cx));
             return self.close_mini(window, cx);
-        };
-        let moves = self.engine.pages_move() && self.pages.has_started(id);
-        let Some(tab) = self.session.take_out(id) else {
-            return;
-        };
-        let released = if moves { self.pages.release(id) } else { None };
-        // What its page downloads goes with it, and is no longer this
-        // window's to stop as it closes.
-        self.downloading.retain(|_, tab| *tab != id);
+        }
         self.mini.leaving = true;
-        // Its page closes here if it does not go: before the main window
-        // makes it again.
-        self.settle(window, cx);
+        // Its page closes here if it does not go, as the window settles:
+        // before the window in front makes it again.
+        let moving = self.move_out(&[id], window, cx);
+        if moving.is_empty() {
+            self.mini.leaving = false;
+            return;
+        }
+        // What a page that does not go downloads is no longer this
+        // window's to stop as it closes either.
+        self.downloading.retain(|_, tab| *tab != id);
+        let (browser, from) = (self.browser.clone(), self.handle);
         cx.defer(move |cx| {
-            let _ = main.update(cx, |shell, window, cx| {
-                shell.take_tab(tab, released, window, cx)
-            });
+            browser::move_tabs(
+                &browser,
+                from,
+                moving,
+                MoveTo::Front,
+                NewWindowAt::default(),
+                cx,
+            )
         });
         let this = self.handle;
         cx.spawn(async move |_, cx| {
@@ -397,25 +408,6 @@ impl Shell {
         .detach();
     }
 
-    /// Takes in the tab of a mini window, as the active tab of the space
-    /// shown, with its page when the mini window let go of it, and comes
-    /// forward.
-    pub fn take_tab(
-        &mut self,
-        tab: Tab,
-        released: Option<Released>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(released) = released {
-            self.pages.adopt(tab.id(), released);
-        }
-        self.session.take_in(tab);
-        self.bar = None;
-        window.activate_window();
-        self.settle(window, cx);
-    }
-
     /// Whether a space of this window claims the site of `url`: a link of
     /// it another program hands over goes there.
     pub fn claims(&self, url: &str) -> bool {
@@ -425,6 +417,11 @@ impl Shell {
     /// The name of the space shown.
     pub fn shown_space_name(&self) -> &str {
         self.session.shown_space().name()
+    }
+
+    /// The space shown.
+    pub fn shown_space_id(&self) -> browser_core::SpaceId {
+        self.session.shown_space_id()
     }
 
     /// What a mini window shows: its bar, and the page under it.
@@ -459,7 +456,7 @@ impl Shell {
 
     /// The bar of a mini window: the page's icon, title and site, which
     /// move the window as a title bar does, the button that opens the page
-    /// in the main window, and the window's own buttons.
+    /// in the window in front, and the window's own buttons.
     fn mini_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors();
         let shared = self.browser.read(cx);
@@ -468,7 +465,7 @@ impl Shell {
         let site = in_view
             .filter(|tab| tab.built_in().is_none())
             .map(|tab| address::site_of(tab.url()).to_string());
-        let space = browser::main_space_name(&self.browser, cx);
+        let space = browser::front_space_name(&self.browser, cx);
         let label = match &space {
             Some(space) => format!("Open in {space}"),
             None => "Open as tab".to_string(),
@@ -558,8 +555,8 @@ mod tests {
         assert_eq!(fate(Command::FindInPage, false, false), Fate::Here);
         assert_eq!(fate(Command::NextTab, false, false), Fate::Nothing);
         assert_eq!(fate(Command::SplitView, false, false), Fate::Nothing);
-        assert_eq!(fate(Command::NewTab, false, false), Fate::Main);
-        assert_eq!(fate(Command::OpenSettings, false, false), Fate::Main);
+        assert_eq!(fate(Command::NewTab, false, false), Fate::Front);
+        assert_eq!(fate(Command::OpenSettings, false, false), Fate::Front);
     }
 
     #[test]
@@ -568,7 +565,7 @@ mod tests {
         assert_eq!(fate(Command::EditAddress, false, false), Fate::Here);
         assert_eq!(fate(Command::InstallSiteAsApp, false, true), Fate::Nothing);
         assert_eq!(fate(Command::InstallSiteAsApp, false, false), Fate::Here);
-        assert_eq!(fate(Command::ShowApps, false, true), Fate::Main);
+        assert_eq!(fate(Command::ShowApps, false, true), Fate::Front);
         assert_eq!(fate(Command::Back, false, true), Fate::Here);
     }
 }

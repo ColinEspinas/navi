@@ -323,7 +323,7 @@ impl Render for ArchivePage {
             });
         div()
             .size_full()
-            .child(built_in_page::column("archive-page", children))
+            .child(built_in_page::column(window, cx, "archive-page", children))
             .child(confirm)
     }
 }

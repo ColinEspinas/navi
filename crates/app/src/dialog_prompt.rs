@@ -587,6 +587,20 @@ impl Patience {
     pub fn forget(&mut self, tab: TabId) {
         self.pages.remove(&tab);
     }
+
+    /// The page of `tab` goes to another window: what is remembered of it
+    /// goes with it, for [`Patience::take_up`] there.
+    pub fn let_go(&mut self, tab: TabId) -> Option<bool> {
+        self.pages.remove(&tab)
+    }
+
+    /// The page of `tab` comes from another window, which remembered
+    /// `stopped` of it.
+    pub fn take_up(&mut self, tab: TabId, stopped: Option<bool>) {
+        if let Some(stopped) = stopped {
+            self.pages.insert(tab, stopped);
+        }
+    }
 }
 
 #[cfg(test)]

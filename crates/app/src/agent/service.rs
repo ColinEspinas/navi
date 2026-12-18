@@ -518,7 +518,7 @@ impl Browser {
                     agent.asking.push_back(id);
                 }
                 // The window that asks comes to the front.
-                if let Some(window) = self.main_window() {
+                if let Some(window) = self.front_window() {
                     let _ = window.update(cx, |_, window, _| window.activate_window());
                 }
             }

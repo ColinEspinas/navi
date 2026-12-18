@@ -28,10 +28,21 @@ const FORMER_DATA_DIRECTORY: &str = "Browser";
 
 /// The folder of the profile in the data directory.
 const PROFILE: &str = "profile";
+
+/// The windows saved as the browser was left, the one in front first, each
+/// with where it was, and those closed in the runs before, the last closed
+/// last.
+pub type SavedWindows = (
+    Vec<(Session, Option<WindowPlacement>)>,
+    Vec<browser_core::closed_window::ClosedWindow>,
+);
 /// The file the notes are kept in.
 const NOTES: &str = "notes.json";
 /// The engine's log of the run before, beside that of this one.
 const LAST_ENGINE_LOG: &str = "engine.last.log";
+/// The version of the browser that last ran on the profile, for the next
+/// to tell whether it was updated.
+const LAST_VERSION: &str = "last-version.json";
 
 /// Names another directory to use as the profile, for trying things out
 /// without touching one's own tabs and history.
@@ -41,9 +52,13 @@ pub struct Profile {
     directory: PathBuf,
     /// The profile is one named for trying things out, not the user's own.
     for_trying: bool,
-    /// The profile was made by this start: the main window opens on the
+    /// The profile was made by this start: the window in front opens on the
     /// welcome, once.
     welcome_due: AtomicBool,
+    /// The profile was made by this start.
+    made_now: bool,
+    /// The version that runs was noted as the profile's last, this run.
+    version_noted: AtomicBool,
     /// What each file was last written with, by its name: see `save`.
     written: Mutex<HashMap<String, Written>>,
 }
@@ -82,6 +97,8 @@ impl Profile {
             directory,
             for_trying,
             welcome_due: AtomicBool::new(new),
+            made_now: new,
+            version_noted: AtomicBool::new(false),
             written: Mutex::default(),
         })
     }
@@ -91,6 +108,34 @@ impl Profile {
     /// there before.
     pub fn take_welcome(&self) -> bool {
         self.welcome_due.swap(false, Ordering::Relaxed)
+    }
+
+    /// Whether to tell the user the browser was updated to `running`, the
+    /// version that runs: `true` once in a run, when the profile last ran
+    /// an older version or one that kept none, never on a profile this
+    /// start made (see [`browser_core::whats_new::tells_update`]). The
+    /// first call notes `running` as the version the profile last ran.
+    pub fn take_update(&self, running: &str) -> bool {
+        /// What the file keeps.
+        #[derive(serde::Serialize, serde::Deserialize)]
+        struct LastVersion {
+            version: String,
+        }
+        if self.version_noted.swap(true, Ordering::Relaxed) {
+            return false;
+        }
+        let last = self
+            .load::<LastVersion>(LAST_VERSION)
+            .map(|last| last.version);
+        if last.as_deref() != Some(running) {
+            self.save(
+                LAST_VERSION,
+                &LastVersion {
+                    version: running.to_string(),
+                },
+            );
+        }
+        browser_core::whats_new::tells_update(last.as_deref(), running, self.made_now)
     }
 
     /// Where the web engine keeps what belongs to it: cookies, cache, site data.
@@ -161,15 +206,31 @@ impl Profile {
             .unwrap_or_else(|| self.directory.join("downloads"))
     }
 
-    /// The tabs to start with: all of them as they were left, or, for a
-    /// user who does not have their tabs brought back, the pinned ones alone.
-    /// The session of the main window, its tabs named from `ids`, as those
-    /// of the other windows are.
+    /// The tabs of the window in front to start with: all of them as they
+    /// were left, or, for a user who does not have their tabs brought back,
+    /// the pinned ones alone. Its tabs are named from `ids`, as those of
+    /// the other windows are.
     pub fn load_session(&self, restore_tabs: bool, ids: TabIds) -> Session {
         match self.load::<SessionSnapshot>("session.json") {
             Some(snapshot) if restore_tabs => Session::restore_from(snapshot, ids),
             Some(snapshot) => Session::restore_pinned_from(snapshot, ids),
             None => Session::drawing_from(ids),
+        }
+    }
+
+    /// The windows to start with, the one that was in front first, each
+    /// with where it was on the screen: with all their tabs as they were
+    /// left, or, for a user who does not have their tabs brought back,
+    /// each with the pinned tabs and the favorites alone, on the space it
+    /// showed. One window with none saved. Beside them, the windows closed
+    /// in the runs before, the last closed last.
+    pub fn load_windows(&self, restore_tabs: bool, ids: TabIds) -> SavedWindows {
+        match self.load::<SessionSnapshot>("session.json") {
+            Some(mut snapshot) => {
+                let closed = std::mem::take(&mut snapshot.closed_windows);
+                (snapshot.windows(&ids, restore_tabs), closed)
+            }
+            None => (vec![(Session::drawing_from(ids), None)], Vec::new()),
         }
     }
 
@@ -195,22 +256,14 @@ impl Profile {
         )
     }
 
-    /// Saves `session`, and with it `window`: where the main window is.
-    pub fn save_session(&self, session: &Session, window: Option<WindowPlacement>) {
-        let mut snapshot = session.snapshot();
-        snapshot.window = window;
-        self.save_session_snapshot(&snapshot);
-    }
-
-    /// Saves a session taken already, with where its window was: that of
-    /// the main window as it closed, see
-    /// [`crate::browser::Browser::keep_closed_window`].
+    /// Saves the session: every window, with where each was, and the
+    /// windows closed while the browser ran.
     pub fn save_session_snapshot(&self, snapshot: &SessionSnapshot) {
         self.save("session.json", snapshot);
     }
 
-    /// Where the main window was when its session was last saved, for it to
-    /// open there again: `None` when that is not known.
+    /// Where the window in front was when the session was last saved, for
+    /// it to open there again: `None` when that is not known.
     pub fn window_placement(&self) -> Option<WindowPlacement> {
         /// The part of the session that says it, the rest skipped.
         #[derive(serde::Deserialize)]
@@ -518,6 +571,8 @@ mod tests {
             directory: folder.path().to_path_buf(),
             for_trying: true,
             welcome_due: AtomicBool::new(false),
+            made_now: false,
+            version_noted: AtomicBool::new(false),
             written: Mutex::default(),
         };
         // A new profile keeps none.
@@ -525,7 +580,7 @@ mod tests {
         let mut session = Session::new();
         let home = session.shown_space_id();
         session.set_storage(home, Some(browser_core::StorageId::from_u64(42)));
-        profile.save_session(&session, None);
+        profile.save_session_snapshot(&session.snapshot());
         assert_eq!(profile.kept_storages(), Some(vec![42]));
         fs::write(folder.path().join("session.json"), "not a session").expect("file");
         assert_eq!(profile.kept_storages(), None);
@@ -534,7 +589,7 @@ mod tests {
     }
 
     #[test]
-    fn a_main_window_closed_before_a_quit_comes_back_as_the_settings_say() {
+    fn the_window_closed_last_comes_back_at_the_next_start_as_the_settings_say() {
         use browser_core::{Placement, closed_window::ClosedWindow};
         let folder = tempfile::tempdir().expect("folder");
         let profile = Profile::at(folder.path().to_path_buf(), true).expect("profile");
@@ -542,7 +597,6 @@ mod tests {
         let pinned = session.open("https://pinned.example/", Placement::End, true);
         session.pin(pinned);
         session.open("https://a.example/", Placement::End, true);
-        let mut closed = ClosedWindow::of(&session, 1_000).expect("kept");
         let placement = WindowPlacement {
             display: None,
             x: 10.,
@@ -551,8 +605,10 @@ mod tests {
             height: 600.,
             maximized: false,
         };
-        closed.snapshot.window = Some(placement.clone());
-        profile.save_session_snapshot(&closed.snapshot);
+        let closed = ClosedWindow::of(&session, Some(placement.clone()), 1_000).expect("kept");
+        let shared = session.shared().expect("shared");
+        let saved = SessionSnapshot::of_windows(&shared, &[], vec![closed]);
+        profile.save_session_snapshot(&saved);
         // The next start, the browser having quit from the window left.
         let urls = |session: Session| -> Vec<String> {
             session
@@ -620,12 +676,34 @@ mod tests {
         let profile = Profile::at(folder.path().join("profile"), true).expect("profile");
         assert!(profile.directory().is_dir());
         assert!(profile.take_welcome());
-        // A second main window of the same run is not welcomed again.
+        // A second window of the same run is not welcomed again.
         assert!(!profile.take_welcome());
         // An empty folder named for it, as a test copy's, is new too.
         let empty = tempfile::tempdir().expect("folder");
         let profile = Profile::at(empty.path().to_path_buf(), true).expect("profile");
         assert!(profile.take_welcome());
+    }
+
+    #[test]
+    fn an_update_is_told_once_and_never_on_a_new_profile() {
+        let folder = tempfile::tempdir().expect("folder");
+        // A new profile is welcomed, not told of an update.
+        let new = Profile::at(folder.path().to_path_buf(), true).expect("profile");
+        assert!(!new.take_update("0.1.0"));
+        write(&folder.path().join("settings.json"));
+        // The same version again: nothing.
+        let again = Profile::at(folder.path().to_path_buf(), true).expect("profile");
+        assert!(!again.take_update("0.1.0"));
+        // A later one: told once in the run, and not at the next start.
+        let updated = Profile::at(folder.path().to_path_buf(), true).expect("profile");
+        assert!(updated.take_update("0.2.0"));
+        assert!(!updated.take_update("0.2.0"));
+        let after = Profile::at(folder.path().to_path_buf(), true).expect("profile");
+        assert!(!after.take_update("0.2.0"));
+        // A profile kept by a browser that noted no version was updated.
+        fs::remove_file(folder.path().join(LAST_VERSION)).expect("removed");
+        let older = Profile::at(folder.path().to_path_buf(), true).expect("profile");
+        assert!(older.take_update("0.2.0"));
     }
 
     #[test]
@@ -657,6 +735,8 @@ mod tests {
             directory: folder.path().to_path_buf(),
             for_trying: true,
             welcome_due: AtomicBool::new(false),
+            made_now: false,
+            version_noted: AtomicBool::new(false),
             written: Mutex::default(),
         };
         let engine = profile.engine_directory();

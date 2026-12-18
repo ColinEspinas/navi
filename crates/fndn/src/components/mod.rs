@@ -27,6 +27,7 @@ pub mod scroll_area;
 pub mod segmented_control;
 pub mod select;
 pub mod spinner;
+pub mod splitter;
 pub mod switch;
 pub mod table;
 pub mod tabs;

@@ -3,7 +3,7 @@
 
 use super::Shell;
 use crate::{archive_page::ArchiveAsk, favorites_grid::FavoriteAsk};
-use browser_core::Placement;
+use browser_core::{Placement, TabId};
 use gpui::Context;
 
 impl Shell {
@@ -20,12 +20,9 @@ impl Shell {
         }
     }
 
-    /// Makes the active tab a favorite, or takes it out of the favorites
-    /// when it is one, as the command asks.
-    pub(super) fn toggle_favorite(&mut self) {
-        let Some(tab) = self.session.active_id() else {
-            return;
-        };
+    /// Makes `tab` a favorite, or takes it out of the favorites when it is
+    /// one, as the command asks.
+    pub(super) fn toggle_favorite(&mut self, tab: TabId) {
         if self.session.is_favorite(tab) {
             self.session.remove_favorite(tab, None);
         } else {

@@ -452,7 +452,7 @@ impl RenderOnce for Button {
 /// The edge of an elevation alone: its ring, without the shadow under it.
 /// Navi's buttons lie flat, edged by a line; only what floats casts a
 /// shadow.
-fn edge_of(shadows: Vec<BoxShadow>) -> Vec<BoxShadow> {
+pub(crate) fn edge_of(shadows: Vec<BoxShadow>) -> Vec<BoxShadow> {
     shadows
         .into_iter()
         .filter(|shadow| shadow.blur_radius == px(0.) && shadow.offset == point(px(0.), px(0.)))

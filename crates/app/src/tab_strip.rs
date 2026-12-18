@@ -255,6 +255,18 @@ impl RenderOnce for TabStrip {
             .find(|tab| !tab.pinned)
             .or(tabs.last())
             .map_or(0, |tab| tab.position + usize::from(tab.pinned));
+        // Links land before each of the others the strip shows, or after
+        // the last: a closed group's tabs are not among them.
+        let link_positions: Vec<usize> = tabs
+            .iter()
+            .filter(|tab| !tab.pinned)
+            .map(|tab| tab.position)
+            .chain(
+                tabs.last()
+                    .filter(|tab| !tab.pinned)
+                    .map(|tab| tab.position + 1),
+            )
+            .collect();
         // Each space has its own strip: going to another changes all of it
         // at once, and its tabs turn in.
         let turn = spaces.as_ref().map_or(space_bar::Turn::STILL, |spaces| {
@@ -309,7 +321,10 @@ impl RenderOnce for TabStrip {
             scroll: scroll.clone(),
             groups: groups(pinned, order.len() - pinned, shared),
             others_from,
-            onto: None,
+            link_positions,
+            onto: Vec::new(),
+            // The tabs of a split move together here.
+            splits: Vec::new(),
         };
         let drag = TabDrag::of("strip-drag", &rows, &slots, window, cx);
         link_drop::keep_list(&slots);
@@ -326,6 +341,9 @@ impl RenderOnce for TabStrip {
             ))
         });
         drag.arrange(&mut tabs, |tab| !tab.leaving);
+        let carrying_picked = tabs
+            .iter()
+            .any(|tab| tab.item.picked && drag.carries(tab.item.id));
 
         let mut left = 0.;
         let mut pill = None;
@@ -399,7 +417,9 @@ impl RenderOnce for TabStrip {
                     // current item, as the sidebar's active tab does.
                     .bg(colors.hover_2)
             }))
-            .children(placed.into_iter().map(|(tab, width, offset)| {
+            .children(placed.into_iter().map(|(mut tab, width, offset)| {
+                // A tab picked with others, carried, takes them along.
+                tab.item.carried_along = carrying_picked && tab.item.picked;
                 let tab = if drag.carries(tab.item.id) {
                     landing_place(width, cx)
                 } else {
@@ -449,6 +469,7 @@ impl RenderOnce for TabStrip {
 /// and its title when there is room for one, which a pinned tab never has.
 fn face(tab: &TabFace, width: f32, window: &mut Window, cx: &mut App) -> Div {
     let icon = div()
+        .relative()
         .flex_none()
         .size(px(SITE_ICON))
         .child(tab.icon(SITE_ICON, window, cx));
@@ -468,7 +489,10 @@ fn face(tab: &TabFace, width: f32, window: &mut Window, cx: &mut App) -> Div {
             .child(div().flex_1().min_w_0().truncate().child(tab.title.clone()))
             .children(tab.tidied_mark(1., cx))
     } else {
-        face.justify_center().child(icon)
+        // A pinned tab shows its icon alone: what its page says is unread
+        // is a dot over its corner.
+        face.justify_center()
+            .child(icon.children(tab.unread_corner(1., cx)))
     }
 }
 
@@ -484,7 +508,14 @@ fn carried(tab: &TabFace, width: f32, window: &mut Window, cx: &mut App) -> AnyE
         .font_family(cx.theme().font_family())
         .text_size(px(tokens::TEXT_SM))
         .text_color(colors.ink)
+        .flex()
+        .items_center()
         .child(face(tab, width, window, cx).w(px(width)))
+        // Picked with others, it says how many it carries.
+        .children(
+            tab.carried_count()
+                .map(|count| div().flex_none().pr(px(INSET)).child(count)),
+        )
         .into_any_element()
 }
 
@@ -570,6 +601,20 @@ fn strip_tab(
         window,
         cx,
     );
+    // A tab picked with others is washed with the accent, and drawn faint
+    // while another of them is carried, which takes it along.
+    let picked = tab.picked(window, cx);
+    let along = motion::follow(
+        tab.key("strip-tab-carried-along"),
+        if tab.carried_along {
+            crate::tab_face::CARRIED_ALONG
+        } else {
+            1.
+        },
+        Timing::FAST,
+        window,
+        cx,
+    );
     let (hovered, on_hover) = motion::hover(tab.key("strip-tab-hover"), window, cx);
     let titled = width >= TITLED_FROM;
 
@@ -621,18 +666,24 @@ fn strip_tab(
         .relative()
         .w(px(width * presence))
         .mr(px(GAP * presence))
-        .opacity(presence)
+        .opacity(presence * along)
         .rounded(px(tokens::RADIUS_CHIP))
-        .bg(faded(colors.hover, beside * (1. - active)))
+        .bg(TabFace::picked_fill(
+            faded(colors.hover, beside * (1. - active)),
+            picked,
+            cx,
+        ))
         .map(|face| in_split(face, tab.split, (width + GAP) * presence, cx))
         // Hover is a colour, as on every single-choice strip.
         .text_color(mix(
             colors.ink_2,
             colors.ink,
-            active.max(hovered).max(beside),
+            active.max(hovered).max(beside).max(picked),
         ))
         .cursor_pointer()
         .on_hover(on_hover)
+        // A key's command about one tab acts on the tab under the pointer.
+        .child(crate::aimed_tab::mark(id))
         .when(titled && !leaving, |tab| tab.child(close))
         .when(!leaving, |tab| {
             // A second click names the tab, in the card by the pointer:
@@ -647,7 +698,13 @@ fn strip_tab(
                         let asked = crate::tab_name::TabNameAsk::Rename(id, Some(at));
                         on_intent(Intent::TabName(asked), window, cx)
                     }
-                    _ => on_intent(Intent::Activate(id), window, cx),
+                    // With `Ctrl` or `Shift` held, a click picks it with
+                    // others.
+                    _ => on_intent(
+                        Intent::PickTab(id, crate::tab_face::pick_of(event, cx)),
+                        window,
+                        cx,
+                    ),
                 }
             };
             tab.when(hinted, |tab| {

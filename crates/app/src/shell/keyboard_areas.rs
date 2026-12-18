@@ -17,7 +17,7 @@ use crate::{
     tab_name::TabNameAsk,
 };
 use browser_core::{
-    Command, PinnedRow,
+    Command, OutlineRow,
     layouts::{Hidden, Native, Placed},
 };
 use gpui::{Context, KeyDownEvent, Pixels, Point, Window, point, px};
@@ -81,33 +81,21 @@ impl Shell {
                 }
             }
         }
-        // The pinned tabs as their outline has them, a tab that a closed
-        // folder holds left out; without folders, at the top of the tabs.
-        let rows = session.pinned_rows();
-        let tab = |id, depth| Line::new(Spot::Tab(id), depth, Kind::Tab);
-        if rows.is_empty() {
-            lines.extend(session.tabs().iter().map(|listed| tab(listed.id(), 0)));
-        } else {
-            for row in rows {
-                lines.push(match row {
-                    PinnedRow::Tab { id, depth } => tab(id, depth),
-                    PinnedRow::Folder { folder, depth, .. } => Line::new(
-                        Spot::Folder(folder.id()),
-                        depth,
-                        Kind::Folder {
-                            open: folder.is_open(),
-                        },
-                    ),
-                });
-            }
-            lines.extend(
-                session
-                    .tabs()
-                    .iter()
-                    .filter(|listed| !listed.is_pinned())
-                    .map(|listed| tab(listed.id(), 0)),
-            );
-        }
+        // The pinned tabs as their outline has them, then the others as
+        // theirs has them, a tab that a closed folder or group holds left
+        // out.
+        let line = |row| match row {
+            OutlineRow::Tab { id, depth } => Line::new(Spot::Tab(id), depth, Kind::Tab),
+            OutlineRow::Folder { folder, depth, .. } => Line::new(
+                Spot::Folder(folder.id()),
+                depth,
+                Kind::Folder {
+                    open: folder.is_open(),
+                },
+            ),
+        };
+        lines.extend(session.pinned_rows().into_iter().map(line));
+        lines.extend(session.group_rows().into_iter().map(line));
         // The row that opens a tab, where the layout puts it: after the
         // tabs, or before them.
         let placed = &self.browser.read(cx).layout().sidebar;
@@ -159,7 +147,7 @@ impl Shell {
                 self.run(Command::EditAddress, window, cx);
             }
             Area::Sidebar => {
-                self.focus_sidebar(cx);
+                self.focus_sidebar(window, cx);
                 self.settle(window, cx);
             }
             Area::Page => {
@@ -171,18 +159,18 @@ impl Shell {
         }
     }
 
-    /// The chat and the notes let go of the keys, for the page.
+    /// The chat, the notes and the downloads let go of the keys, for the
+    /// page.
     fn leave_side_keys(&mut self) {
-        if self.chat_ui.has_keys() || self.notes_ui.has_keys() {
-            self.chat_ui.let_go_of_keys();
-            self.notes_ui.let_go_of_keys();
-        }
+        self.chat_ui.let_go_of_keys();
+        self.notes_ui.let_go_of_keys();
+        self.downloads_ui.let_go_of_keys();
     }
 
     /// Gives the keys to the rows of the sidebar, on the row of the tab in
     /// view. A sidebar that hides comes out for them, and stays while they
     /// are in it.
-    pub(super) fn focus_sidebar(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn focus_sidebar(&mut self, window: &Window, cx: &mut Context<Self>) {
         if !self.has_sidebar(cx) {
             return;
         }
@@ -205,6 +193,7 @@ impl Shell {
             })
             .or_else(|| (!lines.is_empty()).then_some(0));
         self.sidebar_keys = at.map(|at| (lines[at].spot.clone(), at));
+        self.keys_lead(window);
         fndn::focus::reveal();
         // They are given anew, from wherever they are.
         self.keyboard = None;
@@ -246,13 +235,24 @@ impl Shell {
     }
 
     /// The row the keys are on, to be drawn with the ring: only while they
-    /// came from the keyboard and are on the rows, not on a button.
+    /// came from the keyboard and are on the rows, not on a button, and
+    /// lead: the pointer has not moved since they last went over the rows.
+    /// A key that is not the rows' own (a command's) does not bring the
+    /// ring back, so the ring always shows what a key's command about one
+    /// tab acts on (see [`crate::aimed_tab`]).
     pub(super) fn keyed_row(&self, window: &Window) -> Option<&Spot> {
         let (spot, _) = self.sidebar_keys.as_ref()?;
         (self.keyboard == Some(Keyboard::Sidebar)
             && self.focus_handle.is_focused(window)
-            && window.last_input_was_keyboard())
+            && window.last_input_was_keyboard()
+            && self.keys_led_at == Some(window.mouse_position()))
         .then_some(spot)
+    }
+
+    /// The sidebar's keys moved over its rows: they lead until the pointer
+    /// moves.
+    fn keys_lead(&mut self, window: &Window) {
+        self.keys_led_at = Some(window.mouse_position());
     }
 
     /// Does what a key asks of the sidebar while its rows have the keys:
@@ -276,8 +276,10 @@ impl Shell {
         let Some(act) = sidebar_keys::act(&keystroke.key, held.shift, &lines, at) else {
             return false;
         };
-        // From a button of the sidebar, the keys come back to the rows.
+        // From a button of the sidebar, the keys come back to the rows, and
+        // lead.
         window.focus(&self.focus_handle, cx);
+        self.keys_lead(window);
         let place = |spot: &Spot| lines.iter().position(|line| line.spot == *spot);
         match act {
             Act::Go(spot) => {
@@ -287,6 +289,9 @@ impl Shell {
                 fndn::focus::reveal();
                 cx.notify();
             }
+            // Escape leaves the tabs picked together first, and the rows
+            // after.
+            Act::Leave if self.leave_selection(cx) => {}
             Act::Leave => {
                 self.sidebar_keys = None;
                 self.settle(window, cx);
@@ -363,9 +368,9 @@ impl Shell {
         }
     }
 
-    /// Where a menu asked for with the keys opens: under the start of the
-    /// row they are on, as a menu of the pointer hangs from it.
-    fn menu_place(&self) -> Point<Pixels> {
+    /// Where a menu or a card asked for with the keys opens: under the
+    /// start of the row they are on, as a menu of the pointer hangs from it.
+    pub(super) fn menu_place(&self) -> Point<Pixels> {
         sidebar_keys::drawn().map_or_else(Point::default, |row| {
             point(row.left() + px(MENU_INSET), row.bottom())
         })
@@ -387,6 +392,7 @@ impl Shell {
             Some(Keyboard::Shell) => self.page_focus.clone(),
             Some(Keyboard::Sidebar) => self.sidebar_focus.clone(),
             Some(Keyboard::Notes) => self.notes_focus.clone(),
+            Some(Keyboard::Downloads) => self.downloads_focus.clone(),
             Some(Keyboard::Chat) => self.chat_focus.clone(),
             _ => return false,
         };

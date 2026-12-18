@@ -146,6 +146,12 @@ impl Shell {
         self.settle(window, cx);
     }
 
+    /// The window's tabs, the one the user was last on first.
+    pub(super) fn tabs_by_use(&self) -> Vec<TabId> {
+        let all: Vec<TabId> = self.session.all_tabs().map(|tab| tab.id()).collect();
+        self.switching.recent.order(&all)
+    }
+
     fn go_to_recent(&mut self, tab: TabId) {
         self.session.activate(tab);
         self.switching.recent.saw(tab);

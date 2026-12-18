@@ -10,13 +10,16 @@ pub enum Command {
     NewTab,
     /// As `NewTab`, for a private tab: one that leaves nothing behind.
     NewPrivateTab,
+    /// Opens a normal window beside the others, on the space shown where it
+    /// is run, with the command bar open to say what its first tab shows.
+    NewWindow,
     /// Opens a private window: another window of the browser, whose every
     /// tab is private and which closes with its last tab.
     NewPrivateWindow,
     /// Opens a mini window: a small window of its own, on one page, with
     /// the command bar open to say which.
     NewMiniWindow,
-    /// Moves the page of the mini window it is run in to the main window,
+    /// Moves the page of the mini window it is run in to the window in front,
     /// as a tab of the space shown there, and closes the mini window.
     OpenInSpace,
     CloseTab,
@@ -36,6 +39,9 @@ pub enum Command {
     MoveTabEarlier,
     /// Moves the active tab one place towards the end of the tabs.
     MoveTabLater,
+    /// Moves the active tab to a new window beside the one it is in, on the
+    /// space it was in. A pinned tab or a favorite stays where it is.
+    MoveTabToNewWindow,
     /// Opens a tab on the address of the active tab, next to it, and goes
     /// to it. A built-in page is open once and is not duplicated.
     DuplicateTab,
@@ -44,6 +50,10 @@ pub enum Command {
     RenameTab,
     /// Pins the active tab, or unpins it when it is pinned.
     TogglePinned,
+    /// Puts the active tab in a new group of the tabs that are not pinned,
+    /// or a pinned tab in a new folder, and has the user name it in its
+    /// row. With tabs picked together, it puts them all in it.
+    GroupTab,
     /// Makes the active tab a favorite, shown in every space, or takes it
     /// out of the favorites when it is one.
     ToggleFavorite,
@@ -113,7 +123,8 @@ pub enum Command {
     /// it: its history, its cookies and site data in every storage, its
     /// permissions.
     ForgetSite,
-    /// Shows the files kept from pages, or puts them away.
+    /// Shows the files kept from pages beside the page, or puts them away;
+    /// on their page where a page has the whole window.
     ShowDownloads,
     /// Has the blocker leave the site of the active tab alone, or stop
     /// leaving it alone.
@@ -186,6 +197,9 @@ pub enum Command {
     ToggleChat,
     /// Keeps the site of the page in view as a web panel, and opens it.
     AddWebPanel,
+    /// Quits: every window closes, and the next start opens them all
+    /// again, as they were.
+    Quit,
     /// Quits, and starts again with none of the user's mods and none of
     /// their changes to the keys, until the next normal start.
     RestartInSafeMode,
@@ -201,6 +215,9 @@ pub enum Command {
     /// Offers to install the site of the page in view as an app: one that
     /// opens in a window of its own, from the system's menu of programs.
     InstallSiteAsApp,
+    /// Keeps the tabs of the site in view from sleeping by themselves, or
+    /// lets them sleep again when they were kept awake.
+    KeepSiteAwake,
     /// Shows the installed apps, on a page of their own.
     ShowApps,
     /// Keeps the page in view as a picture: an area of it drawn over it,
@@ -212,6 +229,8 @@ pub enum Command {
     /// Shows the welcome a new profile opens on again: bringing tabs from
     /// another browser, the default browser, the layout.
     ShowWelcome,
+    /// Shows what changed in each version, on a page of its own.
+    ShowWhatsNew,
     /// Asks for a name and keeps the tabs of the space shown, or of every
     /// space of the window, as a saved session, to open again later.
     SaveSession,
@@ -269,6 +288,7 @@ impl Command {
     pub const LISTED: &[Command] = &[
         Command::NewTab,
         Command::NewPrivateTab,
+        Command::NewWindow,
         Command::NewPrivateWindow,
         Command::NewMiniWindow,
         Command::CloseTab,
@@ -279,9 +299,11 @@ impl Command {
         Command::RecentTabBack,
         Command::MoveTabEarlier,
         Command::MoveTabLater,
+        Command::MoveTabToNewWindow,
         Command::DuplicateTab,
         Command::RenameTab,
         Command::TogglePinned,
+        Command::GroupTab,
         Command::ToggleFavorite,
         Command::PutTabToSleep,
         Command::ToggleMuted,
@@ -350,11 +372,14 @@ impl Command {
         Command::AddPageToNotes,
         Command::ExportNotes,
         Command::InstallSiteAsApp,
+        Command::KeepSiteAwake,
         Command::ShowApps,
         Command::OpenSettings,
         Command::ShowSiteSettings,
         Command::ShowCommands,
         Command::ShowWelcome,
+        Command::ShowWhatsNew,
+        Command::Quit,
         Command::RestartInSafeMode,
     ];
 
@@ -383,23 +408,22 @@ impl Command {
         use Command::*;
         match self {
             NewTab | NewPrivateTab | CloseTab | ReopenClosedTab | NextTab | PreviousTab
-            | RecentTab | RecentTabBack | MoveTabEarlier | MoveTabLater | DuplicateTab
-            | RenameTab | TogglePinned | ToggleFavorite | PutTabToSleep | ToggleMuted
-            | SelectTab(_) | SelectLastTab | KeepPeek | ClosePeek | SummarizePeek | ShowArchive
-            | SaveSession | OpenSession => CommandGroup::Tabs,
+            | RecentTab | RecentTabBack | MoveTabEarlier | MoveTabLater | MoveTabToNewWindow
+            | DuplicateTab | RenameTab | TogglePinned | GroupTab | ToggleFavorite
+            | PutTabToSleep | ToggleMuted | SelectTab(_) | SelectLastTab | KeepPeek | ClosePeek
+            | SummarizePeek | ShowArchive | SaveSession | OpenSession => CommandGroup::Tabs,
             NextSpace | PreviousSpace | NewSpace | RenameSpace | DeleteSpace | NewFolder
             | NewLiveFolder => CommandGroup::Spaces,
             EditAddress | CopyAddress | Back | Forward | Reload | ReloadFresh | Stop | ZoomIn
             | ZoomOut | ResetZoom | Print | CapturePage | ShareQrCode | FindInPage | FindNext
             | FindPrevious | ReaderView | TranslatePage | RestyleSite | PictureInPicture
             | FillPassword | GoToPrompt | ViewSource | ToggleBlocking | ShowBlocking
-            | ShowSiteSettings | ForgetSite | InstallSiteAsApp | AddWebPanel | AddPageToNotes => {
-                CommandGroup::Page
-            }
-            NewPrivateWindow | NewMiniWindow | OpenInSpace | SplitView | UnsplitView
-            | ToggleSidebar | FocusNextArea | FocusPreviousArea | FocusSidebar
-            | ToggleFullScreen | ToggleChat | ShowCommands => CommandGroup::Window,
-            ToggleNotes | NewNote | ExportNotes => CommandGroup::Tools,
+            | ShowSiteSettings | ForgetSite | InstallSiteAsApp | KeepSiteAwake | AddWebPanel
+            | AddPageToNotes => CommandGroup::Page,
+            NewWindow | NewPrivateWindow | NewMiniWindow | OpenInSpace | SplitView
+            | UnsplitView | ToggleSidebar | FocusNextArea | FocusPreviousArea | FocusSidebar
+            | ToggleFullScreen | ToggleChat | ShowCommands | Quit => CommandGroup::Window,
+            ToggleNotes | NewNote | ExportNotes | ShowWelcome | ShowWhatsNew => CommandGroup::Tools,
             // What is left opens a page or a panel of the browser's own.
             _ => CommandGroup::Tools,
         }
@@ -410,6 +434,7 @@ impl Command {
         match self {
             Command::NewTab => "New tab",
             Command::NewPrivateTab => "New private tab",
+            Command::NewWindow => "New window",
             Command::NewPrivateWindow => "New private window",
             Command::NewMiniWindow => "New mini window",
             Command::OpenInSpace => "Open in space",
@@ -421,9 +446,11 @@ impl Command {
             Command::RecentTabBack => "Last used tab, backwards",
             Command::MoveTabEarlier => "Move tab earlier",
             Command::MoveTabLater => "Move tab later",
+            Command::MoveTabToNewWindow => "Move tab to new window",
             Command::DuplicateTab => "Duplicate tab",
             Command::RenameTab => "Rename tab",
             Command::TogglePinned => "Pin or unpin tab",
+            Command::GroupTab => "New group with tab",
             Command::ToggleFavorite => "Toggle favorite",
             Command::PutTabToSleep => "Put tab to sleep",
             Command::ToggleMuted => "Mute or unmute tab",
@@ -484,15 +511,18 @@ impl Command {
             Command::ShowAllDownloads => "All downloads",
             Command::ToggleChat => "Chat with Claude",
             Command::AddWebPanel => "Add this site as a panel",
+            Command::Quit => "Quit",
             Command::RestartInSafeMode => "Restart in safe mode",
             Command::RestyleSite => "Restyle this site",
             Command::ReaderView => "Reader view",
             Command::TranslatePage => "Translate page",
             Command::InstallSiteAsApp => "Install this site as an app",
+            Command::KeepSiteAwake => "Keep this site awake",
             Command::ShowApps => "Apps",
             Command::CapturePage => "Capture page",
             Command::ShareQrCode => "Share as QR code",
             Command::ShowWelcome => "Show welcome",
+            Command::ShowWhatsNew => "What's new",
             Command::SaveSession => "Save tabs as session…",
             Command::OpenSession => "Open session…",
             Command::ShowSessions => "Saved sessions",
@@ -524,5 +554,6 @@ mod tests {
         assert_eq!(Command::ToggleSidebar.group(), CommandGroup::Window);
         assert_eq!(Command::ShowHistory.group(), CommandGroup::Tools);
         assert_eq!(Command::OpenSettings.group(), CommandGroup::Tools);
+        assert_eq!(Command::ShowWhatsNew.group(), CommandGroup::Tools);
     }
 }

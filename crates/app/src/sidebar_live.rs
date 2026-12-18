@@ -37,9 +37,7 @@ use std::{
 const CARET: f32 = 13.;
 /// The box at the end of a row the dot, the warning or the spinner is in:
 /// as wide as a tab's close button, so the titles end on one line.
-const END: f32 = 24.;
-/// The unread dot.
-const DOT: f32 = 6.;
+const END: f32 = crate::tab_face::UNREAD_END;
 /// A site's icon on an item's row, faded as a tab's is while it sleeps.
 const ASLEEP: f32 = 0.5;
 /// The most room the live folders take: past it, their list scrolls, and
@@ -230,11 +228,10 @@ fn folder_end(folder: &LiveFace, cx: &App) -> Option<AnyElement> {
     (!folder.open && folder.unread > 0).then(|| end().child(dot(cx)).into_any_element())
 }
 
+/// The unread dot, the one of a pinned tab whose page tells of something
+/// new.
 fn dot(cx: &App) -> impl IntoElement {
-    div()
-        .size(px(DOT))
-        .rounded_full()
-        .bg(cx.theme().colors().accent)
+    crate::tab_face::unread_dot(cx)
 }
 
 fn folder_row(

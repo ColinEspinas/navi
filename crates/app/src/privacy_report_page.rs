@@ -162,7 +162,7 @@ impl PrivacyReportPage {
 }
 
 impl RenderOnce for PrivacyReportPage {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let on_intent = self.on_intent.clone();
         let header = PageHeader::new("Privacy report")
             .description(self.summary())
@@ -183,7 +183,7 @@ impl RenderOnce for PrivacyReportPage {
         } else {
             children.extend(self.figures());
         }
-        built_in_page::column("privacy-report-page", children)
+        built_in_page::column(window, cx, "privacy-report-page", children)
     }
 }
 

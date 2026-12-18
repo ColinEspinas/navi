@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100">
+<!-- Navi's icon: the mark lit from its point, with a light grain, on a dark plate. Windows draws it as it is, at 48 px and up. -->
+<defs><linearGradient id="lit" gradientUnits="userSpaceOnUse" x1="82" y1="18" x2="27" y2="73"><stop offset="0.22" stop-color="#f4f5f6" stop-opacity="1"/><stop offset="1" stop-color="#f4f5f6" stop-opacity="0.1"/></linearGradient><filter id="grain" x="0" y="0" width="100" height="100" filterUnits="userSpaceOnUse"><feTurbulence type="fractalNoise" baseFrequency="2.2" numOctaves="2" seed="7"/><feColorMatrix values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 -0.5 1.32"/></filter><mask id="grained" maskUnits="userSpaceOnUse" x="0" y="0" width="100" height="100"><rect width="100" height="100" fill="#fff" filter="url(#grain)"/></mask></defs>
+<rect x="0" y="0" width="100" height="100" rx="22.5" fill="#1f2124"/>
+<g transform="translate(19 19) scale(0.62)"><path d="M50 18H82V50A32 32 0 0 1 50 82A32 32 0 0 1 18 50A32 32 0 0 1 50 18Z" fill="url(#lit)" mask="url(#grained)"/></g>
+</svg>

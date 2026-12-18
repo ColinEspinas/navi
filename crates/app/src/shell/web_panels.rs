@@ -122,7 +122,7 @@ fn mobile_agent(agent: &str) -> String {
 }
 
 impl Shell {
-    /// Whether the window shows web panels: a main window does.
+    /// Whether the window shows web panels: a normal window does.
     fn shows_web_panels(&self) -> bool {
         !self.session.is_private() && !self.mini.is_on()
     }
@@ -145,6 +145,7 @@ impl Shell {
         self.hide_web_panel(cx);
         // One panel at a time beside the page.
         self.put_notes_away(cx);
+        self.put_downloads_away();
         let page = match self.web_panels.pages.get_mut(&id) {
             Some(page) => {
                 page.hidden_since = None;
@@ -483,7 +484,7 @@ impl Shell {
             Some(Invocation::Command(Command::Reload)) => self.pages.reload(page, false),
             Some(Invocation::Command(Command::ReloadFresh)) => self.pages.reload(page, true),
             Some(Invocation::Command(Command::Stop)) => self.pages.stop(page),
-            Some(invocation) => self.invoke(&invocation, window, cx),
+            Some(invocation) => self.invoke_key(&invocation, window, cx),
             None => {}
         }
         true
@@ -557,8 +558,16 @@ impl Shell {
         }
     }
 
-    /// Opens the menu of the panel `id`, at `at` in the window.
-    fn open_web_panel_menu(&mut self, id: u64, at: Point<Pixels>, cx: &mut Context<Self>) {
+    /// Opens the menu of the panel `id`, at `at` in the window. It settles
+    /// the shell, which leaves the pages the pointer no more: the menu lies
+    /// over the panel's page, which would otherwise take its clicks.
+    fn open_web_panel_menu(
+        &mut self,
+        id: u64,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let panels = &self.browser.read(cx).settings().web_panels;
         let Some(panel) = panels.get(id) else {
             return;
@@ -580,8 +589,9 @@ impl Shell {
                 vec![Item::new("Remove panel", Action::RemovePanel)],
             ],
             highlighted: None,
+            sub: None,
         });
-        cx.notify();
+        self.settle(window, cx);
     }
 
     /// Whether the menu about the panel `id` has nothing left to be about.
@@ -809,15 +819,9 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let colors = cx.theme().colors();
-        let (hovered, on_hover) = motion::hover("web-panel-edge", window, cx);
-        let rule = if resizing {
-            Some(colors.accent)
-        } else if hovered > 0. {
-            Some(colors.ink_3)
-        } else {
-            None
-        };
+        let (hovered, on_hover) =
+            motion::hover_after("web-panel-edge", fndn::SplitterHandle::REST, window, cx);
+        let grip = fndn::SplitterHandle::upright(hovered, resizing);
         div()
             .id("web-panel-edge")
             .flex_none()
@@ -827,16 +831,7 @@ impl Shell {
             .bg(crate::material::canvas(cx))
             .cursor_col_resize()
             .on_hover(on_hover)
-            .children(rule.map(|rule| {
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .left(px((EDGE - 1.) / 2.))
-                    .w(px(1.))
-                    .bg(rule)
-                    .opacity(if resizing { 1. } else { hovered })
-            }))
+            .child(grip)
             .on_drag(PanelEdge, |_, _, _, cx| cx.new(|_| Empty))
             .on_click(cx.listener(|shell, event: &gpui::ClickEvent, _, cx| {
                 if event.click_count() == 2 {
@@ -907,8 +902,10 @@ impl Shell {
                         }
                     });
                 let shell = shell.clone();
-                context_menu::asking(tile, under_menu, move |at, _, cx| {
-                    let _ = shell.update(cx, |shell, cx| shell.open_web_panel_menu(id, at, cx));
+                context_menu::asking(tile, under_menu, move |at, window, cx| {
+                    let _ = shell.update(cx, |shell, cx| {
+                        shell.open_web_panel_menu(id, at, window, cx)
+                    });
                 })
                 .into_any_element()
             })

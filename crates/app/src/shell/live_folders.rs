@@ -8,10 +8,12 @@
 //! the same, with its name, how often it is fetched and how many items it
 //! lists.
 //!
-//! Each window looks after the live folders of its session: a few seconds
-//! after it opens, and every minute since, it fetches the feeds that are
-//! due, one after another, those the user asked to refresh first. A private
-//! window's session has none, nor has a mini window's.
+//! The normal window in front looks after the live folders, which every
+//! normal window shares: a few seconds after it opens, and every minute
+//! since, it fetches the feeds that are due, one after another, those the
+//! user asked to refresh first. The others have what it fetched as it
+//! publishes it. A private window's session has none, nor has a mini
+//! window's.
 //!
 //! Opening an item opens a tab of the space shown on its address, as a link
 //! would, and marks it read. The items show the icon of their site: the one
@@ -549,6 +551,10 @@ impl Shell {
     /// The next feed to fetch, and what to ask its server: those the user
     /// asked for first, then those due. Marks it as being fetched.
     fn next_live_fetch(&mut self, cx: &mut Context<Self>) -> Option<Due> {
+        // The feeds that fall due are fetched by the window in front: the
+        // others have what it fetched as it publishes it.
+        let fetches_due =
+            !self.shares() || self.browser.read(cx).front_window() == Some(self.handle);
         let live = &mut self.folders.live;
         live.refreshing = None;
         let session = &self.session;
@@ -558,7 +564,8 @@ impl Shell {
                 live.asked.remove(0);
                 id
             }
-            None => *session.live_folders_due(crate::system::now()).first()?,
+            None if fetches_due => *session.live_folders_due(crate::system::now()).first()?,
+            None => return None,
         };
         let folder = session.live_folder(id)?;
         // A refresh the user asked for asks whether the feed changed too:
@@ -721,6 +728,7 @@ impl Shell {
                     at,
                     groups: live_folder_menu(unread),
                     highlighted: None,
+                    sub: None,
                 });
             }
             LiveAsk::Open { folder, item, go } => {

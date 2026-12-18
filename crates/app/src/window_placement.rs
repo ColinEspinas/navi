@@ -1,4 +1,4 @@
-//! Where the main window is on the screen, saved with its session, and
+//! Where a normal window is on the screen, saved with its session, and
 //! where it opens again at the next start: on the display it was on, as
 //! large as it was, maximized if it was, and always where it can be seen. A
 //! display unplugged since has it open in the middle of the main one.
@@ -28,7 +28,7 @@ pub fn of(window: &Window, cx: &App) -> WindowPlacement {
     }
 }
 
-/// Where the main window opens, from where it was, `placement`: on the
+/// Where a normal window opens, from where it was, `placement`: on the
 /// display it was on, kept in sight there, or else in the middle of the
 /// main display; `usual` large in the middle of it when it is not known. It
 /// is never smaller than `least`, unless the display is.
@@ -74,6 +74,38 @@ pub fn opening(
         false => WindowBounds::Windowed(frame),
     };
     (bounds, display)
+}
+
+/// How far down and to the right of the window in front a new one opens.
+const STEP: f32 = 32.;
+
+/// Where a new window opens beside `window`, the one it was asked from:
+/// see [`beside`].
+pub fn new_beside(window: &Window, cx: &App) -> WindowPlacement {
+    let area = window.display(cx).map(|display| display.visible_bounds());
+    beside(&of(window, cx), area)
+}
+
+/// Where a new window opens beside `front`, the window in front, on a
+/// display whose area is `area`: a step down and to the right of it, as
+/// large, and maximized if it is. One that would leave the area there
+/// opens at its top left corner instead, the next ones stepping down from
+/// there.
+fn beside(front: &WindowPlacement, area: Option<Bounds<Pixels>>) -> WindowPlacement {
+    let mut placement = WindowPlacement {
+        x: front.x + STEP,
+        y: front.y + STEP,
+        ..front.clone()
+    };
+    if let Some(area) = area {
+        let right = f32::from(area.origin.x + area.size.width);
+        let bottom = f32::from(area.origin.y + area.size.height);
+        if placement.x + placement.width > right || placement.y + placement.height > bottom {
+            placement.x = area.origin.x.into();
+            placement.y = area.origin.y.into();
+        }
+    }
+    placement
 }
 
 /// Gives `window`, just opened `as_asked`, the size it was asked for when
@@ -179,6 +211,45 @@ mod tests {
             within(frame(10., 10., 100., 100.), area, LEAST),
             frame(10., 10., 480., 360.)
         );
+    }
+
+    fn placed(x: f32, y: f32, width: f32, height: f32) -> WindowPlacement {
+        WindowPlacement {
+            display: Some("display".into()),
+            x,
+            y,
+            width,
+            height,
+            maximized: false,
+        }
+    }
+
+    #[test]
+    fn a_new_window_opens_down_and_right_of_the_one_in_front() {
+        let area = frame(0., 0., 1920., 1040.);
+        let front = placed(100., 80., 1280., 820.);
+        assert_eq!(
+            beside(&front, Some(area)),
+            placed(100. + STEP, 80. + STEP, 1280., 820.)
+        );
+        // On the same display, as large, maximized if it is.
+        let maximized = WindowPlacement {
+            maximized: true,
+            ..front
+        };
+        assert!(beside(&maximized, Some(area)).maximized);
+    }
+
+    #[test]
+    fn a_new_window_stays_on_the_screen() {
+        let area = frame(0., 0., 1920., 1040.);
+        // A step further would leave the display at the bottom.
+        let front = placed(300., 200., 1280., 820.);
+        assert_eq!(beside(&front, Some(area)), placed(0., 0., 1280., 820.));
+        // On a display left of the main one, at its own corner.
+        let area = frame(-1600., 0., 1600., 860.);
+        let front = placed(-400., 20., 1000., 700.);
+        assert_eq!(beside(&front, Some(area)), placed(-1600., 0., 1000., 700.));
     }
 
     #[test]

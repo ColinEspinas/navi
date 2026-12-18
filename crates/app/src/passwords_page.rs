@@ -899,7 +899,7 @@ impl PasswordsPage {
 }
 
 impl Render for PasswordsPage {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Bitwarden's tool says where it stands without asking the user:
         // it is asked as the page opens. 1Password waits for its button.
         if !self.checked {
@@ -929,7 +929,7 @@ impl Render for PasswordsPage {
         children.push(self.list(&view, cx));
         children.push(self.saving(&view));
         children.push(self.dialog(&view).into_any_element());
-        built_in_page::column("passwords-page", children)
+        built_in_page::column(window, cx, "passwords-page", children)
     }
 }
 

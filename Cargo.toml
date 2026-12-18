@@ -53,12 +53,14 @@ unwrap_used = "warn"
 # child windows: the first lets the shell draw over a page, the second is what
 # shows where a page has not drawn yet.
 #
-# GPUI's Windows platform with one change, marked PATCHED in
-# vendor/gpui_platform_windows/src: its vsync thread asks a window to draw
+# GPUI's Windows platform with changes marked PATCHED in
+# vendor/gpui_platform_windows/src. Its vsync thread asks a window to draw
 # only when the window wants a frame, instead of at every vsync. Asked at
 # every vsync, an idle window woke the main thread as often as the display
 # refreshes, minimized too, for a few percent of a core with nothing to draw:
-# see docs/performance.md.
+# see docs/performance.md. And a key of the number row held with Ctrl or Alt
+# is named by its digit, as the engine names it from a page, so that Ctrl+1
+# is the same chord on AZERTY, where that key types `&`: see docs/keyboard.md.
 #
 # The sys crate of QuickJS, under the scripts of mods' views, trimmed to the
 # desktop targets and with one change, marked PATCHED in

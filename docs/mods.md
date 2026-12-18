@@ -255,9 +255,9 @@ sections, every entry at the top of `keys` is one.
 
 The commands:
 
-`new-tab`, `new-private-tab`, `new-private-window`, `close-tab`,
+`new-tab`, `new-private-tab`, `new-window`, `new-private-window`, `close-tab`,
 `reopen-closed-tab`, `next-tab`, `previous-tab`, `move-tab-earlier`,
-`move-tab-later`, `duplicate-tab`, `rename-tab`, `toggle-pinned`, `put-tab-to-sleep`,
+`move-tab-later`, `move-tab-to-new-window`, `duplicate-tab`, `rename-tab`, `toggle-pinned`, `put-tab-to-sleep`,
 `split-view`, `unsplit-view`,
 `edit-address`, `copy-address`, `print`, `find-in-page`, `find-next`,
 `find-previous`, `reader-view`, `restyle-site`, `capture-page`, `share-qr-code`, `toggle-sidebar`, `toggle-full-screen`, `back`, `forward`,
@@ -265,7 +265,7 @@ The commands:
 `open-dev-tools`, `view-source`, `toggle-blocking`, `show-blocking`,
 `show-site-settings`,
 `go-to-prompt`, `keep-peek`, `close-peek`, `summarize-peek`, `show-history`, `show-downloads`,
-`save-session`, `open-session`, `show-sessions`,
+`save-session`, `open-session`, `show-sessions`, `show-whats-new`,
 `fill-password`, `show-passwords`, `open-settings`, `show-commands`, `next-space`, `previous-space`, `new-space`,
 `rename-space`, `delete-space`, `restart-in-safe-mode`, and with arguments `open`, `select-tab`,
 `show-space`.

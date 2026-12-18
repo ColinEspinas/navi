@@ -39,7 +39,7 @@ pub enum Step {
     ProfileOpened,
     /// The engine runs.
     EngineStarted,
-    /// The main window's shell was made, with its session.
+    /// The shell of the window in front was made, with its session.
     WindowOpened,
     /// The window drew its first frame.
     FirstFrame,
@@ -54,7 +54,7 @@ impl Step {
         match self {
             Step::ProfileOpened => "the profile is open",
             Step::EngineStarted => "the engine started",
-            Step::WindowOpened => "the main window was made",
+            Step::WindowOpened => "the window was made",
             Step::FirstFrame => "the first frame was drawn",
             Step::SidebarReady => "the sidebar listed the tabs",
             Step::FirstPageLoaded => "the page in view loaded",

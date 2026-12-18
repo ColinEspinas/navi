@@ -5,10 +5,10 @@
 //! width.
 
 use crate::setting_row::SettingRow;
-use fndn::{Card, tokens};
+use fndn::{Card, ScrollArea, tokens};
 use gpui::{
-    AnyElement, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, ScrollHandle,
-    StatefulInteractiveElement as _, Styled as _, div, px,
+    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
+    ScrollHandle, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
 /// How wide the column is, at most, its margins included: fndn's settings
@@ -23,9 +23,25 @@ pub const COLUMN_MARGIN: f32 = tokens::SPACE_6;
 pub const CONTENT_WIDTH: f32 = COLUMN_WIDTH - 2. * COLUMN_MARGIN;
 
 /// The page: `children` one under the other in the column, the page
-/// scrolling when they are taller than it.
-pub fn column(id: impl Into<ElementId>, children: Vec<AnyElement>) -> impl IntoElement {
-    column_scrolled(id, ScrollHandle::new(), children)
+/// scrolling when they are taller than it, wherever the pointer is on it,
+/// with fndn's bar at the window's edge.
+///
+/// Where it is scrolled to is kept with `id` from one frame to the next:
+/// a handle made anew each frame would bring it back to its top.
+pub fn column(
+    window: &mut Window,
+    cx: &mut App,
+    id: impl Into<ElementId>,
+    children: Vec<AnyElement>,
+) -> impl IntoElement {
+    let id = id.into();
+    let scroll = window
+        .use_keyed_state(ElementId::from((id.clone(), "scroll")), cx, |_, _| {
+            ScrollHandle::new()
+        })
+        .read(cx)
+        .clone();
+    column_scrolled(id, scroll, children)
 }
 
 /// `column`, scrolled by `scroll`: a page that takes the reader back to
@@ -35,9 +51,8 @@ pub fn column_scrolled(
     scroll: ScrollHandle,
     children: Vec<AnyElement>,
 ) -> impl IntoElement {
-    div()
+    let page = div()
         .id(id)
-        .track_scroll(&scroll)
         .flex()
         .flex_col()
         .items_center()
@@ -57,7 +72,10 @@ pub fn column_scrolled(
                 .children(children),
         )
         // The control the keys go to is brought into view.
-        .child(fndn::focus::keep_in_view(&scroll))
+        .child(fndn::focus::keep_in_view(&scroll));
+    ScrollArea::element("page-scroll", page)
+        .tracking(&scroll)
+        .fill()
 }
 
 /// `card` with a row for each setting, a soft line between them.

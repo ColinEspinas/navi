@@ -238,10 +238,23 @@ impl CommandBar {
                 query.clone(),
                 format!("Search {}", engine.name),
             ),
-            Suggestion::SwitchToTab { title, url, .. } => (
+            Suggestion::SwitchToTab {
+                title,
+                url,
+                elsewhere,
+                ..
+            } => (
                 IconName::Browsers,
                 title.clone(),
-                format!("Switch to tab · {}", address::display(url)),
+                match elsewhere {
+                    true => format!("Other window · {}", address::display(url)),
+                    false => format!("Switch to tab · {}", address::display(url)),
+                },
+            ),
+            Suggestion::PutInSplit { title, url, .. } => (
+                IconName::Browsers,
+                title.clone(),
+                format!("Put in split view · {}", address::display(url)),
             ),
             Suggestion::Visited { title, url } => {
                 let shown = address::display(url).to_string();
@@ -257,7 +270,7 @@ impl CommandBar {
                 title.clone(),
                 format!("Recently closed · {}", address::display(url)),
             ),
-            Suggestion::Reopen(Closed::Window { label, spaces }) => (
+            Suggestion::Reopen(Closed::Window { label, spaces, .. }) => (
                 IconName::AppWindow,
                 label.clone(),
                 format!("Recently closed · {spaces}"),
@@ -362,7 +375,7 @@ fn command_icon(command: Command) -> IconName {
     match command {
         Command::NewTab => IconName::Plus,
         Command::NewPrivateTab => IconName::Detective,
-        Command::NewPrivateWindow => IconName::AppWindow,
+        Command::NewWindow | Command::NewPrivateWindow => IconName::AppWindow,
         Command::NewMiniWindow => IconName::Browsers,
         Command::OpenInSpace => IconName::ArrowsOutSimple,
         Command::AddWebPanel => IconName::SidebarSimple,
@@ -373,9 +386,11 @@ fn command_icon(command: Command) -> IconName {
         Command::RecentTab | Command::RecentTabBack => IconName::ClockCounterClockwise,
         Command::MoveTabEarlier => IconName::ArrowUp,
         Command::MoveTabLater => IconName::ArrowDown,
+        Command::MoveTabToNewWindow => IconName::ArrowSquareOut,
         Command::DuplicateTab => IconName::Copy,
         Command::RenameTab => IconName::PencilLine,
         Command::TogglePinned => IconName::PushPin,
+        Command::GroupTab => IconName::Stack,
         Command::ToggleFavorite => IconName::Star,
         Command::PutTabToSleep => IconName::Moon,
         Command::ToggleMuted => IconName::SpeakerSlash,
@@ -432,14 +447,17 @@ fn command_icon(command: Command) -> IconName {
         Command::ToggleChat => IconName::Sparkle,
         Command::ShowPrivacyReport => IconName::ChartBar,
         Command::RestartInSafeMode => IconName::Warning,
+        Command::Quit => IconName::SignOut,
         Command::RestyleSite => IconName::PaintBrush,
         Command::ReaderView => IconName::Article,
         Command::TranslatePage => IconName::Translate,
         Command::InstallSiteAsApp => IconName::Monitor,
+        Command::KeepSiteAwake => IconName::Sun,
         Command::ShowApps => IconName::Cube,
         Command::CapturePage => IconName::Camera,
         Command::ShareQrCode => IconName::ShareNetwork,
         Command::ShowWelcome => IconName::RocketLaunch,
+        Command::ShowWhatsNew => IconName::Star,
         Command::SaveSession | Command::OpenSession | Command::ShowSessions => {
             IconName::BookmarkSimple
         }

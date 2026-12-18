@@ -4,7 +4,8 @@
 //!
 //! A tile is fndn's outline toggle: the surface with its edge, the inset
 //! under the pointer, and the fill of the active tab's row while it is the
-//! tab in view. Its title is told by its tooltip. The tiles fill the
+//! tab in view. Its title is told by its tooltip, and what its page says is
+//! unread stands in its top right corner. The tiles fill the
 //! sidebar's width, as many to a row as are wide enough, and no more than
 //! there are favorites; folded to the rail, the sidebar has one to a row.
 //!
@@ -25,7 +26,8 @@ use crate::{
 };
 use browser_core::TabId;
 use fndn::{
-    ActiveTheme as _, Elevated as _, Icon, IconName, Tooltip, elevation,
+    ActiveTheme as _, Count, CountSize, CountVariant, Elevated as _, Icon, IconName, Tooltip,
+    elevation,
     motion::{self, Timing, mix},
     tokens,
 };
@@ -56,6 +58,11 @@ const MOST_IN_ROW: usize = 8;
 /// The room between tiles.
 const GAP: f32 = tokens::SPACE_2;
 const RADIUS: f32 = tokens::RADIUS_CONTROL;
+/// How far in from the tile's top right corner its unread count is.
+const UNREAD_INSET: f32 = 3.;
+/// How far in from the tile's top right corner its unread dot is: as far
+/// as the middle of a count would be.
+const DOT_INSET: f32 = 6.;
 /// What tells the favorites from the other things that take a carried tab:
 /// see [`tab_drag::taking`].
 const TAKER: u64 = 1 << 62;
@@ -234,12 +241,15 @@ fn tile(
                 .size(px(SITE_ICON))
                 .child(face.icon(SITE_ICON, window, cx)),
         )
+        .children(unread(face, width, cx))
         .elevated(px(RADIUS), edge(cx))
         // The sidebar clips what reaches past it: the ring is inside the
         // tile's edge.
         .when(face.keyed, |tile| {
             tile.child(crate::sidebar_keys::ring(RADIUS, cx))
         })
+        // A key's command about one tab acts on the tab under the pointer.
+        .child(crate::aimed_tab::mark(id))
         .active(|tile| tile.bg(lit))
         .on_hover(on_hover)
         .when(hinted, |tile| {
@@ -272,6 +282,33 @@ fn tile(
             }
         },
     )
+}
+
+/// What the favorite's page says is unread, in the top right corner of its
+/// tile `width` wide: fndn's boxed count, or in a tile too narrow for one
+/// (the rail, the strip), and for something new with no number, the dot.
+/// Faded while the favorite sleeps, as its icon is.
+fn unread(face: &TabFace, width: f32, cx: &App) -> Option<AnyElement> {
+    let mark = face.unread_mark()?;
+    let corner = |inset: f32| {
+        div()
+            .absolute()
+            .top(px(inset))
+            .right(px(inset))
+            .opacity(crate::tab_face::resting(mark.asleep))
+    };
+    Some(match mark.unread.badge().filter(|_| width >= LEAST_TILE) {
+        Some(count) => corner(UNREAD_INSET)
+            .child(
+                Count::new(count)
+                    .variant(CountVariant::Boxed)
+                    .size(CountSize::Sm),
+            )
+            .into_any_element(),
+        None => corner(DOT_INSET)
+            .child(crate::tab_face::unread_dot(cx))
+            .into_any_element(),
+    })
 }
 
 /// A favorite as it is carried under the pointer: its tile, lifted.

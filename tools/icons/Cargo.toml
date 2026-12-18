@@ -1,0 +1,14 @@
+[package]
+name = "icons"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Renders the app's icon files from their SVG sources."
+
+# Run by hand when the icon changes, not part of the browser's build:
+# `cargo run --manifest-path tools/icons/Cargo.toml`.
+[workspace]
+
+[dependencies]
+resvg = "0.49"

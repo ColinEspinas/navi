@@ -131,22 +131,29 @@ impl Chord {
         if systems.contains(&written.as_str()) {
             return Err(NotGivable::Systems);
         }
-        // The chords every program edits text with: given a command, they
-        // would no longer copy, paste or undo in a field or a page. A Mac
-        // redoes with Shift+Command+Z alone: its browsers show the history
-        // with Command+Y.
+        // Given a command, they would no longer copy, paste or undo in a
+        // field or a page.
+        if self.edits_text(keyboard) {
+            return Err(NotGivable::Edits);
+        }
+        Ok(())
+    }
+
+    /// Whether the chord is one every program edits text with at
+    /// `keyboard`: copy, cut, paste, select all, undo, redo. A Mac redoes
+    /// with Shift+Command+Z alone: its browsers show the history with
+    /// Command+Y. While a text field has the keys, these are the field's.
+    pub fn edits_text(&self, keyboard: Keyboard) -> bool {
         let (primary, redo) = match keyboard {
             Keyboard::Pc => ("ctrl-", ["ctrl-shift-z", "ctrl-y"].as_slice()),
             Keyboard::Mac => ("cmd-", ["shift-cmd-z"].as_slice()),
         };
-        let edits = ["c", "x", "v", "a", "z"]
+        let written = self.written();
+        ["c", "x", "v", "a", "z"]
             .iter()
             .map(|key| format!("{primary}{key}"))
-            .chain(redo.iter().map(|redo| redo.to_string()));
-        if edits.into_iter().any(|edit| edit == written) {
-            return Err(NotGivable::Edits);
-        }
-        Ok(())
+            .chain(redo.iter().map(|redo| redo.to_string()))
+            .any(|edit| edit == written)
     }
 
     /// The chord as shown to someone at `keyboard`, its keys joined by `+`:
@@ -175,6 +182,8 @@ impl Chord {
         match self.key.as_str() {
             "left" => shown.push('←'),
             "right" => shown.push('→'),
+            "up" => shown.push('↑'),
+            "down" => shown.push('↓'),
             "pageup" => shown.push_str("Page Up"),
             "pagedown" => shown.push_str("Page Down"),
             "escape" => shown.push_str("Esc"),
@@ -416,16 +425,19 @@ pub struct Keymap {
 }
 
 impl Keymap {
-    /// The keys the browser comes with. They follow what browsers have taught
-    /// people, and leave alone the chords that web applications rely on
-    /// (`ctrl-k`, `ctrl-b`, `ctrl-s`). The chords that find, the one that
+    /// The keys the browser comes with. They are Arc's where Arc has one,
+    /// and otherwise what other browsers have taught people (Search's,
+    /// Chrome's, Edge's), and leave alone the chords that web applications
+    /// rely on (`ctrl-k`, `ctrl-b`). The chords that find, the one that
     /// prints, the one that pins and the one that shows a page's source are
     /// the page's first: an editor in a page has its own way to find and to
-    /// print, and its own use for `ctrl-d` and `ctrl-u`. So are the two of
-    /// a peek: Escape closes what a page has open before it closes the peek
-    /// the page is in, and a page that opens a file with `ctrl-o` keeps it.
-    /// So are the chords that duplicate a tab, go from space to space, fill
-    /// a password and mute a tab: chat applications, code editors and word
+    /// print, and its own use for `ctrl-d` and `ctrl-u`. So is Arc's chord
+    /// that folds the sidebar, `ctrl-s`: a page that saves with it keeps
+    /// it. So are the two of a peek: Escape closes what a page has open
+    /// before it closes the peek the page is in, and a page that opens a
+    /// file with `ctrl-o` keeps it. So are the chords that duplicate a tab,
+    /// go from tab to tab and from space to space with the arrows, fill a
+    /// password and mute a tab: chat applications, code editors and word
     /// processors in pages use them too, and calls mute the microphone with
     /// the last.
     ///
@@ -433,8 +445,10 @@ impl Keymap {
     /// with Command, and without the function keys, which are the system's
     /// there. `ctrl-alt` is AltGr on a PC and gives no command there, so
     /// what a Mac gives with Control and Option a PC gives with Alt and
-    /// Shift. Stop has no key on a PC: Escape, its key in other browsers,
-    /// closes the peek.
+    /// Shift, and Arc's `ctrl-alt` arrows are `alt-shift` ones. Stop has no
+    /// key on a PC: Escape, its key in other browsers, closes the peek. Arc
+    /// has no Little Arc on a PC, and its key there would hold `ctrl-alt`:
+    /// the mini window has a key on a Mac alone.
     pub fn standard() -> Self {
         Self::standard_for(Keyboard::here())
     }
@@ -450,12 +464,14 @@ impl Keymap {
     fn standard_mac() -> Self {
         let mut keymap = Self::default();
         keymap.bind_all(MAC_KEYS);
-        for position in 1..=8u8 {
-            let chord = Chord::primary(position.to_string(), Keyboard::Mac);
-            keymap.bind(chord, Command::SelectTab(position));
-        }
+        keymap.bind_places(Keyboard::Mac);
         // The same chords as at another keyboard, as a Mac has them.
         keymap.page_first = [
+            "cmd-s",
+            "cmd-alt-down",
+            "cmd-alt-up",
+            "cmd-alt-right",
+            "cmd-alt-left",
             "cmd-d",
             "cmd-p",
             "cmd-alt-u",
@@ -481,11 +497,11 @@ impl Keymap {
     fn standard_pc() -> Self {
         let mut keymap = Self::default();
         keymap.bind_all(PC_KEYS);
-        for position in 1..=8u8 {
-            let chord = Chord::new(position.to_string(), true, false, false);
-            keymap.bind(chord, Command::SelectTab(position));
-        }
+        keymap.bind_places(Keyboard::Pc);
         keymap.page_first = vec![
+            Chord::new("s", true, false, false),
+            Chord::new("down", false, true, true),
+            Chord::new("up", false, true, true),
             Chord::new("d", true, false, false),
             Chord::new("p", true, false, false),
             Chord::new("u", true, false, false),
@@ -504,6 +520,25 @@ impl Keymap {
             Chord::new("o", true, true, false),
         ];
         keymap
+    }
+
+    /// The keys that go to a tab or a space by its place, as Arc has them:
+    /// the first eight tabs with the key commands are given with and a
+    /// digit (the ninth is the last tab's, in the lists), the first nine
+    /// spaces with Control and a digit on a Mac, Alt and a digit at a PC.
+    fn bind_places(&mut self, keyboard: Keyboard) {
+        for position in 1..=8u8 {
+            let chord = Chord::primary(position.to_string(), keyboard);
+            self.bind(chord, Command::SelectTab(position));
+        }
+        for position in 1..=PLACED_SPACES {
+            let digit = position.to_string();
+            let chord = match keyboard {
+                Keyboard::Mac => Chord::new(digit, true, false, false),
+                Keyboard::Pc => Chord::new(digit, false, false, true),
+            };
+            self.bind(chord, Invocation::ShowSpace(position));
+        }
     }
 
     fn bind_all(&mut self, bindings: &[(&str, Command)]) {
@@ -697,28 +732,39 @@ impl Keymap {
     }
 }
 
-/// The keys a Mac comes with, but those that go to a tab by its place.
+/// How many spaces have a key that goes to them by their place.
+const PLACED_SPACES: u8 = 9;
+
+/// The keys a Mac comes with, but those that go to a tab or a space by its
+/// place.
 const MAC_KEYS: &[(&str, Command)] = &[
     ("cmd-t", Command::NewTab),
     ("cmd-shift-n", Command::NewPrivateTab),
+    ("cmd-n", Command::NewWindow),
     ("alt-shift-cmd-n", Command::NewPrivateWindow),
     ("cmd-w", Command::CloseTab),
     ("cmd-shift-t", Command::ReopenClosedTab),
     ("ctrl-tab", Command::RecentTab),
-    ("cmd-alt-right", Command::NextTab),
+    // Arc's: the tabs go down the sidebar, the spaces across it.
+    ("cmd-alt-down", Command::NextTab),
     ("ctrl-pagedown", Command::NextTab),
     ("ctrl-shift-tab", Command::RecentTabBack),
-    ("cmd-alt-left", Command::PreviousTab),
+    ("cmd-alt-up", Command::PreviousTab),
     ("ctrl-pageup", Command::PreviousTab),
     ("ctrl-shift-pageup", Command::MoveTabEarlier),
     ("ctrl-shift-pagedown", Command::MoveTabLater),
     ("cmd-shift-k", Command::DuplicateTab),
     ("cmd-d", Command::TogglePinned),
     ("cmd-shift-m", Command::ToggleMuted),
+    ("ctrl-alt-p", Command::PictureInPicture),
     ("ctrl-alt-v", Command::SplitView),
     ("ctrl-alt-u", Command::UnsplitView),
+    ("cmd-alt-right", Command::NextSpace),
     ("ctrl-alt-right", Command::NextSpace),
+    ("cmd-alt-left", Command::PreviousSpace),
     ("ctrl-alt-left", Command::PreviousSpace),
+    // Arc's Little Arc.
+    ("cmd-alt-n", Command::NewMiniWindow),
     ("cmd-9", Command::SelectLastTab),
     ("cmd-l", Command::EditAddress),
     ("cmd-shift-c", Command::CopyAddress),
@@ -727,6 +773,8 @@ const MAC_KEYS: &[(&str, Command)] = &[
     ("cmd-f", Command::FindInPage),
     ("cmd-g", Command::FindNext),
     ("cmd-shift-g", Command::FindPrevious),
+    // Arc's, Search's and Helium's.
+    ("cmd-s", Command::ToggleSidebar),
     ("cmd-shift-b", Command::ToggleSidebar),
     ("cmd-alt-s", Command::FocusSidebar),
     ("cmd-alt-]", Command::FocusNextArea),
@@ -745,7 +793,7 @@ const MAC_KEYS: &[(&str, Command)] = &[
     ("cmd-shift-p", Command::ShowCommands),
     ("cmd-y", Command::ShowHistory),
     ("cmd-shift-backspace", Command::ClearBrowsingData),
-    ("cmd-shift-j", Command::ShowDownloads),
+    ("cmd-alt-l", Command::ShowDownloads),
     ("ctrl-shift-a", Command::GoToPrompt),
     ("cmd-,", Command::OpenSettings),
     ("cmd-shift-l", Command::FillPassword),
@@ -756,24 +804,30 @@ const MAC_KEYS: &[(&str, Command)] = &[
     ("cmd-o", Command::KeepPeek),
 ];
 
-/// The keys any other keyboard comes with, but those that go to a tab by
-/// its place.
+/// The keys any other keyboard comes with, but those that go to a tab or a
+/// space by its place.
 const PC_KEYS: &[(&str, Command)] = &[
     ("ctrl-t", Command::NewTab),
     ("ctrl-shift-n", Command::NewPrivateTab),
+    ("ctrl-n", Command::NewWindow),
+    ("ctrl-shift-q", Command::Quit),
     ("alt-shift-n", Command::NewPrivateWindow),
     ("ctrl-w", Command::CloseTab),
     ("ctrl-f4", Command::CloseTab),
     ("ctrl-shift-t", Command::ReopenClosedTab),
     ("ctrl-tab", Command::RecentTab),
     ("ctrl-pagedown", Command::NextTab),
+    // Arc's `ctrl-alt` arrows, given as the spaces' are at a PC.
+    ("alt-shift-down", Command::NextTab),
     ("ctrl-shift-tab", Command::RecentTabBack),
     ("ctrl-pageup", Command::PreviousTab),
+    ("alt-shift-up", Command::PreviousTab),
     ("ctrl-shift-pageup", Command::MoveTabEarlier),
     ("ctrl-shift-pagedown", Command::MoveTabLater),
     ("ctrl-shift-k", Command::DuplicateTab),
     ("ctrl-d", Command::TogglePinned),
     ("ctrl-shift-m", Command::ToggleMuted),
+    ("alt-shift-p", Command::PictureInPicture),
     ("alt-shift-v", Command::SplitView),
     ("alt-shift-u", Command::UnsplitView),
     ("alt-shift-right", Command::NextSpace),
@@ -791,6 +845,8 @@ const PC_KEYS: &[(&str, Command)] = &[
     ("shift-f3", Command::FindPrevious),
     ("ctrl-g", Command::FindNext),
     ("ctrl-shift-g", Command::FindPrevious),
+    // Arc's. A page that saves with it keeps it.
+    ("ctrl-s", Command::ToggleSidebar),
     ("ctrl-shift-b", Command::ToggleSidebar),
     // As Chrome goes to its toolbar.
     ("alt-shift-t", Command::FocusSidebar),
@@ -1209,15 +1265,20 @@ mod tests {
             Some(Command::RecentTab)
         );
         // Every command with keys at one keyboard has some at the other,
-        // but stop: Escape, its key at a PC, closes the peek there.
+        // but stop, as Escape, its key at a PC, closes the peek there, and
+        // the mini window, Arc's Little Arc, which has none at a PC, and
+        // quitting, whose key is the menu bar's on a Mac.
         for (keymap, other) in [(&pc, &mac), (&mac, &pc)] {
             for bound in keymap.chords() {
-                let command = keymap.command_for(bound).expect("a bound chord");
-                if command == Command::Stop {
+                let command = keymap.action_for(bound, &[]).expect("a bound chord");
+                if [Command::Stop, Command::NewMiniWindow, Command::Quit]
+                    .map(Invocation::from)
+                    .contains(command)
+                {
                     continue;
                 }
                 assert!(
-                    other.chord_for(command).is_some(),
+                    other.chord_for(command.clone()).is_some(),
                     "{command:?} has no keys"
                 );
             }
@@ -1313,6 +1374,19 @@ mod tests {
     }
 
     #[test]
+    fn a_new_window_has_the_chord_every_browser_gives_it() {
+        let (pc, mac) = (
+            Keymap::standard_for(Keyboard::Pc),
+            Keymap::standard_for(Keyboard::Mac),
+        );
+        let new = chord("ctrl-n");
+        assert_eq!(pc.command_for(&new), Some(Command::NewWindow));
+        assert_eq!(mac.command_for(&chord("cmd-n")), Some(Command::NewWindow));
+        // No page takes it: it is the browser's, as in other browsers.
+        assert!(pc.page_first().all(|chord| *chord != new));
+    }
+
+    #[test]
     fn the_chord_that_pins_is_the_page_s_first() {
         let keymap = Keymap::standard_for(Keyboard::Pc);
         let pin = chord("ctrl-d");
@@ -1363,10 +1437,11 @@ mod tests {
 
     /// The commands the browser comes with no key for, at either keyboard:
     /// rare ones, ones that delete, and ones no browser has taught a key
-    /// for. Stop has one on a Mac alone.
+    /// for. Stop and the mini window have one on a Mac alone.
     const KEYLESS: &[Command] = &[
+        // Chrome has none for it, nor Arc.
+        Command::MoveTabToNewWindow,
         Command::PutTabToSleep,
-        Command::PictureInPicture,
         Command::ToggleBlocking,
         Command::ShowBlocking,
         Command::ShowSiteSettings,
@@ -1381,12 +1456,9 @@ mod tests {
         Command::ShowMods,
         Command::AddMod,
         Command::ShowPrivacyReport,
-        // The downloads panel has the key browsers teach for downloads.
+        // "Downloads" has the key browsers teach for them.
         Command::ShowAllDownloads,
         Command::RestartInSafeMode,
-        // Arc's for its Little Arc holds Ctrl and Alt at a PC, which type
-        // letters on many keyboards; a mod can give it one.
-        Command::NewMiniWindow,
         // Vivaldi and Edge have none.
         Command::AddWebPanel,
         // Arc has none for these.
@@ -1401,10 +1473,14 @@ mod tests {
         // Chrome and Edge have none.
         Command::InstallSiteAsApp,
         Command::ShowApps,
+        // A choice made for a site now and then, as in its site settings.
+        Command::KeepSiteAwake,
         // Chrome and Edge have none for this one.
         Command::ShareQrCode,
         // Seen once, on a new profile.
         Command::ShowWelcome,
+        // Shown from the notice of an update.
+        Command::ShowWhatsNew,
         // Off until the user turns summaries on; the peek's head has its
         // button.
         Command::SummarizePeek,
@@ -1417,6 +1493,8 @@ mod tests {
         Command::NewNote,
         Command::AddPageToNotes,
         Command::ExportNotes,
+        // Chrome and Edge have none for a new group.
+        Command::GroupTab,
     ];
 
     #[test]
@@ -1424,8 +1502,14 @@ mod tests {
         for keyboard in [Keyboard::Pc, Keyboard::Mac] {
             let keymap = Keymap::standard_for(keyboard);
             for &command in Command::LISTED {
+                // Arc has no Little Arc on a PC, and its key would hold
+                // Ctrl and Alt there, which type letters on many keyboards.
+                let mac_only = [Command::Stop, Command::NewMiniWindow];
+                // A Mac quits from its menu bar, which has the key.
+                let pc_only = [Command::Quit];
                 let keyless = KEYLESS.contains(&command)
-                    || (command == Command::Stop && keyboard == Keyboard::Pc);
+                    || (mac_only.contains(&command) && keyboard == Keyboard::Pc)
+                    || (pc_only.contains(&command) && keyboard == Keyboard::Mac);
                 assert_eq!(
                     keymap.chord_for(command).is_none(),
                     keyless,
@@ -1445,7 +1529,11 @@ mod tests {
             for (text, _) in keys {
                 assert!(seen.insert(chord(text)), "{text} is bound twice");
             }
-            assert_eq!(keymap.chords().count(), keys.len() + 8);
+            // Eight tabs and nine spaces by their place.
+            assert_eq!(
+                keymap.chords().count(),
+                keys.len() + 8 + usize::from(PLACED_SPACES)
+            );
             for chord in keymap.chords() {
                 // Escape closes a peek, as it closes anything a page opens.
                 if chord.written() != "escape" {
@@ -1460,6 +1548,18 @@ mod tests {
     }
 
     #[test]
+    fn the_chords_that_edit_text_are_known_at_each_keyboard() {
+        for text in ["ctrl-c", "ctrl-x", "ctrl-v", "ctrl-a", "ctrl-z", "ctrl-y"] {
+            assert!(chord(text).edits_text(Keyboard::Pc), "{text}");
+        }
+        assert!(chord("ctrl-shift-z").edits_text(Keyboard::Pc));
+        assert!(!chord("ctrl-shift-t").edits_text(Keyboard::Pc));
+        assert!(!chord("ctrl-z").edits_text(Keyboard::Mac));
+        assert!(chord("shift-cmd-z").edits_text(Keyboard::Mac));
+        assert!(!chord("cmd-y").edits_text(Keyboard::Mac));
+    }
+
+    #[test]
     fn the_spaces_and_the_split_are_given_with_alt_and_shift_at_a_pc() {
         let (pc, mac) = (
             Keymap::standard_for(Keyboard::Pc),
@@ -1471,19 +1571,143 @@ mod tests {
             (Command::SplitView, "alt-shift-v", "ctrl-alt-v"),
             (Command::UnsplitView, "alt-shift-u", "ctrl-alt-u"),
             (Command::NewPrivateWindow, "alt-shift-n", "alt-shift-cmd-n"),
+            (Command::PictureInPicture, "alt-shift-p", "ctrl-alt-p"),
         ] {
             assert_eq!(pc.command_for(&chord(at_pc)), Some(command), "{at_pc}");
             assert_eq!(mac.command_for(&chord(at_mac)), Some(command), "{at_mac}");
         }
-        // Stop is Safari's and Arc's key at a Mac.
+        // Stop is Safari's and Arc's key at a Mac, and so is Arc's Little
+        // Arc's for the mini window.
         assert_eq!(mac.command_for(&chord("cmd-.")), Some(Command::Stop));
+        assert_eq!(
+            mac.command_for(&chord("cmd-alt-n")),
+            Some(Command::NewMiniWindow)
+        );
+        assert_eq!(pc.chord_for(Command::NewMiniWindow), None);
     }
 
     #[test]
     fn chords_that_web_applications_use_are_left_to_the_page() {
         let keymap = Keymap::standard_for(Keyboard::Pc);
-        for text in ["ctrl-k", "ctrl-b", "ctrl-s"] {
+        for text in ["ctrl-k", "ctrl-b"] {
             assert_eq!(keymap.command_for(&chord(text)), None, "{text} is taken");
+        }
+        // The chords every program edits with, and the one that pastes
+        // without the formatting, are no command's.
+        for text in [
+            "ctrl-shift-v",
+            "ctrl-a",
+            "ctrl-c",
+            "ctrl-v",
+            "ctrl-x",
+            "ctrl-y",
+        ] {
+            assert_eq!(keymap.command_for(&chord(text)), None, "{text} is taken");
+        }
+        assert_eq!(
+            keymap.command_for(&chord("ctrl-z")),
+            None,
+            "ctrl-z is taken"
+        );
+    }
+
+    #[test]
+    fn the_sidebar_folds_with_arc_s_chord_which_a_page_that_saves_keeps() {
+        for (keyboard, text, shown) in [
+            (Keyboard::Pc, "ctrl-s", "Ctrl+S"),
+            (Keyboard::Mac, "cmd-s", "⌘+S"),
+        ] {
+            let keymap = Keymap::standard_for(keyboard);
+            let fold = chord(text);
+            assert_eq!(keymap.command_for(&fold), Some(Command::ToggleSidebar));
+            assert!(keymap.page_first().any(|first| *first == fold));
+            assert!(keymap.reserved().all(|reserved| *reserved != fold));
+            let first = keymap.chord_for(Command::ToggleSidebar);
+            assert_eq!(
+                first.map(|chord| chord.shown(keyboard)).as_deref(),
+                Some(shown)
+            );
+        }
+        // Chrome's, which shows its bookmarks bar, folds it too.
+        let pc = Keymap::standard_for(Keyboard::Pc);
+        assert_eq!(
+            pc.command_for(&chord("ctrl-shift-b")),
+            Some(Command::ToggleSidebar)
+        );
+    }
+
+    #[test]
+    fn spaces_are_gone_to_by_their_place_as_in_arc() {
+        let (pc, mac) = (
+            Keymap::standard_for(Keyboard::Pc),
+            Keymap::standard_for(Keyboard::Mac),
+        );
+        for position in 1..=9u8 {
+            let space = Invocation::ShowSpace(position);
+            let at_pc = chord(&format!("alt-{position}"));
+            let at_mac = chord(&format!("ctrl-{position}"));
+            assert_eq!(pc.action_for(&at_pc, &[]), Some(&space), "{at_pc:?}");
+            assert_eq!(mac.action_for(&at_mac, &[]), Some(&space), "{at_mac:?}");
+            // No page takes them before the browser.
+            assert!(pc.reserved().any(|reserved| *reserved == at_pc));
+        }
+        // The tabs keep the key commands are given with.
+        assert_eq!(
+            pc.command_for(&chord("ctrl-1")),
+            Some(Command::SelectTab(1))
+        );
+        assert_eq!(
+            mac.command_for(&chord("cmd-1")),
+            Some(Command::SelectTab(1))
+        );
+        assert_eq!(pc.action_for(&chord("alt-0"), &[]), None);
+    }
+
+    #[test]
+    fn the_tabs_go_down_and_the_spaces_across_as_in_arc() {
+        let (pc, mac) = (
+            Keymap::standard_for(Keyboard::Pc),
+            Keymap::standard_for(Keyboard::Mac),
+        );
+        for (command, at_pc, at_mac) in [
+            (Command::NextTab, "alt-shift-down", "cmd-alt-down"),
+            (Command::PreviousTab, "alt-shift-up", "cmd-alt-up"),
+            (Command::NextSpace, "alt-shift-right", "cmd-alt-right"),
+            (Command::PreviousSpace, "alt-shift-left", "cmd-alt-left"),
+        ] {
+            for (keymap, text) in [(&pc, at_pc), (&mac, at_mac)] {
+                let arrow = chord(text);
+                assert_eq!(keymap.command_for(&arrow), Some(command), "{text}");
+                // An editor in a page moves lines with them: it keeps them.
+                assert!(keymap.page_first().any(|first| *first == arrow), "{text}");
+            }
+        }
+        assert_eq!(chord("alt-shift-down").shown(Keyboard::Pc), "Alt+Shift+↓");
+        assert_eq!(chord("cmd-alt-up").shown(Keyboard::Mac), "⌥+⌘+↑");
+        // The keys that go from tab to tab elsewhere still do.
+        assert_eq!(
+            mac.command_for(&chord("ctrl-pagedown")),
+            Some(Command::NextTab)
+        );
+        assert_eq!(
+            mac.command_for(&chord("ctrl-tab")),
+            Some(Command::RecentTab)
+        );
+    }
+
+    #[test]
+    fn no_standard_chord_types_with_altgr_or_hides_shift_on_a_mac() {
+        // Ctrl and Alt together are AltGr at a PC: on AZERTY and QWERTZ they
+        // type `@`, `€`, `[`, `{` and more.
+        for chord in Keymap::standard_for(Keyboard::Pc).chords() {
+            assert!(!(chord.ctrl && chord.alt), "{chord:?} types with AltGr");
+            assert!(!chord.cmd, "{chord:?} holds the Windows key");
+        }
+        // On a Mac's AZERTY a digit is typed with Shift: Command, Shift and
+        // a digit cannot be told from Command and the digit there.
+        for chord in Keymap::standard_for(Keyboard::Mac).chords() {
+            let digit = chord.key.chars().all(|key| key.is_ascii_digit());
+            assert!(!(digit && chord.shift), "{chord:?}");
         }
     }
 
@@ -1527,6 +1751,7 @@ mod tests {
                 .reserved()
                 .any(|reserved| *reserved == chord("ctrl-t"))
         );
+        // Every chord is one or the other.
         assert_eq!(
             keymap.reserved().count() + keymap.page_first().count(),
             keymap.chords().count()
@@ -1613,7 +1838,7 @@ mod tests {
         keymap.rebind_in(KeyContext::Page, chord("ctrl-w"), None);
         keymap.rebind_in(
             KeyContext::CommandBar,
-            chord("alt-1"),
+            chord("alt-0"),
             Some(Invocation::Open("https://a.example/".into())),
         );
         keymap.rebind_in(
@@ -1633,20 +1858,20 @@ mod tests {
                 .reserved()
                 .all(|reserved| *reserved != chord("ctrl-w"))
         );
-        // Alt+1 does something only while the command bar is open, and no
+        // Alt+0 does something only while the command bar is open, and no
         // page loses it.
-        assert_eq!(keymap.action_for(&chord("alt-1"), &[]), None);
+        assert_eq!(keymap.action_for(&chord("alt-0"), &[]), None);
         assert!(
             keymap
-                .action_for(&chord("alt-1"), &[KeyContext::CommandBar])
+                .action_for(&chord("alt-0"), &[KeyContext::CommandBar])
                 .is_some()
         );
         assert!(
             keymap
                 .reserved()
-                .all(|reserved| *reserved != chord("alt-1"))
+                .all(|reserved| *reserved != chord("alt-0"))
         );
-        assert!(keymap.page_first().all(|first| *first != chord("alt-1")));
+        assert!(keymap.page_first().all(|first| *first != chord("alt-0")));
         // Ctrl+K keeps a peek, but a page that is none keeps it first.
         assert_eq!(
             keymap.action_for(&chord("ctrl-k"), &[KeyContext::Peek, KeyContext::Page]),

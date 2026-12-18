@@ -40,7 +40,7 @@ use crate::{
     window_controls,
 };
 use browser_core::{
-    Command, Downloads, History, Keymap, Permissions, Settings, TabId, TabIds,
+    Command, Downloads, History, Keymap, Permissions, Session, Settings, TabId, TabIds,
     address::{self, Search},
     archive::Archive,
     downloads::{DownloadId, DownloadState},
@@ -48,13 +48,14 @@ use browser_core::{
     links_from_apps::LinksFromApps,
     mods::ViewPlace,
     permissions::{self, Decision, Permission},
+    session::WindowPlacement,
     site_settings::{SiteChoices, SiteSettings},
     web_apps::{self, AppId, InstalledApp, InstalledApps},
 };
 use engine::{DialogAnswer, Engine, FetchError, FetchId, HostWindow, PageEvent, PermissionAnswer};
 use gpui::{
     App, AppContext as _, Bounds, Context, Entity, EntityId, EventEmitter, Global, Image,
-    ImageFormat, TaskExt as _, TitlebarOptions, WindowBackgroundAppearance, WindowBounds,
+    ImageFormat, Task, TaskExt as _, TitlebarOptions, WindowBackgroundAppearance, WindowBounds,
     WindowHandle, WindowId, WindowOptions, px, size,
 };
 use std::{
@@ -68,7 +69,12 @@ use std::{
 mod clearing;
 mod helping;
 mod put_aside;
+mod windows;
+
 pub use clearing::cleared;
+pub use windows::{
+    MoveTo, NewWindowAt, claim, move_tabs, open_new_window, open_saved_windows, publish, reveal_tab,
+};
 
 /// How long the browser waits, as it quits, for the icons of sites to be
 /// written or deleted.
@@ -110,13 +116,15 @@ pub enum BrowserEvent {
 /// What a window of the browser is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WindowKind {
-    /// The window whose session is kept: see [`Browser::main_window`].
-    Main,
+    /// A window of the spaces, the pinned tabs and the favorites, which
+    /// every such window shares, with tabs of its own: its session is kept.
+    /// See [`Browser::front_window`].
+    Normal,
     /// Every tab of it is private, and nothing of it is kept.
     Private,
     /// A small window on one page, for a link another program handed
-    /// over: nothing of it is kept, and its page goes to the main window
-    /// when the user asks.
+    /// over: nothing of it is kept, and its page goes to the window in
+    /// front when the user asks.
     Mini,
     /// The window of an installed app: as a mini window, on the app's
     /// pages, and kept apart by the system's taskbar.
@@ -128,6 +136,17 @@ pub enum WindowKind {
 struct OpenWindow {
     handle: WindowHandle<Shell>,
     kind: WindowKind,
+    /// When it last came to the front: see [`Browser::front_window`].
+    front: u64,
+}
+
+/// A normal window as it was left, to open again so.
+pub struct Restored {
+    pub session: Session,
+    pub placement: Option<WindowPlacement>,
+    /// It is the one in front as the browser starts: it welcomes a new
+    /// profile, and tells of an update.
+    pub greets: bool,
 }
 
 /// Where the engine is to look up names, as the settings choose.
@@ -211,6 +230,8 @@ pub struct Browser {
     tab_ids: TabIds,
     /// The windows open, the first opened first.
     windows: Vec<OpenWindow>,
+    /// The normal windows together: what they share, and who holds what.
+    together: windows::Together,
     /// The pages of private tabs, by the window they are in: the blocker
     /// is told all of them at once.
     private_pages: HashMap<WindowId, HashSet<engine::PageId>>,
@@ -358,6 +379,7 @@ impl Browser {
             is_default_browser: crate::default_browser::is_default(),
             tab_ids: TabIds::new(),
             windows: Vec::new(),
+            together: windows::Together::default(),
             private_pages: HashMap::new(),
             held_keys: HashMap::new(),
             held_form_keys: HashMap::new(),
@@ -1045,7 +1067,12 @@ impl Browser {
         let Some(by) = self.notifications.clicked(key) else {
             return;
         };
-        for handle in self.windows() {
+        // The window that holds the page first: a pinned tab is in each.
+        let holder = self
+            .windows()
+            .into_iter()
+            .find(|handle| handle.read(cx).is_ok_and(|shell| shell.has_page_of(by.tab)));
+        for handle in holder.into_iter().chain(self.windows()) {
             let shown = handle
                 .update(cx, |shell, window, cx| shell.reveal_tab(by.tab, window, cx))
                 .unwrap_or(false);
@@ -1417,17 +1444,25 @@ impl Browser {
     /// they are asked about their downloads again the next time.
     pub fn stay(&mut self) {
         self.quitting = false;
+        self.forget_closed_windows();
         self.restart_to_update = false;
         self.restart_in_safe_mode = None;
         self.downloads_agreed = false;
     }
 
-    /// A window opened.
+    /// A window opened: it is the one in front.
     pub fn window_opened(&mut self, handle: WindowHandle<Shell>, kind: WindowKind) {
-        self.windows.push(OpenWindow { handle, kind });
+        let front = self.together.next_front();
+        self.windows.push(OpenWindow {
+            handle,
+            kind,
+            front,
+        });
     }
 
-    /// A window is closing: once it is the last one, the browser ends.
+    /// A window is closing: once it is the last one, the browser ends. A
+    /// normal window that closes while the browser runs on is saved no
+    /// more; as it quits, every one is kept as open.
     pub fn window_closing(&mut self, handle: WindowHandle<Shell>, cx: &mut Context<Self>) {
         self.windows.retain(|open| open.handle != handle);
         self.private_pages.remove(&handle.window_id());
@@ -1437,6 +1472,9 @@ impl Browser {
         if self.windows.is_empty() {
             self.ended = true;
             self.ending(cx);
+        } else if !self.quitting {
+            self.forget_window(handle.window_id());
+            self.write_session();
         }
     }
 
@@ -1453,14 +1491,6 @@ impl Browser {
     /// The windows open, the first opened first.
     fn windows(&self) -> Vec<WindowHandle<Shell>> {
         self.windows.iter().map(|open| open.handle).collect()
-    }
-
-    /// The main window, while it is open: the one whose tabs are kept.
-    pub fn main_window(&self) -> Option<WindowHandle<Shell>> {
-        self.windows
-            .iter()
-            .find(|open| open.kind == WindowKind::Main)
-            .map(|open| open.handle)
     }
 
     /// The windows of the app `id`, the first opened first.
@@ -1604,10 +1634,10 @@ pub enum Begun {
     TakenUp,
 }
 
-/// Starts the browser, with its main window. `launch` is what it was started
-/// with: the addresses among it open in tabs of their own. Started for an
-/// installed app, `app`, it opens that app's window alone, and the main
-/// window once it is asked for.
+/// Starts the browser, with its windows as they were left. `launch` is what
+/// it was started with: the addresses among it open in tabs of their own,
+/// in the window in front. Started for an installed app, `app`, it opens
+/// that app's window alone, and the others once one is asked for.
 pub fn start(
     engine: Rc<Engine>,
     opened: Opened,
@@ -1626,9 +1656,24 @@ pub fn start(
     });
     match app.filter(|id| browser.read(cx).apps().get(*id).is_some()) {
         Some(id) => open_window(&browser, WindowKind::App(id), Vec::new(), cx),
-        None => open_window(&browser, WindowKind::Main, launch, cx),
+        None => open_saved_windows(&browser, launch, cx),
     }
     browser
+}
+
+/// Opens a normal window on `launch`, where the user asked for one with
+/// none open: the one closed last comes back, or, the browser having
+/// started for an app, the windows as they were left.
+pub fn open_normal_window(browser: &Entity<Browser>, launch: Vec<String>, cx: &mut App) {
+    if !browser.read(cx).opened_saved_windows() {
+        return open_saved_windows(browser, launch, cx);
+    }
+    if let Err(launch) = Browser::reopen_closed_window(browser, 0, launch, cx) {
+        open_new_window(browser, None, cx);
+        if !launch.is_empty() {
+            open_in_front_window(browser, launch, cx);
+        }
+    }
 }
 
 /// How big a mini window opens: room for a page to be read, and small
@@ -1637,11 +1682,23 @@ const MINI_WINDOW: (f32, f32) = (900., 650.);
 /// How big the window of an installed app opens: as a program's.
 const APP_WINDOW: (f32, f32) = (1100., 760.);
 
-/// Opens a window: the main window, a private one, or a mini window.
+/// Opens a window: a normal window, a private one, or a mini window.
 /// `launch` is what it opens on, as the browser is started with it.
 pub fn open_window(browser: &Entity<Browser>, kind: WindowKind, launch: Vec<String>, cx: &mut App) {
+    open_window_with(browser, kind, launch, None, cx).detach_and_log_err(cx);
+}
+
+/// Opens a window, a normal or a private one as it was left when
+/// `restored` says how. The window is there once the task is done.
+fn open_window_with(
+    browser: &Entity<Browser>,
+    kind: WindowKind,
+    launch: Vec<String>,
+    restored: Option<Restored>,
+    cx: &mut App,
+) -> Task<anyhow::Result<WindowHandle<Shell>>> {
     // A mini window opens in the middle of the screen the user is at:
-    // the one of the window in front, or of the main window.
+    // the one of the window in front, or of the normal window in front.
     let mut display = None;
     let (bounds, least) = match kind {
         WindowKind::Mini | WindowKind::App(_) => {
@@ -1651,7 +1708,7 @@ pub fn open_window(browser: &Entity<Browser>, kind: WindowKind, launch: Vec<Stri
             };
             let front = cx
                 .active_window()
-                .or_else(|| browser.read(cx).main_window().map(|handle| handle.into()));
+                .or_else(|| browser.read(cx).front_window().map(|handle| handle.into()));
             let display = front.and_then(|front| {
                 front
                     .update(cx, |_, window, cx| {
@@ -1665,11 +1722,14 @@ pub fn open_window(browser: &Entity<Browser>, kind: WindowKind, launch: Vec<Stri
                 size(px(360.), px(280.)),
             )
         }
-        // The main window opens where it was left.
+        // A normal window opens where it was left.
         _ => {
             let (usual, least) = (size(px(1280.), px(820.)), size(px(480.), px(360.)));
-            let placement = match kind {
-                WindowKind::Main => browser.read(cx).profile().window_placement(),
+            let placement = match (kind, &restored) {
+                (WindowKind::Normal | WindowKind::Private, Some(restored)) => {
+                    restored.placement.clone()
+                }
+                (WindowKind::Normal, None) => browser.read(cx).profile().window_placement(),
                 _ => None,
             };
             let (bounds, on) = crate::window_placement::opening(placement, usual, least, cx);
@@ -1696,7 +1756,7 @@ pub fn open_window(browser: &Entity<Browser>, kind: WindowKind, launch: Vec<Stri
     };
     let browser = browser.clone();
     cx.open_window(options, move |window, cx| {
-        if let WindowKind::Main = kind {
+        if let WindowKind::Normal = kind {
             crate::window_placement::keep_size(window, bounds);
         }
         let host = HostWindow::of(window).expect("the window has a handle of its system");
@@ -1704,14 +1764,14 @@ pub fn open_window(browser: &Entity<Browser>, kind: WindowKind, launch: Vec<Stri
         if let WindowKind::App(id) = kind {
             mark_app_window(&browser, id, window, cx);
         }
-        let shell = cx.new(|cx| Shell::new(browser, kind, host, window, cx));
+        let shell = cx.new(|cx| Shell::new(browser, kind, host, restored, window, cx));
         shell.update(cx, |shell, cx| shell.launched(&launch, window, cx));
-        if let WindowKind::Main = kind {
+        if let WindowKind::Normal = kind {
             crate::timing::reached(crate::timing::Step::WindowOpened);
         }
         // Links dragged onto the window from a page or another program,
         // which open among its tabs: a mini window has none to show.
-        let drags = matches!(kind, WindowKind::Main | WindowKind::Private)
+        let drags = matches!(kind, WindowKind::Normal | WindowKind::Private)
             .then(|| crate::link_drop::listen(window))
             .flatten();
         if let Some(mut drags) = drags {
@@ -1734,7 +1794,6 @@ pub fn open_window(browser: &Entity<Browser>, kind: WindowKind, launch: Vec<Stri
         }
         shell
     })
-    .detach_and_log_err(cx);
 }
 
 /// What the window has behind what the shell draws. On Windows pages are
@@ -1907,11 +1966,11 @@ pub fn fetched(
 }
 
 /// The browser was started, or started again while it runs, with these
-/// arguments: they are the main window's, which comes forward. With no
-/// main window open, one opens again, as the browser would start.
+/// arguments: they are the window in front's, which comes forward. With no
+/// normal window open, one opens again, as the browser would start.
 ///
 /// With the settings for it, a link no space claims opens in a mini window
-/// of its own instead, while the main window is open: one started by a
+/// of its own instead, while a normal window is open: one started by a
 /// link opens on it.
 pub fn launched(browser: &Entity<Browser>, arguments: Vec<String>, cx: &mut App) {
     // Started for an installed app: its window comes forward, or opens.
@@ -1919,8 +1978,8 @@ pub fn launched(browser: &Entity<Browser>, arguments: Vec<String>, cx: &mut App)
     if let Some(id) = app.filter(|id| browser.read(cx).apps().get(*id).is_some()) {
         return open_app(browser, id, None, cx);
     }
-    let Some(handle) = browser.read(cx).main_window() else {
-        return open_window(browser, WindowKind::Main, arguments, cx);
+    let Some(handle) = browser.read(cx).front_window() else {
+        return open_normal_window(browser, arguments, cx);
     };
     let mini = browser.read(cx).settings().links_from_apps == LinksFromApps::MiniWindow;
     let (to_main, to_mini): (Vec<String>, Vec<String>) = match mini {
@@ -1933,7 +1992,7 @@ pub fn launched(browser: &Entity<Browser>, arguments: Vec<String>, cx: &mut App)
             }
         }),
     };
-    // With nothing for it, the main window comes forward, as when the
+    // With nothing for it, the window in front comes forward, as when the
     // browser is started again with nothing to open.
     if !to_main.is_empty() || to_mini.is_empty() {
         let _ = handle.update(cx, |shell, window, cx| shell.launched(&to_main, window, cx));
@@ -1977,22 +2036,23 @@ pub fn close_app_windows(browser: &Entity<Browser>, id: AppId, cx: &mut App) {
     }
 }
 
-/// Opens `urls` in the main window, which comes forward, or in a main
-/// window opened for them: what a mini window has no room for.
-pub fn open_in_main_window(browser: &Entity<Browser>, urls: Vec<String>, cx: &mut App) {
-    match browser.read(cx).main_window() {
+/// Opens `urls` in the normal window in front, which comes forward, or in
+/// a window opened for them: what a mini window has no room for.
+pub fn open_in_front_window(browser: &Entity<Browser>, urls: Vec<String>, cx: &mut App) {
+    match browser.read(cx).front_window() {
         Some(handle) => {
             let _ = handle.update(cx, |shell, window, cx| shell.launched(&urls, window, cx));
         }
-        None => open_window(browser, WindowKind::Main, urls, cx),
+        None => open_normal_window(browser, urls, cx),
     }
 }
 
-/// Runs `command` in the main window, which comes forward: a command a
-/// mini window has no use for, about tabs or the browser's own pages. With
-/// the main window closed, reopening what was closed reopens it.
-pub fn run_in_main_window(browser: &Entity<Browser>, command: Command, cx: &mut App) {
-    match browser.read(cx).main_window() {
+/// Runs `command` in the normal window in front, which comes forward: a
+/// command a mini window has no use for, about tabs or the browser's own
+/// pages. With no normal window open, reopening what was closed reopens
+/// the one closed last.
+pub fn run_in_front_window(browser: &Entity<Browser>, command: Command, cx: &mut App) {
+    match browser.read(cx).front_window() {
         Some(handle) => {
             let _ = handle.update(cx, |shell, window, cx| {
                 window.activate_window();
@@ -2000,16 +2060,16 @@ pub fn run_in_main_window(browser: &Entity<Browser>, command: Command, cx: &mut 
             });
         }
         None if command == Command::ReopenClosedTab => {
-            Browser::reopen_closed_window(browser, cx);
+            let _ = Browser::reopen_closed_window(browser, 0, Vec::new(), cx);
         }
         None => {}
     }
 }
 
-/// The name of the space the main window shows, where a mini window's
-/// page goes: `None` with no main window open.
-pub fn main_space_name(browser: &Entity<Browser>, cx: &App) -> Option<String> {
-    let handle = browser.read(cx).main_window()?;
+/// The name of the space the normal window in front shows, where a mini
+/// window's page goes: `None` with no normal window open.
+pub fn front_space_name(browser: &Entity<Browser>, cx: &App) -> Option<String> {
+    let handle = browser.read(cx).front_window()?;
     handle
         .read(cx)
         .ok()

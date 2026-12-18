@@ -15,7 +15,18 @@
 //! the radio-group's control, filled for the one chosen. The menu opens and
 //! closes on a choice, so the control does not move while it shows.
 //!
+//! A group of actions can be named by a group label above it
+//! ([`MenuPanel::label`]), as a sub-menu that holds things of several
+//! kinds names each kind: not an action, never highlighted.
+//!
 //! The panel grows with its rows and does not scroll: a menu is short.
+//!
+//! A row can open a sub-menu ([`MenuItem::opens`]): it ends with a caret,
+//! and the sub-menu its caller gives, another panel, stands beside it, its
+//! first row on the row's line, 4px clear of the panel, on the side the
+//! window has room on. The caller says when it is open, as it says where the
+//! highlight is: fndn's menu opens it when the row is pointed at or taken,
+//! and with the arrow towards it, and closes it with the other arrow.
 //!
 //! [`Menu`] is the whole of fndn's menu: a button that opens the panel
 //! under it, as the popup does, and closes it on a choice or a press
@@ -35,9 +46,9 @@ use crate::{
     tokens,
 };
 use gpui::{
-    App, ElementId, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent,
-    ParentElement as _, RenderOnce, SharedString, Styled as _, Window, anchored, deferred, div,
-    point, prelude::FluentBuilder as _, px, relative,
+    AnyElement, App, Bounds, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
+    KeyDownEvent, ParentElement as _, Pixels, RenderOnce, SharedString, Styled as _, Window,
+    anchored, canvas, deferred, div, point, prelude::FluentBuilder as _, px, relative,
 };
 use std::{rc::Rc, sync::Arc};
 
@@ -132,6 +143,8 @@ pub struct MenuItem {
     radio: Option<bool>,
     icon: Option<IconName>,
     danger: bool,
+    /// The row opens a sub-menu, shown beside it when there is one.
+    opens: Option<Option<AnyElement>>,
 }
 
 impl MenuItem {
@@ -143,7 +156,15 @@ impl MenuItem {
             radio: None,
             icon: None,
             danger: false,
+            opens: None,
         }
+    }
+
+    /// Makes the row one that opens a sub-menu: it ends with a caret, and
+    /// `sub_menu`, when given, is shown beside it, open.
+    pub fn opens(mut self, sub_menu: Option<impl IntoElement>) -> Self {
+        self.opens = Some(sub_menu.map(IntoElement::into_any_element));
+        self
     }
 
     /// An icon before the label. Give one to every action of a menu or to
@@ -182,6 +203,7 @@ impl MenuItem {
 enum Entry {
     Item(MenuItem),
     Separator,
+    Label(SharedString),
 }
 
 #[derive(IntoElement)]
@@ -225,6 +247,13 @@ impl MenuPanel {
         self
     }
 
+    /// A group label over the actions after it, under the rule before them
+    /// when there is one. One that names no action is not drawn.
+    pub fn label(mut self, text: impl Into<SharedString>) -> Self {
+        self.entries.push(Entry::Label(text.into()));
+        self
+    }
+
     /// The action the highlight is on.
     pub fn highlighted(mut self, action: Option<usize>) -> Self {
         self.highlighted = action;
@@ -244,12 +273,71 @@ impl MenuPanel {
     }
 }
 
+/// What a sub-menu is placed by, as the last frame laid it out: the panel,
+/// the row that opened it, and the sub-menu's own size.
+#[derive(Default)]
+struct SubMenuPlace {
+    panel: Option<Bounds<Pixels>>,
+    row: Option<Bounds<Pixels>>,
+    sub_menu: Option<gpui::Size<Pixels>>,
+}
+
+/// How far a sub-menu stands from its panel.
+const SUB_MENU_CLEAR: f32 = 4.;
+
+/// Where a sub-menu of `size` goes, in the window: beside `row` of
+/// `panel`, its first row on that row's line, on the right when the window
+/// of `viewport` has room there and on the left otherwise, unless that has
+/// less; moved up as much as it must to stay in the window.
+fn sub_menu_origin(
+    panel: Bounds<Pixels>,
+    row: Bounds<Pixels>,
+    size: gpui::Size<Pixels>,
+    viewport: gpui::Size<Pixels>,
+) -> gpui::Point<Pixels> {
+    let margin = px(tokens::SPACE_2);
+    let clear = px(SUB_MENU_CLEAR);
+    let right = panel.right() + clear;
+    let left = panel.left() - clear - size.width;
+    let x = if right + size.width <= viewport.width - margin || left < margin {
+        right
+    } else {
+        left
+    };
+    // The panel's padding stands above its first row.
+    let y = (row.top() - px(tokens::SPACE_1))
+        .min(viewport.height - margin - size.height)
+        .max(margin);
+    point(x, y)
+}
+
+/// Has `element` tell `place` its bounds as it is laid out, by `keep`,
+/// and draw again when they changed.
+fn measured(
+    place: &gpui::Entity<SubMenuPlace>,
+    keep: fn(&mut SubMenuPlace, Bounds<Pixels>) -> bool,
+) -> impl IntoElement {
+    let place = place.clone();
+    canvas(
+        move |bounds, window, cx| {
+            if place.update(cx, |place, _| keep(place, bounds)) {
+                window.refresh();
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
+}
+
 impl RenderOnce for MenuPanel {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.theme().colors();
         let shadows = cx.theme().shadows();
         let part =
             |name: &'static str| ElementId::NamedChild(Arc::new(self.id.clone()), name.into());
+        let place =
+            window.use_keyed_state(part("sub-menu-place"), cx, |_, _| SubMenuPlace::default());
 
         let mut list = GlideList::new(part("actions"), px(OptionRow::HEIGHT_MD))
             .radius(px(OptionRow::RADIUS))
@@ -261,16 +349,25 @@ impl RenderOnce for MenuPanel {
         }
         let mut action = 0;
         let mut rule_due = false;
+        let mut label_due = None;
         for entry in self.entries {
             let item = match entry {
                 Entry::Separator => {
                     rule_due = action > 0;
+                    label_due = None;
+                    continue;
+                }
+                Entry::Label(text) => {
+                    label_due = Some(text);
                     continue;
                 }
                 Entry::Item(item) => item,
             };
             if std::mem::take(&mut rule_due) {
                 list = list.rule();
+            }
+            if let Some(text) = label_due.take() {
+                list = list.label(text);
             }
             let on_choose = self.on_choose.clone().filter(|_| !item.disabled);
             let row = OptionRow::new(("action", action), item.label)
@@ -291,9 +388,52 @@ impl RenderOnce for MenuPanel {
                 .when_some(item.keys, |row, keys| {
                     row.meta(Kbd::new(keys).variant(KbdVariant::Plain))
                 })
+                .when(item.opens.is_some(), |row| {
+                    row.meta(
+                        Icon::new(IconName::CaretRight)
+                            .size(px(12.))
+                            .color(colors.ink_3),
+                    )
+                })
                 .when_some(on_choose, |row, on_choose| {
                     row.on_click(move |_, window, cx| on_choose(action, window, cx))
                 });
+            let row = match item.opens.flatten() {
+                Some(sub_menu) => {
+                    let viewport = window.viewport_size();
+                    let laid_out = place.read(cx);
+                    let origin = match (laid_out.panel, laid_out.row, laid_out.sub_menu) {
+                        (Some(panel), Some(row), Some(size)) => {
+                            Some(sub_menu_origin(panel, row, size, viewport))
+                        }
+                        _ => None,
+                    };
+                    div()
+                        .relative()
+                        .child(row)
+                        .child(measured(&place, |place, bounds| {
+                            place.row.replace(bounds) != Some(bounds)
+                        }))
+                        .child(
+                            // Over everything, where the window has room;
+                            // unseen the first time, until it was measured.
+                            deferred(
+                                anchored().position(origin.unwrap_or_default()).child(
+                                    div()
+                                        .relative()
+                                        .when(origin.is_none(), |sub_menu| sub_menu.invisible())
+                                        .child(sub_menu)
+                                        .child(measured(&place, |place, bounds| {
+                                            place.sub_menu.replace(bounds.size) != Some(bounds.size)
+                                        })),
+                                ),
+                            )
+                            .with_priority(1),
+                        )
+                        .into_any_element()
+                }
+                None => row.into_any_element(),
+            };
             list = if item.disabled {
                 list.row_unpointed(("action-slot", action), row)
             } else {
@@ -312,6 +452,9 @@ impl RenderOnce for MenuPanel {
             .rounded(px(tokens::RADIUS_CARD))
             .bg(colors.surface)
             .child(list)
+            .child(measured(&place, |place, bounds| {
+                place.panel.replace(bounds) != Some(bounds)
+            }))
             .elevated_around(px(tokens::RADIUS_CARD), elevation(shadows.raised))
     }
 }
@@ -392,6 +535,12 @@ impl Menu {
         self
     }
 
+    /// A group label over the actions after it: see [`MenuPanel::label`].
+    pub fn label(mut self, text: impl Into<SharedString>) -> Self {
+        self.items.push(Entry::Label(text.into()));
+        self
+    }
+
     /// Called with the action chosen, counted as [`MenuPanel`] counts them.
     pub fn on_choose(mut self, handler: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
         self.on_choose = Some(Rc::new(handler));
@@ -416,7 +565,7 @@ impl RenderOnce for Menu {
                 .iter()
                 .filter_map(|entry| match entry {
                     Entry::Item(item) => Some((item.label.clone(), !item.disabled)),
-                    Entry::Separator => None,
+                    Entry::Separator | Entry::Label(_) => None,
                 })
                 .collect(),
         );
@@ -575,5 +724,67 @@ impl RenderOnce for Menu {
             .when_some(panel, |menu, panel| {
                 menu.child(div().absolute().left_0().top(relative(1.)).child(panel))
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{Bounds, size};
+
+    fn bounds(x: f32, y: f32, width: f32, height: f32) -> Bounds<Pixels> {
+        Bounds::new(point(px(x), px(y)), size(px(width), px(height)))
+    }
+
+    #[test]
+    fn a_sub_menu_stands_right_of_its_panel_with_its_first_row_on_the_rows_line() {
+        let panel = bounds(100., 100., 200., 300.);
+        let row = bounds(104., 160., 192., 30.);
+        let origin = sub_menu_origin(
+            panel,
+            row,
+            size(px(180.), px(100.)),
+            size(px(1000.), px(800.)),
+        );
+        assert_eq!(origin, point(px(304.), px(156.)));
+    }
+
+    #[test]
+    fn a_sub_menu_goes_left_when_the_right_has_no_room() {
+        let panel = bounds(700., 100., 200., 300.);
+        let row = bounds(704., 160., 192., 30.);
+        let origin = sub_menu_origin(
+            panel,
+            row,
+            size(px(180.), px(100.)),
+            size(px(1000.), px(800.)),
+        );
+        assert_eq!(origin, point(px(516.), px(156.)));
+    }
+
+    #[test]
+    fn a_sub_menu_stays_right_when_the_left_has_less_room_still() {
+        let panel = bounds(50., 100., 860., 300.);
+        let row = bounds(54., 160., 852., 30.);
+        let origin = sub_menu_origin(
+            panel,
+            row,
+            size(px(180.), px(100.)),
+            size(px(1000.), px(800.)),
+        );
+        assert_eq!(origin.x, px(914.));
+    }
+
+    #[test]
+    fn a_sub_menu_near_the_bottom_moves_up_into_the_window() {
+        let panel = bounds(100., 500., 200., 290.);
+        let row = bounds(104., 750., 192., 30.);
+        let origin = sub_menu_origin(
+            panel,
+            row,
+            size(px(180.), px(200.)),
+            size(px(1000.), px(800.)),
+        );
+        assert_eq!(origin.y, px(592.));
     }
 }
