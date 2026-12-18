@@ -11,6 +11,13 @@ const COMMAND_DOWN: u32 = 1 << 7;
 /// The key press behind a key-down of the engine. `None` for a key that has
 /// no name here, such as a modifier pressed on its own.
 pub fn key_press(virtual_key: i32, modifiers: u32) -> Option<KeyPress> {
+    // The digits of the keypad held with Alt alone type a character by its
+    // code on Windows (Alt, 0, 2, 3, 3 is `é`): they stay the page's, and
+    // are not the digits of the number row a command may be given with.
+    let keypad_digit = (0x60..=0x69).contains(&virtual_key);
+    if keypad_digit && modifiers & ALT_DOWN != 0 && modifiers & CONTROL_DOWN == 0 {
+        return None;
+    }
     Some(KeyPress {
         key: key_name(virtual_key)?,
         ctrl: modifiers & CONTROL_DOWN != 0,
@@ -93,6 +100,24 @@ mod tests {
         assert_eq!(name(0x54).as_deref(), Some("t"));
         assert_eq!(name(0x39).as_deref(), Some("9"));
         assert_eq!(name(0x61).as_deref(), Some("1"));
+    }
+
+    #[test]
+    fn the_keypad_s_digits_with_alt_type_a_character_by_its_code() {
+        // Alt and the number row's 1 goes to a space; Alt and the keypad's
+        // types.
+        assert_eq!(
+            key_press(0x31, ALT_DOWN).map(|press| press.key).as_deref(),
+            Some("1")
+        );
+        assert_eq!(key_press(0x61, ALT_DOWN), None);
+        // Ctrl and the keypad's 1 still goes to the first tab.
+        assert_eq!(
+            key_press(0x61, CONTROL_DOWN)
+                .map(|press| press.key)
+                .as_deref(),
+            Some("1")
+        );
     }
 
     #[test]

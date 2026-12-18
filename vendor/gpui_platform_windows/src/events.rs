@@ -1688,9 +1688,19 @@ fn parse_immutable(vkey: VIRTUAL_KEY) -> Option<String> {
 /// `ctrl-1`, where the engine, as Chrome, names it `ctrl-1` and
 /// `ctrl-shift-1` from its virtual key. Control and Alt together are
 /// AltGr, which types (`@` on AZERTY's `à 0` key): that key keeps its
-/// name.
+/// name. A digit of the keypad held with Alt alone types a character by its
+/// code (Alt, 0, 2, 3, 3 is `é`): it is named `numpad` and its digit, which
+/// no shortcut of the number row's is.
 fn shortcut_digit(vkey: VIRTUAL_KEY, modifiers: &Modifiers) -> Option<String> {
-    if !(VK_0.0..=VK_9.0).contains(&vkey.0) || modifiers.control == modifiers.alt {
+    if modifiers.control == modifiers.alt {
+        return None;
+    }
+    if (VK_NUMPAD0.0..=VK_NUMPAD9.0).contains(&vkey.0) {
+        return modifiers
+            .alt
+            .then(|| format!("numpad{}", vkey.0 - VK_NUMPAD0.0));
+    }
+    if !(VK_0.0..=VK_9.0).contains(&vkey.0) {
         return None;
     }
     let digit = u8::try_from(vkey.0).ok()?;
