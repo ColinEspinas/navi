@@ -19,6 +19,25 @@ version see the [README](../README.md); for how it is built, see
   sidebar, the address can have a bar of its own at the top. The layouts
   are mods: a mod can add one, with options shown under it in the settings,
   and its own order of what the sidebar holds.
+- Hidden sidebar (Zen's compact mode, Arc's hidden sidebar): the option
+  "Hide the sidebar" of the sidebar layouts gives the page the full width.
+  Moving the pointer to the window's edge on the sidebar's side slides the
+  sidebar in over the page, which is not resized; it slides away 300 ms
+  after the pointer left it, but not while one of its menus, the command
+  bar its address opened, a panel, a dialog or a drag is under way. The
+  toggle sidebar key (`Ctrl+Shift+B`) shows and hides it at once. In the
+  tab strip and the compact row, "Hide the top bar" does the same with the
+  bar at the top, from the window's top edge. Under reduced motion it fades
+  instead of sliding.
+- `Ctrl+Tab` goes to the tab used before, and back again with a second
+  press, as in Helium, Vivaldi and Firefox. Held, each `Tab` goes one tab
+  further back in the order they were used, `Shift+Tab` one forward, and a
+  list of those tabs in the middle of the window shows where it is;
+  letting go of `Ctrl` goes there. Escape puts the list away, Enter goes at
+  once, and a click on a row goes to it. Only the tabs of the space shown
+  are listed. Settings → General → Tabs can have it go to the next tab of
+  the list instead; `Ctrl+Page Down` and `Ctrl+Page Up` always do. On a Mac
+  it is Control-Tab, as in Safari and Chrome.
 - The tabs are in the order the user gives them: a tab is dragged to another
   place among the others, in the sidebar or in the strip, and the others make
   room where it would land. Let go away from the tabs, it stays where it was,
@@ -35,11 +54,30 @@ version see the [README](../README.md); for how it is built, see
 - Pinned tabs: a tab is pinned from its menu or with `Ctrl+D`, and unpinned
   the same way. The pinned tabs come first. In the sidebar a hairline rules
   them off from the others; in the strip they are narrow and show their
-  icons only. A pinned tab has no close button, though it closes as any tab
-  does from the keyboard, its menu or the middle button, and closing the
-  other tabs leaves it open. A tab is moved among those of its kind only,
-  and a new tab opens after the pinned ones. The pinned tabs come back at
-  every start, for a user who starts without their other tabs too.
+  icons only. A pinned tab keeps the address it was pinned on. Closing it,
+  from its close button, the keyboard, its menu or the middle button, does
+  not take it away: it goes back to that address, asleep, where it is, and
+  the next awake tab is shown. Its row in the sidebar has a pin, and the
+  close button in its place while the tab is awake or somewhere else. Gone
+  elsewhere, its menu offers "Back to pinned address" and "Pin this
+  address". Closing the other tabs leaves it as it is. A tab is moved among
+  those of its kind only, and a new tab opens after the pinned ones. The
+  pinned tabs come back at every start, for a user who starts without their
+  other tabs too.
+- Folders: the pinned tabs of a space can be put in folders, which hold
+  folders too, and stand for bookmarks. "New folder" makes one after the
+  pinned tabs of the space and has its name changed at once in its row;
+  letting a pinned tab go onto another makes a folder of the two. A pinned tab
+  dragged over the middle of a folder goes into it, at its end; between two
+  rows it goes after the row above, first in an open folder; past the last
+  pinned row it goes out of every folder, last. A click opens or closes a
+  folder: its caret turns, and its tabs come and go as tabs open and close.
+  A folder stays open or closed across starts. Its menu renames it or
+  deletes it, which closes the tabs it holds after asking. A closed folder
+  hides its tabs from the sidebar, the strip and the keys that go to the
+  next tab, but the tab in view, which stays listed under it. In the
+  sidebar each level is 26px further in, with a hairline down it; in the
+  rail the levels close up. Folders cannot be dragged yet.
 - Private tabs: `Ctrl+Shift+N` opens a tab that leaves nothing behind.
   Where it goes is not added to the history, the session does not keep it,
   it is not reopened once closed, and what it decides about permissions is
@@ -88,11 +126,47 @@ version see the [README](../README.md); for how it is built, see
   can give them some. A private window has no spaces: its
   tabs are one set. A session saved before there were spaces comes back as
   one space.
+- Favorites: a grid of site icons at the top of the sidebar, above the
+  pinned tabs, the same in every space; with the tabs in a strip, they
+  start the strip after the mark of the space. Each is a tab of no space:
+  going to another space leaves it open as it was, and it sleeps as any
+  tab does. It keeps the address it was made a favorite on, as a pinned tab
+  does: closing it, or middle-clicking its icon, sends it back there,
+  asleep. Its name shows when the pointer rests on it; the one in view is
+  filled, as the active row is. The grid takes as many icons in a row as
+  the sidebar is wide for, eight at most. A tab becomes a favorite by
+  being dragged into the grid (while a tab is dragged and there is no
+  favorite yet, a place for one shows), from its menu ("Add to favorites")
+  or with "Toggle favorite" in the command bar. A favorite is moved by
+  dragging it within the grid, and stops being one by being dragged into
+  the list, where it is let go, or from its menu ("Remove from
+  favorites"), which puts it in the space shown after the pinned tabs. A
+  private tab is never one, and a private window shows none.
+- Separate spaces: the card of a space (new, or its mark's "Rename space")
+  has a switch, "Separate sign-ins": what sites store for that space's tabs
+  (cookies, site data, the cache) is then its own, so a site can be signed
+  in to with one account there and another elsewhere, as Arc's profiles and
+  Firefox's containers do. Its tabs reload as the switch is turned on. Turned
+  off again, the user is asked first, and the space's sign-ins and site data
+  are deleted; so they are with the space. A tab moved into or out of a
+  separate space reloads with the sign-ins of the space it goes to, and
+  says so; one with a download under way is not moved. Saved passwords,
+  history and the site permissions are the same in every space.
+- Sites a space claims: the same card has "Sites to open here", sites typed
+  with commas between them (`github.com, figma.com`), and a tab's menu has
+  "Always open github.com here" (and "Stop opening github.com here") when
+  the window has other spaces. A link of a claimed site that another program
+  hands over, and a new tab sent to one, open in the space that claims it;
+  a site claims its subdomains, and when two spaces claim the same address,
+  the one that names it most closely wins, then the first. A site is
+  claimed by one space at a time: claiming it moves it. Links followed
+  inside a page stay where they are, and private windows are never sent
+  anywhere. This is Arc's "Air Traffic Control", made simpler.
 - A tab's menu: the other button on a tab, in the sidebar or in the strip,
   opens the same kind of menu for that tab, which need not be the one in
-  view: reload it, duplicate it, pin or unpin it, copy its address, move
-  it to another space, put it to sleep, close it, or close every other tab
-  that is not pinned. The tab in view is
+  view: reload it, duplicate it, pin or unpin it, add it to favorites,
+  copy its address, move it to another space, put it to sleep, close it,
+  or close every other tab that is not pinned. The tab in view is
   duplicated with `Ctrl+Shift+K` too, as in Edge.
 - The session is restored on start, with its spaces and the space that was
   shown; only the active tab of that space is loaded, the others stay asleep
@@ -105,14 +179,31 @@ version see the [README](../README.md); for how it is built, see
   page plays sound, uses the camera, the microphone or the screen, downloads,
   waits on the user for a dialog, a sign-in or a permission, or would ask
   before it is left, having been given something to lose: it is looked at
-  again later. Chromium does not say when a page plays sound, so the page is
-  asked as its tab is due, in its frames from other sites too; one that
+  again later. A tab known to sound (see Sound and video) stays awake
+  without asking; otherwise the page is asked, as its tab is due, whether
+  anything in it plays, in its frames from other sites too, and one that
   cannot be told about stays awake. A built-in page has nothing to give back
   and stays as it is. A private tab sleeps as the others do, and finds what
   sites stored for it as it wakes: that is kept while there is a private
   tab, awake or asleep. "Put tab to sleep", in the command bar or a tab's
   menu, puts one to sleep at once; the tab in view goes to the one after it
   first. One that would lose something stays awake, and says so.
+- Tabs are archived by themselves: a tab not seen for as long as Settings →
+  General → "Archive tabs after" says (never, 12 hours, a day, a week or a
+  month) is closed and kept in the archive. A new profile archives after a
+  week, as Arc does after its 12 hours by default but less eagerly, since a
+  tab archived is out of sight; a profile from before the setting existed
+  keeps never, so no one's tabs close behind their back after an update.
+  Time counts by the clock, so a tab left a week when the browser was shut
+  goes at the next start. Pinned tabs, favorites, the active tab of each
+  space, private tabs, and tabs that would stay awake rather than sleep
+  (sound, a download, typed text, a dialog) are never archived; a page
+  that cannot be asked waits, as for sleep. "Archived tabs" (in the command
+  bar, the history page, or at `about:archive`) lists them by day, with
+  the tabs closed by hand too, marked "Closed", searched by name or
+  address. Each is restored, into the space it was in or the one shown if
+  that space is gone, or forgotten; the whole archive is cleared at once,
+  after asking. It keeps 30 days and 500 tabs at most.
 - Peek: a link clicked with `Shift` held, or "Peek at link" in the page's
   menu, opens in a card over the page it is on, which stays in view around
   the card, dimmed. The card names the page and its site, and has a button
@@ -176,7 +267,8 @@ version see the [README](../README.md); for how it is built, see
 - A new tab page with the sites visited most.
 - A history page (`Ctrl+H`): the pages visited, the last first, searched by
   word and narrowed to a period. A page can be forgotten on its own, or all
-  of them at once.
+  of them at once, which empties the archive too. It links to the archived
+  tabs.
 
 ## Blocking and privacy
 
@@ -242,6 +334,27 @@ version see the [README](../README.md); for how it is built, see
   chosen, and to add the word to the dictionary. The words are checked on
   the computer: none is sent anywhere. Spelling is checked in the languages
   of the system, or in English alone: see the languages below.
+- Reader view: a page that has an article, as Readability judges it, gets
+  a button in the address field; it, the **Reader view** command, or
+  `Alt+Shift+R` (`⌘⌥R` on a Mac) shows the article alone over the page: its
+  site, title, author and the minutes it takes to read, then its text and
+  pictures. Its bar sets the font (sans or serif), the size, the width of
+  the lines and the colours (light, sepia, dark, or as the browser is);
+  what is set there is kept for every page. Escape, Close, the button or
+  the command again leave it. The address and the history stay the page's,
+  and going to another page leaves it too.
+- Restyle this site: the command opens a panel over the page's corner that
+  changes how the site looks, without code. **Hide parts** picks parts of
+  the page under the pointer, outlined with their name, and each click
+  hides one, until **Done** or Escape; the hidden parts are listed, latest
+  first, each with a button that shows it again. The colours can be the
+  site's, dark, sepia or of more contrast, with a tint of eight hues; the
+  font sans, serif or mono, at 70 % to 200 %. **Edit CSS** opens the
+  site's stylesheet in the system's editor for CSS. Each change shows at
+  once and is kept as a mod of the user's, `restyle-<site>`, which the
+  panel's switch turns off, **Share** saves as a `.zip` in the downloads,
+  and the bin deletes. A restyle covers the site's subdomains, as any
+  mod's styles do.
 - `Ctrl+Shift+C` copies the address of the page. That, and a page's new zoom,
   is told for a moment over the page's corner.
 - `Ctrl+U` opens the source of the page, or of a file, in a tab next to it.
@@ -255,6 +368,47 @@ version see the [README](../README.md); for how it is built, see
   `⌘.` stops it too. A PC has no key for it: Escape closes the peek.
 - A PC gives with `Alt+Shift` what a Mac gives with `⌃⌥` (split view, the
   spaces): `Ctrl+Alt` is `AltGr` on many keyboards.
+
+## Sound and video
+
+- A tab whose page sounds has a speaker beside its title in the sidebar;
+  pressing it mutes the tab, and the speaker is struck through for as long
+  as the tab is muted, sound or not. "Mute or unmute tab" in the command
+  bar (`Ctrl+Shift+M`, `⌘⇧M` on a Mac, as in Arc) and "Mute" or "Unmute"
+  in a tab's menu do the same. A page that has its own use for the key, as
+  a call muting its microphone, keeps it. The page plays on, unaware: it is
+  its sound that is not heard. A tab stays muted as it goes from page to
+  page, and as it sleeps and wakes; not from one start to the next.
+- What sounds is told two ways. Each document of a page, in every frame,
+  says what its audio and video elements do, as they play, pause, end or
+  change their volume. And Chromium says when a page begins to be heard,
+  whatever plays it (Web Audio, a call, an element outside the document),
+  though not when that ends: such a page, whose elements say nothing of
+  sound, is looked in every three seconds until it is found silent. Pages
+  in Chrome's style, as extensions need on Windows, are not told of by
+  Chromium: what plays there outside the elements of the documents is seen
+  only when the tab is due to sleep.
+- At the foot of the sidebar, over the spaces, a row shows what plays in a
+  tab out of view: its icon, what plays and by whom as the page names it
+  (or the page's title and its site), a button that plays or pauses it and
+  one that mutes the tab. The rest of the row goes to the tab, in whichever
+  space it is. The row is for the tab where something last began to play,
+  stays while what played is paused partway, and goes when the tab is gone
+  to, when what played ends or when its page goes.
+- Picture in picture: a page's own button works, and the video plays on in
+  a window of its own over the others. "Picture in picture" in the command
+  bar does it for the page in view, with no button of the page: the largest
+  video that plays, in the page or in a frame of the page's site (a video
+  embedded from another site is out of reach). The command run again, or
+  the window's own button, brings it back.
+- "Picture in picture on leave", in Settings under General, off unless the
+  user turns it on: a video that plays goes into picture in picture when
+  its tab is left, and comes back when the tab is gone back to, as in Arc.
+  A video the page put there itself is left there.
+- The keys of the keyboard that play and pause, and the system's own media
+  controls (on Windows, the panel that shows over the volume), work as in
+  Chrome: Chromium tells the system what plays, with the title and the
+  artist the page names, and hears those keys.
 
 ## What a page asks the user
 
@@ -519,6 +673,28 @@ supported: Navi has mods instead, and no mod can reach the passwords.
   stands in the shipped one's place from then on.
 - The Mods section of the settings lists the user's mods and the shipped
   ones, each with what it adds and a switch. A mod that is off adds nothing.
+- A restyle made in the restyle panel is a mod like the others, written by
+  the browser: `restyle-<site>`, with a `mod.json` and `restyle.css`. It is
+  listed, turned off, shared and left out in safe mode as any mod is. See
+  [mods.md](mods.md#restyles).
+- A mod declares options in its manifest: switches, numbers with bounds,
+  choices and short texts. They show under the mod's row while it is on,
+  are kept in the settings, and reach its views (`cx.options()`, drawn
+  again when one changes) and its site scripts (`navi.options`). The focus
+  timer's length and its bar are options.
+- **Add mod**, on the Mods page or as the `add-mod` command, takes a link to
+  a GitHub repository or folder, or to a `.zip`. The mod is fetched into
+  memory within limits of size and number of files, its manifest is read,
+  and a review shows what it adds, the sites its scripts run on, with a
+  warning when it has scripts, the hosts its views connect to, and where it
+  comes from, before anything is written. An id already taken is offered a free one or replacement, never
+  overwritten. A mod added this way keeps its link and the digests of its
+  files in `.source.json`: **Check for update** compares them and offers the
+  update through the same review, naming files the user changed since. Its
+  row also copies its link, to share it.
+- The **Gallery** tab lists the public GitHub repositories with the topic
+  `navi-mod`, with their previews and stars, only when it is opened; **Add**
+  goes through the same review. GitHub's rate limits are said plainly.
 - The browser watches the folder: a mod file saved in another program is
   followed within a second, without a restart or coming back to the
   window. Changed styles reach the pages already open at once; a changed
@@ -545,6 +721,39 @@ supported: Navi has mods instead, and no mod can reach the passwords.
   views once, and prints what is wrong or `ok`; `navi status` lists the
   profile's mods with their state and problems. Neither opens a window.
 - [mods.md](mods.md) is the guide for writing one.
+
+## Claude and AI tools
+
+- Claude Code, Claude Desktop and other MCP clients can control the browser
+  through `navi mcp`: list, open, close and switch tabs, read a page as text
+  with its elements numbered, click, type, choose, press keys, scroll, wait,
+  take a screenshot, run the command bar's commands, switch spaces, and
+  read, write and check the user's mods. [ai-tools.md](ai-tools.md) says
+  how to set it up and lists the tools.
+- Off until **Settings → General → Claude and AI tools** turns it on. The
+  card shows the line that adds Navi to Claude Code, with a Copy button, the
+  clients connected, and those allowed, each with **Forget**.
+- A client's first call waits for the user: **"Claude Code wants to control
+  the browser"**, **Allow** or **Don't allow**. While one acts, a bar at the
+  bottom of the window says **"Claude is using the browser"**, and **Stop**
+  ends its connection.
+- Outside clients reach only the main window, and the chat only its own,
+  and never a private tab. No tool reads
+  cookies, passwords or the history, or changes the settings.
+- `navi mcp` starts the browser when a tool is first called and it isn't
+  running.
+- **Chat with Claude** (Ctrl+E, Cmd+E on a Mac) opens a chat in a panel on
+  the right of the page, and the panel's width is remembered. It runs on
+  the user's own Claude Code, started with the browser's tools only, or on
+  the user's Anthropic API key, kept by the system, with a choice of
+  model. The field grows to eight lines: Enter sends, Shift+Enter starts a
+  new line. A sent message can be saved as a prompt, and `/` offers the
+  saved prompts again; the settings rename and delete them.
+  Answers stream as Markdown and tool calls show as steps you can unfold.
+  Claude asks with **Allow** and **Deny** before it pays, posts, sends or
+  deletes. A mod Claude writes is linked to the Mods page. The page in view
+  goes with a message unless its chip is turned off, and `@` adds other
+  tabs. A private window has no chat. See [ai-tools.md](ai-tools.md#the-chat-in-the-browser).
 
 ## Starting the browser
 
@@ -574,6 +783,31 @@ supported: Navi has mods instead, and no mod can reach the passwords.
 - The profile, the mods and the settings are never touched. A build made
   by hand, an application still in its disk image, or one in a folder it
   may not write to says so and does not update.
+
+## Importing from another browser
+
+- "Import from a browser", in the command palette or the general settings,
+  opens a dialog with the profiles of the browsers found on the computer:
+  Arc, Chrome, Edge, Brave, Vivaldi, Helium, Opera, Chromium, Firefox and
+  Zen, on Windows and macOS. Each says what it has to bring, ticked, and
+  the user unticks what they do not want. Passwords and cookies are never
+  brought.
+- From Arc: each space, with its name, its icon when it is one of Navi's or
+  an emoji Navi knows, and its colour, becomes a new space, with its pinned
+  tabs and folders as Arc had them, a split's tabs one after the other.
+  Arc's favorites become favorites, after those already there, asleep;
+  one already a favorite is not brought twice. Arc's history comes too.
+- From a Chromium browser: each place its bookmarks are kept in (the
+  bookmarks bar, other bookmarks, mobile bookmarks) becomes a closed folder
+  of pinned tabs in the space shown, with its folders. The last 5,000 pages
+  of its history come too.
+- From Firefox or Zen: its bookmarks the same way (the toolbar, the menu,
+  other bookmarks, mobile), without its tags, and its history.
+- Only web addresses come: a bookmarklet or a browser's own page is left
+  out. A pinned tab brought in is asleep, and costs nothing until it is
+  gone to. The files are read from copies, so the other browser can be
+  running. When it is done a notice says what came: "Imported 2 spaces, 31
+  pinned tabs and 4812 pages of history".
 
 ## Not built yet
 

@@ -22,9 +22,10 @@ use browser_core::{
 };
 use fndn::{Dialog, EmptyState, EmptyStateSize, IconName, PageHeader, Popover, tokens};
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _,
-    Styled as _, Window, div, px,
+    AnyElement, App, AppContext as _, Context, ElementId, Entity, IntoElement, ParentElement as _,
+    Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
+use std::time::{Duration, Instant};
 
 /// A view of a mod, by mod and view.
 pub(super) type Named = (String, String);
@@ -35,6 +36,25 @@ pub(super) struct Overlay {
     pub place: ViewPlace,
     pub named: Named,
     pub views: Entity<ModViews>,
+    /// The part of a view whose click opened it: a popover stands by it
+    /// while it is drawn.
+    pub from: Option<Trigger>,
+}
+
+/// A part of the views of mods, by the views it is drawn in and its id.
+pub(super) type Trigger = (WeakEntity<ModViews>, ElementId);
+
+/// A press on the part that opened a popover closed it: the click that
+/// follows is that part's, and opens nothing again.
+pub(super) struct Closed {
+    named: Named,
+    from: ElementId,
+    at: Instant,
+}
+
+impl Closed {
+    /// The longest a press and the click it makes are apart.
+    const CLICK: Duration = Duration::from_secs(1);
 }
 
 /// What a window runs of the views of mods its layout places.
@@ -48,6 +68,8 @@ pub(super) struct LayoutViews {
     /// The page of a mod each tab on one shows.
     pub pages: Vec<(TabId, Named, Entity<ModViews>)>,
     pub overlay: Option<Overlay>,
+    /// The popover a press on its trigger just closed.
+    pub closed: Option<Closed>,
 }
 
 impl LayoutViews {
@@ -195,14 +217,39 @@ impl Shell {
     }
 
     /// The view open over the window: a dialog in its middle, or a popover
-    /// under the toolbar, where the buttons of the address are: at the top
-    /// of the sidebar when it holds them, at the end of the bar at the top
-    /// otherwise.
-    pub(super) fn overlay(&self, frame: Frame, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// by what opened it, as fndn's popover stands by its trigger. One that
+    /// was not opened by a click, or whose trigger is not drawn any more,
+    /// stands under the toolbar, where the buttons of the address are: at
+    /// the top of the sidebar when it holds them, at the end of the bar at
+    /// the top otherwise.
+    pub(super) fn overlay(
+        &self,
+        frame: Frame,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let overlay = self.layout_views.overlay.as_ref()?;
+        let trigger = overlay.from.as_ref().and_then(|(views, part)| {
+            let bounds = views.upgrade()?.read(cx).drawn(part)?;
+            Some((part.clone(), bounds))
+        });
         let shell = cx.weak_entity();
-        let close = move |_: &mut Window, cx: &mut App| {
-            let _ = shell.update(cx, |shell, cx| shell.close_overlay(cx));
+        let (named, pressed_on) = (overlay.named.clone(), trigger.clone());
+        let close = move |window: &mut Window, cx: &mut App| {
+            // A press on the trigger closes the popover, and its click
+            // does not open it again.
+            let pressed = pressed_on
+                .as_ref()
+                .filter(|(_, bounds)| bounds.contains(&window.mouse_position()));
+            let closed = pressed.map(|(part, _)| Closed {
+                named: named.clone(),
+                from: part.clone(),
+                at: Instant::now(),
+            });
+            let _ = shell.update(cx, |shell, cx| {
+                shell.close_overlay(cx);
+                shell.layout_views.closed = closed;
+            });
         };
         let title = self
             .browser
@@ -218,6 +265,27 @@ impl Shell {
                 .on_dismiss(close)
                 .child(overlay.views.clone())
                 .into_any_element(),
+            _ if trigger.is_some() => {
+                let bounds = trigger.as_ref().map(|(_, bounds)| *bounds)?;
+                let room = window.viewport_size();
+                // Under a trigger in the upper half of the window, over one
+                // in the lower half; from its start, or from its end when
+                // it is on the right of the window. Either turns when the
+                // popover does not fit.
+                let above = bounds.center().y > room.height / 2.;
+                let end = bounds.center().x > room.width / 2.;
+                div()
+                    .child(
+                        Popover::new("mod-popover", true)
+                            .attach(bounds)
+                            .when(above, Popover::above)
+                            .when(end, Popover::end)
+                            .title(title)
+                            .on_dismiss(close)
+                            .child(overlay.views.clone()),
+                    )
+                    .into_any_element()
+            }
             _ => {
                 let in_sidebar = frame.top == Top::Bare;
                 // A sidebar on the left starts at the top of the window; one
@@ -253,9 +321,19 @@ impl Shell {
     pub(super) fn open_overlay(
         &mut self,
         named: Named,
+        from: Option<Trigger>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The click of the press that closed it.
+        let closed = self.layout_views.closed.take();
+        if let (Some(closed), Some((_, part))) = (&closed, &from)
+            && closed.named == named
+            && closed.from == *part
+            && closed.at.elapsed() < Closed::CLICK
+        {
+            return;
+        }
         let place = self
             .browser
             .read(cx)
@@ -280,6 +358,7 @@ impl Shell {
             place,
             named,
             views,
+            from,
         });
         cx.notify();
     }

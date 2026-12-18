@@ -26,6 +26,10 @@ _Avoid_: tab bar, panel, drawer
 The sidebar folded to a narrow column of icons. Of the marks of the spaces, it keeps the one of the space shown.
 _Avoid_: collapsed sidebar, mini sidebar
 
+**Hidden sidebar**:
+The sidebar kept out of the way, as the layout may have it: the page has its room, and the sidebar slides in over the page while the pointer is at its edge of the window, or over it. A layout without a sidebar may hide the **Top bar** the same way.
+_Avoid_: compact mode (the name of a layout), auto-hide, collapsed sidebar
+
 **Layout**:
 How the window is arranged: whether the tabs are listed in a sidebar, on which side of the page, or run along the top of the window, and where the address field is.
 _Avoid_: arrangement, position, mode
@@ -92,8 +96,44 @@ The tab of a **Split** the user is on: the **Active tab**, ringed in the page ar
 _Avoid_: active pane, current side
 
 **Pinned tab**:
-A tab the user chose to keep at hand. Each space has its own. The pinned tabs come before the others in the list, stay open when the other tabs are closed together, and come back each time the browser starts, whether or not the rest of the session does.
+A tab the user chose to keep at hand, with a **Pinned address** to come back to. Each space has its own. The pinned tabs come before the others in the list, in **Folders** or not, and come back each time the browser starts, whether or not the rest of the session does. One that is not open costs nothing: it is asleep until it is gone to. Closing it does not take it away: it goes back to its pinned address, asleep, where it is. Pinned tabs in folders are what other browsers call bookmarks.
 _Avoid_: favourite, bookmark, sticky tab
+
+**Favorite**:
+A tab of no **Space**, shown as a site icon in a grid above the **Pinned tabs**, the same in every space. Going to another space leaves it open as it was: it is the **Active tab** of whichever space it was gone to from. Like a pinned tab it has a **Pinned address** and goes back to it, asleep, when it is closed. A **Private tab** is never one. The **Session** keeps them apart from the spaces.
+_Avoid_: essential, pinned tab (it is not one), bookmark, shortcut
+
+**Archive**:
+The tabs that were closed, by the user or by the browser because they went unseen for the time the settings say, kept for 30 days and 500 tabs at most to be restored into their space. **Pinned tabs**, **Favorites**, private tabs and the active tab of a space are never closed for it. It is not the **History**: it keeps tabs, not every page visited, and clearing the history empties it too.
+_Avoid_: recently closed, trash, tab graveyard
+
+**Pinned address**:
+The address a **Pinned tab** was pinned on, which it goes back to when it is closed. The tab can go elsewhere meanwhile; the user can then take it back, or make where it is its pinned address.
+_Avoid_: saved URL, home address
+
+**Folder**:
+A named group of a space's **Pinned tabs**, among them in their order, which can hold other folders. It is open or closed, and stays as the user left it: a closed folder hides its tabs from the lists, but the one in view. Deleting a folder closes the tabs it holds. A folder holds only pinned tabs; the other tabs are never in one.
+_Avoid_: bookmark folder, tab group, collection
+
+**Import**:
+Bringing what another browser on the computer keeps into this one: its spaces and pinned tabs, its **Favorites**, its bookmarks as **Folders** of pinned tabs in a space, and its **History**. Never its passwords or cookies. What is brought is added; nothing is replaced.
+_Avoid_: migration, sync
+
+**Muted tab**:
+A tab whose sound the user turned off: its page plays on and is not heard, from page to page and as it sleeps and wakes, until the user turns it back on. It is marked in the list whether its page sounds or not.
+_Avoid_: silenced tab, quiet tab
+
+**Media row**:
+The row at the foot of the **Sidebar** that shows what plays in a tab out of view, with buttons to play or pause it and to mute the tab. It is for the tab where something last began to play.
+_Avoid_: mini player, now playing, media controls
+
+**Picture in picture**:
+A video of a page shown in a small window of its own, over the other windows, while the page goes on behind. A page asks for it, or the user does with the command; with the setting on, a video that plays goes there when its tab is left.
+_Avoid_: PiP window, floating video, popout
+
+**Reader view**:
+A page's article shown alone over the page, set for reading: its title, author, text and pictures, in the font, size, width and colours the user chose, which hold for every page. It is offered for a page that has an article. The address and the history stay the page's; leaving the page leaves it.
+_Avoid_: reader mode, reading mode, distraction-free view
 
 **Stopped page**:
 A page that no longer works though its tab is open: something went wrong in it, it ran out of memory, or it was ended from outside the browser. It shows nothing until it loads again; the page area says what happened in its place.
@@ -112,7 +152,7 @@ The built-in page a tab starts on, before it has gone anywhere. It is also what 
 _Avoid_: start page, home page, blank page
 
 **Session**:
-The user's spaces and their tabs: in each space, the tabs' order, which of them are pinned, and which one is active; and which space is shown. It is restored when the browser starts again.
+The user's spaces and their tabs: in each space, the tabs' order, which of them are pinned and in which **Folders**, and which one is active; the **Favorites**; and which space is shown. It is restored when the browser starts again.
 _Avoid_: window state, workspace
 
 **Space**:
@@ -122,6 +162,14 @@ _Avoid_: workspace, profile, tab group, container
 **Space mark**:
 What a space is known by at a glance: an icon chosen among a few, tinted with the colour the user gave the space if they gave it one. The marks of a window's spaces stand at the foot of the sidebar, and go from one space to another.
 _Avoid_: space icon, emoji, avatar
+
+**Separate space**:
+A space whose tabs keep what sites store for them (cookies, site data, the cache) in a storage of their own, apart from every other space: a site can be signed in to there with another account. Its storage goes with the space, and with the switch that made it separate. Saved passwords, the history and site permissions are the same in every space. The other spaces share the profile's storage.
+_Avoid_: container, profile, isolated space, sandboxed space
+
+**Claimed site**:
+A **Site** a space asks to have: a link of it that another program hands over, or a new tab sent to it, opens in that space. A site claims its subdomains too. One space claims a site at a time; links followed inside a page, and a **Private window**, are left where they are.
+_Avoid_: route, rule, air traffic control, redirect
 
 **Site**:
 The host of an address, without a leading `www.`: what the user recognises a page by.
@@ -299,6 +347,18 @@ _Avoid_: sidebar widget, block, applet
 **Site mod**:
 A mod that changes how a particular site looks or behaves.
 _Avoid_: userscript, userstyle, boost
+
+**Chat**:
+The conversation with Claude in a panel on the right of the **Page area**. It runs on the user's own Claude Code and acts in its window through the browser's tools. The page in view and the tabs named with `@` go with a message. A **Private window** has no chat.
+_Avoid_: assistant, copilot, sidekick, AI panel
+
+**Shared tab**:
+A **Tab** whose page went with a message of the **Chat**: read as the tools read it, and listed under the message. Never a **Private tab**.
+_Avoid_: context, attachment
+
+**Restyle**:
+A **Site mod** made without code, in the restyle panel over the page: the parts of the site the user hid, its colours, its font and size, and CSS of their own. The browser writes it into the user's mods folder at each change, as the mod `restyle-<site>`, which is listed, turned off and shared as any mod is. A part it hides is the user's choice, never a **Hidden part**, which is the blocker's.
+_Avoid_: boost, theme, skin, user style
 
 ### Keeping it current
 

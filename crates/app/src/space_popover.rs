@@ -6,15 +6,18 @@
 //! by the mark of the space shown. One row has the mark and the name: the
 //! icon, in the space's colour, is a button at the start of the name field
 //! that opens the grid of icons, on the side away from the trigger. Under
-//! it, a row of the tag colours as dots, the one chosen ringed, and the one
-//! action that saves.
+//! it, a row of the tag colours as dots, the one chosen ringed. Under a
+//! line, what the space keeps apart: a switch that makes it a separate
+//! space, with sign-ins of its own, and the sites it claims, typed in a
+//! field with commas between them. Last, the one action that saves.
 //!
 //! The name has the keys as the card opens, all of it selected, so that
 //! typing replaces it. Enter saves, and Escape or a press outside backs
-//! out. Tab goes from the icon to the name to the colours and round again.
-//! On the icon, Enter, Space or Down opens the grid, where the arrows go
-//! from icon to icon and Enter takes one, the keys going back to the name;
-//! on the colours, the arrows choose the colour.
+//! out. Tab goes from the icon to the name, the colours, the switch and
+//! the sites, and round again. On the icon, Enter, Space or Down opens the
+//! grid, where the arrows go from icon to icon and Enter takes one, the
+//! keys going back to the name; on the colours, the arrows choose the
+//! colour; on the switch, Space flips it.
 //!
 //! The card comes as fndn's popovers do, from its trigger, and fades alone
 //! under reduced motion. The grid opens as a region does, the card making
@@ -23,8 +26,8 @@
 use crate::space_bar::{self, Trigger, color_of, icon_label, icon_of};
 use browser_core::{SpaceColor, SpaceIcon, SpaceId};
 use fndn::{
-    ActiveTheme as _, Button, ButtonSize, ButtonVariant, InputGroup, Popover, Shape, TextField,
-    Tooltip,
+    ActiveTheme as _, Button, ButtonSize, ButtonVariant, Field, InputGroup, Popover, Shape, Switch,
+    SwitchSize, TextField, Tooltip,
     motion::{self, Timing},
     tokens,
 };
@@ -65,6 +68,24 @@ pub enum Editing {
     Space(SpaceId),
 }
 
+/// What a space keeps apart from the others, as the card shows it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Apart {
+    /// It is a separate space: what sites store for its tabs is its own.
+    pub separate: bool,
+    /// The sites it claims, as the user typed them: by commas or spaces.
+    pub sites: String,
+}
+
+impl Apart {
+    /// The sites typed, one by one.
+    pub fn typed_sites(&self) -> impl Iterator<Item = &str> {
+        self.sites
+            .split([',', ' ', ';', '\n'])
+            .filter(|site| !site.trim().is_empty())
+    }
+}
+
 /// What the user chose, once they saved.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Chosen {
@@ -74,6 +95,7 @@ pub struct Chosen {
     pub name: String,
     pub icon: SpaceIcon,
     pub color: Option<SpaceColor>,
+    pub apart: Apart,
 }
 
 pub enum SpacePopoverEvent {
@@ -90,16 +112,21 @@ enum Stop {
     /// The grid of icons, open.
     Icons,
     Colors,
+    /// The switch of a separate space.
+    Separate,
+    /// The field of the sites it claims.
+    Sites,
 }
 
 impl Stop {
     /// Where Tab goes from here, or Shift-Tab when `back`.
     fn next(self, back: bool) -> Stop {
         match (self, back) {
-            (Stop::Icon, false) | (Stop::Colors, true) => Stop::Name,
-            (Stop::Name, false) | (Stop::Icon, true) => Stop::Colors,
-            (Stop::Colors, false) | (Stop::Name, true) | (Stop::Icons, true) => Stop::Icon,
-            (Stop::Icons, false) => Stop::Name,
+            (Stop::Icon, false) | (Stop::Colors, true) | (Stop::Icons, false) => Stop::Name,
+            (Stop::Name, false) | (Stop::Separate, true) => Stop::Colors,
+            (Stop::Colors, false) | (Stop::Sites, true) => Stop::Separate,
+            (Stop::Separate, false) | (Stop::Icon, true) => Stop::Sites,
+            (Stop::Sites, false) | (Stop::Name, true) | (Stop::Icons, true) => Stop::Icon,
         }
     }
 }
@@ -156,6 +183,10 @@ pub struct SpacePopover {
     focus: FocusHandle,
     icon: SpaceIcon,
     color: Option<SpaceColor>,
+    /// The space is to be a separate one.
+    separate: bool,
+    /// The sites it claims, with commas between them.
+    sites: Entity<TextField>,
     icons_open: bool,
     /// The icon the keys are on in the grid, by its place.
     highlighted: usize,
@@ -176,6 +207,8 @@ impl SpacePopover {
             focus: cx.focus_handle(),
             icon: SpaceIcon::default(),
             color: None,
+            separate: false,
+            sites: cx.new(|cx| TextField::new(window, cx).placeholder("github.com, figma.com")),
             icons_open: false,
             highlighted: 0,
             stop: Stop::Name,
@@ -188,8 +221,8 @@ impl SpacePopover {
     }
 
     /// Opens the card for `editing`, by the first of `triggers` that is
-    /// drawn, with the name, the icon and the colour it starts on. An empty
-    /// name stands for `suggested`.
+    /// drawn, with the name, the icon, the colour and what the space keeps
+    /// apart that it starts on. An empty name stands for `suggested`.
     #[allow(clippy::too_many_arguments)]
     pub fn open(
         &mut self,
@@ -198,9 +231,13 @@ impl SpacePopover {
         suggested: &str,
         icon: SpaceIcon,
         color: Option<SpaceColor>,
+        apart: Apart,
         triggers: Vec<Trigger>,
         cx: &mut Context<Self>,
     ) {
+        self.separate = apart.separate;
+        self.sites
+            .update(cx, |field, cx| field.set_text(apart.sites, cx));
         let reopened = self.editing.is_some();
         self.editing = Some(editing);
         self.last = editing;
@@ -233,6 +270,10 @@ impl SpacePopover {
             name: self.name.read(cx).text().to_string(),
             icon: self.icon,
             color: self.color,
+            apart: Apart {
+                separate: self.separate,
+                sites: self.sites.read(cx).text().to_string(),
+            },
         });
         cx.emit(SpacePopoverEvent::Closed(chosen));
         cx.notify();
@@ -242,6 +283,7 @@ impl SpacePopover {
     pub fn take_keys(&self, window: &mut Window, cx: &mut App) {
         let focus = match self.stop {
             Stop::Name => self.name.read(cx).focus_handle(cx),
+            Stop::Sites => self.sites.read(cx).focus_handle(cx),
             _ => self.focus.clone(),
         };
         if !focus.is_focused(window) {
@@ -249,11 +291,13 @@ impl SpacePopover {
         }
     }
 
-    /// Where the keys are now: in the name when the pointer put them
-    /// there, wherever they were sent last otherwise.
+    /// Where the keys are now: in a field when the pointer put them there,
+    /// wherever they were sent last otherwise.
     fn stop_now(&self, window: &Window, cx: &App) -> Stop {
         if self.name.read(cx).focus_handle(cx).is_focused(window) {
             Stop::Name
+        } else if self.sites.read(cx).focus_handle(cx).is_focused(window) {
+            Stop::Sites
         } else {
             self.stop
         }
@@ -333,6 +377,10 @@ impl SpacePopover {
             }
             (Stop::Colors, "left" | "right" | "up" | "down" | "home" | "end") if plain => {
                 self.color = step_in_colors(self.color, key);
+                cx.notify();
+            }
+            (Stop::Separate, "space") if plain => {
+                self.separate = !self.separate;
                 cx.notify();
             }
             (_, "enter") if plain => self.close(true, cx),
@@ -487,6 +535,80 @@ impl SpacePopover {
             .ml(px(LEAD_INSET))
             .children(dots)
     }
+
+    /// What the space keeps apart, under a line: the switch of a separate
+    /// space, as a row of settings has it, and the field of the sites it
+    /// claims.
+    fn apart(&self, stop: Stop, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = cx.theme().colors();
+        let card = cx.entity().downgrade();
+        let switch = Switch::new("space-popover-separate", self.separate)
+            .size(SwitchSize::Sm)
+            .on_change(move |on, _, cx| {
+                card.update(cx, |card, cx| {
+                    card.separate = on;
+                    card.stop = Stop::Separate;
+                    cx.notify();
+                })
+                .ok();
+            });
+        // The focus ring of fndn's controls, round the track.
+        let focus_out = px(-(FOCUS_OUT + FOCUS_LINE));
+        let switch = div().relative().flex().flex_none().child(switch).when(
+            stop == Stop::Separate,
+            |switch| {
+                switch.child(
+                    div()
+                        .absolute()
+                        .top(focus_out)
+                        .bottom(focus_out)
+                        .left(focus_out)
+                        .right(focus_out)
+                        .rounded_full()
+                        .border(px(FOCUS_LINE))
+                        .border_color(palette.accent),
+                )
+            },
+        );
+        let separate = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(tokens::SPACE_3))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_w_0()
+                    .gap(px(2.))
+                    .child(div().text_color(palette.ink).child("Separate sign-ins"))
+                    .child(
+                        div()
+                            .text_size(px(tokens::TEXT_XS))
+                            .text_color(palette.ink_2)
+                            .child("Cookies and site data of its own"),
+                    ),
+            )
+            .child(switch);
+        let sites_focus = self.sites.read(cx).focus_handle(cx);
+        let sites = Field::new(
+            "space-popover-sites-label",
+            "Sites to open here",
+            InputGroup::new("space-popover-sites", self.sites.clone()),
+        )
+        .focus(&sites_focus)
+        .helper("Their links from other apps and from new tabs open in this space.");
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(tokens::SPACE_4))
+            .mt(px(tokens::SPACE_3))
+            .pt(px(tokens::SPACE_3))
+            .border_t_1()
+            .border_color(palette.line_soft)
+            .child(separate)
+            .child(sites)
+    }
 }
 
 impl Render for SpacePopover {
@@ -567,13 +689,16 @@ impl Render for SpacePopover {
             .size(ButtonSize::Xs)
             .shape(Shape::Rounded)
             .on_click(cx.listener(|card, _: &ClickEvent, _, cx| card.close(true, cx)));
+        let colors = div()
+            .flex()
+            .items_center()
+            .pt(px(tokens::SPACE_2))
+            .child(self.swatches(stop, window, cx));
         let footer = div()
             .flex()
             .items_center()
-            .justify_between()
-            .gap(px(tokens::SPACE_3))
-            .pt(px(tokens::SPACE_2))
-            .child(self.swatches(stop, window, cx))
+            .justify_end()
+            .pt(px(tokens::SPACE_4))
             .child(save);
 
         // A press on the button that opened the card is the button's: it
@@ -592,6 +717,8 @@ impl Render for SpacePopover {
             .children(before)
             .child(field)
             .children(after)
+            .child(colors)
+            .child(self.apart(stop, cx))
             .child(footer);
         div().child(
             Popover::new("space-popover-surface", open)
@@ -617,18 +744,38 @@ mod tests {
     fn tab_goes_round_the_card_both_ways() {
         let mut stop = Stop::Icon;
         let mut seen = Vec::new();
-        for _ in 0..3 {
+        for _ in 0..5 {
             seen.push(stop);
             stop = stop.next(false);
         }
-        assert_eq!(seen, [Stop::Icon, Stop::Name, Stop::Colors]);
+        let round = [
+            Stop::Icon,
+            Stop::Name,
+            Stop::Colors,
+            Stop::Separate,
+            Stop::Sites,
+        ];
+        assert_eq!(seen, round);
         assert_eq!(stop, Stop::Icon);
-        for stop in [Stop::Icon, Stop::Name, Stop::Colors] {
+        for stop in round {
             assert_eq!(stop.next(false).next(true), stop);
         }
         // Out of the grid, forward to the name, back to its button.
         assert_eq!(Stop::Icons.next(false), Stop::Name);
         assert_eq!(Stop::Icons.next(true), Stop::Icon);
+    }
+
+    #[test]
+    fn the_sites_typed_are_read_one_by_one_whatever_parts_them() {
+        let apart = Apart {
+            separate: false,
+            sites: " github.com,figma.com  linear.app;; ,".into(),
+        };
+        assert_eq!(
+            apart.typed_sites().collect::<Vec<_>>(),
+            ["github.com", "figma.com", "linear.app"]
+        );
+        assert_eq!(Apart::default().typed_sites().count(), 0);
     }
 
     #[test]

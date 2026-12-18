@@ -16,9 +16,10 @@
 //!   kept for them is still there under the tab's name;
 //! * its page waits on the user, for a dialog, a sign-in or a permission
 //!   they have not seen yet;
-//! * its page plays sound. Chromium does not say when a page does: the page
-//!   is asked at the moment its tab is due (see [`Engine::listen`]), and one
-//!   that cannot be told about stays awake rather than be cut short;
+//! * its page plays sound. One the window knows sounds stays awake without
+//!   asking (see [`super::media`]); otherwise the page is asked at the
+//!   moment its tab is due (see [`Engine::listen`]), and one that cannot be
+//!   told about stays awake rather than be cut short;
 //! * its page would have the user asked before it is left, having been
 //!   given something they may lose. It is closed so that it says so instead
 //!   of asking (see [`Engine::close_page_quietly`]), and stays as it was.
@@ -58,6 +59,8 @@ enum Asked {
     Unseen,
     /// The user, who is told when it cannot.
     ByUser,
+    /// Not for sleep: the tab went unseen long enough to be archived.
+    Archive,
 }
 
 /// What a window keeps to put its tabs to sleep.
@@ -78,7 +81,7 @@ pub(super) struct Sleeping {
 impl Sleeping {
     /// Whether the page of `tab` is being asked about, or closed, for the
     /// tab to sleep.
-    fn in_question(&self, tab: TabId) -> bool {
+    pub(super) fn in_question(&self, tab: TabId) -> bool {
         self.listening.contains_key(&tab) || self.closing.contains_key(&tab)
     }
 
@@ -96,6 +99,22 @@ impl Sleeping {
             .map(|asked| *asked + ANSWER_WAIT)
             .min();
         due.into_iter().chain(answers).min()
+    }
+
+    /// Whether the page of `tab` is being asked whether it plays sound.
+    pub(super) fn is_listening(&self, tab: TabId) -> bool {
+        self.listening.contains_key(&tab)
+    }
+
+    /// The page of `tab` was asked whether it plays sound, for another
+    /// reason than sleep: it has as long to say.
+    pub(super) fn listen_for(&mut self, tab: TabId) {
+        self.listening.insert(tab, Instant::now());
+    }
+
+    /// The page of `tab` was asked to close for the tab to be archived.
+    pub(super) fn closing_for_archive(&mut self, tab: TabId) {
+        self.closing.insert(tab, Asked::Archive);
     }
 
     /// Counts `tab` again from `now`, as one that was due and stays awake.
@@ -184,7 +203,11 @@ impl Shell {
         for tab in unanswered {
             log::debug!("{tab:?} did not say whether it plays sound: it stays awake");
             self.sleeping.listening.remove(&tab);
-            self.sleeping.seen_again(tab, now);
+            if self.asked_for_archive(tab) {
+                self.kept_from_archive(tab);
+            } else {
+                self.sleeping.seen_again(tab, now);
+            }
         }
         let mut slept = false;
         if let Some(after) = sleep_after(self.browser.read(cx).settings()) {
@@ -214,8 +237,9 @@ impl Shell {
 
     /// Whether something keeps `tab` awake, however long it goes unseen,
     /// that is known without asking its page.
-    fn kept_awake(&self, tab: TabId) -> bool {
+    pub(super) fn kept_awake(&self, tab: TabId) -> bool {
         self.sleeping.capturing.contains(&tab)
+            || self.sounds(tab)
             || self.pages.is_downloading(tab)
             || self.waiting.iter().any(|waiting| waiting.tab == tab)
             || self.asking.iter().any(|asking| asking.tab == tab)
@@ -227,6 +251,9 @@ impl Shell {
     pub(super) fn sleep_heard(&mut self, tab: TabId, sound: Sound, cx: &mut Context<Self>) {
         if self.sleeping.listening.remove(&tab).is_none() {
             return;
+        }
+        if self.asked_for_archive(tab) {
+            return self.archive_heard(tab, sound, cx);
         }
         let now = Instant::now();
         let after = sleep_after(self.browser.read(cx).settings());
@@ -260,8 +287,13 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.sleeping.closing.remove(&tab).is_none() {
-            return false;
+        match self.sleeping.closing.remove(&tab) {
+            None => return false,
+            Some(Asked::Archive) => {
+                self.archive_tab(tab);
+                return true;
+            }
+            Some(Asked::Unseen | Asked::ByUser) => {}
         }
         self.session.put_to_sleep(tab);
         if self.session.active_id() == Some(tab) {
@@ -280,6 +312,9 @@ impl Shell {
         let Some(asked) = self.sleeping.closing.remove(&tab) else {
             return;
         };
+        if asked == Asked::Archive {
+            return self.kept_from_archive(tab);
+        }
         self.sleeping.seen_again(tab, Instant::now());
         if asked == Asked::ByUser {
             self.tell_of_sleep("Tab stays awake: it has unsaved changes", cx);

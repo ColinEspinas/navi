@@ -64,6 +64,7 @@ mod app_link;
 mod backend;
 pub use backend::{LOG, trusted_site};
 mod background;
+mod dev_tools;
 mod hiding;
 mod keys;
 mod languages;
@@ -72,10 +73,13 @@ mod login_forms;
 mod logins;
 #[cfg(target_os = "macos")]
 mod mac;
+mod media;
 mod menu_keys;
+mod playing;
 mod privacy;
 mod renderer;
 mod sound;
+mod storages;
 #[cfg(windows)]
 mod win32;
 
@@ -107,6 +111,12 @@ pub struct FetchId(pub u64);
 /// it runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct DownloadId(pub u32);
+
+/// Names a call of the developer tools protocol made with
+/// [`Engine::call_dev_tools`]. The application chooses the ids and does not
+/// reuse one while its call waits for an answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct DevToolsCall(pub u64);
 
 /// A rectangle in device pixels, relative to the host window's content.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -185,6 +195,10 @@ pub enum Event {
     /// What answered a request sent with [`Engine::request`], whatever its
     /// status, or why nothing did.
     Answered(FetchId, Result<Answer, FetchError>),
+    /// A piece of what answers a request sent with [`Engine::stream`], as
+    /// it arrives, with the status the server answered with. Its end is
+    /// told as [`Event::Answered`], with no body.
+    Received(FetchId, u16, Vec<u8>),
     /// This many bytes of what [`Engine::fetch_into`] was asked for are in
     /// its file. Told a few times a second at most, while they arrive.
     Saving(FetchId, u64),
@@ -198,6 +212,9 @@ pub enum Event {
     /// that start was given besides its switches, as another program gives
     /// the address of a link to open.
     Launched { arguments: Vec<String> },
+    /// The answer to a call made with [`Engine::call_dev_tools`]: its
+    /// result, as the JSON object the protocol gives, or what went wrong.
+    DevToolsAnswered(DevToolsCall, Result<String, String>),
 }
 
 impl fmt::Debug for Event {
@@ -220,12 +237,25 @@ impl fmt::Debug for Event {
                         .map(|answer| (answer.status, answer.body.len())),
                 )
                 .finish(),
+            Event::Received(id, status, bytes) => f
+                .debug_tuple("Received")
+                .field(id)
+                .field(status)
+                .field(&bytes.len())
+                .finish(),
             Event::Saving(id, bytes) => f.debug_tuple("Saving").field(id).field(bytes).finish(),
             Event::Saved(id, result) => f.debug_tuple("Saved").field(id).field(result).finish(),
             Event::Download(id, event) => f.debug_tuple("Download").field(id).field(event).finish(),
             Event::Launched { arguments } => f
                 .debug_struct("Launched")
                 .field("arguments", arguments)
+                .finish(),
+            // A result may be megabytes, a picture of the page: its length
+            // says enough.
+            Event::DevToolsAnswered(call, result) => f
+                .debug_tuple("DevToolsAnswered")
+                .field(call)
+                .field(&result.as_ref().map(String::len))
                 .finish(),
         }
     }
@@ -665,6 +695,42 @@ pub enum PermissionAnswer {
     NotNow,
 }
 
+/// What plays in a page, as its documents tell: see [`PageEvent::Media`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Media {
+    /// A media element of the page plays, unmuted and with some volume.
+    /// What the page plays otherwise (Web Audio, an element outside the
+    /// document) is not told here: see [`PageEvent::Audible`].
+    pub audible: bool,
+    /// A media element plays, heard or not.
+    pub playing: bool,
+    /// A media element was paused partway and can go on: what
+    /// [`MediaControl::Play`] plays again.
+    pub paused: bool,
+    /// A video plays, with a picture.
+    pub video: bool,
+    /// The page shows a video in picture in picture.
+    pub picture: bool,
+    /// What the page says it plays, through the Media Session API: the
+    /// page's word, which may be anything.
+    pub title: Option<String>,
+    pub artist: Option<String>,
+}
+
+/// What a page's media is asked to do: see [`Engine::control_media`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MediaControl {
+    /// Pauses every media element that plays.
+    Pause,
+    /// Plays again what [`MediaControl::Pause`] paused, or the element that
+    /// last played.
+    Play,
+}
+
+/// Whether the engine tells when a page begins to sound, whatever plays it:
+/// [`PageEvent::Audible`]. Chromium tells pages in Alloy's style only.
+pub const TELLS_AUDIBLE: bool = true;
+
 /// Whether a page plays sound, as the engine finds when asked with
 /// [`Engine::listen`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -732,6 +798,22 @@ pub enum Storage {
     /// What the engine is set to tell sites, and to refuse them, holds there
     /// as everywhere.
     Private,
+    /// Apart from the profile's and from every other storage, on disk with
+    /// the profile, from one run to the next: the storage named by this
+    /// number, which the application chose. The pages given the same one
+    /// share it. What the engine is set to tell sites, and to refuse them,
+    /// holds there as everywhere. See [`Engine::forget_storage`] and
+    /// [`sweep_storages`].
+    Separate(u64),
+}
+
+/// Deletes what the separate storages not named in `kept` left in the
+/// engine's folder `profile_dir`, as [`Config::profile_dir`] names it: those
+/// the application forgot while the engine held their files, and any other
+/// no longer wanted. To be called as the browser starts, before a page is
+/// opened in a storage not kept; it works on a thread of its own.
+pub fn sweep_storages(profile_dir: &std::path::Path, kept: &[u64]) {
+    storages::sweep(profile_dir, kept);
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -902,6 +984,14 @@ pub enum PageEvent {
     },
     /// What [`Engine::listen`] found of the sound the page plays.
     Sound(Sound),
+    /// What plays in the page changed, as its documents tell. Sent each
+    /// time it changes, and with nothing playing once the page's documents
+    /// are gone.
+    Media(Media),
+    /// Chromium heard the page begin to sound, whatever plays it: a media
+    /// element, Web Audio, a call. It does not tell when the sound ends:
+    /// [`Engine::listen`] finds out. Told only where [`TELLS_AUDIBLE`].
+    Audible,
     /// The page stopped working: what ran it is gone, though the application
     /// did not close the page. Nothing runs in it and nothing is drawn where
     /// it was. Told once each time it happens.
@@ -1256,12 +1346,50 @@ impl Engine {
         backend::ask(backend::Op::Listen(page));
     }
 
+    /// Mutes the sound of a page, or lets it be heard again. The page
+    /// plays on, and is not told: it is the sound it makes that is not
+    /// heard. A page stays muted as it goes from document to document, and
+    /// as long as it is open.
+    pub fn mute_page(&self, page: PageId, muted: bool) {
+        backend::ask(backend::Op::Mute(page, muted));
+    }
+
+    /// Has the media of a page play or pause, in the frames that told of
+    /// media of that kind: see [`PageEvent::Media`].
+    pub fn control_media(&self, page: PageId, control: MediaControl) {
+        backend::ask(backend::Op::ControlMedia(page, control));
+    }
+
+    /// Shows the video that plays in a page in picture in picture, in a
+    /// window of its own over the others, or brings it back from there when
+    /// the page shows one. As if the user had asked the page, which
+    /// browsers require: the video is the largest that plays in the page's
+    /// document or in the frames of its site; a video in a frame of another
+    /// site is out of reach.
+    pub fn picture_in_picture(&self, page: PageId) {
+        backend::ask(backend::Op::PictureInPicture(page, true));
+    }
+
+    /// Brings a page's video back from picture in picture, if it is there.
+    pub fn leave_picture_in_picture(&self, page: PageId) {
+        backend::ask(backend::Op::PictureInPicture(page, false));
+    }
+
     /// Keeps what private pages store while `kept`, though no private page
     /// is open: for private tabs that sleep, and find it again as they wake.
     /// Once not kept, it is gone with the last private page, or at once
     /// when there is none.
     pub fn keep_private_storage(&self, kept: bool) {
         backend::ask(backend::Op::KeepPrivateStorage(kept));
+    }
+
+    /// Deletes the separate storage `id` (see [`Storage::Separate`]) with
+    /// all that sites stored there: its cookies at once, the rest once the
+    /// pages still in it have closed, or, for what Chromium holds until it
+    /// quits, at the next start (see [`sweep_storages`]). No page is opened
+    /// in it again: one asked for is not opened, and told as closed.
+    pub fn forget_storage(&self, id: u64) {
+        backend::ask(backend::Op::ForgetStorage(id));
     }
 
     /// Makes `pages` the visible ones of `host`, side by side: each is at
@@ -1313,6 +1441,18 @@ impl Engine {
     /// that frame is shown, or the two are seen apart for a moment.
     pub fn set_page_area(&self, host: HostWindow, place: usize, area: Option<Rect>) {
         backend::set_area(host, place, area);
+    }
+
+    /// How far the corners of the visible pages of `host` are rounded,
+    /// whichever they are: the engine draws nothing outside that shape, and
+    /// what is under it shows there. They are square until the application
+    /// says otherwise.
+    ///
+    /// The engine does not smooth the rounded edge: the application draws
+    /// its own corners over it. Like [`Engine::set_page_area`], it acts at
+    /// once.
+    pub fn set_page_corners(&self, host: HostWindow, corners: Corners) {
+        backend::set_corners(host, corners);
     }
 
     /// Where the page shown above the visible one of `host` goes in that
@@ -1546,6 +1686,15 @@ impl Engine {
         backend::ask(backend::Op::Request { id, request });
     }
 
+    /// As [`Engine::request`], for an answer that comes in pieces over
+    /// time, as a stream of server-sent events does: each piece is told as
+    /// [`Event::Received`] when it arrives, and is not kept. The end is
+    /// told as [`Event::Answered`], with no body. `limit` counts every
+    /// piece: past it, the request is given up.
+    pub fn stream(&self, id: FetchId, request: Request) {
+        backend::ask(backend::Op::Stream { id, request });
+    }
+
     /// Gives up the fetch or the request `id`, if it is still under way:
     /// its end is told as a failure of the network.
     pub fn cancel_fetch(&self, id: FetchId) {
@@ -1631,6 +1780,25 @@ impl Engine {
     /// by itself.
     pub fn fill_login(&self, page: PageId, at: &LoginFrame, login: Credentials) {
         backend::ask(backend::Op::FillLogin(page, at.clone(), login));
+    }
+
+    /// Calls `method` of the developer tools protocol in a page, with
+    /// `params`, a JSON object, and tells its answer as
+    /// [`Event::DevToolsAnswered`]: what the browser does in a page on the
+    /// user's behalf, as reading it or pressing in it, through the
+    /// protocol's own means (`Runtime`, `DOM`, `Input`, `Page`...).
+    ///
+    /// A page whose browser is not made yet, or that is gone, has the call
+    /// answered with an error at once. A page that closes before it
+    /// answers never answers: whoever waits gives up after a while. The
+    /// parameters are not logged: they may hold what the user types.
+    pub fn call_dev_tools(&self, page: PageId, call: DevToolsCall, method: &str, params: &str) {
+        backend::ask(backend::Op::CallDevTools {
+            page,
+            call,
+            method: method.to_string(),
+            params: dev_tools::Params(params.to_string()),
+        });
     }
 }
 

@@ -50,14 +50,14 @@ use engine::{Answer, FetchError, FetchId};
 use fndn::{
     ActiveTheme as _, Button, ButtonSize, ButtonVariant, Count, CountSize, CountVariant,
     EmptyState, EmptyStateSize, GlideList, Icon, IconName, InputGroup, Kbd, Menu, MenuItem,
-    Progress, ProgressRing, ProgressSize, RingSize, Select, Shape, Switch, SwitchSize, Tag,
-    TagTone, TagVariant, TextField, TextFieldEvent, Tooltip, tabular_figures, tokens,
+    Progress, ProgressRing, ProgressSize, RingSize, ScrollArea, Select, Shape, Switch, SwitchSize,
+    Tag, TagTone, TagVariant, TextField, TextFieldEvent, Tooltip, tabular_figures, tokens,
 };
 use gpui::{
-    AnyElement, App, AppContext as _, Context, ElementId, Entity, EventEmitter, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window, div,
-    prelude::FluentBuilder as _, px, uniform_list,
+    AnyElement, App, AppContext as _, Bounds, Context, ElementId, Entity, EventEmitter, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window, canvas,
+    div, prelude::FluentBuilder as _, px, uniform_list,
 };
 use mod_views::{
     Detail, Event, Gap, Handler, Host, Justify, Node, Problem, RingTone, TextSize, Tone, View,
@@ -152,7 +152,13 @@ pub struct ModViews {
     shows: bool,
     /// The fields of the views, by the id of their mod and their key.
     fields: HashMap<(String, String), Field>,
+    /// Where the parts the user can click were drawn in the window, by
+    /// their ids: what a popover a click opens stands by.
+    drawn: Drawn,
 }
+
+/// Where the parts the user can click were last drawn, by their ids.
+type Drawn = Rc<RefCell<HashMap<ElementId, Bounds<Pixels>>>>;
 
 /// A field of a view: the window holds what is typed in it.
 struct Field {
@@ -186,8 +192,14 @@ pub enum ModViewsEvent {
         text: String,
         action: Option<String>,
     },
-    /// Open the view `view` of the mod `id` over the window.
-    Overlay { id: String, view: String },
+    /// Open the view `view` of the mod `id` over the window. A popover
+    /// stands by the part `from` names, a part of these views, when a
+    /// click on it opened it.
+    Overlay {
+        id: String,
+        view: String,
+        from: Option<ElementId>,
+    },
     /// Close the view open over the window.
     CloseOverlay,
 }
@@ -262,6 +274,9 @@ struct Running {
     reported: bool,
     /// What the view asked of the window while it ran.
     asked: Rc<RefCell<Asked>>,
+    /// What each of the mod's options is now, as JSON, as the view reads
+    /// them: a change draws the view again, and does not start it again.
+    options: Rc<RefCell<String>>,
 }
 
 impl Running {
@@ -335,9 +350,15 @@ impl ModViews {
             ticking: None,
             shows: false,
             fields: HashMap::new(),
+            drawn: Rc::default(),
         };
         views.follow(cx);
         views
+    }
+
+    /// Where the part `id` of the views was last drawn, in the window.
+    pub fn drawn(&self, id: &ElementId) -> Option<Bounds<Pixels>> {
+        self.drawn.borrow().get(id).copied()
     }
 
     /// Whether any view shows something: their place has room for them.
@@ -386,6 +407,12 @@ impl ModViews {
                 Some(at) => {
                     let mut running = before.swap_remove(at);
                     running.name = one.name.into();
+                    if *running.options.borrow() != one.options {
+                        *running.options.borrow_mut() = one.options;
+                        if let Ok(view) = &mut running.view {
+                            view.refresh();
+                        }
+                    }
                     running
                 }
                 None => self.start(one, cx),
@@ -418,6 +445,7 @@ impl ModViews {
             .filter(|other| other.id == one.id)
             .map(|other| other.view_id)
             .collect();
+        let options = Rc::new(RefCell::new(one.options.clone()));
         let host = WindowHost {
             id: one.id.clone(),
             overlays,
@@ -427,6 +455,7 @@ impl ModViews {
             private: self.private,
             kept: None,
             network: one.view.network.clone(),
+            options: options.clone(),
         };
         log::info!("starting the {} of mod {}", self.place.view_named(), one.id);
         let view = View::load(
@@ -444,6 +473,7 @@ impl ModViews {
             fresh: true,
             reported: false,
             asked,
+            options,
         }
     }
 
@@ -461,7 +491,7 @@ impl ModViews {
     /// The user acted on a part of the view of the mod `id`.
     fn act_on(&mut self, id: &str, event: Event, cx: &mut Context<Self>) {
         if let Some(place) = self.views.iter().position(|running| running.id == id) {
-            self.act(place, event, cx);
+            self.act(place, event, None, cx);
         }
     }
 
@@ -567,15 +597,26 @@ impl ModViews {
         self.act_on(id, Event::Text(handler, text), cx);
     }
 
-    /// The user acted on a part of the view at `place`.
-    fn act(&mut self, place: usize, event: Event, cx: &mut Context<Self>) {
-        let Some(Ok(view)) = self.views.get_mut(place).map(|running| &mut running.view) else {
+    /// The user acted on a part of the view at `place`: the part `from`,
+    /// when it is one a popover may stand by.
+    fn act(&mut self, place: usize, event: Event, from: Option<ElementId>, cx: &mut Context<Self>) {
+        let Some(running) = self.views.get_mut(place) else {
+            return;
+        };
+        let Ok(view) = &mut running.view else {
             return;
         };
         // A problem is the view's own, kept in it: it is reported as it is
         // drawn again.
         let _ = view.handle(event);
         view.refresh();
+        // What the view opens over the window as it hears of the click
+        // stands by what was clicked.
+        for request in &mut running.asked.borrow_mut().requests {
+            if let ModViewsEvent::Overlay { from: by, .. } = request {
+                by.clone_from(&from);
+            }
+        }
         self.draw_again(cx);
     }
 
@@ -815,6 +856,8 @@ impl ModViews {
 impl Render for ModViews {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.keep_fields(window, cx);
+        // Only what is drawn now is anywhere.
+        self.drawn.borrow_mut().clear();
         let this = cx.weak_entity();
         let blocks: Vec<AnyElement> = self
             .views
@@ -838,6 +881,7 @@ impl Render for ModViews {
                     key: format!("mod-view-{}-{}", self.place.field(), running.id).into(),
                     parts: 0,
                     fields: Rc::new(fields),
+                    drawn: self.drawn.clone(),
                 };
                 Some(draw.block(tree, cx))
             })
@@ -889,6 +933,8 @@ struct Draw {
     parts: u64,
     /// The view's fields, by their keys.
     fields: Rc<HashMap<String, Entity<TextField>>>,
+    /// Where its parts that can be clicked are drawn.
+    drawn: Drawn,
 }
 
 /// The fields of a tree, in its order.
@@ -921,13 +967,30 @@ impl Draw {
         ElementId::NamedInteger(self.key.clone(), self.parts)
     }
 
-    /// What a part does when the user acts on it: the view's handler runs.
-    fn acting(&self, event: Event) -> impl Fn(&mut App) + 'static {
+    /// What the part `id` does when the user acts on it: the view's
+    /// handler runs.
+    fn acting(&self, event: Event, id: ElementId) -> impl Fn(&mut App) + 'static {
         let (this, place) = (self.this.clone(), self.place);
         move |cx: &mut App| {
             // The views may have gone with their window.
-            let _ = this.update(cx, |views, cx| views.act(place, event.clone(), cx));
+            let _ = this.update(cx, |views, cx| {
+                views.act(place, event.clone(), Some(id.clone()), cx)
+            });
         }
+    }
+
+    /// Has the part `id` say where it is drawn, as it is: laid over a part
+    /// that is positioned (`relative`), it takes no room of its own.
+    fn noting(&self, id: ElementId) -> impl IntoElement {
+        let drawn = self.drawn.clone();
+        canvas(
+            move |bounds, _, _| {
+                drawn.borrow_mut().insert(id, bounds);
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0()
     }
 
     /// The whole view: its tree in the column of the sidebar's rows.
@@ -1032,7 +1095,8 @@ impl Draw {
                 size,
                 on_click,
             } => {
-                let mut button = Button::new(self.id())
+                let id = self.id();
+                let mut button = Button::new(id.clone())
                     .variant(button_variant(*variant))
                     .size(button_size(*size))
                     .shape(Shape::Rounded);
@@ -1042,14 +1106,20 @@ impl Draw {
                 if let Some(icon) = icon.as_deref().and_then(IconName::named) {
                     button = button.icon(icon);
                 }
-                match on_click {
+                let button = match on_click {
                     Some(handler) => {
-                        let act = self.acting(Event::Click(*handler));
+                        let act = self.acting(Event::Click(*handler), id.clone());
                         button.on_click(move |_, _, cx| act(cx))
                     }
                     None => button.disabled(true),
-                }
-                .into_any_element()
+                };
+                div()
+                    .relative()
+                    .flex()
+                    .flex_none()
+                    .child(button)
+                    .child(self.noting(id))
+                    .into_any_element()
             }
             Node::Switch {
                 label,
@@ -1062,7 +1132,7 @@ impl Draw {
                         let (this, place, handler) = (self.this.clone(), self.place, *handler);
                         switch.on_change(move |on, _, cx| {
                             let _ = this.update(cx, |views, cx| {
-                                views.act(place, Event::Switch(handler, on), cx)
+                                views.act(place, Event::Switch(handler, on), None, cx)
                             });
                         })
                     }
@@ -1167,7 +1237,7 @@ impl Draw {
                     select = select.on_change(move |at, _, cx| {
                         let chosen = u32::try_from(at).unwrap_or(u32::MAX);
                         let _ = this.update(cx, |views, cx| {
-                            views.act(place, Event::Choose(handler, chosen), cx)
+                            views.act(place, Event::Choose(handler, chosen), None, cx)
                         });
                     });
                 }
@@ -1192,7 +1262,8 @@ impl Draw {
                 if let Some(icon) = icon.as_deref().and_then(IconName::named) {
                     trigger = trigger.icon(icon);
                 }
-                let mut menu = Menu::new(self.id(), trigger);
+                let id = self.id();
+                let mut menu = Menu::new(id.clone(), trigger);
                 let mut handlers = Vec::new();
                 for entry in children {
                     match entry {
@@ -1214,15 +1285,24 @@ impl Draw {
                         _ => menu = menu.separator(),
                     }
                 }
-                let (this, place) = (self.this.clone(), self.place);
-                menu.on_choose(move |action, _, cx| {
+                // What an action opens stands by the menu's button, the
+                // menu gone.
+                let (this, place, from) = (self.this.clone(), self.place, id.clone());
+                let menu = menu.on_choose(move |action, _, cx| {
                     if let Some(Some(handler)) = handlers.get(action) {
-                        let handler = *handler;
-                        let _ = this
-                            .update(cx, |views, cx| views.act(place, Event::Click(handler), cx));
+                        let (handler, from) = (*handler, from.clone());
+                        let _ = this.update(cx, |views, cx| {
+                            views.act(place, Event::Click(handler), Some(from), cx)
+                        });
                     }
-                })
-                .into_any_element()
+                });
+                div()
+                    .relative()
+                    .flex()
+                    .flex_none()
+                    .child(menu)
+                    .child(self.noting(id))
+                    .into_any_element()
             }
             // Drawn within its menu.
             Node::MenuItem { .. } => div().into_any_element(),
@@ -1287,8 +1367,9 @@ impl Draw {
     }
 
     /// A long list: the rows in view, each as high as a row of the
-    /// sidebar. Scrolled to rows its view did not draw, it has it draw
-    /// them, and shows them blank meanwhile.
+    /// sidebar, with fndn's scrollbar over its edge. Scrolled to rows its
+    /// view did not draw, it has it draw them, and shows them blank
+    /// meanwhile.
     fn list(
         &mut self,
         key: &str,
@@ -1298,6 +1379,7 @@ impl Draw {
         children: &[Node],
     ) -> AnyElement {
         let id = self.id();
+        let area = self.id();
         let drawn = Rc::new(children.to_vec());
         let draw = Draw {
             key: format!("{}-{key}", self.key).into(),
@@ -1307,7 +1389,7 @@ impl Draw {
         let key: SharedString = key.to_string().into();
         let first = first as usize;
         let shown = f32::from(rows) * sidebar::ROW_HEIGHT;
-        uniform_list(id, count as usize, move |range, _, cx| {
+        let list = uniform_list(id, count as usize, move |range, _, cx| {
             let covered = range.start >= first && range.end <= first + drawn.len();
             if !covered && range.end > range.start {
                 let (this, place, key) = (draw.this.clone(), draw.place, key.clone());
@@ -1359,8 +1441,8 @@ impl Draw {
         // The list measures a row by drawing it: one the view drew, so the
         // view is not asked for one out of sight.
         .with_width_from_item(Some(first))
-        .h(px(shown))
-        .into_any_element()
+        .h(px(shown));
+        ScrollArea::list(area, list).into_any_element()
     }
 
     /// An item: a row of the sidebar, as a tab's, with what follows its
@@ -1394,8 +1476,9 @@ impl Draw {
                 .child(text.clone())
                 .into_any_element(),
         });
+        let id = self.id();
         let row = sidebar::row(
-            self.id(),
+            id.clone(),
             div().children(glyph),
             label.clone().into(),
             Fold::OPEN,
@@ -1410,9 +1493,11 @@ impl Draw {
         });
         match on_click {
             Some(handler) => {
-                let act = self.acting(Event::Click(*handler));
-                row.active(|row| row.bg(colors.hover_2))
+                let act = self.acting(Event::Click(*handler), id.clone());
+                row.relative()
+                    .active(|row| row.bg(colors.hover_2))
                     .on_click(move |_, _, cx| act(cx))
+                    .child(self.noting(id))
                     .into_any_element()
             }
             None => row.cursor_default().into_any_element(),
@@ -1475,9 +1560,15 @@ struct WindowHost {
     kept: Option<String>,
     /// The hosts its mod declares.
     network: Network,
+    /// What each of the mod's options is now, as JSON.
+    options: Rc<RefCell<String>>,
 }
 
 impl Host for WindowHost {
+    fn options(&self) -> String {
+        self.options.borrow().clone()
+    }
+
     fn tabs(&self) -> Vec<mod_views::Tab> {
         self.window.borrow().tabs.clone()
     }
@@ -1584,6 +1675,7 @@ impl Host for WindowHost {
             .push(ModViewsEvent::Overlay {
                 id: self.id.clone(),
                 view: view.to_string(),
+                from: None,
             });
         Ok(())
     }

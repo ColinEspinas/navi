@@ -19,7 +19,7 @@
 use crate::shell::{Intent, IntentHandler};
 use browser_core::{Command, SpaceId};
 use engine::Edit;
-use fndn::{MenuItem, MenuPanel};
+use fndn::{MenuItem, MenuKey, MenuPanel, menu_key};
 use gpui::{
     App, DispatchPhase, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
     MouseDownEvent, MouseUpEvent, ParentElement, Pixels, Point, RenderOnce, SharedString,
@@ -65,8 +65,15 @@ pub enum Action {
     PinTab,
     /// Unpins the tab: it goes before the tabs that are not pinned.
     UnpinTab,
+    /// Makes the tab a favorite, shown in every space.
+    AddToFavorites,
+    /// Takes the favorite out of the favorites: it becomes a tab of the
+    /// space shown.
+    RemoveFromFavorites,
     /// Puts the tab to sleep: its page closes until it is gone to again.
     SleepTab,
+    /// Mutes the tab, or lets it be heard again.
+    ToggleMuted,
     CloseTab,
     /// Closes every tab but this one and the pinned ones.
     CloseOtherTabs,
@@ -77,8 +84,19 @@ pub enum Action {
     Unsplit,
     /// Moves the tab to this space, after the tabs of its kind there.
     MoveToSpace(SpaceId),
+    /// Has the space of the tab claim the site of its address, its links
+    /// from outside opening there, or no longer when `false`.
+    ClaimSite(bool),
     /// Shows this space in the window.
     ShowSpace(SpaceId),
+    /// Takes the pinned tab back to its pinned address.
+    BackToPinned,
+    /// Makes the address the pinned tab is at its pinned address.
+    PinHere,
+    /// Changes the name of the folder the menu is about, in its row.
+    RenameFolder,
+    /// Deletes the folder the menu is about, and closes its tabs.
+    DeleteFolder,
 }
 
 /// One action of a menu, as it is shown.
@@ -124,19 +142,19 @@ impl Item {
     }
 }
 
+/// The items as fndn's menu keys see them: each label, and whether it can
+/// be taken.
+fn actions<'a>(items: &[&'a Item]) -> Vec<(&'a str, bool)> {
+    items
+        .iter()
+        .map(|item| (item.label.as_ref(), item.enabled))
+        .collect()
+}
+
 /// The action after `from` that can be taken, going `forward` or back, and
 /// around the ends. From nowhere, the first, or the last going back.
 pub fn step(items: &[&Item], from: Option<usize>, forward: bool) -> Option<usize> {
-    let count = items.len();
-    let order: Vec<usize> = match (from, forward) {
-        (Some(from), true) => (1..=count).map(|by| (from + by) % count).collect(),
-        (Some(from), false) => (1..=count)
-            .map(|by| (from + count - by % count) % count)
-            .collect(),
-        (None, true) => (0..count).collect(),
-        (None, false) => (0..count).rev().collect(),
-    };
-    order.into_iter().find(|at| items[*at].enabled)
+    fndn::menu_step(&actions(items), from, forward)
 }
 
 /// The first action of a menu that can be taken, counted through its
@@ -149,54 +167,26 @@ pub fn first(groups: &[Vec<Item>]) -> Option<usize> {
 /// The action a letter typed in a menu goes to: the next one after `from`
 /// that can be taken and whose label starts with it, around the ends.
 /// `None` when no action does: the highlight stays where it is.
-pub fn typed(items: &[&Item], from: Option<usize>, letter: char) -> Option<usize> {
-    let count = items.len();
-    let after = from.map_or(0, |from| from + 1);
-    let starts = |item: &Item| {
-        let first = item.label.chars().next();
-        first.is_some_and(|first| first.to_lowercase().eq(letter.to_lowercase()))
-    };
-    (0..count)
-        .map(|by| (after + by) % count)
-        .find(|at| items[*at].enabled && starts(items[*at]))
+#[cfg(test)]
+fn typed(items: &[&Item], from: Option<usize>, letter: char) -> Option<usize> {
+    fndn::menu_typed(&actions(items), from, letter)
 }
 
-/// The letter a key types into a menu, if it types one alone.
-fn letter_of(event: &KeyDownEvent) -> Option<char> {
-    let keystroke = &event.keystroke;
-    let modifiers = keystroke.modifiers;
-    if modifiers.control || modifiers.alt || modifiers.platform || modifiers.function {
-        return None;
-    }
-    let mut typed = keystroke.key.chars();
-    match (typed.next(), typed.next()) {
-        (Some(letter), None) if letter.is_alphanumeric() => Some(letter),
-        _ => None,
-    }
-}
-
-/// What a key means to an open menu whose highlight is on `highlighted`.
-/// `None` for a key that is not the menu's. A key of the menu may have
-/// nothing to do: Enter with the highlight nowhere, a letter no action
-/// starts with.
+/// What a key means to an open menu whose highlight is on `highlighted`,
+/// as fndn's menu has it. `None` for a key that is not the menu's. A key
+/// of the menu may have nothing to do: Enter with the highlight nowhere, a
+/// letter no action starts with.
 pub fn keyed(
     event: &KeyDownEvent,
     items: &[&Item],
     highlighted: Option<usize>,
 ) -> Option<Option<Intent>> {
-    let intent = match event.keystroke.key.as_str() {
-        "down" => Intent::PointInMenu(step(items, highlighted, true)),
-        "up" => Intent::PointInMenu(step(items, highlighted, false)),
-        "home" => Intent::PointInMenu(step(items, None, true)),
-        "end" => Intent::PointInMenu(step(items, None, false)),
-        "enter" | "space" => return Some(highlighted.map(Intent::ChooseInMenu)),
-        "escape" => Intent::DismissMenu,
-        _ => {
-            let to = typed(items, highlighted, letter_of(event)?);
-            return Some(to.map(|to| Intent::PointInMenu(Some(to))));
-        }
-    };
-    Some(Some(intent))
+    let key = menu_key(event, &actions(items), highlighted)?;
+    Some(key.map(|key| match key {
+        MenuKey::Point(to) => Intent::PointInMenu(to),
+        MenuKey::Choose(action) => Intent::ChooseInMenu(action),
+        MenuKey::Dismiss => Intent::DismissMenu,
+    }))
 }
 
 #[derive(IntoElement)]

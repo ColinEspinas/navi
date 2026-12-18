@@ -253,7 +253,7 @@ The commands:
 `move-tab-later`, `duplicate-tab`, `toggle-pinned`, `put-tab-to-sleep`,
 `split-view`, `unsplit-view`,
 `edit-address`, `copy-address`, `print`, `find-in-page`, `find-next`,
-`find-previous`, `toggle-sidebar`, `toggle-full-screen`, `back`, `forward`,
+`find-previous`, `reader-view`, `restyle-site`, `toggle-sidebar`, `toggle-full-screen`, `back`, `forward`,
 `reload`, `reload-fresh`, `stop`, `zoom-in`, `zoom-out`, `reset-zoom`,
 `open-dev-tools`, `view-source`, `toggle-blocking`, `show-blocking`,
 `go-to-prompt`, `keep-peek`, `close-peek`, `show-history`, `show-downloads`,
@@ -362,6 +362,13 @@ the script as `navi-mod://<your mod's folder>/<file>`, with its own lines:
 its errors, and what it logs, are found there. A script you change runs in the
 pages loaded after you save it: a page already open keeps the script it
 ran until it is reloaded. One longer than 1 MiB is not read.
+
+A mod with [options](#options-what-the-user-can-change) gives its scripts
+their values as `navi.options`, a frozen object, read as the page loads:
+
+```js
+if (navi.options.hideComments) document.querySelector("#comments")?.remove();
+```
 
 ### `themes`: the browser's colours
 
@@ -563,7 +570,10 @@ select({ options: ["All", "To do", "Done"], value: this.shown, onChange: (shown)
 `menu({ label, icon, variant, size, items })`: a button, as `button`, that
 opens a menu of actions under it. Each item is `{ label, icon, disabled,
 danger, onSelect }`, or `divider()` between two. A `danger` item is red; one
-without `onSelect`, or `disabled`, cannot be chosen.
+without `onSelect`, or `disabled`, cannot be chosen. The open menu takes
+the keys: the arrows, Home and End move over the actions that can be
+chosen, a letter goes to the next that starts with it, Enter or Space
+chooses, and Escape closes it and gives the keys back to its button.
 
 ```js
 menu({ icon: "dots-three", variant: "ghost", size: "xs", items: [
@@ -598,7 +608,8 @@ ring({ value: 0.75, tone: "green", label: "3/4" })
 ```
 
 `list({ count, rows, row, key })`: a list of `count` rows, up to 100 000,
-`rows` high (8 by default, 20 at most), that scrolls. `row(index)` gives the
+`rows` high (8 by default, 20 at most), that scrolls, with fndn's thin
+scrollbar over its edge while the pointer is on it. `row(index)` gives the
 part of the row at `index`, as high as an item. Only the rows in view are
 made, and a few on each side: as the list scrolls, the view is drawn again
 for the rows it comes to. Items in a list are the rows of one list, as in a
@@ -713,11 +724,23 @@ const { side } = cx.layoutOptions();
 
 `cx.openOverlay(view)` opens another view of the same mod over the window,
 one whose place is `popover` or `dialog`; `cx.closeOverlay()` closes it.
-One view is open over the window at a time. A click outside a popover, or
-Escape in a dialog, closes it too.
+One view is open over the window at a time. A popover opened by a click on
+a button, an item or an action of a menu stands by what was clicked (the
+menu's button for an action), under it or over it, wherever it fits. A
+click outside a popover, or Escape in a dialog, closes it too; a click on
+what opened the popover closes it and does not open it again.
 
 ```js
 button({ icon: "bookmark-simple", onClick: () => cx.openOverlay("list") });
+```
+
+`cx.options()`: the values of the mod's [options](#options-what-the-user-can-change),
+by their keys, as the user chose them or else as the manifest's defaults. A
+view is drawn again, not started again, when the user changes one, so read
+them in `render` rather than `init`.
+
+```js
+const { minutes = 25 } = cx.options();
 ```
 
 `cx.log(...values)`: writes to the browser's log, under the mod's id.
@@ -833,7 +856,7 @@ The new tab view stopped: line 4: ReferenceError: tab is not defined
 | `sidebar` | At the foot of the sidebar, under the tabs. `sidebar-bottom` is the same place. |
 | `new-tab` | In the new tab page, under the sites. |
 | `toolbar` | Among the buttons of the address, after the downloads: in the sidebar or in the bar at the top, wherever the layout has them. Keep it to a button or two. |
-| `popover` | Over the window, under the toolbar, when a view opens it with `cx.openOverlay`. |
+| `popover` | Over the window, by the button, the item or the menu whose click opened it with `cx.openOverlay`; under the toolbar when nothing was clicked. |
 | `dialog` | In the middle of the window, over a dimmed page, when a view opens it. |
 | `page` | As the page of a tab, at `about:mod/<the mod's id>/<view>`. The tab is kept and restored as any other. |
 
@@ -904,7 +927,19 @@ Only `name` is required. `window` says where the sidebar is, `left`,
 `right` or `none`, and what the bar at the top holds: `none`, `address`,
 `tabs-over-address` (a strip of tabs over a bar with the address) or
 `one-row` (both in one row). Without it, the sidebar is on the left and
-the bar holds nothing.
+the bar holds nothing. `"autohide": true` hides the sidebar, or the bar at
+the top in a layout without one, until the pointer reaches that edge of the
+window: it then slides in over the page, which keeps all of the window. The
+shipped layouts offer it as an option:
+
+```json
+"autohide": {
+  "kind": "switch",
+  "label": "Hide the sidebar",
+  "default": false,
+  "set": { "on": { "window": { "autohide": true } } }
+}
+```
 
 `sidebar` lists what the sidebar holds, from the top, as blocks. Each is
 one of:
@@ -945,15 +980,18 @@ digits and `_`, not starting with a digit. Each has a `label`, an optional
   value. Three or fewer are shown side by side, more in a list. `set` has
   what each value changes.
 
-What an option changes: `window` (its `sidebar` or its `top`), `hide` and
-`show`, lists of block ids. Views read the values with
-`cx.layoutOptions()`.
+What an option changes: `window` (its `sidebar`, its `top` or
+`autohide`), `hide` and `show`, lists of block ids. Views read the values
+with `cx.layoutOptions()`.
 
 `look` is optional: the `theme` (a theme of a mod, by its name) and the
 `font` the window takes while the layout is chosen. A theme chosen in
 Settings → Appearance wins over the layout's, and a font the system does
-not have is passed over. `material`, `solid` or `blur`, is read but not
-drawn yet.
+not have is passed over. `material` is `solid` (the default) or `blur`:
+with `blur`, what is behind the window shows through around the pages,
+blurred, under the theme's `canvas` colour, while the pages stay opaque.
+Windows 11 (22H2 and later) draws it with its Mica material and macOS
+blurs it; elsewhere the window stays solid.
 
 A layout that cannot be followed refuses its whole mod, which says why as
 any other mistake does.
@@ -981,6 +1019,55 @@ The mods folder holds `navi.d.ts`, the declarations of the module `"navi"`:
 every part and every method of `cx`, for an editor that reads them. It is
 written again at every start, from the same source as this page.
 
+### `options`: what the user can change
+
+```json
+"options": {
+  "warnAt": { "kind": "number", "label": "Warn after", "min": 1, "max": 120, "default": 25, "unit": "min" },
+  "sounds": { "kind": "switch", "label": "Play a sound", "default": true },
+  "style": {
+    "kind": "choice",
+    "label": "Style",
+    "description": "How the time left is drawn.",
+    "default": "bar",
+    "choices": [
+      { "value": "bar", "label": "Bar" },
+      { "value": "ring", "label": "Ring" }
+    ]
+  },
+  "greeting": { "kind": "text", "label": "Greeting", "placeholder": "Hello" }
+}
+```
+
+Options are written as a [layout's](#layouts-layouts-of-the-window) are,
+with numbers and texts besides. Each shows under its mod on the Mods page
+while the mod is on,
+in the manifest's order, with the control its kind calls for. Views read the
+values with `cx.options()` and site scripts with `navi.options`. What the
+user chose is kept in `settings.json`, under `mods.<the mod's id>.options`;
+a value left at its default is not kept, so a later version's default
+applies.
+
+| Field         | What it is                                                         |
+| ------------- | ------------------------------------------------------------------ |
+| `kind`        | `switch`, `number`, `choice` or `text`. Required.                  |
+| `label`       | The option's name, 40 characters at most. Required.                |
+| `description` | A line under the label, 120 characters at most.                    |
+| `default`     | The value before the user changes it, of the option's kind.       |
+| `min`, `max`  | For a `number`: its bounds.                                        |
+| `step`        | For a `number`: how far its buttons move it, 1 if left out.        |
+| `unit`        | For a `number`: a word after it, such as `min`, 12 characters.     |
+| `choices`     | For a `choice`: 2 to 12, each a `value` and a `label`. Required.   |
+| `placeholder` | For a `text`: what the empty field shows.                          |
+
+A key starts with a letter and holds letters, digits, `-` and `_`, 40 at
+most; a mod has at most 24 options. Left out, a default is off, 0 (or the
+nearest number its bounds allow), the first choice's value, or an empty
+text. A choice's value is what the mod reads, each one once. A field
+of another kind, a default that does not fit, or a key written twice
+refuses the manifest, as any other mistake does. A value in the settings
+that no longer fits, after the mod changed, gives way to the default.
+
 ## The shipped mods
 
 The mods the browser comes with are in [`mods/`](../mods) of its source, and
@@ -989,11 +1076,13 @@ listed in **Settings → Mods** under "Shipped with Navi":
 - `search-engines`: the sites the command bar searches.
 - `clean-links`: the tracking parameters taken out of links.
 - `layouts`: the four layouts of the window: the tabs in a sidebar on the
-  left or on the right, a tab strip, and one compact row. They are written
-  as yours would be.
+  left or on the right, a tab strip, and one compact row, each of which can
+  hide its sidebar or its top bar until the pointer reaches it. They are
+  written as yours would be.
 - `focus-timer`: a timer in the sidebar, to work for a while and then take
   a break. It is off until you turn it on, and its script is an example of
-  a view to start from. Its commands, `focus-timer.start`, `.pause` and
+  a view to start from; its options set how long it runs and whether its
+  bar shows. Its commands, `focus-timer.start`, `.pause` and
   `.reset`, are in the command bar and can be given keys.
 - `tasks`: a short list of things to do in the new tab page, off until
   you turn it on. Its script draws a field, a select, a menu, a tooltip,
@@ -1039,6 +1128,140 @@ comes with only. Start it in one of three ways:
 Nothing is changed by it: your mods stay in their folder, unread, and your
 keys stay in the settings. While it lasts, a button with a warning sign
 sits beside the downloads. Click it to restart normally.
+
+## Adding a mod from a link
+
+**Add mod** on the Mods page, or the `add-mod` command, takes a link to a
+mod someone published:
+
+- a GitHub repository, `https://github.com/<owner>/<repository>`, whose
+  `mod.json` is at its root;
+- a folder of one, `https://github.com/<owner>/<repository>/tree/<branch>/<folder>`;
+- a `.zip` file at an `https` address, with a `mod.json` at its root or in
+  one folder of it.
+
+The mod's files are fetched into memory, without cookies, and nothing is
+written yet. A mod is 64 files and 8 MiB at most, 2 MiB a file; a zip that
+names a file outside itself (`..`, or a path from a drive's root) is refused
+whole. Its `mod.json` is read as any other, versions of Navi included.
+
+A review then says what the mod is: its name, version, author and
+description, what it adds, the sites its scripts run on and those it
+restyles, the hosts its views connect to (its `network`), its options, and
+where it comes from. A mod with scripts is shown
+with a warning: they run in those pages with what the pages have. Nothing is
+installed until **Install** is clicked.
+
+The mod's id is the folder's name, or the repository's. When you already have
+a mod with that id, or one ships with Navi, the review offers to install the
+new one beside it under a free id, such as `focus-timer-2`, or to replace it.
+Nothing is ever overwritten without that choice.
+
+### Updates
+
+A mod added from a link keeps where it came from in `.source.json` in its
+folder: the link, the version, and a digest of each file. Its row on the
+Mods page has **Check for update**, which fetches the link again and compares
+the files. When they differ, **Update** opens the same review; it names the
+files you changed since, which the update replaces. Nothing is checked or
+updated on its own.
+
+Delete `.source.json` to make the mod your own: it then has no link, and no
+update.
+
+## The gallery
+
+The **Gallery** tab of the Mods page lists the public GitHub repositories
+with the topic `navi-mod`, most starred first, with each one's
+`preview.png`. It asks GitHub only when the tab is opened, keeps the list
+for ten minutes, and says so when GitHub limits how often it is asked.
+**Add** goes through the same review as a link.
+
+## Sharing a mod
+
+A mod is shared as a public GitHub repository:
+
+- `mod.json` at the root, with its files beside it;
+- `README.md`: what it does, for people who find it on GitHub;
+- `preview.png`: what it looks like, about 2:1, 2 MiB at most, shown in the
+  gallery;
+- `RECIPE.md`, if you like: how to make it again by hand or with an agent,
+  in six parts, as herdr's are: its name and preview, what you see, how it
+  behaves, what it is built from, the pitfalls, and how to tell it works;
+- the topic `navi-mod` on the repository, so the gallery lists it.
+
+A repository can hold several mods in folders: link to each folder. Give
+each release a new `version` in `mod.json`, so the review names it. The row
+of a mod you added from a link has a button that copies that link, to send
+it on.
+
+## Restyles
+
+**Restyle this site** (`restyle-site`) opens a panel over the page that
+changes how its site looks without code: parts hidden, colours, a tint, a
+font and its size, and CSS of your own. What it makes is a mod like yours,
+written by the browser at each change in the panel:
+
+```
+mods/
+  restyle-news-example-com/
+    mod.json
+    restyle.css
+```
+
+The id is `restyle-` and the site, its dots made dashes. The site is the
+page's host without `www.`, and covers the hosts under it, as any mod's
+`styles` do. `mod.json` names the one stylesheet:
+
+```json
+{
+  "name": "news.example.com restyled",
+  "description": "How news.example.com looks, changed in the restyle panel.",
+  "version": "1.0.0",
+  "styles": {
+    "news.example.com": "restyle.css"
+  }
+}
+```
+
+`restyle.css` begins with what the panel shows, as JSON in a comment on
+its first line, and then the CSS made of it:
+
+```css
+/* navi-restyle {"hidden":[{"selector":"#cookie-notice","label":"We use cookies"}],"colors":"dark","tint":215,"font":"serif","size":110} */
+/* Made in the restyle panel, which writes this file again at each change.
+   What follows "Your CSS" is yours, kept as you write it. */
+
+/* Hidden */
+#cookie-notice { display: none !important; }
+
+/* Colours */
+html { filter: invert(1) hue-rotate(180deg) contrast(0.88) !important; }
+…
+
+/* Your CSS */
+.headline { letter-spacing: 0.01em; }
+```
+
+Each part hidden is a selector the panel builds from the part picked: an
+`id` that looks lasting stops it (`#cookie-notice`), else the way down from
+`body`, by tag, by classes that look lasting (not those a tool generates,
+nor states such as `open`), and by place among its kind where the classes do
+not tell it apart. A restyle keeps 200 parts at most.
+
+Write what you like after `/* Your CSS */`, from **Edit CSS** or any
+editor: the panel keeps it, and the page takes it as soon as it is saved.
+The rest of the file, `mod.json` too, is the panel's: what you change there
+is lost at its next change. A restyle the panel leaves with nothing in it
+is deleted, folder and all.
+
+The panel's switch is the mod's switch, as on the Mods page; the bin
+deletes the folder. **Share** saves the folder as `restyle-<site>.zip` in
+the downloads. Unzipped in another mods folder, or put at an `https`
+address for **Add mod**, it is the same restyle there, which that panel
+edits in turn. A folder named `restyle-<site>` that is not a restyle (its
+`restyle.css` is missing or does not begin with the panel's line) is never
+written to or deleted: the panel says it is in the way.
 
 ## What a mod is trusted with
 

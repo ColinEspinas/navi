@@ -134,6 +134,8 @@ impl Session {
             held.tabs.insert(after, moved);
         }
         held.splits.push(Split::even(&[tab, beside]));
+        // Split pinned tabs stand together in the outline too.
+        self.tidy_pinned(space);
         true
     }
 
@@ -145,7 +147,7 @@ impl Session {
         else {
             return false;
         };
-        let kind = |id: TabId| self.tab(id).map(|tab| tab.pinned);
+        let kind = |id: TabId| self.tab(id).map(Tab::is_pinned);
         tab != beside
             && space == other_space
             && kind(tab) == kind(beside)
@@ -219,7 +221,7 @@ impl Session {
             };
             let kinds: Vec<Option<bool>> = tabs
                 .iter()
-                .map(|tab| self.tab(*tab).map(|tab| tab.pinned))
+                .map(|tab| self.tab(*tab).map(Tab::is_pinned))
                 .collect();
             let one_kind = kinds.windows(2).all(|pair| pair[0] == pair[1]);
             let distinct = tabs
@@ -303,6 +305,7 @@ impl Session {
             let start = start.min(tabs.len());
             tabs.splice(start..start, together);
         }
+        self.tidy_pinned(space);
     }
 
     /// Where the split `tab` is in is: the place of its space among the

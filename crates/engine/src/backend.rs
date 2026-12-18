@@ -9,18 +9,19 @@
 use crate::{
     Answer, ColorScheme, Config, Credentials, Dialog, DialogAnswer, DialogRequestId, Document,
     DownloadEnd, DownloadEvent, DownloadId, Edit, Editable, Event, FetchError, FetchId, Hider,
-    Hiding, HostWindow, KeyPress, Leaving, LoadFailure, LoginFrame, MoreHiding, Overlay, PageEvent,
-    PageId, PageLook, Permission, PermissionAnswer, PermissionRequestId, Pointed, Rect,
-    RequestFilter, ResourceKind, ResourceRequest, Scripter, SignInRequestId, Sound, StartError,
-    Stoppage, Storage, Styler, Zoom,
+    Hiding, HostWindow, KeyPress, Leaving, LoadFailure, LoginFrame, MediaControl, MoreHiding,
+    Overlay, PageEvent, PageId, PageLook, Permission, PermissionAnswer, PermissionRequestId,
+    Pointed, Rect, RequestFilter, ResourceKind, ResourceRequest, Scripter, SignInRequestId, Sound,
+    StartError, Stoppage, Storage, Styler, Zoom,
     app_link::is_app_link,
-    background, hiding, keys, languages,
+    background, dev_tools, hiding, keys, languages,
     layout::{Arrangement, Placement},
     login_forms,
     menu_keys::MenuKeys,
-    platform, privacy,
+    platform, playing, privacy,
     renderer::RendererSide,
     sound::{self, Listening},
+    storages,
 };
 use cef::{args::Args, *};
 use futures::channel::mpsc::UnboundedSender;
@@ -96,6 +97,8 @@ pub enum Op {
     /// Look for what plays in a page.
     Listen(PageId),
     KeepPrivateStorage(bool),
+    /// Delete the separate storage named so.
+    ForgetStorage(u64),
     Find {
         page: PageId,
         text: String,
@@ -109,6 +112,18 @@ pub enum Op {
     Print(PageId),
     Download(PageId, String),
     FillLogin(PageId, LoginFrame, Credentials),
+    /// A call of the developer tools protocol the application makes.
+    CallDevTools {
+        page: PageId,
+        call: crate::DevToolsCall,
+        method: String,
+        params: dev_tools::Params,
+    },
+    /// Mute a page, or let it be heard.
+    Mute(PageId, bool),
+    ControlMedia(PageId, MediaControl),
+    /// Show a page's video in picture in picture, or bring it back.
+    PictureInPicture(PageId, bool),
     Fetch {
         id: FetchId,
         url: String,
@@ -117,6 +132,10 @@ pub enum Op {
         into: Option<(PathBuf, u64)>,
     },
     Request {
+        id: FetchId,
+        request: crate::Request,
+    },
+    Stream {
         id: FetchId,
         request: crate::Request,
     },
@@ -152,6 +171,10 @@ struct Fetch {
     /// The most bytes taken of a request's answer, which is told whatever
     /// its status: see [`request`].
     answering: Option<usize>,
+    /// The answer is told in pieces as they arrive, and not kept.
+    streamed: bool,
+    /// How many bytes of a streamed answer arrived.
+    received: usize,
 }
 
 /// The file what is fetched is written to as it arrives.
@@ -280,6 +303,8 @@ struct Page {
     storage: Storage,
     /// What the page's keys said about asking for its menu.
     menu_keys: MenuKeys,
+    /// The application muted the page.
+    muted: bool,
 }
 
 /// A load of a page that failed, for as long as Chromium's own document about
@@ -417,6 +442,10 @@ struct State {
     private_storage_kept: bool,
     /// The browsers CEF has created and not yet destroyed.
     live_browsers: usize,
+    /// The separate storage of each of those browsers in one, by the
+    /// browser's identifier: a storage is not let go while a browser of it
+    /// is still closing.
+    separate_browsers: HashMap<c_int, u64>,
     /// Where the private pages keep what sites store, while there is one.
     /// See `private_context`.
     private_context: Option<RequestContext>,
@@ -509,7 +538,8 @@ pub fn start(config: &Config, events: UnboundedSender<Event>) -> Result<(), Star
         let _ = SCRIPTER.set(scripter.clone());
     }
     privacy::configure(config);
-    languages::configure(&config.languages.spelled);
+    languages::configure(&config.languages.told, &config.languages.spelled);
+    storages::configure(&config.profile_dir);
     // Says which version of CEF's interface the engine was written
     // against. A helper process says so as it starts; so does the program
     // itself where it is one of them, but not where they are a program of
@@ -532,10 +562,11 @@ pub fn start(config: &Config, events: UnboundedSender<Event>) -> Result<(), Star
         // Without a cache path of its own, CEF keeps cookies and site data in
         // memory only and forgets them when the application closes.
         cache_path: path(&config.profile_dir.join("default")),
-        // Tabs are restored between runs, so the sessions of their sites are too.
-        persist_session_cookies: 1,
+        // Tabs are restored between runs, so the sessions of their sites are
+        // too. Each separate storage is made the same.
+        persist_session_cookies: storages::PERSIST_SESSION_COOKIES,
         log_file: path(&config.profile_dir.join(LOG)),
-        accept_language_list: CefString::from(languages::told(&config.languages.told).as_str()),
+        accept_language_list: CefString::from(languages::told_now()),
         background_color: background,
         ..Default::default()
     };
@@ -624,6 +655,19 @@ pub fn set_area(host: HostWindow, place: usize, area: Option<Rect>) {
     }
 }
 
+/// Rounds the corners of the visible pages of `host` by `corners`, now.
+pub fn set_corners(host: HostWindow, corners: crate::Corners) {
+    let stopped = state(|state| {
+        if !state.stopped {
+            state.arrangements.entry(host).or_default().corners = corners;
+        }
+        state.stopped
+    });
+    if !stopped {
+        lay_out();
+    }
+}
+
 /// Puts the page shown above the visible one of `host` in `area`, now, as
 /// `set_area` does the visible one. With `None` it has no place, and is not
 /// seen.
@@ -673,6 +717,8 @@ pub fn pump() {
     }
     destroy_doomed_windows();
     do_message_loop_work();
+    // Outside CEF's callbacks, which letting go of a storage must be.
+    storages::retire_due();
     report_zoom();
     let again = state(|state| {
         state.pumping = false;
@@ -784,6 +830,7 @@ fn carry_out(op: Op) {
             storage,
         } => open(page, host, &url, storage),
         Op::Close(page) => {
+            playing::forget(page, true);
             refuse_permissions(|pending| pending.page == page);
             cancel_sign_ins(|pending| pending.page == page);
             end_dialogs(|pending| pending.page == page);
@@ -800,7 +847,7 @@ fn carry_out(op: Op) {
             if was_shown {
                 lay_out();
             }
-            leave_private_storage();
+            leave_storages();
             if let Some(host) = browser.and_then(|browser| browser.host()) {
                 // The tools of a page that is gone have nothing to show.
                 host.close_dev_tools();
@@ -1048,7 +1095,7 @@ fn carry_out(op: Op) {
                 Some(None) => {
                     state(|state| state.pages.remove(&page));
                     platform::page_gone(page);
-                    leave_private_storage();
+                    leave_storages();
                     send_page(page, PageEvent::Closed);
                 }
                 None => {}
@@ -1057,13 +1104,18 @@ fn carry_out(op: Op) {
         Op::Listen(page) => listen(page),
         Op::KeepPrivateStorage(kept) => {
             state(|state| state.private_storage_kept = kept);
-            leave_private_storage();
+            leave_storages();
+        }
+        Op::ForgetStorage(id) => {
+            storages::forget(id);
+            leave_storages();
         }
         Op::BlockThirdPartyCookies(block) => privacy::block_third_party_cookies(block),
         Op::LookUpNames(lookup) => privacy::look_up_names(&lookup),
         Op::CheckSpellingIn(spelled) => languages::check_spelling_in(&spelled),
         Op::Fetch { id, url, into } => fetch(id, &url, into),
-        Op::Request { id, request } => send_request(id, request),
+        Op::Request { id, request } => send_request(id, request, false),
+        Op::Stream { id, request } => send_request(id, request, true),
         Op::CancelFetch(id) => {
             let request = state(|state| state.fetches.get_mut(&id)?.request.clone());
             if let Some(request) = request {
@@ -1146,6 +1198,25 @@ fn carry_out(op: Op) {
             }
         }
         Op::FillLogin(page, at, login) => login_forms::fill(page, &at, login),
+        Op::CallDevTools {
+            page,
+            call,
+            method,
+            params,
+        } => call_dev_tools(page, call, &method, &params.0),
+        Op::Mute(page, muted) => {
+            let browser = state(|state| {
+                let entry = state.pages.get_mut(&page)?;
+                entry.muted = muted;
+                entry.browser.clone()
+            });
+            // A browser not made yet is muted once it is.
+            if let Some(browser) = browser {
+                playing::mute(&browser, muted);
+            }
+        }
+        Op::ControlMedia(page, control) => playing::control(page, control),
+        Op::PictureInPicture(page, enter) => playing::picture_in_picture(page, enter),
     }
 }
 
@@ -1182,6 +1253,7 @@ fn open(page: PageId, host: HostWindow, url: &str, storage: Storage) {
                 listening: None,
                 storage,
                 menu_keys: MenuKeys::default(),
+                muted: false,
             },
         )
     });
@@ -1195,23 +1267,16 @@ fn open(page: PageId, host: HostWindow, url: &str, storage: Storage) {
         background_color: opaque(DOCUMENT_BACKGROUND),
         ..Default::default()
     };
-    let mut context = match storage {
-        Storage::Profile => pages_context(),
-        Storage::Private => {
-            let context = private_context();
-            if context.is_none() {
-                // Opened with the profile's storage, it would leave there
-                // what the user was told is not kept.
-                log::error!(
-                    "{page:?} is not opened: there is nowhere apart to keep what it stores"
-                );
-                state(|state| state.pages.remove(&page));
-                platform::page_gone(page);
-                return send_page(page, PageEvent::Closed);
-            }
-            context
-        }
-    };
+    let mut context = context_of(storage);
+    if context.is_none() && storage != Storage::Profile {
+        // Opened with the profile's storage, it would leave there what the
+        // user was told is kept apart, and find there what they were told
+        // is not.
+        log::error!("{page:?} is not opened: there is nowhere apart to keep what it stores");
+        state(|state| state.pages.remove(&page));
+        platform::page_gone(page);
+        return send_page(page, PageEvent::Closed);
+    }
     if context.is_none() {
         log::warn!("{page:?} is opened without its workers' requests asked about");
     }
@@ -1223,6 +1288,30 @@ fn open(page: PageId, host: HostWindow, url: &str, storage: Storage) {
         None,
         context.as_mut(),
     );
+}
+
+/// Makes a call of the application's in a page's developer tools session:
+/// its answer comes to the page's [`PageAnswers`]. One that cannot be made
+/// is answered with why at once.
+fn call_dev_tools(page: PageId, call: crate::DevToolsCall, method: &str, params: &str) {
+    let Some(host) = browser_of(page).and_then(|browser| browser.host()) else {
+        return send(Event::DevToolsAnswered(
+            call,
+            Err("the page is not open".to_string()),
+        ));
+    };
+    match dev_tools::message(call, method, params) {
+        Ok(message) => {
+            if host.send_dev_tools_message(Some(message.as_bytes())) == 0 {
+                dev_tools::not_sent(&message);
+                send(Event::DevToolsAnswered(
+                    call,
+                    Err("the page did not take the call".to_string()),
+                ));
+            }
+        }
+        Err(error) => send(Event::DevToolsAnswered(call, Err(error))),
+    }
 }
 
 /// Tells a page which colour scheme the user prefers.
@@ -1310,10 +1399,11 @@ fn heard(page: PageId, browser: Option<&mut Browser>, message: &[u8]) -> bool {
             }
         }),
     }
-    if let Some(host) = browser.and_then(|browser| browser.host()) {
-        for message in send {
-            host.send_dev_tools_message(Some(message.as_bytes()));
-        }
+    // Sent once this message has been heard: sent from here, an answer
+    // could come back while the observers are still being told of it.
+    if let Some(browser) = browser.filter(|_| !send.is_empty()) {
+        let mut task = SendLater::new(browser.clone(), send);
+        post_task(ThreadId::UI, Some(&mut task));
     }
     if let Some(sound) = heard.sound {
         log::debug!("{page:?} is heard: {sound:?}");
@@ -1376,8 +1466,8 @@ fn fetch(id: FetchId, url: &str, into: Option<(PathBuf, u64)>) {
 }
 
 /// Sends a request of the application's own, whose answer is told whatever
-/// its status.
-fn send_request(id: FetchId, asked: crate::Request) {
+/// its status: whole, or in pieces as it arrives when `streamed`.
+fn send_request(id: FetchId, asked: crate::Request, streamed: bool) {
     let failed = || send(Event::Answered(id, Err(FetchError::Network)));
     let Some(mut request) = request_create() else {
         return failed();
@@ -1412,6 +1502,7 @@ fn send_request(id: FetchId, asked: crate::Request) {
             id,
             Fetch {
                 answering: Some(asked.limit),
+                streamed,
                 ..Fetch::default()
             },
         )
@@ -1462,10 +1553,18 @@ wrap_urlrequest_client! {
             let bytes = unsafe { std::slice::from_raw_parts(data, data_length) };
             let id = self.id;
             let mut progress = None;
+            let mut piece = false;
             let too_large = state(|state| {
                 let Some(fetch) = state.fetches.get_mut(&id) else {
                     return false;
                 };
+                if fetch.streamed {
+                    fetch.received += bytes.len();
+                    fetch.too_large =
+                        fetch.received > fetch.answering.unwrap_or(FETCH_LIMIT);
+                    piece = !fetch.too_large;
+                    return fetch.too_large;
+                }
                 if let Some(sink) = &mut fetch.sink {
                     let goes_on = sink.take(bytes);
                     progress = sink.progress().filter(|_| goes_on);
@@ -1481,6 +1580,17 @@ wrap_urlrequest_client! {
             });
             if let Some(bytes) = progress {
                 send(Event::Saving(id, bytes));
+            }
+            if piece {
+                let status = request
+                    .as_ref()
+                    .and_then(|request| request.response())
+                    .map_or(0, |response| response.status());
+                send(Event::Received(
+                    id,
+                    u16::try_from(status).unwrap_or(0),
+                    bytes.to_vec(),
+                ));
             }
             if too_large && let Some(request) = request {
                 request.cancel();
@@ -1613,6 +1723,12 @@ wrap_dev_tools_message_observer! {
             success: c_int,
             result: Option<&[u8]>,
         ) {
+            if dev_tools::is_call(message_id) {
+                if let Some(event) = dev_tools::answered(message_id, success != 0, result) {
+                    send(event);
+                }
+                return;
+            }
             if message_id >= hiding::FIRST_REQUEST {
                 return names_answered(self.page, message_id, success != 0, result);
             }
@@ -2025,7 +2141,6 @@ wrap_browser_process_handler! {
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
             privacy::set_preferences();
-            languages::set_at_start();
             state(|state| state.ready = true);
             wake_now();
         }
@@ -2108,9 +2223,13 @@ wrap_client! {
             Some(PageMenus::new(self.page))
         }
 
-        /// A frame of the page tells something of its login forms. CEF
-        /// gives the frame the message came from: see `logins` for why
-        /// that is the frame's word and no other's.
+        fn audio_handler(&self) -> Option<AudioHandler> {
+            Some(playing::PageAudio::new(self.page))
+        }
+
+        /// A frame of the page tells something of its login forms, or of
+        /// what plays in it. CEF gives the frame the message came from: see
+        /// `logins` for why that is the frame's word and no other's.
         fn on_process_message_received(
             &self,
             browser: Option<&mut Browser>,
@@ -2119,12 +2238,11 @@ wrap_client! {
             message: Option<&mut ProcessMessage>,
         ) -> c_int {
             let Some(message) = message else { return 0 };
-            let heard = login_forms::heard(
-                self.page,
-                browser.map(|browser| &*browser),
-                frame.map(|frame| &*frame),
-                message,
-            );
+            let frame = frame.map(|frame| &*frame);
+            if playing::heard(self.page, frame, message) {
+                return 1;
+            }
+            let heard = login_forms::heard(self.page, browser.map(|browser| &*browser), frame, message);
             c_int::from(heard)
         }
     }
@@ -2464,15 +2582,19 @@ wrap_life_span_handler! {
             let wanted = state(|state| {
                 state.live_browsers += 1;
                 let entry = state.pages.get_mut(&page)?;
+                if let Storage::Separate(id) = entry.storage {
+                    state.separate_browsers.insert(browser.identifier(), id);
+                }
                 entry.browser = Some(browser.clone());
                 entry.answers = answers;
                 Some((
                     entry.pending_url.take(),
                     state.keyboard == Some(page),
                     state.look.scheme,
+                    entry.muted,
                 ))
             });
-            let Some((pending_url, has_keyboard, scheme)) = wanted else {
+            let Some((pending_url, has_keyboard, scheme, muted)) = wanted else {
                 // The page was closed while CEF was creating its browser.
                 if let Some(host) = browser.host() {
                     host.close_browser(1);
@@ -2482,6 +2604,9 @@ wrap_life_span_handler! {
             lay_out();
             if scheme != ColorScheme::System {
                 prefer_scheme(&browser, scheme);
+            }
+            if muted {
+                playing::mute(&browser, true);
             }
             if let Some(url) = pending_url {
                 load(&browser, &url);
@@ -2512,6 +2637,10 @@ wrap_life_span_handler! {
 
         fn on_before_close(&self, browser: Option<&mut Browser>) {
             let page = self.page;
+            let closed = browser.as_ref().map(|browser| browser.identifier());
+            let left_storage = state(|state| {
+                closed.and_then(|closed| state.separate_browsers.remove(&closed))
+            });
             let gone = state(|state| {
                 state.live_browsers = state.live_browsers.saturating_sub(1);
                 // The entry is still there when the window was destroyed from
@@ -2531,12 +2660,16 @@ wrap_life_span_handler! {
             if gone {
                 platform::page_gone(page);
                 login_forms::forget(page);
-                leave_private_storage();
+                playing::forget(page, true);
+                leave_storages();
                 refuse_permissions(|pending| pending.page == page);
                 cancel_sign_ins(|pending| pending.page == page);
                 end_dialogs(|pending| pending.page == page);
                 // Not one the application closed: it is told.
                 send_page(page, PageEvent::Closed);
+            } else if left_storage.is_some() {
+                // The last browser of a storage forgotten may be this one.
+                leave_storages();
             }
         }
     }
@@ -2760,6 +2893,9 @@ wrap_load_handler! {
                 leave_document(page);
                 send_page(page, PageEvent::NewDocument);
             }
+            if !main {
+                playing::frame_loads(page, frame);
+            }
             if let Some(browser) = browser {
                 hide_in(page, browser, frame, main);
             }
@@ -2842,6 +2978,7 @@ wrap_load_handler! {
 /// screen.
 fn leave_document(page: PageId) {
     login_forms::forget(page);
+    playing::forget(page, false);
     let over = refuse_permissions(|pending| {
         pending.page == page && matches!(pending.reply, PermissionReply::Media { .. })
     });
@@ -3231,6 +3368,25 @@ impl PendingSignIn {
     }
 }
 
+// Sends messages of the developer tools protocol to a page, from CEF's own
+// loop rather than from where they were written.
+wrap_task! {
+    struct SendLater {
+        browser: Browser,
+        messages: Vec<String>,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            if let Some(host) = self.browser.host() {
+                for message in &self.messages {
+                    host.send_dev_tools_message(Some(message.as_bytes()));
+                }
+            }
+        }
+    }
+}
+
 // Brings a request to sign in from CEF's network thread, where it is made,
 // to the main thread, where the engine's state is. CEF runs it there from
 // its own loop, during a pump.
@@ -3588,12 +3744,22 @@ fn kept_settings(asked: u32) -> Vec<ContentSettingTypes> {
 /// answers to prompts, and how often each origin's prompts were put off,
 /// which it counts to refuse by itself for a week after the third time.
 ///
-/// Pages are made without a request context of their own (see `open`), so
-/// all of it is in the global one.
+/// Each profile the pages use keeps its own: that of the global context,
+/// which the pages of the profile's storage share, the private pages' one,
+/// and each separate storage's. Permissions are the user's for a site,
+/// whichever storage its page is in: all of them forget.
 fn forget_permissions(origins: &[String]) {
-    let Some(context) = request_context_get_global_context() else {
-        return;
-    };
+    let shared = request_context_get_global_context();
+    let private = state(|state| state.private_context.clone());
+    for context in shared.iter().chain(&private) {
+        forget_permissions_in(context, origins);
+    }
+    storages::forget_permissions(origins);
+}
+
+/// Has the profile of `context` forget what it kept about permissions for
+/// `origins`: see [`forget_permissions`].
+pub(crate) fn forget_permissions_in(context: &RequestContext, origins: &[String]) {
     let settings = kept_settings(u32::MAX);
     // Without an address CEF sets what holds for every origin.
     for origin in origins.iter().filter(|origin| !origin.is_empty()) {
@@ -3610,20 +3776,31 @@ fn forget_permissions(origins: &[String]) {
         }
     }
     for origin in origins {
-        forgive(origin);
+        forgive_in(context, origin);
     }
 }
 
 /// Takes away Chromium's count of the prompts `origin` had put off or left
-/// unanswered, by which it comes to refuse without asking.
+/// unanswered, by which it comes to refuse without asking: in every
+/// profile the pages use, which keeps its own count.
 fn forgive(origin: &str) {
+    let shared = request_context_get_global_context();
+    let private = state(|state| state.private_context.clone());
+    for context in shared
+        .into_iter()
+        .chain(private)
+        .chain(storages::ready_contexts())
+    {
+        forgive_in(&context, origin);
+    }
+}
+
+/// Takes away the count of [`forgive`] in the profile of `context`.
+fn forgive_in(context: &RequestContext, origin: &str) {
     // Without an address CEF sets what holds for every origin.
     if origin.is_empty() {
         return;
     }
-    let Some(context) = request_context_get_global_context() else {
-        return;
-    };
     let origin = CefString::from(origin);
     // No value takes the count away: Chromium removes it so itself.
     context.set_website_setting(
@@ -3726,10 +3903,22 @@ wrap_permission_handler! {
 //
 // The requests of pages come here as well, once their own `PageRequests`
 // let them through: those were asked about, and are left alone.
+//
+// The handler of a separate storage also hears when Chromium has made its
+// profile, which is then given what the engine sets in one.
 wrap_request_context_handler! {
-    struct WorkerRequests;
+    struct WorkerRequests {
+        separate: Option<u64>,
+    }
 
     impl RequestContextHandler {
+        /// On the main thread, before any browser of the context is made.
+        fn on_request_context_initialized(&self, request_context: Option<&mut RequestContext>) {
+            if let (Some(id), Some(context)) = (self.separate, request_context) {
+                storages::initialized(id, context);
+            }
+        }
+
         /// Called on CEF's network thread: nothing here touches the
         /// engine's state.
         fn resource_request_handler(
@@ -3780,8 +3969,25 @@ wrap_request_context_handler! {
 /// is the one the engine sets up; only who is asked differs.
 fn pages_context() -> Option<RequestContext> {
     let mut shared = request_context_get_global_context()?;
-    let mut workers = WorkerRequests::new();
+    let mut workers = WorkerRequests::new(None);
     request_context_cef_create_context_shared(Some(&mut shared), Some(&mut workers))
+}
+
+/// What asks about the requests of the workers of a storage's sites: that
+/// of the separate storage `separate`, or of another.
+pub(crate) fn worker_requests(separate: Option<u64>) -> RequestContextHandler {
+    WorkerRequests::new(separate)
+}
+
+/// Where a page, or a popup over pages, with `storage` keeps what sites
+/// store. `None` when there is nowhere: a private or separate one that CEF
+/// could not make, or a separate one forgotten.
+pub(crate) fn context_of(storage: Storage) -> Option<RequestContext> {
+    match storage {
+        Storage::Profile => pages_context(),
+        Storage::Private => private_context(),
+        Storage::Separate(id) => storages::context(id),
+    }
 }
 
 /// Where the private pages keep what sites store: in memory, apart from the
@@ -3794,18 +4000,20 @@ fn private_context() -> Option<RequestContext> {
     }
     // With no place on disk, CEF keeps everything in memory.
     let settings = RequestContextSettings::default();
-    let mut workers = WorkerRequests::new();
+    let mut workers = WorkerRequests::new(None);
     let context = request_context_create_context(Some(&settings), Some(&mut workers))?;
     log::debug!("private pages have a storage of their own");
     state(|state| state.private_context = Some(context.clone()));
     Some(context)
 }
 
-/// Lets go of the private pages' storage once no page uses it and the
-/// application does not keep it: CEF does away with it, and all that was
-/// kept there, when the last of their browsers is closed. Private pages
-/// opened later start from nothing.
-fn leave_private_storage() {
+/// Lets go of the storages no page uses that are not wanted any more: the
+/// private pages' one, once the application does not keep it, which CEF
+/// does away with, and all that was kept there, when the last of their
+/// browsers is closed, so that private pages opened later start from
+/// nothing; and the separate ones the application forgot, whose folders
+/// are deleted (see [`storages::release`]).
+fn leave_storages() {
     let left = state(|state| {
         let used = state
             .pages
@@ -3820,6 +4028,19 @@ fn leave_private_storage() {
     if left.is_some() {
         log::debug!("the private pages' storage is let go");
     }
+    // In use by a page, or by a browser that is still closing.
+    let in_use: HashSet<u64> = state(|state| {
+        state
+            .pages
+            .values()
+            .filter_map(|page| match page.storage {
+                Storage::Separate(id) => Some(id),
+                _ => None,
+            })
+            .chain(state.separate_browsers.values().copied())
+            .collect()
+    });
+    storages::release(|id| in_use.contains(&id));
 }
 
 wrap_request_handler! {

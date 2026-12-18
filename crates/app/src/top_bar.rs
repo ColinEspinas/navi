@@ -21,7 +21,7 @@ use crate::{
     window_controls,
 };
 use browser_core::settings::Top;
-use fndn::{ActiveTheme as _, tokens};
+use fndn::tokens;
 use gpui::{
     AnyElement, App, Div, Entity, IntoElement, ParentElement as _, Pixels, RenderOnce, Styled as _,
     Window, div, px,
@@ -189,7 +189,6 @@ fn handle() -> Div {
 
 impl RenderOnce for TopBar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let colors = cx.theme().colors();
         let Self {
             top,
             inset,
@@ -204,7 +203,11 @@ impl RenderOnce for TopBar {
         let views = views.map(|views| div().flex_none().child(views));
         let (navigation, field) = address.unzip();
         let row = |height: f32| div().flex().flex_none().items_center().h(px(height));
-        let bar = div().flex().flex_col().flex_none().bg(colors.canvas);
+        let bar = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .bg(crate::material::canvas(cx));
 
         match top {
             Top::Bare => bar.child(row(BARE).child(handle().flex_1()).child(controls)),

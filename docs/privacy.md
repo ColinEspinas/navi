@@ -83,6 +83,42 @@ and the partitioned cache, which show only in what does not happen. With
 `BROWSER_LOG=debug` the engine logs the features it asked for and, for each
 preference, whether Chromium knows it, took it, and what it holds afterwards.
 
+## What sites store, and where
+
+Every page keeps what sites store (cookies, local storage, IndexedDB, the
+cache, service workers) in one of three places, chosen by its tab
+(`browser_core::pages::PageStorage`):
+
+- The profile's, in `<profile>/engine/default`: the tabs of every space
+  that is not separate.
+- A separate space's, in `<profile>/engine/space-<16 hex digits>`: the
+  digits are the space's storage, random, saved with the space in
+  `session.json`. Each is a Chromium profile of its own, a CEF request
+  context made the first time a page of that space opens
+  (`engine::storages`).
+- Private tabs': in memory, gone with the last private tab.
+
+Each place is given the same handlers and the same preferences: the
+privacy preferences above, the third-party cookie switch, the languages
+spellchecked and the ones sites are told, as each changes
+(`privacy::PROFILE_PREFERENCES`, checked by a test). Downloads, the
+address cleaner, the blocker, the logins offered and every question a page
+asks go through the same code for all of them.
+
+Site permissions (camera, microphone, location, notifications…) are the
+browser's own, kept per site in the profile, and are the same in every
+space: a site allowed in one is allowed in all, as saved passwords are.
+Chromium keeps answers of its own per profile; "forget" in the settings
+makes every one of them forget, separate spaces' included, loading those not
+in use to do it.
+
+A separate space made to share again, or deleted, has its cookies and cache
+deleted at once, and its folder once no page uses it; when the engine still
+holds a file of it, the folder goes at the next start, which deletes every
+`space-` folder that no saved space names. Turned on again, a space
+gets a new, empty storage. There is no "clear browsing data" yet; when there
+is, it is to cover every storage.
+
 What is not covered, and what it costs:
 
 - In a build run by hand on Windows (`navi-app`), pages are not sandboxed:
@@ -127,6 +163,53 @@ What is not covered, and what it costs:
   how long its approval lasts. What the tools send to their servers is
   theirs. The text fields of the Passwords page are not wiped from memory
   once read, as the buffers Navi holds passwords in are.
+- Mods: opening the **Gallery** tab of the Mods page contacts GitHub: it
+  searches GitHub's API for repositories with the topic `navi-mod`, then
+  fetches each one's `preview.png` from raw.githubusercontent.com. It asks
+  only while that tab is opened, and keeps the list for ten minutes.
+  Adding a mod from a link fetches it from GitHub, or from the host of the
+  `.zip` link; **Check for update** fetches the same link again. Nothing is
+  asked on its own, and nothing is sent but the requests themselves: no
+  identifier, no version, no list of mods. As for updates, the requests
+  carry no cookies and go through the system's proxy.
+- Archived tabs: each tab closed, by hand or because it went unseen, is
+  written to `archive.json` in the profile with its address, its title,
+  the name of its space, when it was closed and why. Only web and file
+  addresses are kept, never a private tab's or a private window's. It is
+  kept 30 days and 500 tabs at most, the oldest going first; the archive
+  page forgets one or all of them, and clearing the history empties it
+  too. It stays on the machine. For the archive to close tabs, the session
+  keeps when each tab was last seen.
 - Sites are told the languages listed in the system, which tells them a
   little of who reads: the settings can have every site told English
   instead. Either way a page's scripts are told the same as its server.
+- AI tools (Claude Code, Claude Desktop, other MCP clients) reach the
+  browser only once the user turns them on in the settings, and each only
+  once the user allows it. They act with the user's sign-ins on the sites
+  they open, and what they read of a page goes to the client, and from it
+  to the model's provider. Private tabs and windows, cookies, saved
+  passwords, the history as a whole and the settings are out of their
+  reach. The browser listens on a pipe (Windows) or a socket (macOS, Linux)
+  only the user's account can open, and asks for a secret kept in the
+  profile. See [ai-tools.md](ai-tools.md#what-keeps-it-safe).
+- The chat with Claude sends nothing until the user sends a message. It
+  then sends the message, the text of the page in view (unless its chip is
+  off) and of the tabs named with `@`, through the user's own Claude Code
+  to Anthropic, under the user's Claude account. What Claude reads with its
+  tools during the turn goes there too. The panel shows, under each
+  message, the tabs that went with it. Private tabs are never offered or
+  read, and private windows have no chat. Claude Code is started so that it
+  keeps no transcript on disk (`--no-session-persistence`). The browser
+  keeps the conversation in memory only, until New chat or the window
+  closes. There is no telemetry.
+- With an API key instead of Claude Code, the browser sends the same
+  things to Anthropic itself (`api.anthropic.com`), under the user's API
+  account: each request holds the whole conversation so far, the
+  instructions the chat gives Claude and the list of the browser's tools,
+  and the answer streams back. It goes through the browser's network stack
+  with no cookies. Anthropic keeps API requests as its API terms say, which
+  the browser doesn't change. The key is kept by the system, in Windows
+  Credential Manager or the macOS keychain, under the user's account and
+  apart for each profile; it is never written to the profile's files or to
+  the log, and **Remove** in the settings deletes it.
+- Saved prompts are kept in the profile's settings file, as written.

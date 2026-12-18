@@ -779,6 +779,11 @@ fn lend<'js>(ctx: &Ctx<'js>, shared: &Rc<Shared>) -> rquickjs::Result<()> {
     )?;
     let shared_ = shared.clone();
     navi.set(
+        "options",
+        Function::new(ctx.clone(), move || shared_.host.borrow().options())?,
+    )?;
+    let shared_ = shared.clone();
+    navi.set(
         "timer",
         Function::new(ctx.clone(), move |id: u32, milliseconds: u32| {
             let every = Duration::from_millis(milliseconds.into());

@@ -52,6 +52,8 @@ The short version. Every behaviour is described in
 - Tabs in a sidebar on the left or the right that folds to a rail, in a tab
   strip, or in one compact row with the address.
 - Drag tabs into the order you want; pin the ones you keep (`Ctrl+D`).
+- Folders of pinned tabs, folders inside folders: they are the bookmarks.
+  Closing a pinned tab puts it back on the address it was pinned on.
 - Private tabs (`Ctrl+Shift+N`) that leave nothing behind: no history, and
   what sites store is in memory only.
 - The session comes back at start. Closed tabs reopen with `Ctrl+Shift+T`.
@@ -125,6 +127,30 @@ The short version. Every behaviour is described in
 - A page that crashed says so where it was, with a button to reload it. The
   other tabs are not affected.
 - A page that could not be loaded says why in plain words.
+
+## Coming from Arc
+
+Arc stops on 22 December 2026. What Arc users rely on most is here:
+
+- **Spaces** with a name, an icon and a colour, each with its own tabs.
+- **Pinned tabs that are saved links.** One that is not open costs nothing.
+  Closing it puts it back on its pinned address, where it was.
+- **Favorites**: a grid of site icons shared by every space, each a tab
+  that stays open as you switch spaces.
+- **Folders** of pinned tabs, inside each other, that stay open or closed.
+- **Archive**: tabs unseen for a while close by themselves and wait in
+  Archived tabs (off for profiles from before it, a week for new ones).
+- **Splits**, **peeks** (`Shift` and a click), a sidebar that folds to a
+  rail, and a command bar in place of a toolbar.
+
+To bring your Arc sidebar over, run **Import from a browser** from the
+command palette (`Ctrl+Shift+P`), or use **Settings → General → Import from
+another browser**, and choose Arc. Each Arc space becomes a space with its
+pinned tabs and folders, your favorites stay favorites, and your
+history comes too. Passwords and cookies stay in Arc: export passwords from
+Arc as CSV and import them in **Settings → Passwords**. Chrome, Edge, Brave,
+Vivaldi, Helium, Opera and Firefox bookmarks and history import the same
+way.
 
 ## Keys
 

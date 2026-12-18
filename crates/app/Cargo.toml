@@ -25,9 +25,12 @@ dirs.workspace = true
 engine.workspace = true
 fndn.workspace = true
 futures.workspace = true
+# The secret that lets `navi mcp` reach the browser of its profile.
+getrandom = "0.3"
 gpui.workspace = true
 sys-locale = "0.3"
 gpui_platform.workspace = true
+keyring = { version = "3.6", default-features = false, features = ["windows-native", "apple-native"] }
 log.workspace = true
 mod-views.workspace = true
 # Tells when a file of the mods changes, for them to be followed at once.
@@ -35,8 +38,13 @@ notify = "9"
 raw-window-handle.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# What a mod installed from a link was, file by file: see mod_install.
+sha2 = "0.11"
 updater.workspace = true
+url = "2"
 zeroize = "1"
+# Unpacks a mod given as a .zip link.
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 tempfile.workspace = true
@@ -47,12 +55,15 @@ gpui_renderer_d3d11 = "=0.3.0"
 # The toolkit's version, with what a drop target is made of.
 windows = { version = "0.62", features = [
     "Win32_Foundation",
+    "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
     "Win32_System_Com",
     "Win32_System_DataExchange",
     "Win32_System_Memory",
     "Win32_System_Ole",
     "Win32_System_SystemServices",
+    "Win32_System_WinRT",
+    "Win32_UI_Controls",
     "Win32_UI_HiDpi",
     "Win32_UI_Shell",
 ] }
@@ -61,8 +72,14 @@ windows-core = "0.62"
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Security_Credentials",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
     "Win32_System_Console",
+    "Win32_System_IO",
+    "Win32_System_Pipes",
     "Win32_System_Registry",
+    "Win32_System_Threading",
     "Win32_System_Time",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",

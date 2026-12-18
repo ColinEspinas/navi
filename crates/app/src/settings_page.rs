@@ -13,13 +13,14 @@
 //! permissions, the list of downloads, the blocker's count), which cannot be
 //! undone and asks first.
 
+mod ai_tools;
 mod choices;
 mod group;
 mod shortcuts;
 
 use crate::{
     blocking::{Blocking, Status},
-    history_page,
+    built_in_page, history_page,
     profile_mods::StoppedViews,
     setting_row::SettingRow,
     shell::{Forgetting, Intent, IntentHandler},
@@ -29,11 +30,13 @@ use crate::{
 use browser_core::{
     Command, Keymap, Permissions, Settings,
     address::{Search, SearchEngine},
+    archive::ArchiveAfter,
     blocking::{Category, Region, SiteRule},
     calendar::Clock,
     dns::{DnsServer, SecureDns},
     layouts::{Arranged, Availability, OptionKind, OptionValue, WindowLayout},
     mods::Mods,
+    recent_tabs::CtrlTab,
     settings::{Appearance, Languages, Motion},
     sleep::SleepAfter,
 };
@@ -48,14 +51,16 @@ use gpui::{
     Window, div, prelude::FluentBuilder as _, px,
 };
 use group::Group;
+
+pub use ai_tools::AiTools;
 use std::{rc::Rc, sync::Arc};
 
 const SELECT_WIDTH: f32 = 176.;
 /// The list of sections, as wide as the sidebar's rows need for their names.
 const SECTIONS_WIDTH: f32 = 184.;
-/// The column of cards, a little narrower than fndn's 720px settings page:
-/// the list of sections stands beside it.
-const COLUMN_WIDTH: f32 = 640.;
+/// The column of cards: as wide as those of the other pages of the
+/// browser's own, the list of sections beside it.
+const COLUMN_WIDTH: f32 = built_in_page::CONTENT_WIDTH;
 /// The room above the page's title.
 const TOP: f32 = 32.;
 const TITLE_HEIGHT: f32 = 28.;
@@ -175,6 +180,8 @@ pub struct SettingsPage {
     /// The keys in force, and the ones before the user's changes.
     keymap: Keymap,
     base_keymap: Keymap,
+    /// What is said of the AI tools that may control the browser.
+    ai_tools: AiTools,
     on_intent: IntentHandler,
 }
 
@@ -262,6 +269,7 @@ impl SettingsPage {
                 .collect(),
             keymap: keymap.clone(),
             base_keymap: keymap.clone(),
+            ai_tools: AiTools::default(),
             on_intent,
         }
     }
@@ -296,6 +304,12 @@ impl SettingsPage {
         self
     }
 
+    /// Says how AI tools reach the browser now.
+    pub fn ai_tools(mut self, ai_tools: AiTools) -> Self {
+        self.ai_tools = ai_tools;
+        self
+    }
+
     /// Says how many downloads that have ended are in the list.
     pub fn downloads_remembered(mut self, downloads: usize) -> Self {
         self.downloads_remembered = downloads;
@@ -320,6 +334,7 @@ impl SettingsPage {
         let reopen = self.change(|settings, on| settings.restore_tabs = on == 1);
         let suggest = self.change(|settings, on| settings.search_suggestions = on == 1);
         let update = self.change(|settings, on| settings.update_by_itself = on == 1);
+        let picture = self.change(|settings, on| settings.picture_in_picture_on_leave = on == 1);
         let engine = self.search.chosen().clone();
         let offered = self.search.engines().to_vec();
         let (settings, on_intent) = (self.settings.clone(), self.on_intent.clone());
@@ -371,6 +386,30 @@ impl SettingsPage {
             .on_change(
                 self.change(|settings, choice| settings.sleep_tabs_after = SleepAfter::ALL[choice]),
             );
+        let ctrl_tab = CtrlTab::ALL
+            .iter()
+            .fold(
+                Select::new(
+                    "ctrl-tab",
+                    position(&CtrlTab::ALL, self.settings.ctrl_tab),
+                    px(SELECT_WIDTH),
+                ),
+                |select, choice| select.option(choice.label()),
+            )
+            .on_change(self.change(|settings, choice| settings.ctrl_tab = CtrlTab::ALL[choice]));
+        let archive = ArchiveAfter::ALL
+            .iter()
+            .fold(
+                Select::new(
+                    "archive-tabs-after",
+                    position(&ArchiveAfter::ALL, self.settings.archive_tabs_after),
+                    px(SELECT_WIDTH),
+                ),
+                |select, after| select.option(after.label()),
+            )
+            .on_change(self.change(|settings, choice| {
+                settings.archive_tabs_after = ArchiveAfter::ALL[choice]
+            }));
         vec![
             card(
                 Group::new().title("Startup"),
@@ -382,16 +421,40 @@ impl SettingsPage {
                 )]
                 .into_iter()
                 .chain(self.default_browser_row())
+                .chain([self.import_row()])
                 .collect(),
             ),
             card(
                 Group::new().title("Tabs"),
-                vec![SettingRow::new(
-                    "Put tabs to sleep",
-                    "Unload tabs you haven't used for this long. Tabs playing sound, \
-                     downloading or holding typed text stay loaded.",
-                    sleep,
-                )],
+                vec![
+                    SettingRow::new(
+                        "Put tabs to sleep",
+                        "Unload tabs you haven't used for this long. Tabs playing sound, \
+                         downloading or holding typed text stay loaded.",
+                        sleep,
+                    ),
+                    SettingRow::new(
+                        ctrl_tab_label(),
+                        "Hold the keys to go further back through your recent tabs.",
+                        ctrl_tab,
+                    ),
+                    SettingRow::new(
+                        "Picture in picture on leave",
+                        "When you leave a tab playing a video, keep the video in a small \
+                         window. It comes back when you return.",
+                        Switch::new(
+                            "picture-in-picture-on-leave",
+                            self.settings.picture_in_picture_on_leave,
+                        )
+                        .on_change(move |on, window, cx| picture(usize::from(on), window, cx)),
+                    ),
+                    SettingRow::new(
+                        "Archive tabs after",
+                        "Close tabs you haven't used for this long. Find them in Archived \
+                         tabs. Pinned tabs and favorites stay.",
+                        archive,
+                    ),
+                ],
             ),
             card(
                 Group::new().title("Search"),
@@ -454,6 +517,22 @@ impl SettingsPage {
             hint,
             div().children(action),
         ))
+    }
+
+    /// The way to bring what another browser has.
+    fn import_row(&self) -> SettingRow {
+        let on_intent = self.on_intent.clone();
+        SettingRow::new(
+            "Import from another browser",
+            "Spaces, favorites, pinned tabs, bookmarks and history from Arc, Chrome, Firefox and others.",
+            Button::new("import-from-browser")
+                .label("Import")
+                .size(ButtonSize::Sm)
+                .shape(Shape::Rounded)
+                .on_click(move |_, window, cx| {
+                    on_intent(Intent::Run(Command::ImportFromBrowser), window, cx)
+                }),
+        )
     }
 
     /// The version that runs, and how it is kept up to date.
@@ -1163,7 +1242,11 @@ impl RenderOnce for SettingsPage {
         let section = self.section;
         let on_intent = self.on_intent.clone();
         let cards = match section {
-            Section::General => self.general(),
+            Section::General => {
+                let mut cards = self.general();
+                cards.push(self.ai_tools_card(window, cx));
+                cards
+            }
             Section::Appearance => self.appearance(cx),
             Section::Privacy => self.privacy(window, cx),
             Section::Shortcuts => shortcuts::section(
@@ -1220,10 +1303,14 @@ impl RenderOnce for SettingsPage {
                 div()
                     .flex()
                     .gap(px(GUTTER))
-                    .w(px(SECTIONS_WIDTH + GUTTER + COLUMN_WIDTH))
+                    // Its margins are those of the other pages' column.
+                    .w(px(SECTIONS_WIDTH
+                        + GUTTER
+                        + COLUMN_WIDTH
+                        + 2. * built_in_page::COLUMN_MARGIN))
                     .max_w_full()
                     .h_full()
-                    .px(px(tokens::SPACE_6))
+                    .px(px(built_in_page::COLUMN_MARGIN))
                     .child(
                         div()
                             .flex()
@@ -1305,4 +1392,14 @@ fn card(card: Group, rows: Vec<SettingRow>) -> AnyElement {
             .map(|(place, row)| row.divided(place < last)),
     )
     .into_any_element()
+}
+
+/// The name of the setting of where Ctrl+Tab goes, by the key as the
+/// keyboard has it.
+fn ctrl_tab_label() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Control-Tab goes to"
+    } else {
+        "Ctrl+Tab goes to"
+    }
 }

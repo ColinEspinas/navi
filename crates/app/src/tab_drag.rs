@@ -26,7 +26,10 @@
 //! and they open there as tabs that are not pinned ([`Slots::link_landing`]).
 //!
 //! Something other than a list may take a carried tab too: the mark of a
-//! space takes it to that space ([`taking`]). The list, let go beside, puts
+//! space takes it to that space ([`taking`]), and the favorites make it
+//! one of them. A favorite is carried from the favorites ([`carry`]) and
+//! let go in a list, it leaves them for the tabs of the space shown, where
+//! links let go there would open. The list, let go beside, puts
 //! the tab back in its place, and the tab then goes. The tab carried is
 //! drawn over what would take it, so it turns faint there, showing what is
 //! under it lit.
@@ -36,8 +39,11 @@
 //! is. While it lasts it shows no tooltip, and nothing is under the pointer.
 //! Tabs are all that is carried in the window.
 
-use crate::shell::{Intent, IntentHandler};
-use browser_core::TabId;
+use crate::{
+    favorites_grid::FavoriteAsk,
+    shell::{Intent, IntentHandler},
+};
+use browser_core::{FolderId, TabId};
 use fndn::{
     ActiveTheme as _,
     motion::{self, Timing},
@@ -89,16 +95,28 @@ pub struct Slots {
     /// What scrolls the tabs: where it is in the window, and how far it is
     /// scrolled.
     pub scroll: ScrollHandle,
-    /// The groups the tabs are in, in the order of the tabs. A group may
-    /// have no tab.
+    /// The groups the rows are in, in the order of the rows. A group may
+    /// have no row.
     pub groups: Vec<Group>,
+    /// The position among the tabs of the first row of the last group:
+    /// where links that land first among its rows open.
+    pub others_from: usize,
+    /// The group whose rows take a tab let go onto them, and not only
+    /// between them, if one does.
+    pub onto: Option<usize>,
 }
 
 impl Slots {
     /// The position among the tabs at which the tab at `from` would land
     /// when it is carried with its corner at `corner` by a pointer at
     /// `pointer`. None when the pointer is too far to the side of the list.
-    fn landing(&self, corner: Point<Pixels>, pointer: Point<Pixels>, from: usize) -> Option<usize> {
+    fn landing(
+        &self,
+        corner: Point<Pixels>,
+        pointer: Point<Pixels>,
+        from: usize,
+        last: usize,
+    ) -> Option<(usize, Option<usize>)> {
         let list = self.scroll.bounds();
         let scrolled = self.scroll.offset();
         let (along, aside, breadth) = match self.axis {
@@ -113,8 +131,16 @@ impl Slots {
                 list.size.height,
             ),
         };
-        within_reach(f32::from(aside), f32::from(breadth))
-            .then(|| landing_in(&self.groups, from, f32::from(along)))
+        let along = f32::from(along);
+        within_reach(f32::from(aside), f32::from(breadth)).then(|| {
+            let onto =
+                group_of(&self.groups, from).is_some_and(|(group, _)| self.onto == Some(group));
+            if onto {
+                landing_or_onto(&self.groups, from, along, last)
+            } else {
+                (landing_in(&self.groups, from, along), None)
+            }
+        })
     }
 
     /// Scrolls the list under a tab carried by a pointer at `pointer`, as far
@@ -178,7 +204,11 @@ impl Slots {
             Axis::Vertical => pointer.y - list.top() - scrolled.y,
             Axis::Horizontal => pointer.x - list.left() - scrolled.x,
         };
-        Some(link_landing_in(&self.groups, f32::from(along)))
+        Some(link_landing_in(
+            &self.groups,
+            self.others_from,
+            f32::from(along),
+        ))
     }
 
     /// Whether the tab at `from`, carried with its corner at `corner`, is
@@ -209,14 +239,13 @@ pub struct LinkLanding {
 /// Where links dropped `along` a list open: between the tabs of the last
 /// group, those that are not pinned, at the gap nearest. Over the pinned
 /// tabs, they open first among the others.
-fn link_landing_in(groups: &[Group], along: f32) -> LinkLanding {
-    let Some((group, before)) = groups.split_last() else {
+fn link_landing_in(groups: &[Group], others_from: usize, along: f32) -> LinkLanding {
+    let Some((group, _)) = groups.split_last() else {
         return LinkLanding {
-            position: 0,
+            position: others_from,
             along: 0.,
         };
     };
-    let before: usize = before.iter().map(|group| group.count).sum();
     let gaps = if group.pitch > 0. {
         ((along - group.first) / group.pitch).round()
     } else {
@@ -225,7 +254,7 @@ fn link_landing_in(groups: &[Group], along: f32) -> LinkLanding {
     // The cast keeps to the gaps there are: none is before the first.
     let gap = (gaps.max(0.) as usize).min(group.count);
     LinkLanding {
-        position: before + gap,
+        position: others_from + gap,
         along: group.first + gap as f32 * group.pitch,
     }
 }
@@ -375,6 +404,66 @@ fn landing_in(groups: &[Group], from: usize, along: f32) -> usize {
     first + position_at(middle, group.pitch, group.count)
 }
 
+/// Where the share of a row a carried tab's middle is over starts having it
+/// let go onto that row, and where it ends: over the row's first or last
+/// quarter, the tab is between it and its neighbour.
+const ONTO: std::ops::Range<f32> = 0.25..0.75;
+
+/// Where the tab at `from` would land when its start is `along` from the
+/// start of what is scrolled, in a group whose rows take a tab let go onto
+/// them: between two rows, at a position, as [`landing_in`] has it, or onto
+/// the row its middle is over the middle of. `last` is the position it was
+/// drawn at the frame before, which the others made room at: the rows are
+/// where that leaves them. Onto a row, it stays drawn where it was, or next
+/// to that row when it was further, and the position it lands at is that,
+/// with the row's: the second of the pair, counted as the rows were before
+/// the tab was taken.
+fn landing_or_onto(
+    groups: &[Group],
+    from: usize,
+    along: f32,
+    last: usize,
+) -> (usize, Option<usize>) {
+    let Some((index, first)) = group_of(groups, from) else {
+        return (from, None);
+    };
+    let group = groups[index];
+    if group.pitch <= 0. || group.count == 0 {
+        return (from, None);
+    }
+    let last = last.clamp(first, first + group.count - 1) - first;
+    let middle = (along - group.first + group.pitch / 2.) / group.pitch;
+    let slot = (middle.floor().max(0.) as usize).min(group.count - 1);
+    let share = middle - middle.floor();
+    // Past either end of the group, it lands at that end.
+    if middle < 0. || middle >= group.count as f32 || slot == last {
+        return (first + slot, None);
+    }
+    let (before, after) = if slot > last {
+        (slot - 1, slot)
+    } else {
+        (slot + 1, slot + 1)
+    };
+    if ONTO.contains(&share) {
+        // The row drawn at `slot`, with the tab carried at `before`, as the
+        // rows were before the tab was taken.
+        let among_others = if slot > before { slot - 1 } else { slot };
+        let row = if among_others >= from - first {
+            among_others + 1
+        } else {
+            among_others
+        };
+        return (first + before, Some(first + row));
+    }
+    let lands = match (slot > last, share < ONTO.start) {
+        (true, true) => slot - 1,
+        (true, false) => slot,
+        (false, true) => slot,
+        (false, false) => after,
+    };
+    (first + lands, None)
+}
+
 /// The position, among `count` tabs `pitch` apart, of the one whose middle
 /// is `middle` from the start of the first: that of the tab its middle is
 /// over. Before the first tab it is the first position, past the last the
@@ -404,7 +493,7 @@ fn rearrange<T>(items: &mut Vec<T>, is_tab: impl Fn(&T) -> bool, from: usize, to
 
 /// Whether a tab is in another group than it was: one that was in `before`
 /// and still is in `after`. A tab that came or went changed no group.
-fn regrouped(before: &HashMap<TabId, usize>, after: &HashMap<TabId, usize>) -> bool {
+fn regrouped(before: &HashMap<Row, usize>, after: &HashMap<Row, usize>) -> bool {
     after
         .iter()
         .any(|(tab, group)| before.get(tab).is_some_and(|was| was != group))
@@ -473,6 +562,22 @@ pub fn taking<E: InteractiveElement>(
         })
 }
 
+/// Has `element` carry `tab` when it is pressed and pulled, as a tab of a
+/// list is, with no list to make room for it: a favorite. `draw` draws it
+/// under the pointer.
+pub fn carry(
+    element: Stateful<Div>,
+    tab: TabId,
+    draw: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
+) -> Stateful<Div> {
+    let draw: Draw = Rc::new(draw);
+    element.on_drag(DraggedTab(tab), move |_, _, _, cx| {
+        cx.set_global(OverTaker(None));
+        let draw = draw.clone();
+        cx.new(|_| CarriedTab { draw })
+    })
+}
+
 /// Draws a tab as it is carried: its list knows how it looks there.
 type Draw = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 
@@ -501,8 +606,8 @@ impl Render for CarriedTab {
 #[derive(Default)]
 struct Kept {
     held: Option<Held>,
-    /// The group each tab was in when the list was last drawn.
-    groups: HashMap<TabId, usize>,
+    /// The group each row was in when the list was last drawn.
+    groups: HashMap<Row, usize>,
 }
 
 /// A tab the pointer holds.
@@ -519,32 +624,76 @@ struct Held {
     /// When the list last scrolled under the tab with further to go. None
     /// while it is still.
     scrolled_at: Option<Instant>,
+    /// The position it was drawn at on the last frame. None until a frame
+    /// was drawn with it carried.
+    drawn_at: Option<usize>,
 }
 
 /// The tab a drag carries, as its list is to draw it this frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Carried {
     tab: TabId,
-    /// Its position among the tabs, and the one it would land at.
+    /// Its position among the rows, and the one it would land at.
     from: usize,
     to: usize,
+    /// The row it would be let go onto, by its position among the rows as
+    /// they were before the tab was taken.
+    onto: Option<usize>,
     strayed: bool,
 }
 
+/// What a tab let go in its list landed as.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Landed {
+    /// At another position among the rows.
+    Moved { tab: TabId, to: usize },
+    /// Onto the row at this position among the rows, as they were.
+    Onto { tab: TabId, row: usize },
+    /// Pulled nowhere: a click on it.
+    Clicked(TabId),
+}
+
+impl Landed {
+    /// What a list whose rows are its tabs, one each, asks for.
+    pub fn as_tabs(self) -> Option<Intent> {
+        match self {
+            Landed::Moved { tab, to } => Some(Intent::MoveTab(tab, to)),
+            Landed::Clicked(tab) => Some(Intent::Activate(tab)),
+            Landed::Onto { .. } => None,
+        }
+    }
+}
+
 impl Carried {
-    /// What letting the tab go asks for.
-    fn release(self) -> Option<Intent> {
-        if self.to != self.from {
-            Some(Intent::MoveTab(self.tab, self.to))
+    /// What letting the tab go landed it as.
+    fn release(self) -> Option<Landed> {
+        if let Some(row) = self.onto {
+            Some(Landed::Onto { tab: self.tab, row })
+        } else if self.to != self.from {
+            Some(Landed::Moved {
+                tab: self.tab,
+                to: self.to,
+            })
         } else if self.strayed {
             None
         } else {
             // A hand that shook on the press pulled the tab nowhere: it
             // clicked.
-            Some(Intent::Activate(self.tab))
+            Some(Landed::Clicked(self.tab))
         }
     }
 }
+
+/// A row of a list a tab is carried in: a tab, or a folder of the pinned
+/// tabs, which is not carried but takes a tab let go onto it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Row {
+    Tab(TabId),
+    Folder(FolderId),
+}
+
+/// What a list asks for when a tab lands in it.
+pub type Place = Rc<dyn Fn(Landed) -> Option<Intent>>;
 
 /// The drag of one list of tabs, as it stands on this frame.
 pub struct TabDrag {
@@ -552,14 +701,16 @@ pub struct TabDrag {
     carried: Option<Carried>,
     /// The tabs travel to their places: see [`travels`].
     travelling: bool,
+    /// Where the rows of the list are.
+    slots: Slots,
 }
 
 impl TabDrag {
-    /// The drag of the list named `key`, which lists `tabs` in this order
+    /// The drag of the list named `key`, which lists `rows` in this order
     /// and has them at `slots`.
     pub fn of(
         key: impl Into<ElementId>,
-        tabs: &[TabId],
+        rows: &[Row],
         slots: &Slots,
         window: &mut Window,
         cx: &mut App,
@@ -567,10 +718,10 @@ impl TabDrag {
         let kept = window.use_keyed_state(key, cx, |_, _| Kept::default());
         let dragging = in_progress(cx);
         let pointer = window.mouse_position();
-        let groups: HashMap<TabId, usize> = tabs
+        let groups: HashMap<Row, usize> = rows
             .iter()
             .enumerate()
-            .filter_map(|(position, tab)| Some((*tab, group_of(&slots.groups, position)?.0)))
+            .filter_map(|(position, row)| Some((*row, group_of(&slots.groups, position)?.0)))
             .collect();
         let now = Instant::now();
         let (carried, travelling, scrolling) = kept.update(cx, |kept, _| {
@@ -584,7 +735,7 @@ impl TabDrag {
             let mut scrolling = false;
             let carried = kept.held.as_mut().and_then(|held| {
                 // A tab that closed while it was carried lands nowhere.
-                let from = tabs.iter().position(|tab| *tab == held.tab)?;
+                let from = rows.iter().position(|row| *row == Row::Tab(held.tab))?;
                 // The list scrolls under the tab first: the tab lands where
                 // that leaves the others.
                 let elapsed = held.scrolled_at.map_or(Duration::ZERO, |at| {
@@ -593,12 +744,17 @@ impl TabDrag {
                 scrolling = slots.scroll_under(pointer, &mut held.held_off, elapsed.as_secs_f32());
                 held.scrolled_at = scrolling.then_some(now);
                 let corner = pointer - held.grip;
-                let to = slots.landing(corner, pointer, from);
+                let last = held.drawn_at.unwrap_or(from);
+                let landing = slots.landing(corner, pointer, from, last);
+                let to = landing.map(|(to, _)| to);
                 held.strayed |= to != Some(from) || slots.away(corner, from);
+                let to = to.unwrap_or(from);
+                held.drawn_at = Some(to);
                 Some(Carried {
                     tab: held.tab,
                     from,
-                    to: to.unwrap_or(from),
+                    to,
+                    onto: landing.and_then(|(_, onto)| onto),
                     strayed: held.strayed,
                 })
             });
@@ -613,6 +769,7 @@ impl TabDrag {
             kept,
             carried,
             travelling,
+            slots: slots.clone(),
         }
     }
 
@@ -627,12 +784,18 @@ impl TabDrag {
         self.carried.is_some_and(|carried| carried.tab == tab)
     }
 
+    /// The row the carried tab would be let go onto, by its position among
+    /// the rows as they were before the tab was taken.
+    pub fn onto(&self) -> Option<usize> {
+        self.carried.and_then(|carried| carried.onto)
+    }
+
     /// Puts the carried tab where it would land among `items`, which are in
-    /// the order of the tabs. `id` names the tab of an item, and gives none
-    /// for an item that is no tab of the list any more: one on its way out.
-    pub fn arrange<T>(&self, items: &mut Vec<T>, id: impl Fn(&T) -> Option<TabId>) {
+    /// the order of the rows. `is_row` says whether an item is a row of the
+    /// list: one on its way out is not.
+    pub fn arrange<T>(&self, items: &mut Vec<T>, is_row: impl Fn(&T) -> bool) {
         if let Some(carried) = self.carried {
-            rearrange(items, |item| id(item).is_some(), carried.from, carried.to);
+            rearrange(items, is_row, carried.from, carried.to);
         }
     }
 
@@ -687,6 +850,7 @@ impl TabDrag {
                     // it has been no nearer an end.
                     held_off: [1.; 2],
                     scrolled_at: None,
+                    drawn_at: None,
                 };
                 kept.update(cx, |kept, cx| {
                     kept.held = Some(held);
@@ -699,8 +863,15 @@ impl TabDrag {
     }
 
     /// Has `list`, which holds the tabs, take the tab that is let go over it
-    /// or within reach of it, and report what that asks for.
-    pub fn landing_on<E: InteractiveElement>(&self, list: E, on_intent: IntentHandler) -> E {
+    /// or within reach of it, and report what that asks for, as `place`
+    /// says it is.
+    pub fn landing_on<E: InteractiveElement>(
+        &self,
+        list: E,
+        on_intent: IntentHandler,
+        place: Place,
+    ) -> E {
+        let (strangers, slots, asks) = (self.kept.clone(), self.slots.clone(), on_intent.clone());
         let kept = self.kept.clone();
         let carried = self.carried;
         let let_go = Rc::new(move |window: &mut Window, cx: &mut App| {
@@ -708,12 +879,13 @@ impl TabDrag {
             let Some(held) = kept.update(cx, |kept, _| kept.held.take()) else {
                 return;
             };
-            let asked = match carried.filter(|carried| carried.tab == held.tab) {
+            let landed = match carried.filter(|carried| carried.tab == held.tab) {
                 Some(carried) => carried.release(),
                 // Let go before a frame was drawn with the tab carried: the
                 // press hardly moved.
-                None => Some(Intent::Activate(held.tab)),
+                None => Some(Landed::Clicked(held.tab)),
             };
+            let asked = landed.and_then(|landed| place(landed));
             if let Some(intent) = asked {
                 on_intent(intent, window, cx);
             }
@@ -722,7 +894,16 @@ impl TabDrag {
         // the button let go, which is all GPUI tells of it.
         list.on_drop::<DraggedTab>({
             let let_go = let_go.clone();
-            move |_, window, cx| let_go(window, cx)
+            move |dragged, window, cx| {
+                // A tab this list did not hold is a favorite, carried from
+                // the favorites: it joins the list where links would open.
+                if strangers.read(cx).held.is_none() {
+                    let at = slots.link_landing(window.mouse_position());
+                    let ask = FavoriteAsk::Remove(dragged.0, at.map(|at| at.position));
+                    return asks(Intent::Favorite(ask), window, cx);
+                }
+                let_go(window, cx)
+            }
         })
         .on_mouse_up_out(MouseButton::Left, {
             let kept = self.kept.clone();
@@ -759,7 +940,7 @@ mod tests {
                 pitch: 33.,
             },
         ];
-        let at = |along| link_landing_in(&groups, along);
+        let at = |along| link_landing_in(&groups, 2, along);
         // Over the first of the others' upper half: before it.
         assert_eq!(
             at(115.),
@@ -801,7 +982,7 @@ mod tests {
                 pitch: 33.,
             },
         ];
-        assert_eq!(link_landing_in(&pinned_only, 300.).position, 2);
+        assert_eq!(link_landing_in(&pinned_only, 2, 300.).position, 2);
     }
 
     #[test]
@@ -1101,6 +1282,7 @@ mod tests {
             tab: TabId::from_u64(7),
             from,
             to,
+            onto: None,
             strayed,
         }
     }
@@ -1108,14 +1290,75 @@ mod tests {
     #[test]
     fn a_tab_let_go_at_another_position_is_moved_there() {
         let tab = TabId::from_u64(7);
-        assert_eq!(carried(1, 3, true).release(), Some(Intent::MoveTab(tab, 3)));
-        assert_eq!(carried(2, 0, true).release(), Some(Intent::MoveTab(tab, 0)));
+        assert_eq!(
+            carried(1, 3, true).release(),
+            Some(Landed::Moved { tab, to: 3 })
+        );
+        assert_eq!(
+            carried(2, 0, true).release(),
+            Some(Landed::Moved { tab, to: 0 })
+        );
     }
 
     #[test]
     fn a_press_that_pulled_the_tab_nowhere_is_a_click_on_it() {
         let tab = TabId::from_u64(7);
-        assert_eq!(carried(2, 2, false).release(), Some(Intent::Activate(tab)));
+        assert_eq!(carried(2, 2, false).release(), Some(Landed::Clicked(tab)));
+    }
+
+    #[test]
+    fn a_tab_let_go_onto_a_row_lands_onto_it() {
+        let tab = TabId::from_u64(7);
+        let onto = Carried {
+            onto: Some(4),
+            ..carried(2, 3, true)
+        };
+        assert_eq!(onto.release(), Some(Landed::Onto { tab, row: 4 }));
+    }
+
+    /// Five rows of the sidebar that take a tab let go onto them, 29 apart.
+    const FOLDERS: [Group; 1] = [Group {
+        count: 5,
+        first: 0.,
+        pitch: 29.,
+    }];
+
+    /// Where the second row lands, its start carried to `along` while it was
+    /// last drawn at `last`.
+    fn from_second(along: f32, last: usize) -> (usize, Option<usize>) {
+        landing_or_onto(&FOLDERS, 1, along, last)
+    }
+
+    #[test]
+    fn a_tab_over_the_middle_of_a_row_below_is_let_go_onto_it() {
+        // Where it was, it is where it was.
+        assert_eq!(from_second(29., 1), (1, None));
+        // Its middle over the first quarter of the row below: still above it.
+        assert_eq!(from_second(29. + 5., 1), (1, None));
+        // Over that row's middle: onto it, the third row as they were.
+        assert_eq!(from_second(58., 1), (1, Some(2)));
+        // Past its last quarter: below it.
+        assert_eq!(from_second(70., 1), (2, None));
+        // Further down, over the middle of the fourth row, drawn where the
+        // others made room for it: onto that row, the fourth as they were.
+        assert_eq!(from_second(87., 2), (2, Some(3)));
+    }
+
+    #[test]
+    fn a_tab_over_the_middle_of_a_row_above_is_let_go_onto_it() {
+        // The fourth row carried up over the middle of the second.
+        let landing = |along, last| landing_or_onto(&FOLDERS, 3, along, last);
+        assert_eq!(landing(29., 3), (2, Some(1)));
+        assert_eq!(landing(18., 3), (1, None));
+        assert_eq!(landing(40., 3), (2, None));
+        // Over the first row's middle, it lands onto the first.
+        assert_eq!(landing(0., 1), (1, Some(0)));
+    }
+
+    #[test]
+    fn a_tab_past_an_end_of_its_group_lands_at_that_end_onto_nothing() {
+        assert_eq!(from_second(-100., 1), (0, None));
+        assert_eq!(from_second(900., 1), (4, None));
     }
 
     #[test]
@@ -1123,10 +1366,10 @@ mod tests {
         assert_eq!(carried(2, 2, true).release(), None);
     }
 
-    fn grouping(groups: &[(u64, usize)]) -> HashMap<TabId, usize> {
+    fn grouping(groups: &[(u64, usize)]) -> HashMap<Row, usize> {
         groups
             .iter()
-            .map(|(tab, group)| (TabId::from_u64(*tab), *group))
+            .map(|(tab, group)| (Row::Tab(TabId::from_u64(*tab)), *group))
             .collect()
     }
 

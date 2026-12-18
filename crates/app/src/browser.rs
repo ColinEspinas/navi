@@ -22,6 +22,7 @@ use crate::{
     appearance,
     blocking::{Blocking, Guard},
     keys,
+    mod_sharing::ModSharing,
     mods_watch::{self, ModsWatch},
     passwords::{Passwords, PasswordsEvent},
     profile::Profile,
@@ -36,6 +37,7 @@ use crate::{
 use browser_core::{
     Downloads, History, Keymap, Permissions, Settings, TabIds,
     address::Search,
+    archive::Archive,
     downloads::{DownloadId, DownloadState},
     layouts::Arranged,
     mods::ViewPlace,
@@ -111,6 +113,11 @@ pub struct Browser {
     settings: Settings,
     history: History,
     history_unsaved: bool,
+    /// The tabs that left the windows, to be found again.
+    archive: Archive,
+    archive_unsaved: bool,
+    /// Counts the changes to the archive, which its page shows.
+    archive_revision: u64,
     /// Counts the changes to what the history page shows: the history and
     /// the icons of its sites.
     visits_revision: u64,
@@ -139,6 +146,9 @@ pub struct Browser {
     updating: Entity<Updating>,
     /// The saved logins, and the password managers the user reads.
     passwords: Entity<Passwords>,
+    /// The mods added from links, checked for updates, or found in the
+    /// gallery.
+    mod_sharing: Entity<ModSharing>,
     /// The user asked to quit and start again on the version that is
     /// ready.
     restart_to_update: bool,
@@ -177,6 +187,8 @@ pub struct Browser {
     /// The last window closed: the browser has ended, and the engine is
     /// to shut down.
     ended: bool,
+    /// The AI tools that reach the browser through `navi mcp`.
+    agent: crate::agent::Agent,
 }
 
 impl EventEmitter<BrowserEvent> for Browser {}
@@ -248,10 +260,14 @@ impl Browser {
         let mods_watch = (!mods.is_safe_mode())
             .then(|| watch_mods(&mods, cx))
             .flatten();
+        let mod_sharing = cx.new(|_| ModSharing::new(engine.clone(), profile.mods_directory()));
         let mut browser = Self {
             _mods_watch: mods_watch,
             history: profile.load_history(),
             history_unsaved: false,
+            archive: profile.load_archive(),
+            archive_unsaved: false,
+            archive_revision: 0,
             visits_revision: 0,
             permissions: profile.load_permissions(),
             downloads: profile.load_downloads(),
@@ -268,6 +284,7 @@ impl Browser {
             blocking,
             updating,
             passwords,
+            mod_sharing,
             restart_to_update: false,
             restart_in_safe_mode: None,
             trusted_anyway: HashSet::new(),
@@ -280,13 +297,24 @@ impl Browser {
             quitting: false,
             downloads_agreed: false,
             ended: false,
+            agent: crate::agent::Agent::default(),
         };
         browser.look_for_downloads(cx);
+        browser.follow_ai_control(cx);
         browser
     }
 
     pub fn engine(&self) -> &Rc<Engine> {
         &self.engine
+    }
+
+    /// The AI tools that reach the browser.
+    pub fn agent(&self) -> &crate::agent::Agent {
+        &self.agent
+    }
+
+    pub fn agent_mut(&mut self) -> &mut crate::agent::Agent {
+        &mut self.agent
     }
 
     pub fn profile(&self) -> &Profile {
@@ -393,6 +421,10 @@ impl Browser {
         &self.passwords
     }
 
+    pub fn mod_sharing(&self) -> &Entity<ModSharing> {
+        &self.mod_sharing
+    }
+
     pub fn downloads(&self) -> &Downloads {
         &self.downloads
     }
@@ -454,6 +486,7 @@ impl Browser {
             self.updating
                 .update(cx, |updating, cx| updating.set_on(on, cx));
         }
+        let ai_control_changed = self.settings.ai_control != settings.ai_control;
         let mods_changed = self.settings.mods_switched() != settings.mods_switched();
         let keys_changed = self.settings.keys != settings.keys;
         self.settings = settings;
@@ -463,6 +496,9 @@ impl Browser {
             self.reload_mods(cx);
         } else if keys_changed {
             self.follow_keys(cx);
+        }
+        if ai_control_changed {
+            self.follow_ai_control(cx);
         }
         self.follow_layout(cx);
         self.apply_appearance(cx);
@@ -634,10 +670,53 @@ impl Browser {
         cx.notify();
     }
 
+    /// Changes the history as `change` does, and gives back what it says.
+    pub fn change_history<R>(
+        &mut self,
+        change: impl FnOnce(&mut History) -> R,
+        cx: &mut Context<Self>,
+    ) -> R {
+        let said = change(&mut self.history);
+        self.history_changed();
+        cx.notify();
+        said
+    }
+
+    /// Forgets the pages visited, and the tabs the archive kept with them:
+    /// both say where the user went.
     pub fn clear_history(&mut self, cx: &mut Context<Self>) {
         self.history.clear();
         self.history_changed();
+        self.archive.clear();
+        self.archive_changed();
         cx.notify();
+    }
+
+    /// The tabs that left the windows.
+    pub fn archive(&self) -> &Archive {
+        &self.archive
+    }
+
+    /// Changes each time the archive does.
+    pub fn archive_revision(&self) -> u64 {
+        self.archive_revision
+    }
+
+    /// Changes the archive as  does, and gives back what it says.
+    pub fn change_archive<R>(
+        &mut self,
+        change: impl FnOnce(&mut Archive) -> R,
+        cx: &mut Context<Self>,
+    ) -> R {
+        let said = change(&mut self.archive);
+        self.archive_changed();
+        cx.notify();
+        said
+    }
+
+    fn archive_changed(&mut self) {
+        self.archive_unsaved = true;
+        self.archive_revision += 1;
     }
 
     /// The history is not what was saved, nor what its page shows.
@@ -862,10 +941,13 @@ impl Browser {
         .detach();
     }
 
-    /// Writes the history to the profile, if it changed.
+    /// Writes the history and the archive to the profile, if they changed.
     pub fn save(&mut self) {
         if std::mem::take(&mut self.history_unsaved) {
             self.profile.save_history(&self.history);
+        }
+        if std::mem::take(&mut self.archive_unsaved) {
+            self.profile.save_archive(&self.archive);
         }
     }
 
@@ -945,7 +1027,7 @@ impl Browser {
     }
 
     /// The main window, while it is open: the one whose tabs are kept.
-    fn main_window(&self) -> Option<WindowHandle<Shell>> {
+    pub fn main_window(&self) -> Option<WindowHandle<Shell>> {
         self.windows
             .iter()
             .find(|open| !open.private)
@@ -1219,6 +1301,10 @@ pub fn fetched(
         let (updating, blocking) = (browser.updating.clone(), browser.blocking.clone());
         if Updating::asked(fetch) {
             return updating.update(cx, |updating, cx| updating.fetched(fetch, result, cx));
+        }
+        if ModSharing::asked(fetch) {
+            let (mods, sharing) = (browser.mods().mods().clone(), browser.mod_sharing.clone());
+            return sharing.update(cx, |sharing, cx| sharing.fetched(fetch, result, &mods, cx));
         }
         return blocking.update(cx, |blocking, cx| blocking.fetched(fetch, result, cx));
     }

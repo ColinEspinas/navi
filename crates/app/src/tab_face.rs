@@ -1,10 +1,12 @@
 //! What a tab shows of itself wherever the tabs are listed: its title, the
-//! icon of its site, and whether its page is loading.
+//! icon of its site, whether its page is loading, and whether it sounds or
+//! is muted.
 //!
 //! The sidebar and the tab strip both draw from it, so a tab looks the same
 //! in every layout.
 
-use browser_core::{BuiltIn, Session, Tab, TabId, address};
+use crate::shell::{Intent, IntentHandler};
+use browser_core::{BuiltIn, Session, Tab, TabId, address, media::Sound};
 use fndn::{
     ActiveTheme as _, Button, ButtonSize, ButtonVariant, Icon, IconName, Shape, Spinner,
     motion::{self, Timing},
@@ -44,6 +46,13 @@ pub struct TabFace {
     pub split: Option<SplitEnd>,
     /// The tab is in the page area beside the active one.
     pub beside: bool,
+    /// Where the tab is among those of its space, counted from 0.
+    pub position: usize,
+    /// The tab is pinned, and closing it would put it back to sleep at its
+    /// pinned address: it is awake, or somewhere else.
+    pub resets: bool,
+    /// Its page sounds, or the user muted it.
+    pub sound: Option<Sound>,
 }
 
 /// Where a tab stands among the tabs of its split, in the list.
@@ -61,8 +70,10 @@ impl TabFace {
         session
             .tabs()
             .iter()
-            .map(|tab| {
+            .enumerate()
+            .map(|(position, tab)| {
                 let mut face = Self::of(tab, session.active_id(), icons);
+                face.position = position;
                 face.split = session.split_of(tab.id()).map(|split| {
                     let tabs: Vec<TabId> = split.tabs().collect();
                     match tabs.iter().position(|in_split| *in_split == tab.id()) {
@@ -72,6 +83,22 @@ impl TabFace {
                     }
                 });
                 face.beside = !face.active && shown.contains(&tab.id());
+                face
+            })
+            .collect()
+    }
+
+    /// The faces of the session's favorites, in their order: each closes
+    /// back to its pinned address, as a pinned tab does.
+    pub fn favorites(session: &Session, icons: &HashMap<String, Arc<Image>>) -> Vec<Self> {
+        session
+            .favorites()
+            .iter()
+            .enumerate()
+            .map(|(position, tab)| {
+                let mut face = Self::of(tab, session.active_id(), icons);
+                face.position = position;
+                face.resets = tab.is_awake() || tab.is_away_from_pin();
                 face
             })
             .collect()
@@ -93,6 +120,7 @@ impl TabFace {
                 Some(BuiltIn::NewTab) => IconName::AppWindow,
                 Some(BuiltIn::Settings) => IconName::Gear,
                 Some(BuiltIn::History) => IconName::ClockCounterClockwise,
+                Some(BuiltIn::Archive) => IconName::Stack,
                 Some(BuiltIn::Passwords) => IconName::Lock,
                 Some(BuiltIn::Mods) => IconName::Package,
                 Some(BuiltIn::PrivacyReport) => IconName::ChartBar,
@@ -104,10 +132,39 @@ impl TabFace {
             active: active == Some(tab.id()),
             loading: tab.is_loading(),
             asleep: !tab.is_awake(),
+            resets: tab.is_pinned() && (tab.is_awake() || tab.is_away_from_pin()),
             under_menu: false,
             split: None,
             beside: false,
+            position: 0,
+            sound: None,
         }
+    }
+
+    /// The button that mutes the tab or lets it be heard, while its page
+    /// sounds or it is muted: a speaker, struck through when muted. Its
+    /// glyph changes at once, as the sound does.
+    pub fn sound_button(&self, on_intent: IntentHandler) -> Option<Button> {
+        let sound = self.sound?;
+        let id = self.id;
+        let (icon, label) = match sound {
+            Sound::Playing => (IconName::SpeakerHigh, "Mute tab"),
+            Sound::Muted => (IconName::SpeakerSlash, "Unmute tab"),
+        };
+        Some(
+            Button::new(self.key("tab-sound"))
+                .icon(icon)
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Xs)
+                .shape(Shape::Rounded)
+                .muted()
+                .tooltip(label, None::<SharedString>)
+                .on_click(move |_, window, cx| {
+                    // The row under the button would take the click as its own.
+                    cx.stop_propagation();
+                    on_intent(Intent::ToggleMuted(id), window, cx);
+                }),
+        )
     }
 
     /// An id of this tab's own, for a part named `name`.

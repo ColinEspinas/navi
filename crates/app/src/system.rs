@@ -74,6 +74,71 @@ pub fn prefers_reduced_motion() -> bool {
     false
 }
 
+/// The modifiers held down that make a chord: Shift is not one of them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Held {
+    pub ctrl: bool,
+    pub alt: bool,
+    /// Command on a Mac, the Windows key elsewhere.
+    pub platform: bool,
+}
+
+impl Held {
+    pub fn any(self) -> bool {
+        self.ctrl || self.alt || self.platform
+    }
+
+    /// Whether one of those held in `self` is still held in `now`.
+    pub fn still(self, now: Held) -> bool {
+        (self.ctrl && now.ctrl) || (self.alt && now.alt) || (self.platform && now.platform)
+    }
+}
+
+/// The modifiers held down at this moment, whoever has the keys: the
+/// window, a page in it, or neither. `None` where the system cannot be
+/// asked: the window's own last word on them stands then.
+#[cfg(windows)]
+pub fn modifiers_held() -> Option<Held> {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        GetKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN,
+    };
+    // The state of the keys as this thread's messages have them: the
+    // pages' windows are this thread's too, so a key let go over a page
+    // is counted.
+    // SAFETY: the call takes any key code and reads nothing else.
+    let down = |key: u16| unsafe { GetKeyState(i32::from(key)) } < 0;
+    Some(Held {
+        ctrl: down(VK_CONTROL),
+        alt: down(VK_MENU),
+        platform: down(VK_LWIN) || down(VK_RWIN),
+    })
+}
+
+/// The modifiers held down at this moment, whoever has the keys: the
+/// window, a page in it, or neither.
+#[cfg(target_os = "macos")]
+pub fn modifiers_held() -> Option<Held> {
+    use objc2::{class, msg_send};
+
+    // From NSEvent.h.
+    const CONTROL: usize = 1 << 18;
+    const OPTION: usize = 1 << 19;
+    const COMMAND: usize = 1 << 20;
+    // SAFETY: a class method of the system's that takes nothing and
+    // answers with the flags of the modifiers held.
+    let flags: usize = unsafe { msg_send![class!(NSEvent), modifierFlags] };
+    Some(Held {
+        ctrl: flags & CONTROL != 0,
+        alt: flags & OPTION != 0,
+        platform: flags & COMMAND != 0,
+    })
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn modifiers_held() -> Option<Held> {
+    None
+}
+
 /// Keeps the browser's window out of the system's menu mode.
 ///
 /// A press of Alt alone, or of F10, puts a window in that mode: the keys
@@ -227,6 +292,16 @@ pub fn set_page_backdrop(color: [u8; 3]) {
 
 #[cfg(not(windows))]
 pub fn set_page_backdrop(_color: [u8; 3]) {}
+
+/// Has the window show what is behind it where its pages have not drawn
+/// yet, in place of a colour: its backdrop material, when it has one.
+#[cfg(windows)]
+pub fn clear_page_backdrop() {
+    gpui_renderer_d3d11::clear_backdrop();
+}
+
+#[cfg(not(windows))]
+pub fn clear_page_backdrop() {}
 
 /// How many seconds the user's clock is ahead of UTC, now. The answer is
 /// also used for times past: one from before the last change of the clocks

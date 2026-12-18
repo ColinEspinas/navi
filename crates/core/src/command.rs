@@ -17,6 +17,14 @@ pub enum Command {
     ReopenClosedTab,
     NextTab,
     PreviousTab,
+    /// Goes to the tab the user was on before, as the settings have
+    /// Ctrl+Tab do: held, it goes further back through the tabs in the
+    /// order they were used, with the list of them shown. Set to the order
+    /// of the list, it is `NextTab`.
+    RecentTab,
+    /// As `RecentTab`, the other way: to the tab used longest ago, or to
+    /// the previous tab of the list.
+    RecentTabBack,
     /// Moves the active tab one place towards the start of the tabs. At the
     /// first place it stays there.
     MoveTabEarlier,
@@ -27,11 +35,20 @@ pub enum Command {
     DuplicateTab,
     /// Pins the active tab, or unpins it when it is pinned.
     TogglePinned,
+    /// Makes the active tab a favorite, shown in every space, or takes it
+    /// out of the favorites when it is one.
+    ToggleFavorite,
     /// Puts the active tab to sleep: its page closes and gives back what it
     /// held, and loads again when the tab is gone to. The tab after it is
     /// gone to first, or the one before when it is the last. A page that
     /// would lose what was done in it stays awake.
     PutTabToSleep,
+    /// Mutes the sound of the active tab, or lets it be heard again. Its
+    /// page plays on.
+    ToggleMuted,
+    /// Shows the video that plays in the page in view in picture in
+    /// picture, in a window of its own over the others, or brings it back.
+    PictureInPicture,
     /// Shows the active tab side by side with a new tab, whose command bar
     /// opens: the two make a split. A tab of a split is split no further.
     SplitView,
@@ -66,6 +83,9 @@ pub enum Command {
     OpenSettings,
     /// Shows the pages the user visited.
     ShowHistory,
+    /// Shows the tabs that were closed, by the user or because they went
+    /// unseen, to bring one back.
+    ShowArchive,
     /// Shows the files kept from pages, or puts them away.
     ShowDownloads,
     /// Has the blocker leave the site of the active tab alone, or stop
@@ -104,6 +124,12 @@ pub enum Command {
     /// Deletes the space shown and closes its tabs, asking first when it
     /// has some. The last space stays.
     DeleteSpace,
+    /// Makes a folder at the end of the pinned tabs of the space shown,
+    /// and asks for its name.
+    NewFolder,
+    /// Brings the pinned tabs, the bookmarks or the history of another
+    /// browser installed, chosen in a dialog.
+    ImportFromBrowser,
     /// Fills the login form the user was last in, in the page in view,
     /// with a login saved for its origin: the list of them opens under the
     /// field, to choose from.
@@ -112,13 +138,23 @@ pub enum Command {
     ShowPasswords,
     /// Shows the mods, on a page of their own.
     ShowMods,
+    /// Shows the mods, with the field that adds one from a link.
+    AddMod,
     /// Shows what the blocker kept out, on a page of its own.
     ShowPrivacyReport,
     /// Shows every download, on a page of its own.
     ShowAllDownloads,
+    /// Opens the chat with Claude beside the page, or puts it away.
+    ToggleChat,
     /// Quits, and starts again with none of the user's mods and none of
     /// their changes to the keys, until the next normal start.
     RestartInSafeMode,
+    /// Opens the panel that restyles the site of the page in view, or
+    /// closes it: parts hidden, colours, font, CSS, kept as a mod.
+    RestyleSite,
+    /// Shows the article of the page in view alone, set for reading, or
+    /// leaves it.
+    ReaderView,
 }
 
 impl Command {
@@ -132,11 +168,16 @@ impl Command {
         Command::ReopenClosedTab,
         Command::NextTab,
         Command::PreviousTab,
+        Command::RecentTab,
+        Command::RecentTabBack,
         Command::MoveTabEarlier,
         Command::MoveTabLater,
         Command::DuplicateTab,
         Command::TogglePinned,
+        Command::ToggleFavorite,
         Command::PutTabToSleep,
+        Command::ToggleMuted,
+        Command::PictureInPicture,
         Command::SplitView,
         Command::UnsplitView,
         Command::NextSpace,
@@ -144,12 +185,16 @@ impl Command {
         Command::NewSpace,
         Command::RenameSpace,
         Command::DeleteSpace,
+        Command::NewFolder,
+        Command::ImportFromBrowser,
         Command::EditAddress,
         Command::CopyAddress,
         Command::Print,
         Command::FindInPage,
         Command::FindNext,
         Command::FindPrevious,
+        Command::ReaderView,
+        Command::RestyleSite,
         Command::ToggleSidebar,
         Command::ToggleFullScreen,
         Command::Back,
@@ -168,12 +213,15 @@ impl Command {
         Command::KeepPeek,
         Command::ClosePeek,
         Command::ShowHistory,
+        Command::ShowArchive,
         Command::ShowDownloads,
         Command::ShowAllDownloads,
         Command::FillPassword,
         Command::ShowPasswords,
         Command::ShowMods,
+        Command::AddMod,
         Command::ShowPrivacyReport,
+        Command::ToggleChat,
         Command::OpenSettings,
         Command::ShowCommands,
         Command::RestartInSafeMode,
@@ -208,11 +256,16 @@ impl Command {
             Command::ReopenClosedTab => "Reopen closed tab",
             Command::NextTab => "Next tab",
             Command::PreviousTab => "Previous tab",
+            Command::RecentTab => "Last used tab",
+            Command::RecentTabBack => "Last used tab, backwards",
             Command::MoveTabEarlier => "Move tab earlier",
             Command::MoveTabLater => "Move tab later",
             Command::DuplicateTab => "Duplicate tab",
             Command::TogglePinned => "Pin or unpin tab",
+            Command::ToggleFavorite => "Toggle favorite",
             Command::PutTabToSleep => "Put tab to sleep",
+            Command::ToggleMuted => "Mute or unmute tab",
+            Command::PictureInPicture => "Picture in picture",
             Command::SplitView => "Split view",
             Command::UnsplitView => "Unsplit view",
             Command::SelectTab(_) => "Go to tab",
@@ -238,6 +291,7 @@ impl Command {
             Command::ShowCommands => "Command palette",
             Command::OpenSettings => "Settings",
             Command::ShowHistory => "History",
+            Command::ShowArchive => "Archived tabs",
             Command::ShowDownloads => "Downloads",
             Command::ToggleBlocking => "Toggle blocking on this site",
             Command::ShowBlocking => "Show what's blocked",
@@ -249,12 +303,18 @@ impl Command {
             Command::NewSpace => "New space",
             Command::RenameSpace => "Rename space",
             Command::DeleteSpace => "Delete space",
+            Command::NewFolder => "New folder",
+            Command::ImportFromBrowser => "Import from a browser",
             Command::FillPassword => "Fill password",
             Command::ShowPasswords => "Passwords",
             Command::ShowMods => "Mods",
+            Command::AddMod => "Add mod",
             Command::ShowPrivacyReport => "Privacy report",
             Command::ShowAllDownloads => "All downloads",
+            Command::ToggleChat => "Chat with Claude",
             Command::RestartInSafeMode => "Restart in safe mode",
+            Command::RestyleSite => "Restyle this site",
+            Command::ReaderView => "Reader view",
         }
     }
 }

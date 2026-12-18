@@ -25,6 +25,14 @@ sha2 = "0.11"
 url = "2"
 zeroize = "1"
 
+# The bookmarks and the history of other browsers are SQLite databases.
+# macOS has SQLite of its own; elsewhere it is built in.
+[target.'cfg(target_os = "macos")'.dependencies]
+rusqlite = "0.44"
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+rusqlite = { version = "0.44", features = ["bundled"] }
+
 [dev-dependencies]
 tempfile.workspace = true
 

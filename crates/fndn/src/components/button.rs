@@ -140,6 +140,7 @@ pub struct Button {
     size: ButtonSize,
     shape: Shape,
     muted: bool,
+    shrinks: bool,
     disabled: bool,
     focused: bool,
     open: bool,
@@ -159,6 +160,7 @@ impl Button {
             size: ButtonSize::default(),
             shape: Shape::default(),
             muted: false,
+            shrinks: false,
             disabled: false,
             focused: false,
             open: false,
@@ -203,6 +205,13 @@ impl Button {
     /// Quiet at rest, ink when hovered: the icon buttons of headers and toolbars.
     pub fn muted(mut self) -> Self {
         self.muted = true;
+        self
+    }
+
+    /// In a row too narrow for it, it gives up width: its label is cut
+    /// short with an ellipsis, as the chips of a one-line row are.
+    pub fn shrinks(mut self) -> Self {
+        self.shrinks = true;
         self
     }
 
@@ -293,7 +302,13 @@ impl RenderOnce for Button {
             .id(self.id)
             .relative()
             .flex()
-            .flex_none()
+            .map(|button| {
+                if self.shrinks {
+                    button.flex_shrink_1().min_w_0()
+                } else {
+                    button.flex_none()
+                }
+            })
             .items_center()
             .justify_center()
             .h(px(height))
