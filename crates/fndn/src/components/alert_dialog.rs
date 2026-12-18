@@ -93,9 +93,12 @@ impl RenderOnce for AlertDialog {
             .description(self.description)
             .closable(false)
             .on_dismiss(cancel.clone())
+            // fndn's alert dialog: a ghost Cancel beside the action, which
+            // alone carries weight.
             .action(
                 Button::new(part("cancel"))
                     .label("Cancel")
+                    .variant(ButtonVariant::Ghost)
                     .size(ButtonSize::Sm)
                     .shape(Shape::Rounded)
                     .on_click(move |_, window, cx| cancel(window, cx)),
