@@ -133,6 +133,9 @@ fn fate(command: Command, peeking: bool) -> Fate {
         | Command::ToggleSidebar
         | Command::ViewSource
         | Command::AddWebPanel
+        | Command::RenameTab
+        // The site settings drop from the address field, which it has not.
+        | Command::ShowSiteSettings
         | Command::NextTab
         | Command::PreviousTab
         | Command::RecentTab

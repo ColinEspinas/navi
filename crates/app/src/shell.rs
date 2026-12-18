@@ -37,6 +37,7 @@ mod layout_views;
 mod media;
 mod sleeping;
 mod split;
+mod split_drop;
 
 use crate::{
     address_field::{AddressField, BlockerHere, Shown},
@@ -75,6 +76,7 @@ use crate::{
     settings_page::{BlockingReport, Section, SettingsPage},
     sidebar::{self, Sidebar, SidebarEdge},
     sign_in_prompt::{self, SignInPrompt, SignInPromptEvent},
+    site_panel::SitePanel,
     space_bar::{self, Spaces},
     stopped_page::StoppedPage,
     system, system_menu, tab_drag,
@@ -93,9 +95,10 @@ use browser_core::{
     downloads::DownloadState,
     layouts::{Hidden, Native, Placed},
     mods::ViewPlace,
-    permissions::Decision,
+    permissions::{self as site_permissions, Decision},
     session::{self, PageUpdate},
     settings::{Side, Top},
+    site_settings::SiteChoices,
     suggest::{self, Sources, Suggestion},
 };
 use engine::{
@@ -128,6 +131,7 @@ mod clearing;
 mod compact;
 mod favorites;
 mod folders;
+mod hovering;
 mod importing;
 mod invoking;
 mod logins;
@@ -136,6 +140,7 @@ mod reader;
 mod restyle;
 mod spaces;
 mod switching;
+mod tab_names;
 mod web_panels;
 
 /// How many places to go the command bar offers.
@@ -283,9 +288,13 @@ pub enum Intent {
     Close(TabId),
     /// Move this tab to this position among the tabs, counted from 0.
     MoveTab(TabId, usize),
+    /// Something about the name the user gives a tab.
+    TabName(crate::tab_name::TabNameAsk),
     /// Share the page area between the tabs of the split this tab is in
     /// this way, from the left.
     ResizeSplit(TabId, Vec<f32>),
+    /// Something about a split: see [`split::SplitAsk`].
+    Split(split::SplitAsk),
     /// Give the sidebar its own width again, and open it.
     ResetSidebarWidth,
     /// Go to this address, in the active tab.
@@ -300,6 +309,19 @@ pub enum Intent {
     ChangeBlockingHere(Settings),
     /// The pointer was pressed outside the blocker's panel.
     DismissBlockingPanel,
+    /// Make these the choices for the site of this address: the page in
+    /// view is loaded again under them.
+    ChangeSite(String, SiteChoices),
+    /// Decide this permission for the site of this address, or have the
+    /// site ask again with none.
+    SetPermission(String, site_permissions::Permission, Option<Decision>),
+    /// Clear all the site of the page in view stored.
+    ClearSiteData,
+    /// Give the page in view its own size back, from the site's settings,
+    /// which stay open.
+    ResetSiteZoom,
+    /// The pointer was pressed outside the site's settings.
+    DismissSitePanel,
     /// Start counting what the blocker refuses over.
     ForgetBlockingCounts,
     /// Show another section of the settings.
@@ -327,6 +349,10 @@ pub enum Intent {
     DismissDownloads,
     /// Stop receiving this file.
     CancelDownload(browser_core::downloads::DownloadId),
+    /// Pause this download.
+    PauseDownload(browser_core::downloads::DownloadId),
+    /// Have this download go on from what arrived.
+    ResumeDownload(browser_core::downloads::DownloadId),
     /// Show this file where it is, in the system's file manager.
     RevealDownload(browser_core::downloads::DownloadId),
     /// Open this file with the program the system has for it.
@@ -542,6 +568,8 @@ pub struct Shell {
     notice: Option<PageNotice>,
     /// The tab whose page the blocker's panel is open for.
     blocking_panel: Option<TabId>,
+    /// The tab whose site's settings are open.
+    site_panel: Option<TabId>,
     /// The tab each download under way was asked for in, of the downloads
     /// begun in this window.
     downloading: HashMap<DownloadId, TabId>,
@@ -607,6 +635,8 @@ pub struct Shell {
     peek_under: Option<TabId>,
     /// The tabs in the page area as they were last drawn, and how they move.
     split_view: split::SplitView,
+    /// The link under the pointer in a page.
+    hovering: hovering::Hovering,
     /// The section of the settings last on show: the settings are found as
     /// they were left.
     settings_section: Section,
@@ -883,6 +913,7 @@ impl Shell {
             carrying: false,
             notice: None,
             blocking_panel: None,
+            site_panel: None,
             downloading: HashMap::new(),
             downloads_open: false,
             full_screen: None,
@@ -910,6 +941,7 @@ impl Shell {
             peek_leaving: None,
             peek_under: None,
             split_view: split::SplitView::default(),
+            hovering: hovering::Hovering::default(),
             settings_section: Section::default(),
             window_title: String::new(),
             save_scheduled: false,
@@ -949,6 +981,7 @@ impl Shell {
         let in_view = self.session.in_view_id();
         // A command leaves the blocker's panel, unless it is the panel's own.
         let panel = self.blocking_panel.take();
+        let site_panel = self.site_panel.take();
         // So it does the panel of the downloads.
         let downloads_were_open = std::mem::take(&mut self.downloads_open);
         // A command closes the menu of the page.
@@ -1176,6 +1209,12 @@ impl Shell {
                 }
                 self.bar = None;
             }
+            Command::RenameTab => {
+                self.bar = None;
+                if let Some(tab) = active {
+                    self.rename_tab(tab, None, cx);
+                }
+            }
             Command::TogglePinned => {
                 let pinned = self.session.active().map(|tab| tab.is_pinned());
                 match (active, pinned) {
@@ -1293,6 +1332,14 @@ impl Shell {
                 };
                 self.bar = None;
             }
+            Command::ShowSiteSettings => {
+                let page = self.session.in_view().filter(|tab| tab.has_page());
+                self.site_panel = match (site_panel, page) {
+                    (None, Some(tab)) => Some(tab.id()),
+                    _ => None,
+                };
+                self.bar = None;
+            }
         }
         self.settle(window, cx);
     }
@@ -1305,6 +1352,7 @@ impl Shell {
             Intent::Close(tab) => self.close_tab(tab),
             Intent::MoveTab(tab, position) => self.session.move_to(tab, position),
             Intent::ResizeSplit(tab, shares) => self.session.resize_split(tab, &shares),
+            Intent::Split(asked) => self.on_split(asked),
             Intent::ResetSidebarWidth => {
                 self.sidebar_folded = false;
                 self.sidebar_dragged = None;
@@ -1322,6 +1370,31 @@ impl Shell {
                 self.with_page(|pages, tab| pages.reload(tab, false));
             }
             Intent::DismissBlockingPanel => self.blocking_panel = None,
+            Intent::DismissSitePanel => self.site_panel = None,
+            Intent::ResetSiteZoom => self.with_page(|pages, tab| pages.zoom(tab, Zoom::Reset)),
+            Intent::ChangeSite(url, choices) => {
+                self.browser.update(cx, |browser, cx| {
+                    browser.set_site_choices(&url, choices, cx)
+                });
+                // What the page already loaded stays as it is: it is loaded
+                // again, under the new choices.
+                self.with_page(|pages, tab| pages.reload(tab, false));
+            }
+            Intent::SetPermission(url, permission, decision) => {
+                self.browser.update(cx, |browser, cx| {
+                    browser.set_permission(&url, permission, decision, cx)
+                });
+            }
+            Intent::ClearSiteData => {
+                let in_view = self.session.in_view().filter(|tab| tab.has_page());
+                if let Some((tab, url)) = in_view.map(|tab| (tab.id(), tab.url().to_string())) {
+                    self.browser
+                        .read(cx)
+                        .clear_site_data(pages::page_of(tab), &url);
+                    self.with_page(|pages, tab| pages.reload(tab, false));
+                    self.tell(tab, "Site data cleared", cx);
+                }
+            }
             Intent::CheckForUpdates => self
                 .browser
                 .update(cx, |browser, cx| browser.check_for_updates(cx)),
@@ -1371,7 +1444,15 @@ impl Shell {
                 .update(cx, |browser, cx| browser.copy_shipped_mod(&id, cx)),
             Intent::DismissDownloads => self.downloads_open = false,
             // The list says it stopped when the engine does.
-            Intent::CancelDownload(download) => self.browser.read(cx).cancel_download(download),
+            Intent::CancelDownload(download) => self
+                .browser
+                .update(cx, |browser, cx| browser.cancel_download(download, cx)),
+            Intent::PauseDownload(download) => self
+                .browser
+                .update(cx, |browser, _| browser.pause_download(download)),
+            Intent::ResumeDownload(download) => self
+                .browser
+                .update(cx, |browser, cx| browser.resume_download(download, cx)),
             Intent::RevealDownload(download) => {
                 let revealed = self
                     .browser
@@ -1418,6 +1499,7 @@ impl Shell {
             }
             Intent::OpenTabMenu(tab, at) => self.open_tab_menu(tab, at),
             Intent::Folder(asked) => return self.on_folder(asked, window, cx),
+            Intent::TabName(asked) => return self.on_tab_name(asked, window, cx),
             Intent::ToggleMuted(tab) => self.toggle_muted(tab),
             Intent::ControlMedia(tab, control) => self.control_media(tab, control),
             Intent::OpenSpacesMenu(at) => {
@@ -1482,12 +1564,12 @@ impl Shell {
                     *chosen = choice;
                 }
             }
-            Intent::ForgetPermissions(site) => self.browser.update(cx, |browser, cx| {
-                browser.forget_permissions(Some(&site), cx)
-            }),
+            Intent::ForgetPermissions(site) => self
+                .browser
+                .update(cx, |browser, cx| browser.reset_sites(Some(&site), cx)),
             Intent::ForgetAllPermissions => self
                 .browser
-                .update(cx, |browser, cx| browser.forget_permissions(None, cx)),
+                .update(cx, |browser, cx| browser.reset_sites(None, cx)),
             Intent::ForgetVisited(url) => self
                 .browser
                 .update(cx, |browser, cx| browser.forget_visited(&url, cx)),
@@ -1606,6 +1688,12 @@ impl Shell {
             } => self.browser.update(cx, |browser, cx| {
                 browser.download_received(download.0, bytes, of, per_second, cx)
             }),
+            halt @ (DownloadEvent::Paused | DownloadEvent::Interrupted) => {
+                let paused = halt == DownloadEvent::Paused;
+                self.browser.update(cx, |browser, cx| {
+                    browser.download_halted(download.0, paused, cx)
+                });
+            }
             DownloadEvent::Ended(end) => {
                 if let Some(tab) = self.downloading.remove(&download) {
                     self.pages.download_ended(tab);
@@ -1688,6 +1776,18 @@ impl Shell {
         }
         window.activate_window();
         self.settle(window, cx);
+    }
+
+    /// Brings `tab` into view, and the window forward, when the tab is in
+    /// this window. `false` when it is not.
+    pub fn reveal_tab(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.session.tab(tab).is_none() {
+            return false;
+        }
+        self.session.activate(tab);
+        window.activate_window();
+        self.settle(window, cx);
+        true
     }
 
     /// Follows links dragged over the window, and opens those let go on
@@ -1829,6 +1929,7 @@ impl Shell {
             PageEvent::Progress(progress) => {
                 self.session.update(tab, PageUpdate::Progress(progress))
             }
+            PageEvent::LinkHovered(link) => self.link_hovered(tab, link, window, cx),
             // The icons are shown wherever their site is named: that of a
             // site seen in a private tab alone would tell of it.
             PageEvent::Icon(_) if private => {}
@@ -2050,6 +2151,12 @@ impl Shell {
                 self.sleep_heard(tab, sound, cx);
             }
             PageEvent::Media(media) => self.media_told(tab, media, cx),
+            PageEvent::Notified(notification) => self
+                .browser
+                .update(cx, |browser, _| browser.notify(tab, page, notification)),
+            PageEvent::NotificationClosed(id) => self
+                .browser
+                .update(cx, |browser, _| browser.notification_closed(tab, page, id)),
             PageEvent::Audible => self.media_heard(tab, cx),
             PageEvent::KeyPressed(press) => {
                 if self.login_list_key(&press, window, cx)
@@ -2286,6 +2393,9 @@ impl Shell {
         if self.bar.is_some() || self.blocking_panel != in_view {
             self.blocking_panel = None;
         }
+        if self.bar.is_some() || self.site_panel != in_view {
+            self.site_panel = None;
+        }
         if self.bar.is_some() {
             self.downloads_open = false;
         } else {
@@ -2381,6 +2491,7 @@ impl Shell {
         self.pages.set_inert(
             self.bar.is_some()
                 || self.blocking_panel.is_some()
+                || self.site_panel.is_some()
                 || self.downloads_open
                 || self.menu.is_some()
                 || self.spaces.is_open()
@@ -2400,7 +2511,7 @@ impl Shell {
         let title = self
             .session
             .active()
-            .map_or(WINDOW_TITLE, |tab| tab.title());
+            .map_or(WINDOW_TITLE, |tab| tab.label());
         // The system lists a private window as such among the others.
         let title = if self.session.is_private() {
             format!("{title} (Private)")
@@ -2454,6 +2565,16 @@ impl Shell {
             })
             .map(|download| download.name())
             .collect()
+    }
+
+    /// Whether what arrived of every download under way is kept when the
+    /// browser quits, to go on from: none is a private tab's.
+    fn downloads_kept_at_quit(&self, cx: &App) -> bool {
+        self.browser
+            .read(cx)
+            .downloads()
+            .receiving()
+            .all(|download| download.url().is_some())
     }
 
     /// The user asks for the window to be closed: whether it may close now.
@@ -2584,11 +2705,23 @@ impl Shell {
                 "Closing the window",
             )
         };
-        let description = match receiving.as_slice() {
-            [one] => format!(
+        // Quitting keeps what arrived of each, but a private tab's, to go
+        // on from at the next start.
+        let resumable = self.closing_ends_browser(cx) && self.downloads_kept_at_quit(cx);
+        let description = match (receiving.as_slice(), resumable) {
+            ([one], true) => {
+                format!(
+                    "“{one}” is still downloading. It stops, and you can resume it from Downloads."
+                )
+            }
+            (many, true) => format!(
+                "{} files are still downloading. They stop, and you can resume them from Downloads.",
+                many.len()
+            ),
+            ([one], false) => format!(
                 "“{one}” is still downloading. {stops} cancels it, and you will have to start it again."
             ),
-            many => format!(
+            (many, false) => format!(
                 "{} files are still downloading. {stops} cancels them, and you will have to start them again.",
                 many.len()
             ),
@@ -2657,9 +2790,9 @@ impl Shell {
         let (id, title, description, action) = match forgetting {
             Forgetting::Decisions => (
                 "forget-all-decisions",
-                "Reset site permissions?",
-                "Every site asks again the next time it needs a permission.",
-                "Reset permissions",
+                "Reset site settings?",
+                "Every site goes back to the defaults and asks again the next time it needs a permission.",
+                "Reset settings",
             ),
             Forgetting::Downloads => (
                 "forget-all-downloads",
@@ -3105,6 +3238,16 @@ impl Shell {
             Action::ClaimSite(claim) => self.claim_site(tab, claim, cx),
             Action::BackToPinned => self.session.back_to_pin(tab),
             Action::PinHere => self.session.pin_here(tab),
+            Action::RenameTab => {
+                // The card, where it has to be, stands by the menu.
+                let at = self
+                    .menu_last
+                    .as_ref()
+                    .filter(|menu| matches!(menu.about, About::Tab(about) if about == tab))
+                    .map(|menu| menu.at);
+                self.rename_tab(tab, at, cx);
+            }
+            Action::ResetTabName => self.session.reset_tab_name(tab),
             // Offered by the menu of a folder only.
             Action::RenameFolder | Action::DeleteFolder => {}
             Action::AddAsPanel => return self.add_web_panel_of(tab, window, cx),
@@ -3113,6 +3256,9 @@ impl Shell {
             Action::SplitWith => return self.split_with(tab, window, cx),
             Action::Unsplit => {
                 self.session.unsplit(tab);
+            }
+            Action::LeaveSplit => {
+                self.session.leave_split_alone(tab);
             }
             Action::CloseOtherTabs => {
                 // The pinned tabs are kept: each is closed on its own.
@@ -3978,8 +4124,8 @@ impl Render for Shell {
                 });
             })
         };
-        let shown = self.shown_with_shares();
-        let layout = self.split_view.lay_out(shown.clone(), window, cx);
+        let (shown, shape) = self.shown_with_shares();
+        let layout = self.split_view.lay_out(shown.clone(), shape, window, cx);
         // A page that took the whole screen has all of the window: the
         // shell shows nothing around it, nor the pages beside it.
         let whole = self.screen_given
@@ -4302,6 +4448,7 @@ impl Render for Shell {
                     on_peek_area.clone(),
                 )
                 .within(radius)
+                .link(self.link_status(peek.id()))
                 .into_any_element(),
                 whole: peek_whole,
             }
@@ -4338,6 +4485,7 @@ impl Render for Shell {
                     on_intent.clone(),
                 )
                 .base_keymap(shared.base_keymap())
+                .site_settings(shared.site_settings())
                 .pages_remembered(shared.history().len())
                 .stopped_views(shared.mods().stopped_views().clone())
                 .updates(shared.updating().read(cx).status().clone())
@@ -4416,6 +4564,11 @@ impl Render for Shell {
         for face in faces.iter_mut().chain(&mut favorite_faces) {
             face.under_menu = menu_open;
         }
+        // A tab is named in its row while the sidebar shows its rows.
+        let rows_shown = frame.sidebar.is_some()
+            && !self.sidebar_folded
+            && (docked.is_some() || self.compact.is_shown());
+        self.mark_naming(&mut faces, rows_shown);
         let blocker = in_view.filter(|tab| tab.has_page()).map(|tab| {
             let refused = shared
                 .blocking()
@@ -4450,7 +4603,20 @@ impl Render for Shell {
             on_intent.clone(),
         )
         .trusted_anyway(in_view.is_some_and(|tab| shared.is_trusted_anyway(tab.url())))
-        .reader(in_view.and_then(|tab| self.reader_offered(tab.id())));
+        .reader(in_view.and_then(|tab| self.reader_offered(tab.id())))
+        .site_panel(in_view.filter(|tab| tab.has_page()).map(|tab| {
+            SitePanel::new(
+                self.site_panel == Some(tab.id()),
+                tab.url(),
+                shared.site_settings().choices(tab.url()),
+                shared.permissions(),
+                shared
+                    .engine()
+                    .zoom_of(pages::page_of(tab.id()))
+                    .unwrap_or(1.),
+                on_intent.clone(),
+            )
+        }));
         // The downloads have their button once there is one, or when asked for.
         let downloads = (!shared.downloads().is_empty() || self.downloads_open).then(|| {
             DownloadsButton::new(
@@ -4615,6 +4781,7 @@ impl Render for Shell {
                 };
                 let page = PageArea::new(content, on_area_at(pane.place))
                     .notice(told)
+                    .link(tab.and_then(|tab| self.link_status(tab.id())))
                     .whole(whole)
                     .moving(!layout.settled)
                     .into_any_element();
@@ -4639,7 +4806,7 @@ impl Render for Shell {
             })
             .collect();
         let page = if active.is_some() {
-            split::Row {
+            let panes = split::Panes {
                 panes,
                 layout,
                 catch_presses: peek.is_some(),
@@ -4647,7 +4814,8 @@ impl Render for Shell {
                 shell: shell.clone(),
                 on_intent: on_intent.clone(),
             }
-            .render(window, cx)
+            .render(window, cx);
+            self.split_drop(panes, shell.clone(), on_intent.clone(), window, cx)
         } else {
             // With no tab, the page area shows where a new one would start.
             PageArea::new(content_of(None, None, false), on_area_at(Some(0)))
@@ -4787,6 +4955,7 @@ impl Render for Shell {
             .children(Forgetting::ALL.map(|forgetting| self.forgetting_dialog(forgetting, cx)))
             .child(self.space_dialogs(cx))
             .child(self.folder_dialogs(cx))
+            .child(self.tab_name_card(cx))
             .child(self.import_dialog(cx))
             .child(self.clearing_dialogs(cx))
             // What AI tools do: the bar while one acts, the question before.

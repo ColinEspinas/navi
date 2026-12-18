@@ -39,6 +39,9 @@ pub enum Command {
     /// Opens a tab on the address of the active tab, next to it, and goes
     /// to it. A built-in page is open once and is not duplicated.
     DuplicateTab,
+    /// Has the user give the active tab a name of their own, shown in
+    /// place of what its page is called.
+    RenameTab,
     /// Pins the active tab, or unpins it when it is pinned.
     TogglePinned,
     /// Makes the active tab a favorite, shown in every space, or takes it
@@ -56,7 +59,8 @@ pub enum Command {
     /// picture, in a window of its own over the others, or brings it back.
     PictureInPicture,
     /// Shows the active tab side by side with a new tab, whose command bar
-    /// opens: the two make a split. A tab of a split is split no further.
+    /// opens: the two make a split. A split with room takes the new tab at
+    /// the end of its line.
     SplitView,
     /// Ends the split the active tab is in: it is shown alone again, and
     /// the other tabs stay where they are.
@@ -118,6 +122,9 @@ pub enum Command {
     /// Shows what the blocker does on the page of the active tab, or hides
     /// it again.
     ShowBlocking,
+    /// Shows what the user chose for the site of the active tab's page,
+    /// or hides it again.
+    ShowSiteSettings,
     /// Brings the keys to the permission prompt of the active tab's page,
     /// or gives them back to the page.
     GoToPrompt,
@@ -192,6 +199,7 @@ impl Command {
         Command::MoveTabEarlier,
         Command::MoveTabLater,
         Command::DuplicateTab,
+        Command::RenameTab,
         Command::TogglePinned,
         Command::ToggleFavorite,
         Command::PutTabToSleep,
@@ -246,6 +254,7 @@ impl Command {
         Command::ToggleChat,
         Command::AddWebPanel,
         Command::OpenSettings,
+        Command::ShowSiteSettings,
         Command::ShowCommands,
         Command::RestartInSafeMode,
     ];
@@ -286,6 +295,7 @@ impl Command {
             Command::MoveTabEarlier => "Move tab earlier",
             Command::MoveTabLater => "Move tab later",
             Command::DuplicateTab => "Duplicate tab",
+            Command::RenameTab => "Rename tab",
             Command::TogglePinned => "Pin or unpin tab",
             Command::ToggleFavorite => "Toggle favorite",
             Command::PutTabToSleep => "Put tab to sleep",
@@ -322,6 +332,7 @@ impl Command {
             Command::ShowDownloads => "Downloads",
             Command::ToggleBlocking => "Toggle blocking on this site",
             Command::ShowBlocking => "Show what's blocked",
+            Command::ShowSiteSettings => "Site settings",
             Command::GoToPrompt => "Go to page prompt",
             Command::ClosePeek => "Close peek",
             Command::KeepPeek => "Keep peek as tab",

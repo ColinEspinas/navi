@@ -1,38 +1,109 @@
-//! Tabs shown side by side: a split.
+//! Tabs shown together: a split.
 //!
 //! A split is made of tabs of one space, shown together in the page area,
-//! each in a share of its width, whenever one of them is the active tab.
-//! The active tab is then the one the user works in: it has the keyboard,
-//! the address field is its own, and so are the commands about the page in
+//! each in a share of it, whenever one of them is the active tab. The
+//! active tab is then the one the user works in: it has the keyboard, the
+//! address field is its own, and so are the commands about the page in
 //! view. Going to another tab of the split moves the work there; going to a
 //! tab outside it leaves the split as it is, to be found again when one of
 //! its tabs is gone back to.
 //!
-//! A split has two tabs. Nothing here counts on that but [`Session::split`],
-//! which makes one of two: the rest holds for more.
+//! A split has two tabs to four, as Arc's has. They stand in a row, side
+//! by side, or in a column, one over the other, each with its share of the
+//! line; four may stand in a grid of two rows of two, which shares the
+//! width between its two columns and the height between its two rows. A
+//! tab joins a split at one of its ends (see [`Session::join_split`]); one
+//! that leaves it leaves the others together, the line taking back what it
+//! had, and a grid left with three becomes a row.
 //!
-//! The tabs of a split follow each other in the list, in their order from
-//! left to right, and are of one kind, pinned or not: they move, are pinned
-//! and are unpinned together, and no other tab lands between them. Closing
-//! one of them, or moving it to another space, ends the split; the one that
-//! stays takes the place of the active tab when it was the one closed.
+//! The tabs of a split follow each other in the list, in their order (from
+//! left to right, from top to bottom, and in a grid row by row), and are of
+//! one kind, pinned or not: they move, are pinned and are unpinned together,
+//! and no other tab lands between them. Closing one of them, or moving it
+//! to another space, takes it out of the split, which ends when one tab is
+//! left; the tab before it in the split takes the place of the active tab
+//! when it was the one closed.
 //!
 //! A split is kept with the session when all its tabs are.
 
 use super::{Session, Space, Tab, TabId};
 use serde::{Deserialize, Serialize};
 
-/// The least share of the page area's width a tab of a split takes.
+/// The least share of the page area a tab of a split takes along its line,
+/// or a column or a row of a grid.
 const LEAST_SHARE: f32 = 0.05;
+/// The most tabs a split has.
+pub const MOST_TABS: usize = 4;
 
-/// Tabs of one space shown side by side: see [`Session::split`].
+/// Tabs of one space shown together: see [`Session::split`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct Split {
-    /// From left to right. The shares add up to 1.
+    /// In their order: see [`Arrangement`]. The shares add up to 1.
     panes: Vec<Pane>,
+    arrangement: Arrangement,
+    /// In a grid: the share of the width its first column takes, and of
+    /// the height its first row takes.
+    grid: GridShares,
 }
 
-/// One tab of a split, and the share of the page area's width it takes.
+/// How the tabs of a split stand in the page area.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Arrangement {
+    /// Side by side, from left to right.
+    #[default]
+    Row,
+    /// One over the other, from top to bottom.
+    Column,
+    /// Four, in two rows of two: the first row from left to right, then the
+    /// second.
+    Grid,
+}
+
+impl Arrangement {
+    /// The line a tab let go at `edge` makes with one tab: a row from the
+    /// sides, a column from the top or the bottom.
+    fn of(edge: Edge) -> Self {
+        match edge {
+            Edge::Left | Edge::Right => Arrangement::Row,
+            Edge::Top | Edge::Bottom => Arrangement::Column,
+        }
+    }
+}
+
+/// An edge of the page area, where a tab joins a split.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Edge {
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
+impl Edge {
+    /// Whether a tab let go there goes first: at the left or the top.
+    fn first(self) -> bool {
+        matches!(self, Edge::Left | Edge::Top)
+    }
+}
+
+/// The share of the width the first column of a grid takes, and of the
+/// height its first row takes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GridShares {
+    pub column: f32,
+    pub row: f32,
+}
+
+impl Default for GridShares {
+    fn default() -> Self {
+        Self {
+            column: 0.5,
+            row: 0.5,
+        }
+    }
+}
+
+/// One tab of a split, and the share of its line it takes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Pane {
     tab: TabId,
@@ -40,38 +111,119 @@ struct Pane {
 }
 
 impl Split {
-    /// A split of `tabs`, each taking an equal share.
-    fn even(tabs: &[TabId]) -> Self {
+    /// A split of `tabs`, each taking an equal share, arranged so.
+    fn even(tabs: &[TabId], arrangement: Arrangement) -> Self {
         let share = 1. / tabs.len() as f32;
         Self {
             panes: tabs.iter().map(|tab| Pane { tab: *tab, share }).collect(),
+            arrangement,
+            grid: GridShares::default(),
         }
     }
 
-    /// The tabs, from left to right.
+    /// The tabs, in their order.
     pub fn tabs(&self) -> impl Iterator<Item = TabId> + '_ {
         self.panes.iter().map(|pane| pane.tab)
     }
 
-    /// The share of the page area's width each tab takes, from left to
-    /// right. They add up to 1.
+    /// The share of its line each tab takes, in their order. They add up to
+    /// 1. A grid has its own: see [`Split::grid`].
     pub fn shares(&self) -> impl Iterator<Item = f32> + '_ {
         self.panes.iter().map(|pane| pane.share)
+    }
+
+    pub fn arrangement(&self) -> Arrangement {
+        self.arrangement
+    }
+
+    /// The shares of a grid's first column and first row. `None` for a
+    /// line.
+    pub fn grid(&self) -> Option<GridShares> {
+        (self.arrangement == Arrangement::Grid).then_some(self.grid)
     }
 
     pub fn contains(&self, tab: TabId) -> bool {
         self.panes.iter().any(|pane| pane.tab == tab)
     }
+
+    /// Whether another tab may join it.
+    pub fn has_room(&self) -> bool {
+        self.panes.len() < MOST_TABS
+    }
+
+    /// Takes in `tab` at `edge`: see [`Session::join_split`].
+    fn take_in(&mut self, tab: TabId, edge: Edge) {
+        let count = self.panes.len() + 1;
+        let along = self.arrangement == Arrangement::of(edge);
+        let at = if edge.first() { 0 } else { self.panes.len() };
+        if along {
+            // The line keeps its shares, each giving the new tab its part.
+            let kept = (count - 1) as f32 / count as f32;
+            for pane in &mut self.panes {
+                pane.share *= kept;
+            }
+            self.panes.insert(
+                at,
+                Pane {
+                    tab,
+                    share: 1. / count as f32,
+                },
+            );
+            return;
+        }
+        // Across the line: four make a grid, fewer a line the other way.
+        let mut tabs: Vec<TabId> = self.tabs().collect();
+        tabs.insert(at, tab);
+        let arrangement = if count == MOST_TABS {
+            Arrangement::Grid
+        } else {
+            Arrangement::of(edge)
+        };
+        *self = Split::even(&tabs, arrangement);
+    }
+
+    /// Lets `tab` go. Says whether the split still has two tabs or more.
+    fn let_go(&mut self, tab: TabId) -> bool {
+        self.panes.retain(|pane| pane.tab != tab);
+        if self.panes.len() < 2 {
+            return false;
+        }
+        if self.arrangement == Arrangement::Grid {
+            // Three in a grid would leave a hole: they stand in a row.
+            let tabs: Vec<TabId> = self.tabs().collect();
+            *self = Split::even(&tabs, Arrangement::Row);
+            return true;
+        }
+        let total: f32 = self.shares().sum();
+        for pane in &mut self.panes {
+            pane.share /= total;
+        }
+        true
+    }
 }
 
 /// What is saved of a split: its tabs, by their positions among the tabs of
-/// their space, from left to right, and the share each takes.
+/// their space, in their order, the share each takes, and how they stand.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SplitSnapshot {
     pub tabs: Vec<usize>,
-    /// A split saved without them is shared evenly.
+    /// A split saved without them is shared evenly. A grid's are even, for
+    /// a version that knows no grid to show a row of its four.
     #[serde(default)]
     pub shares: Vec<f32>,
+    /// The tabs stand in a column. A split saved before there were columns
+    /// is a row.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub column: bool,
+    /// The tabs stand in a grid: the share of the width its first column
+    /// takes, and of the height its first row takes. A split saved before
+    /// there were grids is a line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grid: Option<[f32; 2]>,
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 /// `shares` made to add up to 1, each no less than the least a tab takes.
@@ -93,6 +245,13 @@ fn normalized(shares: &[f32], count: usize) -> Option<Vec<f32>> {
     Some(floored.iter().map(|share| share / total).collect())
 }
 
+/// The share of a grid's first column or row, kept from its ends. `None`
+/// for what is no share.
+fn grid_share(share: f32) -> Option<f32> {
+    (share.is_finite() && share > 0. && share < 1.)
+        .then(|| share.clamp(LEAST_SHARE, 1. - LEAST_SHARE))
+}
+
 /// What is saved of `splits`, among the tabs of their space that are
 /// saved: a split with a tab that is not saved is not either.
 pub(super) fn saved(splits: &[Split], kept: &[&Tab]) -> Vec<SplitSnapshot> {
@@ -103,9 +262,16 @@ pub(super) fn saved(splits: &[Split], kept: &[&Tab]) -> Vec<SplitSnapshot> {
                 .tabs()
                 .map(|tab| kept.iter().position(|kept| kept.id == tab))
                 .collect::<Option<Vec<usize>>>()?;
+            let grid = split.grid();
+            let shares = match grid {
+                Some(_) => vec![1. / tabs.len() as f32; tabs.len()],
+                None => split.shares().collect(),
+            };
             Some(SplitSnapshot {
                 tabs,
-                shares: split.shares().collect(),
+                shares,
+                column: split.arrangement == Arrangement::Column,
+                grid: grid.map(|grid| [grid.column, grid.row]),
             })
         })
         .collect()
@@ -124,35 +290,95 @@ impl Session {
         if !self.can_split(tab, beside) {
             return false;
         }
-        let Some((space, _)) = self.locate(tab) else {
-            return false;
-        };
-        let held = &mut self.spaces[space];
-        if let Some(from) = held.position(beside) {
-            let moved = held.tabs.remove(from);
-            let after = held.position(tab).map_or(held.tabs.len(), |at| at + 1);
-            held.tabs.insert(after, moved);
-        }
-        held.splits.push(Split::even(&[tab, beside]));
-        // Split pinned tabs stand together in the outline too.
-        self.tidy_pinned(space);
-        true
+        self.join_split(tab, beside, Edge::Right)
     }
 
     /// Whether `tab` and `beside` may make a split: they are tabs of one
     /// space, two and not one, neither in a split already, and both pinned
     /// or neither.
     pub fn can_split(&self, tab: TabId, beside: TabId) -> bool {
-        let (Some((space, _)), Some((other_space, _))) = (self.locate(tab), self.locate(beside))
+        self.can_join(tab, beside) && self.split_of(tab).is_none()
+    }
+
+    /// Whether `tab` may join `with` in a split: they are tabs of one
+    /// space, two and not one, `tab` in no split and `with` in none or
+    /// in one that has room, and both pinned or neither: a tab is not
+    /// pinned or unpinned on the way, which would lose it its place.
+    pub fn can_join(&self, with: TabId, tab: TabId) -> bool {
+        let (Some((space, _)), Some((other_space, _))) = (self.locate(with), self.locate(tab))
         else {
             return false;
         };
         let kind = |id: TabId| self.tab(id).map(Tab::is_pinned);
-        tab != beside
+        with != tab
             && space == other_space
-            && kind(tab) == kind(beside)
+            && kind(with) == kind(tab)
             && self.split_of(tab).is_none()
-            && self.split_of(beside).is_none()
+            && self.split_of(with).is_none_or(Split::has_room)
+    }
+
+    /// The split `tab` would make with `with` once let go at `edge`: see
+    /// [`Session::join_split`]. `None` unless it may join.
+    pub fn split_if_joined(&self, with: TabId, tab: TabId, edge: Edge) -> Option<Split> {
+        if !self.can_join(with, tab) {
+            return None;
+        }
+        Some(match self.split_of(with) {
+            Some(split) => {
+                let mut joined = split.clone();
+                joined.take_in(tab, edge);
+                joined
+            }
+            None => {
+                let tabs = if edge.first() {
+                    [tab, with]
+                } else {
+                    [with, tab]
+                };
+                Split::even(&tabs, Arrangement::of(edge))
+            }
+        })
+    }
+
+    /// Shows `tab` at `edge` of the page area with `with` and the tabs of
+    /// its split, whenever one of them is the active tab. With `with`
+    /// alone, the two make a row from the sides, a column from the top or
+    /// the bottom. A split takes it at that end of its line: a fourth tab
+    /// let go across the line makes a grid of the four, and a third one a
+    /// line of the three the other way. `tab` moves to stand with the
+    /// others in the list. Which tab is active stays as it was.
+    ///
+    /// `false`, and nothing done, unless `tab` may join: see
+    /// [`Session::can_join`].
+    pub fn join_split(&mut self, with: TabId, tab: TabId, edge: Edge) -> bool {
+        let Some(joined) = self.split_if_joined(with, tab, edge) else {
+            return false;
+        };
+        let Some((space, _)) = self.locate(with) else {
+            return false;
+        };
+        match self.locate_split(with) {
+            Some((_, at)) => self.spaces[space].splits[at] = joined,
+            None => self.spaces[space].splits.push(joined),
+        }
+        // `tab` moves to stand by the others in the list, which stay
+        // where they are; the pinned ones stand together in the outline too.
+        let together: Vec<TabId> = self.split_tabs_of(tab);
+        let held = &mut self.spaces[space];
+        if let Some(from) = held.position(tab) {
+            let moved = held.tabs.remove(from);
+            let others = together.iter().filter(|other| **other != tab);
+            let positions: Vec<usize> = others.filter_map(|other| held.position(*other)).collect();
+            let at = if together.first() == Some(&tab) {
+                positions.iter().copied().min()
+            } else {
+                positions.iter().copied().max().map(|last| last + 1)
+            };
+            held.tabs
+                .insert(at.unwrap_or(held.tabs.len()).min(held.tabs.len()), moved);
+        }
+        self.keep_splits_together(space);
+        true
     }
 
     /// Ends the split `tab` is in: its tabs are shown one at a time again,
@@ -165,14 +391,49 @@ impl Session {
         true
     }
 
+    /// Takes `tab` out of its split, which the others stay in while they
+    /// are two or more; it stays where it is in the list, after them. The
+    /// tab before it in the split becomes the active tab when it was.
+    /// `false` when it is in none.
+    pub fn leave_split_alone(&mut self, tab: TabId) -> bool {
+        let Some((space, _)) = self.locate_split(tab) else {
+            return false;
+        };
+        let beside = self.taking_over_from(tab);
+        let others: Vec<TabId> = self
+            .split_tabs_of(tab)
+            .into_iter()
+            .filter(|other| *other != tab)
+            .collect();
+        self.leave_split(tab);
+        // It goes after the others, out of their way.
+        let held = &mut self.spaces[space];
+        if let (Some(from), Some(last)) = (
+            held.position(tab),
+            others
+                .iter()
+                .filter_map(|other| held.position(*other))
+                .max(),
+        ) && from < last
+        {
+            let moved = held.tabs.remove(from);
+            held.tabs.insert(last, moved);
+        }
+        self.keep_splits_together(space);
+        if let Some(beside) = beside {
+            self.activate(beside);
+        }
+        true
+    }
+
     /// The split `tab` is in, if it is in one.
     pub fn split_of(&self, tab: TabId) -> Option<&Split> {
         let (space, at) = self.locate_split(tab)?;
         Some(&self.spaces[space].splits[at])
     }
 
-    /// The tabs in the page area, from left to right: those of the split
-    /// of the active tab, or the active tab alone. None while no tab is
+    /// The tabs in the page area, in their order: those of the split of
+    /// the active tab, or the active tab alone. None while no tab is
     /// active.
     pub fn shown_tabs(&self) -> Vec<TabId> {
         let Some(active) = self.active_id() else {
@@ -184,15 +445,18 @@ impl Session {
         }
     }
 
-    /// Gives the tabs of the split `tab` is in these shares of the page
-    /// area's width, from left to right: made to add up to 1, and none
-    /// less than a sliver. Shares that are not one for each tab, or not
-    /// all more than nothing, change nothing.
+    /// Gives the tabs of the split `tab` is in these shares of their line,
+    /// in their order: made to add up to 1, and none less than a sliver.
+    /// Shares that are not one for each tab, or not all more than nothing,
+    /// change nothing; nor do they change a grid.
     pub fn resize_split(&mut self, tab: TabId, shares: &[f32]) {
         let Some((space, at)) = self.locate_split(tab) else {
             return;
         };
         let split = &mut self.spaces[space].splits[at];
+        if split.arrangement == Arrangement::Grid {
+            return;
+        }
         if let Some(shares) = normalized(shares, split.panes.len()) {
             for (pane, share) in split.panes.iter_mut().zip(shares) {
                 pane.share = share;
@@ -200,10 +464,30 @@ impl Session {
         }
     }
 
+    /// Gives the first column of the grid `tab` is in this share of the
+    /// width, and its first row this share of the height, each kept from
+    /// the ends. What is no share leaves its own as it was.
+    pub fn resize_grid(&mut self, tab: TabId, column: f32, row: f32) {
+        let Some((space, at)) = self.locate_split(tab) else {
+            return;
+        };
+        let split = &mut self.spaces[space].splits[at];
+        if split.arrangement != Arrangement::Grid {
+            return;
+        }
+        if let Some(column) = grid_share(column) {
+            split.grid.column = column;
+        }
+        if let Some(row) = grid_share(row) {
+            split.grid.row = row;
+        }
+    }
+
     /// Brings back the splits saved of the space at `space`, whose tabs
     /// were brought back as `brought` says, by their position in the file.
     /// A split some of whose tabs are not there, are in another split, or
-    /// are not all of one kind, is not brought back.
+    /// are not all of one kind, is not brought back; nor one of more tabs
+    /// than a split has. A grid of other than four is a row.
     pub(super) fn bring_back_splits(
         &mut self,
         space: usize,
@@ -229,11 +513,22 @@ impl Session {
                 .enumerate()
                 .all(|(at, tab)| !tabs[..at].contains(tab));
             let free = tabs.iter().all(|tab| self.split_of(*tab).is_none());
-            if tabs.len() < 2 || !one_kind || !distinct || !free {
+            if !(2..=MOST_TABS).contains(&tabs.len()) || !one_kind || !distinct || !free {
                 continue;
             }
-            let mut made = Split::even(&tabs);
-            if let Some(shares) = normalized(&split.shares, tabs.len()) {
+            let grid = split.grid.filter(|_| tabs.len() == MOST_TABS);
+            let arrangement = match (grid, split.column) {
+                (Some(_), _) => Arrangement::Grid,
+                (None, true) => Arrangement::Column,
+                (None, false) => Arrangement::Row,
+            };
+            let mut made = Split::even(&tabs, arrangement);
+            if let Some([column, row]) = grid {
+                made.grid = GridShares {
+                    column: grid_share(column).unwrap_or(0.5),
+                    row: grid_share(row).unwrap_or(0.5),
+                };
+            } else if let Some(shares) = normalized(&split.shares, tabs.len()) {
                 for (pane, share) in made.panes.iter_mut().zip(shares) {
                     pane.share = share;
                 }
@@ -276,15 +571,8 @@ impl Session {
             return;
         };
         let splits = &mut self.spaces[space].splits;
-        let split = &mut splits[at];
-        split.panes.retain(|pane| pane.tab != tab);
-        if split.panes.len() < 2 {
+        if !splits[at].let_go(tab) {
             splits.remove(at);
-            return;
-        }
-        let total: f32 = split.shares().sum();
-        for pane in &mut split.panes {
-            pane.share /= total;
         }
     }
 
@@ -320,6 +608,7 @@ impl Session {
 
 #[cfg(test)]
 mod tests {
+    use super::{Arrangement, Edge, GridShares};
     use crate::{
         BuiltIn, Placement, Session, SpaceIcon, TabIds,
         session::{SessionSnapshot, TabId},
@@ -625,5 +914,215 @@ mod tests {
         let restored = Session::restore_pinned(session.snapshot());
         assert_eq!(urls(&restored), ["a", "b"]);
         assert_eq!(restored.spaces()[0].splits().len(), 1);
+    }
+
+    fn arrangement_of(session: &Session, tab: TabId) -> Option<Arrangement> {
+        session.split_of(tab).map(|split| split.arrangement())
+    }
+
+    #[test]
+    fn a_tab_let_go_at_an_edge_makes_a_row_from_the_sides_and_a_column_from_the_top() {
+        let (mut session, tabs) = session_of(&["a", "b", "c", "d"]);
+        assert!(session.join_split(tabs[0], tabs[3], Edge::Left));
+        assert_eq!(tabs_of(&session, tabs[0]), [tabs[3], tabs[0]]);
+        assert_eq!(arrangement_of(&session, tabs[0]), Some(Arrangement::Row));
+        // The tab let go moves to stand by the other in the list.
+        assert_eq!(urls(&session), ["d", "a", "b", "c"]);
+
+        assert!(session.join_split(tabs[1], tabs[2], Edge::Bottom));
+        assert_eq!(tabs_of(&session, tabs[1]), [tabs[1], tabs[2]]);
+        assert_eq!(arrangement_of(&session, tabs[1]), Some(Arrangement::Column));
+    }
+
+    #[test]
+    fn a_split_takes_up_to_four_tabs_along_its_line_each_giving_a_share() {
+        let (mut session, tabs) = session_of(&["a", "b", "c", "d", "e"]);
+        session.split(tabs[0], tabs[1]);
+        session.resize_split(tabs[0], &[0.25, 0.75]);
+        assert!(session.join_split(tabs[0], tabs[2], Edge::Right));
+        assert_eq!(tabs_of(&session, tabs[0]), [tabs[0], tabs[1], tabs[2]]);
+        let shares = shares_of(&session, tabs[0]);
+        // The two keep their proportions and the third takes a third.
+        assert!((shares[0] - 0.25 * 2. / 3.).abs() < 1e-5, "{shares:?}");
+        assert!((shares[1] - 0.75 * 2. / 3.).abs() < 1e-5, "{shares:?}");
+        assert!((shares[2] - 1. / 3.).abs() < 1e-5, "{shares:?}");
+        assert!(session.join_split(tabs[1], tabs[3], Edge::Left));
+        assert_eq!(
+            tabs_of(&session, tabs[0]),
+            [tabs[3], tabs[0], tabs[1], tabs[2]]
+        );
+        assert_eq!(urls(&session), ["d", "a", "b", "c", "e"]);
+        // Four are as many as a split has.
+        assert!(!session.can_join(tabs[0], tabs[4]));
+        assert!(!session.join_split(tabs[0], tabs[4], Edge::Right));
+        assert_eq!(session.shown_tabs().len(), 1);
+        session.activate(tabs[2]);
+        assert_eq!(session.shown_tabs(), [tabs[3], tabs[0], tabs[1], tabs[2]]);
+    }
+
+    #[test]
+    fn a_fourth_tab_let_go_across_the_line_makes_a_grid_and_a_third_a_line_the_other_way() {
+        let (mut session, tabs) = session_of(&["a", "b", "c", "d"]);
+        session.split(tabs[0], tabs[1]);
+        assert!(session.join_split(tabs[0], tabs[2], Edge::Bottom));
+        assert_eq!(arrangement_of(&session, tabs[0]), Some(Arrangement::Column));
+        assert_eq!(tabs_of(&session, tabs[0]), [tabs[0], tabs[1], tabs[2]]);
+        assert!(session.join_split(tabs[0], tabs[3], Edge::Right));
+        assert_eq!(arrangement_of(&session, tabs[0]), Some(Arrangement::Grid));
+        assert_eq!(
+            tabs_of(&session, tabs[0]),
+            [tabs[0], tabs[1], tabs[2], tabs[3]]
+        );
+        let split = session.split_of(tabs[0]).expect("a grid");
+        assert_eq!(
+            split.grid(),
+            Some(GridShares {
+                column: 0.5,
+                row: 0.5
+            })
+        );
+        assert_eq!(split.shares().collect::<Vec<_>>(), [0.25; 4]);
+    }
+
+    #[test]
+    fn a_grid_is_resized_by_its_column_and_its_row_within_bounds() {
+        let (mut session, tabs) = session_of(&["a", "b", "c", "d"]);
+        session.split(tabs[0], tabs[1]);
+        session.join_split(tabs[0], tabs[2], Edge::Right);
+        session.join_split(tabs[0], tabs[3], Edge::Bottom);
+        session.resize_grid(tabs[0], 0.3, 0.999);
+        let grid = session.split_of(tabs[0]).and_then(|split| split.grid());
+        assert_eq!(
+            grid,
+            Some(GridShares {
+                column: 0.3,
+                row: 0.95
+            })
+        );
+        // What is no share leaves its own as it was; a line is not resized
+        // as a grid, nor a grid as a line.
+        session.resize_grid(tabs[0], f32::NAN, 0.4);
+        let grid = session.split_of(tabs[0]).and_then(|split| split.grid());
+        assert_eq!(
+            grid,
+            Some(GridShares {
+                column: 0.3,
+                row: 0.4
+            })
+        );
+        session.resize_split(tabs[0], &[0.1, 0.2, 0.3, 0.4]);
+        assert_eq!(shares_of(&session, tabs[0]), [0.25; 4]);
+    }
+
+    #[test]
+    fn a_tab_that_leaves_a_split_of_three_or_more_leaves_the_others_together() {
+        let (mut session, tabs) = session_of(&["a", "b", "c", "d", "e"]);
+        session.split(tabs[0], tabs[1]);
+        session.join_split(tabs[0], tabs[2], Edge::Right);
+        session.join_split(tabs[0], tabs[3], Edge::Bottom);
+        session.activate(tabs[1]);
+        // Out of a grid, the three left stand in a row, shared evenly.
+        assert!(session.leave_split_alone(tabs[1]));
+        assert_eq!(tabs_of(&session, tabs[0]), [tabs[0], tabs[2], tabs[3]]);
+        assert_eq!(arrangement_of(&session, tabs[0]), Some(Arrangement::Row));
+        // The tab before it takes its place, and it goes after the others.
+        assert_eq!(session.active_id(), Some(tabs[0]));
+        assert_eq!(urls(&session), ["a", "c", "d", "b", "e"]);
+        // Closing one keeps the two others in a split, which takes back
+        // what it had.
+        session.close(tabs[2]);
+        assert_eq!(tabs_of(&session, tabs[0]), [tabs[0], tabs[3]]);
+        assert_eq!(shares_of(&session, tabs[0]), [0.5, 0.5]);
+        assert!(session.leave_split_alone(tabs[3]));
+        assert!(session.split_of(tabs[0]).is_none());
+        assert!(!session.leave_split_alone(tabs[3]));
+    }
+
+    #[test]
+    fn a_column_and_a_grid_are_saved_and_come_back_as_they_were() {
+        let (mut session, tabs) = session_of(&["a", "b", "c", "d", "e", "f"]);
+        session.join_split(tabs[0], tabs[1], Edge::Bottom);
+        session.resize_split(tabs[0], &[0.4, 0.6]);
+        session.split(tabs[2], tabs[3]);
+        session.join_split(tabs[2], tabs[4], Edge::Right);
+        session.join_split(tabs[2], tabs[5], Edge::Top);
+        session.resize_grid(tabs[2], 0.7, 0.2);
+
+        let snapshot = session.snapshot();
+        let written = serde_json::to_value(&snapshot).expect("written");
+        let splits = &written["spaces"][0]["splits"];
+        assert_eq!(splits[0]["column"], true);
+        assert!(splits[0].get("grid").is_none());
+        assert!(splits[1].get("column").is_none());
+        // A version that knows no grid shows a row of the four.
+        assert_eq!(
+            splits[1]["shares"],
+            serde_json::json!([0.25, 0.25, 0.25, 0.25])
+        );
+
+        let restored = Session::restore(snapshot);
+        let column = restored.spaces()[0].splits()[0].clone();
+        assert_eq!(column.arrangement(), Arrangement::Column);
+        assert_eq!(column.shares().collect::<Vec<_>>(), [0.4, 0.6]);
+        let grid = restored.spaces()[0].splits()[1].clone();
+        assert_eq!(grid.arrangement(), Arrangement::Grid);
+        assert_eq!(
+            grid.grid(),
+            Some(GridShares {
+                column: 0.7,
+                row: 0.2
+            })
+        );
+        let urls: Vec<&str> = grid
+            .tabs()
+            .filter_map(|tab| restored.tab(tab))
+            .map(|tab| tab.url())
+            .collect();
+        assert_eq!(urls, ["f", "c", "d", "e"]);
+    }
+
+    #[test]
+    fn a_split_saved_before_there_were_columns_and_grids_is_a_row() {
+        let saved = r#"{
+            "spaces": [
+                { "name": "Home", "icon": "house",
+                  "tabs": [{ "url": "a" }, { "url": "b" }, { "url": "c" },
+                           { "url": "d" }, { "url": "e" }, { "url": "f" }],
+                  "active": 0,
+                  "splits": [
+                      { "tabs": [0, 1], "shares": [0.3, 0.7] },
+                      { "tabs": [2, 3, 4], "grid": [0.5, 0.5] },
+                      { "tabs": [5, 0, 1, 2, 3] }
+                  ] }
+            ],
+            "shown": 0
+        }"#;
+        let snapshot: SessionSnapshot =
+            serde_json::from_str(saved).expect("the file of an older version");
+        let restored = Session::restore(snapshot);
+        let splits = restored.spaces()[0].splits();
+        // The first is a row as it was; a grid of three is a row; five tabs
+        // are more than a split has.
+        assert_eq!(splits.len(), 2);
+        assert_eq!(splits[0].arrangement(), Arrangement::Row);
+        assert_eq!(splits[0].shares().collect::<Vec<_>>(), [0.3, 0.7]);
+        assert_eq!(splits[1].arrangement(), Arrangement::Row);
+        assert_eq!(splits[1].tabs().count(), 3);
+    }
+
+    #[test]
+    fn a_tab_joins_a_split_of_its_kind_alone_and_what_it_would_make_is_told() {
+        let (mut session, tabs) = session_of(&["a", "b", "c"]);
+        session.pin(tabs[0]);
+        assert!(!session.can_join(tabs[0], tabs[1]));
+        assert!(!session.join_split(tabs[0], tabs[1], Edge::Right));
+        assert!(session.split_of(tabs[0]).is_none());
+        let joined = session
+            .split_if_joined(tabs[1], tabs[2], Edge::Top)
+            .expect("two tabs that are not pinned");
+        assert_eq!(joined.tabs().collect::<Vec<_>>(), [tabs[2], tabs[1]]);
+        assert_eq!(joined.arrangement(), Arrangement::Column);
+        // Only told: nothing changed.
+        assert!(session.split_of(tabs[1]).is_none());
     }
 }

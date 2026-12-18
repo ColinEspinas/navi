@@ -185,6 +185,18 @@ version see the [README](../README.md); for how it is built, see
   copy its address, move it to another space, put it to sleep, close it,
   or close every other tab that is not pinned. The tab in view is
   duplicated with `Ctrl+Shift+K` too, as in Edge.
+- Renaming a tab, as in Arc and Zen: "Rename" in a tab's menu, a double
+  click on its row, or the "Rename tab" command for the tab in view. In the
+  sidebar the row becomes the field, the name all selected; Enter keeps it,
+  Escape leaves it as it was, and a press elsewhere keeps it. A tab with no
+  row to write in (a favorite, a tab of the strip, a sidebar folded or
+  hidden) is named in a small card by where it was asked for. The name
+  shows in place of the page's title in the sidebar, the strip, a
+  favorite's tooltip, the list `Ctrl+Tab` goes through, the window's title
+  and the command bar, which finds the tab by either. It stays as the tab
+  goes elsewhere, sleeps, is pinned, closed and reopened, and is kept with
+  the session. "Reset name" in the menu, or a name of nothing, gives the
+  page's title back.
 - The session is restored on start, with its spaces and the space that was
   shown; only the active tab of that space is loaded, the others stay asleep
   until used.
@@ -221,8 +233,9 @@ version see the [README](../README.md); for how it is built, see
   address. Each is restored, into the space it was in or the one shown if
   that space is gone, or forgotten; the whole archive is cleared at once,
   after asking. It keeps 30 days and 500 tabs at most.
-- Peek: a link clicked with `Shift` held, or "Peek at link" in the page's
-  menu, opens in a card over the page it is on, which stays in view around
+- Peek: a link clicked with `Shift` held, a link the pointer rests on
+  while `Shift` is pressed and held for a moment (as in Arc), or "Peek at
+  link" in the page's menu, opens in a card over the page it is on, which stays in view around
   the card, dimmed. The card names the page and its site, and has a button
   that makes a tab of it (`Ctrl+O`) and one that closes it (Escape, or
   `Ctrl+W`); a press beside the card closes it too. A page in a peek that
@@ -241,24 +254,40 @@ version see the [README](../README.md); for how it is built, see
   kept with the session, nor reopened once closed; a page that says that
   what was done in it may be lost has the user asked before it closes, as
   in a tab.
-- Split view: two tabs side by side in the page area. "Open in split
-  view" in a tab's menu shows that tab on the right of the one in view;
-  "Split with new tab" in the menu of the tab in view, or the "Split view"
-  command (`Alt+Shift+V`), shows a new tab there, with the command bar open in it. The
-  two open from the tab that was alone, and close back to one, in one move;
-  each page is put in its place once its frame is there. A divider between
-  them resizes them, down to a width a page can still be read in, and a
-  double click on it shares the area evenly again. One side is the one the
-  user is on, ringed: the keys, the address field, zoom, find, the commands
-  and a peek are its own, and a press in the other side moves there.
-  Going to either tab shows both; going to another tab leaves the split as
-  it is. The two stand together in the sidebar and the tab strip, framed as
-  one, and move together. "Unsplit view" in the menu of either, or the
-  "Unsplit view" command (`Alt+Shift+U`), shows them one at a time again; closing one, putting
-  it to sleep or moving it to another space does too. A split is of pinned
-  tabs or of others, not both. It is kept with the session, with the share
-  each side has, unless one side is private; a private window splits its
-  tabs too.
+- The address of the link under the pointer, or reached with Tab, is
+  told in a small pill at the bottom left corner of the page, cut short
+  when too long, without `https://`. It fades in as a tooltip does and out
+  faster once the pointer leaves the link, and takes no pointer itself.
+- Split view: two tabs to four in the page area, as in Arc, in a row, in a
+  column, or four in a grid of two rows of two. "Open in split view" in a
+  tab's menu shows that tab at the end of the split in view, or on the
+  right of the tab in view; "Split with new tab" in the menu of the tab in
+  view, or the "Split view" command (`Alt+Shift+V`), shows a new tab there,
+  with the command bar open in it. A tab dragged from the sidebar or the
+  tab strip over the page joins the tabs in view at the edge it is let go
+  nearest: at their side from the left or the right, over or under them
+  from the top or the bottom. While it is carried, a tinted frame shows
+  where its pane would be, gliding from edge to edge (only fading with
+  reduced motion); a fourth tab let go across a line of three makes the
+  grid, and over a full split nothing is shown. Two open from the tab that
+  was alone, and close back to one, in one move; each page is put in its
+  place once its frame is there. A divider between each two panes resizes
+  them, down to a size a page can still be read in, and a double click on
+  it shares the room evenly again; in a grid one divider moves both
+  columns and one both rows. One pane is the one the user is on, ringed:
+  the keys, the address field, zoom, find, the commands and a peek are its
+  own, and a press in another pane moves there. Going to any of its tabs
+  shows them all; going to another tab leaves the split as it is. They
+  stand together in the sidebar and the tab strip, framed as one, and move
+  together. "Remove from split view" in the menu of a tab of a split of
+  three or more takes that tab out and leaves the others together, a grid
+  becoming a row; "Unsplit view" in the menu of any, or the "Unsplit view"
+  command (`Alt+Shift+U`), shows them one at a time again. Closing one,
+  putting it to sleep or moving it to another space takes it out the same
+  way. A split is of pinned tabs or of others, not both. It is kept with
+  the session, with its arrangement and the share of each pane, unless one
+  is private; a version that knows no grid shows one as a row. A private
+  window splits its tabs too.
 
 ## The command bar, the new tab page and the history
 
@@ -439,6 +468,29 @@ version see the [README](../README.md); for how it is built, see
   gives it and Escape puts the question off. The settings list the sites
   with what was decided for each, and forget it for one site or for all of
   them: the site then asks again. Forgetting it for all of them asks first.
+- Notifications: a page allowed to show notifications has them shown as
+  the system's own, on Windows a toast with the page's title and text and
+  the site under them. A newer one of the same site and tag takes the
+  place of the one before, and one the page closes goes. A click on it
+  brings the window and the tab forward, and the page hears the click. A
+  site the user blocked shows none. The notifications of service workers,
+  and every one on macOS, are still Chromium's own small window.
+- Site settings: the glyph at the start of the address field (the lock, or
+  the globe) opens a card for the site of the page in view, also run as
+  "Site settings" from the command bar. It shows the page's zoom, which
+  Chromium keeps for each host in the profile, with a button back to 100%;
+  JavaScript on or off and pop-ups allowed or blocked, Chromium's own
+  settings, set for the site's origins in every request context the pages
+  use; autoplay, "Block sound" (Chromium's rule: what plays by itself
+  starts muted) or "Block" (nothing starts before the user interacts with
+  the page, by a script run in each document of the site); and Ask, Allow
+  or Block for notifications, the camera, the microphone and the location,
+  the decisions the prompt keeps. A change to JavaScript, pop-ups or
+  autoplay loads the page again. "Clear site data" asks once more in place,
+  then clears the site's cookies, storage, caches and workers, and loads the
+  page again. The choices are kept in `site-settings.json` in the profile;
+  Settings → Privacy lists every site with settings of its own, unfolds
+  each to change them, and resets one site or all of them.
 - Signing in: a site that will not answer before the user says who they are
   (HTTP authentication), or a proxy on the way to it, has them asked for a
   name and a password, in a prompt over the same corner of the page. The
@@ -463,7 +515,7 @@ version see the [README](../README.md); for how it is built, see
   user stays on one, with the tabs of the pages that closed for it kept,
   to load again when gone to. Before that, a download still in progress
   has the user asked whether to quit all the same: it stops with the
-  browser and does not pick up where it was. A page that asks again can be stopped from asking, with a
+  browser, and can be resumed from the downloads at the next start. A page that asks again can be stopped from asking, with a
   checkbox in its prompt: what it asks after that is answered for it, as
   not agreed to, until the tab loads a page anew.
 - A link for another program (`mailto:`, a call, a meeting, an editor) is
@@ -583,14 +635,23 @@ version see the [README](../README.md); for how it is built, see
 - Downloads: a file a page gives is saved in the Downloads folder, under a
   name that takes no other file's place. A button beside the address shows
   how far the files have come, and its list (`Ctrl+J`) says the size and the
-  time left of each, stops one, or shows one in its folder. A tab opened for
+  time left of each, pauses, resumes or stops one, or shows one in its
+  folder. A tab opened for
   a file alone closes by itself. The list is kept between runs, in
   `downloads.json` in the profile: the last hundred downloads, with where
   their files are and how they ended. Where one came from is kept only while
   it is needed: for one that ended without its file, and never for a private
   tab's. One the browser was closed on comes back as not finished, and one
-  whose file was moved or deleted says so. One that did not finish, failed or
-  was stopped can be downloaded again, from the start, in its place. A download is taken out of the list on
+  whose file was moved or deleted says so. A download whose connection
+  broke says "Interrupted" and resumes where it stopped (Chromium also
+  tries again by itself, asking the server for the rest). Quitting while a
+  download runs asks first; what arrived is then kept beside the file, as
+  `<name>.part`, and at the next start the download is listed as
+  "Stopped" with Resume, which asks the server for the rest, with the
+  user's cookies; a server that does not send parts sends the whole file
+  again. A private tab's download keeps nothing and cannot be resumed. One
+  that failed or was stopped can be downloaded again, from the start, in its
+  place. A download is taken out of the list on
   its own, or all of them at once, there or in the settings; the files stay.
 
 ## When a page fails
@@ -631,7 +692,7 @@ version see the [README](../README.md); for how it is built, see
 ## Settings and appearance
 
 - Settings (`Ctrl+,`), sorted in tabs: startup and search engine; theme,
-  motion and layout; the blocker, the cookies, the permissions, the history
+  motion and layout; the blocker, the cookies, the sites' settings, the history
   and clearing it, the list of downloads and forgetting it; the keyboard
   shortcuts. They are kept in `settings.json` in the profile.
 - Keyboard shortcuts are changed in Settings → Shortcuts: a command's keys
@@ -872,8 +933,6 @@ shown; Linux.
 On macOS the menus are the system's own, as its users expect of every
 application; on Windows and Linux they are the browser's, as they are in
 the browsers of those systems.
-A download under way ends when the browser is closed: the list names it as
-not finished at the next start, and there is no way yet to take it up again.
 
 Nothing is done yet against a site recognising the browser by what it can
 read of the machine (fonts, canvas, screen, graphics card).

@@ -78,9 +78,11 @@ mod logins;
 mod mac;
 mod media;
 mod menu_keys;
+mod notifications;
 mod playing;
 mod privacy;
 mod renderer;
+mod site_rules;
 mod sound;
 mod storages;
 #[cfg(windows)]
@@ -179,6 +181,34 @@ impl HostWindow {
             _ => None,
         }
     }
+}
+
+/// A notification a page shows. See [`PageEvent::Notified`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Notification {
+    pub id: NotificationId,
+    /// The address of the document that shows it: whose it is.
+    pub url: String,
+    pub title: String,
+    pub body: String,
+    /// One with the tag of another of the page takes its place. Empty for
+    /// none.
+    pub tag: String,
+}
+
+/// Which notification of a page it is: its frame, and its number there.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct NotificationId {
+    pub frame: String,
+    pub number: u64,
+}
+
+/// What the pages of a site may do, of what Chromium keeps for each site:
+/// see [`Engine::set_site_rules`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SiteRules {
+    pub javascript: bool,
+    pub popups: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -291,7 +321,8 @@ pub enum DownloadEvent {
         /// shows none: the page was opened for this download.
         page_shows: Option<String>,
     },
-    /// So much of the file has arrived.
+    /// So much of the file has arrived. Told again once a paused or broken
+    /// download goes on.
     Received {
         bytes: u64,
         /// The size of the whole file, when the server said it.
@@ -299,6 +330,15 @@ pub enum DownloadEvent {
         /// How fast it arrives now, in bytes per second.
         per_second: u64,
     },
+    /// The download waits, paused with [`Engine::pause_download`], until
+    /// [`Engine::resume_download`]. What arrived stays in its file.
+    Paused,
+    /// The transfer broke before the end: the connection was lost, or the
+    /// server stopped answering. What arrived stays in its file, and
+    /// [`Engine::resume_download`] goes on from there where the server
+    /// allows it, from the start where it does not. The engine may also go
+    /// on by itself.
+    Interrupted,
     /// The download is over. Nothing more is told of it.
     Ended(DownloadEnd),
 }
@@ -310,7 +350,8 @@ pub enum DownloadEnd {
     Saved,
     /// It was stopped with [`Engine::cancel_download`]. No file is left.
     Cancelled,
-    /// The transfer broke, or the file could not be written. No file is left.
+    /// It cannot go on: the server refused it, or the file could not be
+    /// written. No file is left.
     Failed,
 }
 
@@ -913,6 +954,9 @@ pub enum PageEvent {
     NewDocument,
     /// How much of the page has loaded, from 0 to 1.
     Progress(f32),
+    /// The pointer is over a link to this address, or over none any more
+    /// when `None`: what Chromium puts in its status bubble.
+    LinkHovered(Option<String>),
     /// The site's icon, as a PNG file. Sent when the page names another
     /// icon than the one it had.
     Icon(Vec<u8>),
@@ -1068,6 +1112,14 @@ pub enum PageEvent {
     /// time it changes, and with nothing playing once the page's documents
     /// are gone.
     Media(Media),
+    /// A document of the page shows a notification, which Chromium allows
+    /// it to show: the application shows it as the system's own. A click on
+    /// it is told back with [`Engine::click_notification`]. The
+    /// notifications of a service worker are not told: Chromium shows them,
+    /// as it shows every one elsewhere than on Windows.
+    Notified(Notification),
+    /// The document closed a notification it showed.
+    NotificationClosed(NotificationId),
     /// Chromium heard the page begin to sound, whatever plays it: a media
     /// element, Web Audio, a call. It does not tell when the sound ends:
     /// [`Engine::listen`] finds out. Told only where [`TELLS_AUDIBLE`].
@@ -1494,6 +1546,12 @@ impl Engine {
         backend::ask(backend::Op::ControlMedia(page, control));
     }
 
+    /// The user clicked the notification `notification` of `page`: the
+    /// document that showed it hears the click, if it is still there.
+    pub fn click_notification(&self, page: PageId, notification: NotificationId) {
+        backend::ask(backend::Op::ClickNotification(page, notification));
+    }
+
     /// Shows the video that plays in a page in picture in picture, in a
     /// window of its own over the others, or brings it back from there when
     /// the page shows one. As if the user had asked the page, which
@@ -1750,6 +1808,46 @@ impl Engine {
         ));
     }
 
+    /// Sets whether the pages of `origins`, written as who asks for a
+    /// permission is (`https://example.org/`), run JavaScript and open the
+    /// pop-ups they ask for by themselves. Chromium keeps it in the
+    /// profile, for every request context the pages use; a page already
+    /// loaded follows it once loaded again. The defaults are JavaScript on
+    /// and pop-ups blocked.
+    pub fn set_site_rules(&self, origins: impl IntoIterator<Item = String>, rules: SiteRules) {
+        backend::ask(backend::Op::SetSiteRules(
+            origins.into_iter().collect(),
+            rules,
+        ));
+    }
+
+    /// Has nothing play by itself in the pages of these sites, named as
+    /// the application names them (a host without `www.`, with its port),
+    /// in place of those named before: their media wait for the user to
+    /// interact with the frame they are in. Elsewhere Chromium's own rule
+    /// holds, by which what plays by itself starts muted. A document
+    /// already loaded follows it once loaded again.
+    pub fn block_autoplay_on(&self, sites: Vec<String>) {
+        backend::ask(backend::Op::BlockAutoplayOn(sites));
+    }
+
+    /// Clears all that `origins`, written as who asks for a permission is,
+    /// stored: their cookies, in every request context, and their storage,
+    /// caches and workers, through `page`, which is to be open.
+    pub fn clear_site_data(&self, page: PageId, origins: impl IntoIterator<Item = String>) {
+        backend::ask(backend::Op::ClearSiteData(
+            page,
+            origins.into_iter().collect(),
+        ));
+    }
+
+    /// The zoom of `page` now, as a factor of its own size: 1 for none.
+    /// Chromium keeps a zoom for each host, in the profile. `None` while
+    /// the page is not open.
+    pub fn zoom_of(&self, page: PageId) -> Option<f32> {
+        backend::zoom_now(page)
+    }
+
     /// Refuses third-party cookies, or gives them back: those of a site
     /// that is only a part of another site's page, as a frame, an image or
     /// a script in it. Refused, such a site cannot tell that it is the same
@@ -1860,6 +1958,38 @@ impl Engine {
     /// of it. It ends as [`DownloadEnd::Cancelled`].
     pub fn cancel_download(&self, id: DownloadId) {
         backend::ask(backend::Op::CancelDownload(id));
+    }
+
+    /// Pauses a download being received: it is told as
+    /// [`DownloadEvent::Paused`], and keeps what arrived.
+    pub fn pause_download(&self, id: DownloadId) {
+        backend::ask(backend::Op::PauseDownload(id));
+    }
+
+    /// Has a paused or broken download go on, from where it stopped when
+    /// the server allows it. It is told as received again.
+    pub fn resume_download(&self, id: DownloadId) {
+        backend::ask(backend::Op::ResumeDownload(id));
+    }
+
+    /// Fetches the rest of a file the browser had begun to download in an
+    /// earlier run: `file` holds its first `from` bytes, and the server is
+    /// asked for what comes after them. A server that sends the whole file
+    /// instead has it written from the start.
+    ///
+    /// The request carries the user's cookies, as the page's download did,
+    /// and goes through the engine's network stack; it does not pass the
+    /// [`RequestFilter`]. [`Event::Saving`] tells how many bytes the file
+    /// holds as they arrive, and [`Event::Saved`] how it ended. Whatever
+    /// the end, nothing is removed: what arrived stays in `file`, to go on
+    /// from later. [`Engine::cancel_fetch`] stops it.
+    pub fn continue_download(&self, id: FetchId, url: &str, file: &Path, from: u64) {
+        backend::ask(backend::Op::ContinueDownload {
+            id,
+            url: url.to_string(),
+            file: file.to_path_buf(),
+            from,
+        });
     }
 
     /// Has the system's own dialog offer to print a page.

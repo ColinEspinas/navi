@@ -1205,6 +1205,7 @@ mod tests {
         Command::PictureInPicture,
         Command::ToggleBlocking,
         Command::ShowBlocking,
+        Command::ShowSiteSettings,
         Command::NewSpace,
         Command::RenameSpace,
         Command::DeleteSpace,
@@ -1223,9 +1224,10 @@ mod tests {
         Command::NewMiniWindow,
         // Vivaldi and Edge have none.
         Command::AddWebPanel,
-        // Arc has none for either.
+        // Arc has none for these.
         Command::ToggleFavorite,
         Command::ShowArchive,
+        Command::RenameTab,
         Command::RestyleSite,
         // One that deletes, and is asked first.
         Command::ForgetSite,

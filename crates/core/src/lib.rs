@@ -38,6 +38,7 @@ pub mod search_suggestions;
 pub mod session;
 pub mod settings;
 pub mod site_additions;
+pub mod site_settings;
 pub mod sleep;
 pub mod space;
 pub mod store;
@@ -55,8 +56,8 @@ pub use key_context::KeyContext;
 pub use keymap::{Chord, KeyChanges, Keyboard, Keymap, NotGivable};
 pub use permissions::Permissions;
 pub use session::{
-    FolderId, NEW_FOLDER, PinnedPlace, PinnedRow, Placement, Session, Space, SpaceId, Tab, TabId,
-    TabIds, place_between,
+    Arrangement, Edge, FolderId, GridShares, NEW_FOLDER, PinnedPlace, PinnedRow, Placement,
+    Session, Space, SpaceId, Split, Tab, TabId, TabIds, place_between,
 };
 pub use settings::Settings;
 pub use space::{SpaceColor, SpaceIcon, StorageId};

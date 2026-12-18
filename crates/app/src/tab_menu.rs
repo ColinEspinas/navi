@@ -32,13 +32,23 @@ pub fn groups(session: &Session, tab: &Tab) -> Vec<Vec<Item>> {
     // one.
     let sleeps =
         tab.has_page() && (session.active_id() != Some(tab.id()) || session.tabs().len() > 1);
-    // A tab of a split leaves it. Another is shown beside the active tab,
-    // and the active tab beside a new one.
-    let split = match session.active_id() {
-        _ if session.split_of(tab.id()).is_some() => Item::new("Unsplit view", Action::Unsplit),
-        Some(active) if active == tab.id() => Item::new("Split with new tab", Action::SplitWith),
-        active => Item::new("Open in split view", Action::SplitWith)
-            .enabled(active.is_some_and(|active| session.can_split(active, tab.id()))),
+    // The tabs of a split are shown alone again, and one of three or more
+    // leaves the others together. Another tab joins the active tab's
+    // split, or makes one with it; the active tab is shown beside a new
+    // one.
+    let split = match (session.split_of(tab.id()), session.active_id()) {
+        (Some(split), _) if split.tabs().count() > 2 => vec![
+            Item::new("Remove from split view", Action::LeaveSplit),
+            Item::new("Unsplit view", Action::Unsplit),
+        ],
+        (Some(_), _) => vec![Item::new("Unsplit view", Action::Unsplit)],
+        (None, Some(active)) if active == tab.id() => {
+            vec![Item::new("Split with new tab", Action::SplitWith)]
+        }
+        (None, active) => vec![
+            Item::new("Open in split view", Action::SplitWith)
+                .enabled(active.is_some_and(|active| session.can_join(active, tab.id()))),
+        ],
     };
     let mut groups = vec![
         vec![
@@ -54,12 +64,15 @@ pub fn groups(session: &Session, tab: &Tab) -> Vec<Vec<Item>> {
                 },
             )
             .enabled(page),
-            split,
-            // Nor to keep in every space.
-            Item::new("Add to favorites", Action::AddToFavorites).enabled(!tab.is_private()),
-            // A panel opens in every window, and keeps what its site stores.
-            Item::new("Add as panel", Action::AddAsPanel).enabled(page && !tab.is_private()),
-        ],
+        ]
+        .into_iter()
+        .chain(split)
+        // Nor to keep in every space.
+        .chain([Item::new("Add to favorites", Action::AddToFavorites).enabled(!tab.is_private())])
+        // A panel opens in every window, and keeps what its site stores.
+        .chain([Item::new("Add as panel", Action::AddAsPanel).enabled(page && !tab.is_private())])
+        .chain(naming(tab))
+        .collect(),
         vec![
             Item::new("Put to sleep", Action::SleepTab).enabled(sleeps),
             Item::new("Close", Action::CloseTab),
@@ -114,6 +127,16 @@ pub fn groups(session: &Session, tab: &Tab) -> Vec<Vec<Item>> {
     groups
 }
 
+/// The actions that name a tab: renaming it, and taking its name back
+/// once it has one.
+fn naming(tab: &Tab) -> Vec<Item> {
+    let mut items = vec![Item::new("Rename", Action::RenameTab)];
+    if tab.name().is_some() {
+        items.push(Item::new("Reset name", Action::ResetTabName));
+    }
+    items
+}
+
 /// The action that mutes a tab, or lets it be heard: placed by the shell,
 /// which knows whether the tab is muted, before putting it to sleep.
 pub fn sound(muted: bool) -> Item {
@@ -140,7 +163,10 @@ fn favorite_groups(session: &Session, tab: &Tab) -> Vec<Vec<Item>> {
                 },
             )
             .enabled(page),
-        ],
+        ]
+        .into_iter()
+        .chain(naming(tab))
+        .collect(),
         vec![
             Item::new("Put to sleep", Action::SleepTab).enabled(sleeps),
             Item::new("Close", Action::CloseTab),
@@ -205,7 +231,8 @@ mod tests {
                     row("Copy address", true),
                     row("Open in split view", true),
                     row("Add to favorites", true),
-                    row("Add as panel", true)
+                    row("Add as panel", true),
+                    row("Rename", true)
                 ],
                 vec![
                     row("Put to sleep", true),
@@ -240,7 +267,8 @@ mod tests {
                 row("Copy address", true),
                 row("Open in split view", true),
                 row("Add to favorites", true),
-                row("Add as panel", true)
+                row("Add as panel", true),
+                row("Rename", true)
             ]
         );
         // Nor anything to put to sleep.
@@ -287,7 +315,8 @@ mod tests {
                 row("Open in split view", true),
                 row("Add to favorites", true),
                 // Nor can it be a panel: the browser draws it.
-                row("Add as panel", false)
+                row("Add as panel", false),
+                row("Rename", true)
             ]
         );
         // It has nothing to give back by sleeping.
@@ -430,9 +459,32 @@ mod tests {
         }
         let tab = session.tab(tabs[1]).expect("a tab of the session");
         assert_eq!(groups(&session, tab)[0][4].action, Action::Unsplit);
-        // The active tab is in a split already.
+        // The active tab's split takes it.
         assert_eq!(
             shown(&session, tabs[0])[0][4],
+            row("Open in split view", true)
+        );
+    }
+
+    #[test]
+    fn a_tab_of_a_split_of_three_or_more_leaves_it_alone() {
+        let (mut session, tabs) = session_of(&["a", "b", "c", "d", "e"]);
+        session.split(tabs[0], tabs[1]);
+        session.join_split(tabs[0], tabs[2], browser_core::Edge::Right);
+        assert_eq!(
+            shown(&session, tabs[1])[0][4..6],
+            [
+                row("Remove from split view", true),
+                row("Unsplit view", true)
+            ]
+        );
+        let tab = session.tab(tabs[1]).expect("a tab of the session");
+        assert_eq!(groups(&session, tab)[0][4].action, Action::LeaveSplit);
+        // Four are as many as a split has.
+        session.join_split(tabs[0], tabs[3], browser_core::Edge::Right);
+        session.activate(tabs[0]);
+        assert_eq!(
+            shown(&session, tabs[4])[0][4],
             row("Open in split view", false)
         );
     }
@@ -451,7 +503,8 @@ mod tests {
                     row("Reload", true),
                     row("Duplicate", true),
                     row("Remove from favorites", true),
-                    row("Copy address", true)
+                    row("Copy address", true),
+                    row("Rename", true)
                 ],
                 vec![row("Put to sleep", true), row("Close", true)],
             ]
@@ -485,5 +538,19 @@ mod tests {
         );
         let tab = session.tab(private).expect("a tab");
         assert_eq!(groups(&session, tab)[0][5].action, Action::AddToFavorites);
+    }
+
+    #[test]
+    fn a_tab_is_renamed_from_its_menu_and_its_name_taken_back_once_it_has_one() {
+        let (mut session, tabs) = session_of(&["https://example.org/"]);
+        let naming = |session: &Session| shown(session, tabs[0])[0][7..].to_vec();
+        assert_eq!(naming(&session), [row("Rename", true)]);
+        session.rename_tab(tabs[0], "Docs");
+        assert_eq!(
+            naming(&session),
+            [row("Rename", true), row("Reset name", true)]
+        );
+        let tab = session.tab(tabs[0]).expect("a tab");
+        assert_eq!(groups(&session, tab)[0][8].action, Action::ResetTabName);
     }
 }

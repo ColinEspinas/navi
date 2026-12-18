@@ -28,22 +28,25 @@ use crate::{
     passwords::Passwords,
     profile::Profile,
     profile_mods::{ModStores, ProfileMods},
+    resuming::{self, Outcome, Resuming},
     safe_mode,
     search_suggestions::SearchSuggestions,
     shell::Shell,
     system,
+    system_notifications::{self, Notifications},
     updating::Updating,
     window_controls,
 };
 use browser_core::{
-    Command, Downloads, History, Keymap, Permissions, Settings, TabIds,
-    address::Search,
+    Command, Downloads, History, Keymap, Permissions, Settings, TabId, TabIds,
+    address::{self, Search},
     archive::Archive,
     downloads::{DownloadId, DownloadState},
     layouts::Arranged,
     links_from_apps::LinksFromApps,
     mods::ViewPlace,
     permissions::{self, Decision, Permission},
+    site_settings::{SiteChoices, SiteSettings},
 };
 use engine::{DialogAnswer, Engine, FetchError, FetchId, HostWindow, PageEvent, PermissionAnswer};
 use gpui::{
@@ -185,8 +188,14 @@ pub struct Browser {
     is_default_browser: Option<bool>,
     /// The files kept from pages, in this run and in the ones before.
     downloads: Downloads,
+    /// The downloads of an earlier run that go on from what arrived.
+    resuming: Resuming,
     /// What the user decided sites may do.
     permissions: Permissions,
+    /// What the user chose for sites beyond their permissions.
+    site_settings: SiteSettings,
+    /// The notifications of pages, shown as the system's.
+    notifications: Notifications<NotifiedBy>,
     /// Where the tabs of every window are named from.
     tab_ids: TabIds,
     /// The windows open, the first opened first.
@@ -289,7 +298,10 @@ impl Browser {
             archive_revision: 0,
             visits_revision: 0,
             permissions: profile.load_permissions(),
+            site_settings: profile.load_site_settings(),
+            notifications: Notifications::new(profile.is_for_trying()),
             downloads: profile.load_downloads(),
+            resuming: Resuming::default(),
             keymap,
             base_keymap,
             mod_stores: Rc::new(RefCell::new(ModStores::new(profile.mod_data_directory()))),
@@ -320,6 +332,8 @@ impl Browser {
             ended: false,
             agent: crate::agent::Agent::default(),
         };
+        browser.give_engine_site_settings();
+        browser.hear_notification_clicks(cx);
         browser.look_for_downloads(cx);
         browser.follow_ai_control(cx);
         browser.clear_what_the_last_quit_left(cx);
@@ -457,6 +471,10 @@ impl Browser {
 
     pub fn permissions(&self) -> &Permissions {
         &self.permissions
+    }
+
+    pub fn site_settings(&self) -> &SiteSettings {
+        &self.site_settings
     }
 
     pub fn is_default_browser(&self) -> Option<bool> {
@@ -823,27 +841,177 @@ impl Browser {
         cx.notify();
     }
 
-    /// Forgets what was decided about the permissions of `site`, or of
-    /// every site.
-    pub fn forget_permissions(&mut self, site: Option<&str>, cx: &mut Context<Self>) {
+    /// Gives `permission` for the site of `url` the decision `decision`,
+    /// or, with none, has the site ask again the next time it needs it.
+    pub fn set_permission(
+        &mut self,
+        url: &str,
+        permission: Permission,
+        decision: Option<Decision>,
+        cx: &mut Context<Self>,
+    ) {
+        match decision {
+            Some(decision) => self.permissions.decide(url, permission, decision),
+            None => self.permissions.forget(url, permission),
+        }
+        // The engine keeps the answers it was given and would go on giving
+        // them without asking: it forgets them, and asks again, to be
+        // answered as the user now decided.
+        self.engine
+            .forget_permissions(permissions::origins_of(address::site_of(url)));
+        self.profile.save_permissions(&self.permissions);
+        cx.notify();
+    }
+
+    /// Makes `choices` what holds for the site of `url`: the engine
+    /// follows them in the pages it loads from now on.
+    pub fn set_site_choices(&mut self, url: &str, choices: SiteChoices, cx: &mut Context<Self>) {
+        let site = address::site_of(url).to_string();
+        let autoplay_was = self.site_settings.choices(url).autoplay;
+        self.site_settings.set(url, choices);
+        self.profile.save_site_settings(&self.site_settings);
+        self.give_engine_choices(&site, choices);
+        if choices.autoplay != autoplay_was {
+            self.give_engine_autoplay();
+        }
+        cx.notify();
+    }
+
+    /// Gives the site of `url` the defaults back, of its permissions and
+    /// of what else was chosen for it, or every site with `None`.
+    pub fn reset_sites(&mut self, site: Option<&str>, cx: &mut Context<Self>) {
         let sites: Vec<String> = match site {
-            Some(site) => {
-                self.permissions.forget_site(site);
-                vec![site.to_string()]
-            }
-            None => {
-                let sites = self.permissions.sites().map(str::to_string).collect();
-                self.permissions.forget_all();
-                sites
-            }
+            Some(site) => vec![site.to_string()],
+            None => self
+                .permissions
+                .sites()
+                .chain(self.site_settings.sites())
+                .map(str::to_string)
+                .collect(),
         };
+        for site in &sites {
+            self.permissions.forget_site(site);
+            if self.site_settings.choices(site) != SiteChoices::default() {
+                self.site_settings.forget_site(site);
+                self.give_engine_choices(site, SiteChoices::default());
+            }
+        }
         // The profile is written, and the engine forgets too. It keeps some
         // answers by itself, origin by origin, and would go on giving them
         // without asking.
         self.profile.save_permissions(&self.permissions);
+        self.profile.save_site_settings(&self.site_settings);
+        self.give_engine_autoplay();
         self.engine
             .forget_permissions(sites.iter().flat_map(|site| permissions::origins_of(site)));
         cx.notify();
+    }
+
+    /// Clears all the site of `url` stored, through `page`, one of its
+    /// pages: cookies, storage, caches. The user is signed out there.
+    pub fn clear_site_data(&self, page: engine::PageId, url: &str) {
+        self.engine
+            .clear_site_data(page, permissions::origins_of(address::site_of(url)));
+    }
+
+    /// The page `page`, of the tab `tab`, shows a notification: it is
+    /// shown as the system's, unless the user blocked notifications for its
+    /// site.
+    pub fn notify(&mut self, tab: TabId, page: engine::PageId, notification: engine::Notification) {
+        if self
+            .permissions
+            .decision(&notification.url, Permission::Notifications)
+            == Some(Decision::Refused)
+        {
+            log::info!("a notification of a site where they are blocked is not shown");
+            return;
+        }
+        self.notifications.show(system_notifications::Shown {
+            title: notification.title,
+            body: notification.body,
+            site: address::site_shown(&notification.url).to_string(),
+            tag: notification.tag,
+            from: NotifiedBy {
+                tab,
+                page,
+                id: notification.id,
+            },
+        });
+    }
+
+    /// The page closed a notification it showed: it goes from the screen.
+    pub fn notification_closed(
+        &mut self,
+        tab: TabId,
+        page: engine::PageId,
+        id: engine::NotificationId,
+    ) {
+        self.notifications.close(&NotifiedBy { tab, page, id });
+    }
+
+    /// Waits on the clicks on the notifications shown, for as long as the
+    /// browser runs.
+    fn hear_notification_clicks(&mut self, cx: &mut Context<Self>) {
+        let Some(mut clicks) = self.notifications.clicks() else {
+            return;
+        };
+        cx.spawn(async move |browser, cx| {
+            use futures::StreamExt as _;
+            while let Some(key) = clicks.next().await {
+                if browser
+                    .update(cx, |browser, cx| browser.notification_clicked(key, cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// The user clicked a notification: the window and the tab of the page
+    /// that showed it come forward, and the page hears the click.
+    fn notification_clicked(&mut self, key: system_notifications::Key, cx: &mut Context<Self>) {
+        let Some(by) = self.notifications.clicked(key) else {
+            return;
+        };
+        for handle in self.windows() {
+            let shown = handle
+                .update(cx, |shell, window, cx| shell.reveal_tab(by.tab, window, cx))
+                .unwrap_or(false);
+            if shown {
+                break;
+            }
+        }
+        self.engine.click_notification(by.page, by.id);
+    }
+
+    /// Tells the engine every choice kept for a site: Chromium keeps them
+    /// too, but not for the private pages, and the profile is what counts.
+    fn give_engine_site_settings(&self) {
+        for site in self.site_settings.sites() {
+            self.give_engine_choices(site, self.site_settings.choices(site));
+        }
+        self.give_engine_autoplay();
+    }
+
+    fn give_engine_choices(&self, site: &str, choices: SiteChoices) {
+        self.engine.set_site_rules(
+            permissions::origins_of(site),
+            engine::SiteRules {
+                javascript: choices.javascript,
+                popups: choices.popups,
+            },
+        );
+    }
+
+    fn give_engine_autoplay(&self) {
+        self.engine.block_autoplay_on(
+            self.site_settings
+                .autoplay_blocked()
+                .map(str::to_string)
+                .collect(),
+        );
     }
 
     /// A page gives a file to keep, named `name`. Says where it goes, and
@@ -913,10 +1081,140 @@ impl Browser {
         said
     }
 
+    /// A download was paused, or broke: it waits to go on.
+    pub fn download_halted(&mut self, download: DownloadId, paused: bool, cx: &mut Context<Self>) {
+        if paused {
+            self.downloads.pause(download);
+        } else {
+            self.downloads.interrupt(download);
+        }
+        self.profile.save_downloads(&self.downloads);
+        cx.notify();
+    }
+
     /// Stops receiving this file. The list says it stopped when the engine
     /// does.
-    pub fn cancel_download(&self, download: DownloadId) {
+    pub fn cancel_download(&mut self, download: DownloadId, cx: &mut Context<Self>) {
+        if self.resuming.cancel(&self.engine, download) {
+            return;
+        }
+        // One that goes on from what arrived, and waits: nothing receives
+        // it, and what arrived goes.
+        let waiting = self
+            .downloads
+            .iter()
+            .find(|one| one.id() == download && one.state().is_under_way())
+            .and_then(|one| one.partial().map(PathBuf::from));
+        if let Some(partial) = waiting {
+            let _ = std::fs::remove_file(partial);
+            self.downloads.end(download, DownloadState::Cancelled);
+            self.profile.save_downloads(&self.downloads);
+            cx.notify();
+            return;
+        }
         self.engine.cancel_download(engine::DownloadId(download));
+    }
+
+    /// Pauses this download. The list says it waits when it does.
+    pub fn pause_download(&mut self, download: DownloadId) {
+        if !self.resuming.pause(&self.engine, download) {
+            self.engine.pause_download(engine::DownloadId(download));
+        }
+    }
+
+    /// Has this download go on from what arrived: in the engine that runs
+    /// it, or, for one the browser had closed on, from its file of what
+    /// arrived.
+    pub fn resume_download(&mut self, download: DownloadId, cx: &mut Context<Self>) {
+        let Some(one) = self
+            .downloads
+            .iter()
+            .find(|one| one.id() == download && one.can_resume())
+            .cloned()
+        else {
+            return;
+        };
+        if one.partial().is_none() {
+            self.engine.resume_download(engine::DownloadId(download));
+            return;
+        }
+        if self.resuming.start(&self.engine, &one, one.size()) {
+            self.downloads.go_on(download);
+        } else {
+            // Its file of what arrived is gone: it can only start again.
+            self.downloads.lose_partial(download);
+        }
+        self.profile.save_downloads(&self.downloads);
+        cx.notify();
+    }
+
+    /// The file of a download that goes on holds `bytes`.
+    fn download_going(&mut self, fetch: FetchId, bytes: u64, cx: &mut Context<Self>) {
+        if let Some((download, bytes, of, per_second)) = self.resuming.saving(fetch, bytes) {
+            self.downloads.receive(download, bytes, of, per_second);
+            cx.notify();
+        }
+    }
+
+    /// The fetch of a download that goes on is over.
+    fn download_went_on(
+        &mut self,
+        fetch: FetchId,
+        result: Result<u64, FetchError>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((download, outcome)) = self.resuming.saved(fetch, &result) else {
+            return;
+        };
+        let files = self
+            .downloads
+            .iter()
+            .find(|one| one.id() == download)
+            .and_then(|one| Some((one.partial()?.to_path_buf(), one.path().to_path_buf())));
+        match (outcome, files) {
+            (Outcome::Whole, Some((partial, path))) => {
+                match resuming::put_in_place(&self.downloads, &partial, &path) {
+                    Ok(place) => {
+                        self.downloads.saved_at(download, place);
+                    }
+                    Err(error) => {
+                        log::warn!("{} could not be put in place: {error}", path.display());
+                        self.downloads.interrupt(download);
+                    }
+                }
+            }
+            (Outcome::Cancelled, files) => {
+                if let Some((partial, _)) = files {
+                    let _ = std::fs::remove_file(partial);
+                }
+                self.downloads.end(download, DownloadState::Cancelled);
+            }
+            (Outcome::Paused, _) => self.downloads.pause(download),
+            (Outcome::Whole | Outcome::Broke, _) => self.downloads.interrupt(download),
+        }
+        self.profile.save_downloads(&self.downloads);
+        cx.notify();
+    }
+
+    /// The browser ends while downloads are under way: what arrived of
+    /// each, but a private tab's, is kept beside it, to go on from at the
+    /// next start. The engine removes the files it was writing as it quits.
+    fn keep_partial_downloads(&mut self) {
+        let under_way: Vec<(DownloadId, PathBuf)> = self
+            .downloads
+            .receiving()
+            .filter(|one| one.partial().is_none() && one.url().is_some())
+            .map(|one| (one.id(), one.path().to_path_buf()))
+            .collect();
+        if under_way.is_empty() {
+            return;
+        }
+        for (download, path) in under_way {
+            if let Some(partial) = resuming::keep_partial(&path) {
+                self.downloads.keep_partial(download, partial);
+            }
+        }
+        self.profile.save_downloads(&self.downloads);
     }
 
     /// Shows this file where it is, in the system's file manager. `false`
@@ -946,6 +1244,10 @@ impl Browser {
     /// ended. Their files stay. The profile is written, so that they do not
     /// come back.
     pub fn forget_downloads(&mut self, download: Option<DownloadId>, cx: &mut Context<Self>) {
+        // What arrived of one that cannot go on any more is of no use.
+        for partial in self.downloads.partials_forgotten(download) {
+            let _ = std::fs::remove_file(partial);
+        }
         match download {
             Some(download) => self.downloads.forget(download),
             None => self.downloads.clear(),
@@ -1080,6 +1382,7 @@ impl Browser {
     /// its place is started, when the user asked to restart on a version
     /// that is ready.
     fn ending(&mut self, cx: &mut Context<Self>) {
+        self.keep_partial_downloads();
         self.save();
         self.blocking.read(cx).save();
         if std::mem::take(&mut self.restart_to_update) {
@@ -1129,6 +1432,14 @@ fn watch_mods(mods: &ProfileMods, cx: &mut Context<Browser>) -> Option<ModsWatch
     })
     .detach();
     Some(watch)
+}
+
+/// Who showed a notification: the page, its tab, and the notification there.
+#[derive(Clone, Debug, PartialEq)]
+struct NotifiedBy {
+    tab: TabId,
+    page: engine::PageId,
+    id: engine::NotificationId,
 }
 
 /// How a download a page asked for begins.
@@ -1326,6 +1637,8 @@ pub fn download_event(
             of,
             per_second,
         } => browser.download_received(download.0, bytes, of, per_second, cx),
+        engine::DownloadEvent::Paused => browser.download_halted(download.0, true, cx),
+        engine::DownloadEvent::Interrupted => browser.download_halted(download.0, false, cx),
         engine::DownloadEvent::Ended(end) => {
             browser.download_ended(download.0, download_state(end), cx);
         }
@@ -1343,6 +1656,9 @@ pub fn download_state(end: engine::DownloadEnd) -> DownloadState {
 
 /// Takes in how far a file fetched for the browser itself is.
 pub fn saving(browser: &Entity<Browser>, fetch: FetchId, saved: u64, cx: &mut App) {
+    if Resuming::asked(fetch) {
+        return browser.update(cx, |browser, cx| browser.download_going(fetch, saved, cx));
+    }
     let updating = browser.read(cx).updating.clone();
     updating.update(cx, |updating, cx| updating.saving(fetch, saved, cx));
 }
@@ -1354,6 +1670,11 @@ pub fn saved(
     result: Result<u64, FetchError>,
     cx: &mut App,
 ) {
+    if Resuming::asked(fetch) {
+        return browser.update(cx, |browser, cx| {
+            browser.download_went_on(fetch, result, cx)
+        });
+    }
     let updating = browser.read(cx).updating.clone();
     updating.update(cx, |updating, cx| updating.saved(fetch, result, cx));
 }
