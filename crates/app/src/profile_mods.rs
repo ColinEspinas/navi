@@ -314,7 +314,7 @@ fn sources(folder: &Path, safe_mode: bool) -> Vec<Source> {
 }
 
 /// The manifests in `folder`: one for each folder in it that has one.
-fn sources_in(folder: &Path) -> Vec<Source> {
+pub fn sources_in(folder: &Path) -> Vec<Source> {
     let Ok(entries) = fs::read_dir(folder) else {
         // No folder yet: no mod of the user's.
         return Vec::new();
@@ -323,27 +323,33 @@ fn sources_in(folder: &Path) -> Vec<Source> {
         .filter_map(Result::ok)
         .filter_map(|entry| {
             let id = entry.file_name().into_string().ok()?;
-            let path = entry.path().join(MANIFEST);
-            let length = fs::metadata(&path).ok()?.len();
-            if length > MANIFEST_LENGTH {
-                log::warn!("the manifest of mod {id} is too long to be one: left out");
-                return None;
-            }
-            match fs::read(&path) {
-                // Text that is not UTF-8 is read as far as it can be: the
-                // mod then says what is wrong with it.
-                Ok(bytes) => Some(Source {
-                    files: files_in(&entry.path(), &id),
-                    id,
-                    manifest: String::from_utf8_lossy(&bytes).into_owned(),
-                }),
-                Err(error) => {
-                    log::warn!("the manifest of mod {id} could not be read: {error}");
-                    None
-                }
-            }
+            source_in(&entry.path(), id)
         })
         .collect()
+}
+
+/// The mod whose folder is `folder`, with the id `id`: nothing when the
+/// folder has no manifest that can be read.
+pub fn source_in(folder: &Path, id: String) -> Option<Source> {
+    let path = folder.join(MANIFEST);
+    let length = fs::metadata(&path).ok()?.len();
+    if length > MANIFEST_LENGTH {
+        log::warn!("the manifest of mod {id} is too long to be one: left out");
+        return None;
+    }
+    match fs::read(&path) {
+        // Text that is not UTF-8 is read as far as it can be: the mod then
+        // says what is wrong with it.
+        Ok(bytes) => Some(Source {
+            files: files_in(folder, &id),
+            id,
+            manifest: String::from_utf8_lossy(&bytes).into_owned(),
+        }),
+        Err(error) => {
+            log::warn!("the manifest of mod {id} could not be read: {error}");
+            None
+        }
+    }
 }
 
 /// Why the views of mods stopped, by the mod's id and where the view is,

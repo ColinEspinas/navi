@@ -17,11 +17,13 @@
 //!
 //! Nothing here draws, nor knows of a window: the browser does both.
 
+mod declarations;
 mod host;
 mod store;
 mod tree;
 mod view;
 
+pub use declarations::DECLARATIONS;
 pub use host::{Host, Space, Tab};
 pub use store::LARGEST as LARGEST_STORE;
 pub use tree::{

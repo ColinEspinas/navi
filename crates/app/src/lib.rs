@@ -10,10 +10,12 @@ mod address_field;
 mod app_links;
 mod app_menu;
 mod appearance;
+mod author_guides;
 mod blocking;
 mod blocking_figures;
 mod blocking_panel;
 mod browser;
+mod cli;
 mod command_bar;
 mod context_menu;
 mod default_browser;
@@ -86,6 +88,16 @@ const ENGINE_HEARTBEAT: Duration = Duration::from_millis(33);
 /// and says how it ended. Where Chromium's sandbox launcher started the
 /// process, `engine::use_sandbox` is to be called first.
 pub fn run() -> i32 {
+    // Asked from a terminal, it reads and prints, and loads nothing of
+    // the engine nor of the windows. A helper process of the engine is
+    // started with switches only: none is taken for a subcommand.
+    let arguments: Vec<String> = std::env::args_os()
+        .skip(1)
+        .map(|argument| argument.to_string_lossy().into_owned())
+        .collect();
+    if let Some(code) = cli::run(&arguments) {
+        return code;
+    }
     // The engine runs its helper processes from this same executable.
     if let Some(code) = engine::run_subprocess() {
         return code;
@@ -208,6 +220,10 @@ fn start(
     cx: &mut App,
 ) -> anyhow::Result<()> {
     let settings = profile.load_settings();
+    // Those who write mods find the guide of this version in their folder.
+    if let Err(error) = author_guides::write(&profile.mods_directory()) {
+        log::warn!("the guides for mod authors could not be written: {error}");
+    }
     // The mods say which tracking parameters links lose, from the first
     // page on, and the colours of the browser, from its first frame.
     let mods = ProfileMods::open(

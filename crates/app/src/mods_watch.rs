@@ -9,6 +9,7 @@
 //! times in a row: what comes in a burst is told once, after
 //! [`QUIET`] without another change.
 
+use crate::author_guides;
 use browser_core::mods::{self, MANIFEST};
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher as _};
 use std::{
@@ -22,7 +23,11 @@ pub const QUIET: Duration = Duration::from_millis(150);
 
 /// The files the browser writes in the folder of the mods for their
 /// authors, and the one it leaves to them: none of them is a mod.
-pub const GUIDES: [&str; 3] = ["AGENTS.md", "AGENTS.local.md", "navi.d.ts"];
+pub const GUIDES: [&str; 3] = [
+    author_guides::AGENTS,
+    author_guides::LOCAL,
+    author_guides::DECLARATIONS,
+];
 
 /// Watches a folder of mods for as long as it is held.
 pub struct ModsWatch {

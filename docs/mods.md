@@ -17,12 +17,13 @@ in it. The folder's name is the mod's id.
 
 ```
 mods/
+  AGENTS.md
+  navi.d.ts
   more-search/
     mod.json
 ```
 
-**Settings → Mods → Open folder** shows the folder, and makes it the first
-time. The profile is in:
+**Settings → Mods → Open folder** shows the folder. The profile is in:
 
 | System  | Folder                                      |
 | ------- | ------------------------------------------- |
@@ -30,6 +31,20 @@ time. The profile is in:
 | macOS   | `~/Library/Application Support/Navi/profile/mods` |
 
 A folder without a `mod.json` is not a mod and is left alone.
+
+Navi writes two files beside the mods each time it starts, for the version
+that runs:
+
+- `AGENTS.md`: this guide, with a short part before it on how to work in
+  the folder. An agent asked to write a mod there finds it first.
+- `navi.d.ts`: the TypeScript declarations of the module a view imports,
+  with every command and icon named. Start a view's script with
+  `// @ts-check` and `/// <reference path="../navi.d.ts" />`, and put
+  `/** @param {import("navi").Cx} cx */` above `render(cx)`, for an editor
+  to complete and check it.
+
+Both are written again at each start: edits to them are lost. Notes of your
+own go in `AGENTS.local.md`, which Navi never touches.
 
 ## Editing a mod
 
@@ -49,6 +64,22 @@ When a `mod.json` cannot be followed, nothing breaks:
 A manifest is followed whole or not at all. One search engine that cannot be
 used refuses the whole file, with a message that names it: half a mod is not
 what you wrote.
+
+### From a terminal
+
+The program checks a mod without opening a window:
+
+```
+navi check mods/more-search
+```
+
+It reads the manifest as the browser does, starts each of the mod's views
+and draws it once, in a window of one tab, then prints `ok` or what is
+wrong, and ends with 1 when something is. `navi status` lists the mods of
+the profile, the shipped ones first, with whether each is on and what is
+wrong with it: its manifest, or the view that stopped in the running
+browser. On Windows, as Navi is installed, the program is `navi.exe` in
+its folder.
 
 ## The manifest
 
