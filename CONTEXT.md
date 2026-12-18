@@ -300,6 +300,22 @@ _Avoid_: autofill dropdown, suggestions popup
 Somewhere the logins offered on a page come from: the browser's own store of **Saved logins**, or a password manager the user turned on in the settings, read through its command-line tool. The user unlocks a manager themselves; the browser never knows its master password.
 _Avoid_: password provider, vault, integration
 
+**Saved address**:
+A name, street, city, postal code and the rest of a postal address, with a phone and an email, the user had the browser keep to fill forms. Kept in the **Profile**, encrypted under a key of its own the system keeps for the user's account, as the **Saved cards** are.
+_Avoid_: autofill profile, contact, address entry
+
+**Saved card**:
+The name on a payment card, its number and its expiry, the user had the browser keep to fill forms. Never its security code. Its number shows as the last four digits, and in full only once the system confirms it is the user.
+_Avoid_: credit card entry, payment method, wallet
+
+**Autofill list**:
+The list of **Saved addresses** or **Saved cards** the browser opens under a field of a form that asks for one, to fill every field of that part of the form with the one the user chooses. Its last row opens their page.
+_Avoid_: autofill dropdown, address suggestions, login list
+
+**Autofill prompt**:
+What offers, over a corner of the **Page** the user just sent a form from, to save the address or the card in it, or to update the one saved it adds to. The user may say never for that site. A **Private tab** never offers.
+_Avoid_: save card bubble, password prompt
+
 **Dialog**:
 What a **Page** says to the user or asks them through the browser, waiting for the answer before anything else in it goes on: a notice to read, a question answered yes or no, a line of text to give, or whether to leave it while what was done in it may be lost.
 _Avoid_: alert, popup, modal, message box
