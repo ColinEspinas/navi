@@ -7,19 +7,55 @@
 //! tabs of a split have their pages side by side, each in its place of the
 //! page area. The shell asks here what to change whenever the session
 //! changed, and carries the answer out on the engine.
+//!
+//! A page keeps what sites store where its tab is to keep it: see
+//! [`PageStorage`]. One whose tab is now to keep it elsewhere, having gone
+//! to another space or its space having become separate or not, is made
+//! again there, on the address its tab is on.
 
-use crate::{Session, Tab, TabId};
-use std::collections::BTreeSet;
+use crate::{Session, Tab, TabId, space::StorageId};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Where a page keeps what sites store: cookies, site data, the cache.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum PageStorage {
+    /// With the profile: the pages of the spaces that are not separate.
+    #[default]
+    Profile,
+    /// Apart and in memory, for the time there are private tabs.
+    Private,
+    /// Apart from the profile's and from every other's: the pages of a
+    /// separate space.
+    Separate(StorageId),
+}
+
+/// Where the page of `tab`, one of the tabs or peeks of `session`, is to
+/// keep what sites store: a private tab's apart, any other's where its
+/// space keeps it. A peek keeps it where the tab it is over does.
+pub fn storage_of(session: &Session, tab: &Tab) -> PageStorage {
+    if tab.is_private() {
+        return PageStorage::Private;
+    }
+    let under = session.peeked_from(tab.id()).unwrap_or(tab.id());
+    match session
+        .space_of(under)
+        .and_then(|space| session.space(space))
+        .and_then(|space| space.storage())
+    {
+        Some(storage) => PageStorage::Separate(storage),
+        None => PageStorage::Profile,
+    }
+}
 
 /// One change to make to the engine's pages.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PageOp {
-    /// Create the tab's page and load `url` in it. A private page keeps
-    /// what sites store apart from the other pages'.
+    /// Create the tab's page and load `url` in it, keeping what sites store
+    /// in `storage`.
     Open {
         tab: TabId,
         url: String,
-        private: bool,
+        storage: PageStorage,
     },
     /// Destroy the tab's page.
     Close { tab: TabId },
@@ -42,6 +78,8 @@ pub enum PageOp {
 pub struct LivePages {
     /// The tabs that have a page.
     pub open: BTreeSet<TabId>,
+    /// Where the page of each of them keeps what sites store.
+    pub storages: BTreeMap<TabId, PageStorage>,
     /// The tabs whose pages are visible, at their places from the left.
     /// Empty when none is: it never holds places that are all `None`.
     pub shown: Vec<Option<TabId>>,
@@ -53,11 +91,13 @@ impl LivePages {
     /// Records that `op` was carried out.
     pub fn apply(&mut self, op: &PageOp) {
         match op {
-            PageOp::Open { tab, .. } => {
+            PageOp::Open { tab, storage, .. } => {
                 self.open.insert(*tab);
+                self.storages.insert(*tab, *storage);
             }
             PageOp::Close { tab } => {
                 self.open.remove(tab);
+                self.storages.remove(tab);
                 self.shown = without(&self.shown, *tab);
                 if self.above == Some(*tab) {
                     self.above = None;
@@ -91,31 +131,46 @@ fn without(shown: &[Option<TabId>], gone: TabId) -> Vec<Option<TabId>> {
 }
 
 /// The changes that bring `live` in line with `session`: a page for every
-/// tab and every peek that is to have one and for no other, the active
-/// tab's page visible, with those of the other tabs of its split beside it,
-/// and the page of the peek over it above that one. A page that stopped
-/// working, or that could not be loaded, is kept and not shown: it has
-/// nothing to show, and the shell says so in its place.
+/// tab and every peek that is to have one and for no other, each keeping
+/// what sites store where its tab is to, the active tab's page visible,
+/// with those of the other tabs of its split beside it, and the page of the
+/// peek over it above that one. A page that stopped working, or that could
+/// not be loaded, is kept and not shown: it has nothing to show, and the
+/// shell says so in its place.
 ///
 /// Pages are closed before others are opened, so that memory is given back
-/// first. A peek that was kept is made the visible page before it stops
-/// being the one above, so that it is never out of sight in between.
+/// first. A page that keeps what sites store elsewhere than its tab now
+/// does is closed and opened again, on its tab's address. A peek that was
+/// kept is made the visible page before it stops being the one above, so
+/// that it is never out of sight in between.
 pub fn plan(session: &Session, live: &LivePages) -> Vec<PageOp> {
     let mut ops = Vec::new();
     let mut shown_after = live.shown.clone();
-    for tab in &live.open {
-        if !session.tab(*tab).is_some_and(Tab::has_page) {
-            ops.push(PageOp::Close { tab: *tab });
+    let mut above_after = live.above;
+    let mut reopened = BTreeSet::new();
+    for id in &live.open {
+        let tab = session.tab(*id).filter(|tab| tab.has_page());
+        let moved = tab.is_some_and(|tab| {
+            live.storages.get(id).copied().unwrap_or_default() != storage_of(session, tab)
+        });
+        if tab.is_none() || moved {
+            ops.push(PageOp::Close { tab: *id });
             // A page closed is hidden by its closing.
-            shown_after = without(&shown_after, *tab);
+            shown_after = without(&shown_after, *id);
+            if above_after == Some(*id) {
+                above_after = None;
+            }
+        }
+        if moved {
+            reopened.insert(*id);
         }
     }
     for tab in session.all_tabs().chain(session.peeks()) {
-        if tab.has_page() && !live.open.contains(&tab.id()) {
+        if tab.has_page() && (!live.open.contains(&tab.id()) || reopened.contains(&tab.id())) {
             ops.push(PageOp::Open {
                 tab: tab.id(),
                 url: tab.url().to_string(),
-                private: tab.is_private(),
+                storage: storage_of(session, tab),
             });
         }
     }
@@ -144,14 +199,9 @@ pub fn plan(session: &Session, live: &LivePages) -> Vec<PageOp> {
         .filter(|peek| peek.has_working_page())
         .map(Tab::id);
     match above {
-        Some(tab) if live.above != Some(tab) => ops.push(PageOp::ShowAbove { tab }),
+        Some(tab) if above_after != Some(tab) => ops.push(PageOp::ShowAbove { tab }),
         // A page closed above is hidden by its closing.
-        None if live
-            .above
-            .is_some_and(|tab| session.tab(tab).is_some_and(Tab::has_page)) =>
-        {
-            ops.push(PageOp::HideAbove)
-        }
+        None if above_after.is_some() => ops.push(PageOp::HideAbove),
         _ => {}
     }
     ops
@@ -275,7 +325,7 @@ mod tests {
             PageOp::Open {
                 tab,
                 url: "https://a.example".into(),
-                private: true,
+                storage: PageStorage::Private,
             }
         );
     }
@@ -291,7 +341,7 @@ mod tests {
                 PageOp::Open {
                     tab,
                     url: "a".into(),
-                    private: false,
+                    storage: PageStorage::Profile,
                 },
                 show(tab)
             ]
@@ -328,7 +378,7 @@ mod tests {
                 PageOp::Open {
                     tab,
                     url: "https://a.example".into(),
-                    private: false,
+                    storage: PageStorage::Profile,
                 },
                 show(tab)
             ]
@@ -437,7 +487,7 @@ mod tests {
             [PageOp::Open {
                 tab: background,
                 url: "b".into(),
-                private: false,
+                storage: PageStorage::Profile,
             }]
         );
         assert_eq!(live.shown, [Some(first)]);
@@ -474,7 +524,7 @@ mod tests {
                 PageOp::Open {
                     tab: active,
                     url: "b".into(),
-                    private: false,
+                    storage: PageStorage::Profile,
                 },
                 show(active)
             ]
@@ -487,7 +537,7 @@ mod tests {
                 PageOp::Open {
                     tab: asleep,
                     url: "a".into(),
-                    private: false,
+                    storage: PageStorage::Profile,
                 },
                 show(asleep)
             ]
@@ -527,7 +577,7 @@ mod tests {
                 PageOp::Open {
                     tab: peek,
                     url: "https://b.example".into(),
-                    private: false,
+                    storage: PageStorage::Profile,
                 },
                 PageOp::ShowAbove { tab: peek }
             ]
@@ -548,7 +598,7 @@ mod tests {
         assert!(sync(&session, &mut live).contains(&PageOp::Open {
             tab: peek.unwrap_or(tab),
             url: "https://b.example".into(),
-            private: true,
+            storage: PageStorage::Private,
         }));
     }
 
@@ -650,5 +700,135 @@ mod tests {
         session.update(tab, PageUpdate::StoppedWorking(Stoppage::Failed));
         assert_eq!(sync(&session, &mut live), [PageOp::HideAll]);
         assert_eq!(live.above, Some(peek));
+    }
+
+    /// A session of two spaces, the second separate, with a tab in each,
+    /// and the pages the engine holds for it.
+    fn separate() -> (Session, LivePages, [TabId; 2], StorageId) {
+        let mut session = Session::new();
+        let home = session.open("https://a.example", Placement::End, true);
+        let Some(work) = session.add_space("Work", crate::SpaceIcon::Code, None) else {
+            panic!("a session that is kept has spaces");
+        };
+        let storage = StorageId::from_u64(9);
+        session.set_storage(work, Some(storage));
+        session.show_space(work);
+        let there = session.open("https://b.example", Placement::End, true);
+        session.activate(home);
+        let mut live = LivePages::default();
+        sync(&session, &mut live);
+        (session, live, [home, there], storage)
+    }
+
+    #[test]
+    fn the_pages_of_a_separate_space_keep_what_sites_store_apart() {
+        let (session, _, [home, there], storage) = separate();
+        let mut live = LivePages::default();
+        let ops = sync(&session, &mut live);
+        assert!(ops.contains(&PageOp::Open {
+            tab: home,
+            url: "https://a.example".into(),
+            storage: PageStorage::Profile,
+        }));
+        assert!(ops.contains(&PageOp::Open {
+            tab: there,
+            url: "https://b.example".into(),
+            storage: PageStorage::Separate(storage),
+        }));
+        // A peek keeps it where the tab it is over does.
+        let mut session = session;
+        session.activate(there);
+        let peek = session.peek(there, "https://c.example");
+        assert!(sync(&session, &mut live).contains(&PageOp::Open {
+            tab: peek.unwrap_or(there),
+            url: "https://c.example".into(),
+            storage: PageStorage::Separate(storage),
+        }));
+        // A private tab of that space keeps it apart from both.
+        let private = session.open_private("https://d.example", Placement::End, false);
+        assert!(sync(&session, &mut live).contains(&PageOp::Open {
+            tab: private,
+            url: "https://d.example".into(),
+            storage: PageStorage::Private,
+        }));
+    }
+
+    #[test]
+    fn a_tab_moved_to_a_space_that_keeps_what_sites_store_elsewhere_is_loaded_again_there() {
+        let (mut session, mut live, [home, _], storage) = separate();
+        session.update(home, crate::session::PageUpdate::Url("https://a.example/now".into()));
+        let work = session.spaces()[1].id();
+        session.move_to_space(home, work);
+        session.activate(home);
+        let ops = sync(&session, &mut live);
+        assert_eq!(
+            ops[..2],
+            [
+                PageOp::Close { tab: home },
+                PageOp::Open {
+                    tab: home,
+                    url: "https://a.example/now".into(),
+                    storage: PageStorage::Separate(storage),
+                },
+            ]
+        );
+        assert_eq!(live.storages[&home], PageStorage::Separate(storage));
+        assert!(live.shows(home));
+        assert_eq!(sync(&session, &mut live), []);
+    }
+
+    #[test]
+    fn a_space_made_separate_or_not_has_its_pages_loaded_again() {
+        let (mut session, mut live, [home, there], storage) = separate();
+        let work = session.spaces()[1].id();
+        session.set_storage(work, None);
+        assert_eq!(
+            sync(&session, &mut live),
+            [
+                PageOp::Close { tab: there },
+                PageOp::Open {
+                    tab: there,
+                    url: "https://b.example".into(),
+                    storage: PageStorage::Profile,
+                },
+            ]
+        );
+        // The other space's pages are left alone.
+        assert_eq!(live.storages[&home], PageStorage::Profile);
+        session.set_storage(work, Some(storage));
+        assert_eq!(sync(&session, &mut live).len(), 2);
+        // An asleep tab has no page to load again.
+        session.put_to_sleep(there);
+        sync(&session, &mut live);
+        session.set_storage(work, None);
+        assert_eq!(sync(&session, &mut live), []);
+    }
+
+    #[test]
+    fn a_tab_moved_between_spaces_that_share_the_profile_keeps_its_page() {
+        let mut session = Session::new();
+        let tab = session.open("https://a.example", Placement::End, true);
+        let mut live = LivePages::default();
+        sync(&session, &mut live);
+        let Some(other) = session.add_space("Other", crate::SpaceIcon::Code, None) else {
+            panic!("a session that is kept has spaces");
+        };
+        session.move_to_space(tab, other);
+        session.activate(tab);
+        assert_eq!(sync(&session, &mut live), []);
+    }
+
+    #[test]
+    fn a_peek_over_a_tab_loaded_again_is_shown_again_above_it() {
+        let (mut session, mut live, [home, _], _) = separate();
+        let peek = session.peek(home, "https://c.example");
+        sync(&session, &mut live);
+        assert_eq!(live.above, peek);
+        let work = session.spaces()[1].id();
+        session.move_to_space(home, work);
+        session.activate(home);
+        let ops = sync(&session, &mut live);
+        assert_eq!(ops.last(), peek.map(|tab| PageOp::ShowAbove { tab }).as_ref());
+        assert_eq!(live.above, peek);
     }
 }

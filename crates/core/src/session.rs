@@ -21,12 +21,16 @@
 //!
 //! Tabs of a space can be shown side by side, in a split: see [`split`].
 //! The active tab is then the one of them the user works in.
+//!
+//! A space can be separate, keeping what sites store for its tabs apart,
+//! and can claim sites, whose links from outside open in it: see the
+//! `impl` of [`Session::set_storage`].
 
 mod split;
 
 use crate::{
     BuiltIn, address,
-    space::{self, SpaceColor, SpaceIcon},
+    space::{self, SpaceColor, SpaceIcon, StorageId},
 };
 use serde::{Deserialize, Serialize};
 pub use split::{Split, SplitSnapshot};
@@ -312,6 +316,11 @@ pub struct Space {
     /// The tabs of the space shown side by side. A tab is in one at most,
     /// and the tabs of each follow each other in the list.
     splits: Vec<Split>,
+    /// Where what sites store for its tabs is kept, when it is a separate
+    /// space: apart from the profile's and from every other space's.
+    storage: Option<StorageId>,
+    /// The sites it claims, as [`space::claimed_site`] writes them.
+    claimed: Vec<String>,
 }
 
 impl Space {
@@ -324,7 +333,25 @@ impl Space {
             tabs: Vec::new(),
             active: None,
             splits: Vec::new(),
+            storage: None,
+            claimed: Vec::new(),
         }
+    }
+
+    /// Where what sites store for its tabs is kept, when it is a separate
+    /// space. `None` for a space that shares the profile's.
+    pub fn storage(&self) -> Option<StorageId> {
+        self.storage
+    }
+
+    /// Whether what sites store for its tabs is kept apart.
+    pub fn is_separate(&self) -> bool {
+        self.storage.is_some()
+    }
+
+    /// The sites it claims, in the order the user gave them.
+    pub fn claimed_sites(&self) -> &[String] {
+        &self.claimed
     }
 
     pub fn id(&self) -> SpaceId {
@@ -402,6 +429,18 @@ pub struct SpaceSnapshot {
     /// splits has none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub splits: Vec<SplitSnapshot>,
+    /// Where a separate space keeps what sites store. A space saved before
+    /// there were separate spaces shares the profile's.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "space::read_storage"
+    )]
+    pub storage: Option<StorageId>,
+    /// The sites the space claims. A space saved before it could claim
+    /// any claims none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sites: Vec<String>,
 }
 
 impl SpaceSnapshot {
@@ -414,6 +453,8 @@ impl SpaceSnapshot {
             tabs,
             active,
             splits: Vec::new(),
+            storage: None,
+            sites: Vec::new(),
         }
     }
 }
@@ -566,6 +607,13 @@ impl Session {
             };
             let id = session.make_space(name, saved.icon, saved.color);
             let at = session.spaces.len() - 1;
+            // Two spaces never share a storage: deleting one's would take
+            // the other's. A file written by hand may name one twice.
+            let taken = session.spaces[..at]
+                .iter()
+                .any(|space| space.storage.is_some() && space.storage == saved.storage);
+            session.spaces[at].storage = saved.storage.filter(|_| !taken);
+            session.spaces[at].claimed = sites_claimed(saved.sites.iter().map(String::as_str)).0;
             let saved_tabs = saved.tabs.len();
             // The pinned tabs come first, whatever order the file has them
             // in.
@@ -642,6 +690,8 @@ impl Session {
                     .active
                     .and_then(|id| kept.iter().position(|tab| tab.id == id)),
                 splits: split::saved(&space.splits, &kept),
+                storage: space.storage,
+                sites: space.claimed.clone(),
             }
         });
         SessionSnapshot {
@@ -1431,6 +1481,180 @@ impl Session {
     /// The place of the space shown among the spaces.
     fn shown_index(&self) -> usize {
         self.space_index(self.shown).unwrap_or(0)
+    }
+}
+
+/// The sites in `typed`, as spaces claim them, each once and in their
+/// order; and what was typed that names no site.
+fn sites_claimed<'a>(typed: impl IntoIterator<Item = &'a str>) -> (Vec<String>, Vec<String>) {
+    let mut sites: Vec<String> = Vec::new();
+    let mut unread = Vec::new();
+    for typed in typed {
+        match space::claimed_site(typed) {
+            Some(site) if !sites.contains(&site) => sites.push(site),
+            Some(_) => {}
+            None => unread.push(typed.trim().to_string()),
+        }
+    }
+    (sites, unread)
+}
+
+/// What the spaces of a session keep apart: where what sites store is kept,
+/// and the sites each claims.
+///
+/// A separate space keeps what sites store for its tabs apart from the
+/// profile's and from every other space's: signed in there, the user is
+/// not elsewhere. A space claims sites: an address of one of them that the
+/// browser is given by another program, or that the user types in a new
+/// tab, opens in that space. Of the spaces that claim it, the one that
+/// names it most closely has it (`mail.example.org` over `example.org`),
+/// and the first of them when they name it alike. A private session has
+/// neither.
+impl Session {
+    /// Makes a space separate, keeping what sites store for its tabs in
+    /// `storage`, or has it share the profile's again with `None`. The
+    /// pages of its tabs are made again where they now keep it: see
+    /// [`crate::pages::plan`]. Tells where it kept them before, which no
+    /// space uses any more, for it to be deleted. A private session has no
+    /// space to make separate.
+    pub fn set_storage(&mut self, id: SpaceId, storage: Option<StorageId>) -> Option<StorageId> {
+        if self.private {
+            return None;
+        }
+        // Each space keeps its own: one already used is not given again.
+        let used = storage.is_some()
+            && self
+                .spaces
+                .iter()
+                .any(|space| space.id != id && space.storage == storage);
+        if used {
+            return None;
+        }
+        let space = self.space_mut(id)?;
+        if space.storage == storage {
+            return None;
+        }
+        std::mem::replace(&mut space.storage, storage)
+    }
+
+    /// Has a space claim the sites in `typed`, as the user typed them, in
+    /// place of those it claimed. A site that another space claimed is
+    /// this one's alone from now on. Tells what was typed that names no
+    /// site, and is left out.
+    pub fn claim_sites<'a>(
+        &mut self,
+        id: SpaceId,
+        typed: impl IntoIterator<Item = &'a str>,
+    ) -> Vec<String> {
+        if self.private || self.space(id).is_none() {
+            return Vec::new();
+        }
+        let (sites, unread) = sites_claimed(typed);
+        for space in self.spaces.iter_mut().filter(|space| space.id != id) {
+            space.claimed.retain(|site| !sites.contains(site));
+        }
+        if let Some(space) = self.space_mut(id) {
+            space.claimed = sites;
+        }
+        unread
+    }
+
+    /// Has a space claim the site of `url`, after those it claims already,
+    /// and alone: another space that claimed it no longer does. `false`
+    /// when the address has no site to claim.
+    pub fn claim_site_of(&mut self, id: SpaceId, url: &str) -> bool {
+        let Some(site) = space::site_to_claim(url) else {
+            return false;
+        };
+        if self.private || self.space(id).is_none() {
+            return false;
+        }
+        for space in &mut self.spaces {
+            if space.id == id {
+                if !space.claimed.contains(&site) {
+                    space.claimed.push(site.clone());
+                }
+            } else {
+                space.claimed.retain(|claimed| *claimed != site);
+            }
+        }
+        true
+    }
+
+    /// Has a space no longer claim the site of `url`.
+    pub fn release_site_of(&mut self, id: SpaceId, url: &str) {
+        let Some(site) = space::site_to_claim(url) else {
+            return;
+        };
+        if let Some(space) = self.space_mut(id) {
+            space.claimed.retain(|claimed| *claimed != site);
+        }
+    }
+
+    /// The space that claims the site of `url`, if one does.
+    pub fn claimant(&self, url: &str) -> Option<SpaceId> {
+        if self.private {
+            return None;
+        }
+        let host = space::site_to_claim(url)?;
+        let mut best: Option<(usize, SpaceId)> = None;
+        for space in &self.spaces {
+            let closest = space
+                .claimed
+                .iter()
+                .filter_map(|site| space::closeness(site, &host))
+                .max();
+            // The first space wins over those after it that name the site
+            // as closely.
+            if let Some(closeness) = closest
+                && best.is_none_or(|(best, _)| closeness > best)
+            {
+                best = Some((closeness, space.id));
+            }
+        }
+        best.map(|(_, id)| id)
+    }
+
+    /// Opens a tab on `url`, which the browser was given from outside, as
+    /// a link another program opened: in the space that claims its site,
+    /// or else in the space shown. It is the active tab, and its space the
+    /// one shown.
+    pub fn open_claimed(&mut self, url: impl Into<String>) -> TabId {
+        let url = url.into();
+        let Some(at) = self
+            .claimant(&url)
+            .and_then(|space| self.space_index(space))
+        else {
+            return self.open(url, Placement::End, true);
+        };
+        let end = self.spaces[at].tabs.len();
+        let id = self.insert(at, end, url, None, true);
+        self.activate(id);
+        id
+    }
+
+    /// The user typed `url` to go to in the tab `id`. A tab on the new tab
+    /// page, that has been nowhere yet, goes first to the space that claims
+    /// the site of `url`, as a new tab opened there would, and that space is
+    /// shown. Tells the space it went to; `None` when it stays where it is:
+    /// no other space claims the site, the tab is private, pinned, in a
+    /// split or has been somewhere.
+    pub fn send_to_claimant(&mut self, id: TabId, url: &str) -> Option<SpaceId> {
+        let tab = self.tab(id)?;
+        let fresh = tab.built_in() == Some(BuiltIn::NewTab)
+            && !tab.private
+            && !tab.pinned
+            && !tab.can_go_back;
+        if !fresh || self.split_of(id).is_some() || self.peeked_from(id).is_some() {
+            return None;
+        }
+        let to = self.claimant(url)?;
+        if self.space_of(id) == Some(to) {
+            return None;
+        }
+        self.move_to_space(id, to);
+        self.activate(id);
+        Some(to)
     }
 }
 
@@ -3064,5 +3288,178 @@ mod tests {
         assert_eq!(restored.shown_space().name(), "Space 2");
         assert_eq!(restored.active(), None);
         assert!(restored.all_tabs().all(|tab| !tab.is_awake()));
+    }
+
+    #[test]
+    fn a_separate_space_and_its_claimed_sites_are_kept_with_the_session() {
+        let (mut session, spaces, _) = session_of_spaces(&[&["a"], &["b"]]);
+        let storage = StorageId::from_u64(7);
+        assert_eq!(session.set_storage(spaces[1], Some(storage)), None);
+        session.claim_sites(spaces[1], ["github.com", "https://www.Linear.app/team"]);
+        for restored in [
+            Session::restore(session.snapshot()),
+            Session::restore_pinned(session.snapshot()),
+        ] {
+            let work = &restored.spaces()[1];
+            assert_eq!(work.storage(), Some(storage));
+            assert!(work.is_separate());
+            assert_eq!(work.claimed_sites(), ["github.com", "linear.app"]);
+            assert!(!restored.spaces()[0].is_separate());
+        }
+        let written = serde_json::to_string(&session.snapshot()).expect("a session is written");
+        assert!(written.contains(r#""storage":"0000000000000007""#), "{written}");
+        assert!(written.contains(r#""sites":["github.com","linear.app"]"#));
+    }
+
+    #[test]
+    fn a_session_saved_before_separate_spaces_has_none_and_claims_nothing() {
+        let read: SessionSnapshot = serde_json::from_str(
+            r#"{"spaces":[{"name":"Home","tabs":[{"url":"a"}]},
+                {"name":"Work","storage":"not a storage","sites":["github", "example.org"]}]}"#,
+        )
+        .expect("a session is read");
+        let session = Session::restore(read);
+        assert!(session.spaces().iter().all(|space| !space.is_separate()));
+        assert!(session.spaces()[0].claimed_sites().is_empty());
+        // What names no site is left out.
+        assert_eq!(session.spaces()[1].claimed_sites(), ["example.org"]);
+    }
+
+    #[test]
+    fn two_spaces_never_share_a_storage() {
+        let (mut session, spaces, _) = session_of_spaces(&[&["a"], &["b"]]);
+        let storage = StorageId::from_u64(7);
+        session.set_storage(spaces[0], Some(storage));
+        assert_eq!(session.set_storage(spaces[1], Some(storage)), None);
+        assert!(!session.spaces()[1].is_separate());
+        // Nor do they when a file says they do.
+        let mut snapshot = session.snapshot();
+        snapshot.spaces[1].storage = Some(storage);
+        let restored = Session::restore(snapshot);
+        assert_eq!(restored.spaces()[0].storage(), Some(storage));
+        assert_eq!(restored.spaces()[1].storage(), None);
+    }
+
+    #[test]
+    fn the_storage_a_space_leaves_is_told_to_be_deleted() {
+        let (mut session, spaces, _) = session_of_spaces(&[&["a"]]);
+        let (first, second) = (StorageId::from_u64(1), StorageId::from_u64(2));
+        assert_eq!(session.set_storage(spaces[0], Some(first)), None);
+        // Given the one it has, it leaves nothing.
+        assert_eq!(session.set_storage(spaces[0], Some(first)), None);
+        assert_eq!(session.set_storage(spaces[0], Some(second)), Some(first));
+        assert_eq!(session.set_storage(spaces[0], None), Some(second));
+        assert_eq!(session.set_storage(spaces[0], None), None);
+    }
+
+    #[test]
+    fn a_private_session_has_no_separate_space_and_claims_nothing() {
+        let mut session = Session::private(TabIds::new());
+        let only = session.shown_space_id();
+        assert_eq!(session.set_storage(only, Some(StorageId::from_u64(1))), None);
+        assert!(!session.shown_space().is_separate());
+        assert!(!session.claim_site_of(only, "https://example.org/"));
+        session.claim_sites(only, ["example.org"]);
+        assert!(session.shown_space().claimed_sites().is_empty());
+        assert_eq!(session.claimant("https://example.org/"), None);
+    }
+
+    #[test]
+    fn a_site_is_claimed_by_the_space_that_names_it_most_closely_then_by_the_first() {
+        let (mut session, spaces, _) = session_of_spaces(&[&[], &[], &[]]);
+        session.claim_sites(spaces[1], ["google.com"]);
+        session.claim_sites(spaces[2], ["mail.google.com"]);
+        assert_eq!(session.claimant("https://google.com/"), Some(spaces[1]));
+        assert_eq!(session.claimant("https://docs.google.com/a"), Some(spaces[1]));
+        assert_eq!(session.claimant("https://mail.google.com/u/0"), Some(spaces[2]));
+        assert_eq!(session.claimant("https://www.mail.google.com/"), Some(spaces[2]));
+        assert_eq!(session.claimant("https://notgoogle.com/"), None);
+        assert_eq!(session.claimant("about:newtab"), None);
+        // Two spaces that name it alike: the first has it. Only a file
+        // written by hand says so: claiming takes it from the other.
+        let mut snapshot = session.snapshot();
+        snapshot.spaces[2].sites = vec!["google.com".into()];
+        let restored = Session::restore(snapshot);
+        let ids: Vec<SpaceId> = restored.spaces().iter().map(Space::id).collect();
+        assert_eq!(restored.claimant("https://google.com/"), Some(ids[1]));
+    }
+
+    #[test]
+    fn a_site_claimed_by_a_space_is_taken_from_the_others() {
+        let (mut session, spaces, _) = session_of_spaces(&[&[], &[]]);
+        let unread = session.claim_sites(spaces[0], ["github.com", "linear.app", "nonsense", ""]);
+        assert_eq!(unread, ["nonsense", ""]);
+        assert!(session.claim_site_of(spaces[1], "https://github.com/colin"));
+        assert_eq!(session.spaces()[0].claimed_sites(), ["linear.app"]);
+        assert_eq!(session.spaces()[1].claimed_sites(), ["github.com"]);
+        // Claimed twice, it is named once.
+        assert!(session.claim_site_of(spaces[1], "https://www.github.com/"));
+        assert_eq!(session.spaces()[1].claimed_sites(), ["github.com"]);
+        session.claim_sites(spaces[1], ["linear.app", "github.com"]);
+        assert!(session.spaces()[0].claimed_sites().is_empty());
+        session.release_site_of(spaces[1], "https://linear.app/");
+        assert_eq!(session.spaces()[1].claimed_sites(), ["github.com"]);
+        assert!(!session.claim_site_of(spaces[1], "about:settings"));
+    }
+
+    #[test]
+    fn a_link_from_outside_opens_in_the_space_that_claims_its_site() {
+        let (mut session, spaces, tabs) = session_of_spaces(&[&["a"], &["b"]]);
+        session.claim_sites(spaces[1], ["github.com"]);
+        let tab = session.open_claimed("https://github.com/colin");
+        assert_eq!(session.space_of(tab), Some(spaces[1]));
+        assert_eq!(session.shown_space_id(), spaces[1]);
+        assert_eq!(session.active_id(), Some(tab));
+        assert_eq!(urls(&session), ["b", "https://github.com/colin"]);
+        // Another site opens in the space shown.
+        session.activate(tabs[0][0]);
+        let other = session.open_claimed("https://example.org/");
+        assert_eq!(session.space_of(other), Some(spaces[0]));
+        assert_eq!(session.active_id(), Some(other));
+    }
+
+    #[test]
+    fn a_new_tab_sent_to_a_claimed_site_goes_to_the_space_that_claims_it() {
+        let (mut session, spaces, _) = session_of_spaces(&[&["a"], &["b"]]);
+        session.claim_sites(spaces[1], ["github.com"]);
+        let new_tab = session.open(BuiltIn::NewTab.url(), Placement::End, true);
+        assert_eq!(
+            session.send_to_claimant(new_tab, "https://github.com/"),
+            Some(spaces[1])
+        );
+        assert_eq!(session.space_of(new_tab), Some(spaces[1]));
+        assert_eq!(session.shown_space_id(), spaces[1]);
+        assert_eq!(session.active_id(), Some(new_tab));
+        // Already there, it stays.
+        assert_eq!(session.send_to_claimant(new_tab, "https://github.com/"), None);
+    }
+
+    #[test]
+    fn only_a_fresh_tab_of_the_user_goes_to_the_space_that_claims_a_site() {
+        let (mut session, spaces, tabs) = session_of_spaces(&[&["a", "b"], &[]]);
+        session.claim_sites(spaces[1], ["github.com"]);
+        // A tab on a page: what is typed in it is followed there.
+        assert_eq!(session.send_to_claimant(tabs[0][0], "https://github.com/"), None);
+        // A site no space claims.
+        let new_tab = session.open(BuiltIn::NewTab.url(), Placement::End, true);
+        assert_eq!(session.send_to_claimant(new_tab, "https://example.org/"), None);
+        // A private tab is never sent anywhere.
+        let private = session.open_private(BuiltIn::NewTab.url(), Placement::End, true);
+        assert_eq!(session.send_to_claimant(private, "https://github.com/"), None);
+        assert_eq!(session.space_of(private), Some(spaces[0]));
+        // Nor a pinned one.
+        session.pin(new_tab);
+        assert_eq!(session.send_to_claimant(new_tab, "https://github.com/"), None);
+        // Nor one in a split.
+        let split = session.open(BuiltIn::NewTab.url(), Placement::End, true);
+        session.split(tabs[0][1], split);
+        assert_eq!(session.send_to_claimant(split, "https://github.com/"), None);
+    }
+
+    #[test]
+    fn a_private_session_opens_a_claimed_site_among_its_own_tabs() {
+        let mut session = Session::private(TabIds::new());
+        let tab = session.open_claimed("https://github.com/");
+        assert!(session.tab(tab).is_some_and(Tab::is_private));
     }
 }

@@ -45,4 +45,4 @@ pub use keymap::{Chord, KeyChanges, Keyboard, Keymap, NotGivable};
 pub use permissions::Permissions;
 pub use session::{Placement, Session, Space, SpaceId, Tab, TabId, TabIds};
 pub use settings::Settings;
-pub use space::{SpaceColor, SpaceIcon};
+pub use space::{SpaceColor, SpaceIcon, StorageId};
