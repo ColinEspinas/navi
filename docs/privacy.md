@@ -189,3 +189,14 @@ What is not covered, and what it costs:
   keeps no transcript on disk (`--no-session-persistence`). The browser
   keeps the conversation in memory only, until New chat or the window
   closes. There is no telemetry.
+- With an API key instead of Claude Code, the browser sends the same
+  things to Anthropic itself (`api.anthropic.com`), under the user's API
+  account: each request holds the whole conversation so far, the
+  instructions the chat gives Claude and the list of the browser's tools,
+  and the answer streams back. It goes through the browser's network stack
+  with no cookies. Anthropic keeps API requests as its API terms say, which
+  the browser doesn't change. The key is kept by the system, in Windows
+  Credential Manager or the macOS keychain, under the user's account and
+  apart for each profile; it is never written to the profile's files or to
+  the log, and **Remove** in the settings deletes it.
+- Saved prompts are kept in the profile's settings file, as written.

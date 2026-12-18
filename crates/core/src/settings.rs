@@ -121,6 +121,23 @@ pub struct Settings {
     ai_clients: BTreeSet<String>,
     /// How the user likes reader view set.
     pub reader: ReaderLook,
+    /// Whether the chat uses the user's API key, kept by the system, even
+    /// where Claude Code is installed. Without Claude Code it uses the key
+    /// either way.
+    pub chat_with_key: bool,
+    /// The model the chat asks for with the key, by id: the chat's own
+    /// choice when none.
+    pub chat_model: Option<String>,
+    /// The prompts the user saved, offered when they type `/` in the chat.
+    chat_prompts: Vec<SavedPrompt>,
+}
+
+/// A message of the user's, saved to be sent again from the chat: its
+/// name, and what it says.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedPrompt {
+    pub name: String,
+    pub text: String,
 }
 
 impl Default for Settings {
@@ -161,6 +178,9 @@ impl Default for Settings {
             ai_control: false,
             ai_clients: BTreeSet::new(),
             reader: ReaderLook::default(),
+            chat_with_key: false,
+            chat_model: None,
+            chat_prompts: Vec::new(),
         }
     }
 }
@@ -246,6 +266,47 @@ impl Settings {
             self.ai_clients.insert(name.to_string());
         } else {
             self.ai_clients.remove(name);
+        }
+    }
+
+    /// The prompts the user saved for the chat, in the order they saved
+    /// them.
+    pub fn chat_prompts(&self) -> &[SavedPrompt] {
+        &self.chat_prompts
+    }
+
+    /// Saves `text` as a prompt, named from its first words. A prompt that
+    /// says the same is not saved twice. Gives the name it was saved under.
+    pub fn save_chat_prompt(&mut self, text: &str) -> Option<String> {
+        let text = text.trim();
+        if text.is_empty() {
+            return None;
+        }
+        if let Some(saved) = self.chat_prompts.iter().find(|saved| saved.text == text) {
+            return Some(saved.name.clone());
+        }
+        let name = prompt_name(text);
+        self.chat_prompts.push(SavedPrompt {
+            name: name.clone(),
+            text: text.to_string(),
+        });
+        Some(name)
+    }
+
+    /// Names the prompt at `at` anew. An empty name is not taken.
+    pub fn rename_chat_prompt(&mut self, at: usize, name: &str) {
+        let name = name.trim();
+        if let Some(saved) = self.chat_prompts.get_mut(at)
+            && !name.is_empty()
+        {
+            saved.name = name.chars().take(PROMPT_NAME_AT_MOST).collect();
+        }
+    }
+
+    /// Removes the prompt at `at`.
+    pub fn remove_chat_prompt(&mut self, at: usize) {
+        if at < self.chat_prompts.len() {
+            self.chat_prompts.remove(at);
         }
     }
 
@@ -479,6 +540,27 @@ fn layout_id<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String
     })
 }
 
+/// The longest name of a saved prompt, in characters.
+const PROMPT_NAME_AT_MOST: usize = 40;
+/// How many of its first words name a prompt saved.
+const PROMPT_NAME_WORDS: usize = 5;
+
+/// The name a prompt is saved under: its first words, on one line.
+fn prompt_name(text: &str) -> String {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let whole = words.join(" ");
+    let mut name: String = words[..words.len().min(PROMPT_NAME_WORDS)]
+        .join(" ")
+        .chars()
+        .take(PROMPT_NAME_AT_MOST)
+        .collect();
+    if name != whole {
+        name = name.trim_end_matches(['.', ',', ':', ';', ' ']).to_string();
+        name.push('…');
+    }
+    name
+}
+
 /// Which languages sites are told the user reads, and spelling is checked
 /// in: see [`crate::languages`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -552,6 +634,40 @@ mod tests {
             ["fr-FR", "fr", "en-US", "en"]
         );
         assert_eq!(Languages::English.of(&system).told, ["en-US", "en"]);
+    }
+
+    #[test]
+    fn prompts_are_saved_once_named_by_their_first_words() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.save_chat_prompt("  "), None);
+        assert_eq!(
+            settings.save_chat_prompt("Summarize this page in three bullet points, please."),
+            Some("Summarize this page in three…".to_string())
+        );
+        assert_eq!(
+            settings.save_chat_prompt("Translate to French"),
+            Some("Translate to French".to_string())
+        );
+        // The same text again is the prompt already saved.
+        settings.save_chat_prompt("Translate to French");
+        assert_eq!(settings.chat_prompts().len(), 2);
+        settings.rename_chat_prompt(1, "  French ");
+        settings.rename_chat_prompt(1, "");
+        settings.rename_chat_prompt(9, "nothing");
+        assert_eq!(settings.chat_prompts()[1].name, "French");
+        settings.remove_chat_prompt(0);
+        settings.remove_chat_prompt(5);
+        assert_eq!(
+            settings.chat_prompts(),
+            &[SavedPrompt {
+                name: "French".into(),
+                text: "Translate to French".into()
+            }]
+        );
+        // They are kept with the settings.
+        let saved = serde_json::to_string(&settings).expect("JSON");
+        let loaded: Settings = serde_json::from_str(&saved).expect("settings that load");
+        assert_eq!(loaded.chat_prompts(), settings.chat_prompts());
     }
 
     #[test]

@@ -152,6 +152,11 @@ impl Shell {
                 self.keyboard = None;
                 self.handle(Intent::Run(Command::ShowMods), window, cx);
             }
+            ChatEvent::ShowSettings => {
+                self.chat_ui.has_keys = false;
+                self.keyboard = None;
+                self.handle(Intent::Run(Command::OpenSettings), window, cx);
+            }
             ChatEvent::Close => self.close_chat(),
             ChatEvent::Pressed => {
                 if !self.chat_ui.has_keys {

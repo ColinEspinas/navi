@@ -135,6 +135,10 @@ pub enum Op {
         id: FetchId,
         request: crate::Request,
     },
+    Stream {
+        id: FetchId,
+        request: crate::Request,
+    },
     CancelFetch(FetchId),
     SaveDownload(DownloadId, PathBuf),
     CancelDownload(DownloadId),
@@ -167,6 +171,10 @@ struct Fetch {
     /// The most bytes taken of a request's answer, which is told whatever
     /// its status: see [`request`].
     answering: Option<usize>,
+    /// The answer is told in pieces as they arrive, and not kept.
+    streamed: bool,
+    /// How many bytes of a streamed answer arrived.
+    received: usize,
 }
 
 /// The file what is fetched is written to as it arrives.
@@ -1106,7 +1114,8 @@ fn carry_out(op: Op) {
         Op::LookUpNames(lookup) => privacy::look_up_names(&lookup),
         Op::CheckSpellingIn(spelled) => languages::check_spelling_in(&spelled),
         Op::Fetch { id, url, into } => fetch(id, &url, into),
-        Op::Request { id, request } => send_request(id, request),
+        Op::Request { id, request } => send_request(id, request, false),
+        Op::Stream { id, request } => send_request(id, request, true),
         Op::CancelFetch(id) => {
             let request = state(|state| state.fetches.get_mut(&id)?.request.clone());
             if let Some(request) = request {
@@ -1457,8 +1466,8 @@ fn fetch(id: FetchId, url: &str, into: Option<(PathBuf, u64)>) {
 }
 
 /// Sends a request of the application's own, whose answer is told whatever
-/// its status.
-fn send_request(id: FetchId, asked: crate::Request) {
+/// its status: whole, or in pieces as it arrives when `streamed`.
+fn send_request(id: FetchId, asked: crate::Request, streamed: bool) {
     let failed = || send(Event::Answered(id, Err(FetchError::Network)));
     let Some(mut request) = request_create() else {
         return failed();
@@ -1493,6 +1502,7 @@ fn send_request(id: FetchId, asked: crate::Request) {
             id,
             Fetch {
                 answering: Some(asked.limit),
+                streamed,
                 ..Fetch::default()
             },
         )
@@ -1543,10 +1553,18 @@ wrap_urlrequest_client! {
             let bytes = unsafe { std::slice::from_raw_parts(data, data_length) };
             let id = self.id;
             let mut progress = None;
+            let mut piece = false;
             let too_large = state(|state| {
                 let Some(fetch) = state.fetches.get_mut(&id) else {
                     return false;
                 };
+                if fetch.streamed {
+                    fetch.received += bytes.len();
+                    fetch.too_large =
+                        fetch.received > fetch.answering.unwrap_or(FETCH_LIMIT);
+                    piece = !fetch.too_large;
+                    return fetch.too_large;
+                }
                 if let Some(sink) = &mut fetch.sink {
                     let goes_on = sink.take(bytes);
                     progress = sink.progress().filter(|_| goes_on);
@@ -1562,6 +1580,17 @@ wrap_urlrequest_client! {
             });
             if let Some(bytes) = progress {
                 send(Event::Saving(id, bytes));
+            }
+            if piece {
+                let status = request
+                    .as_ref()
+                    .and_then(|request| request.response())
+                    .map_or(0, |response| response.status());
+                send(Event::Received(
+                    id,
+                    u16::try_from(status).unwrap_or(0),
+                    bytes.to_vec(),
+                ));
             }
             if too_large && let Some(request) = request {
                 request.cancel();

@@ -195,6 +195,10 @@ pub enum Event {
     /// What answered a request sent with [`Engine::request`], whatever its
     /// status, or why nothing did.
     Answered(FetchId, Result<Answer, FetchError>),
+    /// A piece of what answers a request sent with [`Engine::stream`], as
+    /// it arrives, with the status the server answered with. Its end is
+    /// told as [`Event::Answered`], with no body.
+    Received(FetchId, u16, Vec<u8>),
     /// This many bytes of what [`Engine::fetch_into`] was asked for are in
     /// its file. Told a few times a second at most, while they arrive.
     Saving(FetchId, u64),
@@ -232,6 +236,12 @@ impl fmt::Debug for Event {
                         .as_ref()
                         .map(|answer| (answer.status, answer.body.len())),
                 )
+                .finish(),
+            Event::Received(id, status, bytes) => f
+                .debug_tuple("Received")
+                .field(id)
+                .field(status)
+                .field(&bytes.len())
                 .finish(),
             Event::Saving(id, bytes) => f.debug_tuple("Saving").field(id).field(bytes).finish(),
             Event::Saved(id, result) => f.debug_tuple("Saved").field(id).field(result).finish(),
@@ -1674,6 +1684,15 @@ impl Engine {
     /// follows no redirect: a redirect is the answer.
     pub fn request(&self, id: FetchId, request: Request) {
         backend::ask(backend::Op::Request { id, request });
+    }
+
+    /// As [`Engine::request`], for an answer that comes in pieces over
+    /// time, as a stream of server-sent events does: each piece is told as
+    /// [`Event::Received`] when it arrives, and is not kept. The end is
+    /// told as [`Event::Answered`], with no body. `limit` counts every
+    /// piece: past it, the request is given up.
+    pub fn stream(&self, id: FetchId, request: Request) {
+        backend::ask(backend::Op::Stream { id, request });
     }
 
     /// Gives up the fetch or the request `id`, if it is still under way:

@@ -1,5 +1,8 @@
 //! Naming a tab in the message being written, with `@`: what is typed after
 //! it picks among the open tabs, and the one chosen goes with the message.
+//! A `/` at its start picks among the prompts the user saved instead.
+
+use browser_core::settings::SavedPrompt;
 
 /// The most tabs offered at once.
 pub const OFFERED_AT_MOST: usize = 6;
@@ -55,9 +58,58 @@ pub fn without(text: &str, at: usize) -> String {
     text[..at].to_string()
 }
 
+/// The `/` that starts `text`, for a saved prompt: what follows it, while
+/// it is one line with nothing else before it.
+pub fn prompt_typing(text: &str) -> Option<&str> {
+    let query = text.strip_prefix('/')?;
+    (!query.contains('\n')).then_some(query)
+}
+
+/// The saved prompts that `query` finds, by their names first, then by
+/// what they say.
+pub fn prompts_matching<'a>(query: &str, prompts: &'a [SavedPrompt]) -> Vec<&'a SavedPrompt> {
+    let query = query.trim().to_lowercase();
+    let (mut first, mut then) = (Vec::new(), Vec::new());
+    for prompt in prompts {
+        if prompt.name.to_lowercase().contains(&query) {
+            first.push(prompt);
+        } else if prompt.text.to_lowercase().contains(&query) {
+            then.push(prompt);
+        }
+    }
+    first.extend(then);
+    first.truncate(OFFERED_AT_MOST);
+    first
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_slash_at_the_start_offers_the_saved_prompts() {
+        assert_eq!(prompt_typing("/sum"), Some("sum"));
+        assert_eq!(prompt_typing("/"), Some(""));
+        assert_eq!(prompt_typing("a /sum"), None);
+        assert_eq!(prompt_typing("/sum\nmore"), None);
+        let prompts = [
+            SavedPrompt {
+                name: "Translate".into(),
+                text: "Translate this page to French".into(),
+            },
+            SavedPrompt {
+                name: "French summary".into(),
+                text: "Summarize it".into(),
+            },
+        ];
+        let found: Vec<&str> = prompts_matching("french", &prompts)
+            .iter()
+            .map(|prompt| prompt.name.as_str())
+            .collect();
+        assert_eq!(found, ["French summary", "Translate"]);
+        assert_eq!(prompts_matching("", &prompts).len(), 2);
+        assert!(prompts_matching("nothing", &prompts).is_empty());
+    }
 
     fn tab(id: u64, title: &str, url: &str) -> TabChoice {
         TabChoice {

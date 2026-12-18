@@ -52,15 +52,24 @@ when a tool is first called, if control is on.
 **Chat with Claude** (Ctrl+E, Cmd+E on a Mac, or the command bar) opens a
 panel on the right of the page. You can drag its edge to make it wider or
 narrower, and double-click the edge to reset the width. The chat runs on
-your own Claude Code, so `claude` has to be installed and signed in. If it
-isn't, the panel links to the install guide. See
+your own Claude Code when `claude` is installed and signed in, or on an
+Anthropic API key of yours (see below). With neither, the panel links to
+the install guide and to the key's setting. See
 [ADR 0002](adr/0002-chat-through-claude-code.md) for how it works and why.
 
-- **Enter** sends and **Escape** gives the keys back to the page. The
-  composer is one line, so Shift+Enter doesn't add a new line yet.
+- **Enter** sends, **Shift+Enter** starts a new line, and **Escape** gives
+  the keys back to the page. The field grows to eight lines, then scrolls.
+  Nothing is sent while an input method is composing.
 - The page in view goes with your message. Its chip above the field turns
-  that off. Type `@` to add other open tabs. Each message shows the tabs
-  that went with it.
+  that off. Type `@` to add other open tabs. The chips stay on one line:
+  long titles are cut short, and past two named tabs a **+N** chip counts
+  the rest. Each message shows the tabs that went with it. When the tab in
+  view is private, the chip says so and the suggestions are hidden.
+- **Saved prompts**: the bookmark under a message you sent saves it as a
+  prompt, named from its first words. Type `/` at the start of the field to
+  pick one; it fills the field. Rename or delete them in **Settings →
+  General → Claude and AI tools**. They are kept with the profile's
+  settings.
 - Tool calls show as short steps, such as "Read the page" or "Clicked
   “Send”". Click a step to see what the browser answered. When there are
   three or more steps in a row, they fold under one line.
@@ -68,8 +77,8 @@ isn't, the panel links to the install guide. See
   in the chat with **Allow** and **Deny**.
 - When Claude writes a mod, the turn ends with a line naming the mod and
   an **Open mods** button. The browser picks the change up within a second.
-- **Stop** ends the turn, and **New chat** starts over with a new Claude
-  Code process.
+- **Stop** ends the turn, and **New chat** starts over with a new
+  conversation.
 
 The chat doesn't need **Allow AI tools to control the browser**: that
 setting is for programs outside the browser. Claude Code is started with
@@ -80,7 +89,30 @@ no transcript of the chat. The chat acts in its own window, and a private
 window has no chat.
 
 To try it on a cheaper model, start the browser with `NAVI_CHAT_MODEL`
-set, for example `NAVI_CHAT_MODEL=haiku`.
+set, for example `NAVI_CHAT_MODEL=haiku`. It names the model on both
+paths.
+
+### With an API key
+
+Without Claude Code, or if you'd rather be billed on an API account, open
+**Settings → General → Claude and AI tools**, paste a key from the
+[Claude Console](https://platform.claude.com/) under **API key** and
+select **Save**. Turn on **Use an API key instead** to use it even where
+Claude Code is installed. **Model** picks Claude Sonnet 5.5 (the default),
+Opus 5.5 or Haiku 5.5.
+
+- The key is kept by the system: Windows Credential Manager (entry
+  "Navi Claude API key"), or the keychain on macOS. It is never written to
+  the profile's files or to the log. **Remove** deletes it.
+- The browser sends the conversation to `api.anthropic.com` itself,
+  through its own network stack (the system's proxy, none of your
+  cookies), and streams the answer into the panel.
+- Claude gets the same tools as `navi mcp` and the chat's `ask_user`. They
+  run in the browser, in the chat's window, exactly as on the Claude Code
+  path; private tabs stay out of reach.
+- Errors are said plainly in the panel: a refused key, a rate limit, no
+  credit left, Anthropic busy or unreachable. If Claude declines a
+  request, the turn ends saying so, and the next message starts afresh.
 
 ## The tools
 
