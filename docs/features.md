@@ -906,6 +906,23 @@ version see the [README](../README.md); for how it is built, see
   deletes. A mod Claude writes is linked to the Mods page. The page in view
   goes with a message unless its chip is turned off, and `@` adds other
   tabs. A private window has no chat. See [ai-tools.md](ai-tools.md#the-chat-in-the-browser).
+- **Claude helpers**, each off until its switch in **Settings → General →
+  Claude helpers** is on, run on the chat's Claude (Claude Code, or the API
+  key), with Claude Haiku, and never for a private tab:
+  - **Tidy tab titles**: a tab whose title is long or noisy ("(3) Inbox —
+    name@example.com — Mailbox") gets a short name of up to 4 words, with a
+    small sparkle beside it. Titles are sent a few at a time, after a page
+    has settled, and an answer is kept in memory for the same title on the
+    same site. A name the user gave is never replaced; **Reset name** brings
+    the title back, and that tab is then left alone. Favorites, peeks and
+    pages of the browser are not renamed.
+  - **Tidy download names**: a finished file whose name says nothing
+    (`IMG_2381.pdf`, `download.pdf`, `3f2a9c…`) is offered a clear name made
+    from the page it came from. The downloads list shows it with **Rename**
+    and **Keep name**; nothing is renamed until **Rename** is pressed.
+  - **Summarize links**: a peek gets a **Summarize** button (and the command
+    "Summarize peek"), which puts three short points about the page at the
+    top of the card. The page's text is taken as reader view takes it.
 
 ## Starting the browser
 

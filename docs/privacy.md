@@ -314,3 +314,19 @@ What is not covered, and what it costs:
   apart for each profile; it is never written to the profile's files or to
   the log, and **Remove** in the settings deletes it.
 - Saved prompts are kept in the profile's settings file, as written.
+- The Claude helpers send nothing until their switch is on, each its own,
+  and never anything from a private tab or window. They go the chat's way
+  (the user's Claude Code, started with no tools, no MCP server and no
+  transcript kept, or the API key), with Claude Haiku, and send only:
+  - **Tidy tab titles**: the titles of tabs with long titles, and each
+    one's site (its host), a few at a time. Not the address's path, not the
+    page.
+  - **Tidy download names**: the file's name, and the title and site of the
+    page it came from, once the file is saved and only if its name says
+    nothing.
+  - **Summarize links**: the peeked page's title, site and readable text
+    (at most 12,000 characters), only when **Summarize** is pressed.
+
+  Each request also holds a short fixed instruction, and nothing of the
+  user's other tabs, history or cookies. The answers stay in memory; a
+  tidied tab name is kept in the session like a name the user gave.
