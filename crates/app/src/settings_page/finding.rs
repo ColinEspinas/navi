@@ -9,7 +9,7 @@
 //! once it is laid out.
 
 use super::Section;
-use browser_core::TabId;
+use browser_core::{Tab, TabId};
 use fndn::IconName;
 use gpui::{
     AnyElement, App, Global, IntoElement as _, ScrollHandle, Styled as _, canvas, point, px,
@@ -51,9 +51,11 @@ impl SettingsScroll {
         self.card.set(Some((tab, card)));
     }
 
-    /// Where the settings in `tab`, on `section`, are scrolled: at the top
-    /// of a section they were not on.
-    pub fn of(&self, tab: TabId, section: Section) -> PageScroll {
+    /// Where the settings in `tab` are scrolled, on the section its address
+    /// names: at the top of a section they were not on.
+    pub fn of(&self, tab: &Tab) -> PageScroll {
+        let section = Section::of_url(tab.url()).unwrap_or_default();
+        let tab = tab.id();
         let mut tabs = self.tabs.borrow_mut();
         let (shown, handle) = tabs
             .entry(tab)

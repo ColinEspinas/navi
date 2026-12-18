@@ -4604,43 +4604,40 @@ impl Render for Shell {
                 waited: None,
             },
             Some((tab, None)) => site_content(tab, notice, !self.pages.has_started(tab.id())),
-            Some((tab, Some(BuiltIn::Settings))) => {
-                let section = Section::of_url(tab.url()).unwrap_or_default();
-                Content::BuiltIn(
-                    SettingsPage::new(
-                        section,
-                        shared.settings(),
-                        shared.mods().mods(),
-                        BlockingReport::of(shared.blocking().read(cx), &clock()),
-                        shared.permissions(),
-                        keymap,
-                        on_intent.clone(),
-                    )
-                    .scroll(self.settings_scroll.of(tab.id(), section))
-                    .base_keymap(shared.base_keymap())
-                    .site_settings(shared.site_settings())
-                    .pages_remembered(shared.history().len())
-                    .stopped_views(shared.mods().stopped_views().clone())
-                    .updates(shared.updating().read(cx).status().clone())
-                    .default_browser(shared.is_default_browser())
-                    .downloads_remembered(shared.downloads().ended())
-                    .translations(crate::settings_page::TranslationReport::of(
-                        shared.translations().read(cx),
-                    ))
-                    .ai_tools(crate::settings_page::AiTools {
-                        setup: crate::agent::setup_line(
-                            shared
-                                .profile()
-                                .is_for_trying()
-                                .then(|| shared.profile().directory()),
-                        ),
-                        connected: shared.agent().connected(),
-                        problem: shared.agent().problem().map(str::to_string),
-                        chat_key: crate::chat::ApiKeyStore::of(shared.profile()),
-                    })
-                    .into_any_element(),
+            Some((tab, Some(BuiltIn::Settings))) => Content::BuiltIn(
+                SettingsPage::new(
+                    Section::of_url(tab.url()).unwrap_or_default(),
+                    shared.settings(),
+                    shared.mods().mods(),
+                    BlockingReport::of(shared.blocking().read(cx), &clock()),
+                    shared.permissions(),
+                    keymap,
+                    on_intent.clone(),
                 )
-            }
+                .scroll(self.settings_scroll.of(tab))
+                .base_keymap(shared.base_keymap())
+                .site_settings(shared.site_settings())
+                .pages_remembered(shared.history().len())
+                .stopped_views(shared.mods().stopped_views().clone())
+                .updates(shared.updating().read(cx).status().clone())
+                .default_browser(shared.is_default_browser())
+                .downloads_remembered(shared.downloads().ended())
+                .translations(crate::settings_page::TranslationReport::of(
+                    shared.translations().read(cx),
+                ))
+                .ai_tools(crate::settings_page::AiTools {
+                    setup: crate::agent::setup_line(
+                        shared
+                            .profile()
+                            .is_for_trying()
+                            .then(|| shared.profile().directory()),
+                    ),
+                    connected: shared.agent().connected(),
+                    problem: shared.agent().problem().map(str::to_string),
+                    chat_key: crate::chat::ApiKeyStore::of(shared.profile()),
+                })
+                .into_any_element(),
+            ),
             Some((_, Some(BuiltIn::History))) => {
                 Content::BuiltIn(self.history_page.clone().into_any_element())
             }
