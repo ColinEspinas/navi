@@ -626,6 +626,9 @@ pub struct Shell {
     /// controls inside the one that has the keys.
     notes_focus: FocusHandle,
     chat_focus: FocusHandle,
+    /// The control of a page the shell draws that had the keys before a
+    /// dialog, a menu or the bar took them.
+    keys_before: Option<FocusHandle>,
     /// The row of the sidebar the keys are on, while the sidebar has them,
     /// and where it was among the rows: see [`crate::sidebar_keys`].
     sidebar_keys: Option<(crate::sidebar_keys::Spot, usize)>,
@@ -914,6 +917,11 @@ impl Shell {
             }
         })
         .detach();
+        // The control that had the keys is no longer drawn, as a page
+        // another tab replaced: they are given anew, or they would go
+        // nowhere.
+        cx.on_focus_lost(window, |shell, window, cx| shell.give_keyboard(window, cx))
+            .detach();
         // The keys leave the permission prompt when something else of the
         // shell's takes them, a press beside it for instance.
         let prompt_focus = cx.focus_handle();
@@ -1048,6 +1056,7 @@ impl Shell {
             sidebar_focus: cx.focus_handle(),
             notes_focus: cx.focus_handle(),
             chat_focus: cx.focus_handle(),
+            keys_before: None,
             sidebar_keys: None,
             sidebar_folded: false,
             compact: compact::Compact::default(),
@@ -3573,6 +3582,18 @@ impl Shell {
 
     fn give_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let owner = self.keyboard_owner();
+        // A dialog, a menu or the bar over a page the shell draws gives the
+        // keys back to the control of the page that had them.
+        if self.keyboard == Some(Keyboard::Shell) {
+            let over = matches!(
+                owner,
+                Keyboard::Dialog | Keyboard::Menu(_) | Keyboard::Bar | Keyboard::Panel
+            );
+            self.keys_before = window
+                .focused(cx)
+                .filter(|focused| over && *focused != self.page_focus)
+                .filter(|focused| self.page_focus.contains(focused, window));
+        }
         match owner {
             Keyboard::Bar => {
                 self.pages.take_keyboard();
@@ -3609,9 +3630,11 @@ impl Shell {
             }
             Keyboard::Shell => {
                 self.pages.take_keyboard();
-                // A control of a page the shell draws keeps them.
+                // A control of a page the shell draws keeps them, or has
+                // them back.
+                let back = self.keys_before.take();
                 if !self.page_focus.contains_focused(window, cx) {
-                    window.focus(&self.focus_handle, cx);
+                    window.focus(back.as_ref().unwrap_or(&self.focus_handle), cx);
                 }
             }
             // A panel takes them itself as it opens, and gives them back
