@@ -43,6 +43,9 @@ pub use invocation::Invocation;
 pub use key_context::KeyContext;
 pub use keymap::{Chord, KeyChanges, Keyboard, Keymap, NotGivable};
 pub use permissions::Permissions;
-pub use session::{Placement, Session, Space, SpaceId, Tab, TabId, TabIds};
+pub use session::{
+    FolderId, NEW_FOLDER, PinnedPlace, PinnedRow, Placement, Session, Space, SpaceId, Tab, TabId,
+    TabIds, place_between,
+};
 pub use settings::Settings;
 pub use space::{SpaceColor, SpaceIcon};
