@@ -28,8 +28,10 @@
 //! the time of a transition (see [`fndn::motion`]).
 //!
 //! The tabs of the window go to sleep once unseen for a while: see
-//! [`sleeping`].
+//! [`sleeping`]. Unseen for longer, they go to the archive: see
+//! [`archiving`].
 
+mod archiving;
 mod layout_views;
 mod sleeping;
 mod split;
@@ -38,6 +40,7 @@ use crate::{
     address_field::{AddressField, BlockerHere, Shown},
     app_links::AppLinks,
     app_menu, appearance,
+    archive_page::{ArchiveAsk, ArchivePage},
     blocking_panel::{self, BlockingPanel},
     browser::{self, Begun, Browser, BrowserEvent, Closing},
     command_bar::{CommandBar, CommandBarEvent, Listing},
@@ -46,6 +49,7 @@ use crate::{
     downloads_page::DownloadsPage,
     downloads_panel::DownloadsButton,
     failed_page::FailedPage,
+    favorites_grid::FavoriteAsk,
     find_bar::{self, FindBar, FindBarEvent, Found},
     history_page::{HistoryPage, HistoryPageEvent},
     keys,
@@ -115,6 +119,7 @@ use std::{
 };
 
 mod agent;
+mod favorites;
 mod folders;
 mod importing;
 mod invoking;
@@ -350,6 +355,10 @@ pub enum Intent {
     ShowSpace(SpaceId),
     /// The user answered the offer to save a password with this number.
     AnswerPasswordOffer(u64, password_prompt::Answer),
+    /// Something about the favorites.
+    Favorite(FavoriteAsk),
+    /// Something about the tabs the archive keeps.
+    Archive(ArchiveAsk),
 }
 
 pub type IntentHandler = Rc<dyn Fn(Intent, &mut Window, &mut App)>;
@@ -463,6 +472,7 @@ pub struct Shell {
     passwords_page: Entity<PasswordsPage>,
     mods_page: Entity<ModsPage>,
     downloads_page: Entity<DownloadsPage>,
+    archive_page: Entity<ArchivePage>,
     /// Links dragged over the window, while they are.
     links_over: Option<LinksOver>,
     /// How many drags of links there were: tells one from the next.
@@ -570,6 +580,8 @@ pub struct Shell {
     save_scheduled: bool,
     /// What the window keeps to put its tabs to sleep.
     sleeping: Sleeping,
+    /// What the window keeps to archive its tabs.
+    archiving: archiving::Archiving,
     /// What the window offers of saved logins over its pages.
     logins: logins::Logins,
     /// The views mods add to the sidebar.
@@ -676,6 +688,7 @@ impl Shell {
                     shell.handle(Intent::ForgetVisited(url.clone()), window, cx)
                 }
                 HistoryPageEvent::Clear => shell.handle(Intent::ClearHistory, window, cx),
+                HistoryPageEvent::ShowArchive => shell.run(Command::ShowArchive, window, cx),
             },
         )
         .detach();
@@ -683,6 +696,7 @@ impl Shell {
         let passwords_page = cx.new(|cx| PasswordsPage::new(passwords, window, cx));
         let mods_page = cx.new(|cx| ModsPage::new(browser.clone(), window, cx));
         let downloads_page = cx.new(|cx| DownloadsPage::new(window, cx));
+        let archive_page = cx.new(|cx| ArchivePage::new(clock(), window, cx));
         // The keys leave the permission prompt when something else of the
         // shell's takes them, a press beside it for instance.
         let prompt_focus = cx.focus_handle();
@@ -791,6 +805,7 @@ impl Shell {
             passwords_page,
             mods_page,
             downloads_page,
+            archive_page,
             links_over: None,
             link_drags: 0,
             downloads_at_quit: DownloadsAtQuit::NotAsked,
@@ -837,6 +852,7 @@ impl Shell {
             window_title: String::new(),
             save_scheduled: false,
             sleeping: Sleeping::default(),
+            archiving: archiving::Archiving::default(),
             logins: logins::Logins::default(),
         };
         if shell.session.active().is_none() || shell.session.is_private() {
@@ -999,6 +1015,12 @@ impl Shell {
                 }
                 self.show(BuiltIn::History);
             }
+            Command::ShowArchive => {
+                if self.tab_on(BuiltIn::Archive).is_none() {
+                    self.archive_page.update(cx, ArchivePage::reset);
+                }
+                self.show(BuiltIn::Archive);
+            }
             // What is closed is what is in view: a peek before the tab it
             // is over.
             Command::CloseTab => match in_view {
@@ -1049,6 +1071,10 @@ impl Shell {
                     (Some(tab), Some(false)) => self.session.pin(tab),
                     _ => {}
                 }
+                self.bar = None;
+            }
+            Command::ToggleFavorite => {
+                self.toggle_favorite();
                 self.bar = None;
             }
             Command::PutTabToSleep => {
@@ -1341,6 +1367,8 @@ impl Shell {
             Intent::AnswerPasswordOffer(number, answer) => {
                 self.answer_password_offer(number, answer, cx)
             }
+            Intent::Favorite(asked) => self.on_favorite(asked),
+            Intent::Archive(asked) => self.on_archive(asked, cx),
         }
         self.settle(window, cx);
     }
@@ -2205,6 +2233,7 @@ impl Shell {
         }
 
         self.follow_sleep(cx);
+        self.follow_archive(cx);
         self.views_follow_window(cx);
         self.schedule_save(cx);
         cx.notify();
@@ -2879,6 +2908,8 @@ impl Shell {
             Action::DuplicateTab => self.duplicate(tab),
             Action::PinTab => self.session.pin(tab),
             Action::UnpinTab => self.session.unpin(tab),
+            Action::AddToFavorites => self.on_favorite(FavoriteAsk::Place(tab, None)),
+            Action::RemoveFromFavorites => self.on_favorite(FavoriteAsk::Remove(tab, None)),
             Action::SleepTab => self.put_tab_to_sleep(tab, cx),
             Action::CloseTab => self.close_tab(tab),
             Action::MoveToSpace(space) => self.session.move_to_space(tab, space),
@@ -3824,6 +3855,22 @@ impl Render for Shell {
                 });
             });
         }
+        // The archive's page shows the archive as it is now.
+        let archive_shown = shown.iter().any(|(tab, _)| {
+            self.session.tab(*tab).and_then(Tab::built_in) == Some(BuiltIn::Archive)
+        });
+        if archive_shown {
+            let archive_page = self.archive_page.clone();
+            let on_intent = on_intent.clone();
+            self.browser.update(cx, |browser, cx| {
+                archive_page.update(cx, |page, cx| {
+                    let revision = (browser.archive_revision(), browser.visits_revision());
+                    let after = browser.settings().archive_tabs_after;
+                    let (archive, icons) = (browser.archive(), browser.icons());
+                    page.show(archive, icons, revision, after, clock(), on_intent, cx);
+                });
+            });
+        }
         // The passwords page changes the settings it is drawn with.
         let passwords_shown = shown.iter().any(|(tab, _)| {
             self.session.tab(*tab).and_then(Tab::built_in) == Some(BuiltIn::Passwords)
@@ -4045,6 +4092,9 @@ impl Render for Shell {
             Some((_, Some(BuiltIn::Downloads))) => {
                 Content::BuiltIn(self.downloads_page.clone().into_any_element())
             }
+            Some((_, Some(BuiltIn::Archive))) => {
+                Content::BuiltIn(self.archive_page.clone().into_any_element())
+            }
             Some((_, Some(BuiltIn::Passwords))) => {
                 Content::BuiltIn(self.passwords_page.clone().into_any_element())
             }
@@ -4087,7 +4137,8 @@ impl Render for Shell {
         };
         let mut faces = TabFace::all(&self.session, shared.icons());
         let spaces = Spaces::of(&self.session);
-        for face in &mut faces {
+        let mut favorite_faces = TabFace::favorites(&self.session, shared.icons());
+        for face in faces.iter_mut().chain(&mut favorite_faces) {
             face.under_menu = menu_open;
         }
         let blocker = in_view.filter(|tab| tab.has_page()).map(|tab| {
@@ -4179,6 +4230,7 @@ impl Render for Shell {
         let strip_faces = crate::sidebar_folders::listed(&faces, &outline);
         let sidebar = frame.sidebar.map(|side| {
             Sidebar::new(faces.clone(), keymap, on_intent.clone())
+                .favorites(favorite_faces.clone())
                 .pinned(outline.clone())
                 .links_over(self.links_over.clone())
                 .spaces(spaces.clone())
@@ -4219,6 +4271,7 @@ impl Render for Shell {
                             keymap,
                             on_intent.clone(),
                         )
+                        .favorites(favorite_faces.clone())
                         .links_over(self.links_over.clone())
                         .spaces(spaces),
                     ),

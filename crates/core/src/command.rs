@@ -27,6 +27,9 @@ pub enum Command {
     DuplicateTab,
     /// Pins the active tab, or unpins it when it is pinned.
     TogglePinned,
+    /// Makes the active tab a favorite, shown in every space, or takes it
+    /// out of the favorites when it is one.
+    ToggleFavorite,
     /// Puts the active tab to sleep: its page closes and gives back what it
     /// held, and loads again when the tab is gone to. The tab after it is
     /// gone to first, or the one before when it is the last. A page that
@@ -66,6 +69,9 @@ pub enum Command {
     OpenSettings,
     /// Shows the pages the user visited.
     ShowHistory,
+    /// Shows the tabs that were closed, by the user or because they went
+    /// unseen, to bring one back.
+    ShowArchive,
     /// Shows the files kept from pages, or puts them away.
     ShowDownloads,
     /// Has the blocker leave the site of the active tab alone, or stop
@@ -144,6 +150,7 @@ impl Command {
         Command::MoveTabLater,
         Command::DuplicateTab,
         Command::TogglePinned,
+        Command::ToggleFavorite,
         Command::PutTabToSleep,
         Command::SplitView,
         Command::UnsplitView,
@@ -178,6 +185,7 @@ impl Command {
         Command::KeepPeek,
         Command::ClosePeek,
         Command::ShowHistory,
+        Command::ShowArchive,
         Command::ShowDownloads,
         Command::ShowAllDownloads,
         Command::FillPassword,
@@ -223,6 +231,7 @@ impl Command {
             Command::MoveTabLater => "Move tab later",
             Command::DuplicateTab => "Duplicate tab",
             Command::TogglePinned => "Pin or unpin tab",
+            Command::ToggleFavorite => "Toggle favorite",
             Command::PutTabToSleep => "Put tab to sleep",
             Command::SplitView => "Split view",
             Command::UnsplitView => "Unsplit view",
@@ -249,6 +258,7 @@ impl Command {
             Command::ShowCommands => "Command palette",
             Command::OpenSettings => "Settings",
             Command::ShowHistory => "History",
+            Command::ShowArchive => "Archived tabs",
             Command::ShowDownloads => "Downloads",
             Command::ToggleBlocking => "Toggle blocking on this site",
             Command::ShowBlocking => "Show what's blocked",

@@ -35,6 +35,8 @@ pub enum HistoryPageEvent {
     Forget(String),
     /// Forget every page.
     Clear,
+    /// Show the tabs the archive keeps.
+    ShowArchive,
 }
 
 pub struct HistoryPage {
@@ -145,19 +147,30 @@ impl Render for HistoryPage {
         let page = cx.weak_entity();
         let remembered = self.history.len();
 
-        let header = PageHeader::new("History").action(
-            Button::new("clear-history")
-                .icon(IconName::Trash)
-                .label("Clear history")
-                .size(ButtonSize::Sm)
-                .shape(Shape::Rounded)
-                .variant(ButtonVariant::Secondary)
-                .disabled(remembered == 0)
-                .on_click(cx.listener(|page, _, _, cx| {
-                    page.confirming = true;
-                    cx.notify();
-                })),
-        );
+        let header = PageHeader::new("History")
+            // The tabs that were closed are found with the pages visited.
+            .action(
+                Button::new("show-archive")
+                    .icon(IconName::Stack)
+                    .label("Archived tabs")
+                    .size(ButtonSize::Sm)
+                    .shape(Shape::Rounded)
+                    .variant(ButtonVariant::Ghost)
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(HistoryPageEvent::ShowArchive))),
+            )
+            .action(
+                Button::new("clear-history")
+                    .icon(IconName::Trash)
+                    .label("Clear history")
+                    .size(ButtonSize::Sm)
+                    .shape(Shape::Rounded)
+                    .variant(ButtonVariant::Secondary)
+                    .disabled(remembered == 0)
+                    .on_click(cx.listener(|page, _, _, cx| {
+                        page.confirming = true;
+                        cx.notify();
+                    })),
+            );
 
         let period = Period::ALL
             .iter()

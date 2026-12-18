@@ -171,6 +171,7 @@ pub struct Imported {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Counts {
     pub spaces: usize,
+    pub favorites: usize,
     pub tabs: usize,
     pub pages: usize,
 }
@@ -185,6 +186,9 @@ impl Counts {
         let mut parts = Vec::new();
         if self.spaces > 0 {
             parts.push(plural(self.spaces, "space", "spaces"));
+        }
+        if self.favorites > 0 {
+            parts.push(plural(self.favorites, "favorite", "favorites"));
         }
         if self.tabs > 0 {
             parts.push(plural(self.tabs, "pinned tab", "pinned tabs"));
@@ -239,13 +243,21 @@ pub fn read(profile: &Profile, bring: Bring) -> Result<Imported> {
     Ok(imported)
 }
 
-/// What favorites become: a folder of their own.
-const FAVORITES: &str = "Favorites";
+/// The addresses of the tabs `trees` hold, each with its title, in order:
+/// what the folders they are in say is let go.
+fn addresses_in(trees: Vec<PinnedTree>, into: &mut Vec<(String, String)>) {
+    for tree in trees {
+        match tree {
+            PinnedTree::Tab { url, title } => into.push((url, title)),
+            PinnedTree::Folder { entries, .. } => addresses_in(entries, into),
+        }
+    }
+}
 
 /// Adds what was imported to `session` and `history`. Each space imported
-/// is a new space, its favorites a folder at the top of the first of them;
-/// bookmarks go to the end of the pinned tabs of `into`, a folder for each
-/// place they were kept in.
+/// is a new space; the favorites are favorites, after those the session
+/// has, an address it has one at already left out; bookmarks go to the end
+/// of the pinned tabs of `into`, a folder for each place they were kept in.
 pub fn take_in(
     imported: Imported,
     session: &mut Session,
@@ -254,33 +266,17 @@ pub fn take_in(
     now: u64,
 ) -> Counts {
     let mut counts = Counts::default();
-    let mut first_space = None;
     for space in imported.spaces {
         let icon = space.icon.unwrap_or_else(|| session.icon_for_new_space());
         let Some(id) = session.add_space(space.name, icon, space.color) else {
             break;
         };
         counts.spaces += 1;
-        if first_space.is_none() {
-            first_space = Some(id);
-            if !imported.favorites.is_empty() {
-                let favorites = PinnedTree::Folder {
-                    name: FAVORITES.to_string(),
-                    entries: imported.favorites.clone(),
-                };
-                counts.tabs += session.pin_trees(id, vec![favorites]);
-            }
-        }
         counts.tabs += session.pin_trees(id, space.pinned);
     }
-    // Favorites with no space to go in go where the bookmarks do.
-    if first_space.is_none() && !imported.favorites.is_empty() {
-        let favorites = PinnedTree::Folder {
-            name: FAVORITES.to_string(),
-            entries: imported.favorites,
-        };
-        counts.tabs += session.pin_trees(into, vec![favorites]);
-    }
+    let mut favorites = Vec::new();
+    addresses_in(imported.favorites, &mut favorites);
+    counts.favorites += session.add_favorite_addresses(favorites);
     counts.tabs += session.pin_trees(into, imported.bookmarks);
     counts.pages = history.take_in(imported.history, now);
     counts
@@ -328,7 +324,8 @@ mod tests {
             counts,
             Counts {
                 spaces: 1,
-                tabs: 4,
+                favorites: 1,
+                tabs: 3,
                 pages: 1
             }
         );
@@ -336,7 +333,11 @@ mod tests {
         let work = &session.spaces()[1];
         assert_eq!((work.name(), work.icon()), ("Work", SpaceIcon::Code));
         let urls: Vec<&str> = work.tabs().iter().map(|tab| tab.url()).collect();
-        assert_eq!(urls, ["https://fav.example/", "https://a.example/"]);
+        assert_eq!(urls, ["https://a.example/"]);
+        // Arc's favorites are favorites, of every space.
+        let favorites: Vec<&str> = session.favorites().iter().map(|tab| tab.url()).collect();
+        assert_eq!(favorites, ["https://fav.example/"]);
+        assert!(!session.favorites()[0].is_awake());
         // The space shown has its tab still, after the bookmarks.
         assert_eq!(session.tabs().len(), 3);
         assert_eq!(session.tabs()[2].url(), "https://kept.example/");
@@ -344,9 +345,38 @@ mod tests {
     }
 
     #[test]
+    fn favorites_imported_again_are_not_doubled_and_folders_of_them_are_let_go() {
+        let mut session = Session::new();
+        let into = session.shown_space_id();
+        let mut history = History::new();
+        let imported = || Imported {
+            favorites: vec![
+                tab("https://fav.example/"),
+                PinnedTree::Folder {
+                    name: "Inside".into(),
+                    entries: vec![tab("https://inside.example/")],
+                },
+            ],
+            ..Imported::default()
+        };
+        let first = take_in(imported(), &mut session, into, &mut history, 0);
+        assert_eq!(first.favorites, 2);
+        let again = take_in(imported(), &mut session, into, &mut history, 0);
+        assert_eq!(again.favorites, 0);
+        let favorites: Vec<&str> = session.favorites().iter().map(|tab| tab.url()).collect();
+        assert_eq!(
+            favorites,
+            ["https://fav.example/", "https://inside.example/"]
+        );
+        // No folder was made for them.
+        assert!(session.pinned_rows().is_empty());
+    }
+
+    #[test]
     fn the_counts_say_what_came_in_few_words() {
         let counts = |spaces, tabs, pages| Counts {
             spaces,
+            favorites: 0,
             tabs,
             pages,
         };
@@ -359,6 +389,14 @@ mod tests {
         assert_eq!(
             counts(1, 3, 120).told(),
             "Imported 1 space, 3 pinned tabs and 120 pages of history"
+        );
+        let with_favorites = Counts {
+            favorites: 4,
+            ..counts(1, 3, 0)
+        };
+        assert_eq!(
+            with_favorites.told(),
+            "Imported 1 space, 4 favorites and 3 pinned tabs"
         );
     }
 }

@@ -30,6 +30,7 @@ use crate::{
 use browser_core::{
     Command, Keymap, Permissions, Settings,
     address::{Search, SearchEngine},
+    archive::ArchiveAfter,
     blocking::{Category, Region, SiteRule},
     calendar::Clock,
     dns::{DnsServer, SecureDns},
@@ -383,6 +384,19 @@ impl SettingsPage {
             .on_change(
                 self.change(|settings, choice| settings.sleep_tabs_after = SleepAfter::ALL[choice]),
             );
+        let archive = ArchiveAfter::ALL
+            .iter()
+            .fold(
+                Select::new(
+                    "archive-tabs-after",
+                    position(&ArchiveAfter::ALL, self.settings.archive_tabs_after),
+                    px(SELECT_WIDTH),
+                ),
+                |select, after| select.option(after.label()),
+            )
+            .on_change(self.change(|settings, choice| {
+                settings.archive_tabs_after = ArchiveAfter::ALL[choice]
+            }));
         vec![
             card(
                 Group::new().title("Startup"),
@@ -399,12 +413,20 @@ impl SettingsPage {
             ),
             card(
                 Group::new().title("Tabs"),
-                vec![SettingRow::new(
-                    "Put tabs to sleep",
-                    "Unload tabs you haven't used for this long. Tabs playing sound, \
-                     downloading or holding typed text stay loaded.",
-                    sleep,
-                )],
+                vec![
+                    SettingRow::new(
+                        "Put tabs to sleep",
+                        "Unload tabs you haven't used for this long. Tabs playing sound, \
+                         downloading or holding typed text stay loaded.",
+                        sleep,
+                    ),
+                    SettingRow::new(
+                        "Archive tabs after",
+                        "Close tabs you haven't used for this long. Find them in Archived \
+                         tabs. Pinned tabs and favorites stay.",
+                        archive,
+                    ),
+                ],
             ),
             card(
                 Group::new().title("Search"),

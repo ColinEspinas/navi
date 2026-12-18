@@ -15,6 +15,9 @@
 //! kind, as [`tab_drag`](crate::tab_drag) has it: the others make room where
 //! it would land.
 //!
+//! The favorites stand over the tabs, the same in every space: see
+//! [`favorites_grid`].
+//!
 //! What it holds, and in which order, is the window's layout's: see
 //! [`Block`]. The row that opens a tab directly after the tabs is the last
 //! row of their list, and scrolls with it.
@@ -28,6 +31,7 @@ use crate::{
     address_field::AddressField,
     context_menu,
     downloads_panel::DownloadsButton,
+    favorites_grid,
     link_drop::{self, LinksOver},
     mod_view::ModViews,
     navigation::{self, NavButtons, shortcut},
@@ -110,6 +114,8 @@ pub struct Sidebar {
     /// The button of a version that is ready, after the downloads.
     update: Option<UpdateButton>,
     tabs: Vec<TabFace>,
+    /// The favorites, over the tabs of every space.
+    favorites: Vec<TabFace>,
     /// The outline of the pinned tabs, with their folders.
     pinned: Option<Pinned>,
     /// Links dragged over the window, which land among the tabs.
@@ -266,6 +272,7 @@ impl Sidebar {
             downloads: None,
             update: None,
             tabs,
+            favorites: Vec::new(),
             pinned: None,
             links_over: None,
             toggle: shortcut(keymap, Command::ToggleSidebar),
@@ -358,6 +365,12 @@ impl Sidebar {
         self
     }
 
+    /// The favorites, shown over the tabs: see [`crate::favorites_grid`].
+    pub fn favorites(mut self, favorites: Vec<TabFace>) -> Self {
+        self.favorites = favorites;
+        self
+    }
+
     pub fn links_over(mut self, links: Option<LinksOver>) -> Self {
         self.links_over = links;
         self
@@ -384,6 +397,7 @@ impl RenderOnce for Sidebar {
             downloads,
             update,
             tabs,
+            favorites,
             pinned,
             links_over,
             toggle,
@@ -708,6 +722,15 @@ impl RenderOnce for Sidebar {
             ),
         );
 
+        let mut favorites = favorites_grid::grid(
+            favorites,
+            fold.width() - 2. * PADDING,
+            folded,
+            on_intent.clone(),
+            window,
+            cx,
+        );
+
         // Each part where the layout places it, once.
         let mut tools = Some(tools.into_any_element());
         let mut field = field.map(IntoElement::into_any_element);
@@ -718,7 +741,11 @@ impl RenderOnce for Sidebar {
             let part = match block {
                 Block::Toolbar => tools.take(),
                 Block::Address => field.take(),
-                Block::Tabs => list.take(),
+                // The favorites come first: they are of every space.
+                Block::Tabs => {
+                    placed.extend(favorites.take());
+                    list.take()
+                }
                 Block::NewTab => new_tab_row.take().map(|row| {
                     GlideList::new("new-tab-alone", px(ROW_HEIGHT))
                         .radius(px(ROW_RADIUS))

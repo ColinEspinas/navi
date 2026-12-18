@@ -86,6 +86,29 @@ impl Clock {
         self.local(self.now).div_euclid(DAY)
     }
 
+    /// The day `time` fell on where the user is, counted as
+    /// [`Clock::today`] counts.
+    pub fn day_of(&self, time: Timestamp) -> i64 {
+        self.local(time).div_euclid(DAY)
+    }
+
+    /// The hour `time` was at where the user is: "09:05".
+    pub fn hour_of(&self, time: Timestamp) -> String {
+        let local = self.local(time);
+        let (hour, minute) = (local.rem_euclid(DAY) / 3600, local.rem_euclid(3600) / 60);
+        format!("{hour:02}:{minute:02}")
+    }
+
+    /// A day counted as [`Clock::today`] counts, in words: "Today",
+    /// "Yesterday", or its date.
+    pub fn day_name(&self, day: i64) -> String {
+        match self.today() - day {
+            0 => "Today".to_string(),
+            1 => "Yesterday".to_string(),
+            _ => self.date(day),
+        }
+    }
+
     /// The date of a day counted as [`Clock::today`] counts: "17 Dec", with
     /// its year when that is not this one.
     pub fn date(&self, day: i64) -> String {
@@ -145,6 +168,25 @@ mod tests {
             now: NOW,
             utc_offset: 0,
         }
+    }
+
+    #[test]
+    fn a_day_is_named_and_an_hour_told_where_the_user_is() {
+        let today = clock().today();
+        assert_eq!(clock().day_of(NOW - HOUR), today);
+        assert_eq!(clock().day_name(today), "Today");
+        assert_eq!(
+            clock().day_name(clock().day_of(NOW - 24 * HOUR)),
+            "Yesterday"
+        );
+        assert_eq!(clock().day_name(today - 3), "13 Dec");
+        assert_eq!(clock().hour_of(NOW), "21:30");
+        let tokyo = Clock {
+            now: NOW,
+            utc_offset: 9 * 3600,
+        };
+        assert_eq!(tokyo.hour_of(NOW), "06:30");
+        assert_eq!(tokyo.day_of(NOW), today + 1);
     }
 
     #[test]

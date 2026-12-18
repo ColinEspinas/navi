@@ -3,6 +3,7 @@
 //! Settings are kept in the profile. A setting missing from the saved file
 //! takes its default, so a file written by an older version still loads.
 
+use crate::archive::ArchiveAfter;
 use crate::dns::SecureDns;
 use crate::layouts::{self, Arranged, OptionValue, OptionValues, WindowLayout};
 use crate::mods::{Mods, Switched};
@@ -28,6 +29,12 @@ pub struct Settings {
     pub motion: Motion,
     /// How long an awake tab may go unseen before it is put to sleep.
     pub sleep_tabs_after: SleepAfter,
+    /// How long a tab may go unseen before it is closed and kept in the
+    /// archive. A new profile has a week; one from before there was an
+    /// archive has never, so that no tab it kept goes without the user
+    /// asking.
+    #[serde(default = "ArchiveAfter::for_existing_profiles")]
+    pub archive_tabs_after: ArchiveAfter,
     /// The bang of the engine a plain search goes to.
     search: String,
     /// Whether that engine is asked what it suggests for what is typed in
@@ -110,6 +117,7 @@ impl Default for Settings {
             theme: None,
             motion: Motion::default(),
             sleep_tabs_after: SleepAfter::default(),
+            archive_tabs_after: ArchiveAfter::default(),
             search: "ddg".to_string(),
             mods_off: BTreeSet::new(),
             mods_on: BTreeSet::new(),
@@ -537,9 +545,22 @@ mod tests {
             settings,
             Settings {
                 appearance: Appearance::Dark,
+                // A profile from before the archive keeps its tabs.
+                archive_tabs_after: ArchiveAfter::Never,
                 ..Settings::default()
             }
         );
+    }
+
+    #[test]
+    fn a_new_profile_archives_its_tabs_after_a_week_and_an_older_one_never() {
+        assert_eq!(Settings::default().archive_tabs_after, ArchiveAfter::AWeek);
+        let older: Settings = serde_json::from_str("{}").expect("settings that load");
+        assert_eq!(older.archive_tabs_after, ArchiveAfter::Never);
+        // Once saved, the choice is the user's whatever it is.
+        let written = serde_json::to_string(&Settings::default()).expect("written");
+        let read: Settings = serde_json::from_str(&written).expect("read");
+        assert_eq!(read.archive_tabs_after, ArchiveAfter::AWeek);
     }
 
     #[test]

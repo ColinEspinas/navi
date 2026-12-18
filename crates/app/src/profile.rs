@@ -146,6 +146,15 @@ impl Profile {
         self.save("history.json", history);
     }
 
+    /// The tabs kept since they were closed, or none.
+    pub fn load_archive(&self) -> browser_core::archive::Archive {
+        self.load("archive.json").unwrap_or_default()
+    }
+
+    pub fn save_archive(&self, archive: &browser_core::archive::Archive) {
+        self.save("archive.json", archive);
+    }
+
     /// What the user decided about what sites may do, or nothing.
     pub fn load_permissions(&self) -> Permissions {
         self.load("permissions.json").unwrap_or_default()

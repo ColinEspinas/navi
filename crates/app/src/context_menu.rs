@@ -65,6 +65,11 @@ pub enum Action {
     PinTab,
     /// Unpins the tab: it goes before the tabs that are not pinned.
     UnpinTab,
+    /// Makes the tab a favorite, shown in every space.
+    AddToFavorites,
+    /// Takes the favorite out of the favorites: it becomes a tab of the
+    /// space shown.
+    RemoveFromFavorites,
     /// Puts the tab to sleep: its page closes until it is gone to again.
     SleepTab,
     CloseTab,
