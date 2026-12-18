@@ -207,7 +207,11 @@ mod tests {
     #[test]
     fn a_request_has_a_method_of_the_web_and_a_body_only_where_one_goes() {
         assert!(request("POST", &[("Content-Type", "application/json")], Some("{}")).is_ok());
-        assert!(request("FLY", &[], None).expect_err("refused").contains("method"));
+        assert!(
+            request("FLY", &[], None)
+                .expect_err("refused")
+                .contains("method")
+        );
         assert!(
             request("GET", &[], Some("x"))
                 .expect_err("refused")
