@@ -1256,8 +1256,9 @@ impl Session {
         if let Some(tab) = self.tab_mut(id)
             && let Some(pin) = tab.pinned.clone()
         {
+            // What was unread when it was pinned says nothing of now.
+            tab.title = crate::unread::unmarked(&pin.title, address::site_of(&pin.url));
             tab.url = pin.url;
-            tab.title = pin.title;
         }
         let left = &self.spaces[space];
         if left.active != Some(id) {
@@ -3197,6 +3198,19 @@ mod tests {
         assert_eq!(active_url(&session), Some("c"));
         // Nothing was closed to reopen.
         assert!(!session.can_reopen());
+    }
+
+    #[test]
+    fn a_closed_pinned_tab_forgets_what_was_unread_when_it_was_pinned() {
+        let (mut session, ids) = session_of(&["a"]);
+        session.update(ids[0], PageUpdate::Title("(3) Inbox".into()));
+        session.pin(ids[0]);
+        session.update(ids[0], PageUpdate::Title("(5) Inbox".into()));
+        // Asleep, it keeps the count its page last told.
+        session.put_to_sleep(ids[0]);
+        assert_eq!(session.tab(ids[0]).map(Tab::title), Some("(5) Inbox"));
+        session.close(ids[0]);
+        assert_eq!(session.tab(ids[0]).map(Tab::title), Some("Inbox"));
     }
 
     #[test]

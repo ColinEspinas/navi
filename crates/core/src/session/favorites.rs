@@ -142,8 +142,10 @@ impl Session {
         if let Some(tab) = self.tab_mut(id)
             && let Some(pin) = tab.pinned.clone()
         {
+            // What was unread when it was made a favorite says nothing of
+            // now.
+            tab.title = crate::unread::unmarked(&pin.title, crate::address::site_of(&pin.url));
             tab.url = pin.url;
-            tab.title = pin.title;
         }
         self.let_go_of_favorite(id, false);
     }

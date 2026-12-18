@@ -52,6 +52,7 @@ pub mod tab_selection;
 pub mod themes;
 pub mod tracking;
 pub mod translation;
+pub mod unread;
 pub mod web_apps;
 pub mod web_panels;
 pub mod whats_new;
