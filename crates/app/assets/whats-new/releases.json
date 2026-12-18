@@ -30,11 +30,6 @@
           "image": ""
         },
         {
-          "title": "Ctrl+Z reopens a tab",
-          "line": "Outside a page or a text field, undo brings back the tab you closed last.",
-          "image": ""
-        },
-        {
           "title": "Move a split to a space",
           "line": "Moving a tab of a split asks whether the whole split goes with it.",
           "image": ""

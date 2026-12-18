@@ -209,8 +209,9 @@ impl Shell {
                 .size(EmptyStateSize::Block)
                 .into_any_element(),
         };
-        built_in_page::column(
+        built_in_page::column_scrolled(
             "mod-page",
+            self.mod_page_scroll.clone(),
             vec![PageHeader::new(title).into_any_element(), body],
         )
         .into_any_element()

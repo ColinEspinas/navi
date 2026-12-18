@@ -465,7 +465,6 @@ impl Keymap {
         let mut keymap = Self::default();
         keymap.bind_all(MAC_KEYS);
         keymap.bind_places(Keyboard::Mac);
-        keymap.undo_reopens(Keyboard::Mac);
         // The same chords as at another keyboard, as a Mac has them.
         keymap.page_first = [
             "cmd-s",
@@ -499,7 +498,6 @@ impl Keymap {
         let mut keymap = Self::default();
         keymap.bind_all(PC_KEYS);
         keymap.bind_places(Keyboard::Pc);
-        keymap.undo_reopens(Keyboard::Pc);
         keymap.page_first = vec![
             Chord::new("s", true, false, false),
             Chord::new("down", false, true, true),
@@ -540,21 +538,6 @@ impl Keymap {
                 Keyboard::Pc => Chord::new(digit, false, false, true),
             };
             self.bind(chord, Invocation::ShowSpace(position));
-        }
-    }
-
-    /// Undo, where no text is edited, brings back the tab closed last, as
-    /// in a text editor (the Search browser does so). It is a second chord of
-    /// the command, after the one shown. A page keeps it, for its fields
-    /// and its own undo: it runs nothing while a page has the keys, nor
-    /// while the command bar does, and so is never taken from a page. The
-    /// shell leaves it to a text field of its own that has the keys (see
-    /// [`Chord::edits_text`]).
-    fn undo_reopens(&mut self, keyboard: Keyboard) {
-        let undo = Chord::primary("z", keyboard);
-        self.bind(undo.clone(), Command::ReopenClosedTab);
-        for context in [KeyContext::Page, KeyContext::CommandBar] {
-            self.rebind_in(context, undo.clone(), None);
         }
     }
 
@@ -1520,17 +1503,14 @@ mod tests {
             for (text, _) in keys {
                 assert!(seen.insert(chord(text)), "{text} is bound twice");
             }
-            // Eight tabs and nine spaces by their place, and undo, which
-            // reopens a tab.
+            // Eight tabs and nine spaces by their place.
             assert_eq!(
                 keymap.chords().count(),
-                keys.len() + 9 + usize::from(PLACED_SPACES)
+                keys.len() + 8 + usize::from(PLACED_SPACES)
             );
-            let undo = Chord::primary("z", keyboard);
             for chord in keymap.chords() {
-                // Escape closes a peek, as it closes anything a page opens;
-                // undo is left to a page and to a text field.
-                if chord.written() != "escape" && *chord != undo {
+                // Escape closes a peek, as it closes anything a page opens.
+                if chord.written() != "escape" {
                     assert_eq!(chord.givable(keyboard), Ok(()), "{chord:?}");
                 }
             }
@@ -1538,32 +1518,6 @@ mod tests {
             for first in &keymap.page_first {
                 assert!(keymap.command_for(first).is_some(), "{first:?}");
             }
-        }
-    }
-
-    #[test]
-    fn undo_reopens_a_tab_outside_a_page_and_a_page_keeps_it() {
-        for (keyboard, text, shown) in [
-            (Keyboard::Pc, "ctrl-z", "ctrl-shift-t"),
-            (Keyboard::Mac, "cmd-z", "cmd-shift-t"),
-        ] {
-            let keymap = Keymap::standard_for(keyboard);
-            let undo = chord(text);
-            assert!(undo.edits_text(keyboard));
-            let reopen = Invocation::from(Command::ReopenClosedTab);
-            assert_eq!(keymap.action_for(&undo, &[]), Some(&reopen));
-            assert_eq!(keymap.action_for(&undo, &[KeyContext::Peek]), Some(&reopen));
-            // A page, and the command bar's field, undo with it.
-            for context in [KeyContext::Page, KeyContext::CommandBar] {
-                assert_eq!(keymap.action_for(&undo, &[context]), None, "{context:?}");
-            }
-            assert!(keymap.reserved().all(|reserved| *reserved != undo));
-            assert!(keymap.page_first().all(|first| *first != undo));
-            // The chord shown beside the command is still the browsers'.
-            assert_eq!(
-                keymap.chord_for(Command::ReopenClosedTab),
-                Some(&chord(shown))
-            );
         }
     }
 
@@ -1624,12 +1578,10 @@ mod tests {
         ] {
             assert_eq!(keymap.command_for(&chord(text)), None, "{text} is taken");
         }
-        // Undo reopens a tab only where no page has the keys (see
-        // `undo_reopens`): a page keeps it.
         assert_eq!(
-            keymap.action_for(&chord("ctrl-z"), &[KeyContext::Page]),
+            keymap.command_for(&chord("ctrl-z")),
             None,
-            "ctrl-z is taken from a page"
+            "ctrl-z is taken"
         );
     }
 
@@ -1773,10 +1725,9 @@ mod tests {
                 .reserved()
                 .any(|reserved| *reserved == chord("ctrl-t"))
         );
-        // Every chord is one or the other, but undo, which a page keeps
-        // and never gives back.
+        // Every chord is one or the other.
         assert_eq!(
-            keymap.reserved().count() + keymap.page_first().count() + 1,
+            keymap.reserved().count() + keymap.page_first().count(),
             keymap.chords().count()
         );
     }

@@ -98,7 +98,7 @@ impl WhatsNewPage {
 }
 
 impl RenderOnce for WhatsNewPage {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let header = PageHeader::new("What's new").description(format!(
             "You're on version {}.",
             updater::Version::current()
@@ -124,7 +124,7 @@ impl RenderOnce for WhatsNewPage {
                 }
             }
         }
-        built_in_page::column("whats-new-page", children)
+        built_in_page::column(window, cx, "whats-new-page", children)
     }
 }
 

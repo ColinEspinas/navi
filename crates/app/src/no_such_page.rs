@@ -55,7 +55,7 @@ fn addresses(page: BuiltIn) -> String {
 }
 
 impl RenderOnce for NoSuchPage {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let message = Card::new().child(
             CardBody::new().child(
                 EmptyState::new("No such page")
@@ -85,6 +85,8 @@ impl RenderOnce for NoSuchPage {
             })
             .collect();
         built_in_page::column(
+            window,
+            cx,
             "no-such-page",
             vec![
                 message.into_any_element(),

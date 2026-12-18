@@ -788,7 +788,7 @@ fn card_of(values: &[String]) -> Result<Card, &'static str> {
 }
 
 impl Render for AutofillPage {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.weak_entity();
         let colors = cx.theme().colors();
         let (standing, failed) = self.standing(cx);
@@ -840,7 +840,7 @@ impl Render for AutofillPage {
             }
         }
         children.extend(self.dialogs(&view).map(IntoElement::into_any_element));
-        built_in_page::column("autofill-page", children)
+        built_in_page::column(window, cx, "autofill-page", children)
     }
 }
 

@@ -742,6 +742,8 @@ pub struct Shell {
     menu: Option<Menu>,
     /// The menu last shown, kept while it leaves.
     menu_last: Option<Menu>,
+    /// Where the page a mod shows is scrolled to.
+    mod_page_scroll: gpui::ScrollHandle,
     /// The system shows the menu that is open, where it has menus of its
     /// own: the shell draws none and waits for what is chosen in it.
     menu_with_system: bool,
@@ -1159,6 +1161,7 @@ impl Shell {
             asking_settled: false,
             menu: None,
             menu_last: None,
+            mod_page_scroll: gpui::ScrollHandle::new(),
             menu_with_system: false,
             menu_focus: cx.focus_handle(),
             prompt_focus,
@@ -4502,7 +4505,7 @@ impl Shell {
     /// Whether the keys that edit text are for what has the keys: a text
     /// field of the shell, or a page, which undoes and pastes as it
     /// pleases. Only elsewhere (the sidebar, a button, nothing in
-    /// particular) do they run a command, as undo reopens a tab.
+    /// particular) may they run a command.
     fn edits_text_here(&self, window: &Window) -> bool {
         fndn::editing_text(window) || matches!(self.keyboard, Some(Keyboard::Page(_)))
     }

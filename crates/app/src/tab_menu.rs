@@ -242,7 +242,7 @@ pub fn wakefulness(tab: &Tab, kept_awake: bool) -> Option<Item> {
     let url = tab.url();
     let web = url.starts_with("https://") || url.starts_with("http://");
     (web && tab.built_in().is_none() && !tab.is_private()).then(|| match kept_awake {
-        true => Item::new("Let it sleep", Action::KeepAwake(false)),
+        true => Item::new("Stop keeping awake", Action::KeepAwake(false)),
         false => Item::new("Keep awake", Action::KeepAwake(true)),
     })
 }
@@ -458,7 +458,7 @@ mod tests {
         );
         assert_eq!(
             item(tabs[0], true),
-            Some(("Let it sleep".to_string(), Action::KeepAwake(false)))
+            Some(("Stop keeping awake".to_string(), Action::KeepAwake(false)))
         );
         // A built-in page has no site; a private tab keeps none.
         assert_eq!(item(tabs[1], false), None);

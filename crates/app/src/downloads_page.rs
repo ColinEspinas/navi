@@ -158,6 +158,8 @@ impl DownloadsPage {
                 .into_any_element()
         });
         built_in_page::column(
+            window,
+            cx,
             "downloads-page",
             [header.into_any_element()]
                 .into_iter()

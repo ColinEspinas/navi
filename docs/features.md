@@ -350,7 +350,7 @@ version see the [README](../README.md); for how it is built, see
   menu, puts one to sleep at once; the tab in view goes to the one after it
   first. One that would lose something stays awake, and says so.
 - A site can be kept awake: "Keep tabs awake" in its site settings, or
-  "Keep awake" in the menu of one of its tabs ("Let it sleep" undoes it).
+  "Keep awake" in the menu of one of its tabs ("Stop keeping awake" undoes it).
   Its tabs then never go to sleep by themselves, in any space or window;
   the user can still put one to sleep, and one asleep wakes as any other
   when it is gone to. It is kept with the site's other settings, in the
@@ -678,10 +678,6 @@ version see the [README](../README.md); for how it is built, see
   with where it comes from.
   While a page loads, the button that reloads stops it instead; on a Mac
   `⌘.` stops it too. A PC has no key for it: Escape closes the peek.
-- `Ctrl+Z` (`⌘Z`) reopens the tab closed last where there is no text to
-  undo: from the sidebar, a button, or nothing in particular. A page keeps
-  it whatever it is doing, and so does a text field of the browser's own.
-  See [keyboard.md](keyboard.md).
 - A PC gives with `Alt+Shift` what a Mac gives with `⌃⌥` (split view,
   picture in picture) and what Arc gives with `Ctrl+Alt` (the arrows that
   go from tab to tab and space to space): `Ctrl+Alt` is `AltGr` on many
