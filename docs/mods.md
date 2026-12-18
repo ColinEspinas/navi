@@ -166,7 +166,7 @@ The commands:
 `open-dev-tools`, `view-source`, `toggle-blocking`, `show-blocking`,
 `go-to-prompt`, `keep-peek`, `close-peek`, `show-history`, `show-downloads`,
 `fill-password`, `show-passwords`, `open-settings`, `show-commands`, `next-space`, `previous-space`, `new-space`,
-`rename-space`, `delete-space`.
+`rename-space`, `delete-space`, `restart-in-safe-mode`.
 
 ### `styles`: how sites look
 
@@ -541,6 +541,21 @@ off, except a shipped one that shows itself, as `focus-timer` does: it waits
 for you to turn it on. With every search engine
 turned off, a search still goes to DuckDuckGo: the browser is never left
 without a place to search.
+
+## Safe mode
+
+A mod that goes wrong can take keys away, or fill the sidebar with a view
+that stops. Safe mode starts Navi with none of your mods and none of your
+changes in **Settings → Shortcuts**: the shipped mods and the keys Navi
+comes with only. Start it in one of three ways:
+
+- hold Shift while Navi starts;
+- start it with `--safe-mode`, as `navi --safe-mode`;
+- run **Restart in safe mode** from the command palette.
+
+Nothing is changed by it: your mods stay in their folder, unread, and your
+keys stay in the settings. While it lasts, a button with a warning sign
+sits beside the downloads. Click it to restart normally.
 
 ## What a mod is trusted with
 

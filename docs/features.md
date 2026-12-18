@@ -471,6 +471,11 @@ version see the [README](../README.md); for how it is built, see
 - A manifest can say which versions of Navi it is for, as `"navi":
   ">=0.2"`. A mod that needs a later Navi is refused with words that say
   so, not with a field this Navi does not know.
+- Safe mode starts the browser with none of the user's mods and none of
+  their key changes, so a bad mod cannot lock them out: hold Shift while
+  it starts, start it with `--safe-mode`, or run **Restart in safe mode**
+  from the command palette. Nothing in the settings changes. A quiet button
+  beside the downloads says so, and restarts normally.
 - [mods.md](mods.md) is the guide for writing one.
 
 ## Starting the browser

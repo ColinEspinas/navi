@@ -40,6 +40,7 @@ mod permission_prompt;
 mod profile;
 mod profile_mods;
 mod quitting;
+mod safe_mode;
 mod search_suggestions;
 mod setting_row;
 mod settings_page;
@@ -90,6 +91,11 @@ pub fn run() -> i32 {
         return code;
     }
     logging::init();
+    // Asked for as it starts: Shift is let go soon after.
+    let safe_mode = safe_mode::asked();
+    if safe_mode {
+        log::info!("starting in safe mode: the user's mods and keys are left out");
+    }
     let profile = match Profile::open() {
         Ok(profile) => profile,
         Err(error) => {
@@ -121,7 +127,7 @@ pub fn run() -> i32 {
     application.run(move |cx| {
         fndn::init(cx);
         app_menu::install(cx);
-        if let Err(error) = start(profile, Updating { updates, install }, given, cx) {
+        if let Err(error) = start(profile, Updating { updates, install }, safe_mode, given, cx) {
             log::error!("the browser could not start: {error:#}");
             cx.quit();
         }
@@ -197,13 +203,18 @@ struct Updating {
 fn start(
     profile: Profile,
     updating: Updating,
+    safe_mode: bool,
     mut given: UnboundedReceiver<Vec<String>>,
     cx: &mut App,
 ) -> anyhow::Result<()> {
     let settings = profile.load_settings();
     // The mods say which tracking parameters links lose, from the first
     // page on, and the colours of the browser, from its first frame.
-    let mods = ProfileMods::open(profile.mods_directory(), &settings.mods_switched());
+    let mods = ProfileMods::open(
+        profile.mods_directory(),
+        &settings.mods_switched(),
+        safe_mode,
+    );
     appearance::apply(&settings, &mods.mods().themes(), cx.window_appearance(), cx);
 
     // The engine asks the guard from its first request on, and for each

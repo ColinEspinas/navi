@@ -110,6 +110,9 @@ pub enum Command {
     FillPassword,
     /// Shows the saved logins, in the settings.
     ShowPasswords,
+    /// Quits, and starts again with none of the user's mods and none of
+    /// their changes to the keys, until the next normal start.
+    RestartInSafeMode,
 }
 
 impl Command {
@@ -164,6 +167,7 @@ impl Command {
         Command::ShowPasswords,
         Command::OpenSettings,
         Command::ShowCommands,
+        Command::RestartInSafeMode,
     ];
 
     /// The command a file or a script names: as the commands are written
@@ -238,6 +242,7 @@ impl Command {
             Command::DeleteSpace => "Delete space",
             Command::FillPassword => "Fill password",
             Command::ShowPasswords => "Passwords",
+            Command::RestartInSafeMode => "Restart in safe mode",
         }
     }
 }

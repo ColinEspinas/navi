@@ -1058,6 +1058,7 @@ mod tests {
         Command::RenameSpace,
         Command::DeleteSpace,
         Command::ShowPasswords,
+        Command::RestartInSafeMode,
     ];
 
     #[test]

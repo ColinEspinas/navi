@@ -26,6 +26,7 @@ use crate::{
     passwords::Passwords,
     profile::Profile,
     profile_mods::{ModStores, ProfileMods},
+    safe_mode,
     search_suggestions::SearchSuggestions,
     shell::Shell,
     system,
@@ -134,6 +135,8 @@ pub struct Browser {
     /// The user asked to quit and start again on the version that is
     /// ready.
     restart_to_update: bool,
+    /// The user asked to quit and start again, in safe mode or out of it.
+    restart_in_safe_mode: Option<bool>,
     /// The sites the user went on to though their certificate is not
     /// trusted, as the engine has them, until the browser quits: the
     /// address field says so of their pages.
@@ -188,7 +191,7 @@ impl Browser {
             install,
         } = opened;
         let base_keymap = mods.mods().keymap(browser_core::Keyboard::here());
-        let keymap = settings.keys.applied_to(base_keymap.clone());
+        let keymap = keys_in_force(&settings, &mods, base_keymap.clone());
         engine.reserve_keys(keymap.reserved().map(keys::press_of_chord));
         engine.take_unused_keys(keymap.page_first().map(keys::press_of_chord));
         let search = mods.mods().search(settings.search());
@@ -224,7 +227,10 @@ impl Browser {
         });
         // What the settings and the pages offer changes with the logins.
         cx.observe(&passwords, |_, _, cx| cx.notify()).detach();
-        let mods_watch = watch_mods(&mods, cx);
+        // In safe mode the folder is not read, nor watched.
+        let mods_watch = (!mods.is_safe_mode())
+            .then(|| watch_mods(&mods, cx))
+            .flatten();
         let mut browser = Self {
             _mods_watch: mods_watch,
             history: profile.load_history(),
@@ -245,6 +251,7 @@ impl Browser {
             updating,
             passwords,
             restart_to_update: false,
+            restart_in_safe_mode: None,
             trusted_anyway: HashSet::new(),
             is_default_browser: crate::default_browser::is_default(),
             tab_ids: TabIds::new(),
@@ -286,7 +293,7 @@ impl Browser {
     /// and has the pages and the windows follow it.
     fn follow_keys(&mut self, cx: &mut Context<Self>) {
         self.base_keymap = self.mods.mods().keymap(browser_core::Keyboard::here());
-        self.keymap = self.settings.keys.applied_to(self.base_keymap.clone());
+        self.keymap = keys_in_force(&self.settings, &self.mods, self.base_keymap.clone());
         self.reserve_keys();
         self.engine
             .take_unused_keys(self.keymap.page_first().map(keys::press_of_chord));
@@ -833,6 +840,18 @@ impl Browser {
         self.restart_to_update = true;
     }
 
+    /// The user asked to quit and to start again in safe mode, or out of
+    /// it.
+    pub fn restart_in_safe_mode(&mut self, safe: bool) {
+        self.restart_in_safe_mode = Some(safe);
+    }
+
+    /// Whether the browser runs in safe mode: none of the user's mods and
+    /// none of their changes to the keys are in force.
+    pub fn is_in_safe_mode(&self) -> bool {
+        self.mods.is_safe_mode()
+    }
+
     /// Whether the user asked the browser to quit, and it is closing its
     /// windows.
     pub fn is_quitting(&self) -> bool {
@@ -854,6 +873,7 @@ impl Browser {
     pub fn stay(&mut self) {
         self.quitting = false;
         self.restart_to_update = false;
+        self.restart_in_safe_mode = None;
         self.downloads_agreed = false;
     }
 
@@ -905,7 +925,21 @@ impl Browser {
         self.blocking.read(cx).save();
         if std::mem::take(&mut self.restart_to_update) {
             self.updating.read(cx).start_after_quit();
+        } else if let Some(safe) = self.restart_in_safe_mode.take()
+            && let Err(error) = safe_mode::restart(safe)
+        {
+            log::error!("the browser could not be started again: {error}");
         }
+    }
+}
+
+/// The keys in force: the user's changes applied to `base`, the keys of
+/// the mods, but in safe mode, which leaves them out.
+fn keys_in_force(settings: &Settings, mods: &ProfileMods, base: Keymap) -> Keymap {
+    if mods.is_safe_mode() {
+        base
+    } else {
+        settings.keys.applied_to(base)
     }
 }
 

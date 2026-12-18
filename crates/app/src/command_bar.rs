@@ -342,5 +342,6 @@ fn command_icon(command: Command) -> IconName {
         Command::RenameSpace => IconName::PencilLine,
         Command::DeleteSpace => IconName::Trash,
         Command::FillPassword | Command::ShowPasswords => IconName::Lock,
+        Command::RestartInSafeMode => IconName::Warning,
     }
 }

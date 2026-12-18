@@ -46,6 +46,9 @@ pub struct Reloaded {
 
 pub struct ProfileMods {
     folder: PathBuf,
+    /// The browser is in safe mode: the user's folder is not read, and
+    /// only the shipped mods are in force. See [`crate::safe_mode`].
+    safe_mode: bool,
     mods: Mods,
     /// Why the views of mods stopped, while they are stopped.
     stopped_views: StoppedViews,
@@ -59,9 +62,9 @@ pub struct ProfileMods {
 
 impl ProfileMods {
     /// Reads the mods in `folder`, which need not exist, turned on and off
-    /// as `switched` says.
-    pub fn open(folder: PathBuf, switched: &Switched) -> Self {
-        let mods = Mods::shipped().read(sources_in(&folder), switched);
+    /// as `switched` says. In `safe_mode`, the folder is left alone.
+    pub fn open(folder: PathBuf, switched: &Switched, safe_mode: bool) -> Self {
+        let mods = Mods::shipped().read(sources(&folder, safe_mode), switched);
         let stopped_views = BTreeMap::new();
         report(&folder, &mods, &stopped_views);
         let tracking = Arc::new(RwLock::new(mods.tracking()));
@@ -69,12 +72,19 @@ impl ProfileMods {
         let scripts = Arc::new(RwLock::new(mods.site_scripts()));
         Self {
             folder,
+            safe_mode,
             mods,
             stopped_views,
             tracking,
             styles,
             scripts,
         }
+    }
+
+    /// Whether the user's mods are left out, the browser being in safe
+    /// mode.
+    pub fn is_safe_mode(&self) -> bool {
+        self.safe_mode
     }
 
     /// The mods as they are now.
@@ -84,7 +94,9 @@ impl ProfileMods {
 
     /// Reads the folder again. What changed, when anything did.
     pub fn reload(&mut self, switched: &Switched) -> Option<Reloaded> {
-        let mods = self.mods.read(sources_in(&self.folder), switched);
+        let mods = self
+            .mods
+            .read(sources(&self.folder, self.safe_mode), switched);
         if mods == self.mods {
             return None;
         }
@@ -292,6 +304,15 @@ fn files_in(folder: &Path, id: &str) -> BTreeMap<String, String> {
         .collect()
 }
 
+/// The manifests the browser reads: those in `folder`, none in safe mode.
+fn sources(folder: &Path, safe_mode: bool) -> Vec<Source> {
+    if safe_mode {
+        Vec::new()
+    } else {
+        sources_in(folder)
+    }
+}
+
 /// The manifests in `folder`: one for each folder in it that has one.
 fn sources_in(folder: &Path) -> Vec<Source> {
     let Ok(entries) = fs::read_dir(folder) else {
@@ -405,7 +426,7 @@ mod tests {
     #[test]
     fn a_profile_without_the_folder_has_the_shipped_mods() {
         let profile = tempfile::tempdir().expect("a folder");
-        let mods = ProfileMods::open(profile.path().join("mods"), &none_off());
+        let mods = ProfileMods::open(profile.path().join("mods"), &none_off(), false);
         assert_eq!(mods.mods(), &Mods::shipped());
         // Nothing was made by reading.
         assert!(!profile.path().join("mods").exists());
@@ -418,7 +439,7 @@ mod tests {
         fs::create_dir_all(folder.path().join("notes")).expect("a folder");
         fs::write(folder.path().join("readme.txt"), "not a mod").expect("a file");
 
-        let mods = ProfileMods::open(folder.path().to_path_buf(), &none_off());
+        let mods = ProfileMods::open(folder.path().to_path_buf(), &none_off(), false);
         let ids: Vec<_> = mods.mods().list().iter().map(|one| one.id()).collect();
         assert_eq!(
             ids,
@@ -430,7 +451,7 @@ mod tests {
     #[test]
     fn a_mod_edited_is_followed_when_the_folder_is_read_again() {
         let folder = tempfile::tempdir().expect("a folder");
-        let mut mods = ProfileMods::open(folder.path().to_path_buf(), &none_off());
+        let mut mods = ProfileMods::open(folder.path().to_path_buf(), &none_off(), false);
         let clean = mods.cleaner();
         let link = "https://a.example/?ref_src=x";
         assert_eq!(clean(link, ""), None);
@@ -448,13 +469,30 @@ mod tests {
     }
 
     #[test]
+    fn in_safe_mode_only_the_shipped_mods_are_in_force_and_nothing_is_written() {
+        let folder = tempfile::tempdir().expect("a folder");
+        write(folder.path(), "kagi", KAGI);
+        write(folder.path(), "broken", "{");
+        // A copy of a shipped mod that would take its engines away.
+        write(folder.path(), "search-engines", r#"{ "name": "None" }"#);
+        let mut mods = ProfileMods::open(folder.path().to_path_buf(), &none_off(), true);
+        assert!(mods.is_safe_mode());
+        assert_eq!(mods.mods(), &Mods::shipped());
+        assert_eq!(mods.mods().search("ddg").engines().len(), 8);
+        assert!(!folder.path().join("broken").join(PROBLEM).exists());
+        // Read again, it stays so.
+        write(folder.path(), "kagi", &KAGI.replace("Kagi", "Kagi search"));
+        assert!(mods.reload(&none_off()).is_none());
+    }
+
+    #[test]
     fn a_stylesheet_changed_has_the_pages_shown_take_it_again() {
         let folder = tempfile::tempdir().expect("a folder");
         let manifest = r#"{ "name": "Calm", "styles": { "example.org": "calm.css" } }"#;
         write(folder.path(), "calm", manifest);
         let css = folder.path().join("calm").join("calm.css");
         fs::write(&css, "body { color: gray }").expect("a stylesheet");
-        let mut mods = ProfileMods::open(folder.path().to_path_buf(), &none_off());
+        let mut mods = ProfileMods::open(folder.path().to_path_buf(), &none_off(), false);
 
         fs::write(&css, "body { color: black }").expect("a stylesheet");
         assert_eq!(mods.reload(&none_off()), Some(Reloaded { restyle: true }));
@@ -472,7 +510,7 @@ mod tests {
     fn what_is_wrong_with_a_manifest_is_written_beside_it_until_it_is_mended() {
         let folder = tempfile::tempdir().expect("a folder");
         write(folder.path(), "kagi", KAGI);
-        let mut mods = ProfileMods::open(folder.path().to_path_buf(), &none_off());
+        let mut mods = ProfileMods::open(folder.path().to_path_buf(), &none_off(), false);
         let problem = folder.path().join("kagi").join(PROBLEM);
         assert!(!problem.exists());
 
@@ -491,7 +529,7 @@ mod tests {
     #[test]
     fn a_shipped_mod_is_copied_to_be_changed() {
         let folder = tempfile::tempdir().expect("a folder");
-        let mut mods = ProfileMods::open(folder.path().join("mods"), &none_off());
+        let mut mods = ProfileMods::open(folder.path().join("mods"), &none_off(), false);
         let copy = mods.copy_shipped("search-engines").expect("a copy");
         assert_eq!(copy, folder.path().join("mods").join("search-engines"));
         assert!(mods.reload(&none_off()).is_some());
@@ -517,7 +555,7 @@ mod tests {
             on: ["focus-timer".to_string()].into(),
             off: Default::default(),
         };
-        let mut mods = ProfileMods::open(folder.path().join("mods"), &on);
+        let mut mods = ProfileMods::open(folder.path().join("mods"), &on, false);
         let copy = mods.copy_shipped("focus-timer").expect("a copy");
         assert!(copy.join("focus-timer.js").exists());
         assert!(mods.reload(&on).is_some());
@@ -538,7 +576,7 @@ mod tests {
     fn why_a_view_stopped_is_written_beside_its_manifest_until_it_runs_again() {
         let folder = tempfile::tempdir().expect("a folder");
         write(folder.path(), "kagi", KAGI);
-        let mut mods = ProfileMods::open(folder.path().to_path_buf(), &none_off());
+        let mut mods = ProfileMods::open(folder.path().to_path_buf(), &none_off(), false);
         let problem = folder.path().join("kagi").join(PROBLEM);
 
         let sidebar = ViewPlace::Sidebar;

@@ -265,6 +265,8 @@ pub enum Intent {
     CheckForUpdates,
     /// Quit, and start again on the version of the browser that is ready.
     RestartToUpdate,
+    /// Quit, and start again in safe mode, or out of it.
+    RestartInSafeMode(bool),
     /// Load the page in view, whose site's certificate is not trusted, all
     /// the same.
     TrustAnyway,
@@ -877,6 +879,10 @@ impl Shell {
                 self.settings_section = Section::Passwords;
                 self.show(BuiltIn::Settings);
             }
+            Command::RestartInSafeMode => {
+                self.bar = None;
+                return self.handle(Intent::RestartInSafeMode(true), window, cx);
+            }
             Command::FillPassword => {
                 self.bar = None;
                 self.fill_password(window, cx);
@@ -1051,6 +1057,13 @@ impl Shell {
                     .update(cx, |browser, _| browser.restart_to_update());
                 // Every window closes, this one among them: not from
                 // inside it.
+                let browser = self.browser.clone();
+                cx.defer(move |cx| browser::quit(&browser, cx));
+                return;
+            }
+            Intent::RestartInSafeMode(safe) => {
+                self.browser
+                    .update(cx, |browser, _| browser.restart_in_safe_mode(safe));
                 let browser = self.browser.clone();
                 cx.defer(move |cx| browser::quit(&browser, cx));
                 return;
@@ -3776,7 +3789,10 @@ impl Render for Shell {
         // A version that is ready has its button until the browser restarts.
         let update = match shared.updating().read(cx).status() {
             UpdateStatus::Ready(version) => Some(UpdateButton::new(*version, on_intent.clone())),
-            _ => None,
+            // Safe mode says so until the browser restarts out of it.
+            _ => shared
+                .is_in_safe_mode()
+                .then(|| UpdateButton::safe_mode(on_intent.clone())),
         };
         let tools = usize::from(downloads.is_some()) + usize::from(update.is_some());
         let top_bar = TopBar::new(frame.top, controls).leading(lights_on_bar);
