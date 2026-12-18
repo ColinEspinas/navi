@@ -10,6 +10,7 @@
 
 use super::{
     LoginOrigin, Secret,
+    exchange::{self, Imported},
     manager::{Entry, Manager, ManagerId, NewLogin, Problem, Revealed},
 };
 use crate::sealed::{self, Key, KeyKeeper, Opening};
@@ -102,6 +103,46 @@ impl Local {
             return Err(problem);
         }
         Ok(())
+    }
+
+    /// Adds the logins of a file another browser or password manager
+    /// exported. A login kept already under the same name on the same
+    /// origin is left as it is: see [`Imported`].
+    pub fn import(&self, csv: &str) -> anyhow::Result<Imported> {
+        let rows = exchange::read(csv)?;
+        let mut imported = Imported {
+            flavour: rows.flavour,
+            refused: rows.refused,
+            ..Imported::default()
+        };
+        let mut kept = self.kept();
+        let before = kept.logins.len();
+        for row in rows.logins {
+            let saved = kept
+                .logins
+                .iter()
+                .find(|login| login.origin == row.origin && login.username == row.username);
+            match saved {
+                Some(saved) if saved.password == row.password => imported.already_saved += 1,
+                Some(_) => imported.differing += 1,
+                None => {
+                    kept.logins.push(Login {
+                        id: new_id(),
+                        origin: row.origin,
+                        username: row.username,
+                        password: row.password,
+                    });
+                    imported.added += 1;
+                }
+            }
+        }
+        if imported.added > 0
+            && let Err(problem) = self.write(&kept)
+        {
+            kept.logins.truncate(before);
+            anyhow::bail!("{problem}");
+        }
+        Ok(imported)
     }
 
     /// The origins older versions were told never to offer saving on.
@@ -236,6 +277,47 @@ mod tests {
             password: Secret::new(password),
             tags: Vec::new(),
         }
+    }
+
+    #[test]
+    fn importing_adds_what_is_new_and_keeps_what_is_saved() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let path = folder.path().join(FILE);
+        let keeper = MemoryKeeper::default();
+        let (local, _) = Local::open(&path, &keeper);
+        local.create(&login("ada", "kept")).expect("saved");
+        local.create(&login("bob", "same")).expect("saved");
+        let imported = local
+            .import(
+                "name,url,username,password,note\n\
+                 a,https://example.com,ada,other,\n\
+                 b,https://example.com,bob,same,\n\
+                 c,https://example.com,eve,new,\n\
+                 d,,nobody,pw,\n",
+            )
+            .expect("imported");
+        assert_eq!(
+            imported,
+            Imported {
+                flavour: exchange::Flavour::Chrome,
+                added: 1,
+                already_saved: 1,
+                differing: 1,
+                refused: 1,
+            }
+        );
+        assert!(imported.says().starts_with("Imported 1 login from Chrome."));
+        let (again, _) = Local::open(&path, &keeper);
+        let listed = again.list().expect("listed");
+        assert_eq!(listed.len(), 3);
+        let ada = listed
+            .iter()
+            .find(|entry| entry.username == "ada")
+            .expect("ada");
+        assert_eq!(
+            again.reveal(ada).expect("revealed").password,
+            Secret::new("kept")
+        );
     }
 
     #[test]

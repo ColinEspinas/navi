@@ -22,6 +22,7 @@ use browser_core::{
     passwords::{
         Filled, LoginOrigin, Secret,
         bitwarden::{self, Bitwarden, Status},
+        exchange::Imported,
         local::{self, Local},
         manager::{
             self, Entry, Manager, ManagerId, NewLogin, Offered, Problem, Revealed, Runner, Vault,
@@ -742,6 +743,34 @@ impl Passwords {
                 cx.notify();
             });
             Ok(())
+        })
+    }
+
+    /// Adds the logins of a file another browser or password manager
+    /// exported to those on this device, away from the window.
+    pub fn import_local(
+        &mut self,
+        csv: zeroize::Zeroizing<String>,
+        cx: &mut Context<Self>,
+    ) -> Task<anyhow::Result<Imported>> {
+        let Some(store) = self.local_store.clone() else {
+            return Task::ready(Err(anyhow::anyhow!(
+                "the logins on this device can't be opened now"
+            )));
+        };
+        let importing = cx.background_executor().spawn(async move {
+            let imported = store.import(&csv)?;
+            anyhow::Ok((imported, store.list()))
+        });
+        cx.spawn(async move |passwords, cx| {
+            let (imported, listed) = importing.await?;
+            passwords.update(cx, |passwords, cx| {
+                if let Ok(listed) = listed {
+                    passwords.local.entries = listed;
+                }
+                cx.notify();
+            })?;
+            Ok(imported)
         })
     }
 

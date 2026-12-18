@@ -1,5 +1,7 @@
 //! Importing from another browser: its spaces and pinned tabs, its
-//! bookmarks and its history, never its passwords or cookies.
+//! bookmarks, its history and its addresses, never its passwords, cards or
+//! cookies. Passwords come from a file the user exports, on the Passwords
+//! page.
 //!
 //! The dialog lists the profiles of the browsers found on this computer,
 //! and what each has to bring. What is chosen is read away from the
@@ -160,7 +162,8 @@ impl Shell {
         self.importing.working = false;
         self.importing.open = false;
         let told = match read {
-            Ok(imported) => {
+            Ok(mut imported) => {
+                let addresses = std::mem::take(&mut imported.addresses);
                 let into = self.session.shown_space_id();
                 let browser = self.browser.clone();
                 let session = &mut self.session;
@@ -170,6 +173,12 @@ impl Shell {
                         cx,
                     )
                 });
+                let autofill = browser.read(cx).autofill().clone();
+                let counts = import::Counts {
+                    addresses: autofill
+                        .update(cx, |autofill, cx| autofill.take_in_addresses(addresses, cx)),
+                    ..counts
+                };
                 counts.told()
             }
             Err(error) => {
@@ -199,7 +208,7 @@ impl Shell {
         let start = with_shell(Shell::start_import);
         let dialog = Dialog::new("import-from-browser", importing.open)
             .title("Import from another browser")
-            .description("Passwords and cookies stay where they are.")
+            .description("To bring passwords, export them there and import the file in Passwords.")
             .on_dismiss(close.clone());
         let Some(profile) = importing.chosen() else {
             return dialog
@@ -278,6 +287,14 @@ impl Shell {
                 "History",
                 bring.history,
                 |bring, on| bring.history = on,
+            ));
+        }
+        if offers.addresses {
+            choices = choices.child(tick(
+                "import-addresses",
+                "Addresses",
+                bring.addresses,
+                |bring, on| bring.addresses = on,
             ));
         }
 

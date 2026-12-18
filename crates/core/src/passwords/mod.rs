@@ -14,6 +14,7 @@
 //! Nothing here knows of pages or windows. Mods never reach any of it.
 
 pub mod bitwarden;
+pub mod exchange;
 pub mod local;
 pub mod manager;
 pub mod one_password;

@@ -188,7 +188,8 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let brought = match read {
-            Ok(imported) => {
+            Ok(mut imported) => {
+                let addresses = std::mem::take(&mut imported.addresses);
                 let bookmarks = !imported.bookmarks.is_empty();
                 let before: Vec<SpaceId> = self.session.spaces().iter().map(|s| s.id()).collect();
                 let into = self.session.shown_space_id();
@@ -200,6 +201,12 @@ impl Shell {
                         cx,
                     )
                 });
+                let autofill = browser.read(cx).autofill().clone();
+                let counts = import::Counts {
+                    addresses: autofill
+                        .update(cx, |autofill, cx| autofill.take_in_addresses(addresses, cx)),
+                    ..counts
+                };
                 self.welcoming.spaces.extend(
                     self.session
                         .spaces()

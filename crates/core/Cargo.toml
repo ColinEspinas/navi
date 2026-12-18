@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+csv = "1"
 # The logins older versions kept were sealed with XChaCha20-Poly1305, from
 # RustCrypto: read once, to move them into the user's password manager.
 chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
