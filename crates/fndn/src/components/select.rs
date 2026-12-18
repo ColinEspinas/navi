@@ -194,13 +194,13 @@ impl RenderOnce for Select {
                             .p(px(tokens::SPACE_1))
                             .rounded(px(tokens::RADIUS_CARD))
                             .bg(colors.surface)
-                            .elevated_around(px(tokens::RADIUS_CARD), elevation(shadows.raised))
                             .opacity(shown)
                             .when(is_open, |list| {
                                 let close = close.clone();
                                 list.on_mouse_down_out(move |_, window, cx| close(window, cx))
                             })
-                            .child(rows),
+                            .child(rows)
+                            .elevated_around(px(tokens::RADIUS_CARD), elevation(shadows.raised)),
                     ),
             )
             .with_priority(1)

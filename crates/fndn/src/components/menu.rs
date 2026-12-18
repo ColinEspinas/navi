@@ -190,8 +190,8 @@ impl RenderOnce for MenuPanel {
             .p(px(tokens::SPACE_1))
             .rounded(px(tokens::RADIUS_CARD))
             .bg(colors.surface)
-            .elevated_around(px(tokens::RADIUS_CARD), elevation(shadows.raised))
             .child(list)
+            .elevated_around(px(tokens::RADIUS_CARD), elevation(shadows.raised))
     }
 }
 

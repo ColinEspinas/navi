@@ -105,8 +105,9 @@ impl RenderOnce for InputGroup {
     }
 }
 
-/// The ring of a focused or open control: a line of the accent and a wider
-/// tint of it.
+/// The ring of a focused or open control: a line of the accent, on top, and
+/// a tint of it 4px wide around it, as fndn's control writes it
+/// (`0 0 0 1px accent, 0 0 0 4px accent-tint`).
 pub fn focus_ring(accent: gpui::Rgba, tint: gpui::Rgba) -> Vec<BoxShadow> {
     let ring = |color: gpui::Rgba, spread: f32| BoxShadow {
         color: color.into(),
@@ -115,5 +116,5 @@ pub fn focus_ring(accent: gpui::Rgba, tint: gpui::Rgba) -> Vec<BoxShadow> {
         spread_radius: px(spread),
         inset: false,
     };
-    vec![ring(tint, 4.), ring(accent, 1.)]
+    vec![ring(accent, 1.), ring(tint, 4.)]
 }
