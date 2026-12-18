@@ -1230,6 +1230,8 @@ mod tests {
         Command::ShowArchive,
         Command::RenameTab,
         Command::RestyleSite,
+        // Chrome and Edge have none for it.
+        Command::ShareQrCode,
     ];
 
     #[test]

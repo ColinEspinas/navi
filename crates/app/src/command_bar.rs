@@ -408,5 +408,6 @@ fn command_icon(command: Command) -> IconName {
         Command::RestyleSite => IconName::PaintBrush,
         Command::ReaderView => IconName::Article,
         Command::CapturePage => IconName::Camera,
+        Command::ShareQrCode => IconName::ShareNetwork,
     }
 }

@@ -113,6 +113,8 @@ pub enum Action {
     ResetTabName,
     /// Goes to the tab, and lays the layer that captures its page over it.
     CaptureTab,
+    /// Goes to the tab, and shows the QR code of its address.
+    ShareTabAsQrCode,
     /// Changes the name of the folder the menu is about, in its row.
     RenameFolder,
     /// Deletes the folder the menu is about, and closes its tabs.

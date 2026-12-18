@@ -632,7 +632,7 @@ pub struct Shell {
     forms: autofill::Forms,
     /// The restyle panel, while it is open.
     restyling: restyle::Restyling,
-    /// What captures the page in view.
+    /// What captures the page in view and shares its address.
     capturing: capturing::Capturing,
     /// Which pages have an article, and which show it in reader view.
     reading: reader::Reading,
@@ -1142,7 +1142,8 @@ impl Shell {
                 let over =
                     panel.is_some() || downloads_were_open || menu_was_open || self.bar.is_some();
                 match (over, self.peek_in_view()) {
-                    // What captures the page in view is over the peek too.
+                    // What captures the page in view, or shows its QR
+                    // code, is over the peek too.
                     (false, _) if self.capture_escaped() => {}
                     (false, Some(peek)) => self.close_tab(peek),
                     // Then the restyle panel over the page.
@@ -1154,6 +1155,7 @@ impl Shell {
             }
             Command::RestyleSite => self.toggle_restyle(cx),
             Command::CapturePage => self.start_capture(cx),
+            Command::ShareQrCode => self.toggle_qr_code(cx),
             Command::ReaderView => self.toggle_reader(cx),
             Command::KeepPeek => {
                 if let Some(peek) = self.peek_in_view() {
@@ -3033,7 +3035,7 @@ impl Shell {
         {
             last.insert(0, tab_menu::sound(self.is_muted(tab)));
         }
-        // Capturing comes before putting to sleep and closing.
+        // Capturing and sharing come before putting to sleep and closing.
         if let Some(about) = self.session.tab(tab) {
             let at = groups.len().saturating_sub(1);
             groups.insert(at, tab_menu::sharing(about));
@@ -3140,6 +3142,7 @@ impl Shell {
             }
             Action::ResetTabName => self.session.reset_tab_name(tab),
             Action::CaptureTab => self.capture_tab(tab, cx),
+            Action::ShareTabAsQrCode => self.share_tab_as_qr_code(tab, cx),
             // Offered by the menu of a folder only.
             Action::RenameFolder | Action::DeleteFolder => {}
             Action::AddAsPanel => return self.add_web_panel_of(tab, window, cx),
@@ -4844,7 +4847,7 @@ impl Render for Shell {
             // Under the field the user is in, over the page.
             .children(login_list)
             .children(autofill_list)
-            // What captures the page in view.
+            // What captures the page in view, and its QR code.
             .children(capture_layers)
             // Drawn after everything else, so over it, and kept inside the
             // window: a menu asked for near an edge opens inward.

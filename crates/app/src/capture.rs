@@ -1,5 +1,5 @@
-//! A page kept as a picture: the sums and the files, apart from what draws
-//! them.
+//! A page kept as a picture, and its address shown as a QR code: the sums
+//! and the files, apart from what draws them.
 //!
 //! A capture is made by the engine's developer tools
 //! (`Page.captureScreenshot`): of the area the user drew over the page, of
@@ -323,6 +323,90 @@ pub fn dimming(size: (f32, f32), area: Option<Area>) -> Vec<Piece> {
         .collect()
 }
 
+/// A QR code: its modules, row by row, dark or light, `width` to a side.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Qr {
+    pub width: usize,
+    pub dark: Vec<bool>,
+}
+
+/// The light modules around a QR code, on each side, that a reader needs
+/// to find it.
+pub const QUIET_ZONE: usize = 4;
+
+impl Qr {
+    /// The code of `text`, at the medium level of correction: a quarter
+    /// of it can be lost and still read. `None` for a text too long for
+    /// any code.
+    pub fn of(text: &str) -> Option<Self> {
+        let code = qrcode::QrCode::with_error_correction_level(text, qrcode::EcLevel::M).ok()?;
+        let dark = code
+            .to_colors()
+            .into_iter()
+            .map(|color| color == qrcode::Color::Dark)
+            .collect();
+        Some(Self {
+            width: code.width(),
+            dark,
+        })
+    }
+
+    pub fn is_dark(&self, x: usize, y: usize) -> bool {
+        x < self.width && y < self.width && self.dark[y * self.width + x]
+    }
+
+    /// The dark runs of a row: where each starts, and how many modules it
+    /// takes. A run is drawn as one rectangle.
+    pub fn runs(&self, y: usize) -> Vec<(usize, usize)> {
+        let mut runs = Vec::new();
+        let mut x = 0;
+        while x < self.width {
+            if self.is_dark(x, y) {
+                let start = x;
+                while x < self.width && self.is_dark(x, y) {
+                    x += 1;
+                }
+                runs.push((start, x - start));
+            } else {
+                x += 1;
+            }
+        }
+        runs
+    }
+
+    /// The code as a black on white PNG, `module` pixels to a module, with
+    /// its quiet zone.
+    pub fn png(&self, module: usize) -> Vec<u8> {
+        let module = module.max(1);
+        let side = (self.width + 2 * QUIET_ZONE) * module;
+        let mut pixels = vec![0xff_u8; side * side];
+        for y in 0..self.width {
+            for (start, length) in self.runs(y) {
+                let top = (y + QUIET_ZONE) * module;
+                let left = (start + QUIET_ZONE) * module;
+                for row in top..top + module {
+                    pixels[row * side + left..row * side + left + length * module].fill(0);
+                }
+            }
+        }
+        let mut bytes = Vec::new();
+        let side = u32::try_from(side).unwrap_or(u32::MAX);
+        let mut encoder = png::Encoder::new(&mut bytes, side, side);
+        encoder.set_color(png::ColorType::Grayscale);
+        encoder.set_depth(png::BitDepth::Eight);
+        // Writing to memory fails only for a size PNG cannot hold, which a
+        // QR code never has.
+        let written = encoder.write_header().and_then(|mut writer| {
+            writer.write_image_data(&pixels)?;
+            writer.finish()
+        });
+        match written {
+            Ok(()) => bytes,
+            Err(_) => Vec::new(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -489,5 +573,50 @@ mod tests {
         assert_eq!(pieces.len(), 2);
         assert!(pieces[1].corners.top_right);
         assert!(pieces[0].corners.bottom_left && pieces[0].corners.bottom_right);
+    }
+
+    #[test]
+    fn an_address_is_encoded_and_read_back() {
+        let url = "https://example.com/a/page?with=query#and-fragment";
+        let qr = Qr::of(url).expect("a code");
+        // Version 3 holds 42 bytes at medium correction, version 4 62.
+        assert_eq!(qr.width, 33);
+        assert_eq!(qr.dark.len(), qr.width * qr.width);
+        // Read back from its picture, as a phone would.
+        let png = qr.png(4);
+        let decoder = png::Decoder::new(std::io::Cursor::new(png));
+        let mut reader = decoder.read_info().expect("a PNG");
+        let mut pixels = vec![0; reader.output_buffer_size().expect("a size")];
+        let info = reader.next_frame(&mut pixels).expect("its pixels");
+        let (width, height) = (info.width as usize, info.height as usize);
+        let mut image = rqrr::PreparedImage::prepare_from_greyscale(width, height, |x, y| {
+            pixels[y * width + x]
+        });
+        let grids = image.detect_grids();
+        assert_eq!(grids.len(), 1);
+        let (_, read) = grids[0].decode().expect("readable");
+        assert_eq!(read, url);
+        // An address too long for any code has none.
+        assert!(Qr::of(&"a".repeat(4000)).is_none());
+    }
+
+    #[test]
+    fn a_row_is_drawn_as_its_dark_runs() {
+        let qr = Qr {
+            width: 5,
+            dark: [
+                [true, true, false, true, false],
+                [false; 5],
+                [true; 5],
+                [false, false, false, false, true],
+                [true, false, true, false, true],
+            ]
+            .concat(),
+        };
+        assert_eq!(qr.runs(0), [(0, 2), (3, 1)]);
+        assert!(qr.runs(1).is_empty());
+        assert_eq!(qr.runs(2), [(0, 5)]);
+        assert_eq!(qr.runs(3), [(4, 1)]);
+        assert_eq!(qr.runs(4), [(0, 1), (2, 1), (4, 1)]);
     }
 }

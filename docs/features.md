@@ -412,6 +412,11 @@ version see the [README](../README.md); for how it is built, see
   folder, listed with the downloads, then **Show** finds it in its folder;
   **Copy** puts it on the clipboard. Nothing is kept of a picture that is
   not saved, and one saved from a private tab is not listed.
+- Share as QR code: the command, or the item in a tab's menu, shows the
+  page's address as a QR code in a card at the page's corner, the address
+  under it; **Save image** keeps it as a PNG in the Downloads folder. Only a
+  web address (`http` or `https`) is shared so, and one too long for a
+  code is told so.
 - `Ctrl+Shift+C` copies the address of the page. That, and a page's new zoom,
   is told for a moment over the page's corner.
 - `Ctrl+U` opens the source of the page, or of a file, in a tab next to it.

@@ -1,6 +1,6 @@
-//! What the shell draws to capture a page: the layer over the page where
-//! an area is drawn, and the card of the capture taken. Each is drawn over
-//! the whole
+//! What the shell draws to capture a page and to share its address: the
+//! layer over the page where an area is drawn, the card of the capture
+//! taken, and the card of the page's QR code. Each is drawn over the whole
 //! page, which it is given the size of, and asks the shell for what the
 //! user does in it (see [`Ask`]).
 //!
@@ -10,21 +10,23 @@
 //! page's corners, as fndn's toast and popover do.
 
 use crate::{
-    capture::{self, Area, Corners},
+    capture::{self, Area, Corners, QUIET_ZONE, Qr},
     page_area,
     tab_face::tool,
 };
 use fndn::{
     ActiveTheme as _, Button, ButtonSize, ButtonVariant, Elevated as _, IconName, Spinner, Toast,
-    elevation, motion, tokens, tooltip_chip,
+    elevation,
+    motion::{self, Timing},
+    tokens, tooltip_chip,
 };
-use gpui::InteractiveElement as _;
 use gpui::{
-    AnyElement, App, Bounds, CursorStyle, DispatchPhase, Div, Image, IntoElement, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement as _, Pixels, Point,
-    SharedString, Styled as _, StyledImage as _, Window, canvas, div, img,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, Bounds, CursorStyle, DispatchPhase, Div, FontWeight, Image, IntoElement,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement as _,
+    Pixels, Point, SharedString, Styled as _, StyledImage as _, Window, canvas, div, fill, img,
+    point, prelude::FluentBuilder as _, px, size,
 };
+use gpui::{InteractiveElement as _, Rgba, rgb};
 use std::{rc::Rc, sync::Arc};
 
 /// How far from the page's edges what stands over its corners is: as the
@@ -37,9 +39,15 @@ const CARD_WIDTH: f32 = 296.;
 const THUMBNAIL_HEIGHT: f32 = 176.;
 /// The shortest, for a picture as wide as a line.
 const THUMBNAIL_LEAST: f32 = 64.;
+/// The width of the card of a QR code.
+const QR_CARD_WIDTH: f32 = 248.;
+/// The side the QR code is drawn in, its quiet zone with it.
+const QR_SIDE: f32 = 200.;
 /// The height of the bar over the page while an area is drawn: a pill of
 /// small buttons, as fndn's selection actions are.
 const BAR_HEIGHT: f32 = 36.;
+/// The lines of the address the QR card shows at most.
+const ADDRESS_LINES: usize = 3;
 
 /// What the user asks of the layer or of a card.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,6 +66,12 @@ pub enum Ask {
     Show,
     /// Put the card of the capture away.
     Close,
+    /// Keep the QR code as a file in the downloads.
+    SaveQr,
+    /// Show the QR code's file in its folder.
+    ShowQr,
+    /// Put the card of the QR code away.
+    CloseQr,
 }
 
 pub type AskHandler = Rc<dyn Fn(Ask, &mut Window, &mut App)>;
@@ -447,4 +461,202 @@ impl CaptureCard {
                 .into_any_element(),
         )
     }
+}
+
+/// The card of the QR code of a page's address, over the page's corner.
+pub struct QrCard {
+    pub page: Bounds<Pixels>,
+    pub qr: Option<Rc<Qr>>,
+    /// The address, as the user reads it.
+    pub address: SharedString,
+    pub saved: bool,
+    pub note: Option<SharedString>,
+    pub showing: bool,
+    pub on_ask: AskHandler,
+    pub on_bounds: BoundsHandler,
+}
+
+impl QrCard {
+    /// The card, or nothing once it has left.
+    pub fn render(self, key: u64, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+        // It comes as a popover does, and goes faster.
+        let shown = motion::follow_from(
+            ("qr-card-shown", key),
+            0.,
+            if self.showing { 1. } else { 0. },
+            if self.showing {
+                Timing::POPUP
+            } else {
+                Timing::FAST_OUT
+            },
+            window,
+            cx,
+        );
+        if shown <= 0. {
+            return None;
+        }
+        let colors = cx.theme().colors();
+        let on_ask = &self.on_ask;
+        let on_bounds = self.on_bounds.clone();
+        let code = match self.qr {
+            Some(qr) => qr_tile(qr).into_any_element(),
+            None => div()
+                .py(px(tokens::SPACE_4))
+                .text_size(px(tokens::TEXT_XS))
+                .text_color(colors.ink_2)
+                .child("This address is too long for a QR code.")
+                .into_any_element(),
+        };
+        let keep = if self.saved {
+            Button::new("qr-show")
+                .label("Show in folder")
+                .icon(IconName::FolderOpen)
+                .size(ButtonSize::Sm)
+                .on_click(asked(on_ask, Ask::ShowQr))
+        } else {
+            Button::new("qr-save")
+                .label("Save image")
+                .icon(IconName::DownloadSimple)
+                .size(ButtonSize::Sm)
+                .on_click(asked(on_ask, Ask::SaveQr))
+        };
+        let card = div()
+            .id("qr-card")
+            .occlude()
+            .relative()
+            .flex()
+            .flex_col()
+            .w(px(QR_CARD_WIDTH))
+            .rounded(px(tokens::RADIUS_CARD))
+            .bg(colors.surface)
+            .text_size(px(tokens::TEXT_SM))
+            .text_color(colors.ink)
+            .font_family(cx.theme().font_family())
+            .elevated_around(
+                px(tokens::RADIUS_CARD),
+                elevation(cx.theme().shadows().raised),
+            )
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, (), window, cx| on_bounds(bounds, window, cx),
+                )
+                .absolute()
+                .size_full(),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(tokens::SPACE_2))
+                    .py(px(6.))
+                    .pl(px(tokens::SPACE_3))
+                    .pr(px(6.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child("Scan to open"),
+                    )
+                    .child(
+                        tool("qr-close", IconName::X)
+                            .tooltip("Close", Some(SharedString::from("Esc")))
+                            .on_click(asked(on_ask, Ask::CloseQr)),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(tokens::SPACE_2))
+                    .px(px(tokens::SPACE_3))
+                    .child(code)
+                    .child(
+                        div()
+                            .w_full()
+                            .text_size(px(tokens::TEXT_XS))
+                            .text_color(colors.ink_2)
+                            .text_center()
+                            .line_clamp(ADDRESS_LINES)
+                            .child(self.address),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(tokens::SPACE_2))
+                    .p(px(tokens::SPACE_3))
+                    .child(keep)
+                    .children(self.note.map(|note| {
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(tokens::TEXT_XS))
+                            .text_color(colors.ink_2)
+                            .child(note)
+                    })),
+            );
+        Some(
+            div()
+                .absolute()
+                .left(self.page.origin.x)
+                .top(self.page.origin.y)
+                .w(self.page.size.width)
+                .h(self.page.size.height)
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(CORNER_EDGE) - motion::popup_shift(shown, cx))
+                        .right(px(CORNER_SIDE))
+                        .opacity(shown)
+                        .child(card),
+                )
+                .into_any_element(),
+        )
+    }
+}
+
+/// The QR code, dark on a light tile whatever the theme: a reader needs
+/// the contrast, and the quiet zone around it. Each module takes a whole
+/// number of the screen's pixels, so that its edges stay sharp.
+fn qr_tile(qr: Rc<Qr>) -> impl IntoElement {
+    const LIGHT: u32 = 0xffffff;
+    const DARK: u32 = 0x000000;
+    let modules = qr.width + 2 * QUIET_ZONE;
+    canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            let scale = window.scale_factor();
+            let device = (QR_SIDE * scale / modules as f32).floor().max(1.);
+            let module = device / scale;
+            let side = module * modules as f32;
+            // Set on the screen's pixels, in the middle of its room.
+            let snap = |length: f32| (length * scale).round() / scale;
+            let left = snap(f32::from(bounds.origin.x) + (QR_SIDE - side) / 2.);
+            let top = snap(f32::from(bounds.origin.y) + (QR_SIDE - side) / 2.);
+            let dark: Rgba = rgb(DARK);
+            window.paint_quad(
+                fill(
+                    Bounds::new(point(px(left), px(top)), size(px(side), px(side))),
+                    rgb(LIGHT),
+                )
+                .corner_radii(px(tokens::RADIUS_CHIP)),
+            );
+            for y in 0..qr.width {
+                for (start, length) in qr.runs(y) {
+                    let origin = point(
+                        px(left + (start + QUIET_ZONE) as f32 * module),
+                        px(top + (y + QUIET_ZONE) as f32 * module),
+                    );
+                    let extent = size(px(length as f32 * module), px(module));
+                    window.paint_quad(fill(Bounds::new(origin, extent), dark));
+                }
+            }
+        },
+    )
+    .flex_none()
+    .size(px(QR_SIDE))
 }

@@ -92,10 +92,12 @@ pub enum Over {
     Restyle,
     /// The card of a capture just taken, over the page's corner.
     Capture,
+    /// The card of the page's QR code, over its corner.
+    QrCode,
 }
 
 impl Over {
-    const COUNT: usize = 13;
+    const COUNT: usize = 14;
 }
 
 /// What a window knew of a page it let go of, for the window that takes

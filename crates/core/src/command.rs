@@ -172,6 +172,9 @@ pub enum Command {
     /// Keeps the page in view as a picture: an area of it drawn over it,
     /// what of it is in view, or all of it.
     CapturePage,
+    /// Shows the address of the page in view as a QR code, to open it on a
+    /// phone.
+    ShareQrCode,
 }
 
 impl Command {
@@ -210,6 +213,7 @@ impl Command {
         Command::CopyAddress,
         Command::Print,
         Command::CapturePage,
+        Command::ShareQrCode,
         Command::FindInPage,
         Command::FindNext,
         Command::FindPrevious,
@@ -343,6 +347,7 @@ impl Command {
             Command::RestyleSite => "Restyle this site",
             Command::ReaderView => "Reader view",
             Command::CapturePage => "Capture page",
+            Command::ShareQrCode => "Share as QR code",
         }
     }
 }

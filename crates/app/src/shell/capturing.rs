@@ -1,4 +1,5 @@
-//! Capturing the page in view as a picture.
+//! Capturing the page in view as a picture, and showing its address as a
+//! QR code.
 //!
 //! The capture command lays a layer over the page, where the user draws
 //! the area to capture, or asks for what of the page is in view, or for
@@ -7,12 +8,15 @@
 //! to save in the downloads or to copy. Nothing of a capture is kept but
 //! the file the user saves: a private tab's is not even listed with the
 //! downloads.
+//!
+//! The QR code of the page's address stands in a card of its own, with a
+//! button that saves it as a picture.
 
 use super::{Shell, pages};
 use crate::{
-    capture::{self, Area, Shot, View},
+    capture::{self, Area, Qr, Shot, View},
     capture_card::{
-        Ask, AskHandler, BoundsHandler, CaptureCard, CaptureLayer, Pointer, PointerHandler,
+        Ask, AskHandler, BoundsHandler, CaptureCard, CaptureLayer, Pointer, PointerHandler, QrCard,
     },
     page_calls,
     pages::Over,
@@ -32,6 +36,8 @@ use std::{path::PathBuf, rc::Rc, sync::Arc};
 /// The widest a capture's thumbnail is made: twice the card's width, for
 /// a screen at twice the scale.
 const THUMBNAIL_WIDTH: u32 = 600;
+/// The pixels of a module of the QR code saved as a picture.
+const QR_FILE_MODULE: usize = 8;
 
 /// What a window shows to capture its pages and share their addresses.
 #[derive(Default)]
@@ -41,6 +47,7 @@ pub(super) struct Capturing {
     /// The layer as it was last drawn, while it fades.
     selecting_last: Option<(TabId, Option<Area>, bool)>,
     card: Option<Card>,
+    qr: Option<QrShown>,
     /// Counts what was opened: what is told of one put away since is not
     /// heard.
     turn: u64,
@@ -64,6 +71,17 @@ struct Card {
     pixels: (u32, u32),
     /// What the picture is of, for the name of its file.
     site: String,
+    private: bool,
+    saved: Option<PathBuf>,
+    note: Option<SharedString>,
+    showing: bool,
+}
+
+struct QrShown {
+    tab: TabId,
+    turn: u64,
+    url: String,
+    qr: Option<Rc<Qr>>,
     private: bool,
     saved: Option<PathBuf>,
     note: Option<SharedString>,
@@ -118,6 +136,11 @@ impl Shell {
     pub(super) fn capture_escaped(&mut self) -> bool {
         if self.capturing.selecting.is_some() {
             self.cancel_capture();
+            return true;
+        }
+        if let Some(qr) = self.capturing.qr.as_mut().filter(|qr| qr.showing) {
+            qr.showing = false;
+            self.pages.set_overlay(Over::QrCode, None, 1.);
             return true;
         }
         if let Some(card) = self.capturing.card.as_mut().filter(|card| card.showing) {
@@ -296,6 +319,18 @@ impl Shell {
                 }
                 self.pages.set_overlay(Over::Capture, None, 1.);
             }
+            Ask::SaveQr => self.save_qr(cx),
+            Ask::ShowQr => {
+                if let Some(saved) = self.capturing.qr.as_ref().and_then(|qr| qr.saved.as_ref()) {
+                    cx.reveal_path(saved);
+                }
+            }
+            Ask::CloseQr => {
+                if let Some(qr) = &mut self.capturing.qr {
+                    qr.showing = false;
+                }
+                self.pages.set_overlay(Over::QrCode, None, 1.);
+            }
         }
         self.settle(window, cx);
         cx.notify();
@@ -326,6 +361,36 @@ impl Shell {
                     card.saved = Some(path);
                 }
                 Err(()) => card.note = Some("Couldn't save the file".into()),
+            }
+        });
+    }
+
+    /// Writes the QR code as a picture in the downloads folder.
+    fn save_qr(&mut self, cx: &mut Context<Self>) {
+        let Some(shown) = &self.capturing.qr else {
+            return;
+        };
+        let Some(qr) = &shown.qr else {
+            return;
+        };
+        let site = address::site_of(&shown.url);
+        let name = if site.is_empty() {
+            "QR code.png".to_string()
+        } else {
+            capture::file_name(site, "QR code")
+        };
+        let bytes = Arc::new(qr.png(QR_FILE_MODULE));
+        let (private, turn) = (shown.private, shown.turn);
+        self.write_saved(name, bytes, private, cx, move |shell, written| {
+            let Some(qr) = shell.capturing.qr.as_mut().filter(|qr| qr.turn == turn) else {
+                return;
+            };
+            match written {
+                Ok(path) => {
+                    qr.note = Some("Saved".into());
+                    qr.saved = Some(path);
+                }
+                Err(()) => qr.note = Some("Couldn't save the file".into()),
             }
         });
     }
@@ -381,6 +446,42 @@ impl Shell {
         .detach();
     }
 
+    /// Shows the QR code of the address of the page in view, or puts it
+    /// away when it shows.
+    pub(super) fn toggle_qr_code(&mut self, cx: &mut Context<Self>) {
+        let in_view = self.session.in_view().map(|tab| tab.id());
+        if let Some(qr) = self.capturing.qr.as_mut().filter(|qr| qr.showing)
+            && Some(qr.tab) == in_view
+        {
+            qr.showing = false;
+            self.pages.set_overlay(Over::QrCode, None, 1.);
+            return;
+        }
+        let Some(tab) = self.session.in_view() else {
+            return;
+        };
+        let url = tab.url().to_string();
+        let (tab, private) = (tab.id(), tab.is_private());
+        // A phone opens an address of the web, not a file of this computer
+        // nor a page of the browser's own.
+        if !(url.starts_with("https://") || url.starts_with("http://")) {
+            return self.tell(tab, "Only web addresses can be shared", cx);
+        }
+        self.capturing.turn += 1;
+        self.capturing.qr = Some(QrShown {
+            tab,
+            turn: self.capturing.turn,
+            qr: Qr::of(&url).map(Rc::new),
+            url,
+            private,
+            saved: None,
+            note: None,
+            showing: true,
+        });
+        self.bar = None;
+        cx.notify();
+    }
+
     /// Goes to `tab` and lays the layer that captures over its page, as
     /// its menu asks.
     pub(super) fn capture_tab(&mut self, tab: TabId, cx: &mut Context<Self>) {
@@ -388,8 +489,23 @@ impl Shell {
         self.start_capture(cx);
     }
 
-    /// What is drawn over the page in view to capture it: the layer and the
-    /// card of the capture. What is for a tab no longer in view goes.
+    /// Goes to `tab` and shows the QR code of its address, as its menu
+    /// asks.
+    pub(super) fn share_tab_as_qr_code(&mut self, tab: TabId, cx: &mut Context<Self>) {
+        self.session.activate(tab);
+        let showing = self
+            .capturing
+            .qr
+            .as_ref()
+            .is_some_and(|qr| qr.showing && qr.tab == tab);
+        if !showing {
+            self.toggle_qr_code(cx);
+        }
+    }
+
+    /// What is drawn over the page in view to capture it and share it: the
+    /// layer, the card of the capture, the card of the QR code. What is
+    /// for a tab no longer in view, or a page gone elsewhere, goes.
     pub(super) fn capture_layers(
         &mut self,
         shell: WeakEntity<Shell>,
@@ -418,6 +534,14 @@ impl Shell {
         {
             self.capturing.card = None;
             self.pages.set_overlay(Over::Capture, None, 1.);
+        }
+        if self.capturing.qr.as_ref().is_some_and(|qr| {
+            in_view
+                .as_ref()
+                .is_none_or(|(tab, url)| *tab != qr.tab || *url != qr.url)
+        }) {
+            self.capturing.qr = None;
+            self.pages.set_overlay(Over::QrCode, None, 1.);
         }
 
         let on_ask: AskHandler = Rc::new({
@@ -524,6 +648,40 @@ impl Shell {
             layers.extend(drawn);
         }
 
+        if let Some(qr) = &self.capturing.qr
+            && let Some(page) = self.pages.placed_at(qr.tab)
+        {
+            let turn = qr.turn;
+            let on_bounds: BoundsHandler = Rc::new(move |bounds, window, cx| {
+                let scale = window.scale_factor();
+                let _ = shell.update(cx, |shell: &mut Shell, _| {
+                    let showing = shell
+                        .capturing
+                        .qr
+                        .as_ref()
+                        .is_some_and(|qr| qr.turn == turn && qr.showing);
+                    if showing {
+                        let overlay = Some((bounds, px(tokens::RADIUS_CARD)));
+                        shell.pages.set_overlay(Over::QrCode, overlay, scale);
+                    }
+                });
+            });
+            let drawn = QrCard {
+                page,
+                qr: qr.qr.clone(),
+                address: address::display(&qr.url).to_string().into(),
+                saved: qr.saved.is_some(),
+                note: qr.note.clone(),
+                showing: qr.showing,
+                on_ask,
+                on_bounds,
+            }
+            .render(turn, window, cx);
+            if drawn.is_none() && !qr.showing {
+                self.capturing.qr = None;
+            }
+            layers.extend(drawn);
+        }
         layers
     }
 }
