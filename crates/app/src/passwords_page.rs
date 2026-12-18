@@ -17,7 +17,7 @@ mod connecting;
 
 use crate::{
     built_in_page::{self, card},
-    passwords::{self, LegacyState, Passwords, State},
+    passwords::{self, Passwords, State},
     setting_row::SettingRow,
     shell::{Intent, IntentHandler},
 };
@@ -25,7 +25,6 @@ use browser_core::{
     Settings,
     passwords::{
         LoginOrigin,
-        legacy::Unreadable,
         manager::{Entry, ManagerId, Problem},
     },
 };
@@ -49,12 +48,13 @@ const SITE_ICON: f32 = 16.;
 const SHOWN_AT_MOST: usize = 200;
 
 /// What the user is asked to confirm.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Confirm {
-    /// Deleting the logins of older versions without moving them.
-    DeleteLegacy,
-    /// Deleting the copies older versions set aside.
+    /// Deleting the copies of the file of the logins on this device set
+    /// aside.
     DeleteCopies,
+    /// Deleting a login kept on this device.
+    DeleteLogin(Entry),
 }
 
 pub struct PasswordsPage {
@@ -145,6 +145,7 @@ impl PasswordsPage {
                 window,
                 cx,
             ),
+            ConnectingEvent::Connected(ManagerId::Local, _) => {}
             ConnectingEvent::Connected(ManagerId::OnePassword, place) => {
                 let place = place.clone();
                 self.change_settings(
@@ -217,6 +218,7 @@ impl PasswordsPage {
                     |settings| match id {
                         ManagerId::OnePassword => settings.password_managers.one_password = None,
                         ManagerId::Bitwarden => settings.password_managers.bitwarden = false,
+                        ManagerId::Local => {}
                     },
                     window,
                     cx,
@@ -226,7 +228,7 @@ impl PasswordsPage {
             ManagerId::Bitwarden => passwords
                 .bitwarden_account()
                 .and_then(|account| account.email.clone()),
-            ManagerId::OnePassword => None,
+            ManagerId::OnePassword | ManagerId::Local => None,
         };
         let with_account = |what: String| match &account {
             Some(email) => format!("{what} · {email}"),
@@ -250,7 +252,9 @@ impl PasswordsPage {
                         logins(side.entries.len()),
                         passwords.destination(id)
                     ),
-                    ManagerId::Bitwarden => with_account(logins(side.entries.len())),
+                    ManagerId::Bitwarden | ManagerId::Local => {
+                        with_account(logins(side.entries.len()))
+                    }
                 };
                 let lock = (id == ManagerId::Bitwarden).then(|| {
                     button("Lock", |view, _, cx| {
@@ -289,129 +293,58 @@ impl PasswordsPage {
         rows
     }
 
-    /// The logins of older versions, to move into a manager, and the copies
-    /// they set aside.
-    fn legacy(&self, view: &WeakEntity<Self>, cx: &App) -> Option<AnyElement> {
-        let passwords = self.passwords.read(cx);
-        let legacy = passwords.legacy();
-        let count = legacy.count();
-        let mut rows = Vec::new();
-        let moved = legacy.moved.as_ref().map(|(to, moved)| {
-            let mut said = format!("Moved {} to {}.", logins(moved.moved), to.name());
-            if moved.there_already > 0 {
-                said.push_str(&format!(" {} were there already.", moved.there_already));
-            }
-            (said, moved, *to)
-        });
-        match &legacy.state {
-            LegacyState::None => {}
-            LegacyState::Unread | LegacyState::Reading => rows.push(SettingRow::new(
-                "Logins from an older version",
-                "Reading…",
-                spinner("legacy-reading"),
-            )),
-            LegacyState::Readable => {
-                let ready: Vec<ManagerId> = ManagerId::ALL
-                    .into_iter()
-                    .filter(|id| {
-                        passwords.is_connected(*id) && passwords.side(*id).state == State::Ready
-                    })
-                    .collect();
-                let hint = if ready.is_empty() {
-                    format!(
-                        "{} are stored on this computer. Connect and unlock a password manager to move them.",
-                        logins(count)
-                    )
-                } else {
-                    format!(
-                        "{} are stored on this computer. Move them to your password manager to delete this copy.",
-                        logins(count)
-                    )
-                };
-                let problem = moved
-                    .as_ref()
-                    .filter(|(_, moved, _)| !moved.failed.is_empty())
-                    .map(|(said, moved, to)| {
-                        let (site, problem) = &moved.failed[0];
-                        format!(
-                            "{said} {} failed, {site} first: {}",
-                            moved.failed.len(),
-                            passwords::told(*to, problem)
-                        )
-                    });
-                let buttons = div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(tokens::SPACE_2))
-                    .children(ready.into_iter().map(|id| {
-                        small_button(
-                            ("move-legacy", id as usize),
-                            format!("Move to {}", id.name()),
-                        )
-                        .variant(ButtonVariant::Primary)
+    /// The row of the logins kept on this device.
+    fn local(&self, view: &WeakEntity<Self>, cx: &App) -> SettingRow {
+        let id = ManagerId::Local;
+        let side = self.passwords.read(cx).side(id);
+        let (hint, problem, action) = match &side.state {
+            State::Ready => (
+                format!(
+                    "{} · encrypted on this computer",
+                    logins(side.entries.len())
+                ),
+                None,
+                None,
+            ),
+            State::Problem(problem) => (
+                "Encrypted on this computer".to_string(),
+                Some(passwords::told(id, problem)),
+                Some(
+                    small_button("retry-local", "Retry")
                         .on_click(Self::on(view, move |view, _, cx| {
                             view.passwords
-                                .update(cx, |passwords, cx| passwords.move_legacy(id, cx));
+                                .update(cx, |passwords, cx| passwords.ask(id, cx));
                         }))
-                    }))
-                    .child(
-                        small_button("delete-legacy", "Delete without moving")
-                            .variant(ButtonVariant::DangerOutline)
-                            .on_click(Self::on(view, |view, _, cx| {
-                                view.confirming = Some(Confirm::DeleteLegacy);
-                                cx.notify();
-                            })),
-                    );
-                rows.push(
-                    SettingRow::new("Logins from an older version", hint, buttons)
-                        .problem(problem)
-                        .tall(),
-                );
-            }
-            LegacyState::Unreadable(why) => rows.push(
-                SettingRow::new(
-                    "Logins from an older version",
-                    unreadable(*why),
-                    small_button("delete-unreadable-legacy", "Delete")
-                        .variant(ButtonVariant::DangerOutline)
-                        .on_click(Self::on(view, |view, _, cx| {
-                            view.confirming = Some(Confirm::DeleteLegacy);
-                            cx.notify();
-                        })),
-                )
-                .tall(),
+                        .into_any_element(),
+                ),
             ),
-            LegacyState::Moving(to) => rows.push(SettingRow::new(
-                "Logins from an older version",
-                format!("Moving {} to {}…", logins(count), to.name()),
-                spinner("legacy-moving"),
-            )),
-            LegacyState::Deleted => rows.push(SettingRow::named(
-                match &moved {
-                    Some((said, _, _)) => format!("{said} The copy on this computer is deleted."),
-                    None => "The logins from an older version are deleted.".to_string(),
-                },
-                div(),
-            )),
-        }
-        if !legacy.set_aside.is_empty() {
-            let copies = match legacy.set_aside.len() {
+            State::Off | State::Waiting | State::Busy => {
+                ("Opening…".to_string(), None, Some(spinner("local-busy")))
+            }
+        };
+        SettingRow::new(id.name(), hint, div().children(action)).problem(problem)
+    }
+
+    /// The copies of the file of the logins on this device set aside, as it
+    /// could not be read, for the user to delete.
+    fn set_aside(&self, view: &WeakEntity<Self>, cx: &App) -> Option<SettingRow> {
+        let set_aside = self.passwords.read(cx).set_aside().len();
+        (set_aside > 0).then(|| {
+            let copies = match set_aside {
                 1 => "1 unreadable copy".to_string(),
                 count => format!("{count} unreadable copies"),
             };
-            rows.push(SettingRow::new(
+            SettingRow::new(
                 copies,
-                "Older versions kept these files when they couldn't read your logins.",
+                "Kept when your logins on this computer couldn't be read.",
                 small_button("delete-copies", "Delete")
                     .variant(ButtonVariant::DangerOutline)
                     .on_click(Self::on(view, |view, _, cx| {
                         view.confirming = Some(Confirm::DeleteCopies);
                         cx.notify();
                     })),
-            ));
-        }
-        (!rows.is_empty()).then(|| card(Card::new().title("Move your logins"), rows))
+            )
+        })
     }
 
     /// The logins the managers listed, that match what the user typed.
@@ -451,26 +384,15 @@ impl PasswordsPage {
                 .map(|id| passwords.side(id))
                 .collect();
             let any = |at: fn(&passwords::Side) -> bool| connected.iter().any(|side| at(side));
-            return if connected.is_empty() {
-                empty(
-                    "No password manager connected",
-                    "Connect 1Password or Bitwarden to fill and save logins.",
-                )
-            } else if any(|side| side.state == State::Busy) {
-                empty(
-                    "No logins to show yet",
-                    "Waiting for your password manager…",
-                )
+            return if any(|side| side.state == State::Busy) {
+                empty("No logins to show yet", "Opening your logins…")
             } else if any(|side| side.state == State::Waiting || side.is_locked()) {
                 empty(
                     "No logins to show",
                     "Unlock your password manager to see them.",
                 )
             } else if any(|side| side.state == State::Ready) {
-                empty(
-                    "No logins yet",
-                    "Logins you save in your password manager show here.",
-                )
+                empty("No logins yet", "Logins you save show here.")
             } else {
                 empty("No logins to show", "Set up your password manager above.")
             };
@@ -496,6 +418,27 @@ impl PasswordsPage {
                         let _ = view.update(cx, |view, cx| view.open(&entry, window, cx));
                     }
                 };
+                // A login on this device has no app to open it in: it can
+                // be deleted here.
+                let local = entry.manager == ManagerId::Local;
+                let trailing = if local {
+                    let entry = (*entry).clone();
+                    Button::new(("delete-login", place))
+                        .icon(IconName::Trash)
+                        .size(ButtonSize::Sm)
+                        .shape(Shape::Rounded)
+                        .variant(ButtonVariant::Ghost)
+                        .on_click(Self::on(view, move |view, _, cx| {
+                            view.confirming = Some(Confirm::DeleteLogin(entry.clone()));
+                            cx.notify();
+                        }))
+                        .into_any_element()
+                } else {
+                    Icon::new(IconName::ArrowSquareOut)
+                        .size(px(14.))
+                        .color(colors.ink_3)
+                        .into_any_element()
+                };
                 div()
                     .id(("manager-login", place))
                     .flex()
@@ -504,15 +447,17 @@ impl PasswordsPage {
                     .min_h(px(ROW_HEIGHT))
                     .px(px(tokens::SPACE_3))
                     .text_size(px(tokens::TEXT_SM))
-                    .cursor_pointer()
-                    .hover(|row| row.bg(colors.hover))
+                    .when(!local, |row| {
+                        row.cursor_pointer()
+                            .hover(|row| row.bg(colors.hover))
+                            .on_click(open)
+                    })
                     .when(place + 1 < shown, |row| {
                         row.border_b_1().border_color(colors.line_soft)
                     })
                     .when(place + 1 == shown, |row| {
                         row.rounded_b(px(tokens::RADIUS_CARD))
                     })
-                    .on_click(open)
                     .child({
                         let favicon = browser.as_ref().and_then(|browser| {
                             browser.read(cx).icons().get(&entry.site()).cloned()
@@ -542,11 +487,7 @@ impl PasswordsPage {
                             .text_color(colors.ink_3)
                             .child(entry.manager.name()),
                     )
-                    .child(
-                        Icon::new(IconName::ArrowSquareOut)
-                            .size(px(14.))
-                            .color(colors.ink_3),
-                    )
+                    .child(trailing)
             });
         let title = if total > shown {
             format!("Logins · {shown} of {total}, search to find the rest")
@@ -578,7 +519,7 @@ impl PasswordsPage {
         let never: Vec<LoginOrigin> = self.settings.never_saved_on().cloned().collect();
         let mut rows = vec![SettingRow::new(
             "Offer to save passwords",
-            "Asks when you sign in, and saves to your password manager. Private windows never ask.",
+            "Asks when you sign in, and where to save. Private windows never ask.",
             offer,
         )];
         rows.extend(never.into_iter().enumerate().map(|(place, origin)| {
@@ -603,29 +544,30 @@ impl PasswordsPage {
     }
 
     fn dialog(&self, view: &WeakEntity<Self>) -> AlertDialog {
-        let (title, description, action) = match self.confirming {
+        let (title, description, action) = match &self.confirming {
             Some(Confirm::DeleteCopies) => (
                 "Delete unreadable copies?",
                 "These files can't be read, so their logins are lost either way.",
                 "Delete",
             ),
-            _ => (
-                "Delete old logins?",
-                "This deletes the logins stored on this computer without moving them. You can't undo this.",
+            Some(Confirm::DeleteLogin(_)) => (
+                "Delete this login?",
+                "It's deleted from this computer. You can't undo this.",
                 "Delete",
             ),
+            None => ("", "", "Delete"),
         };
         let confirm = {
             let view = view.clone();
             move |_: &mut Window, cx: &mut App| {
                 let _ = view.update(cx, |view, cx| {
                     match view.confirming.take() {
-                        Some(Confirm::DeleteLegacy) => view
-                            .passwords
-                            .update(cx, |passwords, cx| passwords.delete_legacy(cx)),
                         Some(Confirm::DeleteCopies) => view
                             .passwords
                             .update(cx, |passwords, cx| passwords.delete_set_aside(cx)),
+                        Some(Confirm::DeleteLogin(entry)) => view
+                            .passwords
+                            .update(cx, |passwords, cx| passwords.delete_local(&entry, cx)),
                         None => {}
                     }
                     cx.notify();
@@ -664,17 +606,18 @@ impl Render for PasswordsPage {
                 if passwords.side(ManagerId::Bitwarden).state == State::Waiting {
                     passwords.ask(ManagerId::Bitwarden, cx);
                 }
-                passwords.read_legacy(cx);
+                passwords.wake(cx);
             });
         }
         let view = cx.weak_entity();
         let header = PageHeader::new("Passwords")
-            .description("Your logins stay in your password manager.".to_string());
-        let mut managers = self.manager(ManagerId::OnePassword, &view, cx);
-        managers.extend(self.manager(ManagerId::Bitwarden, &view, cx));
+            .description("Kept on this computer, or in your password manager.".to_string());
+        let mut places = vec![self.local(&view, cx)];
+        places.extend(self.set_aside(&view, cx));
+        places.extend(self.manager(ManagerId::OnePassword, &view, cx));
+        places.extend(self.manager(ManagerId::Bitwarden, &view, cx));
         let mut children = vec![header.into_any_element()];
-        children.extend(self.legacy(&view, cx));
-        children.push(card(Card::new().title("Password managers"), managers));
+        children.push(card(Card::new().title("Where logins are kept"), places));
         if !self.passwords.read(cx).entries().is_empty() {
             children.push(
                 InputGroup::new("passwords-search", self.search.clone())
@@ -721,15 +664,6 @@ fn logins(count: usize) -> String {
     }
 }
 
-/// Why the logins of older versions cannot be read, for the user.
-fn unreadable(why: Unreadable) -> &'static str {
-    match why {
-        Unreadable::NoKey => "These logins can't be read on this computer: their key is gone.",
-        Unreadable::Damaged => "These logins can't be read: the file changed or its key did.",
-        Unreadable::NotAStore => "This file of logins can't be read.",
-    }
-}
-
 /// The steps to install the tool of `id` and set it up, and a retry.
 fn setup(id: ManagerId, view: &WeakEntity<PasswordsPage>) -> SettingRow {
     let steps: &[&str] = match id {
@@ -739,6 +673,7 @@ fn setup(id: ManagerId, view: &WeakEntity<PasswordsPage>) -> SettingRow {
             "3. Retry.",
         ],
         ManagerId::Bitwarden => &["1. Install the Bitwarden CLI.", "2. Retry."],
+        ManagerId::Local => &[],
     };
     let link = connecting::setup_guide(id);
     let open = PasswordsPage::on(view, move |view, window, cx| {
@@ -782,16 +717,5 @@ mod tests {
         assert_eq!(logins(1), "1 login");
         assert_eq!(logins(0), "0 logins");
         assert_eq!(logins(12), "12 logins");
-    }
-
-    #[test]
-    fn no_text_of_the_page_has_the_browser_as_its_subject() {
-        for why in [
-            Unreadable::NoKey,
-            Unreadable::Damaged,
-            Unreadable::NotAStore,
-        ] {
-            assert!(!unreadable(why).contains("Navi"));
-        }
     }
 }

@@ -286,12 +286,8 @@ pub struct PasswordManagers {
     pub one_password: Option<OnePasswordPlace>,
     /// Bitwarden: the user connected it. Its session is never kept.
     pub bitwarden: bool,
-}
-
-impl PasswordManagers {
-    pub fn any(&self) -> bool {
-        self.one_password.is_some() || self.bitwarden
-    }
+    /// Where the user saved a login last: offered first the next time.
+    pub save_to: Option<crate::passwords::manager::ManagerId>,
 }
 
 /// Where the browser works in 1Password.
@@ -1128,11 +1124,18 @@ mod tests {
             older.password_managers,
             PasswordManagers {
                 one_password: None,
-                bitwarden: true
+                bitwarden: true,
+                save_to: None,
             }
         );
+        // Where the user saved last is kept by its name.
+        let mut saving = Settings::default();
+        saving.password_managers.save_to = Some(crate::passwords::manager::ManagerId::Local);
+        let written = serde_json::to_string(&saving).expect("settings that write");
+        assert!(written.contains(r#""save-to":"local""#), "{written}");
+        let read: Settings = serde_json::from_str(&written).expect("settings that load");
+        assert_eq!(read.password_managers, saving.password_managers);
         let mut settings = Settings::default();
-        assert!(!settings.password_managers.any());
         settings.password_managers.one_password = Some(OnePasswordPlace {
             account: "ACCOUNT1".into(),
             vault: "v1".into(),

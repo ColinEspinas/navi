@@ -20,28 +20,43 @@ use std::fmt;
 use zeroize::{Zeroize as _, Zeroizing};
 
 /// Names a password manager.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "kebab-case")]
 pub enum ManagerId {
     OnePassword,
     Bitwarden,
+    /// The logins the browser keeps itself, on this device.
+    Local,
 }
 
 impl ManagerId {
-    pub const ALL: [ManagerId; 2] = [ManagerId::OnePassword, ManagerId::Bitwarden];
+    pub const ALL: [ManagerId; 3] = [
+        ManagerId::OnePassword,
+        ManagerId::Bitwarden,
+        ManagerId::Local,
+    ];
+    /// The managers reached through a tool of theirs, which the user
+    /// connects.
+    pub const TOOLS: [ManagerId; 2] = [ManagerId::OnePassword, ManagerId::Bitwarden];
 
     /// Its name, as the user knows it.
     pub fn name(self) -> &'static str {
         match self {
             ManagerId::OnePassword => "1Password",
             ManagerId::Bitwarden => "Bitwarden",
+            ManagerId::Local => "This device",
         }
     }
 
-    /// The name of its command-line tool.
+    /// The name of its command-line tool; none for the logins kept on this
+    /// device.
     pub fn tool(self) -> &'static str {
         match self {
             ManagerId::OnePassword => "op",
             ManagerId::Bitwarden => "bw",
+            ManagerId::Local => "",
         }
     }
 }

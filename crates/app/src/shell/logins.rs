@@ -9,8 +9,8 @@
 //! and those of the rest of its site, apart, for the user to choose. Nothing
 //! is filled that the user did not choose. The password is asked of the
 //! manager as it is filled, and dropped once given to the page. A private
-//! tab never offers to save, and may fill. With no manager connected,
-//! nothing is offered.
+//! tab never offers to save, and may fill. The logins on this device are
+//! always there to save to.
 
 use super::{Shell, pages};
 use crate::{
@@ -185,7 +185,7 @@ impl Shell {
     ) {
         // Nothing of a private tab is kept.
         let settings = self.browser.read(cx).settings();
-        if private || !settings.offer_saving_passwords || !settings.password_managers.any() {
+        if private || !settings.offer_saving_passwords {
             return;
         }
         let Some(origin) = LoginOrigin::of(&at.origin) else {
@@ -231,16 +231,22 @@ impl Shell {
         let offer = self.logins.offers.iter().find(|offer| offer.tab == tab)?;
         let passwords = self.browser.read(cx).passwords().read(cx);
         let named = |manager: ManagerId| (manager, passwords.destination(manager).into());
-        let (to, update) = match &offer.offer {
+        let (to, update): (Vec<_>, bool) = match &offer.offer {
             Offer::Nothing => return None,
             Offer::Save(managers) => (managers.iter().copied().map(named).collect(), false),
             Offer::Update(entry) => (vec![named(entry.manager)], true),
         };
+        let last = self.browser.read(cx).settings().password_managers.save_to;
+        let chosen = to
+            .iter()
+            .position(|(manager, _)| Some(*manager) == last)
+            .unwrap_or(0);
         Some(password_prompt::Offered {
             number: offer.number,
             site: offer.origin.site().into(),
             username: offer.username.clone().into(),
             to,
+            chosen,
             update,
         })
     }
@@ -273,6 +279,14 @@ impl Shell {
             }
             Answer::Save(to) => to,
         };
+        // Where the user saves is offered first the next time.
+        let mut settings = self.browser.read(cx).settings().clone();
+        if !matches!(offer.offer, Offer::Update(_))
+            && settings.password_managers.save_to != Some(to)
+        {
+            settings.password_managers.save_to = Some(to);
+            self.change_settings(settings, cx);
+        }
         let passwords = self.browser.read(cx).passwords().clone();
         let saving = passwords.update(cx, |passwords, cx| match &offer.offer {
             Offer::Update(entry) => passwords.update(entry, offer.password.clone(), cx),
@@ -289,7 +303,10 @@ impl Shell {
             let said = match saving.await {
                 Ok(()) => {
                     log::info!("a login was saved in {} for {}", to.name(), offer.origin);
-                    format!("Saved to {}", to.name())
+                    match to {
+                        ManagerId::Local => "Saved on this device".to_string(),
+                        _ => format!("Saved to {}", to.name()),
+                    }
                 }
                 Err(problem) => {
                     log::warn!("a login could not be saved in {}: {problem}", to.name());
@@ -366,11 +383,7 @@ impl Shell {
             .filter(|row| matches!(row, Row::Login(login) if !login.same_site))
             .count();
         if rows.is_empty() {
-            if self.browser.read(cx).settings().password_managers.any() {
-                self.tell(tab, format!("No saved password for {site}"), cx);
-            } else {
-                self.tell(tab, "Connect a password manager first", cx);
-            }
+            self.tell(tab, format!("No saved password for {site}"), cx);
         } else if exact == 1 && rows.len() == 1 {
             self.fill_with(0, window, cx);
         } else {
@@ -392,10 +405,8 @@ impl Shell {
         self.close_login_list(cx);
         let passwords = self.browser.read(cx).passwords().clone();
         let login = match row {
-            Row::Unlock(ManagerId::OnePassword) => {
-                passwords.update(cx, |passwords, cx| {
-                    passwords.ask(ManagerId::OnePassword, cx)
-                });
+            Row::Unlock(id @ (ManagerId::OnePassword | ManagerId::Local)) => {
+                passwords.update(cx, |passwords, cx| passwords.ask(id, cx));
                 return;
             }
             // Its master password is asked on the passwords page.
