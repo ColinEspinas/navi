@@ -493,6 +493,21 @@ version see the [README](../README.md); for how it is built, see
   stands in the shipped one's place from then on.
 - The Mods section of the settings lists the user's mods and the shipped
   ones, each with what it adds and a switch. A mod that is off adds nothing.
+- A mod declares options in its manifest: switches, numbers with bounds,
+  choices and short texts. They show under the mod's row while it is on,
+  are kept in the settings, and reach its views (`cx.options()`, drawn
+  again when one changes) and its site scripts (`navi.options`). The focus
+  timer's length and its bar are options.
+- **Add mod**, on the Mods page or as the `add-mod` command, takes a link to
+  a GitHub repository or folder, or to a `.zip`. The mod is fetched into
+  memory within limits of size and number of files, its manifest is read,
+  and a review shows what it adds, the sites its scripts run on, with a
+  warning when it has scripts, and where it comes from, before anything is
+  written. An id already taken is offered a free one or replacement, never
+  overwritten. A mod added this way keeps its link and the digests of its
+  files in `.source.json`: **Check for update** compares them and offers the
+  update through the same review, naming files the user changed since. Its
+  row also copies its link.
 - The browser watches the folder: a mod file saved in another program is
   followed within a second, without a restart or coming back to the
   window. Changed styles reach the pages already open at once; a changed

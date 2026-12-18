@@ -5,7 +5,7 @@
 use crate::setting_row::SettingRow;
 use fndn::{Card, tokens};
 use gpui::{
-    AnyElement, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
+    AnyElement, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, ScrollHandle,
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
 
@@ -16,8 +16,19 @@ pub const COLUMN_WIDTH: f32 = 720.;
 /// The page: `children` one under the other in the column, the page
 /// scrolling when they are taller than it.
 pub fn column(id: impl Into<ElementId>, children: Vec<AnyElement>) -> impl IntoElement {
+    column_scrolled(id, ScrollHandle::new(), children)
+}
+
+/// `column`, scrolled by `scroll`: a page that takes the reader back to
+/// what it opens at its top.
+pub fn column_scrolled(
+    id: impl Into<ElementId>,
+    scroll: ScrollHandle,
+    children: Vec<AnyElement>,
+) -> impl IntoElement {
     div()
         .id(id)
+        .track_scroll(&scroll)
         .flex()
         .flex_col()
         .items_center()

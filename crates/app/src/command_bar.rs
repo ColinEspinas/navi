@@ -389,6 +389,7 @@ fn command_icon(command: Command) -> IconName {
         Command::DeleteSpace => IconName::Trash,
         Command::FillPassword | Command::ShowPasswords => IconName::Lock,
         Command::ShowMods => IconName::Package,
+        Command::AddMod => IconName::PlusCircle,
         Command::ShowPrivacyReport => IconName::ChartBar,
         Command::RestartInSafeMode => IconName::Warning,
     }

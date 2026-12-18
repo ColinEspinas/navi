@@ -363,6 +363,13 @@ its errors, and what it logs, are found there. A script you change runs in the
 pages loaded after you save it: a page already open keeps the script it
 ran until it is reloaded. One longer than 1 MiB is not read.
 
+A mod with [options](#options-what-the-user-can-change) gives its scripts
+their values as `navi.options`, a frozen object, read as the page loads:
+
+```js
+if (navi.options.hideComments) document.querySelector("#comments")?.remove();
+```
+
 ### `themes`: the browser's colours
 
 ```json
@@ -720,6 +727,15 @@ Escape in a dialog, closes it too.
 button({ icon: "bookmark-simple", onClick: () => cx.openOverlay("list") });
 ```
 
+`cx.options()`: the values of the mod's [options](#options-what-the-user-can-change),
+by their keys, as the user chose them or else as the manifest's defaults. A
+view is drawn again, not started again, when the user changes one, so read
+them in `render` rather than `init`.
+
+```js
+const { minutes = 25 } = cx.options();
+```
+
 `cx.log(...values)`: writes to the browser's log, under the mod's id.
 
 ```js
@@ -981,6 +997,43 @@ The mods folder holds `navi.d.ts`, the declarations of the module `"navi"`:
 every part and every method of `cx`, for an editor that reads them. It is
 written again at every start, from the same source as this page.
 
+### `options`: what the user can change
+
+```json
+"options": {
+  "warnAt": { "kind": "number", "label": "Warn after", "min": 1, "max": 120, "default": 25, "unit": "min" },
+  "sounds": { "kind": "switch", "label": "Play a sound", "default": true },
+  "style": { "kind": "choice", "label": "Style", "choices": ["Bar", "Ring", "Text"] },
+  "greeting": { "kind": "text", "label": "Greeting", "placeholder": "Hello" }
+}
+```
+
+Each option shows under its mod in **Settings → Mods** while the mod is on,
+in the manifest's order, with the control its kind calls for. Views read the
+values with `cx.options()` and site scripts with `navi.options`. What the
+user chose is kept in `settings.json`, under `mods.<the mod's id>.options`;
+a value left at its default is not kept, so a later version's default
+applies.
+
+| Field         | What it is                                                         |
+| ------------- | ------------------------------------------------------------------ |
+| `kind`        | `switch`, `number`, `choice` or `text`. Required.                  |
+| `label`       | The option's name, 40 characters at most. Required.                |
+| `hint`        | A line under the label, 120 characters at most.                    |
+| `default`     | The value before the user changes it, of the option's kind.       |
+| `min`, `max`  | For a `number`: its bounds.                                        |
+| `step`        | For a `number`: how far its buttons move it, 1 if left out.        |
+| `unit`        | For a `number`: a word after it, such as `min`, 12 characters.     |
+| `choices`     | For a `choice`: 2 to 12 words, each once. Required.                |
+| `placeholder` | For a `text`: what the empty field shows.                          |
+
+A key starts with a letter and holds letters, digits, `-` and `_`, 40 at
+most; a mod has at most 24 options. Left out, a default is off, 0 (or the
+nearest number its bounds allow), the first choice, or an empty text. A field
+of another kind, a default that does not fit, or a key written twice
+refuses the manifest, as any other mistake does. A value in the settings
+that no longer fits, after the mod changed, gives way to the default.
+
 ## The shipped mods
 
 The mods the browser comes with are in [`mods/`](../mods) of its source, and
@@ -993,7 +1046,8 @@ listed in **Settings → Mods** under "Shipped with Navi":
   as yours would be.
 - `focus-timer`: a timer in the sidebar, to work for a while and then take
   a break. It is off until you turn it on, and its script is an example of
-  a view to start from. Its commands, `focus-timer.start`, `.pause` and
+  a view to start from; its options set how long it runs and whether its
+  bar shows. Its commands, `focus-timer.start`, `.pause` and
   `.reset`, are in the command bar and can be given keys.
 - `tasks`: a short list of things to do in the new tab page, off until
   you turn it on. Its script draws a field, a select, a menu, a tooltip,
@@ -1039,6 +1093,45 @@ comes with only. Start it in one of three ways:
 Nothing is changed by it: your mods stay in their folder, unread, and your
 keys stay in the settings. While it lasts, a button with a warning sign
 sits beside the downloads. Click it to restart normally.
+
+## Adding a mod from a link
+
+**Add mod** on the Mods page, or the `add-mod` command, takes a link to a
+mod someone published:
+
+- a GitHub repository, `https://github.com/<owner>/<repository>`, whose
+  `mod.json` is at its root;
+- a folder of one, `https://github.com/<owner>/<repository>/tree/<branch>/<folder>`;
+- a `.zip` file at an `https` address, with a `mod.json` at its root or in
+  one folder of it.
+
+The mod's files are fetched into memory, without cookies, and nothing is
+written yet. A mod is 64 files and 8 MiB at most, 2 MiB a file; a zip that
+names a file outside itself (`..`, or a path from a drive's root) is refused
+whole. Its `mod.json` is read as any other, versions of Navi included.
+
+A review then says what the mod is: its name, version, author and
+description, what it adds, the sites its scripts run on and those it
+restyles, its options, and where it comes from. A mod with scripts is shown
+with a warning: they run in those pages with what the pages have. Nothing is
+installed until **Install** is clicked.
+
+The mod's id is the folder's name, or the repository's. When you already have
+a mod with that id, or one ships with Navi, the review offers to install the
+new one beside it under a free id, such as `focus-timer-2`, or to replace it.
+Nothing is ever overwritten without that choice.
+
+### Updates
+
+A mod added from a link keeps where it came from in `.source.json` in its
+folder: the link, the version, and a digest of each file. Its row on the
+Mods page has **Check for update**, which fetches the link again and compares
+the files. When they differ, **Update** opens the same review; it names the
+files you changed since, which the update replaces. Nothing is checked or
+updated on its own.
+
+Delete `.source.json` to make the mod your own: it then has no link, and no
+update.
 
 ## What a mod is trusted with
 

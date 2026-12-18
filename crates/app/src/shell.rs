@@ -454,6 +454,7 @@ pub struct Shell {
     /// The page of the saved logins, which keeps what the user is doing
     /// there from one drawing to the next.
     passwords_page: Entity<PasswordsPage>,
+    mods_page: Entity<ModsPage>,
     downloads_page: Entity<DownloadsPage>,
     /// Links dragged over the window, while they are.
     links_over: Option<LinksOver>,
@@ -669,6 +670,7 @@ impl Shell {
         .detach();
         let passwords = browser.read(cx).passwords().clone();
         let passwords_page = cx.new(|cx| PasswordsPage::new(passwords, window, cx));
+        let mods_page = cx.new(|cx| ModsPage::new(browser.clone(), window, cx));
         let downloads_page = cx.new(|cx| DownloadsPage::new(window, cx));
         // The keys leave the permission prompt when something else of the
         // shell's takes them, a press beside it for instance.
@@ -771,6 +773,7 @@ impl Shell {
             find_at_once: false,
             history_page,
             passwords_page,
+            mods_page,
             downloads_page,
             links_over: None,
             link_drags: 0,
@@ -947,6 +950,13 @@ impl Shell {
                 self.browser
                     .update(cx, |browser, cx| browser.reload_mods(cx));
                 self.show(BuiltIn::Mods);
+            }
+            Command::AddMod => {
+                self.browser
+                    .update(cx, |browser, cx| browser.reload_mods(cx));
+                self.show(BuiltIn::Mods);
+                self.mods_page
+                    .update(cx, |page, cx| page.open_adding(window, cx));
             }
             Command::ShowPrivacyReport => self.show(BuiltIn::PrivacyReport),
             Command::ShowAllDownloads => {
@@ -3774,6 +3784,14 @@ impl Render for Shell {
         let passwords_shown = shown.iter().any(|(tab, _)| {
             self.session.tab(*tab).and_then(Tab::built_in) == Some(BuiltIn::Passwords)
         });
+        // The mods page changes the settings through the shell.
+        let mods_shown = shown
+            .iter()
+            .any(|(tab, _)| self.session.tab(*tab).and_then(Tab::built_in) == Some(BuiltIn::Mods));
+        if mods_shown {
+            self.mods_page
+                .update(cx, |page, _| page.follow(on_intent.clone()));
+        }
         if passwords_shown {
             let settings = self.browser.read(cx).settings().clone();
             self.passwords_page
@@ -3976,15 +3994,9 @@ impl Render for Shell {
             Some((_, Some(BuiltIn::Passwords))) => {
                 Content::BuiltIn(self.passwords_page.clone().into_any_element())
             }
-            Some((_, Some(BuiltIn::Mods))) => Content::BuiltIn(
-                ModsPage::new(
-                    shared.settings(),
-                    shared.mods().mods(),
-                    shared.mods().stopped_views(),
-                    on_intent.clone(),
-                )
-                .into_any_element(),
-            ),
+            Some((_, Some(BuiltIn::Mods))) => {
+                Content::BuiltIn(self.mods_page.clone().into_any_element())
+            }
             Some((tab, Some(BuiltIn::ModPage))) => Content::BuiltIn(self.mod_page(tab.id(), cx)),
             Some((_, Some(BuiltIn::PrivacyReport))) => Content::BuiltIn(
                 PrivacyReportPage::new(

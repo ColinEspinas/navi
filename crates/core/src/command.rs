@@ -112,6 +112,8 @@ pub enum Command {
     ShowPasswords,
     /// Shows the mods, on a page of their own.
     ShowMods,
+    /// Shows the mods, with the field that adds one from a link.
+    AddMod,
     /// Shows what the blocker kept out, on a page of its own.
     ShowPrivacyReport,
     /// Shows every download, on a page of its own.
@@ -173,6 +175,7 @@ impl Command {
         Command::FillPassword,
         Command::ShowPasswords,
         Command::ShowMods,
+        Command::AddMod,
         Command::ShowPrivacyReport,
         Command::OpenSettings,
         Command::ShowCommands,
@@ -252,6 +255,7 @@ impl Command {
             Command::FillPassword => "Fill password",
             Command::ShowPasswords => "Passwords",
             Command::ShowMods => "Mods",
+            Command::AddMod => "Add mod",
             Command::ShowPrivacyReport => "Privacy report",
             Command::ShowAllDownloads => "All downloads",
             Command::RestartInSafeMode => "Restart in safe mode",
