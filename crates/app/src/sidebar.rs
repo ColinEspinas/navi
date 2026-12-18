@@ -50,7 +50,7 @@ use crate::{
 use browser_core::{Command, Keymap, TabId, settings::Side};
 use fndn::{
     ActiveTheme as _, Button, ButtonSize, ButtonVariant, Elevated as _, GlideList, Icon, IconName,
-    Kbd, KbdVariant, Shape, TextField, Tooltip, elevation, focus_ring,
+    Kbd, Shape, TextField, Tooltip, elevation, focus_ring,
     motion::{self, Present, Timing, faded, mix},
     tokens,
 };
@@ -549,7 +549,9 @@ impl RenderOnce for Sidebar {
                 div()
                     .flex_none()
                     .opacity(fold.copy)
-                    .child(Kbd::new(keys).variant(KbdVariant::Plain)),
+                    // Keycaps, as the command bar and the new tab page
+                    // show the keys.
+                    .child(Kbd::new(keys)),
             )
         })
         .when(new_tab_keyed, |row| {
