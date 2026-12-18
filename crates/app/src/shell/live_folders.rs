@@ -54,6 +54,9 @@ use std::{
 const FIRST_LOOK: Duration = Duration::from_secs(5);
 /// How often the window looks for feeds that are due.
 const LOOK_EVERY: Duration = Duration::from_secs(60);
+/// How long a site's icon kept in the profile is waited for, before its
+/// `/favicon.ico` is fetched.
+const ICON_ON_DISK_WAIT: Duration = Duration::from_secs(2);
 /// The pause between two fetches: the feeds are fetched one at a time.
 const BETWEEN: Duration = Duration::from_secs(1);
 /// How many feeds a site's page names are tried, in their order.
@@ -545,11 +548,11 @@ impl Shell {
         let _ = live.wake.unbounded_send(());
     }
 
-    /// Asks for the icon of `site` when no page gave one: its
-    /// `/favicon.ico`, once a run.
+    /// Asks for the icon of `site` when no page gave one, in this run or
+    /// before (the profile keeps those): its `/favicon.ico`, once a run.
     fn ask_live_icon(&mut self, site: &str, cx: &mut Context<Self>) {
         let host = address::site_of(site).to_string();
-        let known = self.browser.read(cx).icons().contains_key(&host)
+        let known = self.browser.read(cx).icons().get(&host).is_some()
             || self.folders.live.icons.contains_key(&host);
         if known || !self.folders.live.icons_asked.insert(host.clone()) {
             return;
@@ -560,6 +563,17 @@ impl Shell {
         let engine = self.engine.clone();
         cx.spawn(async move |shell, cx| {
             let executor = cx.background_executor().clone();
+            // One kept in the profile is read from disk on being asked for,
+            // above, and is there in a moment.
+            executor.timer(ICON_ON_DISK_WAIT).await;
+            let kept = shell
+                .update(cx, |shell, cx| {
+                    shell.browser.read(cx).icons().get(&host).is_some()
+                })
+                .unwrap_or(true);
+            if kept {
+                return;
+            }
             let asking = Asking {
                 icon: true,
                 ..Asking::default()
