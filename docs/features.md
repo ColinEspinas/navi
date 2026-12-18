@@ -252,6 +252,41 @@ version see the [README](../README.md); for how it is built, see
   have the keys, the row wearing the ring is the one pointed at. With the
   pointer elsewhere, and from the command bar or a menu, they act on the
   tab in view. The rules are in [keyboard.md](keyboard.md).
+- Picking several tabs, as in Arc and Zen: a click with `Ctrl` held (`Cmd`
+  on a Mac) on a tab's row in the sidebar, or on a tab of the strip, picks
+  it, or lets it go again; the first tab picked is picked with the tab in
+  view. A click with `Shift` held picks the tabs from the last one clicked
+  to that one, in the order the list shows them, through the open folders;
+  with `Ctrl` and `Shift`, those join the tabs picked already. Neither goes
+  to the tab. The tabs picked are washed with the accent, the tab in view
+  among them keeping its fill. A plain click on a tab lets them all go, and
+  goes to it; so does Escape, and so does going to another space. A tab
+  that closes, goes to another space, becomes a favorite or is hidden in a
+  folder that closes is let go; the tab in view alone is no selection. The
+  favorites are not picked. Nothing of it is kept. On a tab picked with
+  others:
+  - Its menu is about all of them: "Reload", "Duplicate", "Pin" (or
+    "Unpin" when all are pinned), "Copy addresses" (one a line), "Open in
+    split view", "Add to favorites", "Move to" each other space, "Mute" (or
+    "Unmute" when all are muted), "Put to sleep", "Close 3 tabs". "Open in
+    split view" shows two to four tabs of one kind in a split of their
+    own, in their order; more are refused with a notice. A tab that is not
+    picked has its own menu, as before.
+  - The keys of "Close tab", "Duplicate tab", "Pin or unpin tab", "Toggle
+    favorite" (which adds them), "Put tab to sleep", "Mute or unmute tab",
+    "Reload", "Reload without cache" and "Copy page address" act on all of
+    them when the tab they would act on, pointed at or in view, is one of
+    them. "Rename tab" and "Unsplit view" stay about that tab alone.
+  - Dragged, it takes the others along: they turn faint, and the tab
+    carried shows how many go. Let go among the tabs, they stand together
+    where it lands, in their order: next to a pinned tab they are pinned,
+    in its folder, and next to another they are unpinned (a private tab is
+    never pinned, and stays where it was). Let go on a space's mark, they
+    all go to that space; among the favorites, they all become favorites.
+    Over the page area, two to four tabs of one kind are shown in a split
+    of their own, the tinted frame covering the whole area while they are
+    carried; more, or tabs of both kinds, are refused with a notice. A
+    selection is not let go into one pane of a split.
 - Renaming a tab, as in Arc and Zen: "Rename" in a tab's menu, a double
   click on its row, or the "Rename tab" command for the tab in view. In the
   sidebar the row becomes the field, the name all selected; Enter keeps it,

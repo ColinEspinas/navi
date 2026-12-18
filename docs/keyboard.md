@@ -60,6 +60,22 @@ one place, whose row would leave the pointer on the tab that took its
 place. Chosen from the command bar or a menu, every command acts on the tab
 in view.
 
+When the tab a key acts on is one of the tabs picked together (with `Ctrl`
+or `Shift` and a click, see [features.md](features.md)), the key acts on
+all of them: Close tab, Duplicate tab, Pin or unpin tab (all are unpinned
+when all are pinned, otherwise all pinned), Toggle favorite (all are
+added), Put tab to sleep, Mute or unmute tab (all are heard again when all
+are muted, otherwise all muted), Reload, Reload without cache, Copy page
+address (one address a line). The tab in view counts when the pointer is on
+no tab: with tabs picked, among them the one in view, `Ctrl+W` closes them
+all. Rename tab and Unsplit view stay about the one tab. A peek over the
+tab in view is what the keys are about first: `Ctrl+W` and Escape close it.
+
+`Escape` lets the tabs picked go, before anything else it does but closing
+a peek: from a page that made nothing of it, from a built-in page, and from
+the sidebar's rows, which keep the keys (a second `Escape` leaves them). The
+tabs stop looking picked at once.
+
 The tab under the pointer is the one drawn under it as the key is pressed:
 rows that moved under a pointer left still (a tab closed above, or pinned
 away) give the key to the row now there, so `Ctrl+W` pressed again closes
