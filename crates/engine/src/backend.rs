@@ -14,7 +14,7 @@ use crate::{
     ResourceKind, ResourceRequest, Scripter, SignInRequestId, Sound, StartError, Stoppage, Storage,
     Styler, Zoom,
     app_link::is_app_link,
-    background, hiding, keys, languages,
+    background, chrome_ui, hiding, keys, languages,
     layout::{Arrangement, Placement},
     login_forms,
     menu_keys::MenuKeys,
@@ -41,6 +41,9 @@ use std::{
 /// The name of the file the engine logs to, in its profile folder. It
 /// starts afresh at each start.
 pub const LOG: &str = "engine.log";
+
+/// The folder of the profile in which Chromium keeps what sites store.
+const STORAGE: &str = "default";
 
 /// One request of the application, waiting for the next pump.
 #[derive(Debug)]
@@ -377,6 +380,9 @@ struct State {
     downloads: HashMap<DownloadId, Download>,
     /// How pages look where they have not decided for themselves.
     look: PageLook,
+    /// The folder of the profile where Chromium keeps what sites store, once
+    /// the engine started.
+    storage: Option<PathBuf>,
     /// What the application asked of the pages of each of its windows.
     arrangements: HashMap<HostWindow, Arrangement>,
     reserved_keys: HashSet<KeyPress>,
@@ -507,10 +513,14 @@ pub fn start(config: &Config, events: UnboundedSender<Event>) -> Result<(), Star
     let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
     #[cfg(target_os = "macos")]
     platform::prepare_application();
+    chrome_ui::forget_sessions(&config.profile_dir.join(STORAGE));
     let args = Args::new();
     let mut app = EngineApp::new();
     let path = |path: &std::path::Path| CefString::from(path.to_string_lossy().as_ref());
-    let background = opaque(config.look.background);
+    // What a page is drawn on before its document, and under a document that
+    // names no background. A page in Chrome's style takes it from here and
+    // not from its own settings (see `open`).
+    let background = opaque(DOCUMENT_BACKGROUND);
     let settings = Settings {
         // The helper processes run in Chromium's sandbox. On Windows only
         // where the process was started by the sandbox's launcher, as the
@@ -521,7 +531,7 @@ pub fn start(config: &Config, events: UnboundedSender<Event>) -> Result<(), Star
         root_cache_path: path(&config.profile_dir),
         // Without a cache path of its own, CEF keeps cookies and site data in
         // memory only and forgets them when the application closes.
-        cache_path: path(&config.profile_dir.join("default")),
+        cache_path: path(&config.profile_dir.join(STORAGE)),
         // Tabs are restored between runs, so the sessions of their sites are too.
         persist_session_cookies: 1,
         log_file: path(&config.profile_dir.join(LOG)),
@@ -544,7 +554,10 @@ pub fn start(config: &Config, events: UnboundedSender<Event>) -> Result<(), Star
             StartError::Failed
         });
     }
-    state(|state| state.look = config.look);
+    state(|state| {
+        state.look = config.look;
+        state.storage = Some(config.profile_dir.join(STORAGE));
+    });
     Ok(())
 }
 
@@ -593,6 +606,9 @@ pub fn stop() {
         std::thread::sleep(Duration::from_millis(10));
     }
     shutdown();
+    if let Some(storage) = state(|state| state.storage.take()) {
+        chrome_ui::forget_sessions(&storage);
+    }
 }
 
 /// Puts the visible page at `place` of the page area of `host` in `area`,
@@ -1164,6 +1180,11 @@ fn open(page: PageId, host: HostWindow, url: &str, storage: Storage) {
     // white.
     let settings = BrowserSettings {
         background_color: opaque(DOCUMENT_BACKGROUND),
+        // A page in Chrome's style would show where a link goes, and how
+        // far it is zoomed, in bubbles of Chrome's own, over the
+        // application's window: neither is shown.
+        chrome_status_bubble: cef::State::DISABLED,
+        chrome_zoom_bubble: cef::State::DISABLED,
         ..Default::default()
     };
     let mut context = match storage {
@@ -1496,7 +1517,7 @@ wrap_dev_tools_message_observer! {
 
         fn on_dev_tools_method_result(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             message_id: c_int,
             success: c_int,
             result: Option<&[u8]>,
@@ -1510,6 +1531,9 @@ wrap_dev_tools_message_observer! {
             let Some(Ok(color)) = result.map(background::read) else {
                 return;
             };
+            if let (Some(browser), Some(color)) = (browser, color) {
+                paint_behind(browser, color);
+            }
             let page = self.page;
             let changed = state(|state| {
                 state
@@ -1521,6 +1545,22 @@ wrap_dev_tools_message_observer! {
                 send_page(page, PageEvent::Background(color));
             }
         }
+    }
+}
+
+/// Paints `color` behind a page in Chrome's style. Chrome leaves such a page
+/// transparent wherever its document draws nothing, over a window of its own
+/// that it paints in its theme's colour: what the document expects to show
+/// there, its background or its canvas, is painted there instead. A page in
+/// Alloy's style has no such window, and draws its canvas itself.
+fn paint_behind(browser: &mut Browser, color: [u8; 3]) {
+    let Some(view) = browser_view_get_for_browser(Some(browser)) else {
+        return;
+    };
+    let color = opaque(color);
+    view.set_background_color(color);
+    if let Some(window) = view.window() {
+        window.set_background_color(color);
     }
 }
 
@@ -1874,6 +1914,7 @@ wrap_browser_process_handler! {
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
             privacy::set_preferences();
+            chrome_ui::set_preferences();
             languages::set_at_start();
             state(|state| state.ready = true);
             wake_now();
@@ -1955,6 +1996,10 @@ wrap_client! {
 
         fn context_menu_handler(&self) -> Option<ContextMenuHandler> {
             Some(PageMenus::new(self.page))
+        }
+
+        fn command_handler(&self) -> Option<CommandHandler> {
+            Some(chrome_ui::ChromeCommands::new())
         }
 
         /// A frame of the page tells something of its login forms. CEF
@@ -2305,8 +2350,11 @@ wrap_life_span_handler! {
         }
 
         fn on_after_created(&self, browser: Option<&mut Browser>) {
-            let Some(browser) = browser.cloned() else { return };
+            let Some(mut browser) = browser.cloned() else { return };
             let page = self.page;
+            // Until the page says what it shows, the canvas of a document
+            // that names no background.
+            paint_behind(&mut browser, DOCUMENT_BACKGROUND);
             let answers = browser.host().and_then(|host| {
                 host.add_dev_tools_message_observer(Some(&mut PageAnswers::new(page)))
             });

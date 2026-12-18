@@ -45,10 +45,11 @@ pub fn page_view(_page: PageId) -> Option<std::ptr::NonNull<c_void>> {
 pub fn page_gone(_page: PageId) {}
 
 /// What CEF is told to make a page's browser in: a child of the host
-/// window.
+/// window, in Chrome's style. Only that style runs extensions; in a window
+/// the application gives, CEF draws none of Chrome's own toolbar or tabs.
 pub fn page_window(host: HostWindow, _page: PageId) -> WindowInfo {
     let window = WindowInfo {
-        runtime_style: RuntimeStyle::ALLOY,
+        runtime_style: RuntimeStyle::CHROME,
         ..Default::default()
     }
     .set_as_child(sys::HWND(host_handle(host).cast()), &cef::Rect::default());

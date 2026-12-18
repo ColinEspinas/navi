@@ -362,6 +362,11 @@ pub fn page_gone(page: PageId) {
 }
 
 /// What CEF is told to make a page's browser in: its holder, all of it.
+///
+/// In Alloy's style, unlike on Windows: CEF makes a page in a view the
+/// application gives in that style whatever it is asked, as Chrome's style
+/// is not supported in such a view on macOS (CEF issue 3294). So pages run
+/// no extension here.
 pub fn page_window(_host: HostWindow, page: PageId) -> WindowInfo {
     let window = WindowInfo {
         runtime_style: RuntimeStyle::ALLOY,

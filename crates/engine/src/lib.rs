@@ -64,6 +64,7 @@ mod app_link;
 mod backend;
 pub use backend::{LOG, trusted_site};
 mod background;
+mod chrome_ui;
 mod hiding;
 mod keys;
 mod languages;
