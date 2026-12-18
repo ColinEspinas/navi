@@ -86,6 +86,8 @@ const GLYPH_BOX: f32 = 20.;
 pub(crate) const GLYPH: f32 = 16.;
 /// The close button of a tab's row: the smallest of fndn's buttons.
 const CLOSE: f32 = 24.;
+/// The room between the icon, the title and the buttons of a row.
+const ITEM_GAP: f32 = 6.;
 /// The pin of a pinned tab's row, which stands where a close button would:
 /// as large as that button's glyph.
 const PIN: f32 = 14.;
@@ -1084,7 +1086,7 @@ pub(crate) fn row(
         .items_center()
         .h(px(ROW_HEIGHT))
         .px(px(ROW_INSET))
-        .gap(px(6.))
+        .gap(px(ITEM_GAP))
         .rounded(px(ROW_RADIUS))
         .overflow_hidden()
         .cursor_pointer()
@@ -1255,6 +1257,11 @@ fn tab_row(
     let sound = tab
         .sound_button(on_intent.clone())
         .filter(|_| fold.copy > 0. && !leaving);
+    // With a sound button, the close button's place folds away while it is
+    // hidden, so the speaker stands at the row's end, where the close
+    // button would, and steps aside as the close button comes. Without one,
+    // the place stays, so the title does not move under the pointer.
+    let close_folds = sound.is_some();
     let title = tab.title.clone();
     // While a tab is carried nothing tells a title.
     let under_menu = tab.under_menu;
@@ -1320,10 +1327,18 @@ fn tab_row(
         })
         // The close button shows on the active row and under the pointer.
         .when(fold.copy > 0. && !pinned && !leaving, |row| {
+            let shown = hovered.max(active);
             row.child(
                 div()
                     .flex_none()
-                    .opacity(hovered.max(active) * fold.copy)
+                    .opacity(shown * fold.copy)
+                    .when(close_folds, |place| {
+                        place
+                            .w(px(CLOSE * shown))
+                            // The row's gap before it folds away with it.
+                            .ml(px(-ITEM_GAP * (1. - shown)))
+                            .overflow_hidden()
+                    })
                     .child(close()),
             )
         })
