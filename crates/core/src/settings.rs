@@ -36,6 +36,9 @@ pub struct Settings {
     /// Whether the address has a bar of its own at the top of the window,
     /// in a layout that could keep it in the sidebar.
     pub address_on_top: bool,
+    /// How wide the user made the sidebar, in pixels: its own width when
+    /// they never did, or put it back.
+    pub sidebar_width: Option<u16>,
     /// Whether the browser starts with the tabs of the last time. The
     /// pinned ones come back either way.
     pub restore_tabs: bool,
@@ -96,6 +99,7 @@ impl Default for Settings {
             search_suggestions: false,
             layout: Layout::default(),
             address_on_top: false,
+            sidebar_width: None,
             restore_tabs: true,
             blocking: true,
             blocked: BTreeSet::from([Category::Ads, Category::Trackers]),
@@ -580,6 +584,7 @@ mod tests {
         let mut settings = Settings {
             motion: Motion::Reduced,
             layout: Layout::SidebarRight,
+            sidebar_width: Some(300),
             restore_tabs: false,
             block_third_party_cookies: false,
             search_suggestions: true,

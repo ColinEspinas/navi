@@ -64,7 +64,7 @@ use crate::{
     quitting::{Closed, Quitting},
     search_suggestions::{self, SearchSuggestions},
     settings_page::{BlockingReport, Section, SettingsPage},
-    sidebar::Sidebar,
+    sidebar::{self, Sidebar, SidebarEdge},
     sign_in_prompt::{self, SignInPrompt, SignInPromptEvent},
     space_bar::{self, Spaces},
     stopped_page::StoppedPage,
@@ -100,9 +100,10 @@ use fndn::{
 };
 use gpui::SharedString;
 use gpui::{
-    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Focusable as _,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Point, Render,
-    Styled as _, Window, WindowHandle, anchored, deferred, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, ClipboardItem, Context, DragMoveEvent, Entity, FocusHandle,
+    Focusable as _, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels,
+    Point, Render, Styled as _, Window, WindowHandle, anchored, deferred, div,
+    prelude::FluentBuilder as _, px,
 };
 use sleeping::Sleeping;
 use std::{
@@ -263,6 +264,8 @@ pub enum Intent {
     /// Share the page area between the tabs of the split this tab is in
     /// this way, from the left.
     ResizeSplit(TabId, Vec<f32>),
+    /// Give the sidebar its own width again, and open it.
+    ResetSidebarWidth,
     /// Go to this address, in the active tab.
     Go(String),
     /// Make these the settings.
@@ -470,6 +473,11 @@ pub struct Shell {
     focus_handle: FocusHandle,
     keyboard: Option<Keyboard>,
     sidebar_folded: bool,
+    /// The width the sidebar's edge was last dragged to, while it is
+    /// dragged: it is kept in the settings once the edge is let go.
+    sidebar_dragged: Option<f32>,
+    /// The sidebar's edge is being dragged.
+    sidebar_resizing: bool,
     /// A tab is carried among the others: the keys are kept from the page
     /// until it is let go.
     carrying: bool,
@@ -753,6 +761,8 @@ impl Shell {
             focus_handle: cx.focus_handle(),
             keyboard: None,
             sidebar_folded: false,
+            sidebar_dragged: None,
+            sidebar_resizing: false,
             carrying: false,
             notice: None,
             blocking_panel: None,
@@ -1089,6 +1099,13 @@ impl Shell {
             Intent::Close(tab) => self.close_tab(tab),
             Intent::MoveTab(tab, position) => self.session.move_to(tab, position),
             Intent::ResizeSplit(tab, shares) => self.session.resize_split(tab, &shares),
+            Intent::ResetSidebarWidth => {
+                self.sidebar_folded = false;
+                self.sidebar_dragged = None;
+                let mut settings = self.browser.read(cx).settings().clone();
+                settings.sidebar_width = None;
+                self.change_settings(settings, cx);
+            }
             Intent::Go(url) => self.go(&url),
             Intent::ChangeSettings(settings) => self.change_settings(settings, cx),
             Intent::ReturnKeys => self.give_keyboard(window, cx),
@@ -3725,6 +3742,22 @@ impl Render for Shell {
                 .update(cx, |page, _| page.follow(&settings, on_intent.clone()));
         }
         let frame = self.browser.read(cx).settings().frame();
+        // The sidebar's edge was let go: the width it was dragged to is
+        // kept, for every window.
+        let resizing = self.sidebar_resizing && cx.has_active_drag();
+        if self.sidebar_resizing && !resizing {
+            self.sidebar_resizing = false;
+            if let Some(width) = self.sidebar_dragged.take() {
+                let mut settings = self.browser.read(cx).settings().clone();
+                settings.sidebar_width = Some(width.round() as u16);
+                cx.defer_in(window, move |shell, _, cx| {
+                    shell.change_settings(settings, cx)
+                });
+            }
+        }
+        let sidebar_width = self.sidebar_dragged.unwrap_or_else(|| {
+            sidebar::chosen_width(self.browser.read(cx).settings().sidebar_width)
+        });
         // Where the system draws the window's buttons itself, they are at
         // its top left corner: over a sidebar on the left, which keeps
         // their room, and over the bar at the top for what of them the
@@ -3732,7 +3765,7 @@ impl Render for Shell {
         let lights = window_controls::leading_room(window);
         let lights_on_bar = match frame.sidebar {
             Some(Side::Left) if lights > 0. => {
-                let sidebar = Sidebar::width_now(self.sidebar_folded, window, cx);
+                let sidebar = Sidebar::width_now(self.sidebar_folded, sidebar_width, window, cx);
                 (lights - sidebar).max(0.)
             }
             Some(Side::Left) => 0.,
@@ -4010,6 +4043,7 @@ impl Render for Shell {
                 .links_over(self.links_over.clone())
                 .spaces(spaces.clone())
                 .folded(self.sidebar_folded)
+                .sized(sidebar_width, side, resizing)
                 .views(
                     self.mod_views
                         .read(cx)
@@ -4164,7 +4198,7 @@ impl Render for Shell {
             };
             // A sidebar on the left stands beside the bar at the top; one on the
             // right stands under it.
-            match (frame.sidebar, sidebar) {
+            let window_box = match (frame.sidebar, sidebar) {
                 (Some(Side::Left), Some(sidebar)) => div()
                     .flex()
                     .size_full()
@@ -4178,7 +4212,36 @@ impl Render for Shell {
                         .child(page_column(None))
                         .children(sidebar),
                 ),
-            }
+            };
+            // The sidebar's edge follows the pointer, as far from the
+            // window's side as the pointer is, the middle of its band
+            // under it.
+            let side = frame.sidebar.unwrap_or(Side::Left);
+            window_box
+                .when(resizing, |window_box| window_box.cursor_col_resize())
+                .on_drag_move::<SidebarEdge>(cx.listener(
+                    move |shell, event: &DragMoveEvent<SidebarEdge>, _, cx| {
+                        let (bounds, at) = (event.bounds, event.event.position.x);
+                        let reach = match side {
+                            Side::Left => at - bounds.left(),
+                            Side::Right => bounds.right() - at,
+                        };
+                        shell.sidebar_resizing = true;
+                        match sidebar::Dragged::to(f32::from(reach) + sidebar::PADDING / 2.) {
+                            // Folded, it keeps the width it had: opened
+                            // again, it is as wide as before the drag.
+                            sidebar::Dragged::Folded => {
+                                shell.sidebar_folded = true;
+                                shell.sidebar_dragged = None;
+                            }
+                            sidebar::Dragged::Open(width) => {
+                                shell.sidebar_folded = false;
+                                shell.sidebar_dragged = Some(width);
+                            }
+                        }
+                        cx.notify();
+                    },
+                ))
         };
 
         // No background of its own: where the page shows, nothing is drawn.
@@ -4263,7 +4326,7 @@ impl Render for Shell {
                 // The bar is in the middle of the page, whatever is beside it.
                 let beside = |side: Side| match frame.sidebar {
                     Some(at) if at == side => {
-                        px(Sidebar::width(self.sidebar_folded) + tokens::SPACE_4)
+                        px(Sidebar::width(self.sidebar_folded, sidebar_width) + tokens::SPACE_4)
                     }
                     _ => px(GUTTER + tokens::SPACE_4),
                 };

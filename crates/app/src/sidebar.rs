@@ -35,7 +35,7 @@ use crate::{
     update_button::UpdateButton,
     window_controls,
 };
-use browser_core::{Command, Keymap, TabId};
+use browser_core::{Command, Keymap, TabId, settings::Side};
 use fndn::{
     ActiveTheme as _, Button, ButtonSize, ButtonVariant, Elevated as _, GlideList, Icon, IconName,
     Kbd, KbdVariant, Shape, Tooltip, elevation,
@@ -43,15 +43,21 @@ use fndn::{
     tokens,
 };
 use gpui::{
-    AnyElement, App, Axis, ClickEvent, ElementId, Entity, FontWeight, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement as _, RenderOnce, ScrollHandle, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Window, div, point, prelude::FluentBuilder as _,
-    px,
+    AnyElement, App, AppContext as _, Axis, ClickEvent, ElementId, EmptyView, Entity, FontWeight,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, RenderOnce,
+    ScrollHandle, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window,
+    div, point, prelude::FluentBuilder as _, px,
 };
 
-/// The widths of the sidebar: open, and folded to a rail.
-const WIDTH: f32 = 224.;
+/// The widths of the sidebar: open as it comes, the least and the most the
+/// user can make it by its edge, and folded to a rail.
+pub const WIDTH: f32 = 224.;
+pub const LEAST_WIDTH: f32 = 180.;
+pub const MOST_WIDTH: f32 = 480.;
 const RAIL: f32 = 52.;
+/// The band along the sidebar's inner edge that resizes it: its padding,
+/// as wide as the gutter between the panes of a split.
+const EDGE: f32 = PADDING;
 /// The room around what the sidebar holds.
 pub const PADDING: f32 = 8.;
 /// The height of a row, and of the address field over the rows. The rows
@@ -85,6 +91,12 @@ pub struct Sidebar {
     /// corner: it keeps their room free above what it holds.
     lights: bool,
     folded: bool,
+    /// How wide it is open, as the user made it.
+    width: f32,
+    /// The side of the window it stands on: its edge is on the other.
+    side: Side,
+    /// Its edge is being dragged.
+    resizing: bool,
     /// The address and the buttons beside it, when the layout has them here
     /// and not at the top of the window.
     address: Option<(NavButtons, AddressField)>,
@@ -127,6 +139,8 @@ pub(crate) struct Fold {
     openness: f32,
     /// The texts, which fade on their own, shorter time.
     copy: f32,
+    /// How wide the sidebar is once open.
+    open_width: f32,
 }
 
 impl Fold {
@@ -134,18 +148,57 @@ impl Fold {
     pub(crate) const OPEN: Fold = Fold {
         openness: 1.,
         copy: 1.,
+        open_width: WIDTH,
     };
 
     /// How far a text has drifted towards its glyph.
     fn drift(self) -> f32 {
         tokens::MOTION_ENTER_SHIFT * (1. - self.openness)
     }
+
+    /// How wide the sidebar is at this point of its folding.
+    fn width(self) -> f32 {
+        RAIL + (self.open_width - RAIL) * self.openness
+    }
+}
+
+/// What GPUI's drag carries while the sidebar's edge is dragged.
+pub struct SidebarEdge;
+
+/// The width the user made the sidebar, `saved` in the settings, within
+/// what it can be: its own when they never made it another.
+pub fn chosen_width(saved: Option<u16>) -> f32 {
+    saved.map_or(WIDTH, |width| {
+        f32::from(width).clamp(LEAST_WIDTH, MOST_WIDTH)
+    })
+}
+
+/// What the sidebar becomes when its edge is dragged `reach` pixels from
+/// the window's side it stands on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Dragged {
+    /// Past the middle of the way from its least width to a rail, it folds,
+    /// as it would by its button.
+    Folded,
+    /// Open this wide, kept between the least and the most it can be.
+    Open(f32),
+}
+
+impl Dragged {
+    pub fn to(reach: f32) -> Self {
+        if reach < (RAIL + LEAST_WIDTH) / 2. {
+            Dragged::Folded
+        } else {
+            Dragged::Open(reach.clamp(LEAST_WIDTH, MOST_WIDTH))
+        }
+    }
 }
 
 impl Sidebar {
-    /// The room the sidebar takes in the window, once it has got there.
-    pub fn width(folded: bool) -> f32 {
-        if folded { RAIL } else { WIDTH }
+    /// The room the sidebar takes in the window, once it has got there,
+    /// `width` being how wide it is open.
+    pub fn width(folded: bool, width: f32) -> f32 {
+        if folded { RAIL } else { width }
     }
 
     /// An open sidebar that lists `tabs`.
@@ -154,6 +207,9 @@ impl Sidebar {
             under_top_bar: false,
             lights: false,
             folded: false,
+            width: WIDTH,
+            side: Side::Left,
+            resizing: false,
             address: None,
             downloads: None,
             update: None,
@@ -179,6 +235,15 @@ impl Sidebar {
         self
     }
 
+    /// How wide it is open, on which side of the window, and whether its
+    /// edge is being dragged.
+    pub fn sized(mut self, width: f32, side: Side, resizing: bool) -> Self {
+        self.width = width;
+        self.side = side;
+        self.resizing = resizing;
+        self
+    }
+
     /// A bar runs above the sidebar: it keeps no room of its own at the top.
     pub fn under_top_bar(mut self, under: bool) -> Self {
         self.under_top_bar = under;
@@ -195,7 +260,7 @@ impl Sidebar {
     /// The room the sidebar takes in the window at this moment, on its way
     /// between rail and open: for what is laid out against it and is not
     /// beside it in the layout.
-    pub fn width_now(folded: bool, window: &mut Window, cx: &mut App) -> f32 {
+    pub fn width_now(folded: bool, width: f32, window: &mut Window, cx: &mut App) -> f32 {
         let openness = motion::follow(
             "sidebar-openness-seen-from-outside",
             if folded { 0. } else { 1. },
@@ -203,7 +268,7 @@ impl Sidebar {
             window,
             cx,
         );
-        RAIL + (WIDTH - RAIL) * openness
+        RAIL + (width - RAIL) * openness
     }
 
     /// Has the sidebar hold the address, over its tabs.
@@ -244,6 +309,9 @@ impl RenderOnce for Sidebar {
             under_top_bar,
             lights,
             folded,
+            width,
+            side,
+            resizing,
             address,
             downloads,
             update,
@@ -267,7 +335,10 @@ impl RenderOnce for Sidebar {
         let fold = Fold {
             openness: motion::follow("sidebar-openness", open, Timing::MOVE, window, cx),
             copy: motion::follow("sidebar-copy", open, Timing::BASE, window, cx),
+            open_width: width,
         };
+        // What the sidebar holds is as wide as the open sidebar's inside.
+        let inside = width - 2. * PADDING;
         let (navigation, field) = address.unzip();
 
         let tools = div()
@@ -483,7 +554,8 @@ impl RenderOnce for Sidebar {
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(RAIL + (WIDTH - RAIL) * fold.openness))
+            .relative()
+            .w(px(fold.width()))
             .h_full()
             .p(px(PADDING))
             .when(under_top_bar, |sidebar| sidebar.pt(px(0.)))
@@ -510,16 +582,66 @@ impl RenderOnce for Sidebar {
             .children(views.filter(|_| fold.copy > 0.).map(|views| {
                 div()
                     .flex_none()
-                    .w(px(WIDTH - 2. * PADDING))
+                    .w(px(inside))
                     .opacity(fold.copy)
                     .child(views)
             }))
             .children(spaces.filter(|spaces| spaces.switcher).map(|spaces| {
                 SpaceBar::new(spaces, new_space, on_intent.clone())
                     .folding(fold.openness, fold.copy, TOOL_INSET)
-                    .room(WIDTH - 2. * PADDING)
+                    .room(inside)
             }))
+            .child(edge(side, resizing, on_intent.clone(), window, cx))
     }
+}
+
+/// The sidebar's inner edge, which resizes it: a band as wide as its
+/// padding, with a hairline in its middle that shows under the pointer,
+/// darkening as fndn's splitter does, and takes the accent at once while
+/// it is dragged. The pages follow the edge as it moves: they are put in
+/// the room the shell gives them each frame. A double click gives the
+/// sidebar its own width again.
+fn edge(
+    side: Side,
+    resizing: bool,
+    on_intent: IntentHandler,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement {
+    let colors = cx.theme().colors();
+    let (hovered, on_hover) = motion::hover("sidebar-edge", window, cx);
+    let rule = if resizing {
+        colors.accent
+    } else {
+        faded(colors.ink_3, hovered)
+    };
+    div()
+        .id("sidebar-edge")
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .w(px(EDGE))
+        .map(|band| match side {
+            Side::Left => band.right_0(),
+            Side::Right => band.left_0(),
+        })
+        .cursor_col_resize()
+        .on_hover(on_hover)
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(px((EDGE - 1.) / 2.))
+                .w(px(1.))
+                .bg(rule),
+        )
+        .on_drag(SidebarEdge, |_, _, _, cx| cx.new(|_| EmptyView))
+        .on_click(move |event, window, cx| {
+            if event.click_count() == 2 {
+                on_intent(Intent::ResetSidebarWidth, window, cx);
+            }
+        })
 }
 
 /// What the hairline between the pinned tabs and the others takes of the
@@ -693,7 +815,7 @@ fn carried(tab: &TabFace, fold: Fold, window: &mut Window, cx: &mut App) -> AnyE
     let shadows = cx.theme().shadows();
     div()
         // As wide as the rows of the list.
-        .w(px(RAIL + (WIDTH - RAIL) * fold.openness - 2. * PADDING))
+        .w(px(fold.width() - 2. * PADDING))
         .rounded(px(ROW_RADIUS))
         .bg(colors.surface)
         .elevated(px(ROW_RADIUS), elevation(shadows.raised))
@@ -846,6 +968,25 @@ mod tests {
     /// A pinned tab and one that is not, each with all of its room.
     const PINNED: (bool, f32) = (true, 1.);
     const OTHER: (bool, f32) = (false, 1.);
+
+    #[test]
+    fn the_sidebar_is_as_wide_as_the_user_made_it_within_its_bounds() {
+        assert_eq!(chosen_width(None), WIDTH);
+        assert_eq!(chosen_width(Some(300)), 300.);
+        assert_eq!(chosen_width(Some(20)), LEAST_WIDTH);
+        assert_eq!(chosen_width(Some(4000)), MOST_WIDTH);
+    }
+
+    #[test]
+    fn its_edge_dragged_far_enough_folds_it() {
+        assert_eq!(Dragged::to(260.), Dragged::Open(260.));
+        assert_eq!(Dragged::to(900.), Dragged::Open(MOST_WIDTH));
+        // Short of its least width it holds there, until the pointer is
+        // nearer the rail.
+        assert_eq!(Dragged::to(LEAST_WIDTH - 20.), Dragged::Open(LEAST_WIDTH));
+        assert_eq!(Dragged::to(RAIL), Dragged::Folded);
+        assert_eq!(Dragged::to(-40.), Dragged::Folded);
+    }
 
     #[test]
     fn the_rows_follow_each_other_under_the_row_that_opens_a_tab() {
