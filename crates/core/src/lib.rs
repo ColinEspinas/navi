@@ -28,6 +28,7 @@ pub mod media;
 pub mod mod_commands;
 pub mod mod_network;
 pub mod mods;
+pub mod notes;
 pub mod pages;
 pub mod passwords;
 pub mod permissions;
