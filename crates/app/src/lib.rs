@@ -82,6 +82,7 @@ mod settings_page;
 mod shell;
 mod sidebar;
 mod sidebar_folders;
+mod sidebar_keys;
 mod sidebar_live;
 mod sign_in_prompt;
 mod site_icons;

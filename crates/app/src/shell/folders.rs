@@ -104,6 +104,7 @@ impl Shell {
                 .folders
                 .renaming
                 .map(|folder| (folder, self.folders.name.clone())),
+            keyed: None,
         }
     }
 
@@ -183,7 +184,7 @@ impl Shell {
     }
 
     /// Has the user change the name of `folder`, in its row.
-    fn rename_folder(&mut self, folder: FolderId, cx: &mut Context<Self>) {
+    pub(super) fn rename_folder(&mut self, folder: FolderId, cx: &mut Context<Self>) {
         let Some(name) = self
             .session
             .folder(folder)

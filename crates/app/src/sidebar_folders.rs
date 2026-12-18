@@ -17,7 +17,7 @@
 use crate::{
     context_menu,
     shell::{Intent, IntentHandler},
-    sidebar::{Fold, ROW_GAP, ROW_HEIGHT, ROW_INSET, row},
+    sidebar::{Fold, ROW_GAP, ROW_HEIGHT, ROW_INSET, ROW_RADIUS, row},
     tab_drag::Row,
     tab_face::TabFace,
 };
@@ -72,6 +72,8 @@ pub struct FolderFace {
     pub renaming: Option<Entity<TextField>>,
     /// A menu is open: the other button moves it here.
     pub under_menu: bool,
+    /// Its row has the keys of the sidebar.
+    pub keyed: bool,
 }
 
 /// A row of the sidebar's list: a tab, at a level of the outline when it is
@@ -113,6 +115,8 @@ pub struct Pinned {
     pub rows: Vec<PinnedRow>,
     /// The folder whose name is being changed, and its field.
     pub renaming: Option<(FolderId, Entity<TextField>)>,
+    /// The folder whose row has the keys of the sidebar.
+    pub keyed: Option<FolderId>,
 }
 
 /// The rows of the sidebar, in order: the pinned ones as the outline has
@@ -163,6 +167,7 @@ pub fn items(tabs: Vec<TabFace>, pinned: Option<&Pinned>, under_menu: bool) -> V
                     .filter(|(renamed, _)| *renamed == folder.id())
                     .map(|(_, field)| field.clone()),
                 under_menu,
+                keyed: pinned.keyed == Some(folder.id()),
             })),
         }
     }
@@ -292,7 +297,10 @@ pub fn folder_row(
         .font_weight(FontWeight::MEDIUM)
         .text_color(colors.ink_2)
         .bg(faded(colors.hover_2, onto))
-        .active(|row| row.bg(colors.hover_2));
+        .active(|row| row.bg(colors.hover_2))
+        .when(folder.keyed && renaming.is_none(), |row| {
+            row.child(crate::sidebar_keys::ring(ROW_RADIUS, cx))
+        });
     let row = match renaming {
         // The row is then a field the keys are in: the surface and the
         // accent ring, the name where it was. Enter keeps the name, Escape

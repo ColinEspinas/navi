@@ -416,7 +416,8 @@ impl SpacePopover {
                 .size(ButtonSize::Xs)
                 .shape(Shape::Rounded)
                 .open(self.icons_open)
-                .tab_stop(false).focused(stop == Stop::Icon)
+                .tab_stop(false)
+                .focused(stop == Stop::Icon)
                 .tooltip("Icon", None::<SharedString>)
                 .on_click(cx.listener(|card, _: &ClickEvent, window, cx| {
                     card.toggle_icons(false, window, cx)
@@ -439,7 +440,8 @@ impl SpacePopover {
                 .shape(Shape::Rounded)
                 .muted()
                 .open(chosen)
-                .tab_stop(false).focused(stop == Stop::Icons && self.highlighted == at)
+                .tab_stop(false)
+                .focused(stop == Stop::Icons && self.highlighted == at)
                 .tooltip(icon_label(icon), None::<SharedString>)
                 .on_click(cx.listener(move |card, _: &ClickEvent, window, cx| {
                     card.choose_icon(at, window, cx)
@@ -694,7 +696,8 @@ impl Render for SpacePopover {
             .variant(ButtonVariant::Primary)
             .size(ButtonSize::Xs)
             .shape(Shape::Rounded)
-            .tab_stop(false).focused(stop == Stop::Save)
+            .tab_stop(false)
+            .focused(stop == Stop::Save)
             .on_click(cx.listener(|card, _: &ClickEvent, _, cx| card.close(true, cx)));
         let colors = div()
             .flex()

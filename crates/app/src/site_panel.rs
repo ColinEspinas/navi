@@ -305,6 +305,7 @@ impl RenderOnce for SitePanel {
         // drops from is there. A card as the blocker's panel is: a header,
         // a row for each setting, the one action in the footer.
         Popover::new("site-panel", self.open)
+            .takes_keys(true)
             .flush()
             .offset(self.offset)
             .width(px(WIDTH))

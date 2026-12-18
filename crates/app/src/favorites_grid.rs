@@ -235,6 +235,11 @@ fn tile(
                 .child(face.icon(SITE_ICON, window, cx)),
         )
         .elevated(px(RADIUS), edge(cx))
+        // The sidebar clips what reaches past it: the ring is inside the
+        // tile's edge.
+        .when(face.keyed, |tile| {
+            tile.child(crate::sidebar_keys::ring(RADIUS, cx))
+        })
         .active(|tile| tile.bg(lit))
         .on_hover(on_hover)
         .when(hinted, |tile| {

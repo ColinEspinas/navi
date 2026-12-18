@@ -17,9 +17,9 @@ use fndn::{
 };
 use gpui::SharedString;
 use gpui::{
-    AnyElement, App, Bounds, Div, ElementId, Hsla, InteractiveElement as _, IntoElement,
-    NativeView, ParentElement as _, Pixels, RenderOnce, Styled as _, Window, canvas, div,
-    prelude::FluentBuilder as _, px, relative,
+    AnyElement, App, Bounds, Div, ElementId, FocusHandle, Hsla, InteractiveElement as _,
+    IntoElement, NativeView, ParentElement as _, Pixels, RenderOnce, Styled as _, Window, canvas,
+    div, prelude::FluentBuilder as _, px, relative,
 };
 use std::rc::Rc;
 
@@ -149,6 +149,9 @@ pub struct PageArea {
     notice: Option<Notice>,
     /// The link under the pointer in the page, told in its corner.
     link: Option<LinkStatus>,
+    /// What has the keys in a page the shell draws: Tab goes through its
+    /// controls.
+    keys: Option<FocusHandle>,
     on_area: AreaHandler,
 }
 
@@ -162,6 +165,7 @@ impl PageArea {
             moving: false,
             notice: None,
             link: None,
+            keys: None,
             on_area,
         }
     }
@@ -196,6 +200,14 @@ impl PageArea {
         self
     }
 
+    /// What has the keys in a page the shell draws, a built-in page or
+    /// what it says in place of a page: Tab and Shift+Tab go through the
+    /// controls inside it. The pane the keys are in has it.
+    pub fn keys(mut self, keys: Option<FocusHandle>) -> Self {
+        self.keys = keys;
+        self
+    }
+
     /// The area moves, as a split opens or closes: the engine cannot fade
     /// its page or move it smoothly, so the page is put in once the area is
     /// in its place, and the area is filled at once until then.
@@ -209,6 +221,7 @@ impl RenderOnce for PageArea {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.theme().colors();
         let area = div().relative().flex_1().min_w_0().h_full();
+        let keys = self.keys;
         let card = self.card;
         match self.content {
             Content::Page {
@@ -330,6 +343,7 @@ impl RenderOnce for PageArea {
                     )
                 });
                 area.bg(crate::material::canvas(cx))
+                    .when_some(keys, |area, keys| area.track_focus(&keys))
                     .child(surface(page, cx))
                     .children(notice)
             }
@@ -356,6 +370,10 @@ impl RenderOnce for PageArea {
                 // when the page comes back under it.
                 let key = ElementId::NamedInteger("page-notice".into(), tab.as_u64());
                 let said = surface(message.into_any_element(), cx);
+                let area = match keys {
+                    Some(keys) => area.track_focus(&keys),
+                    None => area,
+                };
                 match card {
                     // The card is the surface: this is the foot of it.
                     Some(radius) => area.child(said.rounded_t(px(0.)).rounded_b(px(radius))),

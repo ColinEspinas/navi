@@ -288,7 +288,8 @@ impl RenderOnce for PermissionPrompt {
                             .variant(ButtonVariant::Ghost)
                             .size(ButtonSize::Sm)
                             .shape(Shape::Rounded)
-                            .tab_stop(false).focused(self.choice == Some(Choice::NotNow))
+                            .tab_stop(false)
+                            .focused(self.choice == Some(Choice::NotNow))
                             .on_click(not_now),
                     )
                     .child(
@@ -297,7 +298,8 @@ impl RenderOnce for PermissionPrompt {
                             .variant(ButtonVariant::Outline)
                             .size(ButtonSize::Sm)
                             .shape(Shape::Rounded)
-                            .tab_stop(false).focused(self.choice == Some(Choice::Refuse))
+                            .tab_stop(false)
+                            .focused(self.choice == Some(Choice::Refuse))
                             .on_click(refuse),
                     )
                     .child(
@@ -307,7 +309,8 @@ impl RenderOnce for PermissionPrompt {
                             .variant(ButtonVariant::Outline)
                             .size(ButtonSize::Sm)
                             .shape(Shape::Rounded)
-                            .tab_stop(false).focused(self.choice == Some(Choice::Allow))
+                            .tab_stop(false)
+                            .focused(self.choice == Some(Choice::Allow))
                             .on_click(allow),
                     ),
             )

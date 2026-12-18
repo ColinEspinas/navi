@@ -44,6 +44,8 @@ pub struct TabFace {
     /// opened would come over it; and it still hears the menu's button,
     /// see [`crate::context_menu::asked_under`].
     pub under_menu: bool,
+    /// Its row has the keys of the sidebar: see [`crate::sidebar_keys`].
+    pub keyed: bool,
     /// Where the tab stands in its split, if it is in one: the tabs of a
     /// split are listed together, and drawn as one.
     pub split: Option<SplitEnd>,
@@ -146,6 +148,7 @@ impl TabFace {
             asleep: !tab.is_awake(),
             resets: tab.is_pinned() && (tab.is_awake() || tab.is_away_from_pin()),
             under_menu: false,
+            keyed: false,
             split: None,
             beside: false,
             position: 0,
@@ -179,6 +182,8 @@ impl TabFace {
         };
         Some(
             Button::new(self.key("tab-sound"))
+                // The row has the keys, not its buttons.
+                .tab_stop(false)
                 .icon(icon)
                 .variant(ButtonVariant::Ghost)
                 .size(ButtonSize::Xs)

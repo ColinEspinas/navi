@@ -398,7 +398,7 @@ impl Shell {
     }
 
     /// Opens the card that changes the live folder `id`.
-    fn edit_live_folder(&mut self, id: LiveFolderId, cx: &mut Context<Self>) {
+    pub(super) fn edit_live_folder(&mut self, id: LiveFolderId, cx: &mut Context<Self>) {
         let Some(folder) = self.session.live_folder(id) else {
             return;
         };
@@ -686,6 +686,7 @@ impl Shell {
                     failure: folder.failure().map(|why| why.to_string().into()),
                     refreshing: self.folders.live.refreshing == Some(folder.id()),
                     under_menu,
+                    keyed: false,
                     items: folder
                         .items()
                         .iter()
@@ -694,6 +695,7 @@ impl Shell {
                             title: item.title.clone().into(),
                             icon: self.live_icon(&item.url, cx).or_else(|| site_icon.clone()),
                             unread: !item.read,
+                            keyed: false,
                         })
                         .collect(),
                 }
