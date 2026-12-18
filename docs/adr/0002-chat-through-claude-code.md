@@ -103,24 +103,55 @@ it.
 - **`--bare` or `--safe-mode`.** `--bare` drops the sign-in that the chat
   runs on. `--safe-mode` drops the `--mcp-config` server.
 
-## The way in with an API key (designed, not built)
+## The way in with an API key
 
-If `claude` is not found, the panel says how to install it and links to
-the setup page. The second way in, not built yet:
+If `claude` is not found, the panel says how to install it, and offers the
+second way in: the user's own Anthropic API key. The user can also choose
+the key where Claude Code is installed (**Use an API key instead**). A
+conversation keeps the way it began with until **New chat**.
 
-- The user pastes an Anthropic API key in the panel or the settings. It is
-  kept in the system's keychain through the same store as the passwords'
-  key, never in the profile's files.
-- The browser calls the Messages API itself with streaming. The default
-  model is `claude-sonnet-5-5`, and the user can choose another. The tools
-  are the same `TOOLS` and `CHAT_TOOLS` schemas, carried out in process by
-  `agent::driver::run_in`, so no relay is needed. `ask_user` goes to the
-  same cards.
-- The loop is a manual tool-use loop, so that each call can wait for the
-  user's Allow or Deny. All the tool results of a turn go back in a single
-  user message.
-- Thinking is adaptive. The model's `refusal` stop reason ends the turn
-  with a plain sentence.
+- **Key storage.** The key is pasted in **Settings → General → Claude and
+  AI tools**. It goes to the system's keeper of secrets through the
+  `keyring` crate, as the password store's key does: Windows Credential
+  Manager, the macOS keychain. The entry is "Navi Claude API key" (a
+  profile for trying has its own), its account the profile's folder. It is
+  never in `settings.json`, never logged, and read from the system when a
+  message is sent; the browser keeps no copy once the turn ends.
+- **Transport.** There is no HTTP client in the app: requests go through
+  the engine, as the mods' views do, on Chromium's network stack (system
+  proxy and certificates, no cookies). The engine learned to stream a
+  request (`Engine::stream`): each piece of the body arrives as
+  `Event::Received`, the end as `Event::Answered`. `chat::api_http` turns
+  those into a channel of pieces; a stopped turn cancels its request.
+- **Protocol, apart from the network.** `chat::api` is sans-IO: the request
+  body, a server-sent events reader that takes the body however it is cut,
+  the answer built from its events, and the turn's loop over a `Transport`
+  and a `Tools` trait. Tests drive it with recorded streams.
+- **Request.** `POST /v1/messages`, `anthropic-version: 2026-10-21`, model
+  `claude-sonnet-5-5` unless the user chose Opus 5.5 or Haiku 5.5,
+  `max_tokens` 64000, `stream: true`, `output_config.effort: "medium"`.
+  Thinking is left out, so it is adaptive, and its blocks are sent back as
+  they came, signatures included: the history is only ever appended to. No
+  `temperature` (the API version refuses it), no forced `tool_choice`.
+- **Caching.** The tools and the system prompt are the same for a whole
+  conversation, written in a fixed order: a `cache_control` breakpoint on
+  the system prompt caches both, and top-level automatic caching follows
+  the conversation as it grows.
+- **Tools.** `TOOLS` and the chat's `ask_user`, with their JSON schemas and
+  `eager_input_streaming`. Each input is read by `ToolCall::read` before
+  anything runs; one that isn't JSON is answered with an `INVALID_JSON`
+  error instead. Calls run in process by `agent::driver::run_in`, in the
+  chat's window. `ask_user` puts the same Allow and Deny card in the panel
+  and waits for it. All the results of an answer go back in one user
+  message, failures as `is_error`.
+- **Ending.** A `refusal` stop reason ends the turn plainly and drops the
+  declined turn from the history, so the next message starts afresh; tools
+  are never run after `refusal` or `max_tokens`. Sonnet 5.5 and Opus 5.5
+  are asked with the server's fallbacks (`fallbacks: "default"` and the
+  `server-side-fallback-2026-07-01` beta); after a `fallback` block, only
+  the text of what came before it is sent back, and only the calls after it
+  run. Errors map to sentences: a refused key, a rate limit, no credit,
+  Anthropic busy or unreachable, a request too large.
 
 ## Consequences
 
@@ -135,3 +166,7 @@ the setup page. The second way in, not built yet:
   user's own Claude terms.
 - One process per open conversation: a few tens of megabytes while a chat
   is open, nothing when none is.
+- On the key's path the browser keeps its own agent loop, which follows
+  the Messages API rather than Claude Code: new API versions, models and
+  beta headers are changes to `chat::api`. Claude Code's memory files and
+  plugins play no part there.

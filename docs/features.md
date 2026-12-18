@@ -621,7 +621,11 @@ version see the [README](../README.md); for how it is built, see
   running.
 - **Chat with Claude** (Ctrl+E, Cmd+E on a Mac) opens a chat in a panel on
   the right of the page, and the panel's width is remembered. It runs on
-  the user's own Claude Code, started with the browser's tools only.
+  the user's own Claude Code, started with the browser's tools only, or on
+  the user's Anthropic API key, kept by the system, with a choice of
+  model. The field grows to eight lines: Enter sends, Shift+Enter starts a
+  new line. A sent message can be saved as a prompt, and `/` offers the
+  saved prompts again; the settings rename and delete them.
   Answers stream as Markdown and tool calls show as steps you can unfold.
   Claude asks with **Allow** and **Deny** before it pays, posts, sends or
   deletes. A mod Claude writes is linked to the Mods page. The page in view
