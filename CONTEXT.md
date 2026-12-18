@@ -180,7 +180,7 @@ A page that could not be loaded though its tab is open on its address: there was
 _Avoid_: error page, unreachable page, net error
 
 **Built-in page**:
-A page the shell draws itself instead of the engine: the new tab page, the settings, the history page. A tab can be on one as on any address.
+A page the shell draws itself instead of the engine: the new tab page, the settings, the history page. A tab can be on one as on any address. Each section of the settings is at an address of its own (`about:settings/privacy`); an `about:` address that names no page shows "No such page", never the engine's blank page.
 _Avoid_: internal page, about page, special page
 
 **New tab page**:
