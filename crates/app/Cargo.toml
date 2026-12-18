@@ -19,6 +19,8 @@ check-only = ["engine/check-only", "mod-views/check-only"]
 
 [dependencies]
 anyhow.workspace = true
+# Reads the picture of a page the engine captures.
+base64 = "0.23"
 blocker.workspace = true
 browser-core.workspace = true
 dirs.workspace = true
@@ -30,11 +32,17 @@ getrandom = "0.3"
 gpui.workspace = true
 sys-locale = "0.3"
 gpui_platform.workspace = true
+# Makes the thumbnail of a capture: the toolkit's own reader of pictures.
+image = { version = "0.25", default-features = false, features = ["png"] }
 # Keeps the key of the password store: the Credential Manager on Windows,
 # the keychain on macOS.
 keyring = { version = "3.6", default-features = false, features = ["windows-native", "apple-native"] }
 log.workspace = true
 mod-views.workspace = true
+# Writes the picture of a page's QR code.
+png = "0.18"
+# The QR code of a page's address, to open it on a phone.
+qrcode = { version = "0.14", default-features = false }
 # Tells when a file of the mods changes, for them to be followed at once.
 notify = "9"
 raw-window-handle.workspace = true
@@ -49,6 +57,8 @@ zeroize = "1"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
+# Reads a QR code back, as a phone would.
+rqrr = { version = "0.10", default-features = false }
 tempfile.workspace = true
 
 [target.'cfg(windows)'.dependencies]

@@ -140,6 +140,19 @@ fn naming(tab: &Tab) -> Vec<Item> {
     items
 }
 
+/// What keeps a tab's page or gives its address: a picture of the page,
+/// the QR code of the address. Placed by the shell, before closing the tab.
+/// Only a page of the web, loaded, has something to capture, and only an
+/// address of the web is opened on a phone.
+pub fn sharing(tab: &Tab) -> Vec<Item> {
+    let page = tab.built_in().is_none();
+    let web = page && (tab.url().starts_with("https://") || tab.url().starts_with("http://"));
+    vec![
+        Item::new("Capture", Action::CaptureTab).enabled(page && tab.has_page()),
+        Item::new("Share as QR code", Action::ShareTabAsQrCode).enabled(web),
+    ]
+}
+
 /// The action that mutes a tab, or lets it be heard: placed by the shell,
 /// which knows whether the tab is muted, before putting it to sleep.
 pub fn sound(muted: bool) -> Item {
@@ -255,6 +268,37 @@ mod tests {
                 told: "Link copied"
             }
         );
+    }
+
+    #[test]
+    fn a_page_of_the_web_is_captured_and_shared_from_its_tab() {
+        let (session, tabs) = session_of(&["https://example.org/", BuiltIn::Settings.url()]);
+        let sharing = |tab: TabId| -> Vec<(String, bool)> {
+            let tab = session.tab(tab).expect("a tab of the session");
+            sharing(tab)
+                .iter()
+                .map(|item| (item.label.to_string(), item.enabled))
+                .collect()
+        };
+        assert_eq!(
+            sharing(tabs[0]),
+            [row("Capture", true), row("Share as QR code", true)]
+        );
+        // A built-in page is the browser's: nothing of it to give.
+        assert_eq!(
+            sharing(tabs[1]),
+            [row("Capture", false), row("Share as QR code", false)]
+        );
+        // A tab asleep has no page to capture, and an address to give.
+        let session = Session::restore(session.snapshot());
+        let asleep = session.tabs()[0].id();
+        let tab = session.tab(asleep).expect("a tab of the session");
+        let items: Vec<bool> = sharing_of(tab);
+        assert_eq!(items, [false, true]);
+    }
+
+    fn sharing_of(tab: &Tab) -> Vec<bool> {
+        sharing(tab).iter().map(|item| item.enabled).collect()
     }
 
     #[test]

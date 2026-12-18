@@ -419,6 +419,22 @@ version see the [README](../README.md); for how it is built, see
   panel's switch turns off, **Share** saves as a `.zip` in the downloads,
   and the bin deletes. A restyle covers the site's subdomains, as any
   mod's styles do.
+- Capture: the **Capture page** command, `Ctrl+Shift+S` (`⌘⇧S` on a Mac)
+  or **Capture** in a tab's menu lays a layer over the page, dimmed, with a
+  crosshair: dragging over it marks an area, with its size in pixels beside
+  it, which is captured when the button is let go. The bar at its top
+  captures what of the page is in view, or the whole page from its top,
+  cut at 16384 pixels; Escape or its close button leaves without a picture.
+  A picture has the screen's pixels, at the page's zoom. It is shown in a
+  card at the page's corner: **Save** keeps it as a PNG in the Downloads
+  folder, listed with the downloads, then **Show** finds it in its folder;
+  **Copy** puts it on the clipboard. Nothing is kept of a picture that is
+  not saved, and one saved from a private tab is not listed.
+- Share as QR code: the command, or the item in a tab's menu, shows the
+  page's address as a QR code in a card at the page's corner, the address
+  under it; **Save image** keeps it as a PNG in the Downloads folder. Only a
+  web address (`http` or `https`) is shared so, and one too long for a
+  code is told so.
 - `Ctrl+Shift+C` copies the address of the page. That, and a page's new zoom,
   is told for a moment over the page's corner.
 - `Ctrl+U` opens the source of the page, or of a file, in a tab next to it.
@@ -427,7 +443,8 @@ version see the [README](../README.md); for how it is built, see
 - The usual keys while a page has the keyboard: close, reopen, next and
   previous tab, tab by number, back, forward, reload, zoom, print, developer
   tools. A page that has its own use for `Ctrl+P`, `Ctrl+D`, `Ctrl+U`,
-  `Ctrl+O`, `Ctrl+Shift+K`, Escape or the keys that find keeps it.
+  `Ctrl+O`, `Ctrl+Shift+K`, `Ctrl+Shift+S`, Escape or the keys that find
+  keeps it.
   While a page loads, the button that reloads stops it instead; on a Mac
   `⌘.` stops it too. A PC has no key for it: Escape closes the peek.
 - A PC gives with `Alt+Shift` what a Mac gives with `⌃⌥` (split view, the

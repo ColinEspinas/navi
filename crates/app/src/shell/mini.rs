@@ -128,6 +128,8 @@ fn fate(command: Command, peeking: bool, app: bool) -> Fate {
         | Command::FillPassword
         | Command::ReaderView
         | Command::RestyleSite
+        | Command::CapturePage
+        | Command::ShareQrCode
         | Command::NewPrivateWindow
         | Command::NewMiniWindow
         | Command::RestartInSafeMode

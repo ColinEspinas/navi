@@ -411,5 +411,7 @@ fn command_icon(command: Command) -> IconName {
         Command::TranslatePage => IconName::Translate,
         Command::InstallSiteAsApp => IconName::Monitor,
         Command::ShowApps => IconName::Cube,
+        Command::CapturePage => IconName::Camera,
+        Command::ShareQrCode => IconName::ShareNetwork,
     }
 }

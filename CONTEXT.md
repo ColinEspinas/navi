@@ -258,6 +258,10 @@ _Avoid_: search bar, find box, find toolbar
 A few words told for a moment over a corner of the page about what was just done: the page's new zoom, that its address was copied, or that a download began or ended.
 _Avoid_: toast, badge, snackbar
 
+**Capture**:
+A picture of a **Page**, of an area the user drew over it, of what of it is in view, or of all of it, shown in a card over the page's corner until it is saved, copied or put away. Only a saved one is kept, as a file listed with the downloads.
+_Avoid_: screenshot, snapshot, screen grab
+
 **Download**:
 A file a **Page** gives to keep, from the moment it is asked for until it is saved, stopped by the user, or broken. It belongs to the page that asked for it, which outlives its **Tab** until the download has ended.
 _Avoid_: transfer, save, fetch

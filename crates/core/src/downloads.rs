@@ -27,6 +27,11 @@ const DOWNLOADS_KEPT: usize = 100;
 /// named by the list itself, from the other end of the numbers.
 pub type DownloadId = u32;
 
+/// Where the ids of the files the browser saves itself start: far past the
+/// engine's, which count from the start, and short of the earlier runs',
+/// which count back from the end.
+const SAVED_IDS: DownloadId = 1 << 31;
+
 /// Where a download is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -568,6 +573,19 @@ impl Downloads {
         })
     }
 
+    /// Lists a file the browser wrote itself, at `path`, `size` bytes, as
+    /// a download saved whole: a capture of a page. It is named from ids
+    /// no engine download reaches.
+    pub fn add_saved(&mut self, path: PathBuf, size: u64) -> DownloadId {
+        let id = (SAVED_IDS..=DownloadId::MAX)
+            .find(|id| self.list.iter().all(|download| download.id != *id))
+            .unwrap_or(SAVED_IDS);
+        self.begin(id, path);
+        self.receive(id, size, Some(size), 0);
+        self.end(id, DownloadState::Saved);
+        id
+    }
+
     fn under_way_mut(&mut self, id: DownloadId) -> Option<&mut Download> {
         self.list
             .iter_mut()
@@ -660,6 +678,26 @@ mod tests {
             .next()
             .map(Download::status)
             .unwrap_or_default()
+    }
+
+    #[test]
+    fn a_file_the_browser_saves_is_listed_as_a_download_saved_whole() {
+        let mut downloads = receiving(1, "report.pdf");
+        let first = downloads.add_saved(directory().join("capture.png"), 2 * KB);
+        let second = downloads.add_saved(directory().join("capture (1).png"), KB);
+        assert_ne!(first, second);
+        assert!(first > 1 && second > 1);
+        let newest = downloads.iter().next().expect("listed");
+        assert_eq!(newest.name(), "capture (1).png");
+        assert!(newest.has_file());
+        assert_eq!(newest.status(), "1 KB · Done");
+        // The engine's download goes on as it was.
+        assert_eq!(downloads.receiving().count(), 1);
+        let kept = Downloads::restore(downloads.snapshot());
+        assert_eq!(
+            kept.iter().nth(1).map(Download::status),
+            Some("2 KB · Done".into())
+        );
     }
 
     #[test]

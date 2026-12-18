@@ -253,7 +253,7 @@ The commands:
 `move-tab-later`, `duplicate-tab`, `rename-tab`, `toggle-pinned`, `put-tab-to-sleep`,
 `split-view`, `unsplit-view`,
 `edit-address`, `copy-address`, `print`, `find-in-page`, `find-next`,
-`find-previous`, `reader-view`, `restyle-site`, `toggle-sidebar`, `toggle-full-screen`, `back`, `forward`,
+`find-previous`, `reader-view`, `restyle-site`, `capture-page`, `share-qr-code`, `toggle-sidebar`, `toggle-full-screen`, `back`, `forward`,
 `reload`, `reload-fresh`, `stop`, `zoom-in`, `zoom-out`, `reset-zoom`,
 `open-dev-tools`, `view-source`, `toggle-blocking`, `show-blocking`,
 `show-site-settings`,
