@@ -197,8 +197,9 @@ version see the [README](../README.md); for how it is built, see
   its tab in view ("Window “Work: GitHub”"); "Move tab to new window" in the
   command bar does the first. The page goes as it is, with its history,
   what was typed in it and its downloads; what it was asking is asked
-  again in the window it goes to. A pinned tab or favorite moved so shows
-  in that window. Tabs picked together move together. The command bar finds
+  again in the window it goes to. A pinned tab or favorite, in every window
+  already, is not offered other windows in its menu: going to it there
+  brings it. Tabs picked together move together. The command bar finds
   the tabs of the other windows too ("Other window"), and choosing one
   brings its window forward on it.
 - Spaces: the tabs of a window are in spaces, each with its own pinned tabs,

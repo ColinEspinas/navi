@@ -85,7 +85,7 @@ pub fn groups(
     windows: &[OtherWindow],
 ) -> Vec<Vec<Item>> {
     if tab.is_favorite() {
-        return shown_only(favorite_groups(session, tab, muted, windows));
+        return shown_only(favorite_groups(session, tab, muted));
     }
     // A built-in page is shown once and has no address to give.
     let page = tab.built_in().is_none();
@@ -242,14 +242,9 @@ pub fn picked_groups(
     ])
 }
 
-/// The actions for a favorite: of every space, it moves to none and is
-/// split with none. It moves to another window, where it shows.
-fn favorite_groups(
-    session: &Session,
-    tab: &Tab,
-    muted: Option<bool>,
-    windows: &[OtherWindow],
-) -> Vec<Vec<Item>> {
+/// The actions for a favorite: of every space and every window, it moves
+/// to none and is split with none.
+fn favorite_groups(session: &Session, tab: &Tab, muted: Option<bool>) -> Vec<Vec<Item>> {
     let page = tab.built_in().is_none();
     // The tab in view sleeps once another is gone to: a favorite is of no
     // space whose next tab would be.
@@ -262,10 +257,10 @@ fn favorite_groups(
         .into_iter()
         .chain(naming(tab))
         .collect(),
-        vec![
-            Item::new("Remove from favorites", Action::RemoveFromFavorites),
-            Item::sub_menu("Move to", vec![window_moves(false, windows)]),
-        ],
+        vec![Item::new(
+            "Remove from favorites",
+            Action::RemoveFromFavorites,
+        )],
         sound_and_sleep(muted, sleeps),
         vec![Item::new("Close", Action::CloseTab)],
     ];
@@ -276,7 +271,8 @@ fn favorite_groups(
 }
 
 /// Where a tab goes, in a sub-menu: the other spaces of its window; a new
-/// window and the other windows of its kind; a new folder for a pinned
+/// window and the other windows of its kind, for a tab that is not pinned
+/// (a pinned tab is in every window already); a new folder for a pinned
 /// tab, a new group for another that is in none; and, from among other
 /// spaces, its site claimed for its own.
 fn move_to(session: &Session, tab: &Tab, windows: &[OtherWindow]) -> Option<Item> {
@@ -307,7 +303,10 @@ fn move_to(session: &Session, tab: &Tab, windows: &[OtherWindow]) -> Option<Item
     });
     let groups: Vec<Vec<Item>> = [
         spaces,
-        window_moves(tab.is_private(), windows),
+        match tab.is_pinned() {
+            true => Vec::new(),
+            false => window_moves(tab.is_private(), windows),
+        },
         new_set.into_iter().collect(),
         claim.into_iter().collect(),
     ]
@@ -659,7 +658,8 @@ mod tests {
         assert_eq!(action(&session, tabs[1], "Unpin"), Action::UnpinTab);
         assert_eq!(
             moves(&session, tabs[1]),
-            [strings(["New window"]), strings(["New folder"])]
+            // In every window already, it goes to none.
+            [strings(["New folder"])]
         );
         // Its close button puts it back: its menu closes it for good.
         assert_eq!(
@@ -831,7 +831,7 @@ mod tests {
             shown(&session, tabs[0]),
             [
                 strings(["Copy address", "Duplicate", "Rename"]),
-                strings(["Remove from favorites", "Move to ▸"]),
+                strings(["Remove from favorites"]),
                 strings(["Put to sleep"]),
                 strings(["Close"]),
             ]
