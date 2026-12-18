@@ -16,7 +16,7 @@ use crate::{
     app_link::is_app_link,
     autofill_forms, background, dev_tools, hiding, keys, languages,
     layout::{Arrangement, Placement},
-    login_forms,
+    links, login_forms,
     menu_keys::MenuKeys,
     platform, playing, privacy,
     renderer::RendererSide,
@@ -42,6 +42,10 @@ use std::{
 /// The name of the file the engine logs to, in its profile folder. It
 /// starts afresh at each start.
 pub const LOG: &str = "engine.log";
+
+/// The switch the browser is started with to open an installed app, as
+/// Chromium writes it without its dashes: see `on_already_running_app_relaunch`.
+const APP_SWITCH: &str = "app";
 
 /// One request of the application, waiting for the next pump.
 #[derive(Debug)]
@@ -2178,10 +2182,22 @@ wrap_browser_process_handler! {
             _current_directory: Option<&CefString>,
         ) -> std::os::raw::c_int {
             let mut arguments = CefStringList::new();
+            // The one switch the application starts with: the installed app
+            // to open, as `--app <id>` or `--app=<id>`, told before the rest
+            // as it was written.
+            let mut app = Vec::new();
             if let Some(command_line) = command_line {
                 command_line.arguments(Some(&mut arguments));
+                let switch = CefString::from(APP_SWITCH);
+                if command_line.has_switch(Some(&switch)) != 0 {
+                    app.push(format!("--{APP_SWITCH}"));
+                    let value = CefString::from(&command_line.switch_value(Some(&switch))).to_string();
+                    if !value.is_empty() {
+                        app.push(value);
+                    }
+                }
             }
-            let arguments: Vec<String> = arguments.into_iter().collect();
+            let arguments: Vec<String> = app.into_iter().chain(arguments).collect();
             log::debug!("started again, with {arguments:?}");
             send(Event::Launched { arguments });
             1
@@ -4174,9 +4190,34 @@ wrap_request_handler! {
             // An app link is not the engine's to load: the page stays where
             // it is, and the application hears of the link. So it is when a
             // server sends the page on to one.
-            let url = request
-                .map(|request| CefString::from(&request.url()).to_string())
+            let (url, link) = request
+                .map(|request| {
+                    let url = CefString::from(&request.url()).to_string();
+                    let method = CefString::from(&request.method()).to_string();
+                    // Signed on Windows, unsigned elsewhere: its bits are
+                    // what count.
+                    #[allow(clippy::unnecessary_cast)]
+                    let transition = request.transition_type().get_raw() as u32;
+                    let link = links::is_followed_link(
+                        transition,
+                        &method,
+                        user_gesture != 0,
+                        is_redirect != 0,
+                    );
+                    (url, link)
+                })
                 .unwrap_or_default();
+            let main_frame = frame.as_ref().is_some_and(|frame| frame.is_main() != 0);
+            // A link out of the part of the web the page keeps to is the
+            // application's to open elsewhere.
+            if link && main_frame && links::leads_out(self.page, &url) {
+                log::debug!("{:?} hands a link out", self.page);
+                send_page(self.page, PageEvent::OpenRequested {
+                    url,
+                    background: false,
+                });
+                return 1;
+            }
             if is_app_link(&url) {
                 log::debug!(
                     "{:?} followed an app link (by the user: {}, sent on: {})",
@@ -4190,7 +4231,7 @@ wrap_request_handler! {
                 });
                 return 1;
             }
-            if is_redirect == 0 && frame.is_some_and(|frame| frame.is_main() != 0) {
+            if is_redirect == 0 && main_frame {
                 withdraw_sign_ins(self.page);
             }
             // Nothing is decided here: the page goes where it was sent.

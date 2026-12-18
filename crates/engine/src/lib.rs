@@ -71,6 +71,8 @@ mod hiding;
 mod keys;
 mod languages;
 mod layout;
+mod links;
+pub use links::LeadsOut;
 mod login_forms;
 mod logins;
 #[cfg(target_os = "macos")]
@@ -1571,6 +1573,15 @@ impl Engine {
 
     pub fn navigate(&self, page: PageId, url: &str) {
         backend::ask(backend::Op::Navigate(page, url.to_string()));
+    }
+
+    /// Has the links the user follows in `page` to an address `leads_out`
+    /// says leads out of it be told as [`PageEvent::OpenRequested`], and not
+    /// followed; with `None`, every link is followed again. It holds for
+    /// the page under this name, opened or not yet: an installed app's
+    /// window hands the links to other sites to the browser.
+    pub fn hand_out_links(&self, page: PageId, leads_out: Option<LeadsOut>) {
+        links::hand_out(page, leads_out);
     }
 
     pub fn go_back(&self, page: PageId) {
