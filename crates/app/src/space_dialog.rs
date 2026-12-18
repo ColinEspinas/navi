@@ -206,6 +206,7 @@ impl Render for SpaceDialog {
             .action(
                 Button::new("space-dialog-cancel")
                     .label("Cancel")
+                    .variant(ButtonVariant::Ghost)
                     .size(ButtonSize::Sm)
                     .shape(Shape::Rounded)
                     .on_click(cancel),
