@@ -26,7 +26,7 @@
 //!
 //! A split is kept with the session when all its tabs are.
 
-use super::{Session, Space, Tab, TabId};
+use super::{Session, Space, SpaceId, Tab, TabId};
 use serde::{Deserialize, Serialize};
 
 /// The least share of the page area a tab of a split takes along its line,
@@ -761,6 +761,44 @@ impl Session {
         true
     }
 
+    /// Moves the split `tab` is in to the space `to`, whole: its tabs go
+    /// there in their order, after the tabs of their kind, and stand there
+    /// in the same split, laid out as it was. The tab of it that was active
+    /// is the one that is when the split is gone to. `false`, and nothing
+    /// done, when `tab` is in no split or the split is in that space already.
+    pub fn move_split_to_space(&mut self, tab: TabId, to: SpaceId) -> bool {
+        let (Some((from, at)), Some(into)) = (self.locate_split(tab), self.space_index(to)) else {
+            return false;
+        };
+        if from == into {
+            return false;
+        }
+        let split = self.spaces[from].splits.remove(at);
+        let was_active = self.spaces[from]
+            .active
+            .filter(|active| split.contains(*active));
+        let tabs: Vec<TabId> = split.tabs().collect();
+        for moved in &tabs {
+            self.move_to_space(*moved, to);
+        }
+        let active_there = self.spaces[into].active;
+        self.spaces[into].splits.push(split);
+        self.keep_splits_together(into);
+        // The split is the one shown there when one of its tabs is, through
+        // the tab of it that was active.
+        if let (Some(was), Some(there)) = (was_active, active_there)
+            && tabs.contains(&there)
+            && was != there
+        {
+            if self.spaces[into].id == self.shown {
+                self.activate(was);
+            } else {
+                self.spaces[into].active = Some(was);
+            }
+        }
+        true
+    }
+
     /// The split `tab` is in, if it is in one.
     pub fn split_of(&self, tab: TabId) -> Option<&Split> {
         let (space, at) = self.locate_split(tab)?;
@@ -1150,6 +1188,34 @@ mod tests {
         session.move_to_space(tabs[1], work);
         assert_eq!(session.split_of(tabs[0]), None);
         assert_eq!(session.shown_tabs(), [tabs[0]]);
+    }
+
+    #[test]
+    fn a_split_moved_to_another_space_stays_a_split_there_as_it_was() {
+        let (mut session, tabs) = session_of(&["a", "b", "c", "d"]);
+        let work = session
+            .add_space("Work", SpaceIcon::Code, None)
+            .expect("a session that is kept has spaces");
+        session.split(tabs[1], tabs[2]);
+        session.resize_split(tabs[1], &[3., 1.]);
+        session.activate(tabs[2]);
+        assert!(session.move_split_to_space(tabs[1], work));
+        // The tabs left behind are shown one at a time.
+        assert_eq!(urls(&session), ["a", "d"]);
+        assert_eq!(session.split_of(tabs[0]), None);
+        session.show_space(work);
+        assert_eq!(urls(&session), ["b", "c"]);
+        assert_eq!(
+            session
+                .split_of(tabs[1])
+                .map(|split| split.tabs().collect::<Vec<_>>()),
+            Some(vec![tabs[1], tabs[2]])
+        );
+        assert_eq!(shares_of(&session, tabs[1]), [0.75, 0.25]);
+        assert_eq!(session.active_id(), Some(tabs[2]));
+        // Not again, nor for a tab in no split.
+        assert!(!session.move_split_to_space(tabs[1], work));
+        assert!(!session.move_split_to_space(tabs[0], work));
     }
 
     #[test]

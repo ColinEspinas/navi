@@ -105,8 +105,13 @@ pub enum Action {
     Unsplit,
     /// The tab leaves its split, which the others stay in.
     LeaveSplit,
-    /// Moves the tab to this space, after the tabs of its kind there.
+    /// Moves the tab to this space, after the tabs of its kind there. A tab
+    /// in a split asks first whether its split goes with it.
     MoveToSpace(SpaceId),
+    /// Moves the split the tab is in to this space, whole.
+    MoveSplitToSpace(SpaceId),
+    /// Moves the tab alone to this space, out of its split.
+    MoveTabAloneToSpace(SpaceId),
     /// Has the space of the tab claim the site of its address, its links
     /// from outside opening there, or no longer when `false`.
     ClaimSite(bool),

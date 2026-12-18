@@ -156,7 +156,10 @@ version see the [README](../README.md); for how it is built, see
   and a colour; "Delete space" closes the space's tabs, asking first when it
   has some, and they can be reopened as any closed tab. A window keeps its
   last space. A tab goes to another space from its menu, or by being
-  dragged onto that space's mark in the sidebar. `Alt+Shift+Right` and
+  dragged onto that space's mark in the sidebar. A tab in a split asks, in
+  a small menu, whether its split goes too (it arrives there whole, laid
+  out as it was) or the tab alone; dragged with `Alt`, the split goes
+  without asking. `Alt+Shift+Right` and
   `Alt+Shift+Left` (`⌥⌘→` and `⌥⌘←` on a Mac, as in Arc, or `⌃⌥→` and
   `⌃⌥←`) go to the next and previous space, as Arc's `Ctrl+Alt` arrows do;
   a page that has its own use for them, as a code editor, keeps them.

@@ -1877,11 +1877,22 @@ impl Shell {
                 self.bar = None;
             }
             // A tab let go on a space's mark takes those picked with it.
-            Intent::MoveToSpace(tab, space) => {
-                for tab in self.carried_with(tab) {
-                    self.move_tab_to_space(tab, space, cx);
+            // A tab of a split, alone, asks whether the split goes with it,
+            // unless Alt carried the whole split.
+            Intent::MoveToSpace(tab, space) => match self.picked_with(tab) {
+                None if self.session.split_of(tab).is_some() => {
+                    if window.modifiers().alt {
+                        self.move_split_to_space(tab, space, cx);
+                    } else {
+                        self.ask_how_split_moves(tab, space, window.mouse_position());
+                    }
                 }
-            }
+                _ => {
+                    for tab in self.carried_with(tab) {
+                        self.move_tab_to_space(tab, space, cx);
+                    }
+                }
+            },
             Intent::AnswerPasswordOffer(number, answer) => {
                 self.answer_password_offer(number, answer, cx)
             }
@@ -3599,7 +3610,21 @@ impl Shell {
             Action::SleepTab => self.put_tab_to_sleep(tab, cx),
             Action::ToggleMuted => self.toggle_muted(tab),
             Action::CloseTab => self.close_tab(tab),
-            Action::MoveToSpace(space) => self.move_tab_to_space(tab, space, cx),
+            Action::MoveToSpace(space) => {
+                // A tab in a split asks first, where its menu was.
+                if self.session.split_of(tab).is_some() {
+                    let at = self
+                        .menu_last
+                        .as_ref()
+                        .filter(|menu| matches!(menu.about, About::Tab(about) if about == tab))
+                        .map_or_else(|| window.mouse_position(), |menu| menu.at);
+                    self.ask_how_split_moves(tab, space, at);
+                } else {
+                    self.move_tab_to_space(tab, space, cx);
+                }
+            }
+            Action::MoveSplitToSpace(space) => self.move_split_to_space(tab, space, cx),
+            Action::MoveTabAloneToSpace(space) => self.move_tab_to_space(tab, space, cx),
             Action::ClaimSite(claim) => self.claim_site(tab, claim, cx),
             Action::BackToPinned => self.session.back_to_pin(tab),
             Action::PinHere => self.session.pin_here(tab),
