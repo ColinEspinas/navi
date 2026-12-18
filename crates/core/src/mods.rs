@@ -1830,10 +1830,9 @@ mod tests {
         let declared = one(&mods, "timer").adds().options();
         assert_eq!(declared.iter().count(), 2);
         assert_eq!(one(&mods, "timer").options()["warnAt"], 25);
-        assert_eq!(
-            mods.views(ViewPlace::Sidebar)[0].options,
-            r#"{"sounds":true,"warnAt":25}"#
-        );
+        let given: serde_json::Value =
+            serde_json::from_str(&mods.views(ViewPlace::Sidebar)[0].options).expect("JSON");
+        assert_eq!(given, serde_json::json!({ "sounds": true, "warnAt": 25 }));
 
         let chosen = Switched {
             options: BTreeMap::from([(
@@ -1862,10 +1861,12 @@ mod tests {
         let mods = timer(&Switched::default());
         let scripts = mods.site_scripts();
         let script = &scripts.for_url("https://example.org/")[0];
+        let options = serde_json::Value::Object(one(&mods, "timer").options().clone());
         assert_eq!(
             &*script.text,
-            "const navi = Object.freeze({ options: Object.freeze({\"sounds\":true,\"warnAt\":25}) }); \
-             { go(navi.options)\n}"
+            format!(
+                "const navi = Object.freeze({{ options: Object.freeze({options}) }}); {{ go(navi.options)\n}}"
+            )
         );
         // A mod without options has its script as it is written.
         let plain = r#"{ "name": "P", "scripts": { "example.org": "p.js" } }"#;

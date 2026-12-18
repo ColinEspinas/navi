@@ -1,11 +1,14 @@
 {
   "name": "Focus timer",
   "description": "A timer at the foot of the sidebar, to work for a while and then take a break.",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "author": "Navi",
   "sidebar": {
-    "script": "focus-timer.js",
-    "props": { "minutes": 25 }
+    "script": "focus-timer.js"
+  },
+  "options": {
+    "minutes": { "kind": "number", "label": "Focus for", "min": 1, "max": 120, "default": 25, "unit": "min" },
+    "bar": { "kind": "switch", "label": "Show progress", "default": true }
   },
   "commands": [
     { "id": "start", "title": "Start focus timer", "words": ["pomodoro", "resume"] },

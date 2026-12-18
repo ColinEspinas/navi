@@ -275,8 +275,8 @@ fn option(key: &str, entry: Entry) -> Result<ModOption, String> {
                 return Err("its min is more than its max".into());
             }
             let step = step.unwrap_or(1.);
-            if !(step > 0.) {
-                return Err("its step is more than 0".into());
+            if step.partial_cmp(&0.) != Some(std::cmp::Ordering::Greater) {
+                return Err("its step is not more than 0".into());
             }
             let unit = unit
                 .as_deref()

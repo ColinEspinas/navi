@@ -593,10 +593,11 @@ fn a_view_reaches_no_eval() {
 #[test]
 fn the_shipped_focus_timer_starts_pauses_and_starts_over() {
     let host = TestHost::default();
+    host.0.borrow_mut().options = r#"{"minutes":1,"bar":true}"#.to_string();
     let mut view = View::load(
         "focus-timer.js",
         include_str!("../../../mods/focus-timer/focus-timer.js"),
-        r#"{"minutes":1}"#,
+        "{}",
         Box::new(host.clone()),
     )
     .expect("loaded");
@@ -712,10 +713,11 @@ export default class extends View {
 #[test]
 fn the_shipped_focus_timer_runs_its_commands() {
     let host = TestHost::default();
+    host.0.borrow_mut().options = r#"{"minutes":1,"bar":true}"#.to_string();
     let mut view = View::load(
         "focus-timer.js",
         include_str!("../../../mods/focus-timer/focus-timer.js"),
-        r#"{"minutes":1}"#,
+        "{}",
         Box::new(host.clone()),
     )
     .expect("loaded");
@@ -747,6 +749,10 @@ fn the_shipped_focus_timer_runs_its_commands() {
         Node::Stack { children, .. }
             if matches!(&children[0], Node::Item { detail: Some(Detail::Text(left)), .. } if left.starts_with("10:") || left.starts_with("9:"))
     ));
+    // With its bar turned off in its options, it is the row alone.
+    host.0.borrow_mut().options = r#"{"minutes":1,"bar":false}"#.to_string();
+    view.refresh();
+    assert!(matches!(rendered(&mut view), Node::Item { .. }));
 }
 
 /// The problem of a view whose render is `body`, with every part imported.
