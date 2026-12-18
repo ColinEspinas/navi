@@ -5,7 +5,7 @@
 //! copy of the history as the shell last gave it. It changes nothing itself:
 //! it tells the shell what the user asked for.
 
-use crate::page_area;
+use crate::built_in_page::{COLUMN_MARGIN, COLUMN_WIDTH};
 use browser_core::{
     History, address,
     calendar::{Clock, Period},
@@ -259,11 +259,11 @@ impl Render for HistoryPage {
                 div()
                     .flex()
                     .flex_col()
-                    .w(px(page_area::COLUMN_WIDTH))
+                    .w(px(COLUMN_WIDTH))
                     .max_w_full()
                     .h_full()
                     .min_h_0()
-                    .px(px(tokens::SPACE_6))
+                    .px(px(COLUMN_MARGIN))
                     .py(px(32.))
                     .gap(px(tokens::SPACE_4))
                     .child(header)

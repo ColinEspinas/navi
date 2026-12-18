@@ -24,10 +24,6 @@ use std::rc::Rc;
 
 const RADIUS: f32 = tokens::RADIUS_CARD;
 
-/// The width of the column a built-in page sets a list or a form in. It is
-/// the same on each of them: going from one to another moves nothing aside.
-pub const COLUMN_WIDTH: f32 = 860.;
-
 /// How far from the page's top what floats over its corner stands: as far
 /// as the page is from the shell around it.
 const CORNER_TOP: f32 = tokens::SPACE_2;
