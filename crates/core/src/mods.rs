@@ -38,6 +38,9 @@ use std::{
 };
 
 pub mod compat;
+pub mod options;
+
+pub use options::Options;
 
 /// The name of the manifest in a mod's folder.
 pub const MANIFEST: &str = "mod.json";
@@ -123,14 +126,17 @@ impl Shipped {
 pub struct Switched {
     pub on: BTreeSet<String>,
     pub off: BTreeSet<String>,
+    /// What the user chose for the options of mods, by the mod's id, then
+    /// the option's key.
+    pub options: BTreeMap<String, serde_json::Map<String, serde_json::Value>>,
 }
 
 impl Switched {
     /// The user turned these off, and no other.
     pub fn off<I: IntoIterator<Item = S>, S: Into<String>>(ids: I) -> Self {
         Self {
-            on: BTreeSet::new(),
             off: ids.into_iter().map(Into::into).collect(),
+            ..Self::default()
         }
     }
 
@@ -247,9 +253,17 @@ pub struct Mod {
     adds: Contributions,
     problem: Option<String>,
     on: bool,
+    /// What each of its options is now, by key.
+    options: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Mod {
+    /// What each of its options is now: what the user chose, or the
+    /// default.
+    pub fn options(&self) -> &serde_json::Map<String, serde_json::Value> {
+        &self.options
+    }
+
     pub fn id(&self) -> &str {
         &self.id
     }
@@ -385,6 +399,8 @@ pub struct Contributions {
     layouts: Vec<Arc<WindowLayout>>,
     /// The hosts its views may reach.
     network: Network,
+    /// The options it declares, which the user changes on the Mods page.
+    options: Options,
 }
 
 /// Where a mod's view shows.
@@ -506,6 +522,9 @@ pub struct ModView {
     /// What the mod calls itself.
     pub name: String,
     pub view: Arc<ViewSource>,
+    /// What each of the mod's options is now, as a JSON object: the view
+    /// reads it as `cx.options()`.
+    pub options: String,
 }
 
 /// The longest the props of a view are, written as JSON.
@@ -537,6 +556,11 @@ impl Contributions {
             *layout = Arc::new(layout.of_mod(id));
         }
         self
+    }
+
+    /// The options it declares.
+    pub fn options(&self) -> &Options {
+        &self.options
     }
 
     /// The sites it restyles.
@@ -623,6 +647,7 @@ impl Mods {
                     description: about.description,
                     version: about.version,
                     author: about.author,
+                    options: adds.options.values(None),
                     adds,
                     problem: None,
                     on: shipped.on,
@@ -672,6 +697,7 @@ impl Mods {
                     author: about.author,
                     problem: None,
                     on: true,
+                    options: serde_json::Map::new(),
                 },
                 Err(problem) => match self.mods.iter().find(|before| before.id == source.id) {
                     Some(before) => Mod {
@@ -689,6 +715,7 @@ impl Mods {
                         adds: Contributions::default(),
                         problem: Some(problem),
                         on: true,
+                        options: serde_json::Map::new(),
                     },
                 },
             };
@@ -704,6 +731,7 @@ impl Mods {
                 .find(|shipped| shipped.id == one.id)
                 .is_none_or(|shipped| shipped.on);
             one.on = switched.is_on(&one.id, by_default);
+            one.options = one.adds.options.values(switched.options.get(&one.id));
         }
         Self { mods }
     }
@@ -724,6 +752,7 @@ impl Mods {
                         view_id: view_id.clone(),
                         name: one.name.clone(),
                         view: view.clone(),
+                        options: serde_json::Value::Object(one.options.clone()).to_string(),
                     })
             })
             .collect()
@@ -738,6 +767,7 @@ impl Mods {
             view_id: view_id.clone(),
             name: one.name.clone(),
             view: source.clone(),
+            options: serde_json::Value::Object(one.options.clone()).to_string(),
         })
     }
 
@@ -829,18 +859,19 @@ impl Mods {
     }
 
     /// The scripts the mods run in the pages of sites, each named by its
-    /// mod's folder and its file.
+    /// mod's folder and its file. The script of a mod with options reads
+    /// them as `navi.options`, a constant of its own scope.
     pub fn site_scripts(&self) -> SiteAdditions<SiteScript> {
         SiteAdditions::of(self.mods.iter().filter(|one| one.on).flat_map(|one| {
-            one.adds.scripts.iter().map(|(site, script)| {
+            let options = (!one.adds.options.is_empty())
+                .then(|| serde_json::Value::Object(one.options.clone()).to_string());
+            one.adds.scripts.iter().map(move |(site, script)| {
                 let name = format!("{}/{}", one.id, script.name);
-                (
-                    site.clone(),
-                    SiteScript {
-                        name,
-                        ..script.clone()
-                    },
-                )
+                let text = match &options {
+                    Some(options) => Arc::from(with_options(&script.text, options)),
+                    None => script.text.clone(),
+                };
+                (site.clone(), SiteScript { name, text })
             })
         }))
     }
@@ -922,6 +953,14 @@ impl Mods {
     }
 }
 
+/// A site script given the values of its mod's options, `options` as a
+/// JSON object, as the constant `navi`. The script is in a block of its
+/// own under it, which may declare a `navi` of its own, and starts on the
+/// same line: its errors keep their lines.
+fn with_options(script: &str, options: &str) -> String {
+    format!("const navi = Object.freeze({{ options: Object.freeze({options}) }}); {{ {script}\n}}")
+}
+
 /// What a manifest says of the mod itself.
 struct About {
     name: String,
@@ -982,6 +1021,9 @@ struct Manifest {
     /// The files of the mod's folder that are layouts of the window.
     #[serde(default)]
     layouts: Vec<String>,
+    /// What the user can change of the mod, by key.
+    #[serde(default)]
+    options: options::Declared,
 }
 
 /// The layout the window takes when no mod gives one: the shipped
@@ -1209,6 +1251,7 @@ fn read(
         }
         window_layouts.push(Arc::new(layout));
     }
+    let options = options::read(manifest.options)?;
 
     Ok((
         About {
@@ -1229,6 +1272,7 @@ fn read(
             views,
             layouts: window_layouts,
             network,
+            options,
         },
     ))
 }
@@ -1611,7 +1655,7 @@ mod tests {
 
         let on = Switched {
             on: BTreeSet::from(["focus-timer".to_string()]),
-            off: BTreeSet::new(),
+            ..Switched::default()
         };
         let mods = mods.read(vec![], &on);
         let views = mods.views(ViewPlace::Sidebar);
@@ -1757,6 +1801,87 @@ mod tests {
         let misspelled =
             read_with(r#"{ "scirpt": "a.js" }"#, &[("a.js", "")]).expect_err("a misspelled field");
         assert!(misspelled.contains("scirpt"), "{misspelled}");
+    }
+
+    const WITH_OPTIONS: &str = r#"{
+        "name": "Timer",
+        "sidebar": { "script": "timer.js" },
+        "scripts": { "example.org": "page.js" },
+        "options": {
+            "warnAt": { "kind": "number", "label": "Warn after", "min": 1, "max": 120, "default": 25, "unit": "min" },
+            "sounds": { "kind": "switch", "label": "Play sounds", "default": true }
+        }
+    }"#;
+
+    fn timer(switched: &Switched) -> Mods {
+        Mods::shipped().read(
+            vec![with_files(
+                "timer",
+                WITH_OPTIONS,
+                &[("timer.js", "// view"), ("page.js", "go(navi.options)")],
+            )],
+            switched,
+        )
+    }
+
+    #[test]
+    fn a_mod_s_options_are_its_defaults_until_the_user_chooses() {
+        let mods = timer(&Switched::default());
+        let declared = one(&mods, "timer").adds().options();
+        assert_eq!(declared.iter().count(), 2);
+        assert_eq!(one(&mods, "timer").options()["warnAt"], 25);
+        assert_eq!(
+            mods.views(ViewPlace::Sidebar)[0].options,
+            r#"{"sounds":true,"warnAt":25}"#
+        );
+
+        let chosen = Switched {
+            options: BTreeMap::from([(
+                "timer".to_string(),
+                serde_json::json!({ "warnAt": 40, "sounds": "loud" })
+                    .as_object()
+                    .cloned()
+                    .expect("an object"),
+            )]),
+            ..Switched::default()
+        };
+        let mods = timer(&chosen);
+        let values = one(&mods, "timer").options();
+        assert_eq!(values["warnAt"], 40);
+        // What does not fit gives way to the default.
+        assert_eq!(values["sounds"], true);
+        // The view keeps its source: it is drawn again, not started again.
+        assert_eq!(
+            mods.views(ViewPlace::Sidebar)[0].view,
+            timer(&Switched::default()).views(ViewPlace::Sidebar)[0].view
+        );
+    }
+
+    #[test]
+    fn a_site_script_reads_its_mod_s_options_on_its_own_first_line() {
+        let mods = timer(&Switched::default());
+        let scripts = mods.site_scripts();
+        let script = &scripts.for_url("https://example.org/")[0];
+        assert_eq!(
+            &*script.text,
+            "const navi = Object.freeze({ options: Object.freeze({\"sounds\":true,\"warnAt\":25}) }); \
+             { go(navi.options)\n}"
+        );
+        // A mod without options has its script as it is written.
+        let plain = r#"{ "name": "P", "scripts": { "example.org": "p.js" } }"#;
+        let mods = with(vec![with_files("p", plain, &[("p.js", "go()")])]);
+        assert_eq!(
+            &*mods.site_scripts().for_url("https://example.org/")[0].text,
+            "go()"
+        );
+    }
+
+    #[test]
+    fn options_that_cannot_be_followed_refuse_the_manifest() {
+        let said = problem(
+            r#"{ "name": "A", "options": { "x": { "kind": "number", "label": "X", "max": 1, "default": 2 } } }"#,
+        );
+        assert!(said.starts_with("option \"x\":"), "{said}");
     }
 
     #[test]
@@ -2402,7 +2527,7 @@ mod tests {
     fn the_focus_timer_gives_commands() {
         let on = Switched {
             on: BTreeSet::from(["focus-timer".to_string()]),
-            off: BTreeSet::new(),
+            ..Switched::default()
         };
         let mods = Mods::shipped().read(vec![], &on);
         let names: Vec<String> = mods.commands().iter().map(ModCommand::name).collect();

@@ -72,6 +72,12 @@ pub trait Host {
         "{}".to_string()
     }
 
+    /// What each of the mod's options is now, as a JSON object: what the
+    /// user chose, or the manifest's default. None for a mod without.
+    fn options(&self) -> String {
+        "{}".to_string()
+    }
+
     /// Opens the view `view` of the same mod over the window, as the
     /// popover or the dialog its mod says it is. Says why not when it
     /// cannot be opened.

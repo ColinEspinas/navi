@@ -21,6 +21,8 @@ struct Asked {
     /// The views opened over the window, and how often it was closed.
     overlays: Vec<String>,
     closed: usize,
+    /// The values of the mod's options, as JSON: none when empty.
+    options: String,
 }
 
 #[derive(Clone, Default)]
@@ -114,6 +116,39 @@ impl Host for TestHost {
         self.0.borrow_mut().fetched.push((id, request));
         Ok(())
     }
+
+    fn options(&self) -> String {
+        match self.0.borrow().options.as_str() {
+            "" => "{}".to_string(),
+            options => options.to_string(),
+        }
+    }
+}
+
+#[test]
+fn a_view_reads_its_mod_s_options_as_they_are_now() {
+    let (mut view, host) = load(
+        r#"
+import { View, text } from "navi";
+
+export default class extends View {
+  render(cx) {
+    const options = cx.options();
+    let frozen = false;
+    try { options.warnAt = 1; } catch (error) { frozen = true; }
+    return text(`${options.warnAt ?? "none"} ${frozen}`);
+  }
+}
+"#,
+    );
+    let said = |tree: Node| match tree {
+        Node::Text { text, .. } => text,
+        other => panic!("not a text: {other:?}"),
+    };
+    assert_eq!(said(rendered(&mut view)), "none true");
+    host.0.borrow_mut().options = r#"{"warnAt":40}"#.to_string();
+    view.refresh();
+    assert_eq!(said(rendered(&mut view)), "40 true");
 }
 
 fn load(source: &str) -> (View, TestHost) {

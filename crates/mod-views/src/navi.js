@@ -491,6 +491,9 @@ function context() {
     spaces() {
       return JSON.parse(host.spaces());
     },
+    options() {
+      return Object.freeze(JSON.parse(host.options()));
+    },
     run(command) {
       host.run(words("cx.run", command, "the command"));
     },

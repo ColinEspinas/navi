@@ -262,6 +262,9 @@ struct Running {
     reported: bool,
     /// What the view asked of the window while it ran.
     asked: Rc<RefCell<Asked>>,
+    /// What each of the mod's options is now, as JSON, as the view reads
+    /// them: a change draws the view again, and does not start it again.
+    options: Rc<RefCell<String>>,
 }
 
 impl Running {
@@ -386,6 +389,12 @@ impl ModViews {
                 Some(at) => {
                     let mut running = before.swap_remove(at);
                     running.name = one.name.into();
+                    if *running.options.borrow() != one.options {
+                        *running.options.borrow_mut() = one.options;
+                        if let Ok(view) = &mut running.view {
+                            view.refresh();
+                        }
+                    }
                     running
                 }
                 None => self.start(one, cx),
@@ -418,6 +427,7 @@ impl ModViews {
             .filter(|other| other.id == one.id)
             .map(|other| other.view_id)
             .collect();
+        let options = Rc::new(RefCell::new(one.options.clone()));
         let host = WindowHost {
             id: one.id.clone(),
             overlays,
@@ -427,6 +437,7 @@ impl ModViews {
             private: self.private,
             kept: None,
             network: one.view.network.clone(),
+            options: options.clone(),
         };
         log::info!("starting the {} of mod {}", self.place.view_named(), one.id);
         let view = View::load(
@@ -444,6 +455,7 @@ impl ModViews {
             fresh: true,
             reported: false,
             asked,
+            options,
         }
     }
 
@@ -1475,9 +1487,15 @@ struct WindowHost {
     kept: Option<String>,
     /// The hosts its mod declares.
     network: Network,
+    /// What each of the mod's options is now, as JSON.
+    options: Rc<RefCell<String>>,
 }
 
 impl Host for WindowHost {
+    fn options(&self) -> String {
+        self.options.borrow().clone()
+    }
+
     fn tabs(&self) -> Vec<mod_views::Tab> {
         self.window.borrow().tabs.clone()
     }
