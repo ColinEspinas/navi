@@ -674,6 +674,9 @@ pub struct Shell {
     settings_section: Section,
     window_title: String,
     save_scheduled: bool,
+    /// Where the window is on the screen, for the main window, saved with
+    /// its session.
+    placement: Option<browser_core::session::WindowPlacement>,
     /// What the window keeps to put its tabs to sleep.
     sleeping: Sleeping,
     /// What plays in the window's tabs.
@@ -869,10 +872,14 @@ impl Shell {
         })
         .detach();
         // Nor does it stay where it was asked for while the window is made
-        // another size under it.
-        cx.observe_window_bounds(window, |shell, _, cx| {
+        // another size under it. Where the main window is now is saved.
+        cx.observe_window_bounds(window, |shell, window, cx| {
             if shell.menu.take().is_some() {
                 cx.notify();
+            }
+            if shell.placement.is_some() {
+                shell.placement = Some(crate::window_placement::of(window, cx));
+                shell.schedule_save(cx);
             }
         })
         .detach();
@@ -1002,6 +1009,8 @@ impl Shell {
             settings_section: Section::default(),
             window_title: String::new(),
             save_scheduled: false,
+            placement: matches!(kind, WindowKind::Main)
+                .then(|| crate::window_placement::of(window, cx)),
             sleeping: Sleeping::default(),
             media: media::WindowMedia::default(),
             archiving: archiving::Archiving::default(),
@@ -2299,9 +2308,10 @@ impl Shell {
     fn save(&mut self, cx: &mut Context<Self>) {
         let kept = !self.session.is_private() && !self.mini.is_on();
         let session = kept.then_some(&self.session);
+        let placement = self.placement.clone();
         self.browser.update(cx, |browser, _| {
             if let Some(session) = session {
-                browser.profile().save_session(session);
+                browser.profile().save_session(session, placement);
             }
             browser.save();
         });

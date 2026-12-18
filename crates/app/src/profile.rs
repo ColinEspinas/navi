@@ -3,8 +3,11 @@
 
 use anyhow::{Context as _, Result};
 use browser_core::{
-    Downloads, History, Permissions, Session, Settings, TabIds, downloads::DownloadsSnapshot,
-    session::SessionSnapshot, site_settings::SiteSettings, store,
+    Downloads, History, Permissions, Session, Settings, TabIds,
+    downloads::DownloadsSnapshot,
+    session::{SessionSnapshot, WindowPlacement},
+    site_settings::SiteSettings,
+    store,
 };
 use std::{
     path::{Path, PathBuf},
@@ -183,8 +186,26 @@ impl Profile {
         )
     }
 
-    pub fn save_session(&self, session: &Session) {
-        self.save("session.json", &session.snapshot());
+    /// Saves `session`, and with it `window`: where the main window is.
+    pub fn save_session(&self, session: &Session, window: Option<WindowPlacement>) {
+        let mut snapshot = session.snapshot();
+        snapshot.window = window;
+        self.save("session.json", &snapshot);
+    }
+
+    /// Where the main window was when its session was last saved, for it to
+    /// open there again: `None` when that is not known.
+    pub fn window_placement(&self) -> Option<WindowPlacement> {
+        /// The part of the session that says it, the rest skipped.
+        #[derive(serde::Deserialize)]
+        struct Placed {
+            #[serde(default)]
+            window: Option<WindowPlacement>,
+        }
+        store::load::<Placed>(&self.directory.join("session.json"))
+            .ok()
+            .flatten()
+            .and_then(|placed| placed.window)
     }
 
     pub fn load_history(&self) -> History {
@@ -350,7 +371,7 @@ mod tests {
         let mut session = Session::new();
         let home = session.shown_space_id();
         session.set_storage(home, Some(browser_core::StorageId::from_u64(42)));
-        profile.save_session(&session);
+        profile.save_session(&session, None);
         assert_eq!(profile.kept_storages(), Some(vec![42]));
         fs::write(folder.path().join("session.json"), "not a session").expect("file");
         assert_eq!(profile.kept_storages(), None);

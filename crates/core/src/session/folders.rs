@@ -1179,6 +1179,7 @@ mod tests {
             }],
             shown: 0,
             favorites: Vec::new(),
+            window: None,
         };
         let session = Session::restore(snapshot);
         // The tab named twice is listed once, and the one not named at the

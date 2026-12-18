@@ -1,0 +1,198 @@
+//! Where the main window is on the screen, saved with its session, and
+//! where it opens again at the next start: on the display it was on, as
+//! large as it was, maximized if it was, and always where it can be seen. A
+//! display unplugged since has it open in the middle of the main one.
+//!
+//! The frame is kept as the system gives it: in the coordinates of the
+//! whole desktop on Windows, of the window's display on macOS. Each display
+//! says its own area in the same ones.
+
+use browser_core::session::WindowPlacement;
+use gpui::{
+    App, Bounds, DisplayId, Pixels, PlatformDisplay, Size, Window, WindowBounds, point, px, size,
+};
+
+/// Where `window` is now.
+pub fn of(window: &Window, cx: &App) -> WindowPlacement {
+    let (frame, maximized) = match window.window_bounds() {
+        WindowBounds::Windowed(frame) | WindowBounds::Fullscreen(frame) => (frame, false),
+        WindowBounds::Maximized(frame) => (frame, true),
+    };
+    WindowPlacement {
+        display: window.display(cx).as_deref().and_then(display_name),
+        x: frame.origin.x.into(),
+        y: frame.origin.y.into(),
+        width: frame.size.width.into(),
+        height: frame.size.height.into(),
+        maximized,
+    }
+}
+
+/// Where the main window opens, from where it was, `placement`: on the
+/// display it was on, kept in sight there, or else in the middle of the
+/// main display; `usual` large in the middle of it when it is not known. It
+/// is never smaller than `least`, unless the display is.
+pub fn opening(
+    placement: Option<WindowPlacement>,
+    usual: Size<Pixels>,
+    least: Size<Pixels>,
+    cx: &App,
+) -> (WindowBounds, Option<DisplayId>) {
+    let Some(placement) = placement.filter(is_sane) else {
+        return (
+            WindowBounds::Windowed(Bounds::centered(None, usual, cx)),
+            None,
+        );
+    };
+    let frame = Bounds::new(
+        point(px(placement.x), px(placement.y)),
+        size(px(placement.width), px(placement.height)),
+    );
+    let display = placement.display.as_deref().and_then(|name| {
+        cx.displays()
+            .into_iter()
+            .find(|display| display_name(display.as_ref()).as_deref() == Some(name))
+    });
+    let (frame, display) = match display {
+        Some(display) => (
+            within(frame, display.visible_bounds(), least),
+            Some(display.id()),
+        ),
+        None => {
+            let room = cx
+                .primary_display()
+                .map_or(frame.size, |display| display.visible_bounds().size);
+            let wanted = size(
+                fitted(frame.size.width, room.width, least.width),
+                fitted(frame.size.height, room.height, least.height),
+            );
+            (Bounds::centered(None, wanted, cx), None)
+        }
+    };
+    let bounds = match placement.maximized {
+        true => WindowBounds::Maximized(frame),
+        false => WindowBounds::Windowed(frame),
+    };
+    (bounds, display)
+}
+
+/// Gives `window`, just opened `as_asked`, the size it was asked for when
+/// it has another. Windows makes a window on the main display, then moves
+/// it to the one it is to be on: on a display of another scale it is made
+/// smaller or larger by as much, and would be so a little more at each
+/// start.
+pub fn keep_size(window: &mut Window, as_asked: WindowBounds) {
+    let WindowBounds::Windowed(asked) = as_asked else {
+        return;
+    };
+    let given = window.window_bounds().get_bounds().size;
+    let off = |given: Pixels, asked: Pixels| (f32::from(given) - f32::from(asked)).abs() > 1.;
+    if off(given.width, asked.size.width) || off(given.height, asked.size.height) {
+        window.resize(asked.size);
+    }
+}
+
+/// What a display is known by from one run to the next.
+fn display_name(display: &dyn PlatformDisplay) -> Option<String> {
+    display.uuid().ok().map(|uuid| uuid.to_string())
+}
+
+/// A placement that can be a window's: what a damaged file says is not.
+fn is_sane(placement: &WindowPlacement) -> bool {
+    let WindowPlacement {
+        x,
+        y,
+        width,
+        height,
+        ..
+    } = *placement;
+    [x, y, width, height].iter().all(|value| value.is_finite()) && width > 0. && height > 0.
+}
+
+/// A length of `wanted` that fits in `room`, and is no less than `least`
+/// unless the room is.
+fn fitted(wanted: Pixels, room: Pixels, least: Pixels) -> Pixels {
+    wanted.max(least).min(room)
+}
+
+/// `frame` moved, and made smaller if need be, to lie within `area`.
+fn within(frame: Bounds<Pixels>, area: Bounds<Pixels>, least: Size<Pixels>) -> Bounds<Pixels> {
+    let width = fitted(frame.size.width, area.size.width, least.width);
+    let height = fitted(frame.size.height, area.size.height, least.height);
+    let x = frame
+        .origin
+        .x
+        .min(area.origin.x + area.size.width - width)
+        .max(area.origin.x);
+    let y = frame
+        .origin
+        .y
+        .min(area.origin.y + area.size.height - height)
+        .max(area.origin.y);
+    Bounds::new(point(x, y), size(width, height))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame(x: f32, y: f32, width: f32, height: f32) -> Bounds<Pixels> {
+        Bounds::new(point(px(x), px(y)), size(px(width), px(height)))
+    }
+
+    const LEAST: Size<Pixels> = Size {
+        width: px(480.),
+        height: px(360.),
+    };
+
+    #[test]
+    fn a_window_in_sight_stays_where_it_was() {
+        let area = frame(0., 0., 1920., 1040.);
+        let window = frame(100., 80., 1280., 820.);
+        assert_eq!(within(window, area, LEAST), window);
+        // On a display left of the main one.
+        let area = frame(-1600., 0., 1600., 860.);
+        let window = frame(-1500., 20., 1000., 700.);
+        assert_eq!(within(window, area, LEAST), window);
+    }
+
+    #[test]
+    fn a_window_out_of_sight_is_brought_back_and_made_to_fit() {
+        let area = frame(0., 0., 1920., 1040.);
+        // Off the right, and below.
+        assert_eq!(
+            within(frame(1800., 900., 1280., 820.), area, LEAST),
+            frame(640., 220., 1280., 820.)
+        );
+        // Off the left and above.
+        assert_eq!(
+            within(frame(-3000., -50., 800., 600.), area, LEAST),
+            frame(0., 0., 800., 600.)
+        );
+        // Larger than the display: as large as it.
+        assert_eq!(
+            within(frame(10., 10., 2560., 1400.), area, LEAST),
+            frame(0., 0., 1920., 1040.)
+        );
+        // Smaller than a window can be: as small as it can.
+        assert_eq!(
+            within(frame(10., 10., 100., 100.), area, LEAST),
+            frame(10., 10., 480., 360.)
+        );
+    }
+
+    #[test]
+    fn a_placement_from_a_damaged_file_is_not_taken() {
+        let placement = |width: f32| WindowPlacement {
+            display: None,
+            x: 0.,
+            y: 0.,
+            width,
+            height: 600.,
+            maximized: false,
+        };
+        assert!(is_sane(&placement(800.)));
+        assert!(!is_sane(&placement(0.)));
+        assert!(!is_sane(&placement(f32::NAN)));
+    }
+}

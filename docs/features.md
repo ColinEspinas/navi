@@ -17,6 +17,10 @@ version see the [README](../README.md); for how it is built, see
   480 pixels; the pages follow it as it moves. Dragged near the rail it
   folds, and a double click on the edge gives it its own width again. The
   width is kept.
+- The main window opens where it was left: on the same display, as large,
+  maximized if it was. A display unplugged since, or a place off the
+  screen, has it open in sight: in the middle of the main display, or
+  moved and made smaller to fit its own.
 - Four layouts: the tabs in a sidebar on the left or on the right, a tab
   strip over a bar with the address, or one compact row with both. With a
   sidebar, the address can have a bar of its own at the top. The layouts

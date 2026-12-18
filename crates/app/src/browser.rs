@@ -1618,6 +1618,7 @@ const APP_WINDOW: (f32, f32) = (1100., 760.);
 pub fn open_window(browser: &Entity<Browser>, kind: WindowKind, launch: Vec<String>, cx: &mut App) {
     // A mini window opens in the middle of the screen the user is at:
     // the one of the window in front, or of the main window.
+    let mut display = None;
     let (bounds, least) = match kind {
         WindowKind::Mini | WindowKind::App(_) => {
             let (width, height) = match kind {
@@ -1636,14 +1637,21 @@ pub fn open_window(browser: &Entity<Browser>, kind: WindowKind, launch: Vec<Stri
                     .flatten()
             });
             (
-                Bounds::centered(display, size(px(width), px(height)), cx),
+                WindowBounds::Windowed(Bounds::centered(display, size(px(width), px(height)), cx)),
                 size(px(360.), px(280.)),
             )
         }
-        _ => (
-            Bounds::centered(None, size(px(1280.), px(820.)), cx),
-            size(px(480.), px(360.)),
-        ),
+        // The main window opens where it was left.
+        _ => {
+            let (usual, least) = (size(px(1280.), px(820.)), size(px(480.), px(360.)));
+            let placement = match kind {
+                WindowKind::Main => browser.read(cx).profile().window_placement(),
+                _ => None,
+            };
+            let (bounds, on) = crate::window_placement::opening(placement, usual, least, cx);
+            display = on;
+            (bounds, least)
+        }
     };
     let options = WindowOptions {
         titlebar: Some(TitlebarOptions {
@@ -1652,8 +1660,9 @@ pub fn open_window(browser: &Entity<Browser>, kind: WindowKind, launch: Vec<Stri
             appears_transparent: true,
             traffic_light_position: window_controls::lights_position(),
         }),
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_bounds: Some(bounds),
         window_min_size: Some(least),
+        display_id: display,
         // On macOS the system would move the window from any press in the
         // band its title bar has, a tab's included: the shell draws that
         // band, and says itself which of its parts move the window.
@@ -1663,6 +1672,9 @@ pub fn open_window(browser: &Entity<Browser>, kind: WindowKind, launch: Vec<Stri
     };
     let browser = browser.clone();
     cx.open_window(options, move |window, cx| {
+        if let WindowKind::Main = kind {
+            crate::window_placement::keep_size(window, bounds);
+        }
         let host = HostWindow::of(window).expect("the window has a handle of its system");
         system::keep_out_of_menu_mode(window);
         if let WindowKind::App(id) = kind {
