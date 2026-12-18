@@ -563,7 +563,10 @@ select({ options: ["All", "To do", "Done"], value: this.shown, onChange: (shown)
 `menu({ label, icon, variant, size, items })`: a button, as `button`, that
 opens a menu of actions under it. Each item is `{ label, icon, disabled,
 danger, onSelect }`, or `divider()` between two. A `danger` item is red; one
-without `onSelect`, or `disabled`, cannot be chosen.
+without `onSelect`, or `disabled`, cannot be chosen. The open menu takes
+the keys: the arrows, Home and End move over the actions that can be
+chosen, a letter goes to the next that starts with it, Enter or Space
+chooses, and Escape closes it and gives the keys back to its button.
 
 ```js
 menu({ icon: "dots-three", variant: "ghost", size: "xs", items: [

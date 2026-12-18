@@ -66,7 +66,7 @@ pub use components::{
     glide_list::GlideList,
     input_group::{InputGroup, focus_ring},
     kbd::{Kbd, KbdVariant},
-    menu::{Menu, MenuItem, MenuPanel},
+    menu::{Menu, MenuItem, MenuKey, MenuPanel, menu_key, step as menu_step, typed as menu_typed},
     option_row::OptionRow,
     page_header::PageHeader,
     password_input::PasswordInput,
