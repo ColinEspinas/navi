@@ -124,6 +124,7 @@ mod chat;
 mod compact;
 mod favorites;
 mod folders;
+mod hovering;
 mod importing;
 mod invoking;
 mod logins;
@@ -596,6 +597,8 @@ pub struct Shell {
     peek_under: Option<TabId>,
     /// The tabs in the page area as they were last drawn, and how they move.
     split_view: split::SplitView,
+    /// The link under the pointer in a page.
+    hovering: hovering::Hovering,
     /// The section of the settings last on show: the settings are found as
     /// they were left.
     settings_section: Section,
@@ -880,6 +883,7 @@ impl Shell {
             peek_leaving: None,
             peek_under: None,
             split_view: split::SplitView::default(),
+            hovering: hovering::Hovering::default(),
             settings_section: Section::default(),
             window_title: String::new(),
             save_scheduled: false,
@@ -1752,6 +1756,7 @@ impl Shell {
             PageEvent::Progress(progress) => {
                 self.session.update(tab, PageUpdate::Progress(progress))
             }
+            PageEvent::LinkHovered(link) => self.link_hovered(tab, link, window, cx),
             // The icons are shown wherever their site is named: that of a
             // site seen in a private tab alone would tell of it.
             PageEvent::Icon(_) if private => {}
@@ -4187,6 +4192,7 @@ impl Render for Shell {
                     on_peek_area.clone(),
                 )
                 .within(radius)
+                .link(self.link_status(peek.id()))
                 .into_any_element(),
                 whole: peek_whole,
             }
@@ -4501,6 +4507,7 @@ impl Render for Shell {
                 };
                 let page = PageArea::new(content, on_area_at(pane.place))
                     .notice(told)
+                    .link(tab.and_then(|tab| self.link_status(tab.id())))
                     .whole(whole)
                     .moving(!layout.settled)
                     .into_any_element();

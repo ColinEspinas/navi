@@ -823,6 +823,9 @@ pub enum PageEvent {
     NewDocument,
     /// How much of the page has loaded, from 0 to 1.
     Progress(f32),
+    /// The pointer is over a link to this address, or over none any more
+    /// when `None`: what Chromium puts in its status bubble.
+    LinkHovered(Option<String>),
     /// The site's icon, as a PNG file. Sent when the page names another
     /// icon than the one it had.
     Icon(Vec<u8>),

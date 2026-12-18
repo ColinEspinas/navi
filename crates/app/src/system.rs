@@ -139,6 +139,34 @@ pub fn modifiers_held() -> Option<Held> {
     None
 }
 
+/// Whether Shift is held down at this moment, whoever has the keys: the
+/// window, a page in it, or neither.
+#[cfg(windows)]
+pub fn shift_held() -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_SHIFT};
+    // As `modifiers_held` asks: the pages' windows are this thread's.
+    // SAFETY: the call takes any key code and reads nothing else.
+    unsafe { GetKeyState(i32::from(VK_SHIFT)) < 0 }
+}
+
+/// Whether Shift is held down at this moment, whoever has the keys.
+#[cfg(target_os = "macos")]
+pub fn shift_held() -> bool {
+    use objc2::{class, msg_send};
+
+    /// `NSEventModifierFlagShift`, from NSEvent.h.
+    const SHIFT: usize = 1 << 17;
+    // SAFETY: a class method of the system's that takes nothing and
+    // answers with the flags of the modifiers held.
+    let flags: usize = unsafe { msg_send![class!(NSEvent), modifierFlags] };
+    flags & SHIFT != 0
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn shift_held() -> bool {
+    false
+}
+
 /// Keeps the browser's window out of the system's menu mode.
 ///
 /// A press of Alt alone, or of F10, puts a window in that mode: the keys

@@ -216,8 +216,9 @@ version see the [README](../README.md); for how it is built, see
   address. Each is restored, into the space it was in or the one shown if
   that space is gone, or forgotten; the whole archive is cleared at once,
   after asking. It keeps 30 days and 500 tabs at most.
-- Peek: a link clicked with `Shift` held, or "Peek at link" in the page's
-  menu, opens in a card over the page it is on, which stays in view around
+- Peek: a link clicked with `Shift` held, a link the pointer rests on
+  while `Shift` is pressed and held for a moment (as in Arc), or "Peek at
+  link" in the page's menu, opens in a card over the page it is on, which stays in view around
   the card, dimmed. The card names the page and its site, and has a button
   that makes a tab of it (`Ctrl+O`) and one that closes it (Escape, or
   `Ctrl+W`); a press beside the card closes it too. A page in a peek that
@@ -236,6 +237,10 @@ version see the [README](../README.md); for how it is built, see
   kept with the session, nor reopened once closed; a page that says that
   what was done in it may be lost has the user asked before it closes, as
   in a tab.
+- The address of the link under the pointer, or reached with Tab, is
+  told in a small pill at the bottom left corner of the page, cut short
+  when too long, without `https://`. It fades in as a tooltip does and out
+  faster once the pointer leaves the link, and takes no pointer itself.
 - Split view: two tabs side by side in the page area. "Open in split
   view" in a tab's menu shows that tab on the right of the one in view;
   "Split with new tab" in the menu of the tab in view, or the "Split view"

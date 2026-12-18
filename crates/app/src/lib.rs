@@ -32,6 +32,7 @@ mod find_bar;
 mod history_page;
 mod keys;
 mod link_drop;
+mod link_status;
 mod logging;
 mod login_list;
 mod material;
