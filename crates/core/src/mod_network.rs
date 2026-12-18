@@ -186,7 +186,9 @@ mod tests {
     #[test]
     fn a_request_goes_over_https_to_a_host_by_its_name_only() {
         let network = network(&["api.example.com"]);
-        let http = network.allows("http://api.example.com/").expect_err("refused");
+        let http = network
+            .allows("http://api.example.com/")
+            .expect_err("refused");
         assert!(http.contains("https"), "{http}");
         assert!(network.allows("ftp://api.example.com/").is_err());
         let signed = network
@@ -232,10 +234,15 @@ mod tests {
         assert!(problem("*.co.uk").contains("public suffix"));
         assert!(problem("github.io").contains("public suffix"));
         assert!(problem("café.example").contains("punycode"));
-        let twice = Network::read(&["a.example.com".into(), "A.example.com".into()]).expect_err("refused");
+        let twice =
+            Network::read(&["a.example.com".into(), "A.example.com".into()]).expect_err("refused");
         assert!(twice.contains("twice"), "{twice}");
         let many: Vec<String> = (0..33).map(|at| format!("h{at}.example.com")).collect();
-        assert!(Network::read(&many).expect_err("refused").contains("at most 32"));
+        assert!(
+            Network::read(&many)
+                .expect_err("refused")
+                .contains("at most 32")
+        );
     }
 
     #[test]

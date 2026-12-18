@@ -14,6 +14,12 @@
 //! What a view asks for (a command, an address) is done by the window once
 //! the view has returned: see [`ModViewsEvent`].
 //!
+//! A view's requests are sent by the engine, as the browser's own: to the
+//! hosts its mod declares, over https, with none of the profile's cookies
+//! or credentials, and never through a page. Each is answered on a later
+//! turn, or given up after [`REQUEST_TIME`]; the answer is at most
+//! [`LARGEST_ANSWER`] long.
+//!
 //! A view that stops (it threw, ran too long, took too much memory) shows
 //! a row that says so, and its mod says why in the settings and in its
 //! folder, until the mod is changed and the view starts again.
@@ -31,8 +37,10 @@ use crate::{
 };
 use browser_core::{
     Command, Session,
+    mod_network::Network,
     mods::{ModView, ViewPlace, ViewSource},
 };
+use engine::{Answer, FetchError, FetchId};
 use fndn::{
     ActiveTheme as _, Button, ButtonSize, ButtonVariant, Count, CountSize, CountVariant,
     EmptyState, EmptyStateSize, GlideList, Icon, IconName, InputGroup, Kbd, Menu, MenuItem,
@@ -54,8 +62,68 @@ use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
     sync::Arc,
-    time::Instant,
+    time::{Duration, Instant},
 };
+
+/// The longest a view's request is waited for: it is given up then.
+pub const REQUEST_TIME: Duration = Duration::from_secs(20);
+/// The most bytes of an answer a view is given: a larger one is refused.
+pub const LARGEST_ANSWER: usize = 1024 * 1024;
+
+/// The numbers of the views' requests start here: the engine's other
+/// fetches, the updater's and the suggestions', have theirs below it or
+/// above.
+const FIRST_REQUEST: u64 = (1 << 62) + (1 << 41);
+
+/// The requests of the views of every window, under way, by their numbers.
+#[derive(Default)]
+struct Requests {
+    sent: u64,
+    waiting: HashMap<FetchId, Waiting>,
+}
+
+impl gpui::Global for Requests {}
+
+/// Who waits for the answer to a request.
+struct Waiting {
+    views: WeakEntity<ModViews>,
+    /// The id of the mod whose view sent it.
+    id: String,
+    /// The view, as it was started: one started again does not hear the
+    /// answers of the one before.
+    source: Arc<ViewSource>,
+    /// The request's number among the view's.
+    request: u32,
+}
+
+/// The engine answered a request of a view, or said why it could not: the
+/// view that sent it hears of it, unless it was given up.
+pub fn answered(fetch: FetchId, result: Result<Answer, FetchError>, cx: &mut App) {
+    if !cx.has_global::<Requests>() {
+        return;
+    }
+    let Some(waiting) = cx.global_mut::<Requests>().waiting.remove(&fetch) else {
+        return;
+    };
+    let answer = result
+        .map(|answer| mod_views::Response {
+            status: answer.status,
+            headers: answer.headers.into_iter().collect(),
+            body: String::from_utf8_lossy(&answer.body).into_owned(),
+        })
+        .map_err(|error| match error {
+            FetchError::TooLarge => {
+                format!(
+                    "the answer is larger than {} MiB",
+                    LARGEST_ANSWER / 1024 / 1024
+                )
+            }
+            other => other.to_string(),
+        });
+    let _ = waiting.views.update(cx, |views, cx| {
+        views.fetched(&waiting.id, &waiting.source, waiting.request, answer, cx)
+    });
+}
 
 /// The views of mods in one place of one window: its sidebar, or its new
 /// tab page.
@@ -186,6 +254,8 @@ impl Running {
 #[derive(Default)]
 struct Asked {
     requests: Vec<ModViewsEvent>,
+    /// The requests it sent, by their numbers among its own.
+    fetches: Vec<(u32, mod_views::Request)>,
     /// It changed its store.
     wrote: bool,
 }
@@ -283,6 +353,7 @@ impl ModViews {
             asked: asked.clone(),
             private: self.private,
             kept: None,
+            network: one.view.network.clone(),
         };
         log::info!("starting the {} of mod {}", self.place.view_named(), one.id);
         let view = View::load(
@@ -448,6 +519,77 @@ impl ModViews {
         self.draw_again(cx);
     }
 
+    /// Has the engine send a request of the view of the mod `id`, and gives
+    /// it up when it is not answered in time.
+    fn send(
+        &mut self,
+        id: String,
+        source: Arc<ViewSource>,
+        request: u32,
+        sent: mod_views::Request,
+        cx: &mut Context<Self>,
+    ) {
+        let engine = self.browser.read(cx).engine().clone();
+        let views = cx.weak_entity();
+        let requests = cx.default_global::<Requests>();
+        requests.sent += 1;
+        let fetch = FetchId(FIRST_REQUEST + requests.sent);
+        requests.waiting.insert(
+            fetch,
+            Waiting {
+                views,
+                id: id.clone(),
+                source: source.clone(),
+                request,
+            },
+        );
+        log::info!("mod {id} asks {} {}", sent.method, sent.url);
+        engine.request(
+            fetch,
+            engine::Request {
+                method: sent.method,
+                url: sent.url,
+                headers: sent.headers,
+                body: sent.body.map(String::into_bytes),
+                limit: LARGEST_ANSWER,
+            },
+        );
+        cx.spawn(async move |views, cx| {
+            cx.background_executor().timer(REQUEST_TIME).await;
+            let _ = views.update(cx, |views, cx| {
+                let given_up = cx.global_mut::<Requests>().waiting.remove(&fetch);
+                if given_up.is_some() {
+                    engine.cancel_fetch(fetch);
+                    let why = format!("no answer came in {} s", REQUEST_TIME.as_secs());
+                    views.fetched(&id, &source, request, Err(why), cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// A request of the view of the mod `id`, started from `source`, was
+    /// answered, or given up.
+    fn fetched(
+        &mut self,
+        id: &str,
+        source: &Arc<ViewSource>,
+        request: u32,
+        answer: Result<mod_views::Response, String>,
+        cx: &mut Context<Self>,
+    ) {
+        let running = self
+            .views
+            .iter_mut()
+            .find(|running| running.id == id && Arc::ptr_eq(&running.source, source));
+        if let Some(Running { view: Ok(view), .. }) = running {
+            // A problem is the view's own, kept in it.
+            let _ = view.fetched(request, answer);
+            view.refresh();
+            self.draw_again(cx);
+        }
+    }
+
     /// Runs the timers of the views that are due.
     fn tick(&mut self, cx: &mut Context<Self>) {
         self.ticking = None;
@@ -471,6 +613,7 @@ impl ModViews {
         let mut started = Vec::new();
         let mut asked = Vec::new();
         let mut wrote = Vec::new();
+        let mut fetches = Vec::new();
         for running in &mut self.views {
             if let Ok(view) = &mut running.view
                 && (running.fresh || view.wants_render())
@@ -496,6 +639,9 @@ impl ModViews {
             }
             let mut by_view = running.asked.borrow_mut();
             asked.append(&mut by_view.requests);
+            for (request, sent) in by_view.fetches.drain(..) {
+                fetches.push((running.id.clone(), running.source.clone(), request, sent));
+            }
             if std::mem::take(&mut by_view.wrote) {
                 wrote.push(running.id.clone());
             }
@@ -516,6 +662,9 @@ impl ModViews {
         });
         for request in asked {
             cx.emit(request);
+        }
+        for (id, source, request, sent) in fetches {
+            self.send(id, source, request, sent, cx);
         }
         self.wait_for_timers(cx);
         let shows = self
@@ -1204,6 +1353,8 @@ struct WindowHost {
     /// The window is private: what the view keeps stays in it, here.
     private: bool,
     kept: Option<String>,
+    /// The hosts its mod declares.
+    network: Network,
 }
 
 impl Host for WindowHost {
@@ -1275,7 +1426,15 @@ impl Host for WindowHost {
         });
     }
 
-    fn fetch(&mut self, _: u32, _: mod_views::Request) -> Result<(), String> {
-        Err("its mod declares no host to reach".into())
+    fn fetch(&mut self, id: u32, request: mod_views::Request) -> Result<(), String> {
+        let url = self.network.allows(&request.url)?;
+        self.asked.borrow_mut().fetches.push((
+            id,
+            mod_views::Request {
+                url: url.to_string(),
+                ..request
+            },
+        ));
+        Ok(())
     }
 }
