@@ -1,6 +1,7 @@
 //! The components. Each follows the fndn component of the same name: its
 //! sizes, colors and states come from that component's recipe.
 
+pub mod alert;
 pub mod alert_dialog;
 pub mod button;
 pub mod card;
@@ -14,6 +15,7 @@ pub mod glide_list;
 pub mod input_group;
 pub mod kbd;
 pub mod menu;
+pub mod number_input;
 pub mod option_row;
 pub mod page_header;
 pub mod password_input;

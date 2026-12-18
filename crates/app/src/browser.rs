@@ -22,6 +22,7 @@ use crate::{
     appearance,
     blocking::{Blocking, Guard},
     keys,
+    mod_sharing::ModSharing,
     mods_watch::{self, ModsWatch},
     passwords::Passwords,
     profile::Profile,
@@ -139,6 +140,9 @@ pub struct Browser {
     updating: Entity<Updating>,
     /// The saved logins, and the password managers the user reads.
     passwords: Entity<Passwords>,
+    /// The mods added from links, checked for updates, or found in the
+    /// gallery.
+    mod_sharing: Entity<ModSharing>,
     /// The user asked to quit and start again on the version that is
     /// ready.
     restart_to_update: bool,
@@ -241,6 +245,7 @@ impl Browser {
         let mods_watch = (!mods.is_safe_mode())
             .then(|| watch_mods(&mods, cx))
             .flatten();
+        let mod_sharing = cx.new(|_| ModSharing::new(engine.clone(), profile.mods_directory()));
         let mut browser = Self {
             _mods_watch: mods_watch,
             history: profile.load_history(),
@@ -261,6 +266,7 @@ impl Browser {
             blocking,
             updating,
             passwords,
+            mod_sharing,
             restart_to_update: false,
             restart_in_safe_mode: None,
             trusted_anyway: HashSet::new(),
@@ -395,6 +401,10 @@ impl Browser {
 
     pub fn passwords(&self) -> &Entity<Passwords> {
         &self.passwords
+    }
+
+    pub fn mod_sharing(&self) -> &Entity<ModSharing> {
+        &self.mod_sharing
     }
 
     pub fn downloads(&self) -> &Downloads {
@@ -1239,6 +1249,10 @@ pub fn fetched(
         let (updating, blocking) = (browser.updating.clone(), browser.blocking.clone());
         if Updating::asked(fetch) {
             return updating.update(cx, |updating, cx| updating.fetched(fetch, result, cx));
+        }
+        if ModSharing::asked(fetch) {
+            let (mods, sharing) = (browser.mods().mods().clone(), browser.mod_sharing.clone());
+            return sharing.update(cx, |sharing, cx| sharing.fetched(fetch, result, &mods, cx));
         }
         return blocking.update(cx, |blocking, cx| blocking.fetched(fetch, result, cx));
     }

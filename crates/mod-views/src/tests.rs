@@ -21,6 +21,8 @@ struct Asked {
     /// The views opened over the window, and how often it was closed.
     overlays: Vec<String>,
     closed: usize,
+    /// The values of the mod's options, as JSON: none when empty.
+    options: String,
 }
 
 #[derive(Clone, Default)]
@@ -114,6 +116,39 @@ impl Host for TestHost {
         self.0.borrow_mut().fetched.push((id, request));
         Ok(())
     }
+
+    fn options(&self) -> String {
+        match self.0.borrow().options.as_str() {
+            "" => "{}".to_string(),
+            options => options.to_string(),
+        }
+    }
+}
+
+#[test]
+fn a_view_reads_its_mod_s_options_as_they_are_now() {
+    let (mut view, host) = load(
+        r#"
+import { View, text } from "navi";
+
+export default class extends View {
+  render(cx) {
+    const options = cx.options();
+    let frozen = false;
+    try { options.warnAt = 1; } catch (error) { frozen = true; }
+    return text(`${options.warnAt ?? "none"} ${frozen}`);
+  }
+}
+"#,
+    );
+    let said = |tree: Node| match tree {
+        Node::Text { text, .. } => text,
+        other => panic!("not a text: {other:?}"),
+    };
+    assert_eq!(said(rendered(&mut view)), "none true");
+    host.0.borrow_mut().options = r#"{"warnAt":40}"#.to_string();
+    view.refresh();
+    assert_eq!(said(rendered(&mut view)), "40 true");
 }
 
 fn load(source: &str) -> (View, TestHost) {
@@ -558,10 +593,11 @@ fn a_view_reaches_no_eval() {
 #[test]
 fn the_shipped_focus_timer_starts_pauses_and_starts_over() {
     let host = TestHost::default();
+    host.0.borrow_mut().options = r#"{"minutes":1,"bar":true}"#.to_string();
     let mut view = View::load(
         "focus-timer.js",
         include_str!("../../../mods/focus-timer/focus-timer.js"),
-        r#"{"minutes":1}"#,
+        "{}",
         Box::new(host.clone()),
     )
     .expect("loaded");
@@ -677,10 +713,11 @@ export default class extends View {
 #[test]
 fn the_shipped_focus_timer_runs_its_commands() {
     let host = TestHost::default();
+    host.0.borrow_mut().options = r#"{"minutes":1,"bar":true}"#.to_string();
     let mut view = View::load(
         "focus-timer.js",
         include_str!("../../../mods/focus-timer/focus-timer.js"),
-        r#"{"minutes":1}"#,
+        "{}",
         Box::new(host.clone()),
     )
     .expect("loaded");
@@ -712,6 +749,10 @@ fn the_shipped_focus_timer_runs_its_commands() {
         Node::Stack { children, .. }
             if matches!(&children[0], Node::Item { detail: Some(Detail::Text(left)), .. } if left.starts_with("10:") || left.starts_with("9:"))
     ));
+    // With its bar turned off in its options, it is the row alone.
+    host.0.borrow_mut().options = r#"{"minutes":1,"bar":false}"#.to_string();
+    view.refresh();
+    assert!(matches!(rendered(&mut view), Node::Item { .. }));
 }
 
 /// The problem of a view whose render is `body`, with every part imported.

@@ -111,6 +111,8 @@ declare module "navi" {
     open(address: string): void;
     /** The values of the options of the window's layout, by key: drawn again when they change. */
     layoutOptions(): { [key: string]: boolean | string };
+    /** The values of the mod's own options, by key, as the user chose them or as its manifest's defaults: drawn again when they change. Frozen. */
+    options(): { readonly [key: string]: boolean | number | string };
     /** Opens another view of the mod, a `popover` or a `dialog`, over the window: a popover by what was clicked to open it. */
     openOverlay(view: string): void;
     /** Closes the view open over the window. */

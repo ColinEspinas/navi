@@ -77,6 +77,9 @@ pub struct Settings {
     /// The mods that are turned on, by id: those that wait to be asked
     /// for, as a view in the sidebar does, until the user turns them on.
     mods_on: BTreeSet<String>,
+    /// What the user chose of each mod beyond its switch, by id: the
+    /// values of its options.
+    mods: BTreeMap<String, ModChoices>,
     /// Whether the browser looks for its new versions, fetches them and
     /// installs them as it starts.
     pub update_by_itself: bool,
@@ -110,6 +113,7 @@ impl Default for Settings {
             search: "ddg".to_string(),
             mods_off: BTreeSet::new(),
             mods_on: BTreeSet::new(),
+            mods: BTreeMap::new(),
             search_suggestions: false,
             layout: layouts::DEFAULT.to_string(),
             layout_options: BTreeMap::new(),
@@ -134,6 +138,15 @@ impl Default for Settings {
             ai_clients: BTreeSet::new(),
         }
     }
+}
+
+/// What the user chose of one mod beyond its switch.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ModChoices {
+    /// The values the user gave its options, by key. An option they left
+    /// alone is not here: it follows the mod's default.
+    pub options: serde_json::Map<String, serde_json::Value>,
 }
 
 /// The password managers the user had the browser read, through the tools
@@ -216,6 +229,34 @@ impl Settings {
         Switched {
             on: self.mods_on.clone(),
             off: self.mods_off.clone(),
+            options: self
+                .mods
+                .iter()
+                .filter(|(_, choices)| !choices.options.is_empty())
+                .map(|(id, choices)| (id.clone(), choices.options.clone()))
+                .collect(),
+        }
+    }
+
+    /// Gives the option `key` of the mod `id` this value, or takes back
+    /// what the user gave it with `None`: it follows the mod's default.
+    pub fn set_mod_option(&mut self, id: &str, key: &str, value: Option<serde_json::Value>) {
+        match value {
+            Some(value) => {
+                self.mods
+                    .entry(id.to_string())
+                    .or_default()
+                    .options
+                    .insert(key.to_string(), value);
+            }
+            None => {
+                if let Some(choices) = self.mods.get_mut(id) {
+                    choices.options.remove(key);
+                    if choices == &ModChoices::default() {
+                        self.mods.remove(id);
+                    }
+                }
+            }
         }
     }
 
@@ -765,5 +806,22 @@ mod tests {
         let before: Settings =
             serde_json::from_str(r#"{ "mods-off": ["kagi"] }"#).expect("settings that load");
         assert_eq!(before.mods_switched(), Switched::off(["kagi"]));
+    }
+
+    #[test]
+    fn the_options_of_a_mod_are_kept_under_its_id() {
+        let mut settings = Settings::default();
+        settings.set_mod_option("focus-timer", "warnAt", Some(serde_json::json!(40)));
+        let saved = serde_json::to_value(&settings).expect("settings that save");
+        assert_eq!(
+            saved["mods"],
+            serde_json::json!({ "focus-timer": { "options": { "warnAt": 40 } } })
+        );
+        let loaded: Settings = serde_json::from_value(saved).expect("settings that load");
+        assert_eq!(loaded.mods_switched().options["focus-timer"]["warnAt"], 40);
+        // Taken back, the option follows the default, and nothing is left.
+        settings.set_mod_option("focus-timer", "warnAt", None);
+        assert!(settings.mods_switched().options.is_empty());
+        assert_eq!(settings, Settings::default());
     }
 }
