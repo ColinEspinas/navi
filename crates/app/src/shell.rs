@@ -230,7 +230,11 @@ const MOD_TOAST_TIME: Duration = Duration::from_millis(5000);
 /// What was just done about a tab's page, told over it for a moment: its
 /// new zoom, or that its address was copied.
 struct PageNotice {
-    /// The tab it is told over, or none in a window with no tab.
+    /// The tab it is told over, or none in a window with no tab. Once that
+    /// tab is gone, closed by what the notice tells of as when tabs are
+    /// saved and closed, it is told over whatever is in view in its place,
+    /// a built-in page or the window with no tab: see
+    /// [`PageNotice::is_over`].
     tab: Option<TabId>,
     text: SharedString,
     /// The keys that do what the notice tells of.
@@ -242,6 +246,17 @@ struct PageNotice {
     /// and the views to tell when it is pressed, of which the mod's.
     action: Option<(SharedString, gpui::WeakEntity<ModViews>, String)>,
 }
+
+impl PageNotice {
+    /// Whether it is told over `in_view`, the tab in view, if any: over its
+    /// own tab, or over what took the place of its tab, gone since it was
+    /// told. A page that asks before it closes goes only once it agreed,
+    /// after the notice was told.
+    fn is_over(&self, in_view: Option<TabId>, session: &Session) -> bool {
+        self.tab == in_view || self.tab.is_some_and(|tab| session.tab(tab).is_none())
+    }
+}
+
 /// The key that gives the screen back, as key hints name it. The engine
 /// keeps it for that while a page has the screen.
 const LEAVE_FULL_SCREEN: &str = "Esc";
@@ -4375,7 +4390,7 @@ impl Render for Shell {
         let mut notice = self
             .notice
             .as_ref()
-            .filter(|notice| notice.tab == in_view.map(|tab| tab.id()))
+            .filter(|notice| notice.is_over(in_view.map(|tab| tab.id()), &self.session))
             .map(|notice| Notice {
                 text: notice.text.clone(),
                 keys: notice.keys.clone(),

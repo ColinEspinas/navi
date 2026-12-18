@@ -271,7 +271,7 @@ The bar that floats over a corner of the page while the user looks for a text in
 _Avoid_: search bar, find box, find toolbar
 
 **Notice**:
-A few words told for a moment over a corner of the page about what was just done: the page's new zoom, that its address was copied, or that a download began or ended.
+A few words told for a moment over a corner of the page about what was just done: the page's new zoom, that its address was copied, or that a download began or ended. When what was done closed the tab it is told over, it is told over what is in view in its place, a **Built-in page** among them.
 _Avoid_: toast, badge, snackbar
 
 **Capture**:
