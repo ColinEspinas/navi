@@ -105,8 +105,9 @@ version see the [README](../README.md); for how it is built, see
   page plays sound, uses the camera, the microphone or the screen, downloads,
   waits on the user for a dialog, a sign-in or a permission, or would ask
   before it is left, having been given something to lose: it is looked at
-  again later. Chromium does not say when a page plays sound, so the page is
-  asked as its tab is due, in its frames from other sites too; one that
+  again later. A tab known to sound (see Sound and video) stays awake
+  without asking; otherwise the page is asked, as its tab is due, whether
+  anything in it plays, in its frames from other sites too, and one that
   cannot be told about stays awake. A built-in page has nothing to give back
   and stays as it is. A private tab sleeps as the others do, and finds what
   sites stored for it as it wakes: that is kept while there is a private
@@ -255,6 +256,47 @@ version see the [README](../README.md); for how it is built, see
   `⌘.` stops it too. A PC has no key for it: Escape closes the peek.
 - A PC gives with `Alt+Shift` what a Mac gives with `⌃⌥` (split view, the
   spaces): `Ctrl+Alt` is `AltGr` on many keyboards.
+
+## Sound and video
+
+- A tab whose page sounds has a speaker beside its title in the sidebar;
+  pressing it mutes the tab, and the speaker is struck through for as long
+  as the tab is muted, sound or not. "Mute or unmute tab" in the command
+  bar (`Ctrl+Shift+M`, `⌘⇧M` on a Mac, as in Arc) and "Mute" or "Unmute"
+  in a tab's menu do the same. A page that has its own use for the key, as
+  a call muting its microphone, keeps it. The page plays on, unaware: it is
+  its sound that is not heard. A tab stays muted as it goes from page to
+  page, and as it sleeps and wakes; not from one start to the next.
+- What sounds is told two ways. Each document of a page, in every frame,
+  says what its audio and video elements do, as they play, pause, end or
+  change their volume. And Chromium says when a page begins to be heard,
+  whatever plays it (Web Audio, a call, an element outside the document),
+  though not when that ends: such a page, whose elements say nothing of
+  sound, is looked in every three seconds until it is found silent. Pages
+  in Chrome's style, as extensions need on Windows, are not told of by
+  Chromium: what plays there outside the elements of the documents is seen
+  only when the tab is due to sleep.
+- At the foot of the sidebar, over the spaces, a row shows what plays in a
+  tab out of view: its icon, what plays and by whom as the page names it
+  (or the page's title and its site), a button that plays or pauses it and
+  one that mutes the tab. The rest of the row goes to the tab, in whichever
+  space it is. The row is for the tab where something last began to play,
+  stays while what played is paused partway, and goes when the tab is gone
+  to, when what played ends or when its page goes.
+- Picture in picture: a page's own button works, and the video plays on in
+  a window of its own over the others. "Picture in picture" in the command
+  bar does it for the page in view, with no button of the page: the largest
+  video that plays, in the page or in a frame of the page's site (a video
+  embedded from another site is out of reach). The command run again, or
+  the window's own button, brings it back.
+- "Picture in picture on leave", in Settings under General, off unless the
+  user turns it on: a video that plays goes into picture in picture when
+  its tab is left, and comes back when the tab is gone back to, as in Arc.
+  A video the page put there itself is left there.
+- The keys of the keyboard that play and pause, and the system's own media
+  controls (on Windows, the panel that shows over the volume), work as in
+  Chrome: Chromium tells the system what plays, with the title and the
+  artist the page names, and hears those keys.
 
 ## What a page asks the user
 

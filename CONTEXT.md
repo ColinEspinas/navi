@@ -95,6 +95,18 @@ _Avoid_: active pane, current side
 A tab the user chose to keep at hand. Each space has its own. The pinned tabs come before the others in the list, stay open when the other tabs are closed together, and come back each time the browser starts, whether or not the rest of the session does.
 _Avoid_: favourite, bookmark, sticky tab
 
+**Muted tab**:
+A tab whose sound the user turned off: its page plays on and is not heard, from page to page and as it sleeps and wakes, until the user turns it back on. It is marked in the list whether its page sounds or not.
+_Avoid_: silenced tab, quiet tab
+
+**Media row**:
+The row at the foot of the **Sidebar** that shows what plays in a tab out of view, with buttons to play or pause it and to mute the tab. It is for the tab where something last began to play.
+_Avoid_: mini player, now playing, media controls
+
+**Picture in picture**:
+A video of a page shown in a small window of its own, over the other windows, while the page goes on behind. A page asks for it, or the user does with the command; with the setting on, a video that plays goes there when its tab is left.
+_Avoid_: PiP window, floating video, popout
+
 **Stopped page**:
 A page that no longer works though its tab is open: something went wrong in it, it ran out of memory, or it was ended from outside the browser. It shows nothing until it loads again; the page area says what happened in its place.
 _Avoid_: crashed tab, sad tab, dead page
