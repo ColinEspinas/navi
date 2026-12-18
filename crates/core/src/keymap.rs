@@ -131,22 +131,29 @@ impl Chord {
         if systems.contains(&written.as_str()) {
             return Err(NotGivable::Systems);
         }
-        // The chords every program edits text with: given a command, they
-        // would no longer copy, paste or undo in a field or a page. A Mac
-        // redoes with Shift+Command+Z alone: its browsers show the history
-        // with Command+Y.
+        // Given a command, they would no longer copy, paste or undo in a
+        // field or a page.
+        if self.edits_text(keyboard) {
+            return Err(NotGivable::Edits);
+        }
+        Ok(())
+    }
+
+    /// Whether the chord is one every program edits text with at
+    /// `keyboard`: copy, cut, paste, select all, undo, redo. A Mac redoes
+    /// with Shift+Command+Z alone: its browsers show the history with
+    /// Command+Y. While a text field has the keys, these are the field's.
+    pub fn edits_text(&self, keyboard: Keyboard) -> bool {
         let (primary, redo) = match keyboard {
             Keyboard::Pc => ("ctrl-", ["ctrl-shift-z", "ctrl-y"].as_slice()),
             Keyboard::Mac => ("cmd-", ["shift-cmd-z"].as_slice()),
         };
-        let edits = ["c", "x", "v", "a", "z"]
+        let written = self.written();
+        ["c", "x", "v", "a", "z"]
             .iter()
             .map(|key| format!("{primary}{key}"))
-            .chain(redo.iter().map(|redo| redo.to_string()));
-        if edits.into_iter().any(|edit| edit == written) {
-            return Err(NotGivable::Edits);
-        }
-        Ok(())
+            .chain(redo.iter().map(|redo| redo.to_string()))
+            .any(|edit| edit == written)
     }
 
     /// The chord as shown to someone at `keyboard`, its keys joined by `+`:
@@ -458,6 +465,7 @@ impl Keymap {
         let mut keymap = Self::default();
         keymap.bind_all(MAC_KEYS);
         keymap.bind_places(Keyboard::Mac);
+        keymap.undo_reopens(Keyboard::Mac);
         // The same chords as at another keyboard, as a Mac has them.
         keymap.page_first = [
             "cmd-s",
@@ -491,6 +499,7 @@ impl Keymap {
         let mut keymap = Self::default();
         keymap.bind_all(PC_KEYS);
         keymap.bind_places(Keyboard::Pc);
+        keymap.undo_reopens(Keyboard::Pc);
         keymap.page_first = vec![
             Chord::new("s", true, false, false),
             Chord::new("down", false, true, true),
@@ -531,6 +540,21 @@ impl Keymap {
                 Keyboard::Pc => Chord::new(digit, false, false, true),
             };
             self.bind(chord, Invocation::ShowSpace(position));
+        }
+    }
+
+    /// Undo, where no text is edited, brings back the tab closed last, as
+    /// in a text editor (the Search browser does so). It is a second chord of
+    /// the command, after the one shown. A page keeps it, for its fields
+    /// and its own undo: it runs nothing while a page has the keys, nor
+    /// while the command bar does, and so is never taken from a page. The
+    /// shell leaves it to a text field of its own that has the keys (see
+    /// [`Chord::edits_text`]).
+    fn undo_reopens(&mut self, keyboard: Keyboard) {
+        let undo = Chord::primary("z", keyboard);
+        self.bind(undo.clone(), Command::ReopenClosedTab);
+        for context in [KeyContext::Page, KeyContext::CommandBar] {
+            self.rebind_in(context, undo.clone(), None);
         }
     }
 
@@ -1494,14 +1518,17 @@ mod tests {
             for (text, _) in keys {
                 assert!(seen.insert(chord(text)), "{text} is bound twice");
             }
-            // Eight tabs and nine spaces by their place.
+            // Eight tabs and nine spaces by their place, and undo, which
+            // reopens a tab.
             assert_eq!(
                 keymap.chords().count(),
-                keys.len() + 8 + usize::from(PLACED_SPACES)
+                keys.len() + 9 + usize::from(PLACED_SPACES)
             );
+            let undo = Chord::primary("z", keyboard);
             for chord in keymap.chords() {
-                // Escape closes a peek, as it closes anything a page opens.
-                if chord.written() != "escape" {
+                // Escape closes a peek, as it closes anything a page opens;
+                // undo is left to a page and to a text field.
+                if chord.written() != "escape" && *chord != undo {
                     assert_eq!(chord.givable(keyboard), Ok(()), "{chord:?}");
                 }
             }
@@ -1510,6 +1537,44 @@ mod tests {
                 assert!(keymap.command_for(first).is_some(), "{first:?}");
             }
         }
+    }
+
+    #[test]
+    fn undo_reopens_a_tab_outside_a_page_and_a_page_keeps_it() {
+        for (keyboard, text, shown) in [
+            (Keyboard::Pc, "ctrl-z", "ctrl-shift-t"),
+            (Keyboard::Mac, "cmd-z", "cmd-shift-t"),
+        ] {
+            let keymap = Keymap::standard_for(keyboard);
+            let undo = chord(text);
+            assert!(undo.edits_text(keyboard));
+            let reopen = Invocation::from(Command::ReopenClosedTab);
+            assert_eq!(keymap.action_for(&undo, &[]), Some(&reopen));
+            assert_eq!(keymap.action_for(&undo, &[KeyContext::Peek]), Some(&reopen));
+            // A page, and the command bar's field, undo with it.
+            for context in [KeyContext::Page, KeyContext::CommandBar] {
+                assert_eq!(keymap.action_for(&undo, &[context]), None, "{context:?}");
+            }
+            assert!(keymap.reserved().all(|reserved| *reserved != undo));
+            assert!(keymap.page_first().all(|first| *first != undo));
+            // The chord shown beside the command is still the browsers'.
+            assert_eq!(
+                keymap.chord_for(Command::ReopenClosedTab),
+                Some(&chord(shown))
+            );
+        }
+    }
+
+    #[test]
+    fn the_chords_that_edit_text_are_known_at_each_keyboard() {
+        for text in ["ctrl-c", "ctrl-x", "ctrl-v", "ctrl-a", "ctrl-z", "ctrl-y"] {
+            assert!(chord(text).edits_text(Keyboard::Pc), "{text}");
+        }
+        assert!(chord("ctrl-shift-z").edits_text(Keyboard::Pc));
+        assert!(!chord("ctrl-shift-t").edits_text(Keyboard::Pc));
+        assert!(!chord("ctrl-z").edits_text(Keyboard::Mac));
+        assert!(chord("shift-cmd-z").edits_text(Keyboard::Mac));
+        assert!(!chord("cmd-y").edits_text(Keyboard::Mac));
     }
 
     #[test]
@@ -1700,8 +1765,10 @@ mod tests {
                 .reserved()
                 .any(|reserved| *reserved == chord("ctrl-t"))
         );
+        // Every chord is one or the other, but undo, which a page keeps
+        // and never gives back.
         assert_eq!(
-            keymap.reserved().count() + keymap.page_first().count(),
+            keymap.reserved().count() + keymap.page_first().count() + 1,
             keymap.chords().count()
         );
     }

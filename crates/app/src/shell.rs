@@ -91,7 +91,7 @@ use crate::{
     window_controls::{self, window_controls},
 };
 use browser_core::{
-    BuiltIn, Command, Invocation, Keymap, Placement, Session, Settings, SpaceId, Tab, TabId,
+    BuiltIn, Chord, Command, Invocation, Keymap, Placement, Session, Settings, SpaceId, Tab, TabId,
     address,
     calendar::Clock,
     downloads::DownloadState,
@@ -4388,6 +4388,34 @@ impl Shell {
         }
     }
 
+    /// Whether the keys that edit text are for what has the keys: a text
+    /// field of the shell, or a page, which undoes and pastes as it
+    /// pleases. Only elsewhere (the sidebar, a button, nothing in
+    /// particular) do they run a command, as undo reopens a tab.
+    fn edits_text_here(&self, window: &Window) -> bool {
+        fndn::editing_text(window) || matches!(self.keyboard, Some(Keyboard::Page(_)))
+    }
+
+    /// Undo, from the system's menu or its key on a Mac: the page that has
+    /// the keyboard undoes, and a text field of the shell keeps it to
+    /// itself. Anywhere else, the key does what the keymap says, as at
+    /// another keyboard: it reopens the tab closed last.
+    fn undo_asked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(tab) = self.session.active_id()
+            && self.pages.has_keyboard(tab, window, cx)
+        {
+            return self.pages.edit(tab, Edit::Undo);
+        }
+        if self.edits_text_here(window) {
+            return;
+        }
+        let undo = Chord::primary("z", browser_core::Keyboard::here());
+        let contexts = self.key_contexts(false);
+        if let Some(command) = self.keymap(cx).action_for(&undo, &contexts).cloned() {
+            self.invoke_key(&command, window, cx);
+        }
+    }
+
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         // The rows of the sidebar hear their keys before the commands do.
         if self.sidebar_key(event, window, cx) {
@@ -4402,6 +4430,7 @@ impl Shell {
         }
         let contexts = self.key_contexts(false);
         let command = keys::chord_of_keystroke(&event.keystroke, cx)
+            .filter(|chord| !(keys::edits_text(chord) && self.edits_text_here(window)))
             .and_then(|chord| self.keymap(cx).action_for(&chord, &contexts).cloned());
         if let Some(command) = command {
             cx.stop_propagation();
@@ -5553,7 +5582,7 @@ impl Render for Shell {
             .on_key_down(cx.listener(Self::key_down))
             // What a Mac's menu bar asks of the page the user is in.
             .on_action(cx.listener(|shell, _: &app_menu::Undo, window, cx| {
-                shell.edit_page(Edit::Undo, window, cx);
+                shell.undo_asked(window, cx);
             }))
             .on_action(cx.listener(|shell, _: &app_menu::Redo, window, cx| {
                 shell.edit_page(Edit::Redo, window, cx);

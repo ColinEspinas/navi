@@ -739,6 +739,17 @@ impl Row {
                 shared.leave(false, window, cx)
             }
         };
+        // On a Mac the menu bar hears Command+Z before the box does: it is
+        // told to the box as the chord it is, refused as any key that edits
+        // text, and does not reach the window, where it would reopen a tab.
+        let undo = {
+            let shared = shared.clone();
+            let command = command.clone();
+            move |_: &crate::app_menu::Undo, window: &mut Window, cx: &mut App| {
+                let chord = Chord::primary("z", Keyboard::Mac);
+                shared.pressed(command.clone(), chord, window, cx);
+            }
+        };
         let held_now = shared.editing.read(cx).held;
         // What the box shows: the keys that clash, the ones held, or that
         // it waits.
@@ -801,6 +812,7 @@ impl Row {
             )
             .track_focus(&shared.focus)
             .on_key_down(keyed)
+            .on_action(undo)
             .on_modifiers_changed(held)
             // Pressed anywhere else, the box gives up waiting.
             .on_mouse_down_out(leave)

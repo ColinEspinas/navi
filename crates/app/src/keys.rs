@@ -62,6 +62,13 @@ fn chord_at(keystroke: &Keystroke, keyboard: Keyboard) -> Option<Chord> {
     Some(chord)
 }
 
+/// Whether `chord` is one every program edits text with, at this system's
+/// keyboard: copy, cut, paste, select all, undo, redo. While a text field
+/// of the shell has the keys, it is the field's and runs no command.
+pub fn edits_text(chord: &Chord) -> bool {
+    chord.edits_text(Keyboard::here())
+}
+
 pub fn chord_of_press(press: &KeyPress) -> Chord {
     let mut chord = Chord::new(press.key.as_str(), press.ctrl, press.shift, press.alt);
     chord.cmd = press.cmd;

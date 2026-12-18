@@ -122,7 +122,7 @@ fn ask_menu(
     }
 }
 
-const KEY_CONTEXT: &str = "TextField";
+pub(crate) const KEY_CONTEXT: &str = "TextField";
 const CARET_WIDTH: Pixels = px(1.5);
 const CARET_BLINK: Duration = Duration::from_millis(530);
 /// What a masked field draws in place of each character.

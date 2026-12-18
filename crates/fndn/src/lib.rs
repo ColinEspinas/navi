@@ -96,6 +96,16 @@ pub use elevated::Elevated;
 pub use icon::{Icon, IconName};
 pub use theme::{ActiveTheme, Mode, Theme, css_shadow, elevation};
 
+/// Whether the keys of `window` are in a text field or a text area of the
+/// design system: what edits text there (copy, paste, undo) is the
+/// field's, whatever the application does with those keys elsewhere.
+pub fn editing_text(window: &gpui::Window) -> bool {
+    window.context_stack().iter().any(|context| {
+        context.contains(components::text_field::KEY_CONTEXT)
+            || context.contains(components::text_area::KEY_CONTEXT)
+    })
+}
+
 /// Prepares an application to use the design system: its fonts, its theme and
 /// the keys of its text fields.
 pub fn init(cx: &mut gpui::App) {

@@ -171,6 +171,22 @@ the next tab once the rows have closed up; a row still fading out as its
 tab closes takes nothing. On Windows a page is a
 window of its own: a pointer on the page is on no tab.
 
+## Undo, where no text is edited
+
+`Ctrl+Z` (`⌘Z`) reopens the tab closed last, as `Ctrl+Shift+T` does, but
+only where it has nothing to undo, as in a text editor (the Search browser
+does the same). Where the keys are decides:
+
+| Where the keys are | What `Ctrl+Z` does |
+| --- | --- |
+| A page, in a field, a text it edits or anywhere else | The page's own undo: the browser never takes it from a page |
+| A text field of the browser (address, command bar, find, a rename, notes, the chat, a field of the settings or of a built-in page) | The field's |
+| Anywhere else: the sidebar's rows or buttons, a button of a built-in page, nothing in particular | Reopens the tab closed last |
+
+It is a second key of "Reopen closed tab", which the settings list after
+`Ctrl+Shift+T`. Copy, cut, paste, select all and redo are kept to a text
+field the same way.
+
 ## Menus
 
 The menus the browser draws (on Windows and Linux) open with their first

@@ -656,6 +656,10 @@ version see the [README](../README.md); for how it is built, see
   with where it comes from.
   While a page loads, the button that reloads stops it instead; on a Mac
   `⌘.` stops it too. A PC has no key for it: Escape closes the peek.
+- `Ctrl+Z` (`⌘Z`) reopens the tab closed last where there is no text to
+  undo: from the sidebar, a button, or nothing in particular. A page keeps
+  it whatever it is doing, and so does a text field of the browser's own.
+  See [keyboard.md](keyboard.md).
 - A PC gives with `Alt+Shift` what a Mac gives with `⌃⌥` (split view,
   picture in picture) and what Arc gives with `Ctrl+Alt` (the arrows that
   go from tab to tab and space to space): `Ctrl+Alt` is `AltGr` on many
