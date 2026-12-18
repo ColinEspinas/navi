@@ -9,16 +9,16 @@
 use crate::{
     Answer, ColorScheme, Config, Credentials, Dialog, DialogAnswer, DialogRequestId, Document,
     DownloadEnd, DownloadEvent, DownloadId, Edit, Editable, Event, FetchError, FetchId, Hider,
-    Hiding, HostWindow, KeyPress, Leaving, LoadFailure, LoginFrame, MoreHiding, Overlay, PageEvent,
-    PageId, PageLook, Permission, PermissionAnswer, PermissionRequestId, Pointed, Rect,
-    RequestFilter, ResourceKind, ResourceRequest, Scripter, SignInRequestId, Sound, StartError,
-    Stoppage, Storage, Styler, Zoom,
+    Hiding, HostWindow, KeyPress, Leaving, LoadFailure, LoginFrame, MediaControl, MoreHiding,
+    Overlay, PageEvent, PageId, PageLook, Permission, PermissionAnswer, PermissionRequestId,
+    Pointed, Rect, RequestFilter, ResourceKind, ResourceRequest, Scripter, SignInRequestId, Sound,
+    StartError, Stoppage, Storage, Styler, Zoom,
     app_link::is_app_link,
     background, dev_tools, hiding, keys, languages,
     layout::{Arrangement, Placement},
     login_forms,
     menu_keys::MenuKeys,
-    platform, privacy,
+    platform, playing, privacy,
     renderer::RendererSide,
     sound::{self, Listening},
 };
@@ -116,6 +116,11 @@ pub enum Op {
         method: String,
         params: dev_tools::Params,
     },
+    /// Mute a page, or let it be heard.
+    Mute(PageId, bool),
+    ControlMedia(PageId, MediaControl),
+    /// Show a page's video in picture in picture, or bring it back.
+    PictureInPicture(PageId, bool),
     Fetch {
         id: FetchId,
         url: String,
@@ -287,6 +292,8 @@ struct Page {
     storage: Storage,
     /// What the page's keys said about asking for its menu.
     menu_keys: MenuKeys,
+    /// The application muted the page.
+    muted: bool,
 }
 
 /// A load of a page that failed, for as long as Chromium's own document about
@@ -804,6 +811,7 @@ fn carry_out(op: Op) {
             storage,
         } => open(page, host, &url, storage),
         Op::Close(page) => {
+            playing::forget(page, true);
             refuse_permissions(|pending| pending.page == page);
             cancel_sign_ins(|pending| pending.page == page);
             end_dialogs(|pending| pending.page == page);
@@ -1172,6 +1180,19 @@ fn carry_out(op: Op) {
             method,
             params,
         } => call_dev_tools(page, call, &method, &params.0),
+        Op::Mute(page, muted) => {
+            let browser = state(|state| {
+                let entry = state.pages.get_mut(&page)?;
+                entry.muted = muted;
+                entry.browser.clone()
+            });
+            // A browser not made yet is muted once it is.
+            if let Some(browser) = browser {
+                playing::mute(&browser, muted);
+            }
+        }
+        Op::ControlMedia(page, control) => playing::control(page, control),
+        Op::PictureInPicture(page, enter) => playing::picture_in_picture(page, enter),
     }
 }
 
@@ -1208,6 +1229,7 @@ fn open(page: PageId, host: HostWindow, url: &str, storage: Storage) {
                 listening: None,
                 storage,
                 menu_keys: MenuKeys::default(),
+                muted: false,
             },
         )
     });
@@ -1360,10 +1382,11 @@ fn heard(page: PageId, browser: Option<&mut Browser>, message: &[u8]) -> bool {
             }
         }),
     }
-    if let Some(host) = browser.and_then(|browser| browser.host()) {
-        for message in send {
-            host.send_dev_tools_message(Some(message.as_bytes()));
-        }
+    // Sent once this message has been heard: sent from here, an answer
+    // could come back while the observers are still being told of it.
+    if let Some(browser) = browser.filter(|_| !send.is_empty()) {
+        let mut task = SendLater::new(browser.clone(), send);
+        post_task(ThreadId::UI, Some(&mut task));
     }
     if let Some(sound) = heard.sound {
         log::debug!("{page:?} is heard: {sound:?}");
@@ -2164,9 +2187,13 @@ wrap_client! {
             Some(PageMenus::new(self.page))
         }
 
-        /// A frame of the page tells something of its login forms. CEF
-        /// gives the frame the message came from: see `logins` for why
-        /// that is the frame's word and no other's.
+        fn audio_handler(&self) -> Option<AudioHandler> {
+            Some(playing::PageAudio::new(self.page))
+        }
+
+        /// A frame of the page tells something of its login forms, or of
+        /// what plays in it. CEF gives the frame the message came from: see
+        /// `logins` for why that is the frame's word and no other's.
         fn on_process_message_received(
             &self,
             browser: Option<&mut Browser>,
@@ -2175,12 +2202,11 @@ wrap_client! {
             message: Option<&mut ProcessMessage>,
         ) -> c_int {
             let Some(message) = message else { return 0 };
-            let heard = login_forms::heard(
-                self.page,
-                browser.map(|browser| &*browser),
-                frame.map(|frame| &*frame),
-                message,
-            );
+            let frame = frame.map(|frame| &*frame);
+            if playing::heard(self.page, frame, message) {
+                return 1;
+            }
+            let heard = login_forms::heard(self.page, browser.map(|browser| &*browser), frame, message);
             c_int::from(heard)
         }
     }
@@ -2526,9 +2552,10 @@ wrap_life_span_handler! {
                     entry.pending_url.take(),
                     state.keyboard == Some(page),
                     state.look.scheme,
+                    entry.muted,
                 ))
             });
-            let Some((pending_url, has_keyboard, scheme)) = wanted else {
+            let Some((pending_url, has_keyboard, scheme, muted)) = wanted else {
                 // The page was closed while CEF was creating its browser.
                 if let Some(host) = browser.host() {
                     host.close_browser(1);
@@ -2538,6 +2565,9 @@ wrap_life_span_handler! {
             lay_out();
             if scheme != ColorScheme::System {
                 prefer_scheme(&browser, scheme);
+            }
+            if muted {
+                playing::mute(&browser, true);
             }
             if let Some(url) = pending_url {
                 load(&browser, &url);
@@ -2587,6 +2617,7 @@ wrap_life_span_handler! {
             if gone {
                 platform::page_gone(page);
                 login_forms::forget(page);
+                playing::forget(page, true);
                 leave_private_storage();
                 refuse_permissions(|pending| pending.page == page);
                 cancel_sign_ins(|pending| pending.page == page);
@@ -2816,6 +2847,9 @@ wrap_load_handler! {
                 leave_document(page);
                 send_page(page, PageEvent::NewDocument);
             }
+            if !main {
+                playing::frame_loads(page, frame);
+            }
             if let Some(browser) = browser {
                 hide_in(page, browser, frame, main);
             }
@@ -2898,6 +2932,7 @@ wrap_load_handler! {
 /// screen.
 fn leave_document(page: PageId) {
     login_forms::forget(page);
+    playing::forget(page, false);
     let over = refuse_permissions(|pending| {
         pending.page == page && matches!(pending.reply, PermissionReply::Media { .. })
     });
@@ -3283,6 +3318,25 @@ impl PendingSignIn {
                 Some(&CefString::from(password.as_str())),
             ),
             None => self.callback.cancel(),
+        }
+    }
+}
+
+// Sends messages of the developer tools protocol to a page, from CEF's own
+// loop rather than from where they were written.
+wrap_task! {
+    struct SendLater {
+        browser: Browser,
+        messages: Vec<String>,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            if let Some(host) = self.browser.host() {
+                for message in &self.messages {
+                    host.send_dev_tools_message(Some(message.as_bytes()));
+                }
+            }
         }
     }
 }

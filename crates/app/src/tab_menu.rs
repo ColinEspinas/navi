@@ -89,6 +89,12 @@ pub fn groups(session: &Session, tab: &Tab) -> Vec<Vec<Item>> {
     groups
 }
 
+/// The action that mutes a tab, or lets it be heard: placed by the shell,
+/// which knows whether the tab is muted, before putting it to sleep.
+pub fn sound(muted: bool) -> Item {
+    Item::new(if muted { "Unmute" } else { "Mute" }, Action::ToggleMuted)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

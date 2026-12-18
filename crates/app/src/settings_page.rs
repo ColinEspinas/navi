@@ -332,6 +332,7 @@ impl SettingsPage {
         let reopen = self.change(|settings, on| settings.restore_tabs = on == 1);
         let suggest = self.change(|settings, on| settings.search_suggestions = on == 1);
         let update = self.change(|settings, on| settings.update_by_itself = on == 1);
+        let picture = self.change(|settings, on| settings.picture_in_picture_on_leave = on == 1);
         let engine = self.search.chosen().clone();
         let offered = self.search.engines().to_vec();
         let (settings, on_intent) = (self.settings.clone(), self.on_intent.clone());
@@ -399,12 +400,24 @@ impl SettingsPage {
             ),
             card(
                 Group::new().title("Tabs"),
-                vec![SettingRow::new(
-                    "Put tabs to sleep",
-                    "Unload tabs you haven't used for this long. Tabs playing sound, \
-                     downloading or holding typed text stay loaded.",
-                    sleep,
-                )],
+                vec![
+                    SettingRow::new(
+                        "Put tabs to sleep",
+                        "Unload tabs you haven't used for this long. Tabs playing sound, \
+                         downloading or holding typed text stay loaded.",
+                        sleep,
+                    ),
+                    SettingRow::new(
+                        "Picture in picture on leave",
+                        "When you leave a tab playing a video, keep the video in a small \
+                         window. It comes back when you return.",
+                        Switch::new(
+                            "picture-in-picture-on-leave",
+                            self.settings.picture_in_picture_on_leave,
+                        )
+                        .on_change(move |on, window, cx| picture(usize::from(on), window, cx)),
+                    ),
+                ],
             ),
             card(
                 Group::new().title("Search"),

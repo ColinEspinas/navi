@@ -12,8 +12,8 @@ use browser_core::{
 };
 use engine::Corners;
 use engine::{
-    Credentials, DialogAnswer, DialogRequestId, Edit, Engine, HostWindow, Overlay, PageId,
-    PermissionAnswer, PermissionRequestId, Rect, SignInRequestId, Storage, Zoom,
+    Credentials, DialogAnswer, DialogRequestId, Edit, Engine, HostWindow, MediaControl, Overlay,
+    PageId, PermissionAnswer, PermissionRequestId, Rect, SignInRequestId, Storage, Zoom,
 };
 use gpui::{App, Bounds, Focusable as _, NativeView, Pixels, Point, Window};
 use std::{
@@ -34,6 +34,8 @@ pub struct Pages {
     outliving: HashSet<TabId>,
     /// The colour each page paints behind its content, for those that name one.
     backgrounds: HashMap<TabId, [u8; 3]>,
+    /// The tabs the user muted: their page is muted each time it opens.
+    muted: HashSet<TabId>,
     /// The view of each page, where the system has the application put a
     /// page's view in its window (see [`Engine::page_view`]): the shell
     /// draws it in the page area like anything else of its own.
@@ -94,6 +96,7 @@ impl Pages {
             downloading: HashMap::new(),
             outliving: HashSet::new(),
             backgrounds: HashMap::new(),
+            muted: HashSet::new(),
             views: HashMap::new(),
             areas: Vec::new(),
             origins: Vec::new(),
@@ -119,7 +122,10 @@ impl Pages {
                     // The page is another one, whatever its tab had before.
                     self.views.remove(tab);
                     self.engine
-                        .open_page(page_of(*tab), self.host, url, storage)
+                        .open_page(page_of(*tab), self.host, url, storage);
+                    if self.muted.contains(tab) {
+                        self.engine.mute_page(page_of(*tab), true);
+                    }
                 }
                 PageOp::Close { tab } => {
                     if self.downloading.contains_key(tab) {
@@ -239,6 +245,38 @@ impl Pages {
             self.engine.listen(page_of(tab));
         }
         asks
+    }
+
+    /// Mutes the page of `tab`, now and each time it opens again, or lets
+    /// it be heard.
+    pub fn mute(&mut self, tab: TabId, muted: bool) {
+        let changed = match muted {
+            true => self.muted.insert(tab),
+            false => self.muted.remove(&tab),
+        };
+        if changed && self.live.open.contains(&tab) {
+            self.engine.mute_page(page_of(tab), muted);
+        }
+    }
+
+    /// Has the media of the page of `tab` play or pause.
+    pub fn control_media(&self, tab: TabId, control: MediaControl) {
+        if self.live.open.contains(&tab) {
+            self.engine.control_media(page_of(tab), control);
+        }
+    }
+
+    /// Shows the video of the page of `tab` in picture in picture, or
+    /// brings it back: see [`Engine::picture_in_picture`]. With `enter`
+    /// false, it only comes back.
+    pub fn picture_in_picture(&self, tab: TabId, enter: bool) {
+        if !self.live.open.contains(&tab) {
+            return;
+        }
+        match enter {
+            true => self.engine.picture_in_picture(page_of(tab)),
+            false => self.engine.leave_picture_in_picture(page_of(tab)),
+        }
     }
 
     /// Whether the engine holds a page of `tab` for this window: open for a

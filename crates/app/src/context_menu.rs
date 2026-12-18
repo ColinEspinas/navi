@@ -67,6 +67,8 @@ pub enum Action {
     UnpinTab,
     /// Puts the tab to sleep: its page closes until it is gone to again.
     SleepTab,
+    /// Mutes the tab, or lets it be heard again.
+    ToggleMuted,
     CloseTab,
     /// Closes every tab but this one and the pinned ones.
     CloseOtherTabs,

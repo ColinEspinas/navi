@@ -73,7 +73,9 @@ mod login_forms;
 mod logins;
 #[cfg(target_os = "macos")]
 mod mac;
+mod media;
 mod menu_keys;
+mod playing;
 mod privacy;
 mod renderer;
 mod sound;
@@ -682,6 +684,42 @@ pub enum PermissionAnswer {
     NotNow,
 }
 
+/// What plays in a page, as its documents tell: see [`PageEvent::Media`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Media {
+    /// A media element of the page plays, unmuted and with some volume.
+    /// What the page plays otherwise (Web Audio, an element outside the
+    /// document) is not told here: see [`PageEvent::Audible`].
+    pub audible: bool,
+    /// A media element plays, heard or not.
+    pub playing: bool,
+    /// A media element was paused partway and can go on: what
+    /// [`MediaControl::Play`] plays again.
+    pub paused: bool,
+    /// A video plays, with a picture.
+    pub video: bool,
+    /// The page shows a video in picture in picture.
+    pub picture: bool,
+    /// What the page says it plays, through the Media Session API: the
+    /// page's word, which may be anything.
+    pub title: Option<String>,
+    pub artist: Option<String>,
+}
+
+/// What a page's media is asked to do: see [`Engine::control_media`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MediaControl {
+    /// Pauses every media element that plays.
+    Pause,
+    /// Plays again what [`MediaControl::Pause`] paused, or the element that
+    /// last played.
+    Play,
+}
+
+/// Whether the engine tells when a page begins to sound, whatever plays it:
+/// [`PageEvent::Audible`]. Chromium tells pages in Alloy's style only.
+pub const TELLS_AUDIBLE: bool = true;
+
 /// Whether a page plays sound, as the engine finds when asked with
 /// [`Engine::listen`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -919,6 +957,14 @@ pub enum PageEvent {
     },
     /// What [`Engine::listen`] found of the sound the page plays.
     Sound(Sound),
+    /// What plays in the page changed, as its documents tell. Sent each
+    /// time it changes, and with nothing playing once the page's documents
+    /// are gone.
+    Media(Media),
+    /// Chromium heard the page begin to sound, whatever plays it: a media
+    /// element, Web Audio, a call. It does not tell when the sound ends:
+    /// [`Engine::listen`] finds out. Told only where [`TELLS_AUDIBLE`].
+    Audible,
     /// The page stopped working: what ran it is gone, though the application
     /// did not close the page. Nothing runs in it and nothing is drawn where
     /// it was. Told once each time it happens.
@@ -1271,6 +1317,35 @@ impl Engine {
     /// answer is not told of: whoever asks does not wait on it for ever.
     pub fn listen(&self, page: PageId) {
         backend::ask(backend::Op::Listen(page));
+    }
+
+    /// Mutes the sound of a page, or lets it be heard again. The page
+    /// plays on, and is not told: it is the sound it makes that is not
+    /// heard. A page stays muted as it goes from document to document, and
+    /// as long as it is open.
+    pub fn mute_page(&self, page: PageId, muted: bool) {
+        backend::ask(backend::Op::Mute(page, muted));
+    }
+
+    /// Has the media of a page play or pause, in the frames that told of
+    /// media of that kind: see [`PageEvent::Media`].
+    pub fn control_media(&self, page: PageId, control: MediaControl) {
+        backend::ask(backend::Op::ControlMedia(page, control));
+    }
+
+    /// Shows the video that plays in a page in picture in picture, in a
+    /// window of its own over the others, or brings it back from there when
+    /// the page shows one. As if the user had asked the page, which
+    /// browsers require: the video is the largest that plays in the page's
+    /// document or in the frames of its site; a video in a frame of another
+    /// site is out of reach.
+    pub fn picture_in_picture(&self, page: PageId) {
+        backend::ask(backend::Op::PictureInPicture(page, true));
+    }
+
+    /// Brings a page's video back from picture in picture, if it is there.
+    pub fn leave_picture_in_picture(&self, page: PageId) {
+        backend::ask(backend::Op::PictureInPicture(page, false));
     }
 
     /// Keeps what private pages store while `kept`, though no private page

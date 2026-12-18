@@ -32,6 +32,7 @@ mod link_drop;
 mod logging;
 mod login_list;
 mod material;
+mod media_row;
 mod mod_gallery;
 mod mod_install;
 mod mod_sharing;
