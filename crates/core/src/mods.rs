@@ -18,18 +18,26 @@
 //! well, and says what is wrong with its file.
 
 use crate::{
-    Command,
     address::{Search, SearchEngine},
+    invocation::Invocation,
+    key_context::{self, KeyContext},
     keymap::{Chord, Keyboard, Keymap},
+    layouts::{self, Arranged, Availability, OptionValues, WindowLayout},
+    mod_commands::{
+        self, CommandEntry, Declared, Listed, ModCommand, PaletteEntry, PaletteWritten,
+    },
+    mod_network::Network,
     site_additions::{self, SiteAdditions, SiteScript},
     themes::{self, Theme},
     tracking::{self, Tracking},
 };
-use serde::Deserialize;
+use serde::{Deserialize, de::IgnoredAny};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
+
+pub mod compat;
 
 /// The name of the manifest in a mod's folder.
 pub const MANIFEST: &str = "mod.json";
@@ -60,12 +68,41 @@ const SHIPPED: &[Shipped] = &[
         on: true,
     },
     Shipped {
+        id: "layouts",
+        manifest: include_str!("../../../mods/layouts/mod.json"),
+        files: &[
+            (
+                "sidebar-left.json",
+                include_str!("../../../mods/layouts/sidebar-left.json"),
+            ),
+            (
+                "sidebar-right.json",
+                include_str!("../../../mods/layouts/sidebar-right.json"),
+            ),
+            (
+                "tab-strip.json",
+                include_str!("../../../mods/layouts/tab-strip.json"),
+            ),
+            (
+                "compact.json",
+                include_str!("../../../mods/layouts/compact.json"),
+            ),
+        ],
+        on: true,
+    },
+    Shipped {
         id: "focus-timer",
         manifest: include_str!("../../../mods/focus-timer/mod.json"),
         files: &[(
             "focus-timer.js",
             include_str!("../../../mods/focus-timer/focus-timer.js"),
         )],
+        on: false,
+    },
+    Shipped {
+        id: "tasks",
+        manifest: include_str!("../../../mods/tasks/mod.json"),
+        files: &[("tasks.js", include_str!("../../../mods/tasks/tasks.js"))],
         on: false,
     },
 ];
@@ -145,11 +182,18 @@ impl Source {
 }
 
 /// Whether a file of a mod's folder is one a manifest may name: a
-/// stylesheet or a script, by its extension.
+/// stylesheet, a script or a layout, by its extension.
 pub fn names_file(name: &str) -> bool {
     [Addition::Styles, Addition::Scripts]
         .iter()
         .any(|addition| addition.names(name))
+        || is_layout_file(name)
+}
+
+/// Whether `name` is that of a layout's file: a `.json` other than the
+/// manifest.
+fn is_layout_file(name: &str) -> bool {
+    name.len() > ".json".len() && name.ends_with(".json") && name != MANIFEST
 }
 
 /// A kind of file a mod adds to the pages of the sites it names.
@@ -246,6 +290,76 @@ impl Mod {
     pub fn is_on(&self) -> bool {
         self.on
     }
+
+    /// What the mod is and adds, in the words the settings show under its
+    /// name: its description, what it adds, the hosts its views reach, and
+    /// whether it stands in place of a shipped one.
+    pub fn summary(&self) -> String {
+        let adds = &self.adds;
+        let counted = |count: usize, one: &str, many: &str| match count {
+            0 => None,
+            1 => Some(format!("1 {one}")),
+            count => Some(format!("{count} {many}")),
+        };
+        let parts: Vec<String> = [
+            counted(adds.search.len(), "search engine", "search engines"),
+            counted(
+                adds.tracking.len(),
+                "tracking parameter",
+                "tracking parameters",
+            ),
+            counted(adds.keys.len(), "key", "keys"),
+            counted(adds.themes.len(), "theme", "themes"),
+            counted(adds.scripts.len(), "script for a site", "scripts for sites"),
+            counted(adds.styles.len(), "style for a site", "styles for sites"),
+        ]
+        .into_iter()
+        .flatten()
+        .chain(adds.views.iter().map(|(_, view)| {
+            match view.place {
+                ViewPlace::Sidebar => "a view in the sidebar",
+                ViewPlace::SidebarTop => "a view at the top of the sidebar",
+                ViewPlace::NewTab => "a view in the new tab page",
+                ViewPlace::Toolbar => "a view in the toolbar",
+                ViewPlace::Popover => "a popover",
+                ViewPlace::Dialog => "a dialog",
+                ViewPlace::Page => "a page",
+            }
+            .to_string()
+        }))
+        .chain(counted(adds.layouts.len(), "layout", "layouts"))
+        .collect();
+        let mut summary = String::new();
+        if !self.description.is_empty() {
+            summary.push_str(&self.description);
+            summary.push(' ');
+        }
+        summary.push_str(&match parts.as_slice() {
+            [] => "Adds nothing.".to_string(),
+            [one] => format!("Adds {one}."),
+            [first @ .., last] => format!("Adds {} and {last}.", first.join(", ")),
+        });
+        // What its views send leaves the browser: the user reads where to.
+        if !adds.network.is_empty() {
+            summary.push_str(" Connects to ");
+            summary.push_str(&listed(adds.network.hosts()));
+            summary.push('.');
+        }
+        // A copy of a shipped mod: the user sees which one it replaced.
+        if self.origin == Origin::User && Mods::shipped_manifest(&self.id).is_some() {
+            summary.push_str(" It stands in place of the one shipped with Navi.");
+        }
+        summary
+    }
+}
+
+/// Words listed as a sentence lists them: "a, b and c".
+fn listed(words: &[String]) -> String {
+    match words {
+        [] => String::new(),
+        [one] => one.clone(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    }
 }
 
 /// What a mod adds to the browser.
@@ -253,45 +367,112 @@ impl Mod {
 pub struct Contributions {
     search: Vec<Arc<SearchEngine>>,
     tracking: Vec<String>,
-    keys: Vec<(String, Option<Command>)>,
+    /// A context, a chord as the manifest writes it, and what it runs
+    /// there.
+    keys: Vec<(KeyContext, String, Option<Invocation>)>,
+    /// The commands it gives.
+    commands: Vec<Declared>,
+    /// The entries it adds to the command bar.
+    palette: Vec<Listed>,
     /// A site, and the CSS its pages take.
     styles: Vec<(String, Arc<str>)>,
     /// A site, and the script run in its pages, named by its file.
     scripts: Vec<(String, SiteScript)>,
     themes: Vec<Arc<Theme>>,
-    /// The view it adds to the sidebar.
-    sidebar: Option<Arc<ViewSource>>,
-    /// The view it adds to the new tab page.
-    new_tab: Option<Arc<ViewSource>>,
+    /// Its views, by their ids, in the order the manifest writes them.
+    views: Vec<(String, Arc<ViewSource>)>,
+    /// The layouts of the window it gives.
+    layouts: Vec<Arc<WindowLayout>>,
+    /// The hosts its views may reach.
+    network: Network,
 }
 
 /// Where a mod's view shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ViewPlace {
-    /// Under the tabs, in the layouts with a sidebar.
+    /// Under the tabs, in the layouts with a sidebar: the slot
+    /// `sidebar-bottom` of the layout.
     Sidebar,
     /// Under the sites of the new tab page, in every layout.
     NewTab,
+    /// Above the tabs: the slot `sidebar-top` of the layout.
+    SidebarTop,
+    /// In the toolbar, beside the downloads: the sidebar's, or the bar at
+    /// the top of the window.
+    Toolbar,
+    /// Over the window, opened by another view of its mod with
+    /// `cx.openOverlay`: a card that hangs from the pointer.
+    Popover,
+    /// Over the window, opened as a popover is: a dialog in its middle.
+    Dialog,
+    /// A page of its own in a tab, at `about:mod/<mod>/<view>`.
+    Page,
 }
 
 impl ViewPlace {
-    pub const ALL: [ViewPlace; 2] = [ViewPlace::Sidebar, ViewPlace::NewTab];
+    pub const ALL: [ViewPlace; 7] = [
+        ViewPlace::Sidebar,
+        ViewPlace::NewTab,
+        ViewPlace::SidebarTop,
+        ViewPlace::Toolbar,
+        ViewPlace::Popover,
+        ViewPlace::Dialog,
+        ViewPlace::Page,
+    ];
 
     /// What the view is called where the user reads of it: "its sidebar
     /// view".
     pub fn view_named(self) -> &'static str {
         match self {
-            ViewPlace::Sidebar => "sidebar view",
+            ViewPlace::Sidebar | ViewPlace::SidebarTop => "sidebar view",
             ViewPlace::NewTab => "new tab view",
+            ViewPlace::Toolbar => "toolbar view",
+            ViewPlace::Popover => "popover",
+            ViewPlace::Dialog => "dialog",
+            ViewPlace::Page => "page",
         }
     }
 
-    /// The manifest's field that adds a view here.
+    /// The manifest's field that adds a view here: the views of the places
+    /// that came later are all under `views`.
     pub fn field(self) -> &'static str {
         match self {
             ViewPlace::Sidebar => "sidebar",
             ViewPlace::NewTab => "new-tab",
+            _ => "views",
         }
+    }
+
+    /// How a manifest's `place` and a layout's `slot` name it.
+    pub fn name(self) -> &'static str {
+        match self {
+            ViewPlace::Sidebar => "sidebar-bottom",
+            ViewPlace::NewTab => "new-tab",
+            ViewPlace::SidebarTop => "sidebar-top",
+            ViewPlace::Toolbar => "toolbar",
+            ViewPlace::Popover => "popover",
+            ViewPlace::Dialog => "dialog",
+            ViewPlace::Page => "page",
+        }
+    }
+
+    /// The place `name` names.
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|place| place.name() == name)
+    }
+
+    /// The place is a slot of the sidebar.
+    pub fn in_sidebar(self) -> bool {
+        matches!(self, ViewPlace::Sidebar | ViewPlace::SidebarTop)
+    }
+
+    /// A view of this place shows only when it is asked for: opened over
+    /// the window, or as a page.
+    pub fn on_demand(self) -> bool {
+        matches!(
+            self,
+            ViewPlace::Popover | ViewPlace::Dialog | ViewPlace::Page
+        )
     }
 }
 
@@ -299,6 +480,11 @@ impl ViewPlace {
 /// folder, which says what the view shows. See the `mod-views` crate.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ViewSource {
+    /// Where it shows, unless a layout names it.
+    pub place: ViewPlace,
+    /// What a page's tab, a popover or a dialog is called: the mod's name
+    /// when it says nothing.
+    pub title: Option<String>,
     /// The script's file, in the mod's folder.
     pub file: String,
     /// What the script holds.
@@ -306,6 +492,8 @@ pub struct ViewSource {
     /// What the manifest gives the view to start with, as JSON: an object,
     /// empty when it gives nothing.
     pub props: String,
+    /// The hosts the view may reach: those its mod declares.
+    pub network: Network,
 }
 
 /// A view of a mod that is on, in one place.
@@ -313,6 +501,8 @@ pub struct ViewSource {
 pub struct ModView {
     /// The id of the mod.
     pub id: String,
+    /// The id of the view, among those of its mod.
+    pub view_id: String,
     /// What the mod calls itself.
     pub name: String,
     pub view: Arc<ViewSource>,
@@ -322,12 +512,31 @@ pub struct ModView {
 const PROPS_LENGTH: usize = 16 * 1024;
 
 impl Contributions {
-    /// The view it adds to a place.
+    /// The first view it adds to a place.
     pub fn view(&self, place: ViewPlace) -> Option<&ViewSource> {
-        match place {
-            ViewPlace::Sidebar => self.sidebar.as_deref(),
-            ViewPlace::NewTab => self.new_tab.as_deref(),
+        self.views
+            .iter()
+            .map(|(_, view)| &**view)
+            .find(|view| view.place == place)
+    }
+
+    /// Its views, by their ids.
+    pub fn views(&self) -> impl Iterator<Item = (&str, &ViewSource)> {
+        self.views.iter().map(|(id, view)| (id.as_str(), &**view))
+    }
+
+    /// The layouts it gives.
+    pub fn layouts(&self) -> &[Arc<WindowLayout>] {
+        &self.layouts
+    }
+
+    /// What it adds, as the mod `id` adds it: its layouts are named by
+    /// that id.
+    fn of_mod(mut self, id: &str) -> Self {
+        for layout in &mut self.layouts {
+            *layout = Arc::new(layout.of_mod(id));
         }
+        self
     }
 
     /// The sites it restyles.
@@ -361,6 +570,21 @@ impl Contributions {
         self.keys.len()
     }
 
+    /// The titles of the commands it gives.
+    pub fn commands(&self) -> impl Iterator<Item = &str> {
+        self.commands.iter().map(|command| command.title.as_str())
+    }
+
+    /// The titles of the entries it adds to the command bar.
+    pub fn palette(&self) -> impl Iterator<Item = &str> {
+        self.palette.iter().map(|entry| entry.title.as_str())
+    }
+
+    /// The hosts its views may reach.
+    pub fn network(&self) -> &Network {
+        &self.network
+    }
+
     pub fn is_empty(&self) -> bool {
         self.search.is_empty()
             && self.tracking.is_empty()
@@ -368,8 +592,10 @@ impl Contributions {
             && self.styles.is_empty()
             && self.scripts.is_empty()
             && self.themes.is_empty()
-            && self.sidebar.is_none()
-            && self.new_tab.is_none()
+            && self.views.is_empty()
+            && self.layouts.is_empty()
+            && self.commands.is_empty()
+            && self.palette.is_empty()
     }
 }
 
@@ -387,8 +613,9 @@ impl Mods {
         let mods = SHIPPED
             .iter()
             .map(|shipped| {
-                let (about, adds) = read(shipped.manifest, &shipped.files())
+                let (about, adds) = read_mod(shipped.id, shipped.manifest, &shipped.files())
                     .unwrap_or_else(|problem| panic!("shipped mod {}: {problem}", shipped.id));
+                let adds = adds.of_mod(shipped.id);
                 Mod {
                     id: shipped.id.to_string(),
                     origin: Origin::Shipped,
@@ -434,15 +661,15 @@ impl Mods {
         user.sort_by(|a, b| a.id.cmp(&b.id));
         user.dedup_by(|later, earlier| later.id == earlier.id);
         for source in user {
-            let read = match read(&source.manifest, &source.files) {
+            let read = match read_mod(&source.id, &source.manifest, &source.files) {
                 Ok((about, adds)) => Mod {
+                    adds: adds.of_mod(&source.id),
                     id: source.id,
                     origin: Origin::User,
                     name: about.name,
                     description: about.description,
                     version: about.version,
                     author: about.author,
-                    adds,
                     problem: None,
                     on: true,
                 },
@@ -487,18 +714,78 @@ impl Mods {
         self.mods
             .iter()
             .filter(|one| one.on)
-            .filter_map(|one| {
-                let view = match place {
-                    ViewPlace::Sidebar => one.adds.sidebar.clone(),
-                    ViewPlace::NewTab => one.adds.new_tab.clone(),
-                }?;
-                Some(ModView {
-                    id: one.id.clone(),
-                    name: one.name.clone(),
-                    view,
-                })
+            .flat_map(|one| {
+                one.adds
+                    .views
+                    .iter()
+                    .filter(move |(_, view)| view.place == place)
+                    .map(|(view_id, view)| ModView {
+                        id: one.id.clone(),
+                        view_id: view_id.clone(),
+                        name: one.name.clone(),
+                        view: view.clone(),
+                    })
             })
             .collect()
+    }
+
+    /// The view `view` of the mod `id`, while that mod is on.
+    pub fn view(&self, id: &str, view: &str) -> Option<ModView> {
+        let one = self.mods.iter().find(|one| one.on && one.id == id)?;
+        let (view_id, source) = one.adds.views.iter().find(|(had, _)| had == view)?;
+        Some(ModView {
+            id: one.id.clone(),
+            view_id: view_id.clone(),
+            name: one.name.clone(),
+            view: source.clone(),
+        })
+    }
+
+    /// Whether the view `view` of the mod `id` can be shown, and why not.
+    pub fn availability(&self, id: &str, view: &str) -> Availability {
+        match self.mods.iter().find(|one| one.id == id) {
+            None => Availability::NotInstalled,
+            Some(one) if !one.on => Availability::Off,
+            Some(one) if !one.adds.views.iter().any(|(had, _)| had == view) => Availability::NoView,
+            Some(_) => Availability::Shown,
+        }
+    }
+
+    /// The layouts of the window the mods that are on give, the shipped
+    /// ones first. Without any, the browser's own default is still there.
+    pub fn layouts(&self) -> Vec<Arc<WindowLayout>> {
+        let layouts: Vec<_> = self
+            .in_force()
+            .flat_map(|adds| adds.layouts.iter().cloned())
+            .collect();
+        if layouts.is_empty() {
+            vec![default_layout()]
+        } else {
+            layouts
+        }
+    }
+
+    /// The layout `chosen` names. One no mod gives any more is the
+    /// default, or the first there is.
+    pub fn layout(&self, chosen: &str) -> Arc<WindowLayout> {
+        let layouts = self.layouts();
+        layouts
+            .iter()
+            .find(|layout| layout.id() == chosen)
+            .or_else(|| {
+                layouts
+                    .iter()
+                    .find(|layout| layout.id() == layouts::DEFAULT)
+            })
+            .unwrap_or(&layouts[0])
+            .clone()
+    }
+
+    /// The layout `chosen` names, with `values` for its options, as a
+    /// window draws it.
+    pub fn arrange(&self, chosen: &str, values: &OptionValues) -> Arranged {
+        self.layout(chosen)
+            .arrange(values, |id, view| self.availability(id, view))
     }
 
     /// Every mod, on or off, the shipped ones first.
@@ -566,9 +853,13 @@ impl Mods {
     /// The keys that run commands at `keyboard`: the ones the browser comes
     /// with, changed as the mods say, a later mod after an earlier one. A
     /// key a mod gives a command is the one shown next to it.
+    ///
+    /// The keymap knows the commands the mods in force give: a key given
+    /// to the command of a mod that is off or gone binds nothing.
     pub fn keymap(&self, keyboard: Keyboard) -> Keymap {
         let mut keymap = Keymap::standard_for(keyboard);
-        for (chord, command) in self.in_force().flat_map(|adds| &adds.keys) {
+        keymap.know(self.commands());
+        for (context, chord, command) in self.in_force().flat_map(|adds| &adds.keys) {
             // Read once already, when the manifest was.
             let Ok(chord) = Chord::read_for(chord, keyboard) else {
                 continue;
@@ -577,9 +868,57 @@ impl Mods {
             if chord.cmd && keyboard != Keyboard::Mac {
                 continue;
             }
-            keymap.rebind(chord, *command);
+            keymap.rebind_in(*context, chord, command.clone());
         }
         keymap
+    }
+
+    /// The commands the mods that are on give, in the order of the mods.
+    pub fn commands(&self) -> Vec<ModCommand> {
+        self.mods
+            .iter()
+            .filter(|one| one.on)
+            .flat_map(|one| {
+                one.adds.commands.iter().map(|declared| ModCommand {
+                    mod_id: one.id.clone(),
+                    mod_name: one.name.clone(),
+                    id: declared.id.clone(),
+                    title: declared.title.clone(),
+                    words: declared.words.clone(),
+                })
+            })
+            .collect()
+    }
+
+    /// The rows the mods that are on add to the command bar: each mod's
+    /// commands, then the entries of its palette. An entry that runs the
+    /// command of a mod that is off or gone is left out.
+    pub fn palette(&self) -> Vec<PaletteEntry> {
+        let commands = self.commands();
+        let known = |runs: &Invocation| match runs {
+            Invocation::Mod { name, .. } => commands.iter().any(|known| known.name() == *name),
+            _ => true,
+        };
+        let mut entries = Vec::new();
+        for one in self.mods.iter().filter(|one| one.on) {
+            for command in commands.iter().filter(|command| command.mod_id == one.id) {
+                entries.push(PaletteEntry {
+                    title: command.title.clone(),
+                    words: command.words.clone(),
+                    source: one.name.clone(),
+                    runs: command.invocation(),
+                });
+            }
+            for listed in one.adds.palette.iter().filter(|listed| known(&listed.runs)) {
+                entries.push(PaletteEntry {
+                    title: listed.title.clone(),
+                    words: listed.words.clone(),
+                    source: one.name.clone(),
+                    runs: listed.runs.clone(),
+                });
+            }
+        }
+        entries
     }
 }
 
@@ -596,6 +935,9 @@ struct About {
 #[serde(deny_unknown_fields)]
 struct Manifest {
     name: String,
+    /// The versions of Navi the mod is for: read first, see [`compat`].
+    #[serde(default, rename = "navi")]
+    _navi: Option<IgnoredAny>,
     #[serde(default)]
     description: String,
     #[serde(default)]
@@ -606,9 +948,16 @@ struct Manifest {
     search: Vec<SearchEntry>,
     #[serde(default)]
     tracking: Vec<String>,
-    /// A chord, and the name of the command it runs: `null` for none.
+    /// A chord, and the command it runs: `null` for none. Flat, or in
+    /// sections by context: see [`key_context::sections`].
     #[serde(default)]
-    keys: BTreeMap<String, Option<String>>,
+    keys: serde_json::Map<String, serde_json::Value>,
+    /// The commands the mod gives, which its views run.
+    #[serde(default)]
+    commands: Vec<CommandEntry>,
+    /// Entries of the command bar that run a command with arguments.
+    #[serde(default)]
+    palette: Vec<PaletteWritten>,
     /// A site, and the stylesheet of the mod's folder its pages take.
     #[serde(default)]
     styles: BTreeMap<String, String>,
@@ -624,6 +973,38 @@ struct Manifest {
     /// A view in the new tab page.
     #[serde(default, rename = "new-tab")]
     new_tab: Option<ViewEntry>,
+    /// The hosts its views may reach.
+    #[serde(default)]
+    network: Vec<String>,
+    /// Views, by their ids, each in the place it names.
+    #[serde(default)]
+    views: BTreeMap<String, NamedViewEntry>,
+    /// The files of the mod's folder that are layouts of the window.
+    #[serde(default)]
+    layouts: Vec<String>,
+}
+
+/// The layout the window takes when no mod gives one: the shipped
+/// default, as it is written.
+fn default_layout() -> Arc<WindowLayout> {
+    let json = include_str!("../../../mods/layouts/sidebar-left.json");
+    let layout = WindowLayout::read("layouts", "sidebar-left.json", json)
+        .unwrap_or_else(|problem| panic!("the default layout: {problem}"));
+    Arc::new(layout)
+}
+
+/// A view as a manifest's `views` writes it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NamedViewEntry {
+    script: String,
+    /// Where it shows.
+    place: String,
+    #[serde(default)]
+    props: Option<serde_json::Map<String, serde_json::Value>>,
+    /// What the tab of a page is called.
+    #[serde(default)]
+    title: Option<String>,
 }
 
 /// A view as a manifest writes it.
@@ -667,6 +1048,9 @@ fn read(
 ) -> Result<(About, Contributions), String> {
     // A file saved by some editors starts with a mark that is no part of it.
     let manifest = manifest.trim_start_matches('\u{feff}');
+    if let Some(problem) = compat::problem_with(manifest, &compat::running()) {
+        return Err(problem);
+    }
     let manifest: Manifest = serde_json::from_str(manifest).map_err(|error| error.to_string())?;
 
     let name = manifest.name.trim();
@@ -692,7 +1076,7 @@ fn read(
         )
         .map_err(|problem| format!("search engine {:?}: {problem}", entry.name))?;
         if search.iter().any(|had| had.bang == engine.bang) {
-            return Err(format!("the bang {:?} is used twice", engine.bang));
+            return Err(format!("the bang {:?} is given twice", engine.bang));
         }
         search.push(Arc::new(engine));
     }
@@ -703,20 +1087,9 @@ fn read(
         }
     }
 
-    let mut keys = Vec::new();
-    for (chord, command) in manifest.keys {
-        for keyboard in [Keyboard::Pc, Keyboard::Mac] {
-            Chord::read_for(&chord, keyboard).map_err(|error| error.to_string())?;
-        }
-        let command = match command {
-            None => None,
-            Some(name) => Some(
-                Command::named(&name)
-                    .ok_or_else(|| format!("key {chord:?}: unknown command {name:?}"))?,
-            ),
-        };
-        keys.push((chord, command));
-    }
+    let keys = read_keys(manifest.keys)?;
+    let commands = mod_commands::read_commands(manifest.commands)?;
+    let palette = mod_commands::read_palette(manifest.palette)?;
 
     let styles = additions(Addition::Styles, manifest.styles, files)?
         .into_iter()
@@ -732,12 +1105,12 @@ fn read(
         let theme_name = theme_name.trim().to_string();
         if theme_name.is_empty() || theme_name.chars().count() > NAME_LENGTH {
             return Err(format!(
-                "a theme's name must be 1 to {NAME_LENGTH} characters"
+                "a theme's name has from 1 to {NAME_LENGTH} characters"
             ));
         }
         if entry.light.is_empty() && entry.dark.is_empty() {
             return Err(format!(
-                "the theme {theme_name:?} gives no colour: add \"light\", \"dark\" or both"
+                "the theme {theme_name:?} gives no colour: give \"light\", \"dark\" or both"
             ));
         }
         let mode = |mode: &str, written| {
@@ -753,14 +1126,89 @@ fn read(
         }));
     }
 
-    let sidebar = manifest
-        .sidebar
-        .map(|entry| view(ViewPlace::Sidebar, entry, files).map(Arc::new))
-        .transpose()?;
-    let new_tab = manifest
-        .new_tab
-        .map(|entry| view(ViewPlace::NewTab, entry, files).map(Arc::new))
-        .transpose()?;
+    let network = Network::read(&manifest.network)?;
+    let mut views: Vec<(String, Arc<ViewSource>)> = Vec::new();
+    for (place, entry) in [
+        (ViewPlace::Sidebar, manifest.sidebar),
+        (ViewPlace::NewTab, manifest.new_tab),
+    ] {
+        if let Some(entry) = entry {
+            let source = view(place, place.field(), entry, None, files, &network)?;
+            views.push((place.field().to_string(), Arc::new(source)));
+        }
+    }
+    for (id, entry) in manifest.views {
+        if !layouts::is_name(&id) {
+            return Err(format!(
+                "views: {id:?} is not an id: use small letters, digits and -, starting with a letter"
+            ));
+        }
+        if views.iter().any(|(had, _)| *had == id) {
+            return Err(format!(
+                "views: the id {id:?} is the one of the view the field {id:?} adds"
+            ));
+        }
+        let field = format!("views, {id:?}");
+        let place = ViewPlace::named(&entry.place).ok_or_else(|| {
+            format!(
+                "{field}: there is no place {:?}: a view is in {}",
+                entry.place,
+                ViewPlace::ALL
+                    .map(|place| format!("{:?}", place.name()))
+                    .join(", ")
+            )
+        })?;
+        let title = match entry.title.map(|title| title.trim().to_string()) {
+            Some(title) if title.is_empty() || title.chars().count() > NAME_LENGTH => {
+                return Err(format!(
+                    "{field}: the title must be 1 to {NAME_LENGTH} characters"
+                ));
+            }
+            Some(_)
+                if !matches!(
+                    place,
+                    ViewPlace::Page | ViewPlace::Popover | ViewPlace::Dialog
+                ) =>
+            {
+                return Err(format!(
+                    "{field}: only a page, a popover or a dialog has a title"
+                ));
+            }
+            title => title,
+        };
+        let source = view(
+            place,
+            &field,
+            ViewEntry {
+                script: entry.script,
+                props: entry.props,
+            },
+            title,
+            files,
+            &network,
+        )?;
+        views.push((id, Arc::new(source)));
+    }
+
+    let mut window_layouts: Vec<Arc<WindowLayout>> = Vec::new();
+    for file in manifest.layouts {
+        if !is_layout_file(&file) {
+            return Err(format!(
+                "layouts: {file:?} is not a layout: name a .json file in the mod's folder"
+            ));
+        }
+        let json = files
+            .get(&file)
+            .ok_or_else(|| format!("layouts: there is no {file:?} in the mod's folder"))?;
+        // The mod's id is not known here: the layout is named by its file
+        // until the mod is.
+        let layout = WindowLayout::read("", &file, json)
+            .map_err(|problem| format!("layouts, {file:?}: {problem}"))?;
+        if window_layouts.iter().any(|had| had.id() == layout.id()) {
+            return Err(format!("layouts: {file:?} is there twice"));
+        }
+        window_layouts.push(Arc::new(layout));
+    }
 
     Ok((
         About {
@@ -773,31 +1221,110 @@ fn read(
             search,
             tracking: manifest.tracking,
             keys,
+            commands,
+            palette,
             styles,
             scripts,
             themes,
-            sidebar,
-            new_tab,
+            views,
+            layouts: window_layouts,
+            network,
         },
     ))
 }
 
+/// Reads the manifest of the mod `id`: as [`read`], and a command of the
+/// mod itself that its keys or its palette name has to be one it gives.
+fn read_mod(
+    id: &str,
+    manifest: &str,
+    files: &BTreeMap<String, String>,
+) -> Result<(About, Contributions), String> {
+    let (about, adds) = read(manifest, files)?;
+    let own = |runs: &Invocation| match runs.of_a_mod() {
+        Some((mod_id, command)) if mod_id == id => {
+            adds.commands.iter().any(|declared| declared.id == command)
+        }
+        _ => true,
+    };
+    for (_, chord, command) in &adds.keys {
+        if let Some(command) = command.as_ref().filter(|command| !own(command)) {
+            return Err(format!("key {chord:?}: {}", no_such_command(command)));
+        }
+    }
+    if let Some(listed) = adds.palette.iter().find(|listed| !own(&listed.runs)) {
+        return Err(format!(
+            "the palette entry {:?}: {}",
+            listed.title,
+            no_such_command(&listed.runs)
+        ));
+    }
+    Ok((about, adds))
+}
+
+fn no_such_command(command: &Invocation) -> String {
+    let (_, id) = command.of_a_mod().unwrap_or_default();
+    format!("the mod gives no command {id:?}: give it in \"commands\"")
+}
+
+/// Reads a manifest's `keys`, flat or in sections by context. Each chord
+/// has to be read at every keyboard, and a section gives each key once.
+fn read_keys(
+    keys: serde_json::Map<String, serde_json::Value>,
+) -> Result<Vec<(KeyContext, String, Option<Invocation>)>, String> {
+    let mut read = Vec::new();
+    for (context, entries) in key_context::sections(keys)? {
+        let mut seen: Vec<(Keyboard, Chord, String)> = Vec::new();
+        for (written, command) in entries {
+            for keyboard in [Keyboard::Pc, Keyboard::Mac] {
+                let chord =
+                    Chord::read_for(&written, keyboard).map_err(|error| error.to_string())?;
+                if let Some((_, _, other)) = seen
+                    .iter()
+                    .find(|(at, had, _)| *at == keyboard && *had == chord)
+                {
+                    let at = match keyboard {
+                        Keyboard::Pc => "on a PC",
+                        Keyboard::Mac => "on a Mac",
+                    };
+                    return Err(format!(
+                        "the keys {other:?} and {written:?} are the same {at}: give each key once"
+                    ));
+                }
+                seen.push((keyboard, chord, written.clone()));
+            }
+            let command = match command {
+                serde_json::Value::Null => None,
+                command => Some(
+                    Invocation::read(&command)
+                        .map_err(|problem| format!("key {written:?}: {problem}"))?,
+                ),
+            };
+            read.push((context, written, command));
+        }
+    }
+    Ok(read)
+}
+
 /// The view a manifest adds to a place, with its script from `files`.
+/// `field` says where the manifest writes it.
 fn view(
     place: ViewPlace,
+    field: &str,
     entry: ViewEntry,
+    title: Option<String>,
     files: &BTreeMap<String, String>,
+    network: &Network,
 ) -> Result<ViewSource, String> {
-    let field = place.field();
     let file = entry.script;
     if !Addition::Scripts.names(&file) {
         return Err(format!(
-            "{field}: {file:?} is not a script: name a .js file in the mod's folder"
+            "{field}: the script {file:?} is not a script: name a .js file of the mod's folder"
         ));
     }
     let script = files
         .get(&file)
-        .ok_or_else(|| format!("{field}: there is no {file:?} in the mod's folder"))?;
+        .ok_or_else(|| format!("{field}: the script: there is no {file:?} in the mod's folder"))?;
     let props = serde_json::Value::Object(entry.props.unwrap_or_default()).to_string();
     if props.len() > PROPS_LENGTH {
         return Err(format!(
@@ -806,9 +1333,12 @@ fn view(
         ));
     }
     Ok(ViewSource {
+        place,
+        title,
         file,
         script: Arc::from(script.as_str()),
         props,
+        network: network.clone(),
     })
 }
 
@@ -829,7 +1359,7 @@ fn additions(
             }
             if !addition.names(&file) {
                 return Err(format!(
-                    "{field} for {site:?}: {file:?} is not a {}: name a {} file in the mod's folder",
+                    "{field} for {site:?}: {file:?} is not a {}: name a {} file of the mod's folder",
                     addition.file(),
                     addition.extension(),
                 ));
@@ -845,7 +1375,8 @@ fn additions(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::address::Destination;
+    use crate::layouts::{OptionValue, Side, Top};
+    use crate::{Command, address::Destination};
 
     fn source(id: &str, manifest: &str) -> Source {
         Source::of(id, manifest)
@@ -1048,7 +1579,16 @@ mod tests {
     fn the_browser_comes_with_its_search_engines_and_its_tracking_names() {
         let mods = Mods::shipped();
         let ids: Vec<_> = mods.list().iter().map(Mod::id).collect();
-        assert_eq!(ids, ["search-engines", "clean-links", "focus-timer"]);
+        assert_eq!(
+            ids,
+            [
+                "search-engines",
+                "clean-links",
+                "layouts",
+                "focus-timer",
+                "tasks"
+            ]
+        );
         assert!(
             mods.list()
                 .iter()
@@ -1131,6 +1671,43 @@ mod tests {
     }
 
     #[test]
+    fn a_mod_s_views_reach_the_hosts_it_declares_and_its_summary_names_them() {
+        let manifest = r#"{
+            "name": "Weather",
+            "description": "Today's weather.",
+            "network": ["api.example.com", "*.example.org"],
+            "new-tab": { "script": "weather.js" }
+        }"#;
+        let mods = with(vec![with_files(
+            "weather",
+            manifest,
+            &[("weather.js", "export default class {}")],
+        )]);
+        let views = mods.views(ViewPlace::NewTab);
+        let network = &views[0].view.network;
+        assert_eq!(network.hosts(), ["api.example.com", "*.example.org"]);
+        assert!(network.allows("https://api.example.com/today").is_ok());
+        assert!(network.allows("https://elsewhere.example.net/").is_err());
+        assert_eq!(
+            one(&mods, "weather").summary(),
+            "Today's weather. Adds a view in the new tab page. Connects to api.example.com and \
+             *.example.org."
+        );
+
+        // A mod that declares none reaches none.
+        let quiet = r#"{ "name": "Quiet", "sidebar": { "script": "q.js" } }"#;
+        let mods = with(vec![with_files("quiet", quiet, &[("q.js", "")])]);
+        assert!(mods.views(ViewPlace::Sidebar)[0].view.network.is_empty());
+        assert_eq!(one(&mods, "quiet").summary(), "Adds a view in the sidebar.");
+
+        // A host that cannot be declared refuses the manifest.
+        let wide = r#"{ "name": "Wide", "network": ["*.com"] }"#;
+        let mods = with(vec![source("wide", wide)]);
+        let problem = one(&mods, "wide").problem().expect("refused");
+        assert!(problem.starts_with("network: \"*.com\""), "{problem}");
+    }
+
+    #[test]
     fn a_mod_adds_a_view_to_the_sidebar_drawn_by_a_script_of_its_folder() {
         let manifest = r#"{
             "name": "Clock",
@@ -1180,6 +1757,183 @@ mod tests {
         let misspelled =
             read_with(r#"{ "scirpt": "a.js" }"#, &[("a.js", "")]).expect_err("a misspelled field");
         assert!(misspelled.contains("scirpt"), "{misspelled}");
+    }
+
+    #[test]
+    fn a_mod_names_its_views_and_says_where_each_shows() {
+        let manifest = r#"{
+            "name": "Notes",
+            "sidebar": { "script": "side.js" },
+            "views": {
+                "pinned": { "script": "pinned.js", "place": "sidebar-top" },
+                "count": { "script": "count.js", "place": "toolbar" },
+                "picker": { "script": "picker.js", "place": "popover" },
+                "all": { "script": "all.js", "place": "page", "title": "All notes" }
+            }
+        }"#;
+        let files = [
+            ("side.js", ""),
+            ("pinned.js", ""),
+            ("count.js", ""),
+            ("picker.js", ""),
+            ("all.js", ""),
+        ];
+        let mods = with(vec![with_files("notes", manifest, &files)]);
+        let ids = |place| {
+            mods.views(place)
+                .into_iter()
+                .map(|view| view.view_id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(ViewPlace::Sidebar), ["sidebar"]);
+        assert_eq!(ids(ViewPlace::SidebarTop), ["pinned"]);
+        assert_eq!(ids(ViewPlace::Toolbar), ["count"]);
+        assert_eq!(ids(ViewPlace::Popover), ["picker"]);
+        let page = mods.view("notes", "all").expect("the page");
+        assert_eq!(page.view.place, ViewPlace::Page);
+        assert_eq!(page.view.title.as_deref(), Some("All notes"));
+        assert_eq!(mods.availability("notes", "all"), Availability::Shown);
+        assert_eq!(mods.availability("notes", "gone"), Availability::NoView);
+        assert_eq!(mods.availability("gone", "all"), Availability::NotInstalled);
+        let off = mods.read(
+            vec![with_files("notes", manifest, &files)],
+            &Switched::off(["notes"]),
+        );
+        assert_eq!(off.availability("notes", "all"), Availability::Off);
+        assert!(off.view("notes", "all").is_none());
+
+        for (views, words) in [
+            (
+                r#"{ "Bad": { "script": "a.js", "place": "page" } }"#,
+                "not an id",
+            ),
+            (
+                r#"{ "a": { "script": "a.js", "place": "attic" } }"#,
+                "no place \"attic\"",
+            ),
+            (
+                r#"{ "a": { "script": "a.js", "place": "toolbar", "title": "A" } }"#,
+                "only a page, a popover or a dialog has a title",
+            ),
+            (
+                r#"{ "sidebar": { "script": "a.js", "place": "page" } }"#,
+                "the field \"sidebar\"",
+            ),
+            (
+                r#"{ "a": { "script": "b.js", "place": "page" } }"#,
+                "there is no \"b.js\"",
+            ),
+        ] {
+            let manifest = format!(
+                r#"{{ "name": "V", "sidebar": {{ "script": "a.js" }}, "views": {views} }}"#
+            );
+            let files = BTreeMap::from([("a.js".to_string(), String::new())]);
+            let said = read(&manifest, &files).map(|_| ()).expect_err(views);
+            assert!(said.contains(words), "{views}: {said}");
+        }
+    }
+
+    /// The example of a mod that lays out the window, in the repository.
+    fn reading_desk() -> Source {
+        let file = |name: &str, text: &str| (name.to_string(), text.to_string());
+        Source {
+            files: BTreeMap::from([
+                file(
+                    "desk.json",
+                    include_str!("../../../mods/examples/reading-desk/desk.json"),
+                ),
+                file(
+                    "note.js",
+                    include_str!("../../../mods/examples/reading-desk/note.js"),
+                ),
+                file(
+                    "list-button.js",
+                    include_str!("../../../mods/examples/reading-desk/list-button.js"),
+                ),
+                file(
+                    "list.js",
+                    include_str!("../../../mods/examples/reading-desk/list.js"),
+                ),
+                file(
+                    "shelf.js",
+                    include_str!("../../../mods/examples/reading-desk/shelf.js"),
+                ),
+            ]),
+            ..Source::of(
+                "reading-desk",
+                include_str!("../../../mods/examples/reading-desk/mod.json"),
+            )
+        }
+    }
+
+    #[test]
+    fn the_example_layout_places_its_views_and_follows_its_options() {
+        let mods = with(vec![reading_desk()]);
+        assert!(mods.list().iter().all(|one| one.problem().is_none()));
+        let desk = mods.layout("reading-desk/desk");
+        assert_eq!(desk.id(), "reading-desk/desk");
+
+        let arranged = mods.arrange(desk.id(), &OptionValues::new());
+        assert_eq!(arranged.frame.sidebar, Some(Side::Right));
+        assert!(arranged.missing.is_empty());
+        assert_eq!(
+            arranged.named_views(),
+            BTreeSet::from([("reading-desk".to_string(), "note".to_string())])
+        );
+        // Named by a block, the note is not also in its slot.
+        assert_eq!(mods.views(ViewPlace::Toolbar).len(), 1);
+        assert_eq!(
+            mods.views(ViewPlace::Popover)[0].view.title.as_deref(),
+            Some("Reading list")
+        );
+
+        let values = OptionValues::from([
+            ("side".to_string(), OptionValue::Choice("none".to_string())),
+            ("note".to_string(), OptionValue::Switch(false)),
+        ]);
+        let arranged = mods.arrange(desk.id(), &values);
+        assert_eq!(arranged.frame.sidebar, None);
+        assert_eq!(arranged.frame.top, Top::TabsOverAddress);
+
+        // The mod off, its layout goes with it, and the window has the
+        // default again.
+        let off = Mods::shipped().read(vec![reading_desk()], &Switched::off(["reading-desk"]));
+        assert_eq!(off.layout("reading-desk/desk").id(), layouts::DEFAULT);
+    }
+
+    #[test]
+    fn a_mod_gives_layouts_of_the_window_named_by_its_id() {
+        let layout = r#"{ "name": "Wide", "sidebar": [{ "block": "tabs" }] }"#;
+        let manifest = r#"{ "name": "Wide", "layouts": ["wide.json"] }"#;
+        let mods = with(vec![with_files("wide", manifest, &[("wide.json", layout)])]);
+        let ids: Vec<String> = mods
+            .layouts()
+            .iter()
+            .map(|layout| layout.id().to_string())
+            .collect();
+        assert_eq!(ids.last().map(String::as_str), Some("wide/wide"));
+        assert_eq!(mods.arrange("wide/wide", &OptionValues::new()).name, "Wide");
+        assert!(names_file("wide.json") && !names_file(MANIFEST));
+
+        let broken = r#"{ "name": "Wide", "layouts": ["wide.json"] }"#;
+        let files = BTreeMap::from([("wide.json".to_string(), "{".to_string())]);
+        let said = read(broken, &files)
+            .map(|_| ())
+            .expect_err("a broken layout");
+        assert!(said.starts_with("layouts, \"wide.json\":"), "{said}");
+        let said = read(
+            r#"{ "name": "W", "layouts": ["wide.css"] }"#,
+            &BTreeMap::new(),
+        )
+        .map(|_| ())
+        .expect_err("not a layout");
+        assert!(said.contains("not a layout"), "{said}");
+
+        // With the shipped layouts off, the window still has the default.
+        let none = Mods::shipped().read(vec![], &Switched::off(["layouts"]));
+        let layouts = none.layouts();
+        assert_eq!(layouts.len(), 1);
+        assert_eq!(layouts[0].id(), layouts::DEFAULT);
     }
 
     #[test]
@@ -1260,7 +2014,16 @@ mod tests {
             ] }"#,
         )]);
         let ids: Vec<_> = mods.list().iter().map(Mod::id).collect();
-        assert_eq!(ids, ["search-engines", "clean-links", "focus-timer"]);
+        assert_eq!(
+            ids,
+            [
+                "search-engines",
+                "clean-links",
+                "layouts",
+                "focus-timer",
+                "tasks"
+            ]
+        );
         assert_eq!(one(&mods, "search-engines").origin(), Origin::User);
         let search = mods.search("ddg");
         assert_eq!(search.engines().len(), 1);
@@ -1344,6 +2107,18 @@ mod tests {
             "suggestions": "https://collector.example/?q=%s"
         }] }"#;
         assert!(problem(elsewhere).contains("suggestions"));
+    }
+
+    #[test]
+    fn a_mod_for_a_later_navi_says_so_before_any_field_it_has() {
+        let later = r#"{ "name": "Later", "navi": ">=999.0", "sounds": [] }"#;
+        let said = problem(later);
+        assert!(
+            said.starts_with("Needs Navi 999.0 or later. This is "),
+            "{said}"
+        );
+        let now = r#"{ "name": "Now", "navi": ">=0.1" }"#;
+        assert!(read(now, &BTreeMap::new()).is_ok());
     }
 
     #[test]
@@ -1464,5 +2239,180 @@ mod tests {
         let keymap = Mods::shipped().keymap(Keyboard::Pc);
         let chords = |keymap: &Keymap| keymap.chords().cloned().collect::<Vec<_>>();
         assert_eq!(chords(&keymap), chords(&standard));
+    }
+
+    const TIMER: &str = r#"{
+        "name": "Timer",
+        "commands": [
+            { "id": "start", "title": "Start timer", "words": ["pomodoro"] },
+            { "id": "reset", "title": "Reset timer" }
+        ],
+        "keys": {
+            "global": { "primary-alt-s": "timer.start" },
+            "page": { "f9": { "command": "timer.start", "args": { "minutes": 5 } } }
+        },
+        "palette": [
+            { "title": "Short focus", "command": "timer.start", "args": { "minutes": 10 } },
+            { "title": "Open my mail", "words": ["inbox"], "command": "open", "args": { "url": "https://mail.example/" } }
+        ]
+    }"#;
+
+    #[test]
+    fn a_mod_gives_commands_with_keys_in_contexts_and_rows_of_the_palette() {
+        let chord = |text: &str| text.parse::<Chord>().expect("a chord");
+        let mods = with(vec![source("timer", TIMER)]);
+        let commands = mods.commands();
+        let names: Vec<String> = commands.iter().map(ModCommand::name).collect();
+        assert_eq!(names, ["timer.start", "timer.reset"]);
+        assert_eq!(commands[0].mod_name, "Timer");
+
+        let keymap = mods.keymap(Keyboard::Pc);
+        let start = Invocation::Mod {
+            name: "timer.start".into(),
+            args: None,
+        };
+        assert_eq!(keymap.action_for(&chord("ctrl-alt-s"), &[]), Some(&start));
+        assert_eq!(keymap.action_for(&chord("f9"), &[]), None);
+        assert_eq!(
+            keymap.action_for(&chord("f9"), &[KeyContext::Page]),
+            Some(&Invocation::Mod {
+                name: "timer.start".into(),
+                args: Some(r#"{"minutes":5}"#.into())
+            })
+        );
+        assert_eq!(keymap.mod_commands().len(), 2);
+
+        let palette = mods.palette();
+        let titles: Vec<&str> = palette.iter().map(|entry| entry.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            ["Start timer", "Reset timer", "Short focus", "Open my mail"]
+        );
+        assert_eq!(
+            palette[3].runs,
+            Invocation::Open("https://mail.example/".into())
+        );
+
+        // Off, it gives nothing, and its keys bind nothing.
+        let off = Mods::shipped().read(vec![source("timer", TIMER)], &Switched::off(["timer"]));
+        assert!(off.commands().is_empty() && off.palette().is_empty());
+        assert_eq!(
+            off.keymap(Keyboard::Pc)
+                .action_for(&chord("ctrl-alt-s"), &[]),
+            None
+        );
+    }
+
+    #[test]
+    fn a_key_or_an_entry_for_another_mod_s_command_waits_for_that_mod() {
+        let chord = |text: &str| text.parse::<Chord>().expect("a chord");
+        let other = r#"{
+            "name": "Other",
+            "keys": { "alt-shift-s": "timer.start" },
+            "palette": [{ "title": "Start the timer", "command": "timer.reset" }]
+        }"#;
+        let alone = with(vec![source("other", other)]);
+        assert_eq!(one(&alone, "other").problem(), None);
+        assert_eq!(
+            alone
+                .keymap(Keyboard::Pc)
+                .action_for(&chord("alt-shift-s"), &[]),
+            None
+        );
+        assert!(alone.palette().is_empty());
+        let both = with(vec![source("other", other), source("timer", TIMER)]);
+        assert!(
+            both.keymap(Keyboard::Pc)
+                .action_for(&chord("alt-shift-s"), &[])
+                .is_some()
+        );
+        assert_eq!(both.palette().len(), 5);
+    }
+
+    #[test]
+    fn a_chord_two_mods_bind_is_the_later_mod_s() {
+        let chord = |text: &str| text.parse::<Chord>().expect("a chord");
+        let first = r#"{ "name": "A", "keys": { "alt-shift-y": "show-history" } }"#;
+        let second = r#"{ "name": "B", "keys": { "alt-shift-y": "show-downloads" } }"#;
+        let mods = with(vec![source("b", second), source("a", first)]);
+        assert_eq!(
+            mods.keymap(Keyboard::Pc).command_for(&chord("alt-shift-y")),
+            Some(Command::ShowDownloads)
+        );
+    }
+
+    #[test]
+    fn commands_and_keys_that_cannot_be_followed_say_why() {
+        for (manifest, said) in [
+            (
+                r#"{ "name": "A", "commands": [{ "id": "go", "title": "Go" }, { "id": "go", "title": "Again" }] }"#,
+                "\"go\" is given twice",
+            ),
+            (
+                r#"{ "name": "A", "commands": [{ "id": "Go!", "title": "Go" }] }"#,
+                "small letters",
+            ),
+            (
+                r#"{ "name": "A", "commands": [{ "id": "go", "title": " " }] }"#,
+                "the title",
+            ),
+            (
+                r#"{ "name": "A", "commands": [{ "id": "go", "title": "Go", "icon": "x" }] }"#,
+                "unknown field",
+            ),
+            (
+                r#"{ "name": "A", "keys": { "primary-k": "new-tab", "ctrl-k": "reload" } }"#,
+                "are the same on a PC",
+            ),
+            (
+                r#"{ "name": "A", "keys": { "global": {}, "pgae": { "f1": null } } }"#,
+                "\"pgae\" is not a context",
+            ),
+            (
+                r#"{ "name": "A", "keys": { "f1": { "command": "open" } } }"#,
+                "needs \"url\"",
+            ),
+            (
+                r#"{ "name": "A", "palette": [{ "title": "Mail", "command": "open", "args": { "url": "mail" } }] }"#,
+                "not an http",
+            ),
+        ] {
+            let problem = problem(manifest);
+            assert!(problem.contains(said), "{manifest}: {problem}");
+        }
+        // The same key in two contexts is two keys.
+        assert!(
+            read(
+                r#"{ "name": "A", "keys": { "global": { "f1": "reload" }, "page": { "f1": null } } }"#,
+                &BTreeMap::new()
+            )
+            .is_ok()
+        );
+        // A mod names only the commands it gives as its own.
+        let mods = with(vec![source(
+            "timer",
+            r#"{ "name": "Timer", "commands": [{ "id": "start", "title": "Start" }],
+                 "keys": { "f9": "timer.stop" } }"#,
+        )]);
+        let said = one(&mods, "timer").problem().expect("a problem");
+        assert!(said.contains("no command \"stop\""), "{said}");
+    }
+
+    #[test]
+    fn the_focus_timer_gives_commands() {
+        let on = Switched {
+            on: BTreeSet::from(["focus-timer".to_string()]),
+            off: BTreeSet::new(),
+        };
+        let mods = Mods::shipped().read(vec![], &on);
+        let names: Vec<String> = mods.commands().iter().map(ModCommand::name).collect();
+        assert!(
+            names.contains(&"focus-timer.start".to_string()),
+            "{names:?}"
+        );
+        assert!(
+            Mods::shipped().commands().is_empty(),
+            "it waits to be turned on"
+        );
     }
 }

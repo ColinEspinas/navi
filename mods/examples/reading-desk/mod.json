@@ -1,0 +1,13 @@
+{
+  "name": "Reading desk",
+  "description": "A layout for reading: a note at the top of the sidebar, a reading list behind a toolbar button, and a shelf page.",
+  "version": "1.0.0",
+  "author": "Navi examples",
+  "views": {
+    "note": { "script": "note.js", "place": "sidebar-top" },
+    "list-button": { "script": "list-button.js", "place": "toolbar" },
+    "list": { "script": "list.js", "place": "popover", "title": "Reading list" },
+    "shelf": { "script": "shelf.js", "place": "page", "title": "Shelf" }
+  },
+  "layouts": ["desk.json"]
+}

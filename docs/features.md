@@ -9,9 +9,16 @@ version see the [README](../README.md); for how it is built, see
 ## Tabs and layouts
 
 - Tabs in a sidebar that folds to a rail, with site icons and loading state.
+  The row that opens a tab is the last of the list, under the tabs.
+- The sidebar is made wider or narrower by its inner edge, between 180 and
+  480 pixels; the pages follow it as it moves. Dragged near the rail it
+  folds, and a double click on the edge gives it its own width again. The
+  width is kept.
 - Four layouts: the tabs in a sidebar on the left or on the right, a tab
   strip over a bar with the address, or one compact row with both. With a
-  sidebar, the address can have a bar of its own at the top.
+  sidebar, the address can have a bar of its own at the top. The layouts
+  are mods: a mod can add one, with options shown under it in the settings,
+  and its own order of what the sidebar holds.
 - The tabs are in the order the user gives them: a tab is dragged to another
   place among the others, in the sidebar or in the strip, and the others make
   room where it would land. Let go away from the tabs, it stays where it was,
@@ -152,7 +159,10 @@ version see the [README](../README.md); for how it is built, see
   returns to visited pages and runs the commands it is given the name of.
   Bangs such as `!w`, `!gh`, `!mdn` are resolved locally.
 - A command palette (`Ctrl+Shift+P`): the command bar listing every command
-  with its chord.
+  with its chord, the browser's first, then those the mods give and the
+  entries they add, each with its mod's name, found by its title, its
+  words or its mod's name. A mod's command that no view of that mod runs
+  in the window is listed disabled, "Not running".
 - Search suggestions, off until the user turns them on in the settings: the
   command bar then lists, after its own rows, the searches that the chosen
   search engine suggests for what is typed (DuckDuckGo, Google and Wikipedia
@@ -415,8 +425,12 @@ version see the [README](../README.md); for how it is built, see
   may be pressed alone. Escape, or a click elsewhere, leaves the keys as
   they were; a button leaves the command with none. A command whose keys
   were changed has a button that gives back the ones it came with, and
-  "Reset all" gives back every one. The changes are kept in the settings
-  in the form a mod writes them, and come after the mods'. What forgets
+  "Reset all" gives back every one. The commands the mods that are on give
+  are listed after the browser's, under each mod's name, and take keys the
+  same way. The changes are kept in the settings in the form a mod writes
+  them, and come after the mods'; written by hand there, they may apply in
+  a context only, or run a command with arguments (open an address, go to
+  space 2). What forgets
   all of something (the history, the decisions about permissions, the list
   of downloads, the blocker's count) asks first, and says what is lost:
   none of it can be had back.
@@ -438,8 +452,28 @@ version see the [README](../README.md); for how it is built, see
   and frames take with their own; scripts: a script of its folder for
   each site it names, run in that site's pages once they are read; and
   themes: colours for the browser's own interface, by the names of fndn's
-  colours, chosen in Settings → Appearance; a view in the sidebar; and a
-  view in the new tab page.
+  colours, chosen in Settings → Appearance; views; layouts of the window;
+  commands of its own; and entries of the command bar that run a command
+  with arguments ("Open my mail").
+- Keys apply anywhere, or only in a context: while a page has the keys,
+  while a peek is open, or while the command bar is. A key can run a
+  command with arguments (`open` an address, `select-tab` or `show-space`
+  by place) or a mod's command, `<mod>.<command>`. The keys come from the
+  browser, then the mods, then the user's changes, each over the one
+  before.
+- A mod's command is run by that mod's views in the window, those that
+  listen for commands (`cx.onCommand`). When none runs, its row in the
+  command bar is disabled, and a key for it says so over the page. The
+  shipped focus timer has three: start, pause and reset.
+- Views show at the top or the foot of the sidebar, in the new tab page,
+  among the buttons of the address, over the window as a popover or a
+  dialog that another view opens, and as the page of a tab at
+  `about:mod/<mod>/<view>`.
+- A layout is a file of a mod: where the sidebar is, what the bar at the
+  top holds, what the sidebar holds in which order (the browser's own
+  blocks and views of mods), options (switches and choices) that change
+  those, and a theme and a font. A block whose mod is missing or off is left
+  out, and the settings say which mod it needs.
 - A view in the sidebar is a block under the tabs, drawn by a script of the
   mod's folder with the browser's own parts: rows like the tabs', text,
   buttons, switches, icons, keys, counts, rules, progress bars. It reads the
@@ -459,12 +493,31 @@ version see the [README](../README.md); for how it is built, see
   stands in the shipped one's place from then on.
 - The Mods section of the settings lists the user's mods and the shipped
   ones, each with what it adds and a switch. A mod that is off adds nothing.
-- The folder is read at the start, when the window comes back to the front
-  and when that section is shown: a mod edited elsewhere is followed without
-  a restart.
+- The browser watches the folder: a mod file saved in another program is
+  followed within a second, without a restart or coming back to the
+  window. Changed styles reach the pages already open at once; a changed
+  site script runs from the next page loaded. The folder is also read at
+  the start, when the window comes back to the front and when that section
+  is shown.
 - A manifest that cannot be followed changes nothing. Its mod goes on as it
   last read well, the settings say what is wrong under its name, and so
   does a `mod.error` beside the manifest until it is mended.
+- A manifest can say which versions of Navi it is for, as `"navi":
+  ">=0.2"`. A mod that needs a later Navi is refused with words that say
+  so, not with a field this Navi does not know.
+- Safe mode starts the browser with none of the user's mods and none of
+  their key changes, so a bad mod cannot lock them out: hold Shift while
+  it starts, start it with `--safe-mode`, or run **Restart in safe mode**
+  from the command palette. Nothing in the settings changes. A quiet button
+  beside the reload button, where an update shows, says so, and restarts
+  normally.
+- The mods folder holds what an author or an agent needs, written again at
+  each start for the version that runs: `AGENTS.md`, the whole guide, and
+  `navi.d.ts`, the TypeScript declarations of the view API with every
+  command and icon named. `AGENTS.local.md` is left to the author.
+- From a terminal, `navi check <folder>` reads a mod and runs each of its
+  views once, and prints what is wrong or `ok`; `navi status` lists the
+  profile's mods with their state and problems. Neither opens a window.
 - [mods.md](mods.md) is the guide for writing one.
 
 ## Extensions
@@ -531,8 +584,8 @@ macOS: see [architecture.md](architecture.md).
 
 ## Not built yet
 
-Not built yet: extensions on macOS; mods that change the layout, or add views elsewhere than the
-sidebar; changing the keymap from the settings, which a mod does for now;
+Not built yet: extensions on macOS; a layout's window material (blur), which is read
+but not drawn; changing the keymap from the settings, which a mod does for now;
 asking macOS that it is the user before a password is shown; Linux.
 On macOS the menus are the system's own, as its users expect of every
 application; on Windows and Linux they are the browser's, as they are in

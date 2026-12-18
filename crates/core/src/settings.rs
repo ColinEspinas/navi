@@ -4,7 +4,8 @@
 //! takes its default, so a file written by an older version still loads.
 
 use crate::dns::SecureDns;
-use crate::mods::Switched;
+use crate::layouts::{self, Arranged, OptionValue, OptionValues, WindowLayout};
+use crate::mods::{Mods, Switched};
 use crate::sleep::SleepAfter;
 use crate::{
     KeyChanges,
@@ -13,6 +14,8 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+
+pub use crate::layouts::{Frame, Side, Top};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
@@ -31,11 +34,19 @@ pub struct Settings {
     /// the command bar. It is then sent what is typed while it is typed,
     /// before the user chose to search for it: off unless they say so.
     pub search_suggestions: bool,
-    /// Where the tabs are in the window.
-    pub layout: Layout,
-    /// Whether the address has a bar of its own at the top of the window,
-    /// in a layout that could keep it in the sidebar.
-    pub address_on_top: bool,
+    /// The layout of the window, by its id: see [`crate::layouts`].
+    #[serde(deserialize_with = "layout_id")]
+    pub layout: String,
+    /// The values the user gave the options of each layout, by its id.
+    layout_options: BTreeMap<String, OptionValues>,
+    /// Whether the address had a bar of its own at the top, as versions
+    /// before the layouts were data kept it: the option `address_on_top`
+    /// of a layout takes it until the user gives that one a value.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    address_on_top: bool,
+    /// How wide the user made the sidebar, in pixels: its own width when
+    /// they never did, or put it back.
+    pub sidebar_width: Option<u16>,
     /// Whether the browser starts with the tabs of the last time. The
     /// pinned ones come back either way.
     pub restore_tabs: bool,
@@ -94,8 +105,10 @@ impl Default for Settings {
             mods_off: BTreeSet::new(),
             mods_on: BTreeSet::new(),
             search_suggestions: false,
-            layout: Layout::default(),
+            layout: layouts::DEFAULT.to_string(),
+            layout_options: BTreeMap::new(),
             address_on_top: false,
+            sidebar_width: None,
             restore_tabs: true,
             blocking: true,
             blocked: BTreeSet::from([Category::Ads, Category::Trackers]),
@@ -127,30 +140,38 @@ pub struct PasswordManagers {
 }
 
 impl Settings {
-    /// What the window shows around the page.
-    pub fn frame(&self) -> Frame {
-        match self.layout {
-            Layout::SidebarLeft | Layout::SidebarRight => Frame {
-                sidebar: Some(if self.layout == Layout::SidebarLeft {
-                    Side::Left
-                } else {
-                    Side::Right
-                }),
-                top: if self.address_on_top {
-                    Top::Address
-                } else {
-                    Top::Bare
-                },
-            },
-            Layout::TabStrip => Frame {
-                sidebar: None,
-                top: Top::TabsOverAddress,
-            },
-            Layout::Compact => Frame {
-                sidebar: None,
-                top: Top::OneRow,
-            },
+    /// The values the user gave the options of `layout`. One they never
+    /// set is missing, and takes its default.
+    pub fn layout_values(&self, layout: &WindowLayout) -> OptionValues {
+        let mut values = self
+            .layout_options
+            .get(layout.id())
+            .cloned()
+            .unwrap_or_default();
+        // As an older version kept it.
+        let key = "address_on_top";
+        if self.address_on_top
+            && !values.contains_key(key)
+            && layout.options().iter().any(|option| option.key == key)
+        {
+            values.insert(key.to_string(), OptionValue::Switch(true));
         }
+        values
+    }
+
+    /// The layout the user chose, among those `mods` give, as a window
+    /// draws it.
+    pub fn arranged(&self, mods: &Mods) -> Arranged {
+        let layout = mods.layout(&self.layout);
+        mods.arrange(layout.id(), &self.layout_values(&layout))
+    }
+
+    /// Gives the option `key` of `layout` the value `value`.
+    pub fn set_layout_option(&mut self, layout: &WindowLayout, key: &str, value: OptionValue) {
+        // What an older version kept is the user's now, for this layout.
+        let mut values = self.layout_values(layout);
+        values.insert(key.to_string(), value);
+        self.layout_options.insert(layout.id().to_string(), values);
     }
 
     /// The bang of the engine a plain search goes to. The mods say which
@@ -355,69 +376,14 @@ impl Appearance {
     }
 }
 
-/// How the window is laid out: where the tabs are.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Layout {
-    /// The tabs are a list in a sidebar on the left of the page.
-    #[default]
-    SidebarLeft,
-    SidebarRight,
-    /// The tabs are a strip over a bar with the address, as browsers long
-    /// had them.
-    TabStrip,
-    /// One row at the top holds the address and the tabs.
-    Compact,
-}
-
-impl Layout {
-    pub const ALL: [Layout; 4] = [
-        Layout::SidebarLeft,
-        Layout::SidebarRight,
-        Layout::TabStrip,
-        Layout::Compact,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Layout::SidebarLeft => "Sidebar left",
-            Layout::SidebarRight => "Sidebar right",
-            Layout::TabStrip => "Tab strip",
-            Layout::Compact => "Compact",
-        }
-    }
-
-    /// Whether the tabs are in a sidebar, which could hold the address too.
-    pub fn has_sidebar(self) -> bool {
-        matches!(self, Layout::SidebarLeft | Layout::SidebarRight)
-    }
-}
-
-/// What the window shows around the page, as the layout has it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Frame {
-    /// The side the sidebar stands on, when there is one.
-    pub sidebar: Option<Side>,
-    pub top: Top,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Side {
-    Left,
-    Right,
-}
-
-/// What runs along the top of the window.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Top {
-    /// Nothing of the browser's: the address and the tabs are in the sidebar.
-    Bare,
-    /// A bar with the address. The tabs are in the sidebar.
-    Address,
-    /// A strip of tabs over a bar with the address.
-    TabsOverAddress,
-    /// One row with the address, then the tabs.
-    OneRow,
+/// The id of a layout in a saved file. Versions before the layouts were
+/// data named the four they had alone: those are the shipped mod's.
+fn layout_id<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let saved = String::deserialize(deserializer)?;
+    Ok(match saved.as_str() {
+        "sidebar-left" | "sidebar-right" | "tab-strip" | "compact" => format!("layouts/{saved}"),
+        _ => saved,
+    })
 }
 
 /// Which languages sites are told the user reads, and spelling is checked
@@ -508,60 +474,68 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_layout_says_what_stands_around_the_page() {
-        let frame = |layout, address_on_top| {
-            Settings {
-                layout,
-                address_on_top,
-                ..Settings::default()
-            }
-            .frame()
+    /// The frame of the shipped layout `id` under `settings`.
+    fn frame_of(settings: &Settings, id: &str) -> Frame {
+        let settings = Settings {
+            layout: id.to_string(),
+            ..settings.clone()
         };
+        settings.arranged(&Mods::shipped()).frame
+    }
+
+    #[test]
+    fn a_layout_saved_by_an_older_version_is_the_shipped_one_of_that_name() {
+        let settings: Settings =
+            serde_json::from_str(r#"{ "layout": "sidebar-right", "address-on-top": true }"#)
+                .expect("settings that load");
+        assert_eq!(settings.layout, "layouts/sidebar-right");
         assert_eq!(
-            frame(Layout::SidebarLeft, false),
-            Frame {
-                sidebar: Some(Side::Left),
-                top: Top::Bare
-            }
-        );
-        assert_eq!(
-            frame(Layout::SidebarRight, true),
+            frame_of(&settings, &settings.layout),
             Frame {
                 sidebar: Some(Side::Right),
                 top: Top::Address
             }
         );
-        // Without a sidebar the address is at the top, whatever was chosen
-        // for the layouts that have one.
-        for address_on_top in [false, true] {
-            assert_eq!(
-                frame(Layout::TabStrip, address_on_top),
-                Frame {
-                    sidebar: None,
-                    top: Top::TabsOverAddress
-                }
-            );
-            assert_eq!(
-                frame(Layout::Compact, address_on_top),
-                Frame {
-                    sidebar: None,
-                    top: Top::OneRow
-                }
-            );
-        }
-    }
-
-    #[test]
-    fn a_layout_saved_by_an_older_version_still_loads() {
-        let settings: Settings =
-            serde_json::from_str(r#"{ "layout": "sidebar-right" }"#).expect("settings that load");
-        assert_eq!(settings.layout, Layout::SidebarRight);
-        assert!(!settings.address_on_top);
+        // Without a sidebar the address is at the top already.
+        assert_eq!(
+            frame_of(&settings, "layouts/tab-strip"),
+            Frame {
+                sidebar: None,
+                top: Top::TabsOverAddress
+            }
+        );
         assert!(
             settings.block_third_party_cookies,
             "third-party cookies are refused unless the user says otherwise"
         );
+        // A layout of a mod is named by its id, as saved.
+        let settings: Settings =
+            serde_json::from_str(r#"{ "layout": "mine/wide" }"#).expect("settings that load");
+        assert_eq!(settings.layout, "mine/wide");
+    }
+
+    #[test]
+    fn the_option_an_older_version_kept_is_the_user_s_once_they_change_one() {
+        let mut settings: Settings =
+            serde_json::from_str(r#"{ "address-on-top": true }"#).expect("settings that load");
+        let mods = crate::mods::Mods::shipped();
+        let layouts = mods.layouts();
+        let left = layouts
+            .iter()
+            .find(|layout| layout.id() == "layouts/sidebar-left")
+            .expect("a shipped layout");
+        assert_eq!(
+            settings.layout_values(left).get("address_on_top"),
+            Some(&OptionValue::Switch(true))
+        );
+        settings.set_layout_option(left, "address_on_top", OptionValue::Switch(false));
+        let saved = serde_json::to_string(&settings).expect("settings that save");
+        let settings: Settings = serde_json::from_str(&saved).expect("settings that load");
+        assert_eq!(
+            settings.layout_values(left).get("address_on_top"),
+            Some(&OptionValue::Switch(false))
+        );
+        assert_eq!(frame_of(&settings, "layouts/sidebar-left").top, Top::Bare);
     }
 
     #[test]
@@ -579,7 +553,8 @@ mod tests {
     fn settings_come_back_as_they_were_saved() {
         let mut settings = Settings {
             motion: Motion::Reduced,
-            layout: Layout::SidebarRight,
+            layout: "layouts/sidebar-right".into(),
+            sidebar_width: Some(300),
             restore_tabs: false,
             block_third_party_cookies: false,
             search_suggestions: true,

@@ -11,6 +11,12 @@
 //! (`relative`): the surface drops from that element's top left corner,
 //! moved by [`Popover::offset`], or from its top right corner when it is
 //! asked to stand at the [end](Popover::end).
+//!
+//! Or [attach](Popover::attach) it to the bounds of its trigger in the
+//! window, when the trigger is drawn elsewhere: the surface then stands 6px
+//! from it, as fndn has a popover beside its trigger, under it or, asked
+//! to, [above](Popover::above) it. It goes to the other side when it does
+//! not fit on its own, and comes from its trigger either way.
 
 use crate::{
     ActiveTheme as _, Elevated as _, elevation,
@@ -18,7 +24,7 @@ use crate::{
     tokens,
 };
 use gpui::{
-    Anchor, AnyElement, App, ElementId, FontWeight, InteractiveElement as _, IntoElement,
+    Anchor, AnyElement, App, Bounds, ElementId, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement, Pixels, Point, RenderOnce, SharedString, Styled as _, Window, anchored,
     deferred, div, point, prelude::FluentBuilder as _, px,
 };
@@ -28,6 +34,9 @@ use std::{rc::Rc, sync::Arc};
 const MIN_WIDTH: f32 = 200.;
 /// Nor wider, unless it is given a width.
 const MAX_WIDTH: f32 = 320.;
+/// Between a popover attached to its trigger and the trigger: a surface of
+/// its own beside it.
+const GAP: f32 = 6.;
 
 type DismissHandler = Rc<dyn Fn(&mut Window, &mut App) + 'static>;
 
@@ -37,6 +46,8 @@ pub struct Popover {
     open: bool,
     offset: Point<Pixels>,
     end: bool,
+    attached: Option<Bounds<Pixels>>,
+    above: bool,
     flush: bool,
     width: Option<Pixels>,
     title: Option<SharedString>,
@@ -52,6 +63,8 @@ impl Popover {
             open,
             offset: point(px(0.), px(0.)),
             end: false,
+            attached: None,
+            above: false,
             flush: false,
             width: None,
             title: None,
@@ -72,6 +85,21 @@ impl Popover {
     /// is opened from the end of a wide anchor.
     pub fn end(mut self) -> Self {
         self.end = true;
+        self
+    }
+
+    /// Stands by `trigger`, bounds in the window, rather than by the element
+    /// it is put in: for a popover whose trigger is drawn elsewhere. It
+    /// stands 6px from it, and [`Popover::offset`] further.
+    pub fn attach(mut self, trigger: Bounds<Pixels>) -> Self {
+        self.attached = Some(trigger);
+        self
+    }
+
+    /// Rises above the trigger it is [attached](Popover::attach) to rather
+    /// than dropping under it: for a trigger near the window's bottom edge.
+    pub fn above(mut self) -> Self {
+        self.above = true;
         self
     }
 
@@ -152,7 +180,6 @@ impl RenderOnce for Popover {
             })
             .rounded(px(tokens::RADIUS_CARD))
             .bg(colors.surface)
-            .elevated_around(px(tokens::RADIUS_CARD), elevation(shadows.raised))
             .text_size(px(tokens::TEXT_SM))
             .text_color(colors.ink)
             .font_family(cx.theme().font_family())
@@ -171,21 +198,40 @@ impl RenderOnce for Popover {
                         .child(description),
                 )
             })
-            .children(self.children);
+            .children(self.children)
+            // Over what it holds: a footer's fill stops at the ring.
+            .elevated_around(px(tokens::RADIUS_CARD), elevation(shadows.raised));
         // Drawn after everything else, so over it, and kept inside the window.
-        holder.child(
-            deferred(
+        let shift = motion::popup_shift(shown, cx);
+        let placed = match self.attached {
+            None => anchored()
+                .anchor(if self.end {
+                    Anchor::TopRight
+                } else {
+                    Anchor::TopLeft
+                })
+                .offset(self.offset - point(px(0.), shift)),
+            // Its corner on the trigger's, on the side asked, coming from
+            // the trigger. Moved to the other side, the offset turns with
+            // it, and so does the way it comes.
+            Some(trigger) => {
+                let (corner, anchor, away) = match (self.above, self.end) {
+                    (false, false) => (Anchor::BottomLeft, Anchor::TopLeft, 1.),
+                    (false, true) => (Anchor::BottomRight, Anchor::TopRight, 1.),
+                    (true, false) => (Anchor::TopLeft, Anchor::BottomLeft, -1.),
+                    (true, true) => (Anchor::TopRight, Anchor::BottomRight, -1.),
+                };
                 anchored()
-                    .anchor(if self.end {
-                        Anchor::TopRight
-                    } else {
-                        Anchor::TopLeft
-                    })
-                    .snap_to_window_with_margin(px(8.))
-                    .offset(self.offset - point(px(0.), motion::popup_shift(shown, cx)))
-                    .child(surface),
-            )
-            .with_priority(1),
+                    .attach(trigger, corner)
+                    .anchor(anchor)
+                    .offset(point(
+                        self.offset.x,
+                        (px(GAP) + self.offset.y - shift) * away,
+                    ))
+            }
+        };
+        holder.child(
+            deferred(placed.snap_to_window_with_margin(px(8.)).child(surface)).with_priority(1),
         )
     }
 }

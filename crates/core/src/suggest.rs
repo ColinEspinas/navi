@@ -4,6 +4,7 @@ use crate::{
     BuiltIn, Command, History, Session, TabId,
     address::{self, Destination, Search},
     history::Timestamp,
+    mod_commands::PaletteEntry,
 };
 
 /// How many open tabs are offered at most, so that they never crowd out the rest.
@@ -21,6 +22,9 @@ pub struct Sources<'a> {
     /// goes to.
     pub search: &'a Search,
     pub now: Timestamp,
+    /// The rows the mods add to the command bar: their commands, and the
+    /// entries of their palettes.
+    pub palette: &'a [PaletteEntry],
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -38,6 +42,9 @@ pub enum Suggestion {
     Visited { title: String, url: String },
     /// Run a command.
     Run(Command),
+    /// Run what a row a mod adds runs: one of its commands, or an entry of
+    /// its palette.
+    Entry(PaletteEntry),
 }
 
 /// The places to go for `input`, at most `limit` of them, best first. A
@@ -48,6 +55,7 @@ pub fn suggestions(input: &str, sources: &Sources, limit: usize) -> Vec<Suggesti
         history,
         search,
         now,
+        palette,
     } = *sources;
     let query = input.trim().to_lowercase();
     let mut rows = Vec::new();
@@ -83,7 +91,7 @@ pub fn suggestions(input: &str, sources: &Sources, limit: usize) -> Vec<Suggesti
     }
 
     if query.chars().count() >= COMMAND_QUERY_LENGTH {
-        rows.extend(commands(&query, COMMANDS_OFFERED));
+        rows.extend(commands(&query, palette, COMMANDS_OFFERED));
     }
 
     for visited in history.matching(&query, now, limit) {
@@ -103,19 +111,23 @@ pub fn suggestions(input: &str, sources: &Sources, limit: usize) -> Vec<Suggesti
 }
 
 /// The commands whose name answers `input`, in the order they are listed, at
-/// most `limit` of them: all of them when nothing is typed. These are the
-/// rows of the command palette.
-pub fn commands(input: &str, limit: usize) -> Vec<Suggestion> {
+/// most `limit` of them: all of them when nothing is typed. The browser's
+/// come first, then the rows of `palette`, which the mods add. These are
+/// the rows of the command palette.
+pub fn commands(input: &str, palette: &[PaletteEntry], limit: usize) -> Vec<Suggestion> {
     let query = input.trim().to_lowercase();
-    Command::LISTED
+    let browser = Command::LISTED
         .iter()
         // The palette does not offer to open itself.
         .filter(|command| **command != Command::ShowCommands)
         .filter(|command| command.is_offered())
         .filter(|command| names(command.label(), &query))
-        .take(limit)
-        .map(|command| Suggestion::Run(*command))
-        .collect()
+        .map(|command| Suggestion::Run(*command));
+    let mods = palette
+        .iter()
+        .filter(|entry| entry.answers(&query))
+        .map(|entry| Suggestion::Entry(entry.clone()));
+    browser.chain(mods).take(limit).collect()
 }
 
 /// Whether every word typed starts a word of `label`.
@@ -159,6 +171,7 @@ mod tests {
             history,
             search: &crate::mods::Mods::shipped().search("ddg"),
             now,
+            palette: &[],
         };
         super::suggestions(input, &sources, limit)
     }
@@ -170,7 +183,7 @@ mod tests {
                 Suggestion::Go(Destination::Search { .. }) => "search",
                 Suggestion::SwitchToTab { .. } => "tab",
                 Suggestion::Visited { .. } => "visited",
-                Suggestion::Run(_) => "command",
+                Suggestion::Run(_) | Suggestion::Entry(_) => "command",
             })
             .collect()
     }
@@ -265,6 +278,7 @@ mod tests {
             history: &History::new(),
             search: &wikipedia,
             now: NOW,
+            palette: &[],
         };
         assert_eq!(
             super::suggestions("rust book", &sources, 8),
@@ -300,14 +314,14 @@ mod tests {
 
     #[test]
     fn the_palette_lists_every_command_until_one_is_named() {
-        let all = commands("", usize::MAX);
+        let all = commands("", &[], usize::MAX);
         let offered = Command::LISTED
             .iter()
             .filter(|command| command.is_offered());
         assert_eq!(all.len(), offered.count() - 1);
         assert!(!all.contains(&Suggestion::Run(Command::ShowCommands)));
         assert_eq!(
-            commands("re", usize::MAX),
+            commands("re", &[], usize::MAX),
             [
                 Suggestion::Run(Command::ReopenClosedTab),
                 Suggestion::Run(Command::RenameSpace),
@@ -315,15 +329,68 @@ mod tests {
                 Suggestion::Run(Command::ReloadFresh),
                 Suggestion::Run(Command::ResetZoom),
                 Suggestion::Run(Command::ShowPrivacyReport),
+                Suggestion::Run(Command::RestartInSafeMode),
             ]
         );
         assert_eq!(
-            commands("tab cl", usize::MAX),
+            commands("tab cl", &[], usize::MAX),
             [
                 Suggestion::Run(Command::CloseTab),
                 Suggestion::Run(Command::ReopenClosedTab)
             ]
         );
-        assert_eq!(commands("nothing like it", usize::MAX), []);
+        assert_eq!(commands("nothing like it", &[], usize::MAX), []);
+    }
+
+    #[test]
+    fn the_palette_lists_the_rows_of_mods_after_the_browser_s_commands() {
+        let mods = crate::mods::Mods::shipped().read(
+            vec![crate::mods::Source::of(
+                "mail",
+                r#"{
+                    "name": "Mail",
+                    "commands": [{ "id": "check", "title": "Check mail", "words": ["inbox"] }],
+                    "palette": [{
+                        "title": "Open my mail",
+                        "command": "open",
+                        "args": { "url": "https://mail.example/" }
+                    }]
+                }"#,
+            )],
+            &crate::mods::Switched::default(),
+        );
+        let palette = mods.palette();
+        let titles = |rows: Vec<Suggestion>| -> Vec<String> {
+            rows.into_iter()
+                .map(|row| match row {
+                    Suggestion::Run(command) => command.label().to_string(),
+                    Suggestion::Entry(entry) => format!("{} ({})", entry.title, entry.source),
+                    _ => unreachable!("only commands are listed"),
+                })
+                .collect()
+        };
+        let all = commands("", &palette, usize::MAX);
+        assert_eq!(all.len(), Command::LISTED.len() - 1 + 2);
+        assert_eq!(
+            titles(all)[Command::LISTED.len() - 1..],
+            ["Check mail (Mail)", "Open my mail (Mail)"]
+        );
+        // Found by their words and by the name of their mod.
+        assert_eq!(
+            titles(commands("inbox", &palette, usize::MAX)),
+            ["Check mail (Mail)"]
+        );
+        assert_eq!(titles(commands("mail", &palette, usize::MAX)).len(), 2);
+        // Among the places to go too, once named.
+        let sources = Sources {
+            session: &Session::new(),
+            history: &History::new(),
+            search: &mods.search("ddg"),
+            now: NOW,
+            palette: &palette,
+        };
+        let rows = super::suggestions("check ma", &sources, 8);
+        assert_eq!(kinds(&rows), ["search", "command"]);
+        assert!(matches!(&rows[1], Suggestion::Entry(entry) if entry.title == "Check mail"));
     }
 }

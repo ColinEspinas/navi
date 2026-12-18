@@ -25,6 +25,7 @@ pub struct InputGroup {
     id: ElementId,
     field: Entity<TextField>,
     start: Option<IconName>,
+    lead: Option<AnyElement>,
     end: Option<AnyElement>,
 }
 
@@ -34,6 +35,7 @@ impl InputGroup {
             id: id.into(),
             field,
             start: None,
+            lead: None,
             end: None,
         }
     }
@@ -41,6 +43,14 @@ impl InputGroup {
     /// An icon before the text.
     pub fn start(mut self, icon: IconName) -> Self {
         self.start = Some(icon);
+        self
+    }
+
+    /// A button before the text, in place of an icon: one that picks what
+    /// the text names, as the mark of a space. Ghost, xs and square, as the
+    /// button at the end.
+    pub fn lead(mut self, button: impl IntoElement) -> Self {
+        self.lead = Some(button.into_any_element());
         self
     }
 
@@ -81,7 +91,11 @@ impl RenderOnce for InputGroup {
             .items_center()
             .min_w_0()
             .h(px(HEIGHT))
-            .pl(px(INSET))
+            .pl(px(if self.lead.is_some() {
+                BUTTON_INSET
+            } else {
+                INSET
+            }))
             .pr(px(if self.end.is_some() {
                 BUTTON_INSET
             } else {
@@ -98,6 +112,9 @@ impl RenderOnce for InputGroup {
             .when_some(self.start, |group, icon| {
                 group.child(Icon::new(icon).size(px(14.)).color(colors.ink_3))
             })
+            .when_some(self.lead, |group, button| {
+                group.child(div().flex().flex_none().items_center().child(button))
+            })
             .child(div().flex_1().min_w_0().child(self.field))
             .when_some(self.end, |group, button| {
                 group.child(div().flex().flex_none().items_center().child(button))
@@ -105,8 +122,9 @@ impl RenderOnce for InputGroup {
     }
 }
 
-/// The ring of a focused or open control: a line of the accent and a wider
-/// tint of it.
+/// The ring of a focused or open control: a line of the accent, on top, and
+/// a tint of it 4px wide around it, as fndn's control writes it
+/// (`0 0 0 1px accent, 0 0 0 4px accent-tint`).
 pub fn focus_ring(accent: gpui::Rgba, tint: gpui::Rgba) -> Vec<BoxShadow> {
     let ring = |color: gpui::Rgba, spread: f32| BoxShadow {
         color: color.into(),
@@ -115,5 +133,5 @@ pub fn focus_ring(accent: gpui::Rgba, tint: gpui::Rgba) -> Vec<BoxShadow> {
         spread_radius: px(spread),
         inset: false,
     };
-    vec![ring(tint, 4.), ring(accent, 1.)]
+    vec![ring(accent, 1.), ring(tint, 4.)]
 }

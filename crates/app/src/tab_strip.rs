@@ -225,7 +225,7 @@ impl RenderOnce for TabStrip {
         // tab is without a frame to measure.
         let switcher = spaces
             .as_ref()
-            .and_then(|spaces| space_bar::switcher(spaces, cx.theme(), on_intent.clone()));
+            .and_then(|spaces| space_bar::switcher(spaces, window, cx, on_intent.clone()));
         let tools = if switcher.is_some() { 2. } else { 1. };
         let for_tabs = (f32::from(room) - tools * (TOOL + GAP)).max(0.);
         let shares = |pinned: bool| -> f32 {

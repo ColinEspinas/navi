@@ -19,7 +19,7 @@ use crate::{
     keys,
     shell::{Intent, IntentHandler},
 };
-use browser_core::{Chord, Command, Keyboard, Keymap, settings::Settings};
+use browser_core::{Chord, Command, Invocation, Keyboard, Keymap, settings::Settings};
 use fndn::{
     ActiveTheme as _, Button, ButtonSize, ButtonVariant, Elevated as _, IconName, Kbd, Shape,
     focus_ring,
@@ -52,8 +52,8 @@ const CLEAR: Rgba = Rgba {
 /// waits for, and what it last said, by the command it said it of.
 #[derive(Default)]
 struct Editing {
-    waiting: Option<Command>,
-    said: Option<(Command, Said)>,
+    waiting: Option<Invocation>,
+    said: Option<(Invocation, Said)>,
 }
 
 #[derive(Clone)]
@@ -81,7 +81,6 @@ pub(super) fn section(
         .clone();
     let keyboard = Keyboard::here();
     let changed_any = !settings.keys.is_empty();
-    let last = Command::LISTED.len().saturating_sub(1);
     let shared = Rc::new(Shared {
         settings: settings.clone(),
         base: base.clone(),
@@ -89,21 +88,56 @@ pub(super) fn section(
         focus,
         on_intent: on_intent.clone(),
     });
-    let rows: Vec<AnyElement> = Command::LISTED
+    // The rows of `commands`, the first of them the `first`th of the
+    // section's.
+    let rows_of = |commands: Vec<Invocation>, first: usize, window: &mut Window, cx: &mut App| {
+        let last = commands.len().saturating_sub(1);
+        commands
+            .into_iter()
+            .enumerate()
+            .map(|(place, command)| {
+                let row = Row {
+                    index: first + place,
+                    chords: keymap
+                        .chords_for(command.clone())
+                        .take(CHORDS_SHOWN)
+                        .map(|chord| chord.shown(keyboard).into())
+                        .collect(),
+                    changed: settings.keys.changes(base, command.clone()),
+                    command,
+                };
+                row.render(&shared, place < last, window, cx)
+            })
+            .collect::<Vec<AnyElement>>()
+    };
+    let browser: Vec<Invocation> = Command::LISTED
         .iter()
-        .enumerate()
-        .map(|(index, &command)| {
-            let row = Row {
-                index,
-                command,
-                chords: keymap
-                    .chords_for(command)
-                    .take(CHORDS_SHOWN)
-                    .map(|chord| chord.shown(keyboard).into())
-                    .collect(),
-                changed: settings.keys.changes(base, command),
-            };
-            row.render(&shared, index < last, window, cx)
+        .map(|&command| command.into())
+        .collect();
+    let mut first = browser.len();
+    let rows = rows_of(browser, 0, window, cx);
+    // The commands of each mod, under its name.
+    let mut mods: Vec<(&str, &str, Vec<Invocation>)> = Vec::new();
+    for command in base.mod_commands() {
+        match mods.last_mut() {
+            Some((id, _, commands)) if *id == command.mod_id => commands.push(command.invocation()),
+            _ => mods.push((
+                &command.mod_id,
+                &command.mod_name,
+                vec![command.invocation()],
+            )),
+        }
+    }
+    let mod_groups: Vec<AnyElement> = mods
+        .into_iter()
+        .map(|(_, name, commands)| {
+            let count = commands.len();
+            let rows = rows_of(commands, first, window, cx);
+            first += count;
+            Group::new()
+                .title(name.to_string())
+                .children(rows)
+                .into_any_element()
         })
         .collect();
 
@@ -120,7 +154,7 @@ pub(super) fn section(
                 on_intent(Intent::ChangeSettings(back.clone()), window, cx);
             })
     });
-    vec![
+    std::iter::once(
         Group::new()
             .title("Keyboard shortcuts")
             .description("Click a shortcut to change it. Yours override the ones mods set.")
@@ -133,7 +167,9 @@ pub(super) fn section(
                     .child(button)
             }))
             .into_any_element(),
-    ]
+    )
+    .chain(mod_groups)
+    .collect()
 }
 
 /// What every row needs to change the keys.
@@ -151,7 +187,7 @@ impl Shared {
     fn change(
         &self,
         change: impl FnOnce(&mut browser_core::KeyChanges, &Keymap) -> Option<Said>,
-        command: Command,
+        command: Invocation,
         window: &mut Window,
         cx: &mut App,
     ) {
@@ -163,13 +199,15 @@ impl Shared {
             cx.notify();
         });
         (self.on_intent)(Intent::ChangeSettings(changed), window, cx);
+        // The row stops listening: the keys go back to the window.
+        (self.on_intent)(Intent::ReturnKeys, window, cx);
     }
 }
 
 /// One command's row.
 struct Row {
     index: usize,
-    command: Command,
+    command: Invocation,
     /// Its keys as shown.
     chords: Vec<SharedString>,
     /// The user changed its keys.
@@ -188,7 +226,7 @@ impl Row {
         let (waiting, said) = {
             let editing = shared.editing.read(cx);
             (
-                editing.waiting == Some(self.command),
+                editing.waiting.as_ref() == Some(&self.command),
                 editing
                     .said
                     .clone()
@@ -208,7 +246,7 @@ impl Row {
         });
         let reset = (self.changed && !waiting).then(|| {
             let shared = shared.clone();
-            let command = self.command;
+            let command = self.command.clone();
             Button::new(("shortcut-reset", self.index))
                 .icon(IconName::ArrowCounterClockwise)
                 .variant(ButtonVariant::Ghost)
@@ -219,10 +257,10 @@ impl Row {
                 .on_click(move |_, window, cx| {
                     shared.change(
                         |keys, base| {
-                            keys.reset(base, command);
+                            keys.reset(base, command.clone());
                             None
                         },
-                        command,
+                        command.clone(),
                         window,
                         cx,
                     );
@@ -245,7 +283,7 @@ impl Row {
                     .flex_1()
                     .min_w_0()
                     .gap(px(2.))
-                    .child(self.command.label())
+                    .child(shared.base.label(&self.command))
                     .children(said),
             )
             .child(
@@ -269,7 +307,7 @@ impl Row {
         cx: &mut App,
     ) -> AnyElement {
         let colors = cx.theme().colors();
-        let command = self.command;
+        let command = self.command.clone();
         let (hovered, on_hover) = motion::hover(("shortcut-hover", self.index), window, cx);
         let at_rest = div()
             .id(("shortcut-keys", self.index))
@@ -285,7 +323,7 @@ impl Row {
                 let (editing, focus) = (shared.editing.clone(), shared.focus.clone());
                 move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
                     editing.update(cx, |editing, cx| {
-                        editing.waiting = Some(command);
+                        editing.waiting = Some(command.clone());
                         editing.said = None;
                         cx.notify();
                     });
@@ -334,17 +372,19 @@ impl Row {
 
         let leave = {
             let editing = shared.editing.clone();
+            let on_intent = shared.on_intent.clone();
             move |window: &mut Window, cx: &mut App| {
                 editing.update(cx, |editing, cx| {
                     editing.waiting = None;
                     cx.notify();
                 });
-                window.blur(cx);
+                on_intent(Intent::ReturnKeys, window, cx);
             }
         };
         let keyed = {
             let shared = shared.clone();
             let leave = leave.clone();
+            let command = command.clone();
             move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
                 cx.stop_propagation();
                 let keystroke = &event.keystroke;
@@ -356,7 +396,7 @@ impl Row {
                 let Some(chord) = keys::chord_of_keystroke(keystroke) else {
                     return;
                 };
-                give(&shared, command, chord, window, cx);
+                give(&shared, command.clone(), chord, window, cx);
             }
         };
         let take_away = {
@@ -364,10 +404,10 @@ impl Row {
             move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
                 shared.change(
                     |keys, base| {
-                        keys.take_away(base, command);
+                        keys.take_away(base, command.clone());
                         None
                     },
-                    command,
+                    command.clone(),
                     window,
                     cx,
                 );
@@ -426,7 +466,7 @@ impl Row {
 }
 
 /// Gives `command` the keys pressed, or says why it cannot have them.
-fn give(shared: &Shared, command: Command, chord: Chord, window: &mut Window, cx: &mut App) {
+fn give(shared: &Shared, command: Invocation, chord: Chord, window: &mut Window, cx: &mut App) {
     let keyboard = Keyboard::here();
     if let Err(not) = chord.givable(keyboard) {
         shared.editing.update(cx, |editing, cx| {
@@ -436,13 +476,14 @@ fn give(shared: &Shared, command: Command, chord: Chord, window: &mut Window, cx
         return;
     }
     let shown = chord.shown(keyboard);
+    let given = command.clone();
     shared.change(
         move |keys, base| {
-            keys.give(base, command, &chord).map(|had| {
+            keys.give(base, given, &chord).map(|had| {
                 Said::Note(
                     format!(
                         "{shown} was a key of “{}”: it is this one's now.",
-                        had.label()
+                        base.label(&had)
                     )
                     .into(),
                 )

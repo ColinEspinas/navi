@@ -23,6 +23,7 @@ pub struct OptionRow {
     description: Option<SharedString>,
     meta: Option<AnyElement>,
     disabled: bool,
+    danger: bool,
     on_click: Option<ClickHandler>,
 }
 
@@ -43,6 +44,7 @@ impl OptionRow {
             description: None,
             meta: None,
             disabled: false,
+            danger: false,
             on_click: None,
         }
     }
@@ -78,6 +80,12 @@ impl OptionRow {
         self
     }
 
+    /// The row destroys something: its label is in the red.
+    pub fn danger(mut self, danger: bool) -> Self {
+        self.danger = danger;
+        self
+    }
+
     pub fn on_click(
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -100,7 +108,7 @@ impl RenderOnce for OptionRow {
             .px(px(tokens::SPACE_2))
             .rounded(px(Self::RADIUS))
             .text_size(px(tokens::TEXT_DENSE))
-            .text_color(colors.ink)
+            .text_color(if self.danger { colors.red } else { colors.ink })
             .map(|row| {
                 if self.disabled {
                     row.opacity(0.5)

@@ -270,10 +270,6 @@ impl RenderOnce for Dialog {
             .max_w_full()
             .rounded(px(tokens::RADIUS_WINDOW))
             .bg(colors.surface)
-            .elevated_around(
-                px(tokens::RADIUS_WINDOW),
-                elevation(cx.theme().shadows().overlay),
-            )
             .text_color(colors.ink)
             .child(header)
             .when_some(self.description, |window_part, description| {
@@ -310,7 +306,11 @@ impl RenderOnce for Dialog {
                         .p(px(tokens::SPACE_4))
                         .children(self.footer),
                 )
-            });
+            })
+            .elevated_around(
+                px(tokens::RADIUS_WINDOW),
+                elevation(cx.theme().shadows().overlay),
+            );
 
         let viewport = window.viewport_size();
         let dismissed_outside = self.dismissed_outside;

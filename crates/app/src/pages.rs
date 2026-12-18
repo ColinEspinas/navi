@@ -64,10 +64,12 @@ pub enum Over {
     SignInPrompt,
     PasswordPrompt,
     LoginList,
+    /// A notice with something to do about it, over the page's corner.
+    Toast,
 }
 
 impl Over {
-    const COUNT: usize = 5;
+    const COUNT: usize = 6;
 }
 
 /// The tab a page of the engine belongs to.

@@ -2,7 +2,12 @@
 //! raised list of the options that drops from it.
 //!
 //! The list shows over whatever is around the trigger and closes when one of
-//! its options is chosen or the pointer is pressed anywhere else.
+//! its options is chosen or the pointer is pressed anywhere else. With no
+//! option chosen, the trigger shows its placeholder, faint.
+//!
+//! A select is as wide as it is told, or fills the width it is given
+//! ([`Select::fill`]): its list is then as wide as its trigger was last
+//! drawn.
 
 use crate::{
     ActiveTheme as _, Elevated as _, GlideList, Icon, IconName, OptionRow,
@@ -13,8 +18,8 @@ use crate::{
 };
 use gpui::{
     App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, RenderOnce,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, anchored, deferred, div,
-    point, prelude::FluentBuilder as _, px,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, anchored, canvas, deferred,
+    div, point, prelude::FluentBuilder as _, px,
 };
 use std::{rc::Rc, sync::Arc};
 
@@ -34,19 +39,36 @@ pub struct Select {
     options: Vec<SharedString>,
     selected: usize,
     width: Pixels,
+    fill: bool,
+    placeholder: SharedString,
     on_change: Option<ChangeHandler>,
 }
 
 impl Select {
-    /// A select `width` wide that shows the option at `selected`.
+    /// A select `width` wide that shows the option at `selected`, or its
+    /// placeholder when there is no option there.
     pub fn new(id: impl Into<ElementId>, selected: usize, width: Pixels) -> Self {
         Self {
             id: id.into(),
             options: Vec::new(),
             selected,
             width,
+            fill: false,
+            placeholder: SharedString::default(),
             on_change: None,
         }
+    }
+
+    /// Fills the width it is given rather than its own.
+    pub fn fill(mut self) -> Self {
+        self.fill = true;
+        self
+    }
+
+    /// What the trigger shows while no option is chosen.
+    pub fn placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
+        self.placeholder = placeholder.into();
+        self
     }
 
     pub fn option(mut self, label: impl Into<SharedString>) -> Self {
@@ -111,7 +133,14 @@ impl RenderOnce for Select {
                 elevation(shadows.hairline),
             )
         };
-        let value = self.options.get(self.selected).cloned().unwrap_or_default();
+        let value = self.options.get(self.selected).cloned();
+        // The width the trigger was last drawn at, for a select that fills.
+        let drawn = window.use_keyed_state(part("width"), cx, |_, _| self.width);
+        let width = if self.fill {
+            *drawn.read(cx)
+        } else {
+            self.width
+        };
         let trigger = div()
             .id(part("trigger"))
             .flex()
@@ -138,7 +167,14 @@ impl RenderOnce for Select {
                 let toggle = set_open(!is_open);
                 move |_, window, cx| toggle(window, cx)
             })
-            .child(div().min_w_0().truncate().child(value))
+            .child(match value {
+                Some(value) => div().min_w_0().truncate().child(value),
+                None => div()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(colors.ink_3)
+                    .child(self.placeholder.clone()),
+            })
             .child(
                 Icon::new(if turned > 0.5 {
                     IconName::CaretUp
@@ -190,17 +226,17 @@ impl RenderOnce for Select {
                         div()
                             .id(part("list"))
                             .occlude()
-                            .min_w(self.width.max(px(MIN_LIST_WIDTH)))
+                            .min_w(width.max(px(MIN_LIST_WIDTH)))
                             .p(px(tokens::SPACE_1))
                             .rounded(px(tokens::RADIUS_CARD))
                             .bg(colors.surface)
-                            .elevated_around(px(tokens::RADIUS_CARD), elevation(shadows.raised))
                             .opacity(shown)
                             .when(is_open, |list| {
                                 let close = close.clone();
                                 list.on_mouse_down_out(move |_, window, cx| close(window, cx))
                             })
-                            .child(rows),
+                            .child(rows)
+                            .elevated_around(px(tokens::RADIUS_CARD), elevation(shadows.raised)),
                     ),
             )
             .with_priority(1)
@@ -209,8 +245,31 @@ impl RenderOnce for Select {
         div()
             .id(self.id.clone())
             .relative()
-            .flex_none()
-            .w(self.width)
+            .map(|select| {
+                if self.fill {
+                    select.w_full().min_w_0()
+                } else {
+                    select.flex_none().w(self.width)
+                }
+            })
+            .when(self.fill, |select| {
+                select.child(
+                    canvas(
+                        move |bounds, _, cx| {
+                            let width = bounds.size.width;
+                            if *drawn.read(cx) != width {
+                                drawn.update(cx, |drawn, cx| {
+                                    *drawn = width;
+                                    cx.notify();
+                                });
+                            }
+                        },
+                        |_, (), _, _| (),
+                    )
+                    .absolute()
+                    .size_full(),
+                )
+            })
             .child(trigger)
             .when_some(list, |select, list| {
                 select.child(div().absolute().top_0().left_0().child(list))

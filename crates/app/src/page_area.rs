@@ -10,7 +10,7 @@
 use crate::find_bar;
 use browser_core::TabId;
 use fndn::{
-    ActiveTheme as _, ProgressLine,
+    ActiveTheme as _, ProgressLine, Toast,
     motion::{self, Timing, faded},
     tokens, tooltip_chip,
 };
@@ -117,6 +117,25 @@ pub struct Notice {
     pub keys: Option<SharedString>,
     /// It is on show, or on its way out.
     pub showing: bool,
+    /// What can be done about it: the notice is then a toast, with a
+    /// button for it and one that closes it.
+    pub action: Option<NoticeAction>,
+}
+
+/// What a notice runs when one of its buttons is pressed.
+pub type NoticeHandler = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// The one thing a notice offers to do.
+#[derive(Clone)]
+pub struct NoticeAction {
+    pub label: SharedString,
+    /// Runs what the button does, and puts the notice away.
+    pub run: NoticeHandler,
+    /// Puts the notice away.
+    pub close: NoticeHandler,
+    /// Told where the toast is each time it is drawn: the page under it
+    /// leaves the pointer to it there.
+    pub on_bounds: AreaHandler,
 }
 
 #[derive(IntoElement)]
@@ -129,6 +148,8 @@ pub struct PageArea {
     /// The area is on its way to another place and size: the page is not in
     /// it, and it is filled meanwhile.
     moving: bool,
+    /// A notice over a built-in page.
+    notice: Option<Notice>,
     on_area: AreaHandler,
 }
 
@@ -140,6 +161,7 @@ impl PageArea {
             whole: false,
             card: None,
             moving: false,
+            notice: None,
             on_area,
         }
     }
@@ -157,6 +179,13 @@ impl PageArea {
     /// its corners are the screen's.
     pub fn whole(mut self, whole: bool) -> Self {
         self.whole = whole;
+        self
+    }
+
+    /// What the shell just did, told over a built-in page as it is over a
+    /// site's.
+    pub fn notice(mut self, notice: Option<Notice>) -> Self {
+        self.notice = notice;
         self
     }
 
@@ -269,7 +298,20 @@ impl RenderOnce for PageArea {
                         .child(asking.element)
                 }))
             }
-            Content::BuiltIn(page) => area.bg(colors.canvas).child(surface(page, cx)),
+            Content::BuiltIn(page) => {
+                let notice = self.notice.and_then(|notice| {
+                    told(
+                        notice,
+                        ElementId::Name("built-in-notice".into()),
+                        0.,
+                        window,
+                        cx,
+                    )
+                });
+                area.bg(colors.canvas)
+                    .child(surface(page, cx))
+                    .children(notice)
+            }
             Content::Message {
                 tab,
                 message,
@@ -324,11 +366,12 @@ fn told(
     window: &mut Window,
     cx: &mut App,
 ) -> Option<Div> {
-    // It comes as a tooltip does, and leaves faster.
-    let timing = if notice.showing {
-        Timing::TOOLTIP
-    } else {
-        Timing::FAST_OUT
+    // It comes as a tooltip does, and leaves faster; a toast comes as fndn's
+    // toasts do, rising into its place.
+    let timing = match (&notice.action, notice.showing) {
+        (Some(_), showing) => Toast::timing(showing),
+        (None, true) => Timing::TOOLTIP,
+        (None, false) => Timing::FAST_OUT,
     };
     let shown = motion::follow_from(
         key,
@@ -338,13 +381,35 @@ fn told(
         window,
         cx,
     );
-    (shown > 0.).then(|| {
-        div()
+    (shown > 0.).then(|| match notice.action {
+        Some(action) => {
+            let (run, close) = (action.run, action.close);
+            div()
+                .absolute()
+                .top(px(CORNER_TOP + under - Toast::arrival(shown, cx)))
+                .right(px(CORNER_SIDE))
+                .opacity(shown)
+                .child({
+                    let on_bounds = action.on_bounds;
+                    canvas(
+                        |_, _, _| (),
+                        move |bounds, (), window, cx| on_bounds(bounds, window, cx),
+                    )
+                    .absolute()
+                    .size_full()
+                })
+                .child(
+                    Toast::new("notice-toast", notice.text)
+                        .action(action.label, move |_, window, cx| run(window, cx))
+                        .on_close(move |_, window, cx| close(window, cx)),
+                )
+        }
+        None => div()
             .absolute()
             .top(px(CORNER_TOP + under))
             .right(px(CORNER_SIDE))
             .opacity(shown)
-            .child(tooltip_chip(notice.text, notice.keys, cx))
+            .child(tooltip_chip(notice.text, notice.keys, cx)),
     })
 }
 

@@ -37,3 +37,19 @@ In the order of the manifest: HubSpot; Google (Analytics' link between two
 sites, ads and shopping clicks); Meta; Yandex; other ad networks (Microsoft,
 TikTok, X, Impact, Rockerbox, Adobe); mailings (Mailchimp, Marketo,
 MailerLite, Omeda, Vero, Wicked Reports).
+
+## layouts
+
+The four layouts of the window, as data: a sidebar on the left (the
+default, and the one the browser falls back to), a sidebar on the right, a
+tab strip, and one compact row. The two with a sidebar have the option that
+gives the address a bar of its own at the top, which the settings had
+before the layouts were mods.
+
+## examples
+
+Not shipped: mods to start from, copied into a profile's `mods` folder.
+
+- `reading-desk`: a layout with a choice and a switch among its options,
+  one of its views placed in the sidebar by the layout, a button in the
+  toolbar that opens a popover, and a page of its own.

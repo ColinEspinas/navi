@@ -93,6 +93,8 @@ impl RenderOnce for Choices {
 
         div()
             .flex()
+            .flex_wrap()
+            .w_full()
             .gap(px(tokens::SPACE_3))
             .children(options.into_iter().enumerate().map(|(place, option)| {
                 let key = |part: &str| {

@@ -58,10 +58,6 @@ impl RenderOnce for Card {
             .min_w_0()
             .rounded(px(tokens::RADIUS_CARD))
             .bg(colors.surface)
-            .elevated(
-                px(tokens::RADIUS_CARD),
-                elevation(cx.theme().shadows().card),
-            )
             .when_some(self.title, |card, title| {
                 card.child(
                     CardHeader::new(title)
@@ -70,6 +66,11 @@ impl RenderOnce for Card {
                 )
             })
             .children(self.children)
+            // Over what it holds: a footer's fill stops at the ring.
+            .elevated(
+                px(tokens::RADIUS_CARD),
+                elevation(cx.theme().shadows().card),
+            )
     }
 }
 

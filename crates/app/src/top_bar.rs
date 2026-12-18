@@ -12,6 +12,7 @@
 use crate::{
     address_field::AddressField,
     downloads_panel::DownloadsButton,
+    mod_view::ModViews,
     navigation::{self, NavButtons},
     sidebar,
     tab_face::TOOL,
@@ -22,8 +23,8 @@ use crate::{
 use browser_core::settings::Top;
 use fndn::{ActiveTheme as _, tokens};
 use gpui::{
-    AnyElement, App, Div, IntoElement, ParentElement as _, Pixels, RenderOnce, Styled as _, Window,
-    div, px,
+    AnyElement, App, Div, Entity, IntoElement, ParentElement as _, Pixels, RenderOnce, Styled as _,
+    Window, div, px,
 };
 
 /// The height of the bar that has nothing of the browser's in it.
@@ -68,6 +69,8 @@ pub struct TopBar {
     downloads: Option<DownloadsButton>,
     /// The button of a version that is ready, after the downloads.
     update: Option<UpdateButton>,
+    /// The views of mods in the toolbar, last of the buttons.
+    views: Option<Entity<ModViews>>,
     tabs: Option<TabStrip>,
     controls: AnyElement,
 }
@@ -122,6 +125,7 @@ impl TopBar {
             address: None,
             downloads: None,
             update: None,
+            views: None,
             tabs: None,
             controls: controls.into_any_element(),
         }
@@ -159,6 +163,13 @@ impl TopBar {
         self
     }
 
+    /// Gives the bar the views of mods in the toolbar, after the other
+    /// buttons: see [`crate::mod_view`].
+    pub fn views(mut self, views: Option<Entity<ModViews>>) -> Self {
+        self.views = views;
+        self
+    }
+
     /// Gives the bar the tabs to hold.
     pub fn tabs(mut self, tabs: TabStrip) -> Self {
         self.tabs = Some(tabs);
@@ -186,9 +197,11 @@ impl RenderOnce for TopBar {
             address,
             downloads,
             update,
+            views,
             tabs,
             controls,
         } = self;
+        let views = views.map(|views| div().flex_none().child(views));
         let (navigation, field) = address.unzip();
         let row = |height: f32| div().flex().flex_none().items_center().h(px(height));
         let bar = div().flex().flex_col().flex_none().bg(colors.canvas);
@@ -203,6 +216,7 @@ impl RenderOnce for TopBar {
                     .child(div().flex_1().min_w_0().children(field))
                     .children(downloads)
                     .children(update)
+                    .children(views)
                     .child(handle().flex_none().w(px(HANDLE - GAP)))
                     .child(controls),
             ),
@@ -222,7 +236,8 @@ impl RenderOnce for TopBar {
                         .children(navigation)
                         .child(div().flex_1().min_w_0().children(field))
                         .children(downloads)
-                        .children(update),
+                        .children(update)
+                        .children(views),
                 ),
             Top::OneRow => {
                 let field_width = row_field_width(f32::from(window.viewport_size().width));
@@ -244,6 +259,7 @@ impl RenderOnce for TopBar {
                         .children(update.map(|update| div().flex_none().mr(px(GAP)).child(update)))
                         .children(tabs)
                         .child(handle().flex_1())
+                        .children(views.map(|views| views.mr(px(GAP))))
                         .child(controls),
                 )
             }
