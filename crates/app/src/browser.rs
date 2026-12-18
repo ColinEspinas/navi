@@ -625,6 +625,18 @@ impl Browser {
         cx.notify();
     }
 
+    /// Changes the history as `change` does, and gives back what it says.
+    pub fn change_history<R>(
+        &mut self,
+        change: impl FnOnce(&mut History) -> R,
+        cx: &mut Context<Self>,
+    ) -> R {
+        let said = change(&mut self.history);
+        self.history_changed();
+        cx.notify();
+        said
+    }
+
     pub fn clear_history(&mut self, cx: &mut Context<Self>) {
         self.history.clear();
         self.history_changed();

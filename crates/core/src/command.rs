@@ -107,6 +107,9 @@ pub enum Command {
     /// Makes a folder at the end of the pinned tabs of the space shown,
     /// and asks for its name.
     NewFolder,
+    /// Brings the pinned tabs, the bookmarks or the history of another
+    /// browser installed, chosen in a dialog.
+    ImportFromBrowser,
     /// Fills the login form the user was last in, in the page in view,
     /// with a login saved for its origin: the list of them opens under the
     /// field, to choose from.
@@ -148,6 +151,7 @@ impl Command {
         Command::RenameSpace,
         Command::DeleteSpace,
         Command::NewFolder,
+        Command::ImportFromBrowser,
         Command::EditAddress,
         Command::CopyAddress,
         Command::Print,
@@ -254,6 +258,7 @@ impl Command {
             Command::RenameSpace => "Rename space",
             Command::DeleteSpace => "Delete space",
             Command::NewFolder => "New folder",
+            Command::ImportFromBrowser => "Import from a browser",
             Command::FillPassword => "Fill password",
             Command::ShowPasswords => "Passwords",
             Command::ShowMods => "Mods",

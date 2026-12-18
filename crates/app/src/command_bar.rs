@@ -388,6 +388,7 @@ fn command_icon(command: Command) -> IconName {
         Command::RenameSpace => IconName::PencilLine,
         Command::DeleteSpace => IconName::Trash,
         Command::NewFolder => IconName::Folder,
+        Command::ImportFromBrowser => IconName::DownloadSimple,
         Command::FillPassword | Command::ShowPasswords => IconName::Lock,
         Command::ShowMods => IconName::Package,
         Command::ShowPrivacyReport => IconName::ChartBar,

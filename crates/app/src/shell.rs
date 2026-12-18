@@ -115,6 +115,7 @@ use std::{
 };
 
 mod folders;
+mod importing;
 mod invoking;
 mod logins;
 mod spaces;
@@ -473,6 +474,7 @@ pub struct Shell {
     /// What the user is asked about the spaces, while it is up.
     spaces: spaces::SpaceQuestions,
     folders: folders::FolderQuestions,
+    importing: importing::Importing,
     /// What the command bar lists, while it is open.
     bar: Option<Listing>,
     /// What the search engine suggests for the text in the command bar, for
@@ -760,6 +762,7 @@ impl Shell {
         };
         let spaces = spaces::SpaceQuestions::new(window, cx);
         let folders = folders::FolderQuestions::new(window, cx);
+        let importing = importing::Importing::new(window, cx);
         let mut shell = Self {
             session,
             mod_views,
@@ -767,6 +770,7 @@ impl Shell {
             layout_views,
             spaces,
             folders,
+            importing,
             pages: Pages::new(engine.clone(), host),
             engine,
             browser,
@@ -1108,6 +1112,7 @@ impl Shell {
             | Command::RenameSpace
             | Command::DeleteSpace => self.run_on_spaces(command, cx),
             Command::NewFolder => self.new_folder(cx),
+            Command::ImportFromBrowser => self.open_import(window, cx),
             Command::ShowBlocking => {
                 let page = self.session.in_view().filter(|tab| tab.has_page());
                 self.blocking_panel = match (panel, page) {
@@ -2158,6 +2163,7 @@ impl Shell {
                 || self.menu.is_some()
                 || self.spaces.is_open()
                 || self.folders.is_open()
+                || self.importing.is_open()
                 || self.layout_views.overlay.is_some()
                 || on_dialog,
         );
@@ -2884,9 +2890,9 @@ impl Shell {
     }
 
     fn keyboard_owner(&self) -> Keyboard {
-        // A question about the spaces or the folders is answered before
-        // anything else.
-        if self.spaces.is_open() || self.folders.is_open() {
+        // A question about the spaces, the folders or an import is answered
+        // before anything else.
+        if self.spaces.is_open() || self.folders.is_open() || self.importing.is_open() {
             return Keyboard::Dialog;
         }
         // The menu of a text field leaves the keys where they are.
@@ -2958,6 +2964,7 @@ impl Shell {
                 self.pages.take_keyboard();
                 self.spaces.take_keys(window, cx);
                 self.folders.take_keys(window, cx);
+                self.importing.take_keys(window, cx);
             }
         }
         self.keyboard = Some(owner);
@@ -4361,6 +4368,7 @@ impl Render for Shell {
             .children(Forgetting::ALL.map(|forgetting| self.forgetting_dialog(forgetting, cx)))
             .child(self.space_dialogs(cx))
             .child(self.folder_dialogs(cx))
+            .child(self.import_dialog(cx))
             // A view of a mod opened over the window.
             .children(self.overlay(frame, cx))
             // Under the field the user is in, over the page.
