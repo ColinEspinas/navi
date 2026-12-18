@@ -28,6 +28,14 @@ const FORMER_DATA_DIRECTORY: &str = "Browser";
 
 /// The folder of the profile in the data directory.
 const PROFILE: &str = "profile";
+
+/// The windows saved as the browser was left, the one in front first, each
+/// with where it was, and those closed in the runs before, the last closed
+/// last.
+pub type SavedWindows = (
+    Vec<(Session, Option<WindowPlacement>)>,
+    Vec<browser_core::closed_window::ClosedWindow>,
+);
 /// The file the notes are kept in.
 const NOTES: &str = "notes.json";
 /// The engine's log of the run before, beside that of this one.
@@ -214,15 +222,15 @@ impl Profile {
     /// with where it was on the screen: with all their tabs as they were
     /// left, or, for a user who does not have their tabs brought back,
     /// each with the pinned tabs and the favorites alone, on the space it
-    /// showed. One window with none saved.
-    pub fn load_windows(
-        &self,
-        restore_tabs: bool,
-        ids: TabIds,
-    ) -> Vec<(Session, Option<WindowPlacement>)> {
+    /// showed. One window with none saved. Beside them, the windows closed
+    /// in the runs before, the last closed last.
+    pub fn load_windows(&self, restore_tabs: bool, ids: TabIds) -> SavedWindows {
         match self.load::<SessionSnapshot>("session.json") {
-            Some(snapshot) => snapshot.windows(&ids, restore_tabs),
-            None => vec![(Session::drawing_from(ids), None)],
+            Some(mut snapshot) => {
+                let closed = std::mem::take(&mut snapshot.closed_windows);
+                (snapshot.windows(&ids, restore_tabs), closed)
+            }
+            None => (vec![(Session::drawing_from(ids), None)], Vec::new()),
         }
     }
 
@@ -581,7 +589,7 @@ mod tests {
     }
 
     #[test]
-    fn a_main_window_closed_before_a_quit_comes_back_as_the_settings_say() {
+    fn the_window_closed_last_comes_back_at_the_next_start_as_the_settings_say() {
         use browser_core::{Placement, closed_window::ClosedWindow};
         let folder = tempfile::tempdir().expect("folder");
         let profile = Profile::at(folder.path().to_path_buf(), true).expect("profile");

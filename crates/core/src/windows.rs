@@ -50,6 +50,11 @@ impl Holders {
     pub fn holder_of(&self, tab: TabId) -> Option<WindowKey> {
         self.held.get(&tab).copied()
     }
+
+    /// The tabs a window holds the page of.
+    pub fn held(&self) -> impl Iterator<Item = TabId> + '_ {
+        self.held.keys().copied()
+    }
 }
 
 /// A rectangle of the screen, in the coordinates the system gives windows

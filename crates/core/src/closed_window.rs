@@ -36,12 +36,16 @@ pub struct ClosedWindow {
 impl ClosedWindow {
     /// What is kept of the window of `session`, which was at `placement` on
     /// the screen, closed at `now`. `None` for a private window, of which
-    /// nothing is.
+    /// nothing is, and for a window with no tab of its own: nothing of it
+    /// is lost, the pinned tabs and the favorites staying.
     pub fn of(session: &Session, placement: Option<WindowPlacement>, now: u64) -> Option<Self> {
         if session.is_private() {
             return None;
         }
         let mut window = session.window_snapshot();
+        if window.tab_count() == 0 {
+            return None;
+        }
         window.window = placement;
         Some(Self {
             window,
@@ -108,6 +112,7 @@ pub struct ClosedWindows {
 impl ClosedWindows {
     /// The windows `closed`, the last closed last, as a session saved them.
     pub fn of(mut closed: Vec<ClosedWindow>) -> Self {
+        closed.retain(|window| window.tab_count() > 0);
         let past = closed.len().saturating_sub(CLOSED_WINDOWS_KEPT);
         closed.drain(..past);
         Self { closed }
@@ -188,6 +193,14 @@ mod tests {
         let mut private = Session::private(TabIds::new());
         private.open("https://a.example/", Placement::End, true);
         assert_eq!(ClosedWindow::of(&private, None, 1_000), None);
+    }
+
+    #[test]
+    fn a_window_with_no_tab_of_its_own_is_not_kept() {
+        let mut session = Session::new();
+        let pinned = session.open("https://pinned.example/", Placement::End, true);
+        session.pin(pinned);
+        assert_eq!(ClosedWindow::of(&session, None, 1_000), None);
     }
 
     #[test]

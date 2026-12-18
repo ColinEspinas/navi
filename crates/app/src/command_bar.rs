@@ -262,7 +262,7 @@ impl CommandBar {
                 title.clone(),
                 format!("Recently closed · {}", address::display(url)),
             ),
-            Suggestion::Reopen(Closed::Window { label, spaces }) => (
+            Suggestion::Reopen(Closed::Window { label, spaces, .. }) => (
                 IconName::AppWindow,
                 label.clone(),
                 format!("Recently closed · {spaces}"),
@@ -438,6 +438,7 @@ fn command_icon(command: Command) -> IconName {
         Command::ToggleChat => IconName::Sparkle,
         Command::ShowPrivacyReport => IconName::ChartBar,
         Command::RestartInSafeMode => IconName::Warning,
+        Command::Quit => IconName::SignOut,
         Command::RestyleSite => IconName::PaintBrush,
         Command::ReaderView => IconName::Article,
         Command::TranslatePage => IconName::Translate,

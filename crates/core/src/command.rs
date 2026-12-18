@@ -194,6 +194,9 @@ pub enum Command {
     ToggleChat,
     /// Keeps the site of the page in view as a web panel, and opens it.
     AddWebPanel,
+    /// Quits: every window closes, and the next start opens them all
+    /// again, as they were.
+    Quit,
     /// Quits, and starts again with none of the user's mods and none of
     /// their changes to the keys, until the next normal start.
     RestartInSafeMode,
@@ -372,6 +375,7 @@ impl Command {
         Command::ShowCommands,
         Command::ShowWelcome,
         Command::ShowWhatsNew,
+        Command::Quit,
         Command::RestartInSafeMode,
     ];
 
@@ -414,7 +418,7 @@ impl Command {
             | AddPageToNotes => CommandGroup::Page,
             NewWindow | NewPrivateWindow | NewMiniWindow | OpenInSpace | SplitView | UnsplitView
             | ToggleSidebar | FocusNextArea | FocusPreviousArea | FocusSidebar
-            | ToggleFullScreen | ToggleChat | ShowCommands => CommandGroup::Window,
+            | ToggleFullScreen | ToggleChat | ShowCommands | Quit => CommandGroup::Window,
             ToggleNotes | NewNote | ExportNotes | ShowWelcome | ShowWhatsNew => CommandGroup::Tools,
             // What is left opens a page or a panel of the browser's own.
             _ => CommandGroup::Tools,
@@ -502,6 +506,7 @@ impl Command {
             Command::ShowAllDownloads => "All downloads",
             Command::ToggleChat => "Chat with Claude",
             Command::AddWebPanel => "Add this site as a panel",
+            Command::Quit => "Quit",
             Command::RestartInSafeMode => "Restart in safe mode",
             Command::RestyleSite => "Restyle this site",
             Command::ReaderView => "Reader view",

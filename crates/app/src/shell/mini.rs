@@ -147,6 +147,7 @@ fn fate(command: Command, peeking: bool, app: bool) -> Fate {
         | Command::NewPrivateWindow
         | Command::NewMiniWindow
         | Command::RestartInSafeMode
+        | Command::Quit
         | Command::InstallSiteAsApp
         | Command::KeepSiteAwake
         | Command::SummarizePeek

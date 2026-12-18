@@ -810,6 +810,7 @@ const PC_KEYS: &[(&str, Command)] = &[
     ("ctrl-t", Command::NewTab),
     ("ctrl-shift-n", Command::NewPrivateTab),
     ("ctrl-n", Command::NewWindow),
+    ("ctrl-shift-q", Command::Quit),
     ("alt-shift-n", Command::NewPrivateWindow),
     ("ctrl-w", Command::CloseTab),
     ("ctrl-f4", Command::CloseTab),
@@ -1265,11 +1266,12 @@ mod tests {
         );
         // Every command with keys at one keyboard has some at the other,
         // but stop, as Escape, its key at a PC, closes the peek there, and
-        // the mini window, Arc's Little Arc, which has none at a PC.
+        // the mini window, Arc's Little Arc, which has none at a PC, and
+        // quitting, whose key is the menu bar's on a Mac.
         for (keymap, other) in [(&pc, &mac), (&mac, &pc)] {
             for bound in keymap.chords() {
                 let command = keymap.action_for(bound, &[]).expect("a bound chord");
-                if [Command::Stop, Command::NewMiniWindow]
+                if [Command::Stop, Command::NewMiniWindow, Command::Quit]
                     .map(Invocation::from)
                     .contains(command)
                 {
@@ -1501,8 +1503,11 @@ mod tests {
                 // Arc has no Little Arc on a PC, and its key would hold
                 // Ctrl and Alt there, which type letters on many keyboards.
                 let mac_only = [Command::Stop, Command::NewMiniWindow];
+                // A Mac quits from its menu bar, which has the key.
+                let pc_only = [Command::Quit];
                 let keyless = KEYLESS.contains(&command)
-                    || (mac_only.contains(&command) && keyboard == Keyboard::Pc);
+                    || (mac_only.contains(&command) && keyboard == Keyboard::Pc)
+                    || (pc_only.contains(&command) && keyboard == Keyboard::Mac);
                 assert_eq!(
                     keymap.chord_for(command).is_none(),
                     keyless,

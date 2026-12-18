@@ -49,8 +49,8 @@ pub enum HistoryPageEvent {
 pub enum Reopen {
     /// The tab of the window closed this many tabs before the last one.
     Tab(usize),
-    /// The main window closed last.
-    Window,
+    /// The normal window closed this many windows before the last one.
+    Window(usize),
 }
 
 /// One row of what was closed, as the page lists it.
@@ -62,8 +62,13 @@ pub enum ClosedRow {
         label: String,
         url: String,
     },
-    /// The main window: "Window · 3 tabs", and the names of its spaces.
-    Window { label: String, spaces: String },
+    /// A normal window closed, as [`Reopen::Window`] names it: "Window · 3
+    /// tabs", and the names of its spaces.
+    Window {
+        back: usize,
+        label: String,
+        spaces: String,
+    },
 }
 
 pub struct HistoryPage {
@@ -117,7 +122,7 @@ impl HistoryPage {
         }
     }
 
-    /// The list of what was closed: the main window, the tabs of this one.
+    /// The list of what was closed: the windows, then the tabs of this one.
     fn closed_card(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors();
         let last = self.closed.len().saturating_sub(1);
@@ -129,8 +134,12 @@ impl HistoryPage {
                         crate::site_icons::mark(self.icons.get(site).cloned(), SITE_ICON, cx);
                     (Reopen::Tab(*back), icon, label.clone(), site.to_string())
                 }
-                ClosedRow::Window { label, spaces } => (
-                    Reopen::Window,
+                ClosedRow::Window {
+                    back,
+                    label,
+                    spaces,
+                } => (
+                    Reopen::Window(*back),
                     Icon::new(IconName::AppWindow)
                         .size(px(SITE_ICON))
                         .color(colors.ink_2)

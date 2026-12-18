@@ -9,20 +9,20 @@
 //! delete one; the page `about:sessions` lists them too. Deleting one asks
 //! first. See [`browser_core::saved_sessions`].
 //!
-//! Reopening what was closed reopens the window's own last closed tab, or,
-//! from a window that has none to reopen, the main window when it was
-//! closed while the browser ran on: see [`browser_core::closed_window`].
-//! The history page lists both, to reopen any of them.
+//! Reopening what was closed reopens whichever closed last: the window's own
+//! last closed tab, or the last normal window closed while the browser ran
+//! on: see [`browser_core::closed_window`]. The history page and the
+//! command bar list them all, to reopen any of them.
 
 use super::{NOTICE_TIME, Shell};
 use crate::{
     browser::Browser,
-    history_page::{ClosedRow, Reopen},
+    history_page::{ClosedRow, Reopen as Listed},
     sessions_page::{self, SessionsAsk, SessionsPage},
 };
 use browser_core::{
     BuiltIn, Command,
-    closed_window::ClosedWindow,
+    closed_window::{ClosedWindow, Reopen, next_to_reopen},
     saved_sessions::{self, OpenInto, SaveScope, SavedSessionId, tab_count_words, tabs_to_save},
     store,
 };
@@ -300,50 +300,66 @@ impl Shell {
         self.tell_for(tab, text, None, None, NOTICE_TIME, cx);
     }
 
-    /// Reopens what was closed last: the window's last closed tab, or with
-    /// none, the main window when it was closed while the browser ran on.
+    /// Reopens what was closed last: the window's own last closed tab, or
+    /// the last normal window closed while the browser ran on, whichever
+    /// closed last.
     pub(super) fn reopen_closed(&mut self, cx: &mut Context<Self>) {
-        if self.session.reopen_closed().is_some() {
-            return;
+        let now = store::seconds_now();
+        let window_closed_at = self
+            .browser
+            .read(cx)
+            .closed_window()
+            .map(|closed| closed.closed_at);
+        let tab_closed_at = self.session.last_closed_at(now);
+        match next_to_reopen(tab_closed_at, window_closed_at) {
+            Reopen::Tab => {
+                self.session.reopen_closed();
+            }
+            Reopen::Window => {
+                let browser = self.browser.clone();
+                cx.defer(move |cx| {
+                    let _ = Browser::reopen_closed_window(&browser, 0, Vec::new(), cx);
+                });
+            }
+            Reopen::Nothing => {}
         }
-        let browser = self.browser.clone();
-        cx.defer(move |cx| {
-            Browser::reopen_closed_window(&browser, cx);
-        });
     }
 
     /// Reopens what the history page's list of the closed names.
     pub(super) fn reopen_listed(
         &mut self,
-        which: Reopen,
+        which: Listed,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match which {
-            Reopen::Tab(back) => {
+            Listed::Tab(back) => {
                 self.session.reopen_closed_at(back);
             }
-            Reopen::Window => {
+            Listed::Window(back) => {
                 let browser = self.browser.clone();
                 cx.defer(move |cx| {
-                    Browser::reopen_closed_window(&browser, cx);
+                    let _ = Browser::reopen_closed_window(&browser, back, Vec::new(), cx);
                 });
             }
         }
         self.settle(window, cx);
     }
 
-    /// What the history page lists of what was closed: the main window,
-    /// closed while the browser ran on, then the window's own tabs.
+    /// What the history page lists of what was closed: the normal windows
+    /// closed while the browser ran, the last closed first, then the
+    /// window's own tabs.
     pub(super) fn closed_rows(&self, cx: &App) -> Vec<ClosedRow> {
-        let window = self
-            .browser
-            .read(cx)
-            .closed_window()
-            .map(|closed| ClosedRow::Window {
-                label: closed.label(),
-                spaces: closed.spaces(),
-            });
+        let browser = self.browser.read(cx);
+        let windows =
+            browser
+                .closed_windows()
+                .enumerate()
+                .map(|(back, closed)| ClosedRow::Window {
+                    back,
+                    label: closed.label(),
+                    spaces: closed.spaces(),
+                });
         let tabs = self
             .session
             .recently_closed(CLOSED_LISTED)
@@ -353,24 +369,21 @@ impl Shell {
                 label: tab.label().to_string(),
                 url: tab.url,
             });
-        window.into_iter().chain(tabs).collect()
+        windows.chain(tabs).collect()
     }
 
-    /// The main window closes while another window stays open: it is kept
-    /// to be reopened whole, where it was on the screen, and is what the
-    /// next start brings back should the browser quit first. A private
-    /// window, a mini window and an app's are never kept, nor a window the
-    /// browser quits with.
+    /// A normal window closes while the browser runs on: it is kept to be
+    /// reopened whole, where it was on the screen. A private window, a mini
+    /// window and an app's are never kept, nor a window the browser quits
+    /// with, which is saved as open.
     pub(super) fn keep_closed_window(&mut self, cx: &mut Context<Self>) {
-        if self.mini.is_on() || self.closing_ends_browser(cx) {
+        if !self.shares() || self.closing_ends_browser(cx) {
             return;
         }
         let placement = self.placement.clone();
-        let closed = ClosedWindow::of(&self.session, placement, store::seconds_now());
-        if let (Some(closed), Some(shared)) = (closed, self.session.shared()) {
-            self.browser.update(cx, |browser, cx| {
-                browser.keep_closed_window(closed, shared, cx)
-            });
+        if let Some(closed) = ClosedWindow::of(&self.session, placement, store::seconds_now()) {
+            self.browser
+                .update(cx, |browser, cx| browser.keep_closed_window(closed, cx));
         }
     }
 

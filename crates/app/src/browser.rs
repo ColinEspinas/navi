@@ -1433,6 +1433,7 @@ impl Browser {
     /// they are asked about their downloads again the next time.
     pub fn stay(&mut self) {
         self.quitting = false;
+        self.forget_closed_windows();
         self.restart_to_update = false;
         self.restart_in_safe_mode = None;
         self.downloads_agreed = false;
@@ -1462,6 +1463,7 @@ impl Browser {
             self.ending(cx);
         } else if !self.quitting {
             self.forget_window(handle.window_id());
+            self.write_session();
         }
     }
 
@@ -1652,11 +1654,15 @@ pub fn start(
 /// none open: the one closed last comes back, or, the browser having
 /// started for an app, the windows as they were left.
 pub fn open_normal_window(browser: &Entity<Browser>, launch: Vec<String>, cx: &mut App) {
-    let browser_ref = browser.read(cx);
-    if browser_ref.closed_window().is_none() && !browser_ref.opened_saved_windows() {
+    if !browser.read(cx).opened_saved_windows() {
         return open_saved_windows(browser, launch, cx);
     }
-    open_window(browser, WindowKind::Normal, launch, cx);
+    if let Err(launch) = Browser::reopen_closed_window(browser, 0, launch, cx) {
+        open_new_window(browser, None, cx);
+        if !launch.is_empty() {
+            open_in_front_window(browser, launch, cx);
+        }
+    }
 }
 
 /// How big a mini window opens: room for a page to be read, and small
@@ -1709,13 +1715,7 @@ fn open_window_with(
             let (usual, least) = (size(px(1280.), px(820.)), size(px(480.), px(360.)));
             let placement = match (kind, &restored) {
                 (WindowKind::Normal, Some(restored)) => restored.placement.clone(),
-                (WindowKind::Normal, None) => {
-                    let browser = browser.read(cx);
-                    match browser.closed_window() {
-                        Some(closed) => closed.placement().cloned(),
-                        None => browser.profile().window_placement(),
-                    }
-                }
+                (WindowKind::Normal, None) => browser.read(cx).profile().window_placement(),
                 _ => None,
             };
             let (bounds, on) = crate::window_placement::opening(placement, usual, least, cx);
@@ -2047,7 +2047,7 @@ pub fn run_in_front_window(browser: &Entity<Browser>, command: Command, cx: &mut
             });
         }
         None if command == Command::ReopenClosedTab => {
-            Browser::reopen_closed_window(browser, cx);
+            let _ = Browser::reopen_closed_window(browser, 0, Vec::new(), cx);
         }
         None => {}
     }

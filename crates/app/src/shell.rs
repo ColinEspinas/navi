@@ -917,10 +917,6 @@ impl Shell {
             .downcast::<Shell>()
             .expect("the window is the shell's");
         browser.update(cx, |browser, _| browser.window_opened(handle, kind));
-        // The normal window closed last in this run comes back as it was.
-        let reopened = (kind == WindowKind::Normal && restored.is_none())
-            .then(|| browser.update(cx, |browser, _| browser.take_closed_window()))
-            .flatten();
         let private = kind == WindowKind::Private;
         let shared = browser.read(cx);
         let engine = shared.engine().clone();
@@ -949,8 +945,8 @@ impl Shell {
                 session.open(BuiltIn::NewTab.url(), Placement::End, true);
                 session
             }
-            WindowKind::Normal => match (restored, reopened) {
-                (Some(restored), _) => {
+            WindowKind::Normal => match restored {
+                Some(restored) => {
                     let mut session = restored.session;
                     // A new profile opens on the welcome; one the browser
                     // was updated on is told so, once.
@@ -960,14 +956,8 @@ impl Shell {
                     }
                     session
                 }
-                (None, Some((closed, part))) => {
-                    // The shared part as it is now, when other windows
-                    // are open.
-                    let part = shared.shared().cloned().unwrap_or(part);
-                    closed.reopened(&part, shared.tab_ids(), &[])
-                }
                 // One more window beside those open.
-                (None, None) => match shared.shared() {
+                None => match shared.shared() {
                     Some(part) => Session::sharing(part, shared.tab_ids()),
                     None => shared
                         .profile()
@@ -1552,6 +1542,11 @@ impl Shell {
             Command::RestartInSafeMode => {
                 self.bar = None;
                 return self.handle(Intent::RestartInSafeMode(true), window, cx);
+            }
+            Command::Quit => {
+                self.bar = None;
+                let browser = self.browser.clone();
+                cx.defer(move |cx| browser::quit(&browser, cx));
             }
             Command::FillPassword => {
                 self.bar = None;
@@ -2930,6 +2925,9 @@ impl Shell {
         // The pages of the pinned tabs and favorites it has awake come
         // here, and the other windows follow what it changed of them.
         self.share(cx);
+        // A tab closed since is dated: Ctrl+Shift+T reopens it or a window
+        // closed later.
+        self.session.date_closed(browser_core::store::seconds_now());
         // Said before the pages are made: what a private tab's page is
         // refused is not written down.
         let private = self
@@ -4330,13 +4328,14 @@ impl Shell {
         let rows = match listing {
             Listing::Places => {
                 let shared = self.browser.read(cx);
+                let closed_windows: Vec<_> = shared.closed_windows().collect();
                 let sources = Sources {
                     session: &self.session,
                     history: shared.history(),
                     search: shared.search(),
                     now: now(),
                     palette: &palette,
-                    closed_window: shared.closed_window(),
+                    closed_windows: &closed_windows,
                     filling: self.filling(),
                 };
                 let rows = suggest::suggestions(&text, &sources, SUGGESTIONS);
@@ -4660,7 +4659,7 @@ impl Shell {
                 self.bar = None;
                 let which = match closed {
                     suggest::Closed::Tab { back, .. } => history_page::Reopen::Tab(*back),
-                    suggest::Closed::Window { .. } => history_page::Reopen::Window,
+                    suggest::Closed::Window { back, .. } => history_page::Reopen::Window(*back),
                 };
                 return self.reopen_listed(which, window, cx);
             }

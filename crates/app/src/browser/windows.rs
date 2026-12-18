@@ -27,8 +27,10 @@ pub(super) struct Together {
     shared: Option<Shared>,
     /// Which window holds the page of each pinned tab and favorite.
     holders: Holders,
-    /// What each normal window open last gave of itself to be saved.
-    given: HashMap<WindowId, WindowSnapshot>,
+    /// What each normal window last gave of itself to be saved, with when
+    /// it was last in front. As the browser quits, the windows closed
+    /// already are kept here, to be saved as open.
+    given: HashMap<WindowId, (u64, WindowSnapshot)>,
     /// Counts the windows coming to the front: the one with the highest
     /// count is the one in front.
     fronts: u64,
@@ -45,6 +47,11 @@ impl Together {
     pub(super) fn next_front(&mut self) -> u64 {
         self.fronts += 1;
         self.fronts
+    }
+
+    /// The tabs a window holds the page of.
+    pub(super) fn held(&self) -> impl Iterator<Item = TabId> + '_ {
+        self.holders.held()
     }
 }
 
@@ -105,26 +112,48 @@ impl Browser {
         placement: Option<WindowPlacement>,
     ) {
         snapshot.window = placement;
-        self.together.given.insert(handle.window_id(), snapshot);
+        let front = self
+            .windows
+            .iter()
+            .find(|open| open.handle == handle)
+            .map_or(0, |open| open.front);
+        self.together
+            .given
+            .insert(handle.window_id(), (front, snapshot));
         self.write_session();
     }
 
     /// Writes the session: every normal window open, the one last in front
-    /// first, with the shared part. Nothing is written before a normal
-    /// window gave itself: the browser started for an app has none.
+    /// first, with the shared part, and the windows closed. Nothing is
+    /// written before a normal window gave itself: the browser started for
+    /// an app has none.
     pub(super) fn write_session(&self) {
         let Some(shared) = &self.together.shared else {
             return;
         };
-        let windows: Vec<WindowSnapshot> = self
-            .normal_windows()
+        // When each was last in front: an open one says it now.
+        let front_of = |window: &WindowId, kept: u64| {
+            self.windows
+                .iter()
+                .find(|open| open.handle.window_id() == *window)
+                .map_or(kept, |open| open.front)
+        };
+        let mut given: Vec<(u64, &WindowSnapshot)> = self
+            .together
+            .given
             .iter()
-            .filter_map(|handle| self.together.given.get(&handle.window_id()).cloned())
+            .map(|(window, (front, snapshot))| (front_of(window, *front), snapshot))
             .collect();
-        if windows.is_empty() {
+        given.sort_by_key(|(front, _)| std::cmp::Reverse(*front));
+        let windows: Vec<WindowSnapshot> = given
+            .into_iter()
+            .map(|(_, window)| window.clone())
+            .collect();
+        let closed = self.closed_windows_saved();
+        if windows.is_empty() && closed.is_empty() {
             return;
         }
-        let snapshot = SessionSnapshot::of_windows(shared, &windows, Vec::new());
+        let snapshot = SessionSnapshot::of_windows(shared, &windows, closed);
         self.profile.save_session_snapshot(&snapshot);
     }
 
@@ -133,6 +162,26 @@ impl Browser {
     pub(super) fn forget_window(&mut self, window: WindowId) {
         self.together.given.remove(&window);
         self.together.holders.release_window(key_of(window));
+    }
+
+    /// The browser does not quit after all: the windows that closed as it
+    /// was quitting are saved no more.
+    pub(super) fn forget_closed_windows(&mut self) {
+        let open: Vec<WindowId> = self
+            .windows
+            .iter()
+            .map(|open| open.handle.window_id())
+            .collect();
+        let gone: Vec<WindowId> = self
+            .together
+            .given
+            .keys()
+            .filter(|window| !open.contains(window))
+            .copied()
+            .collect();
+        for window in gone {
+            self.forget_window(window);
+        }
     }
 
     /// The window holding the key `key`, while it is open.
@@ -149,11 +198,12 @@ impl Browser {
 /// `launch`, and welcomes a new profile.
 pub fn open_saved_windows(browser: &Entity<Browser>, launch: Vec<String>, cx: &mut App) {
     browser.update(cx, |browser, _| browser.together.opened_saved = true);
-    let windows = {
+    let (windows, closed) = {
         let browser = browser.read(cx);
         let restore = browser.settings().restore_tabs;
         browser.profile().load_windows(restore, browser.tab_ids())
     };
+    browser.update(cx, |browser, _| browser.take_up_closed_windows(closed));
     let count = windows.len();
     let mut launch = Some(launch);
     for (at, (session, placement)) in windows.into_iter().enumerate().rev() {

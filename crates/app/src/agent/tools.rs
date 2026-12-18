@@ -686,6 +686,7 @@ pub const REFUSED_COMMANDS: &[Command] = &[
     Command::ShowPasswords,
     Command::OpenDevTools,
     Command::RestartInSafeMode,
+    Command::Quit,
     Command::ToggleBlocking,
     Command::CopyAddress,
     Command::ToggleChat,

@@ -36,9 +36,9 @@ pub struct Sources<'a> {
     /// The rows the mods add to the command bar: their commands, and the
     /// entries of their palettes.
     pub palette: &'a [PaletteEntry],
-    /// The main window, closed while the browser runs on: offered among
-    /// what was closed, to reopen whole.
-    pub closed_window: Option<&'a ClosedWindow>,
+    /// The normal windows closed while the browser ran, the last closed
+    /// first: offered among what was closed, to reopen whole.
+    pub closed_windows: &'a [&'a ClosedWindow],
     /// The new tab of a split the bar is open in, for the user to say what
     /// goes in its pane: the open tabs offered are those that may go there
     /// (see [`Session::tabs_for_pane`]), and choosing one puts it there.
@@ -72,7 +72,7 @@ pub enum Suggestion {
     Entry(PaletteEntry),
     /// Open the settings on a section, at the card of a setting.
     Setting(&'static Place),
-    /// Reopen what was closed: a tab of the window, or the main window.
+    /// Reopen what was closed: a tab of the window, or a window.
     Reopen(Closed),
 }
 
@@ -86,9 +86,14 @@ pub enum Closed {
         title: String,
         url: String,
     },
-    /// The main window, closed while another stayed open: "Window · 3
-    /// tabs", with the names of its spaces.
-    Window { label: String, spaces: String },
+    /// A normal window closed `back` windows before the last one, while
+    /// another stayed open: "Window · 3 tabs", with the names of its
+    /// spaces.
+    Window {
+        back: usize,
+        label: String,
+        spaces: String,
+    },
 }
 
 /// The places to go for `input`, at most `limit` of them, best first. A
@@ -100,7 +105,7 @@ pub fn suggestions(input: &str, sources: &Sources, limit: usize) -> Vec<Suggesti
         search,
         now,
         palette,
-        closed_window,
+        closed_windows,
         filling,
     } = *sources;
     let query = input.trim().to_lowercase();
@@ -155,7 +160,7 @@ pub fn suggestions(input: &str, sources: &Sources, limit: usize) -> Vec<Suggesti
         }
     }
 
-    for closed in closed(&query, session, closed_window) {
+    for closed in closed(&query, session, closed_windows) {
         if let Closed::Tab { url, .. } = &closed {
             offered_urls.push(url.clone());
         }
@@ -191,16 +196,19 @@ fn answers(tab: &Tab, query: &str) -> bool {
         || address::display(tab.url()).to_lowercase().contains(query)
 }
 
-/// What was closed that `query` names, the main window first, then the
+/// What was closed that `query` names, the windows first, then the
 /// window's own tabs, the last closed first: up to a few of them, all
 /// named when nothing is typed. A tab is named by its name, its title or
-/// its address; the window by "window" or the names of its spaces. A
+/// its address; a window by "window" or the names of its spaces. A
 /// private window keeps none of its closed tabs, so none is ever offered,
 /// there or elsewhere.
-fn closed(query: &str, session: &Session, window: Option<&ClosedWindow>) -> Vec<Closed> {
-    let window = window
-        .filter(|window| names(&format!("{} {}", window.label(), window.spaces()), query))
-        .map(|window| Closed::Window {
+fn closed(query: &str, session: &Session, windows: &[&ClosedWindow]) -> Vec<Closed> {
+    let windows = windows
+        .iter()
+        .enumerate()
+        .filter(|(_, window)| names(&format!("{} {}", window.label(), window.spaces()), query))
+        .map(|(back, window)| Closed::Window {
+            back,
             label: window.label(),
             spaces: window.spaces(),
         });
@@ -217,11 +225,7 @@ fn closed(query: &str, session: &Session, window: Option<&ClosedWindow>) -> Vec<
             title: tab.label().to_string(),
             url: tab.url,
         });
-    window
-        .into_iter()
-        .chain(tabs)
-        .take(CLOSED_OFFERED)
-        .collect()
+    windows.chain(tabs).take(CLOSED_OFFERED).collect()
 }
 
 /// The commands whose name answers `input`, in the order they are listed, at
@@ -295,7 +299,7 @@ mod tests {
             search: &crate::mods::Mods::shipped().search("ddg"),
             now,
             palette: &[],
-            closed_window: None,
+            closed_windows: &[],
             filling: None,
         };
         super::suggestions(input, &sources, limit)
@@ -377,7 +381,7 @@ mod tests {
     }
 
     #[test]
-    fn the_closed_main_window_comes_first_and_is_named_by_its_spaces() {
+    fn a_closed_window_comes_first_and_is_named_by_its_spaces() {
         let mut main = Session::new();
         main.open("https://a.example/", Placement::End, true);
         let window = ClosedWindow::of(&main, None, 1_000).expect("kept");
@@ -393,7 +397,7 @@ mod tests {
                 search: &crate::mods::Mods::shipped().search("ddg"),
                 now: NOW,
                 palette: &[],
-                closed_window: Some(&window),
+                closed_windows: &[&window],
                 filling: None,
             };
             super::suggestions(input, &sources, 8)
@@ -401,6 +405,7 @@ mod tests {
         assert_eq!(
             offered(""),
             [Suggestion::Reopen(Closed::Window {
+                back: 0,
                 label: "Window · 1 tab".into(),
                 spaces: "Home".into()
             })]
@@ -524,7 +529,7 @@ mod tests {
             search: &wikipedia,
             now: NOW,
             palette: &[],
-            closed_window: None,
+            closed_windows: &[],
             filling: None,
         };
         assert_eq!(
@@ -638,7 +643,7 @@ mod tests {
             search: &mods.search("ddg"),
             now: NOW,
             palette: &palette,
-            closed_window: None,
+            closed_windows: &[],
             filling: None,
         };
         let rows = super::suggestions("check ma", &sources, 8);
@@ -661,7 +666,7 @@ mod tests {
             search: &search,
             now: NOW,
             palette: &[],
-            closed_window: None,
+            closed_windows: &[],
             filling,
         };
         // Before anything is typed, the tab that is not in the split.
