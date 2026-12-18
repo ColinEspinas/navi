@@ -572,6 +572,13 @@ version see the [README](../README.md); for how it is built, see
   `⌘.` stops it too. A PC has no key for it: Escape closes the peek.
 - A PC gives with `Alt+Shift` what a Mac gives with `⌃⌥` (split view, the
   spaces): `Ctrl+Alt` is `AltGr` on many keyboards.
+- Everything works without a mouse. `F6` and `Shift+F6` give the keys to
+  the next or previous area (the page, the sidebar's rows, the address);
+  `Alt+Shift+T` (`⌘⌥S` on a Mac) gives them to the sidebar. There the
+  arrows go from row to row, into and out of folders, Enter opens, Delete
+  closes a tab, F2 renames, Shift+F10 or the menu key opens the row's menu.
+  Tab goes through the controls of a built-in page, a panel or a card,
+  which wear the focus ring. See [keyboard.md](keyboard.md).
 
 ## Sound and video
 
@@ -880,7 +887,8 @@ version see the [README](../README.md); for how it is built, see
   are on give come after, under each mod's name. A field above finds a
   command by its name, its mod's name, or its keys typed as `ctrl+t`,
   `Ctrl Shift T`, `⇧⌘T` or only `ctrl+shift`. A command's keys are clicked
-  (a pencil shows on them when pointed at), and the box waits for a chord,
+  (a pencil shows on them when pointed at), or reached with Tab and pressed
+  with Enter or Space, and the box waits for a chord,
   showing the keys held as they are pressed: the chord becomes the
   command's one key. A chord another command has is held there and the
   row says "Already used by" that command: "Use anyway" (or Enter) takes it
