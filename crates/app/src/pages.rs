@@ -64,10 +64,12 @@ pub enum Over {
     LoginList,
     /// A notice with something to do about it, over the page's corner.
     Toast,
+    /// The bar that shows an AI tool acts, and stops it.
+    AgentBar,
 }
 
 impl Over {
-    const COUNT: usize = 6;
+    const COUNT: usize = 7;
 }
 
 /// The tab a page of the engine belongs to.

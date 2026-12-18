@@ -623,6 +623,7 @@ dependencies = [
  "engine",
  "fndn",
  "futures",
+ "getrandom 0.3.4",
  "gpui",
  "gpui_platform",
  "gpui_renderer_d3d11",

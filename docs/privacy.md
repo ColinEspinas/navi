@@ -117,3 +117,12 @@ What is not covered, and what it costs:
 - Sites are told the languages listed in the system, which tells them a
   little of who reads: the settings can have every site told English
   instead. Either way a page's scripts are told the same as its server.
+- AI tools (Claude Code, Claude Desktop, other MCP clients) reach the
+  browser only once the user turns them on in the settings, and each only
+  once the user allows it. They act with the user's sign-ins on the sites
+  they open, and what they read of a page goes to the client, and from it
+  to the model's provider. Private tabs and windows, cookies, saved
+  passwords, the history as a whole and the settings are out of their
+  reach. The browser listens on a pipe (Windows) or a socket (macOS, Linux)
+  only the user's account can open, and asks for a secret kept in the
+  profile. See [ai-tools.md](ai-tools.md#what-keeps-it-safe).

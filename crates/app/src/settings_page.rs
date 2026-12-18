@@ -13,6 +13,7 @@
 //! permissions, the list of downloads, the blocker's count), which cannot be
 //! undone and asks first.
 
+mod ai_tools;
 mod choices;
 mod group;
 mod shortcuts;
@@ -48,6 +49,8 @@ use gpui::{
     Window, div, prelude::FluentBuilder as _, px,
 };
 use group::Group;
+
+pub use ai_tools::AiTools;
 use std::{rc::Rc, sync::Arc};
 
 const SELECT_WIDTH: f32 = 176.;
@@ -175,6 +178,8 @@ pub struct SettingsPage {
     /// The keys in force, and the ones before the user's changes.
     keymap: Keymap,
     base_keymap: Keymap,
+    /// What is said of the AI tools that may control the browser.
+    ai_tools: AiTools,
     on_intent: IntentHandler,
 }
 
@@ -262,6 +267,7 @@ impl SettingsPage {
                 .collect(),
             keymap: keymap.clone(),
             base_keymap: keymap.clone(),
+            ai_tools: AiTools::default(),
             on_intent,
         }
     }
@@ -293,6 +299,12 @@ impl SettingsPage {
 
     pub fn updates(mut self, status: UpdateStatus) -> Self {
         self.updates = status;
+        self
+    }
+
+    /// Says how AI tools reach the browser now.
+    pub fn ai_tools(mut self, ai_tools: AiTools) -> Self {
+        self.ai_tools = ai_tools;
         self
     }
 
@@ -1163,7 +1175,11 @@ impl RenderOnce for SettingsPage {
         let section = self.section;
         let on_intent = self.on_intent.clone();
         let cards = match section {
-            Section::General => self.general(),
+            Section::General => {
+                let mut cards = self.general();
+                cards.push(self.ai_tools_card(cx));
+                cards
+            }
             Section::Appearance => self.appearance(cx),
             Section::Privacy => self.privacy(window, cx),
             Section::Shortcuts => shortcuts::section(

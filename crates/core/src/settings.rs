@@ -92,6 +92,12 @@ pub struct Settings {
     pub password_managers: PasswordManagers,
     /// The user's own changes to which key runs which command.
     pub keys: KeyChanges,
+    /// Whether AI tools (Claude Code, Claude Desktop, any MCP client) may
+    /// control the browser through `navi mcp`: off unless the user says.
+    pub ai_control: bool,
+    /// The AI tools the user allowed to control the browser, by the name
+    /// each gives itself: they are not asked again.
+    ai_clients: BTreeSet<String>,
 }
 
 impl Default for Settings {
@@ -124,6 +130,8 @@ impl Default for Settings {
             offer_saving_passwords: true,
             password_managers: PasswordManagers::default(),
             keys: KeyChanges::default(),
+            ai_control: false,
+            ai_clients: BTreeSet::new(),
         }
     }
 }
@@ -182,6 +190,25 @@ impl Settings {
 
     pub fn set_search_engine(&mut self, engine: &SearchEngine) {
         self.search = engine.bang.clone();
+    }
+
+    /// The AI tools the user allowed to control the browser, by name.
+    pub fn ai_clients(&self) -> impl Iterator<Item = &str> {
+        self.ai_clients.iter().map(String::as_str)
+    }
+
+    /// Whether the user allowed the AI tool named `name`.
+    pub fn allows_ai_client(&self, name: &str) -> bool {
+        self.ai_clients.contains(name)
+    }
+
+    /// Allows the AI tool named `name` from now on, or no longer.
+    pub fn set_ai_client_allowed(&mut self, name: &str, allowed: bool) {
+        if allowed {
+            self.ai_clients.insert(name.to_string());
+        } else {
+            self.ai_clients.remove(name);
+        }
     }
 
     /// The mods the user turned on, and those they turned off.
@@ -472,6 +499,20 @@ mod tests {
                 ..Settings::default()
             }
         );
+    }
+
+    #[test]
+    fn ai_tools_are_off_and_none_allowed_until_the_user_says() {
+        let mut settings = Settings::default();
+        assert!(!settings.ai_control);
+        assert!(!settings.allows_ai_client("claude-code"));
+        settings.set_ai_client_allowed("claude-code", true);
+        let saved = serde_json::to_string(&settings).expect("saved");
+        assert!(saved.contains(r#""ai-clients":["claude-code"]"#), "{saved}");
+        let loaded: Settings = serde_json::from_str(&saved).expect("loaded");
+        assert!(loaded.allows_ai_client("claude-code"));
+        settings.set_ai_client_allowed("claude-code", false);
+        assert_eq!(settings.ai_clients().count(), 0);
     }
 
     /// The frame of the shipped layout `id` under `settings`.

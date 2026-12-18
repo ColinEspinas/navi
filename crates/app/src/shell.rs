@@ -114,6 +114,7 @@ use std::{
     time::Duration,
 };
 
+mod agent;
 mod invoking;
 mod logins;
 mod spaces;
@@ -465,6 +466,8 @@ pub struct Shell {
     downloads_at_quit: DownloadsAtQuit,
     /// What the user is asked whether to forget, while the question is up.
     asking_to_forget: Option<Forgetting>,
+    /// What is shown of the AI tools that act on the window.
+    agent_ui: agent::AgentUi,
     /// What the user is asked about the spaces, while it is up.
     spaces: spaces::SpaceQuestions,
     /// What the command bar lists, while it is open.
@@ -776,6 +779,7 @@ impl Shell {
             link_drags: 0,
             downloads_at_quit: DownloadsAtQuit::NotAsked,
             asking_to_forget: None,
+            agent_ui: agent::AgentUi::default(),
             bar: None,
             search_suggestions: SearchSuggestions::default(),
             focus_handle: cx.focus_handle(),
@@ -2143,6 +2147,7 @@ impl Shell {
                 || self.menu.is_some()
                 || self.spaces.is_open()
                 || self.layout_views.overlay.is_some()
+                || self.agent_asking()
                 || on_dialog,
         );
         self.sync_backdrop(cx);
@@ -3965,6 +3970,16 @@ impl Render for Shell {
                 .updates(shared.updating().read(cx).status().clone())
                 .default_browser(shared.is_default_browser())
                 .downloads_remembered(shared.downloads().ended())
+                .ai_tools(crate::settings_page::AiTools {
+                    setup: crate::agent::setup_line(
+                        shared
+                            .profile()
+                            .is_for_trying()
+                            .then(|| shared.profile().directory()),
+                    ),
+                    connected: shared.agent().connected(),
+                    problem: shared.agent().problem().map(str::to_string),
+                })
                 .into_any_element(),
             ),
             Some((_, Some(BuiltIn::History))) => {
@@ -4311,6 +4326,8 @@ impl Render for Shell {
                 ))
         };
 
+        let agent_dialog = self.agent_dialog(window, cx);
+        let agent_bar = self.agent_bar(cx);
         // No background of its own: where the page shows, nothing is drawn.
         div()
             .id("shell")
@@ -4333,6 +4350,9 @@ impl Render for Shell {
             .child(self.downloads_at_quit_dialog(cx))
             .children(Forgetting::ALL.map(|forgetting| self.forgetting_dialog(forgetting, cx)))
             .child(self.space_dialogs(cx))
+            // What AI tools do: the bar while one acts, the question before.
+            .children(agent_bar)
+            .child(agent_dialog)
             // A view of a mod opened over the window.
             .children(self.overlay(frame, cx))
             // Under the field the user is in, over the page.

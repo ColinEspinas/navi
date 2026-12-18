@@ -7,6 +7,7 @@
 //! development, it is `navi-app`.
 
 mod address_field;
+mod agent;
 mod app_links;
 mod app_menu;
 mod appearance;
@@ -346,6 +347,10 @@ async fn drive_engine(
                 // Only the views of mods send requests of their own.
                 Some(Event::Answered(fetch, result)) => {
                     cx.update(|cx| mod_view::answered(fetch, result, cx));
+                }
+                // Only the tools of AI agents call the developer tools.
+                Some(Event::DevToolsAnswered(call, result)) => {
+                    agent::driver::answered(call, result);
                 }
                 None => break,
             },

@@ -520,6 +520,26 @@ version see the [README](../README.md); for how it is built, see
   profile's mods with their state and problems. Neither opens a window.
 - [mods.md](mods.md) is the guide for writing one.
 
+## Claude and AI tools
+
+- Claude Code, Claude Desktop and other MCP clients can control the browser
+  through `navi mcp`: list, open, close and switch tabs, read a page as text
+  with its elements numbered, click, type, choose, press keys, scroll, wait,
+  take a screenshot, run the command bar's commands, switch spaces, and
+  read, write and check the user's mods. [ai-tools.md](ai-tools.md) says
+  how to set it up and lists the tools.
+- Off until **Settings → General → Claude and AI tools** turns it on. The
+  card shows the line that adds Navi to Claude Code, with a Copy button, the
+  clients connected, and those allowed, each with **Forget**.
+- A client's first call waits for the user: **"Claude Code wants to control
+  the browser"**, **Allow** or **Don't allow**. While one acts, a bar at the
+  bottom of the window says **"Claude is using the browser"**, and **Stop**
+  ends its connection.
+- Only the main window is reached, and of it no private tab. No tool reads
+  cookies, passwords or the history, or changes the settings.
+- `navi mcp` starts the browser when a tool is first called and it isn't
+  running.
+
 ## Starting the browser
 
 - Started with the address of a page or the path of a file, as another

@@ -177,6 +177,8 @@ pub struct Browser {
     /// The last window closed: the browser has ended, and the engine is
     /// to shut down.
     ended: bool,
+    /// The AI tools that reach the browser through `navi mcp`.
+    agent: crate::agent::Agent,
 }
 
 impl EventEmitter<BrowserEvent> for Browser {}
@@ -271,13 +273,24 @@ impl Browser {
             quitting: false,
             downloads_agreed: false,
             ended: false,
+            agent: crate::agent::Agent::default(),
         };
         browser.look_for_downloads(cx);
+        browser.follow_ai_control(cx);
         browser
     }
 
     pub fn engine(&self) -> &Rc<Engine> {
         &self.engine
+    }
+
+    /// The AI tools that reach the browser.
+    pub fn agent(&self) -> &crate::agent::Agent {
+        &self.agent
+    }
+
+    pub fn agent_mut(&mut self) -> &mut crate::agent::Agent {
+        &mut self.agent
     }
 
     pub fn profile(&self) -> &Profile {
@@ -445,6 +458,7 @@ impl Browser {
             self.updating
                 .update(cx, |updating, cx| updating.set_on(on, cx));
         }
+        let ai_control_changed = self.settings.ai_control != settings.ai_control;
         let mods_changed = self.settings.mods_switched() != settings.mods_switched();
         let keys_changed = self.settings.keys != settings.keys;
         self.settings = settings;
@@ -454,6 +468,9 @@ impl Browser {
             self.reload_mods(cx);
         } else if keys_changed {
             self.follow_keys(cx);
+        }
+        if ai_control_changed {
+            self.follow_ai_control(cx);
         }
         self.follow_layout(cx);
         self.apply_appearance(cx);
@@ -936,7 +953,7 @@ impl Browser {
     }
 
     /// The main window, while it is open: the one whose tabs are kept.
-    fn main_window(&self) -> Option<WindowHandle<Shell>> {
+    pub fn main_window(&self) -> Option<WindowHandle<Shell>> {
         self.windows
             .iter()
             .find(|open| !open.private)
