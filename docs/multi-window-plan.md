@@ -284,9 +284,9 @@ new profile only.
   window: on the front window's space. Its mod name is `new-window`.
 - `Command::MoveTabToNewWindow`, its key aimed as the others
   (`crate::aimed_tab`). In the tab menu (`crates/app/src/tab_menu.rs`),
-  after "Move to <space>": "Move to new window", and "Move to window ▸" with
-  the other normal windows, each named after the space it shows and its
-  active tab ("Work: GitHub"). A pinned tab or a favorite moved so shows in
+  in the "Move to" sub-menu, after the spaces, a group of its own: "New
+  window", then the other windows, each named after the space it shows and
+  its active tab ("Window “Work: GitHub”"). A pinned tab or a favorite moved so shows in
   that window, as when it is gone to there; the list does not change. A
   tab of a private window moves only among private windows, which list
   each other.
@@ -610,11 +610,39 @@ most, their tabs going to the archive past that; choosing a tab of another
 window in the command bar brings that window forward rather than moving
 the tab.
 
-Open:
+Answered:
 
-1. **With "Reopen tabs" off**, does the next start open every window that
-   was open, each with the pinned tabs and favorites on its space, or one
-   window? Proposed: one, the window that was in front.
-2. **On macOS**, until a page can be moved between windows there, is it
-   acceptable that a tab going to another window is loaded again (its
-   history and what was typed in it lost), pinned tabs included?
+1. **With "Reopen tabs" off**, the next start opens every window that was
+   open, each with the pinned tabs and favorites on its space (answered
+   2026-12-18; built so in step 6).
+2. **On macOS**, pages move live between windows too: `PAGES_MOVE` is to be
+   true there, with no reload fallback (answered 2026-12-18). Untried on a
+   Mac: the holder `NSView` must be taken out of the old window and
+   attached in the new, and the old window's late drop of its
+   `NativeView` must not take the view out of the new one. See risk 5 and
+   step 9; not done yet.
+
+## Where it stands (2026-12-18)
+
+- Steps 1 to 7 are done, each in its own commit. Seen working on Windows
+  with a throwaway profile: start, quit and start again with two windows;
+  `Ctrl+N`; a pinned tab gone to in a second window takes its page from the
+  first, live; closing one of two windows, then `Ctrl+Shift+T` reopening it
+  where it was; `Ctrl+Shift+Q` keeping both for the next start; "Move tab to
+  new window" moving a live page with no reload; the command bar finding a
+  tab of another window and that window going to it.
+- Covered by tests only: what goes with a moved page (prompts asked again,
+  downloads, translation), moving to an existing window from the tab menu,
+  tabs picked together moving, private windows moving among themselves.
+- Changed from the plan: the tab menu has no flat "Move to window ▸" list.
+  The menu became short with a "Move to" sub-menu (master, f171320), and
+  "New window" and the other windows ("Window “Work: GitHub”") are a group
+  of their own in it, after the spaces. A quit key was needed on Windows to
+  keep every window (closing them one by one keeps only the last):
+  `Command::Quit`, `Ctrl+Shift+Q`, `⌘Q` staying the menu bar's on a Mac.
+- Open: step 8 (dragging tabs between windows; needs a real mouse to
+  check), step 9 (macOS: menu bar items, live page moves), step 10 (AI
+  tools and mods: `list_windows`, `move_tab`, the `window` argument;
+  the command names `new-window` and `move-tab-to-new-window` are listed in
+  `docs/mods.md` already). Docs for steps 1 to 7 are written; this note
+  goes once the rest is done.

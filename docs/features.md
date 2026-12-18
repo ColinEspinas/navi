@@ -17,8 +17,8 @@ version see the [README](../README.md); for how it is built, see
   480 pixels; the pages follow it as it moves. Dragged near the rail it
   folds, and a double click on the edge gives it its own width again. The
   width is kept.
-- The main window opens where it was left: on the same display, as large,
-  maximized if it was. A display unplugged since, or a place off the
+- Each normal window opens where it was left: on the same display, as
+  large, maximized if it was. A display unplugged since, or a place off the
   screen, has it open in sight: in the middle of the main display, or
   moved and made smaller to fit its own.
 - Four layouts: the tabs in a sidebar on the left or on the right, a tab
@@ -178,9 +178,29 @@ version see the [README](../README.md); for how it is built, see
   is not reopened at the next start. It closes with its last tab, and there
   may be as many as the user likes. What sites store for private tabs is
   shared by those of every window, and gone when the last of them closes.
-  The window the browser starts with stays the one whose tabs are kept, and
-  the browser quits when its last window closes. `Ctrl+Shift+N` stays the
+  The browser quits when its last window closes. `Ctrl+Shift+N` stays the
   private tab's, so the window takes `Alt+Shift+N` (`⌥⇧⌘N` on a Mac).
+- Several windows, as in Arc: `Ctrl+N` (`⌘N`) opens a normal window a
+  step down and to the right of the one in front, as large, on the space it
+  shows, with the command bar open for its first tab. Every normal window
+  has the same spaces, pinned tabs, favorites and folders, and a change
+  made in one shows in the others at once; each has its own tabs and shows
+  a space of its own. A pinned tab or favorite runs in one window at a
+  time: going to it in another moves its page there as it is, and the
+  window it left goes back to the tab it was on before. All of them are
+  saved, and the next start opens every window that was open where it was,
+  the one in front last, each with its own tabs, or with the pinned tabs
+  and favorites alone when "Reopen tabs" is off. `Ctrl+Shift+Q` quits,
+  every window with it (`⌘Q` on a Mac).
+- Moving a tab to another window: the tab menu's "Move to" has "New
+  window" and the other windows of its kind, each named after its space and
+  its tab in view ("Window “Work: GitHub”"); "Move tab to new window" in the
+  command bar does the first. The page goes as it is, with its history,
+  what was typed in it and its downloads; what it was asking is asked
+  again in the window it goes to. A pinned tab or favorite moved so shows
+  in that window. Tabs picked together move together. The command bar finds
+  the tabs of the other windows too ("Other window"), and choosing one
+  brings its window forward on it.
 - Spaces: the tabs of a window are in spaces, each with its own pinned tabs,
   its other tabs and its active tab, under a name and a mark: an icon and,
   if the user gives it one, a colour that tints it. A window shows one space
@@ -517,11 +537,11 @@ version see the [README](../README.md); for how it is built, see
   returns to visited pages and runs the commands it is given the name of.
   Bangs such as `!w`, `!gh`, `!mdn` are resolved locally.
 - What was closed, in the command bar, as in Chrome and Arc: with nothing
-  typed it lists first the main window when it was closed while another
-  stayed open ("Window · 4 tabs", its spaces' names beside it), then the
+  typed it lists first the windows closed while another stayed open
+  ("Window · 4 tabs", its spaces' names beside it), then the
   last tabs closed in the window, three rows at most, each marked
   "Recently closed". What is typed finds
-  them too, after the open tabs: a tab by its name, title or address, the
+  them too, after the open tabs: a tab by its name, title or address, a
   window by "window" or its spaces' names. Choosing one reopens that one,
   where it was, as `Ctrl+Shift+T` reopens the last. A private window keeps
   none of its closed tabs, so none is ever offered.
@@ -535,7 +555,7 @@ version see the [README](../README.md); for how it is built, see
   ("keyboard", "theme", "dark mode", "clear on quit", "default browser",
   "Claude helpers", "dns"): the row opens the settings on that section,
   scrolled to the card the setting is in. A mini window has the main
-  window show them. The words are kept in one table,
+  window in front show them. The words are kept in one table,
   `crates/core/src/settings_sections.rs`.
 - Search suggestions, off until the user turns them on in the settings: the
   command bar then lists, after its own rows, the searches that the chosen
@@ -552,23 +572,18 @@ version see the [README](../README.md); for how it is built, see
   word and narrowed to a period. A row's menu removes its page, or forgets
   its whole site. It links to the archived tabs, and to clearing browsing
   data. Above, while nothing is searched, "Recently closed" lists the last
-  five tabs closed in that window and the main window when it was closed
-  while another stayed open ("Window · 4 tabs", with its spaces' names),
+  five tabs closed in that window and the windows closed while another
+  stayed open ("Window · 4 tabs", with its spaces' names),
   each reopened with a click.
-- Reopening a closed window: the main window closed while a private or mini
-  window stays open is kept for as long as the browser runs. `Ctrl+Shift+T`
-  in a window with no closed tab of its own (a private window, a mini
-  window or an app's), the history page's "Recently closed" list, or a link
-  that opens the main window again brings it back whole: its spaces, their
-  tabs, the favorites, the space shown, whatever Settings say of restoring
-  tabs at a start. Should the browser quit from the window left, the next
-  start opens the main window as a quit from it would have: with its tabs
-  or with its pinned tabs and favorites alone, as "Reopen tabs" says. Its
-  session is written to the profile as it closes, so that holds after a
-  crash too; only within the same run does it come back whole whatever the
-  setting says. Private, mini and app windows are never kept. The main
-  window is the only one that keeps tabs: there is no second normal window
-  yet, so that is the window there is to reopen.
+- Reopening a closed window: a normal window closed while another window
+  stays open is kept, ten at most, the tabs of the oldest going to the
+  archive past that, and across a restart. `Ctrl+Shift+T` reopens what was
+  closed last, a tab of the window or a window; the command bar and the
+  history page list every closed window. A window comes back whole, where it
+  was: its tabs, the space it showed. A window with no tab of its own is
+  not kept: nothing of it is lost. With no normal window open, one asked
+  for (a link from another program, "Open in space" of a mini window) is the
+  last closed. Private, mini and app windows are never kept.
 - Saved sessions, as in Vivaldi or OneTab: "Save tabs as session…" in the
   command bar saves the tabs of the space shown, or of every space when
   "All spaces" is chosen, under a name (the space's name and the day,
@@ -1223,7 +1238,7 @@ version see the [README](../README.md); for how it is built, see
   the browser"**, **Allow** or **Don't allow**. While one acts, a bar at the
   bottom of the window says **"Claude is using the browser"**, and **Stop**
   ends its connection.
-- Outside clients reach only the main window, and the chat only its own,
+- Outside clients reach only the window in front, and the chat only its own,
   and never a private tab. No tool reads
   cookies, passwords or the history, or changes the settings.
 - `navi mcp` starts the browser when a tool is first called and it isn't
@@ -1269,11 +1284,11 @@ version see the [README](../README.md); for how it is built, see
   centred on the screen the browser is on) that shows the page and a bar
   above it: the site's icon, the page's title and site, **Open in
   <space>** and the window's buttons. **Open in <space>** (or `Ctrl+O`, as
-  for a peek) makes the page a tab of the space shown in the main window,
+  for a peek) makes the page a tab of the space shown in the window in front,
   as it is, with its history and what was typed in it; on macOS its address
   opens there instead. Escape, when the page makes nothing of it, and
   `Ctrl+W` close the window. A link the page opens in a new tab, and the
-  commands about tabs or the browser's own pages, go to the main window.
+  commands about tabs or the browser's own pages, go to the window in front.
   There may be several; none is kept for the next start. A site a space
   claims still opens in that space. **Settings → General → Startup → Links
   from other apps open in** chooses between **A small window** and **A new
@@ -1307,9 +1322,9 @@ version see the [README](../README.md); for how it is built, see
   (**Open in browser**, **App settings**, **Uninstall…**) and the window's
   buttons. The app keeps to its scope: the manifest's `scope`, else the
   origin it starts at. A link the user follows to another site opens in
-  the main window; a page of the same site out of the scope stays, the bar
+  the window in front; a page of the same site out of the scope stays, the bar
   then naming the site. What the page opens in a new window opens in
-  another window of the app within the scope, and in the main window out
+  another window of the app within the scope, and in the window in front out
   of it. Commands about tabs and the browser's own pages go to the main
   window, as from a mini window; Escape does not close an app's window.
 - On Windows each app gets a shortcut in the Start menu, in **Navi Apps**
@@ -1353,7 +1368,7 @@ version see the [README](../README.md); for how it is built, see
   its row.
 - The first start after an update tells "Updated to 0.2.0" over the page
   in view for ten seconds, with a **What's new** button that opens the
-  page. It is told once, in the main window, a second and a half after it
+  page. It is told once, in the window in front, a second and a half after it
   opens, and stays as the user goes from tab to tab. A new profile is not
   told: the welcome covers it. The profile keeps the version that last ran
   on it in `last-version.json`; one that has none was last run by a
@@ -1391,7 +1406,7 @@ version see the [README](../README.md); for how it is built, see
 ## The welcome
 
 - A new profile opens on the welcome, a page of the browser's own at
-  `about:welcome`, in a tab of the main window. A profile that has a
+  `about:welcome`, in a tab of the window in front. A profile that has a
   `session.json` or a `settings.json` never shows it by itself; "Show
   welcome" in the command palette shows it again, from its first step.
 - Three short steps, each skippable, with their markers at the top:

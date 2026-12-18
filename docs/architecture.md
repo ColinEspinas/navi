@@ -49,6 +49,35 @@ A few rules hold the design together:
   whole or not at all, and a mod whose file breaks goes on as it last read
   well.
 
+## Several windows
+
+Each normal window has a session of its own, with a copy of the part every
+normal window shares (`browser_core::session::Shared`: the spaces, the
+pinned tabs, the favorites, the folders and live folders, the pinned
+splits). The browser keeps the copy in force, which window holds the page of
+each pinned tab and favorite awake (`browser_core::windows::Holders`), the
+order the windows were last in front, and what each last gave of itself to
+be saved (`crate::browser::windows`).
+
+`Shell::settle` does two things first in a normal window. It claims the
+pinned tabs and favorites it has awake: the window that held one gives it up
+(it sleeps there, and its space goes back to the tab before), and its page
+moves over as it is, with what that window knew of it (`Carried`: its
+downloads, what it asks and waits on, its translation, reader view). Then,
+when its copy of the shared part differs from the browser's, it publishes
+it, and every other normal window follows at once. A window that follows or
+gives up a page does neither itself while that goes on, so no window is
+updated from inside its own update.
+
+A tab of a window's own moves to another window by the same path
+(`browser::move_tabs`): taken out of the session with its page, taken in
+there. A mini window's "Open in space" is that move to the window in front.
+
+`session.json` holds the window in front as one window always did, the
+others beside it (`other_windows`), and the windows closed while others
+stayed (`closed_windows`): a reader that knows nothing of the others still
+finds the front window whole.
+
 ## Blocking
 
 Three parts, none of which knows the two others' insides:

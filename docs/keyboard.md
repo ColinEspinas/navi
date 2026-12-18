@@ -17,7 +17,7 @@ or took away stays theirs when the defaults move.
 | Edit address | `Ctrl+L`, `Alt+D` | `⌘L` | Arc |
 | Command palette | `Ctrl+Shift+P` | `⇧⌘P` | ours |
 | Close tab | `Ctrl+W`, `Ctrl+F4` | `⌘W` | Arc |
-| Reopen closed tab | `Ctrl+Shift+T` | `⇧⌘T` | Arc |
+| Reopen closed tab, or window | `Ctrl+Shift+T` | `⇧⌘T` | Arc |
 | Last used tab, and back | `Ctrl+Tab`, `Ctrl+Shift+Tab` | `⌃Tab`, `⌃⇧Tab` | Arc |
 | Next, previous tab | `Ctrl+Page Down`, `Ctrl+Page Up`, `Alt+Shift+↓`, `Alt+Shift+↑` | `⌥⌘↓`, `⌥⌘↑`, `⌃Page Down`, `⌃Page Up` | Arc (`Ctrl+Alt` arrows), Chrome |
 | Tab 1 to 8, last tab | `Ctrl+1` to `Ctrl+8`, `Ctrl+9` | `⌘1` to `⌘8`, `⌘9` | Arc, Chrome |
@@ -29,9 +29,11 @@ or took away stays theirs when the defaults move.
 | Mute or unmute tab | `Ctrl+Shift+M` | `⇧⌘M` | ours |
 | Picture in picture | `Alt+Shift+P` | `⌃⌥P` | ours |
 | Split view, unsplit view | `Alt+Shift+V`, `Alt+Shift+U` | `⌃⌥V`, `⌃⌥U` | ours |
+| New window | `Ctrl+N` | `⌘N` | Arc, Chrome |
 | New private tab | `Ctrl+Shift+N` | `⇧⌘N` | Arc, Chrome |
 | New private window | `Alt+Shift+N` | `⌥⇧⌘N` | ours |
 | New mini window | none | `⌥⌘N` | Arc (Little Arc) |
+| Quit | `Ctrl+Shift+Q` | `⌘Q` (the menu bar) | Chrome on Linux |
 | Toggle sidebar | `Ctrl+S`, `Ctrl+Shift+B` | `⌘S`, `⇧⌘B` | Arc, Search |
 | Focus sidebar | `Alt+Shift+T` | `⌥⌘S` | Chrome |
 | Focus next, previous area | `F6`, `Shift+F6` | `⌥⌘]`, `⌥⌘[` | Chrome |
@@ -60,7 +62,8 @@ or took away stays theirs when the defaults move.
 The other commands have no key until one is given: the rare ones (put a
 tab to sleep, rename a tab or a space, new space or folder, new group with
 tab (Chrome and Edge have none for a new group), the archive,
-the sessions, translate, install as an app, the QR code), the ones that
+the sessions, translate, install as an app, the QR code, move tab to new
+window), the ones that
 delete (delete space, forget site), and the pages that open from the
 settings or the command bar (passwords, mods, apps, site settings).
 

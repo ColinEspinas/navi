@@ -255,9 +255,9 @@ sections, every entry at the top of `keys` is one.
 
 The commands:
 
-`new-tab`, `new-private-tab`, `new-private-window`, `close-tab`,
+`new-tab`, `new-private-tab`, `new-window`, `new-private-window`, `close-tab`,
 `reopen-closed-tab`, `next-tab`, `previous-tab`, `move-tab-earlier`,
-`move-tab-later`, `duplicate-tab`, `rename-tab`, `toggle-pinned`, `put-tab-to-sleep`,
+`move-tab-later`, `move-tab-to-new-window`, `duplicate-tab`, `rename-tab`, `toggle-pinned`, `put-tab-to-sleep`,
 `split-view`, `unsplit-view`,
 `edit-address`, `copy-address`, `print`, `find-in-page`, `find-next`,
 `find-previous`, `reader-view`, `restyle-site`, `capture-page`, `share-qr-code`, `toggle-sidebar`, `toggle-full-screen`, `back`, `forward`,
