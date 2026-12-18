@@ -80,6 +80,27 @@ version see the [README](../README.md); for how it is built, see
   next tab, but the tab in view, which stays listed under it. In the
   sidebar each level is 26px further in, with a hairline down it; in the
   rail the levels close up. Folders cannot be dragged yet.
+- Live folders: a folder of a space that fills itself from a site's feed.
+  "New live folder" (in the command bar, the space's menu and a folder's
+  menu) asks for an address: a feed's, or a site's, whose page is read for
+  the feeds its head names (`<link rel="alternate">` of RSS, Atom or JSON
+  Feed). The address is checked before the folder is made, and the card
+  says why it is no feed's. RSS 2.0 and 1.0, Atom and JSON Feed are read
+  (`browser_core::feeds`), with their CDATA, entities, relative links and
+  loosely written dates. The folder lists the newest 10 posts (5 or 25 by
+  choice) over the pinned tabs, as rows like asleep tabs: the post's title,
+  the icon of its site, and a dot while it is unread. A click opens the post
+  in a new tab of the space, at the end, and marks it read; a middle click
+  opens it behind. A closed folder shows a dot when it holds unread posts.
+  Its menu: "Mark all as read", "Refresh", "Edit feed" (its name, address,
+  how often it is fetched and how many posts it lists), "Delete". The feeds
+  are fetched a few seconds after the window opens when they are due, and
+  every 15 min, 30 min (the default), 1 h or 6 h after, as each folder
+  says, one after another; a spinner shows on the folder being fetched. A
+  feed that cannot be fetched or read leaves the posts as they were and
+  puts a warning on the folder, whose tooltip says why. What is listed and
+  what was read stay across starts. A private window has none; the tab
+  strip layouts do not show them yet.
 - Private tabs: `Ctrl+Shift+N` opens a tab that leaves nothing behind.
   Where it goes is not added to the history, the session does not keep it,
   it is not reopened once closed, and what it decides about permissions is

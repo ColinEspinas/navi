@@ -125,6 +125,8 @@ pub enum Action {
     RenameFolder,
     /// Deletes the folder the menu is about, and closes its tabs.
     DeleteFolder,
+    /// Does this to the live folder the menu is about.
+    Live(crate::sidebar_live::LiveAction),
 }
 
 /// One action of a menu, as it is shown.

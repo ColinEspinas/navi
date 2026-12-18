@@ -35,6 +35,7 @@ mod downloads_page;
 mod downloads_panel;
 mod failed_page;
 mod favorites_grid;
+mod feed_fetch;
 mod find_bar;
 mod history_page;
 mod keys;
@@ -76,6 +77,7 @@ mod settings_page;
 mod shell;
 mod sidebar;
 mod sidebar_folders;
+mod sidebar_live;
 mod sign_in_prompt;
 mod site_icons;
 mod site_panel;
@@ -383,7 +385,7 @@ async fn drive_engine(
                 }
                 // The views of mods and the chat send requests of their own.
                 Some(Event::Answered(fetch, result)) => {
-                    if !chat::answered(fetch, &result) {
+                    if !chat::answered(fetch, &result) && !feed_fetch::answered(fetch, &result) {
                         cx.update(|cx| mod_view::answered(fetch, result, cx));
                     }
                 }

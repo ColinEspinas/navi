@@ -664,6 +664,7 @@ dependencies = [
  "getrandom 0.3.4",
  "log",
  "psl",
+ "quick-xml",
  "rusqlite",
  "ruzstd",
  "semver",

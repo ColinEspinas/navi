@@ -12,9 +12,12 @@ use crate::{
     context_menu::{Action, Item},
     sidebar_folders::{FolderAsk, Pinned},
 };
-use browser_core::{FolderId, NEW_FOLDER};
+use browser_core::{Command, FolderId, NEW_FOLDER};
 use fndn::{AlertDialog, TextField};
-use gpui::{App, AppContext as _, Context, Entity, Focusable as _, IntoElement, Window};
+use gpui::{
+    App, AppContext as _, Context, Entity, Focusable as _, IntoElement, ParentElement as _, Window,
+    div,
+};
 
 /// The questions the shell puts to the user about the folders, and about
 /// the name of a tab, which is changed in its row too.
@@ -37,6 +40,9 @@ pub(super) struct FolderQuestions {
     /// The words of the last such question: they stay as they were while
     /// it fades, the folder gone.
     deleting_words: (String, String),
+    /// The live folders: the card that makes or changes one, and what
+    /// keeps them filled.
+    pub(super) live: super::live_folders::LiveFolders,
 }
 
 impl FolderQuestions {
@@ -49,13 +55,17 @@ impl FolderQuestions {
             naming_in_row: std::cell::Cell::new(false),
             deleting: None,
             deleting_words: (String::new(), String::new()),
+            live: super::live_folders::LiveFolders::new(window, cx),
         }
     }
 
     /// Whether a question about the folders is up: it has the keys, and
     /// the pages have no pointer.
     pub(super) fn is_open(&self) -> bool {
-        self.renaming.is_some() || self.naming.is_some() || self.deleting.is_some()
+        self.renaming.is_some()
+            || self.naming.is_some()
+            || self.deleting.is_some()
+            || self.live.is_open()
     }
 
     /// Leaves the name of the folder being renamed as it was.
@@ -72,6 +82,7 @@ impl FolderQuestions {
                 window.focus(&focus, cx);
             }
         }
+        self.live.take_keys(window, cx);
     }
 }
 
@@ -147,6 +158,7 @@ impl Shell {
     ) {
         match action {
             Action::RenameFolder => self.rename_folder(folder, cx),
+            Action::Run(command) => return self.run(command, window, cx),
             Action::DeleteFolder => {
                 let tabs = self.session.shown_space().tabs_in_folder(folder).len();
                 let name = self
@@ -232,7 +244,9 @@ impl Shell {
     /// The questions of the folders, drawn over everything while they are
     /// up and while they fade.
     pub(super) fn folder_dialogs(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        self.deleting_folder_dialog(cx)
+        div()
+            .child(self.deleting_folder_dialog(cx))
+            .child(self.live_folder_card(cx))
     }
 
     /// Whether the folder being renamed or asked about is gone.
@@ -254,6 +268,10 @@ impl Shell {
 fn folder_menu() -> Vec<Vec<Item>> {
     vec![
         vec![Item::new("Rename", Action::RenameFolder)],
+        vec![Item::new(
+            Command::NewLiveFolder.label(),
+            Action::Run(Command::NewLiveFolder),
+        )],
         vec![Item::new("Delete folder", Action::DeleteFolder)],
     ]
 }

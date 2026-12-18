@@ -136,6 +136,7 @@ mod hovering;
 mod importing;
 mod installed_app;
 mod invoking;
+mod live_folders;
 mod logins;
 mod mini;
 mod reader;
@@ -381,6 +382,8 @@ pub enum Intent {
     OpenTabMenu(TabId, Point<Pixels>),
     /// Something about the folders of the pinned tabs.
     Folder(crate::sidebar_folders::FolderAsk),
+    /// Something about the live folders.
+    Live(crate::sidebar_live::LiveAsk),
     /// Mute this tab, or let it be heard again.
     ToggleMuted(TabId),
     /// Have the media of this tab's page play or pause.
@@ -472,6 +475,8 @@ enum About {
     Spaces,
     /// A folder of the pinned tabs.
     Folder(browser_core::FolderId),
+    /// A live folder.
+    LiveFolder(browser_core::session::live_folders::LiveFolderId),
     /// A web panel, by its id in the list.
     WebPanel(u64),
     /// The installed app of the window.
@@ -502,6 +507,7 @@ impl Menu {
             About::Field(_)
             | About::Spaces
             | About::Folder(_)
+            | About::LiveFolder(_)
             | About::WebPanel(_)
             | About::App => None,
         }
@@ -1391,6 +1397,7 @@ impl Shell {
             | Command::RenameSpace
             | Command::DeleteSpace => self.run_on_spaces(command, cx),
             Command::NewFolder => self.new_folder(cx),
+            Command::NewLiveFolder => self.new_live_folder(cx),
             Command::ImportFromBrowser => self.open_import(window, cx),
             Command::ClearBrowsingData => self.open_clearing(),
             Command::ForgetSite => self.ask_to_forget_site_in_view(),
@@ -1561,6 +1568,7 @@ impl Shell {
             }
             Intent::OpenTabMenu(tab, at) => self.open_tab_menu(tab, at),
             Intent::Folder(asked) => return self.on_folder(asked, window, cx),
+            Intent::Live(asked) => return self.on_live(asked, window, cx),
             Intent::TabName(asked) => return self.on_tab_name(asked, window, cx),
             Intent::ToggleMuted(tab) => self.toggle_muted(tab),
             Intent::ControlMedia(tab, control) => self.control_media(tab, control),
@@ -1613,6 +1621,9 @@ impl Shell {
                     }
                     Some((About::Folder(folder), action)) => {
                         return self.take_on_folder(folder, action, window, cx);
+                    }
+                    Some((About::LiveFolder(folder), action)) => {
+                        return self.take_on_live_folder(folder, action, window, cx);
                     }
                     Some((About::WebPanel(panel), action)) => {
                         return self.take_on_web_panel(panel, action, window, cx);
@@ -2533,6 +2544,9 @@ impl Shell {
             About::Field(_) => false,
             About::Spaces | About::App => self.bar.is_some(),
             About::Folder(folder) => self.bar.is_some() || self.session.folder(folder).is_none(),
+            About::LiveFolder(folder) => {
+                self.bar.is_some() || self.session.live_folder(folder).is_none()
+            }
             About::WebPanel(panel) => self.bar.is_some() || self.web_panel_gone(panel, cx),
         });
         if gone {
@@ -3330,6 +3344,8 @@ impl Shell {
             Action::ShareTabAsQrCode => self.share_tab_as_qr_code(tab, cx),
             // Offered by the menu of a folder only.
             Action::RenameFolder | Action::DeleteFolder => {}
+            // Offered by the menu of a live folder only.
+            Action::Live(_) => {}
             Action::AddAsPanel => return self.add_web_panel_of(tab, window, cx),
             Action::InstallAsApp => return self.offer_install(tab, window, cx),
             // Offered by the menu of an app window only.
@@ -4777,10 +4793,12 @@ impl Render for Shell {
         // nor the strip.
         let outline = self.pinned_outline();
         let strip_faces = crate::sidebar_folders::listed(&faces, &outline);
+        let live_folders = self.live_faces(cx);
         let sidebar = frame.sidebar.map(|side| {
             Sidebar::new(faces.clone(), keymap, on_intent.clone())
                 .favorites(favorite_faces.clone())
                 .pinned(outline.clone())
+                .live_folders(live_folders.clone())
                 .media(media_row.clone())
                 .links_over(self.links_over.clone())
                 .spaces(spaces.clone())

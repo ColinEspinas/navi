@@ -177,6 +177,7 @@ fn fate(command: Command, peeking: bool, app: bool) -> Fate {
         | Command::RenameSpace
         | Command::DeleteSpace
         | Command::NewFolder
+        | Command::NewLiveFolder
         | Command::ImportFromBrowser
         | Command::ClearBrowsingData
         | Command::ShowApps

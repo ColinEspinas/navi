@@ -107,6 +107,28 @@ choices of its panel. Telling a page's language reads its `lang` and a
 few thousand characters of its text, in the page, and decides in the
 browser: nothing is sent for it either.
 
+## Live folders
+
+A live folder fetches the feed it was made from, and nothing else of the
+site but its icon. When a folder is made, the address typed is fetched;
+if it is a page, the feeds its head names are fetched in turn, three at
+most, until one is a feed. After that, the feed alone: a few seconds after
+a window opens if it is due, then every 15 min, 30 min, 1 h or 6 h as the
+folder says, and when the user asks for a refresh. The feeds are fetched
+one after another, a second apart. Each request is a GET sent once, with
+no cookie and no stored credential, none kept from the answer, through
+the engine's network stack and the system's proxy; it carries an `Accept`
+naming feed types and, from the second fetch, the `If-None-Match` and
+`If-Modified-Since` the server gave, so a feed that did not change is not
+sent again. Redirects are followed five times at most, to HTTP or HTTPS
+addresses only, and an answer is read up to 4 MiB. The icon of the feed's
+site is the one its pages gave, or else its `/favicon.ico`, fetched once a
+run the same way, asking for an image, and kept in memory only. The site
+learns that someone at that address reads its feed, as from any feed
+reader. The folders, their feeds, the posts listed and which were read are
+kept in the profile's `session.json`, with the space; a private window has
+no live folder and fetches nothing for one.
+
 ## What sites store, and where
 
 Every page keeps what sites store (cookies, local storage, IndexedDB, the

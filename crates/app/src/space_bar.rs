@@ -361,7 +361,12 @@ pub fn menu(spaces: &Spaces) -> Vec<Vec<Item>> {
         Item::new(command.label(), Action::Run(command)).enabled(can)
     })
     .collect();
-    vec![go, change]
+    // What the space holds that the user makes from here.
+    let make = [Command::NewFolder, Command::NewLiveFolder]
+        .into_iter()
+        .map(|command| Item::new(command.label(), Action::Run(command)))
+        .collect();
+    vec![go, change, make]
 }
 
 /// The mark of the space shown, as a button that opens the menu of the
