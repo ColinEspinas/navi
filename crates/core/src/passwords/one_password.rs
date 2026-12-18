@@ -1,11 +1,19 @@
-//! 1Password, through its tool `op` and the 1Password app.
+//! 1Password, through its tool `op`.
 //!
-//! The tool goes through the app the user has: with "Integrate with
-//! 1Password CLI" on, in the app's Developer settings, the app asks the user
-//! to approve the browser (Windows Hello, Touch ID or the system's
-//! password) the first time the browser runs the tool, and again once ten
-//! minutes went by without it running. The browser never sees an account's
-//! password and keeps nothing of the app's approval.
+//! The tool reaches an account one of two ways. With "Integrate with
+//! 1Password CLI" on, in the 1Password app's Developer settings, it goes
+//! through the app, which asks the user to approve the browser (Windows
+//! Hello, Touch ID or the system's password) the first time the browser
+//! runs the tool, and again once ten minutes went by without it running:
+//! the browser never sees the account's password. Otherwise the user signs
+//! in in the browser, with the account's sign-in address, email, Secret Key
+//! and password, and a code when the account asks for one: `op account add
+//! --address A --email E --signin --raw` the first time, `op signin
+//! --account A --raw` after. The tool asks for each on its error output,
+//! and is answered on its input (see [`super::sign_in`]). It gives a
+//! session token, which the browser keeps in memory alone and gives to each
+//! run in the `OP_SESSION` variable of its environment; it expires after
+//! thirty minutes without a run, and the user signs in again.
 //!
 //! The browser works in one account the user chose, by its id, and saves
 //! new logins in one vault of it they chose. It lists the logins of the
@@ -30,12 +38,17 @@ use super::{
         self, Command, Entry, Manager, ManagerId, NewLogin, Problem, Revealed, Runner, Vault,
         Whole, first_line,
     },
+    sign_in::{Code, Known, Prompt, SignIn, waiting_line},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
 const ID: ManagerId = ManagerId::OnePassword;
+/// The variable of the tool's environment that holds the session token.
+const SESSION: &str = "OP_SESSION";
+/// Where most accounts sign in.
+pub const DEFAULT_ADDRESS: &str = "my.1password.com";
 
 /// An account of the 1Password app.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,23 +60,95 @@ pub struct Account {
     pub address: String,
 }
 
-/// 1Password, in the account `account`, saving in the vault `vault`.
+/// 1Password, in the account `account`, saving in the vault `vault`, with
+/// the session the user signed in to, unless the app approves each run.
 pub struct OnePassword {
     runner: Arc<dyn Runner>,
     account: String,
     vault: String,
+    session: Option<Arc<Secret>>,
 }
 
 impl OnePassword {
-    pub fn new(runner: Arc<dyn Runner>, account: &str, vault: &str) -> Self {
+    pub fn new(
+        runner: Arc<dyn Runner>,
+        account: &str,
+        vault: &str,
+        session: Option<Arc<Secret>>,
+    ) -> Self {
         Self {
             runner,
             account: account.to_string(),
             vault: vault.to_string(),
+            session,
         }
     }
 
-    /// The accounts of the 1Password app.
+    /// Starts adding the account the user typed to the tool, and signing in
+    /// to it: [`SignIn::go_on`] goes on until the tool asks for something
+    /// the user did not type, a code, or is done.
+    pub fn add_account(
+        runner: &dyn Runner,
+        address: &str,
+        email: &str,
+        secret_key: Secret,
+        password: Secret,
+    ) -> Result<SignIn, Problem> {
+        let address = sign_in_address(address)
+            .ok_or_else(|| Problem::Refused("Enter your sign-in address.".into()))?;
+        let email = email.trim();
+        if email.is_empty()
+            || email.starts_with('-')
+            || !email.contains('@')
+            || email.chars().any(char::is_whitespace)
+        {
+            return Err(Problem::Refused("Enter the email of your account.".into()));
+        }
+        if secret_key.is_empty() {
+            return Err(Problem::Refused("Enter your Secret Key.".into()));
+        }
+        let command = Command::new([
+            "account",
+            "add",
+            "--address",
+            address.as_str(),
+            "--email",
+            email,
+            "--signin",
+            "--raw",
+        ]);
+        let known = Known {
+            email: Some(email.to_string()),
+            address: Some(address.clone()),
+            secret_key: Some(secret_key),
+            password: Some(password),
+        };
+        SignIn::start(runner, ID, command, prompt, problem, known)
+    }
+
+    /// Starts signing in to `account`, which the tool knows. Through the
+    /// app, it waits for the user to approve; otherwise the password is
+    /// asked.
+    pub fn sign_in(runner: &dyn Runner, account: &str) -> Result<SignIn, Problem> {
+        let account = checked(account)?;
+        let command = Command::new(["signin", "--account", account, "--raw"]);
+        SignIn::start(runner, ID, command, prompt, problem, Known::default())
+    }
+
+    /// A run of the tool with `arguments`, given the session.
+    fn command<'a>(
+        session: Option<&Arc<Secret>>,
+        arguments: impl IntoIterator<Item = &'a str>,
+    ) -> Command {
+        let command = Command::new(arguments);
+        match session {
+            Some(session) => command.env(SESSION, Secret::clone(session)),
+            None => command,
+        }
+    }
+
+    /// The accounts the tool knows: those of the 1Password app, and those
+    /// added to the tool itself.
     pub fn accounts(runner: &dyn Runner) -> Result<Vec<Account>, Problem> {
         #[derive(Deserialize)]
         struct Listed {
@@ -93,7 +178,11 @@ impl OnePassword {
 
     /// The vaults of `account`. The app asks the user to approve the
     /// browser, if it has not yet.
-    pub fn vaults(runner: &dyn Runner, account: &str) -> Result<Vec<Vault>, Problem> {
+    pub fn vaults(
+        runner: &dyn Runner,
+        account: &str,
+        session: Option<&Arc<Secret>>,
+    ) -> Result<Vec<Vault>, Problem> {
         #[derive(Deserialize)]
         struct Listed {
             id: String,
@@ -104,7 +193,10 @@ impl OnePassword {
         let answer = manager::run(
             runner,
             ID,
-            Command::new(["vault", "list", "--account", account, "--format", "json"]),
+            Self::command(
+                session,
+                ["vault", "list", "--account", account, "--format", "json"],
+            ),
             problem,
         )?;
         let listed: Vec<Listed> = manager::read(&answer, "op vault list")?;
@@ -123,7 +215,10 @@ impl OnePassword {
         let id = checked(&entry.id)?;
         let vault = checked(entry.vault.as_ref().map_or("", |vault| vault.id.as_str()))?;
         let account = checked(&self.account)?;
-        let command = Command::new(["item", "get", id, "--vault", vault, "--account", account]);
+        let command = Self::command(
+            self.session.as_ref(),
+            ["item", "get", id, "--vault", vault, "--account", account],
+        );
         let command = options
             .iter()
             .fold(command, |command, option| command.arg(*option));
@@ -141,16 +236,19 @@ impl Manager for OnePassword {
         let answer = manager::run(
             self.runner.as_ref(),
             ID,
-            Command::new([
-                "item",
-                "list",
-                "--categories",
-                "Login",
-                "--account",
-                account,
-                "--format",
-                "json",
-            ]),
+            Self::command(
+                self.session.as_ref(),
+                [
+                    "item",
+                    "list",
+                    "--categories",
+                    "Login",
+                    "--account",
+                    account,
+                    "--format",
+                    "json",
+                ],
+            ),
             problem,
         )?;
         entries(&answer)
@@ -193,17 +291,20 @@ impl Manager for OnePassword {
         let answer = manager::run(
             self.runner.as_ref(),
             ID,
-            Command::new([
-                "item",
-                "create",
-                "--account",
-                account,
-                "--vault",
-                vault,
-                "--format",
-                "json",
-                "-",
-            ])
+            Self::command(
+                self.session.as_ref(),
+                [
+                    "item",
+                    "create",
+                    "--account",
+                    account,
+                    "--vault",
+                    vault,
+                    "--format",
+                    "json",
+                    "-",
+                ],
+            )
             .input(manager::json(&item.0)?),
             problem,
         )?;
@@ -258,17 +359,20 @@ impl Manager for OnePassword {
         manager::run(
             self.runner.as_ref(),
             ID,
-            Command::new([
-                "item",
-                "edit",
-                id,
-                "--vault",
-                vault,
-                "--account",
-                account,
-                "--format",
-                "json",
-            ])
+            Self::command(
+                self.session.as_ref(),
+                [
+                    "item",
+                    "edit",
+                    id,
+                    "--vault",
+                    vault,
+                    "--account",
+                    account,
+                    "--format",
+                    "json",
+                ],
+            )
             .input(manager::json(&item.0)?),
             problem,
         )?;
@@ -303,12 +407,68 @@ fn checked(id: &str) -> Result<&str, Problem> {
     }
 }
 
+/// `address` as the tool takes it: a host name, without a scheme or a
+/// path. `None` when it is not one.
+fn sign_in_address(address: &str) -> Option<String> {
+    let address = address.trim();
+    let address = address
+        .strip_prefix("https://")
+        .or_else(|| address.strip_prefix("http://"))
+        .unwrap_or(address);
+    let address = address.trim_end_matches('/').to_lowercase();
+    let host = !address.is_empty()
+        && address.len() <= 253
+        && address.contains('.')
+        && !address.starts_with(['-', '.'])
+        && address
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-');
+    host.then_some(address)
+}
+
+/// The question `op` stopped at, as it words it. Its words are not
+/// documented: they are read by what each question has to name.
+fn prompt(heard: &str) -> Option<Prompt> {
+    let line = waiting_line(heard)?.to_lowercase();
+    let names = |words: &[&str]| words.iter().any(|word| line.contains(word));
+    Some(if names(&["secret key"]) {
+        Prompt::SecretKey
+    } else if names(&["code", "one-time", "otp", "authenticat"]) {
+        Prompt::Code(Code::TwoStep)
+    } else if names(&["password"]) {
+        Prompt::Password
+    } else if names(&["email"]) {
+        Prompt::Email
+    } else if names(&["address"]) {
+        Prompt::Address
+    } else {
+        return None;
+    })
+}
+
 /// What went wrong, as `op` said it. Its messages are not documented: what
 /// is read here is what its versions say, and anything else is shown.
 fn problem(said: &str) -> Problem {
     let lower = said.to_lowercase();
     let says = |words: &[&str]| words.iter().any(|word| lower.contains(word));
-    if says(&[
+    if says(&["secret key"]) && says(&["invalid", "incorrect", "malformed", "wrong"]) {
+        Problem::Refused("Check your Secret Key and try again.".into())
+    } else if says(&[
+        "incorrect password",
+        "invalid password",
+        "wrong password",
+        "password is incorrect",
+    ]) {
+        Problem::WrongPassword
+    } else if says(&[
+        "invalid code",
+        "incorrect code",
+        "code is invalid",
+        "code is incorrect",
+        "invalid one-time",
+    ]) {
+        Problem::WrongCode
+    } else if says(&[
         "no accounts configured",
         "no account found",
         "account not found",
@@ -468,7 +628,10 @@ fn has_passkey(item: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::passwords::manager::fake::Fake;
+    use crate::passwords::{
+        manager::fake::{Fake, Step},
+        sign_in::{Progress, Question},
+    };
 
     const LIST: &str = r#"[
       {"id":"abcdefghijklmnopqrstuvwxyz","title":"Example","version":2,
@@ -493,7 +656,7 @@ mod tests {
     fn manager(fake: Fake) -> (OnePassword, Arc<Fake>) {
         let fake = Arc::new(fake);
         (
-            OnePassword::new(fake.clone(), "ACCOUNT1", "v1private"),
+            OnePassword::new(fake.clone(), "ACCOUNT1", "v1private", None),
             fake,
         )
     }
@@ -709,10 +872,10 @@ mod tests {
                 address: "my.1password.com".into()
             }]
         );
-        let vaults = OnePassword::vaults(&fake, "ACCOUNT1").expect("vaults");
+        let vaults = OnePassword::vaults(&fake, "ACCOUNT1", None).expect("vaults");
         assert_eq!(vaults.len(), 2);
         assert_eq!(fake.asked()[1].arguments[3], "ACCOUNT1");
-        assert!(OnePassword::vaults(&fake, "a b").is_err());
+        assert!(OnePassword::vaults(&fake, "a b", None).is_err());
     }
 
     #[test]
@@ -724,6 +887,94 @@ mod tests {
             Some(
                 "https://start.1password.com/open/i?a=ACCOUNT1&v=v1private&i=abcdefghijklmnopqrstuvwxyz"
             )
+        );
+    }
+
+    #[test]
+    fn an_account_is_added_with_what_the_user_typed_on_the_input() {
+        let fake = Fake::default().talk(
+            &["account", "add"],
+            &[
+                Step::Say("Enter your Secret Key: "),
+                Step::Read,
+                Step::Say("Enter the password for ada@example.com at my.1password.com: "),
+                Step::Read,
+                Step::Say("Enter your six-digit authentication code: "),
+                Step::Read,
+                Step::End {
+                    success: true,
+                    stdout: "TOKEN\n",
+                    stderr: "",
+                },
+            ],
+        );
+        let progress = OnePassword::add_account(
+            &fake,
+            " https://My.1Password.com/ ",
+            "ada@example.com",
+            "A3-SECRET".into(),
+            "pass word".into(),
+        )
+        .and_then(SignIn::go_on);
+        let Ok(Progress::Asks(sign_in, Question::Code(Code::TwoStep))) = progress else {
+            panic!("the code is asked: {progress:?}");
+        };
+        let Ok(Progress::Done(Some(session))) = sign_in.answer("123456".into()) else {
+            panic!("signed in");
+        };
+        assert_eq!(session.expose(), "TOKEN");
+        assert_eq!(
+            fake.asked()[0].arguments,
+            [
+                "account",
+                "add",
+                "--address",
+                "my.1password.com",
+                "--email",
+                "ada@example.com",
+                "--signin",
+                "--raw"
+            ]
+        );
+        assert_eq!(fake.answers(), ["A3-SECRET", "pass word", "123456"]);
+        assert!(!fake.all_arguments().contains("A3-SECRET"));
+        assert!(
+            OnePassword::add_account(
+                &fake,
+                "my.1password.com/--x y",
+                "a@b.c",
+                "k".into(),
+                "p".into()
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn signing_in_through_the_app_gives_no_session_and_otherwise_one_kept_for_each_run() {
+        let fake = Fake::default().talk(
+            &["signin"],
+            &[Step::End {
+                success: true,
+                stdout: "",
+                stderr: "",
+            }],
+        );
+        assert!(matches!(
+            OnePassword::sign_in(&fake, "ACCOUNT1").and_then(SignIn::go_on),
+            Ok(Progress::Done(None))
+        ));
+        assert_eq!(
+            fake.asked()[0].arguments,
+            ["signin", "--account", "ACCOUNT1", "--raw"]
+        );
+        let fake = Arc::new(Fake::default().answer(&["item", "list"], LIST));
+        let session = Some(Arc::new(Secret::new("TOKEN")));
+        let op = OnePassword::new(fake.clone(), "ACCOUNT1", "v1private", session);
+        op.list().expect("listed");
+        assert_eq!(
+            fake.asked()[0].environment,
+            [("OP_SESSION".to_string(), "TOKEN".to_string())]
         );
     }
 

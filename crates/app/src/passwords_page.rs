@@ -6,30 +6,34 @@
 //!
 //! The page shows no password and changes none: that is the manager's.
 //! Opening the page asks nothing of 1Password, whose app would ask the user
-//! to approve the browser: the user unlocks it with a button.
+//! to approve the browser: the user unlocks it with a button. Connecting a
+//! manager, signing in to it and unlocking it happen in a dialog (see
+//! [`connecting`]).
 //!
 //! The page outlives the tab it is shown in: the shell starts it over when
 //! it is opened anew.
 
+mod connecting;
+
 use crate::{
     built_in_page::{self, card},
-    passwords::{self, LegacyState, Loading, Passwords, State},
+    passwords::{self, LegacyState, Passwords, State},
     setting_row::SettingRow,
     shell::{Intent, IntentHandler},
 };
 use browser_core::{
     Settings,
     passwords::{
-        LoginOrigin, Secret,
+        LoginOrigin,
         legacy::Unreadable,
         manager::{Entry, ManagerId, Problem},
     },
-    settings::OnePasswordPlace,
 };
+use connecting::{Connecting, ConnectingEvent};
 use fndn::{
     ActiveTheme as _, AlertDialog, Button, ButtonSize, ButtonVariant, Card, CardBody, EmptyState,
-    EmptyStateSize, Icon, IconName, InputGroup, PageHeader, PasswordInput, Select, Shape, Spinner,
-    Switch, TextField, TextFieldEvent, tokens,
+    EmptyStateSize, Icon, IconName, InputGroup, PageHeader, Shape, Spinner, Switch, TextField,
+    TextFieldEvent, tokens,
 };
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Entity, FontWeight,
@@ -43,13 +47,6 @@ const ROW_HEIGHT: f32 = 35.;
 const SITE_ICON: f32 = 16.;
 /// The most logins the list shows at once: a search finds the rest.
 const SHOWN_AT_MOST: usize = 200;
-/// The width of the 1Password pickers and of the fields of Bitwarden.
-const PICKER_WIDTH: f32 = 220.;
-
-/// Where 1Password's tool and its setup are documented.
-const ONE_PASSWORD_SETUP: &str = "https://developer.1password.com/docs/cli/get-started/";
-/// Where Bitwarden's tool is documented.
-const BITWARDEN_SETUP: &str = "https://bitwarden.com/help/cli/";
 
 /// What the user is asked to confirm.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,25 +57,16 @@ enum Confirm {
     DeleteCopies,
 }
 
-/// The user is choosing where the browser works in 1Password.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct Picking {
-    account: usize,
-    vault: usize,
-}
-
 pub struct PasswordsPage {
     passwords: Entity<Passwords>,
     /// The settings, as the page was last drawn with them.
     settings: Settings,
     on_intent: Option<IntentHandler>,
     search: Entity<TextField>,
-    /// Bitwarden's email and master password, as the user types them.
-    email: Entity<TextField>,
-    master_password: Entity<TextField>,
-    picking: Option<Picking>,
+    /// The dialog that connects a manager, or unlocks it.
+    connecting: Entity<Connecting>,
     confirming: Option<Confirm>,
-    /// Bitwarden was checked since the page was opened.
+    /// The managers were checked since the page was opened.
     checked: bool,
 }
 
@@ -89,21 +77,16 @@ impl PasswordsPage {
             TextFieldEvent::Changed => cx.notify(),
         })
         .detach();
-        let email = cx.new(|cx| TextField::new(window, cx).placeholder("Email"));
-        let master_password = cx.new(|cx| {
-            TextField::new(window, cx)
-                .placeholder("Master password")
-                .masked(true)
-        });
+        let connecting = cx.new(|cx| Connecting::new(passwords.clone(), window, cx));
+        cx.subscribe_in(&connecting, window, Self::connecting_said)
+            .detach();
         cx.observe(&passwords, |_, _, cx| cx.notify()).detach();
         Self {
             passwords,
             settings: Settings::default(),
             on_intent: None,
             search,
-            email,
-            master_password,
-            picking: None,
+            connecting,
             confirming: None,
             checked: false,
         }
@@ -120,12 +103,11 @@ impl PasswordsPage {
 
     /// Starts over, for a page opened anew.
     pub fn reset(&mut self, cx: &mut Context<Self>) {
-        self.picking = None;
         self.confirming = None;
         self.checked = false;
         self.search.update(cx, |search, cx| search.set_text("", cx));
-        self.master_password
-            .update(cx, |field, cx| field.set_text("", cx));
+        self.connecting
+            .update(cx, |connecting, cx| connecting.close(cx));
         cx.notify();
     }
 
@@ -139,6 +121,34 @@ impl PasswordsPage {
         let mut changed = self.settings.clone();
         edit(&mut changed);
         self.intend(Intent::ChangeSettings(changed), window, cx);
+    }
+
+    /// The dialog connected a manager, or asks for a tab.
+    fn connecting_said(
+        &mut self,
+        _: &Entity<Connecting>,
+        event: &ConnectingEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            ConnectingEvent::Connected(ManagerId::Bitwarden, _) => self.change_settings(
+                |settings| settings.password_managers.bitwarden = true,
+                window,
+                cx,
+            ),
+            ConnectingEvent::Connected(ManagerId::OnePassword, place) => {
+                let place = place.clone();
+                self.change_settings(
+                    |settings| settings.password_managers.one_password = place,
+                    window,
+                    cx,
+                );
+            }
+            ConnectingEvent::Open(link) => {
+                self.intend(Intent::OpenInNewTab(link.clone()), window, cx)
+            }
+        }
     }
 
     /// A handler of a press that changes the page.
@@ -159,402 +169,116 @@ impl PasswordsPage {
         }
     }
 
-    /// Takes the master password the user typed, and clears the field.
-    fn take_master_password(&mut self, cx: &mut Context<Self>) -> Secret {
-        let password = Secret::new(self.master_password.read(cx).text());
-        self.master_password
-            .update(cx, |field, cx| field.set_text("", cx));
-        password
+    /// Opens the dialog that connects `id`, or unlocks it.
+    fn connect(&mut self, id: ManagerId, cx: &mut Context<Self>) {
+        self.connecting
+            .update(cx, |connecting, cx| connecting.open(id, cx));
     }
 
-    fn unlock_bitwarden(&mut self, sign_in: bool, cx: &mut Context<Self>) {
-        let password = self.take_master_password(cx);
-        if password.is_empty() {
-            return;
-        }
-        let email = sign_in.then(|| self.email.read(cx).text().trim().to_string());
-        self.passwords.update(cx, |passwords, cx| {
-            passwords.unlock_bitwarden(email, password, cx)
-        });
-    }
-
-    /// Starts choosing an account and a vault of 1Password.
-    fn pick_one_password(&mut self, cx: &mut Context<Self>) {
-        self.picking = Some(Picking::default());
-        self.passwords
-            .update(cx, |passwords, cx| passwords.load_accounts(cx));
-        cx.notify();
-    }
-
-    /// The account of 1Password picked, and loads its vaults.
-    fn pick_account(&mut self, account: usize, cx: &mut Context<Self>) {
-        self.picking = Some(Picking { account, vault: 0 });
-        let id = match self.passwords.read(cx).accounts() {
-            Loading::Ready(accounts) => accounts.get(account).map(|account| account.id.clone()),
-            _ => None,
-        };
-        if let Some(id) = id {
-            self.passwords
-                .update(cx, |passwords, cx| passwords.load_vaults(&id, cx));
-        }
-        cx.notify();
-    }
-
-    /// Where the user picked to work in 1Password, once it is known.
-    fn picked(&self, cx: &App) -> Option<OnePasswordPlace> {
-        let picking = self.picking?;
-        let passwords = self.passwords.read(cx);
-        let Loading::Ready(accounts) = passwords.accounts() else {
-            return None;
-        };
-        let account = accounts.get(picking.account)?;
-        let Loading::Ready(vaults) = passwords.vaults(&account.id) else {
-            return None;
-        };
-        let vault = vaults.get(picking.vault)?;
-        Some(OnePasswordPlace {
-            account: account.id.clone(),
-            vault: vault.id.clone(),
-        })
-    }
-
-    /// The row of 1Password, and what goes under it.
-    fn one_password(&self, view: &WeakEntity<Self>, cx: &App) -> Vec<SettingRow> {
-        let id = ManagerId::OnePassword;
+    /// The row of the manager `id`, and the steps to set it up under it
+    /// when its tool is missing.
+    fn manager(&self, id: ManagerId, view: &WeakEntity<Self>, cx: &App) -> Vec<SettingRow> {
+        let name = id.name();
         let passwords = self.passwords.read(cx);
         let side = passwords.side(id);
+        let pitch = format!("Fill and save logins from {name}.");
+        let button = |label: &'static str, act: fn(&mut Self, ManagerId, &mut Context<Self>)| {
+            small_button((label, id as usize), label)
+                .on_click(Self::on(view, move |view, _, cx| act(view, id, cx)))
+                .into_any_element()
+        };
+        let connect = |view: &mut Self, id, cx: &mut Context<Self>| view.connect(id, cx);
+        let ask = |view: &mut Self, id, cx: &mut Context<Self>| {
+            view.passwords
+                .update(cx, |passwords, cx| passwords.ask(id, cx));
+        };
         if !passwords.is_connected(id) {
-            let Some(picking) = self.picking else {
-                return vec![SettingRow::new(
-                    id.name(),
-                    "Fill and save logins from 1Password.",
-                    small_button("connect-1password", "Connect")
-                        .on_click(Self::on(view, |view, _, cx| view.pick_one_password(cx))),
-                )];
-            };
-            return self.one_password_picker(picking, view, cx);
+            if passwords.installed(id) == Some(false) {
+                return vec![
+                    SettingRow::new(name, pitch, div())
+                        .problem(Some(passwords::told(id, &Problem::NotInstalled))),
+                    setup(id, view),
+                ];
+            }
+            return vec![SettingRow::new(name, pitch, button("Connect", connect))];
         }
-        let destination = passwords.destination(id);
-        let (hint, problem, action): (String, Option<String>, Option<AnyElement>) =
-            match &side.state {
-                State::Off => (String::new(), None, None),
-                State::Waiting => (
-                    "Connected. Unlock to see your logins.".into(),
-                    None,
-                    Some(
-                        small_button("unlock-1password", "Unlock")
-                            .on_click(Self::on(view, move |view, _, cx| {
-                                view.passwords
-                                    .update(cx, |passwords, cx| passwords.ask(id, cx));
-                            }))
-                            .into_any_element(),
-                    ),
-                ),
-                State::Busy => (
-                    "Waiting for 1Password…".into(),
-                    None,
-                    Some(spinner("1password-busy")),
-                ),
-                State::Ready => (
-                    format!("{} · saves to {destination}", logins(side.entries.len())),
-                    None,
-                    None,
-                ),
-                State::Problem(problem @ (Problem::NotInstalled | Problem::NotSetUp)) => (
-                    "Fill and save logins from 1Password.".into(),
-                    Some(passwords::told(id, problem)),
-                    None,
-                ),
-                State::Problem(problem) => (
-                    "Connected".into(),
-                    Some(passwords::told(id, problem)),
-                    Some(
-                        small_button(
-                            "retry-1password",
-                            if *problem == Problem::Locked {
-                                "Unlock"
-                            } else {
-                                "Retry"
-                            },
-                        )
-                        .on_click(Self::on(view, move |view, _, cx| {
-                            view.passwords
-                                .update(cx, |passwords, cx| passwords.ask(id, cx));
-                        }))
-                        .into_any_element(),
-                    ),
-                ),
-            };
-        let disconnect = small_button("disconnect-1password", "Disconnect")
+        let disconnect = small_button(("disconnect", id as usize), "Disconnect")
             .variant(ButtonVariant::Ghost)
-            .on_click(Self::on(view, |view, window, cx| {
+            .on_click(Self::on(view, move |view, window, cx| {
                 view.change_settings(
-                    |settings| settings.password_managers.one_password = None,
+                    |settings| match id {
+                        ManagerId::OnePassword => settings.password_managers.one_password = None,
+                        ManagerId::Bitwarden => settings.password_managers.bitwarden = false,
+                    },
                     window,
                     cx,
                 );
             }));
-        let mut rows = vec![
-            SettingRow::new(id.name(), hint, controls(action, disconnect)).problem(problem.clone()),
-        ];
-        if let State::Problem(Problem::NotInstalled | Problem::NotSetUp) = &side.state {
+        let account = match id {
+            ManagerId::Bitwarden => passwords
+                .bitwarden_account()
+                .and_then(|account| account.email.clone()),
+            ManagerId::OnePassword => None,
+        };
+        let with_account = |what: String| match &account {
+            Some(email) => format!("{what} · {email}"),
+            None => what,
+        };
+        let (hint, problem, action) = match &side.state {
+            State::Off | State::Waiting => (
+                "Connected. Unlock to see your logins.".to_string(),
+                None,
+                Some(button("Unlock", connect)),
+            ),
+            State::Busy => (
+                format!("Waiting for {name}…"),
+                None,
+                Some(spinner(("manager-busy", id as usize))),
+            ),
+            State::Ready => {
+                let hint = match id {
+                    ManagerId::OnePassword => format!(
+                        "{} · saves to {}",
+                        logins(side.entries.len()),
+                        passwords.destination(id)
+                    ),
+                    ManagerId::Bitwarden => with_account(logins(side.entries.len())),
+                };
+                let lock = (id == ManagerId::Bitwarden).then(|| {
+                    button("Lock", |view, _, cx| {
+                        view.passwords
+                            .update(cx, |passwords, cx| passwords.lock_bitwarden(cx));
+                    })
+                });
+                (hint, None, lock)
+            }
+            State::Problem(Problem::Locked) => (
+                with_account("Locked".into()),
+                None,
+                Some(button("Unlock", connect)),
+            ),
+            State::Problem(problem @ (Problem::SignedOut | Problem::NotSetUp)) => (
+                "Connected".into(),
+                Some(passwords::told(id, problem)),
+                Some(button("Sign in", connect)),
+            ),
+            State::Problem(Problem::NotInstalled) => (
+                pitch,
+                Some(passwords::told(id, &Problem::NotInstalled)),
+                None,
+            ),
+            State::Problem(problem) => (
+                "Connected".into(),
+                Some(passwords::told(id, problem)),
+                Some(button("Retry", ask)),
+            ),
+        };
+        let mut rows =
+            vec![SettingRow::new(name, hint, controls(action, disconnect)).problem(problem)];
+        if side.state == State::Problem(Problem::NotInstalled) {
             rows.push(setup(id, view));
         }
         rows
-    }
-
-    /// The pickers of 1Password's account and vault, or what stands in
-    /// their place.
-    fn one_password_picker(
-        &self,
-        picking: Picking,
-        view: &WeakEntity<Self>,
-        cx: &App,
-    ) -> Vec<SettingRow> {
-        let id = ManagerId::OnePassword;
-        let passwords = self.passwords.read(cx);
-        let cancel = small_button("cancel-1password", "Cancel")
-            .variant(ButtonVariant::Ghost)
-            .on_click(Self::on(view, |view, _, cx| {
-                view.picking = None;
-                cx.notify();
-            }));
-        let accounts = match passwords.accounts() {
-            Loading::NotAsked | Loading::Asking => {
-                return vec![SettingRow::new(
-                    id.name(),
-                    "Looking for 1Password…",
-                    controls(Some(spinner("1password-accounts")), cancel),
-                )];
-            }
-            Loading::Failed(problem) => {
-                let retry = small_button("retry-1password-accounts", "Retry")
-                    .on_click(Self::on(view, |view, _, cx| view.pick_one_password(cx)));
-                let set_up = matches!(problem, Problem::NotInstalled | Problem::NotSetUp);
-                let mut rows = vec![
-                    SettingRow::new(
-                        id.name(),
-                        "Fill and save logins from 1Password.",
-                        controls((!set_up).then(|| retry.into_any_element()), cancel),
-                    )
-                    .problem(Some(passwords::told(id, problem))),
-                ];
-                if set_up {
-                    rows.push(setup(id, view));
-                }
-                return rows;
-            }
-            Loading::Ready(accounts) => accounts,
-        };
-        let account = accounts.get(picking.account);
-        let account_select = accounts.iter().fold(
-            Select::new("1password-account", picking.account, px(PICKER_WIDTH)),
-            |select, account| select.option(account.email.clone()),
-        );
-        let account_select = {
-            let view = view.clone();
-            account_select.on_change(move |index, _, cx| {
-                let _ = view.update(cx, |view, cx| view.pick_account(index, cx));
-            })
-        };
-        let vaults = account.map(|account| passwords.vaults(&account.id));
-        let vault_control: AnyElement = match vaults {
-            None | Some(Loading::NotAsked) => small_button("load-vaults", "Choose a vault")
-                .on_click(Self::on(view, move |view, _, cx| {
-                    view.pick_account(picking.account, cx)
-                }))
-                .into_any_element(),
-            Some(Loading::Asking) => spinner("1password-vaults"),
-            Some(Loading::Failed(problem)) => div()
-                .text_size(px(tokens::TEXT_SM))
-                .text_color(cx.theme().colors().red)
-                .child(passwords::told(id, problem))
-                .into_any_element(),
-            Some(Loading::Ready(vaults)) => {
-                let view = view.clone();
-                vaults
-                    .iter()
-                    .fold(
-                        Select::new("1password-vault", picking.vault, px(PICKER_WIDTH)),
-                        |select, vault| select.option(vault.name.clone()),
-                    )
-                    .on_change(move |index, _, cx| {
-                        let _ = view.update(cx, |view, cx| {
-                            if let Some(picking) = &mut view.picking {
-                                picking.vault = index;
-                            }
-                            cx.notify();
-                        });
-                    })
-                    .into_any_element()
-            }
-        };
-        let picked = self.picked(cx);
-        let connect = small_button("connect-1password-vault", "Connect")
-            .variant(ButtonVariant::Primary)
-            .disabled(picked.is_none())
-            .on_click(Self::on(view, move |view, window, cx| {
-                let Some(place) = view.picked(cx) else {
-                    return;
-                };
-                view.picking = None;
-                view.change_settings(
-                    |settings| settings.password_managers.one_password = Some(place),
-                    window,
-                    cx,
-                );
-            }));
-        vec![
-            SettingRow::new(
-                id.name(),
-                "Choose the account to use.",
-                account_select.into_any_element(),
-            ),
-            SettingRow::new("Vault", "New logins are saved here.", vault_control),
-            SettingRow::named("", controls(Some(cancel.into_any_element()), connect)),
-        ]
-    }
-
-    /// The row of Bitwarden, and what goes under it.
-    fn bitwarden(&self, view: &WeakEntity<Self>, cx: &App) -> Vec<SettingRow> {
-        let id = ManagerId::Bitwarden;
-        let passwords = self.passwords.read(cx);
-        let side = passwords.side(id);
-        let connect = |connected: bool| {
-            Self::on(view, move |view, window, cx| {
-                view.change_settings(
-                    |settings| settings.password_managers.bitwarden = connected,
-                    window,
-                    cx,
-                );
-            })
-        };
-        if !passwords.is_connected(id) {
-            return vec![SettingRow::new(
-                id.name(),
-                "Fill and save logins from Bitwarden.",
-                small_button("connect-bitwarden", "Connect").on_click(connect(true)),
-            )];
-        }
-        let account = passwords
-            .bitwarden_account()
-            .and_then(|account| account.email.clone());
-        let disconnect = small_button("disconnect-bitwarden", "Disconnect")
-            .variant(ButtonVariant::Ghost)
-            .on_click(connect(false));
-        let retry = || {
-            small_button("retry-bitwarden", "Retry")
-                .on_click(Self::on(view, move |view, _, cx| {
-                    view.passwords
-                        .update(cx, |passwords, cx| passwords.ask(id, cx));
-                }))
-                .into_any_element()
-        };
-        let signed_in_as = |what: &str| match &account {
-            Some(email) => format!("{what} · {email}"),
-            None => what.to_string(),
-        };
-        let mut rows = Vec::new();
-        match &side.state {
-            State::Off => {}
-            State::Waiting | State::Busy => rows.push(SettingRow::new(
-                id.name(),
-                "Waiting for Bitwarden…",
-                controls(Some(spinner("bitwarden-busy")), disconnect),
-            )),
-            State::Ready => {
-                let lock = small_button("lock-bitwarden", "Lock").on_click(Self::on(
-                    view,
-                    |view, _, cx| {
-                        view.passwords
-                            .update(cx, |passwords, cx| passwords.lock_bitwarden(cx));
-                    },
-                ));
-                rows.push(SettingRow::new(
-                    id.name(),
-                    signed_in_as(&logins(side.entries.len())),
-                    controls(Some(lock.into_any_element()), disconnect),
-                ));
-            }
-            State::Problem(problem @ (Problem::Locked | Problem::WrongPassword)) => {
-                rows.push(
-                    SettingRow::new(id.name(), signed_in_as("Locked"), disconnect).problem(
-                        (*problem == Problem::WrongPassword).then(|| passwords::told(id, problem)),
-                    ),
-                );
-                rows.push(self.master_password_row(false, view));
-            }
-            State::Problem(problem @ (Problem::SignedOut | Problem::NeedsTerminal)) => {
-                let said = (*problem == Problem::NeedsTerminal).then(|| {
-                    "Finish signing in with bw login in a terminal, then retry.".to_string()
-                });
-                let control = if said.is_some() {
-                    controls(Some(retry()), disconnect)
-                } else {
-                    disconnect.into_any_element()
-                };
-                rows.push(
-                    SettingRow::new(id.name(), "Sign in to your Bitwarden account.", control)
-                        .problem(said),
-                );
-                rows.push(SettingRow::named(
-                    "Email",
-                    div()
-                        .w(px(PICKER_WIDTH))
-                        .child(InputGroup::new("bitwarden-email", self.email.clone())),
-                ));
-                rows.push(self.master_password_row(true, view));
-            }
-            State::Problem(problem) => {
-                rows.push(
-                    SettingRow::new(
-                        id.name(),
-                        if *problem == Problem::NotInstalled {
-                            "Fill and save logins from Bitwarden."
-                        } else {
-                            "Connected"
-                        },
-                        controls((*problem != Problem::NotInstalled).then(retry), disconnect),
-                    )
-                    .problem(Some(passwords::told(id, problem))),
-                );
-                if *problem == Problem::NotInstalled {
-                    rows.push(setup(id, view));
-                }
-            }
-        }
-        rows
-    }
-
-    /// The master password of Bitwarden, and the button that unlocks with
-    /// it, or signs in.
-    fn master_password_row(&self, sign_in: bool, view: &WeakEntity<Self>) -> SettingRow {
-        let unlock = small_button(
-            "unlock-bitwarden",
-            if sign_in { "Sign in" } else { "Unlock" },
-        )
-        .variant(ButtonVariant::Primary)
-        .on_click(Self::on(view, move |view, _, cx| {
-            view.unlock_bitwarden(sign_in, cx)
-        }));
-        SettingRow::new(
-            "Master password",
-            "Kept in memory until you lock Bitwarden or quit.",
-            div()
-                .flex()
-                .items_center()
-                .gap(px(tokens::SPACE_2))
-                .child(
-                    div().w(px(PICKER_WIDTH)).child(
-                        PasswordInput::new(
-                            "bitwarden-master-password",
-                            self.master_password.clone(),
-                        )
-                        .shape(Shape::Rounded),
-                    ),
-                )
-                .child(unlock),
-        )
     }
 
     /// The logins of older versions, to move into a manager, and the copies
@@ -710,18 +434,37 @@ impl PasswordsPage {
                 .into_any_element()
         };
         if matching.is_empty() {
-            return if !self.settings.password_managers.any() {
+            if !entries.is_empty() {
+                return empty("No logins match", "Try another word.");
+            }
+            let connected: Vec<&passwords::Side> = ManagerId::ALL
+                .into_iter()
+                .filter(|id| passwords.is_connected(*id))
+                .map(|id| passwords.side(id))
+                .collect();
+            let any = |at: fn(&passwords::Side) -> bool| connected.iter().any(|side| at(side));
+            return if connected.is_empty() {
                 empty(
                     "No password manager connected",
                     "Connect 1Password or Bitwarden to fill and save logins.",
                 )
-            } else if entries.is_empty() {
+            } else if any(|side| side.state == State::Busy) {
+                empty(
+                    "No logins to show yet",
+                    "Waiting for your password manager…",
+                )
+            } else if any(|side| side.state == State::Waiting || side.is_locked()) {
                 empty(
                     "No logins to show",
                     "Unlock your password manager to see them.",
                 )
+            } else if any(|side| side.state == State::Ready) {
+                empty(
+                    "No logins yet",
+                    "Logins you save in your password manager show here.",
+                )
             } else {
-                empty("No logins match", "Try another word.")
+                empty("No logins to show", "Set up your password manager above.")
             };
         }
         let colors = cx.theme().colors();
@@ -902,9 +645,12 @@ impl Render for PasswordsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Bitwarden's tool says where it stands without asking the user:
         // it is asked as the page opens. 1Password waits for its button.
+        // Whether each tool is installed is looked for, to say so before
+        // the user tries to connect.
         if !self.checked {
             self.checked = true;
             self.passwords.update(cx, |passwords, cx| {
+                passwords.look_for_tools(cx);
                 if passwords.side(ManagerId::Bitwarden).state == State::Waiting {
                     passwords.ask(ManagerId::Bitwarden, cx);
                 }
@@ -914,8 +660,8 @@ impl Render for PasswordsPage {
         let view = cx.weak_entity();
         let header = PageHeader::new("Passwords")
             .description("Your logins stay in your password manager.".to_string());
-        let mut managers = self.one_password(&view, cx);
-        managers.extend(self.bitwarden(&view, cx));
+        let mut managers = self.manager(ManagerId::OnePassword, &view, cx);
+        managers.extend(self.manager(ManagerId::Bitwarden, &view, cx));
         let mut children = vec![header.into_any_element()];
         children.extend(self.legacy(&view, cx));
         children.push(card(Card::new().title("Password managers"), managers));
@@ -929,6 +675,7 @@ impl Render for PasswordsPage {
         children.push(self.list(&view, cx));
         children.push(self.saving(&view));
         children.push(self.dialog(&view).into_any_element());
+        children.push(self.connecting.clone().into_any_element());
         built_in_page::column(window, cx, "passwords-page", children)
     }
 }
@@ -941,7 +688,7 @@ fn small_button(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>) 
         .shape(Shape::Rounded)
 }
 
-fn spinner(id: &'static str) -> AnyElement {
+fn spinner(id: impl Into<gpui::ElementId>) -> AnyElement {
     Spinner::new(id).size(px(16.)).into_any_element()
 }
 
@@ -975,30 +722,26 @@ fn unreadable(why: Unreadable) -> &'static str {
 
 /// The steps to install the tool of `id` and set it up, and a retry.
 fn setup(id: ManagerId, view: &WeakEntity<PasswordsPage>) -> SettingRow {
-    let (steps, link): (&[&str], &str) = match id {
-        ManagerId::OnePassword => (
-            &[
-                "1. Install the 1Password app and 1Password CLI.",
-                "2. In 1Password, open Settings › Developer and turn on Integrate with 1Password CLI.",
-                "3. Retry.",
-            ],
-            ONE_PASSWORD_SETUP,
-        ),
-        ManagerId::Bitwarden => (
-            &["1. Install the Bitwarden CLI.", "2. Retry."],
-            BITWARDEN_SETUP,
-        ),
+    let steps: &[&str] = match id {
+        ManagerId::OnePassword => &[
+            "1. Install 1Password CLI.",
+            "2. To approve with the 1Password app instead of typing your password, turn on Settings › Developer › Integrate with 1Password CLI in the app.",
+            "3. Retry.",
+        ],
+        ManagerId::Bitwarden => &["1. Install the Bitwarden CLI.", "2. Retry."],
     };
+    let link = connecting::setup_guide(id);
     let open = PasswordsPage::on(view, move |view, window, cx| {
         view.intend(Intent::OpenInNewTab(link.to_string()), window, cx);
     });
     let retry = PasswordsPage::on(view, move |view, _, cx| {
-        if id == ManagerId::OnePassword && !view.passwords.read(cx).is_connected(id) {
-            view.pick_one_password(cx);
-        } else {
-            view.passwords
-                .update(cx, |passwords, cx| passwords.ask(id, cx));
-        }
+        view.passwords.update(cx, |passwords, cx| {
+            if passwords.is_connected(id) {
+                passwords.ask(id, cx);
+            } else {
+                passwords.look_for_tools(cx);
+            }
+        });
     });
     SettingRow::new(
         format!("Set up {}", id.name()),

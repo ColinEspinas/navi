@@ -9,11 +9,15 @@
 //! the tool in a variable of its environment too (`--passwordenv`), and is
 //! wiped once given. What it runs, as Bitwarden documents it
 //! (bitwarden.com/help/cli), each with `--nointeraction` so that it never
-//! waits for an answer no one will give:
+//! waits for an answer no one will give, but signing in:
 //!
 //! * `bw status`: whether the user is signed in, and unlocked;
-//! * `bw login EMAIL --passwordenv V --raw` and `bw unlock --passwordenv V
-//!   --raw`: the session key;
+//! * `bw login EMAIL --passwordenv V --raw`: the session key. The tool
+//!   asks on its error output for a code of two-step login, or for the code
+//!   it mailed to verify a new device, which has no option of its own: the
+//!   user answers in the browser, on the tool's input (see
+//!   [`super::sign_in`]);
+//! * `bw unlock --passwordenv V --raw`: the session key;
 //! * `bw sync`: the vault, fetched again from the server;
 //! * `bw list items`: every item, read for its name, user name and
 //!   addresses, its passwords left unread and the buffer wiped;
@@ -27,6 +31,7 @@ use super::{
         self, Command, Entry, Manager, ManagerId, NewLogin, Problem, Revealed, Runner, Whole,
         first_line,
     },
+    sign_in::{Code, Known, Prompt, SignIn, waiting_line},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -39,6 +44,9 @@ const ID: ManagerId = ManagerId::Bitwarden;
 const SESSION: &str = "BW_SESSION";
 /// The variable of the tool's environment the master password is given in.
 const PASSWORD: &str = "NAVI_BW_PASSWORD";
+/// The variable of the tool's environment that keeps it from asking: it is
+/// turned off for signing in, should the user's environment turn it on.
+const NO_INTERACTION: &str = "BW_NOINTERACTION";
 /// Where the vault of a Bitwarden account is, unless it is on a server of
 /// the user's own.
 const VAULT: &str = "https://vault.bitwarden.com";
@@ -126,18 +134,30 @@ impl Bitwarden {
         })
     }
 
-    /// Signs in to the account of `email` with its master password, and
-    /// unlocks it: the session key. An account that asks for a code of
-    /// two-step login, or of a new device, is signed in to in a terminal.
-    pub fn sign_in(&self, email: &str, password: Secret) -> Result<Secret, Problem> {
+    /// Starts signing in to the account of `email` with its master
+    /// password, which unlocks it: [`SignIn::go_on`] goes on until the tool
+    /// asks for a code, or gives the session key.
+    pub fn sign_in(&self, email: &str, password: Secret) -> Result<SignIn, Problem> {
         let email = email.trim();
-        if email.is_empty() || email.starts_with('-') || email.chars().any(char::is_whitespace) {
+        if email.is_empty()
+            || email.starts_with('-')
+            || !email.contains('@')
+            || email.chars().any(char::is_whitespace)
+        {
             return Err(Problem::Refused("Enter the email of your account.".into()));
         }
-        let command = self
-            .command(["login", email, "--passwordenv", PASSWORD, "--raw"])
-            .env(PASSWORD, password);
-        session(&self.run(command)?)
+        let command = Command::new(["login", email, "--passwordenv", PASSWORD, "--raw"])
+            .env(PASSWORD, password)
+            .env(NO_INTERACTION, Secret::new("false"));
+        SignIn::start(
+            self.runner.as_ref(),
+            ID,
+            command,
+            prompt,
+            problem,
+            Known::default(),
+        )
+        .map(SignIn::needing_session)
     }
 
     /// Unlocks the vault with the master password: the session key.
@@ -324,6 +344,44 @@ fn session(answer: &[u8]) -> Result<Secret, Problem> {
     Ok(Secret::new(session))
 }
 
+/// The question `bw login` stopped at, as it words it.
+fn prompt(heard: &str) -> Option<Prompt> {
+    let lower = heard.to_lowercase();
+    // A list to choose from: the tool waits for the arrow keys.
+    if lower.contains("two-step login method") {
+        return Some(Prompt::Unsupported(
+            "Your account has several two-step login methods, which aren't supported here yet."
+                .into(),
+        ));
+    }
+    if lower.contains("use arrow keys") {
+        return Some(Prompt::Unsupported(
+            "Bitwarden asked for a choice that isn't supported here yet.".into(),
+        ));
+    }
+    let line = waiting_line(heard)?;
+    let lower = line.to_lowercase();
+    Some(if lower.contains("two-step login code") {
+        Prompt::Code(Code::TwoStep)
+    } else if lower.contains("new device") || lower.contains("otp") {
+        Prompt::Code(Code::NewDevice)
+    } else if lower.contains("master password") {
+        Prompt::Password
+    } else if lower.contains("email") {
+        Prompt::Email
+    } else if heard
+        .rsplit('\n')
+        .next()
+        .is_some_and(|last| last.trim_start().starts_with('?'))
+    {
+        Prompt::Unsupported(format!(
+            "Bitwarden asked \"{line}\", which isn't supported here yet."
+        ))
+    } else {
+        return None;
+    })
+}
+
 /// What went wrong, as `bw` said it.
 fn problem(said: &str) -> Problem {
     let lower = said.to_lowercase();
@@ -336,14 +394,15 @@ fn problem(said: &str) -> Problem {
     ]) {
         Problem::WrongPassword
     } else if says(&[
-        "two-step",
-        "two step",
-        "new device",
-        "verification code",
+        "token is invalid",
+        "invalid token",
+        "invalid code",
+        "code is invalid",
+        "otp is invalid",
+        "invalid new device",
         "code is required",
-        "captcha",
     ]) {
-        Problem::NeedsTerminal
+        Problem::WrongCode
     } else if says(&["locked", "session"]) {
         Problem::Locked
     } else {
@@ -425,7 +484,10 @@ fn base64(bytes: &[u8]) -> Zeroizing<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::passwords::manager::fake::{Asked, Fake};
+    use crate::passwords::{
+        manager::fake::{Asked, Fake, Step},
+        sign_in::{Progress, Question},
+    };
 
     const LIST: &str = r#"[
       {"object":"item","id":"0a1b-2c3d","organizationId":null,"folderId":null,"type":1,"reprompt":0,
@@ -524,18 +586,133 @@ mod tests {
         assert!(!fake.all_arguments().contains("correct horse"));
     }
 
+    fn signed_in(progress: Result<Progress, Problem>) -> String {
+        match progress {
+            Ok(Progress::Done(Some(session))) => session.expose().to_string(),
+            other => panic!("not signed in: {other:?}"),
+        }
+    }
+
     #[test]
     fn signing_in_names_the_account_and_refuses_what_is_not_an_email() {
-        let (bw, fake) = bitwarden(Fake::default().answer(&["login"], "KEY"), None);
-        assert_eq!(
-            bw.sign_in("ada@example.com", "pw".into())
-                .map(|key| key.expose().to_string()),
-            Ok("KEY".into())
+        let (bw, fake) = bitwarden(
+            Fake::default().talk(
+                &["login"],
+                &[Step::End {
+                    success: true,
+                    stdout: "KEY\n",
+                    stderr: "",
+                }],
+            ),
+            None,
         );
-        assert_eq!(fake.asked()[0].arguments[..2], ["login", "ada@example.com"]);
+        assert_eq!(
+            signed_in(
+                bw.sign_in("ada@example.com", "pw".into())
+                    .and_then(SignIn::go_on)
+            ),
+            "KEY"
+        );
+        let asked = &fake.asked()[0];
+        assert_eq!(
+            asked.arguments,
+            [
+                "login",
+                "ada@example.com",
+                "--passwordenv",
+                "NAVI_BW_PASSWORD",
+                "--raw"
+            ]
+        );
+        assert_eq!(
+            asked.environment,
+            [
+                ("NAVI_BW_PASSWORD".to_string(), "pw".to_string()),
+                ("BW_NOINTERACTION".to_string(), "false".to_string())
+            ]
+        );
         assert!(bw.sign_in("--apikey", "pw".into()).is_err());
         assert!(bw.sign_in("", "pw".into()).is_err());
+        assert!(bw.sign_in("ada", "pw".into()).is_err());
         assert_eq!(fake.asked().len(), 1);
+    }
+
+    #[test]
+    fn a_code_of_two_step_login_is_asked_and_goes_on_the_input() {
+        let (bw, fake) = bitwarden(
+            Fake::default().talk(
+                &["login"],
+                &[
+                    Step::Say("\u{1b}[32m?\u{1b}[39m \u{1b}[1mTwo-step login co"),
+                    Step::Say("de:\u{1b}[22m \u{1b}[?25h"),
+                    Step::Read,
+                    Step::Say("? Two-step login code: 123456\n"),
+                    Step::End {
+                        success: true,
+                        stdout: "KEY",
+                        stderr: "",
+                    },
+                ],
+            ),
+            None,
+        );
+        let Ok(Progress::Asks(sign_in, Question::Code(Code::TwoStep))) = bw
+            .sign_in("ada@example.com", "pw".into())
+            .and_then(SignIn::go_on)
+        else {
+            panic!("the code is asked");
+        };
+        assert_eq!(signed_in(sign_in.answer("123456".into())), "KEY");
+        assert_eq!(fake.answers(), ["123456"]);
+        assert!(!fake.all_arguments().contains("123456"));
+    }
+
+    #[test]
+    fn a_new_device_is_verified_with_the_mailed_code() {
+        let (bw, _) = bitwarden(
+            Fake::default().talk(
+                &["login"],
+                &[
+                    Step::Say(
+                        "? New device verification required. Enter OTP sent to login email: ",
+                    ),
+                    Step::Read,
+                    Step::End {
+                        success: false,
+                        stdout: "",
+                        stderr: "Invalid new device OTP.",
+                    },
+                ],
+            ),
+            None,
+        );
+        let Ok(Progress::Asks(sign_in, Question::Code(Code::NewDevice))) = bw
+            .sign_in("ada@example.com", "pw".into())
+            .and_then(SignIn::go_on)
+        else {
+            panic!("the code is asked");
+        };
+        assert!(matches!(
+            sign_in.answer("000000".into()),
+            Err(Problem::WrongCode)
+        ));
+    }
+
+    #[test]
+    fn several_two_step_methods_are_said_to_be_unsupported() {
+        let (bw, _) = bitwarden(
+            Fake::default().talk(
+                &["login"],
+                &[Step::Say(
+                    "? Two-step login method: (Use arrow keys)\n> Authenticator app\n  Email\n",
+                )],
+            ),
+            None,
+        );
+        assert!(matches!(
+            bw.sign_in("ada@example.com", "pw".into()).and_then(SignIn::go_on),
+            Err(Problem::Refused(why)) if why.contains("several two-step login methods")
+        ));
     }
 
     #[test]
@@ -548,12 +725,10 @@ mod tests {
             Problem::WrongPassword
         );
         assert_eq!(
-            problem("Two-step login code is required."),
-            Problem::NeedsTerminal
+            problem("Two-step token is invalid. Try again."),
+            Problem::WrongCode
         );
-        // What it says without `--nointeraction`'s prompt for the code
-        // of a new device or of two-step login.
-        assert_eq!(problem("Code is required."), Problem::NeedsTerminal);
+        assert_eq!(problem("Code is required."), Problem::WrongCode);
         assert_eq!(problem("Not found."), Problem::Failed("Not found.".into()));
     }
 

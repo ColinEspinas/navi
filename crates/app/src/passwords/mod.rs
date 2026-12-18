@@ -6,10 +6,11 @@
 //!
 //! Nothing runs as the browser starts. A manager is asked the first time
 //! the user goes into a login field, or opens the passwords page: 1Password
-//! then has its app ask the user to approve the browser. Bitwarden is
-//! unlocked with the master password on the passwords page; the session
-//! key it gives is kept in memory until the user locks it or quits, and
-//! Bitwarden is fetched from its server again every few minutes meanwhile.
+//! then has its app ask the user to approve the browser. The user signs in
+//! to a manager, or unlocks it, in a dialog of the passwords page; the
+//! session its tool gives is kept in memory until the user locks it or
+//! quits, and Bitwarden is fetched from its server again every few minutes
+//! meanwhile.
 //!
 //! Mods never reach any of it: nothing here is given to them.
 
@@ -24,7 +25,7 @@ use browser_core::{
         manager::{
             self, Entry, Manager, ManagerId, NewLogin, Offered, Problem, Revealed, Runner, Vault,
         },
-        one_password::{Account, OnePassword},
+        one_password::OnePassword,
     },
     settings::PasswordManagers,
 };
@@ -89,15 +90,6 @@ impl Side {
     }
 }
 
-/// Something asked of the tools for the passwords page.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Loading<T> {
-    NotAsked,
-    Asking,
-    Ready(T),
-    Failed(Problem),
-}
-
 /// Where the logins of older versions stand.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LegacyState {
@@ -156,11 +148,15 @@ pub struct Passwords {
     chosen: PasswordManagers,
     one_password: Side,
     bitwarden: Side,
-    /// The accounts of the 1Password app, and the vaults of each.
-    accounts: Loading<Vec<Account>>,
-    vaults: HashMap<String, Loading<Vec<Vault>>>,
+    /// The vaults of each account of 1Password, as the user chose among them.
+    vaults: HashMap<String, Vec<Vault>>,
     /// Bitwarden's session key: in memory alone.
     session: Option<Arc<Secret>>,
+    /// 1Password's session token, when the user signed in in the browser
+    /// rather than through the 1Password app: in memory alone.
+    one_password_session: Option<Arc<Secret>>,
+    /// Whether the tool of each manager is on this computer, once looked.
+    installed: HashMap<ManagerId, bool>,
     /// Bitwarden's account, as it last said.
     bitwarden_account: Option<bitwarden::Standing>,
     filled: Filled,
@@ -183,9 +179,10 @@ impl Passwords {
             one_password: Side::new(managers.one_password.is_some()),
             bitwarden: Side::new(managers.bitwarden),
             chosen: managers,
-            accounts: Loading::NotAsked,
             vaults: HashMap::new(),
             session: None,
+            one_password_session: None,
+            installed: HashMap::new(),
             bitwarden_account: None,
             filled: Filled::new(),
             legacy: Legacy {
@@ -223,12 +220,75 @@ impl Passwords {
         }
     }
 
-    pub fn accounts(&self) -> &Loading<Vec<Account>> {
-        &self.accounts
+    /// What runs the managers' tools.
+    pub fn runner(&self) -> Arc<dyn Runner> {
+        self.runner.clone()
     }
 
-    pub fn vaults(&self, account: &str) -> &Loading<Vec<Vault>> {
-        self.vaults.get(account).unwrap_or(&Loading::NotAsked)
+    /// Whether the tool of `id` is on this computer: `None` until looked.
+    pub fn installed(&self, id: ManagerId) -> Option<bool> {
+        self.installed.get(&id).copied()
+    }
+
+    /// Looks whether the tools of the managers are on this computer, away
+    /// from the window.
+    pub fn look_for_tools(&mut self, cx: &mut Context<Self>) {
+        let runner = self.runner.clone();
+        let looking = cx
+            .background_executor()
+            .spawn(async move { ManagerId::ALL.map(|id| (id, runner.installed(id))) });
+        cx.spawn(async move |passwords, cx| {
+            let found = looking.await;
+            let _ = passwords.update(cx, |passwords, cx| {
+                passwords.installed.extend(found);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Bitwarden as it can be asked before it is unlocked: for the user to
+    /// sign in to it, or unlock it.
+    pub fn locked_bitwarden(&self) -> Bitwarden {
+        self.bitwarden_with(None)
+    }
+
+    /// The account of 1Password the browser works in, once connected.
+    pub fn one_password_account(&self) -> Option<&str> {
+        self.chosen
+            .one_password
+            .as_ref()
+            .map(|place| place.account.as_str())
+    }
+
+    /// The user signed in to `id`, or unlocked it: `session` is what its
+    /// tool gave, none when the 1Password app approves each run. A manager
+    /// already connected is asked again; one being connected is asked once
+    /// the settings connect it. `vaults` are those of the account of
+    /// 1Password the user chose among.
+    pub fn signed_in(
+        &mut self,
+        id: ManagerId,
+        session: Option<Secret>,
+        vaults: Option<(String, Vec<Vault>)>,
+        cx: &mut Context<Self>,
+    ) {
+        let session = session.map(Arc::new);
+        match id {
+            ManagerId::OnePassword => self.one_password_session = session,
+            ManagerId::Bitwarden => {
+                self.session = session;
+                self.keep_syncing(cx);
+            }
+        }
+        if let Some((account, vaults)) = vaults {
+            self.vaults.insert(account, vaults);
+        }
+        self.installed.insert(id, true);
+        if self.is_connected(id) {
+            self.ask(id, cx);
+        }
+        cx.notify();
     }
 
     pub fn bitwarden_account(&self) -> Option<&bitwarden::Standing> {
@@ -249,6 +309,7 @@ impl Passwords {
                     self.runner.clone(),
                     &place.account,
                     &place.vault,
+                    self.one_password_session.clone(),
                 )))
             }
             ManagerId::Bitwarden => Some(Arc::new(self.bitwarden_with(self.session.clone()))),
@@ -276,10 +337,10 @@ impl Passwords {
     }
 
     fn vault_name(&self, account: &str, vault: &str) -> Option<String> {
-        let listed = match self.vaults(account) {
-            Loading::Ready(vaults) => vaults.iter().find(|listed| listed.id == vault),
-            _ => None,
-        };
+        let listed = self
+            .vaults
+            .get(account)
+            .and_then(|vaults| vaults.iter().find(|listed| listed.id == vault));
         let named = listed.or_else(|| {
             self.one_password
                 .entries
@@ -297,6 +358,9 @@ impl Passwords {
     pub fn follow(&mut self, managers: PasswordManagers, cx: &mut Context<Self>) {
         let before = std::mem::replace(&mut self.chosen, managers);
         if before.one_password != self.chosen.one_password {
+            if self.chosen.one_password.is_none() {
+                self.one_password_session = None;
+            }
             self.one_password = Side {
                 asked: self.one_password.asked + 1,
                 ..Side::new(self.chosen.one_password.is_some())
@@ -417,76 +481,18 @@ impl Passwords {
             Problem::Locked | Problem::SignedOut | Problem::NotInstalled | Problem::NotSetUp
         );
         if locked {
-            if id == ManagerId::Bitwarden {
-                self.session = None;
-                self.syncing = None;
+            match id {
+                ManagerId::Bitwarden => {
+                    self.session = None;
+                    self.syncing = None;
+                }
+                ManagerId::OnePassword => self.one_password_session = None,
             }
             self.filled.forget(id);
             self.side_mut(id).entries.clear();
         }
         let side = self.side_mut(id);
         side.state = State::Problem(problem);
-    }
-
-    /// Unlocks Bitwarden with the master password, or signs in to the
-    /// account of `email` with it. It is wiped once the tool has it.
-    pub fn unlock_bitwarden(
-        &mut self,
-        email: Option<String>,
-        password: Secret,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.chosen.bitwarden {
-            return;
-        }
-        let bitwarden = self.bitwarden_with(None);
-        let runner = self.runner.clone();
-        let side = &mut self.bitwarden;
-        side.asked += 1;
-        side.state = State::Busy;
-        let asked = side.asked;
-        cx.notify();
-        let unlocking = cx.background_executor().spawn(async move {
-            let session = match &email {
-                Some(email) => bitwarden.sign_in(email, password)?,
-                None => bitwarden.unlock(password)?,
-            };
-            let session = Arc::new(session);
-            let standing = bitwarden.status().ok();
-            let server = standing
-                .as_ref()
-                .and_then(|standing| standing.server.clone());
-            let unlocked = Bitwarden::new(runner, Some(session.clone()), server);
-            if let Err(problem) = unlocked.sync() {
-                log::warn!("Bitwarden could not be fetched from its server: {problem}");
-            }
-            let entries = unlocked.list();
-            Ok::<_, Problem>((session, standing, entries))
-        });
-        cx.spawn(async move |passwords, cx| {
-            let unlocked = unlocking.await;
-            let _ = passwords.update(cx, |passwords, cx| {
-                if passwords.bitwarden.asked != asked {
-                    return;
-                }
-                match unlocked {
-                    Ok((session, standing, entries)) => {
-                        passwords.session = Some(session);
-                        if standing.is_some() {
-                            passwords.bitwarden_account = standing;
-                        }
-                        passwords.keep_syncing(cx);
-                        passwords.listed(ManagerId::Bitwarden, entries, cx);
-                    }
-                    Err(problem) => {
-                        log::info!("Bitwarden was not unlocked: {problem}");
-                        passwords.failed(ManagerId::Bitwarden, problem);
-                        cx.notify();
-                    }
-                }
-            });
-        })
-        .detach();
     }
 
     /// Fetches Bitwarden from its server again now and then, and lists it
@@ -537,53 +543,6 @@ impl Passwords {
             self.bitwarden.state = State::Problem(Problem::Locked);
         }
         cx.notify();
-    }
-
-    /// Lists the accounts of the 1Password app, for the user to choose.
-    pub fn load_accounts(&mut self, cx: &mut Context<Self>) {
-        self.accounts = Loading::Asking;
-        cx.notify();
-        let runner = self.runner.clone();
-        let task = cx
-            .background_executor()
-            .spawn(async move { OnePassword::accounts(runner.as_ref()) });
-        cx.spawn(async move |passwords, cx| {
-            let accounts = task.await;
-            let _ = passwords.update(cx, |passwords, cx| {
-                passwords.accounts = match accounts {
-                    Ok(accounts) if accounts.is_empty() => Loading::Failed(Problem::NotSetUp),
-                    Ok(accounts) => Loading::Ready(accounts),
-                    Err(problem) => Loading::Failed(problem),
-                };
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    /// Lists the vaults of `account`: the 1Password app asks the user to
-    /// approve the browser.
-    pub fn load_vaults(&mut self, account: &str, cx: &mut Context<Self>) {
-        self.vaults.insert(account.to_string(), Loading::Asking);
-        cx.notify();
-        let runner = self.runner.clone();
-        let account = account.to_string();
-        let asked = account.clone();
-        let task = cx
-            .background_executor()
-            .spawn(async move { OnePassword::vaults(runner.as_ref(), &asked) });
-        cx.spawn(async move |passwords, cx| {
-            let vaults = task.await;
-            let _ = passwords.update(cx, |passwords, cx| {
-                let loaded = match vaults {
-                    Ok(vaults) => Loading::Ready(vaults),
-                    Err(problem) => Loading::Failed(problem),
-                };
-                passwords.vaults.insert(account, loaded);
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     /// The logins listed, of every manager, by site and name.
@@ -902,12 +861,15 @@ pub fn told(manager: ManagerId, problem: &Problem) -> String {
     let name = manager.name();
     match problem {
         Problem::NotInstalled => format!("Install the {name} command-line tool first"),
-        Problem::NotSetUp => "Turn on CLI integration in 1Password".to_string(),
+        Problem::NotSetUp => "Sign in to 1Password first".to_string(),
         Problem::AppClosed => format!("Open the {name} app"),
         Problem::SignedOut => format!("Sign in to {name} first"),
         Problem::Locked => format!("{name} is locked"),
-        Problem::NeedsTerminal => "Finish signing in with bw login in a terminal".to_string(),
-        Problem::WrongPassword => "Wrong master password".to_string(),
+        Problem::WrongPassword => match manager {
+            ManagerId::Bitwarden => "Wrong master password".to_string(),
+            ManagerId::OnePassword => "Wrong password".to_string(),
+        },
+        Problem::WrongCode => "Wrong code. Try again.".to_string(),
         Problem::Refused(why) => why.clone(),
         Problem::Failed(why) => format!("{name} said: {why}"),
     }
@@ -925,8 +887,8 @@ mod tests {
             Problem::AppClosed,
             Problem::SignedOut,
             Problem::Locked,
-            Problem::NeedsTerminal,
             Problem::WrongPassword,
+            Problem::WrongCode,
             Problem::Failed("Not found.".into()),
         ] {
             for manager in ManagerId::ALL {

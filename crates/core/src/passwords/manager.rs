@@ -7,7 +7,9 @@
 //!
 //! Both are reached through their command-line tool, which a [`Runner`]
 //! runs: the application's runs the real `op` and `bw`, and tests give a
-//! fake one. A secret goes to the tool in its environment or on its input,
+//! fake one. Most runs are asked and answered at once; signing in is a
+//! [`Conversation`], as the tool asks for a code on the way (see
+//! [`super::sign_in`]). A secret goes to the tool in its environment or on its input,
 //! never among its arguments, which other programs of the computer can
 //! read. Only what the browser itself makes goes among the arguments: an id
 //! the manager gave, checked to be of its own form, and the tool's options.
@@ -86,11 +88,41 @@ pub struct Output {
     pub stderr: String,
 }
 
+/// What a tool in a conversation did next.
+pub enum Heard {
+    /// It wrote this on its error output, where tools ask their questions.
+    Said(String),
+    /// It ended: what it wrote out, what it wrote on its error output
+    /// that was not heard yet, and whether it succeeded.
+    Ended(Output),
+}
+
+/// Stops the tool of a conversation, from any thread: what waits to hear
+/// from it hears it end.
+pub type Stop = std::sync::Arc<dyn Fn() + Send + Sync>;
+
+/// A run of a tool that asks as it goes, and is answered on its input. The
+/// tool is stopped when the conversation is dropped before it ended.
+pub trait Conversation: Send {
+    /// What stops the tool while another thread waits to hear from it.
+    fn stopper(&self) -> Stop;
+    /// Waits until the tool writes more on its error output, or ends.
+    /// Blocking: the application calls it away from its windows.
+    fn hear(&mut self) -> Heard;
+    /// Writes `answer`, then the end of a line, on the tool's input.
+    fn answer(&mut self, answer: &Secret) -> Result<(), Problem>;
+}
+
 /// Runs the tool of a manager, and waits for it. Blocking: the application
 /// calls it away from its windows.
 pub trait Runner: Send + Sync {
+    /// Whether the tool is on this computer.
+    fn installed(&self, manager: ManagerId) -> bool;
     /// [`Problem::NotInstalled`] when the tool is not on this computer.
     fn run(&self, manager: ManagerId, command: Command) -> Result<Output, Problem>;
+    /// Starts the tool for a conversation: its input stays open for the
+    /// answers. [`Problem::NotInstalled`] when it is not on this computer.
+    fn talk(&self, manager: ManagerId, command: Command) -> Result<Box<dyn Conversation>, Problem>;
 }
 
 /// Why a manager did not do what it was asked.
@@ -108,11 +140,11 @@ pub enum Problem {
     /// The manager is locked, or the user did not approve, or the
     /// approval expired.
     Locked,
-    /// Signing in needs a step the tool asks for in a terminal: a code of
-    /// two-step login, or of a new device.
-    NeedsTerminal,
     /// The master password was not the right one.
     WrongPassword,
+    /// The code of two-step login, or of a new device, was not the right
+    /// one, or it expired.
+    WrongCode,
     /// The manager can do it, the browser will not: the reason, as the
     /// user reads it.
     Refused(String),
@@ -128,8 +160,8 @@ impl fmt::Display for Problem {
             Problem::AppClosed => f.write_str("the app is not running"),
             Problem::SignedOut => f.write_str("signed out"),
             Problem::Locked => f.write_str("locked"),
-            Problem::NeedsTerminal => f.write_str("signing in needs a terminal"),
             Problem::WrongPassword => f.write_str("wrong master password"),
+            Problem::WrongCode => f.write_str("wrong code"),
             Problem::Refused(why) | Problem::Failed(why) => f.write_str(why),
         }
     }
@@ -335,7 +367,10 @@ pub(crate) mod fake {
     //! A tool that answers what a test says, and keeps what it was asked.
 
     use super::*;
-    use std::sync::Mutex;
+    use std::{
+        collections::VecDeque,
+        sync::{Arc, Mutex},
+    };
 
     /// What the fake tool was asked.
     #[derive(Clone, Debug)]
@@ -348,10 +383,28 @@ pub(crate) mod fake {
 
     type Answer = Result<(bool, String, String), Problem>;
 
+    /// A step of what the fake tool does in a conversation.
+    #[derive(Clone, Debug)]
+    pub enum Step {
+        /// It writes this on its error output.
+        Say(&'static str),
+        /// It waits for an answer.
+        Read,
+        /// It ends, writing out `stdout` and, failing, `stderr`.
+        End {
+            success: bool,
+            stdout: &'static str,
+            stderr: &'static str,
+        },
+    }
+
     #[derive(Default)]
     pub struct Fake {
         answers: Vec<(Vec<String>, Answer)>,
+        talks: Vec<(Vec<String>, Vec<Step>)>,
         pub asked: Mutex<Vec<Asked>>,
+        /// What the conversations were answered, in order.
+        pub answered: Arc<Mutex<Vec<String>>>,
     }
 
     impl Fake {
@@ -370,6 +423,46 @@ pub(crate) mod fake {
             self.answers
                 .push((start, Ok((false, String::new(), stderr.to_string()))));
             self
+        }
+
+        /// The tool, started for a conversation with arguments that start
+        /// with `start`, does `steps`.
+        pub fn talk(mut self, start: &[&str], steps: &[Step]) -> Self {
+            let start = start.iter().map(ToString::to_string).collect();
+            self.talks.push((start, steps.to_vec()));
+            self
+        }
+
+        /// What the conversations were answered.
+        pub fn answers(&self) -> Vec<String> {
+            self.answered
+                .lock()
+                .map(|answered| answered.clone())
+                .unwrap_or_default()
+        }
+
+        fn missing_tool(&self) -> bool {
+            self.answers
+                .iter()
+                .any(|(start, answer)| start.is_empty() && *answer == Err(Problem::NotInstalled))
+        }
+
+        fn keep(&self, manager: ManagerId, command: &Command) {
+            if let Ok(mut asked) = self.asked.lock() {
+                asked.push(Asked {
+                    manager,
+                    arguments: command.arguments.clone(),
+                    environment: command
+                        .environment
+                        .iter()
+                        .map(|(name, value)| (name.to_string(), value.expose().to_string()))
+                        .collect(),
+                    input: command
+                        .input
+                        .as_ref()
+                        .map(|input| String::from_utf8_lossy(input).into_owned()),
+                });
+            }
         }
 
         /// The tool is not installed.
@@ -398,22 +491,39 @@ pub(crate) mod fake {
     }
 
     impl Runner for Fake {
-        fn run(&self, manager: ManagerId, command: Command) -> Result<Output, Problem> {
-            if let Ok(mut asked) = self.asked.lock() {
-                asked.push(Asked {
-                    manager,
-                    arguments: command.arguments.clone(),
-                    environment: command
-                        .environment
-                        .iter()
-                        .map(|(name, value)| (name.to_string(), value.expose().to_string()))
-                        .collect(),
-                    input: command
-                        .input
-                        .as_ref()
-                        .map(|input| String::from_utf8_lossy(input).into_owned()),
-                });
+        fn installed(&self, _: ManagerId) -> bool {
+            !self.missing_tool()
+        }
+
+        fn talk(
+            &self,
+            manager: ManagerId,
+            command: Command,
+        ) -> Result<Box<dyn Conversation>, Problem> {
+            if self.missing_tool() {
+                return Err(Problem::NotInstalled);
             }
+            self.keep(manager, &command);
+            let steps = self
+                .talks
+                .iter()
+                .find(|(start, _)| command.arguments.starts_with(start))
+                .map(|(_, steps)| steps.clone())
+                .ok_or_else(|| {
+                    Problem::Failed(format!(
+                        "the fake tool was not told to talk for {:?}",
+                        command.arguments
+                    ))
+                })?;
+            Ok(Box::new(Talk {
+                steps: steps.into(),
+                unread: 0,
+                answered: self.answered.clone(),
+            }))
+        }
+
+        fn run(&self, manager: ManagerId, command: Command) -> Result<Output, Problem> {
+            self.keep(manager, &command);
             let answer = self
                 .answers
                 .iter()
@@ -430,6 +540,53 @@ pub(crate) mod fake {
                 stdout: Zeroizing::new(stdout.into_bytes()),
                 stderr,
             })
+        }
+    }
+
+    /// A conversation of the fake tool.
+    struct Talk {
+        steps: VecDeque<Step>,
+        /// Answers written and not read yet.
+        unread: usize,
+        answered: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl Conversation for Talk {
+        fn stopper(&self) -> Stop {
+            Arc::new(|| {})
+        }
+
+        fn hear(&mut self) -> Heard {
+            loop {
+                match self.steps.pop_front() {
+                    Some(Step::Say(text)) => return Heard::Said(text.to_string()),
+                    Some(Step::Read) if self.unread > 0 => self.unread -= 1,
+                    // A real tool would wait for good: the test is wrong.
+                    Some(Step::Read) => {
+                        panic!("the fake tool waits for an answer it was not given")
+                    }
+                    Some(Step::End {
+                        success,
+                        stdout,
+                        stderr,
+                    }) => {
+                        return Heard::Ended(Output {
+                            success,
+                            stdout: Zeroizing::new(stdout.as_bytes().to_vec()),
+                            stderr: stderr.to_string(),
+                        });
+                    }
+                    None => panic!("the fake tool was not told how its conversation ends"),
+                }
+            }
+        }
+
+        fn answer(&mut self, answer: &Secret) -> Result<(), Problem> {
+            self.unread += 1;
+            if let Ok(mut answered) = self.answered.lock() {
+                answered.push(answer.expose().to_string());
+            }
+            Ok(())
         }
     }
 }

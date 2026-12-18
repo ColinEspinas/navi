@@ -7,7 +7,8 @@
 //!
 //! [`manager`] is the seam: one [`manager::Manager`] interface for both,
 //! over a [`manager::Runner`] that runs the tool, which the application
-//! gives and tests replace. [`one_password`] and [`bitwarden`] are the two
+//! gives and tests replace. [`sign_in`] signs in through the tool, which
+//! asks for codes on the way. [`one_password`] and [`bitwarden`] are the two
 //! managers. [`legacy`] reads the file of logins older versions kept in the
 //! profile, for the user to move them into their manager.
 //!
@@ -18,6 +19,7 @@ pub mod legacy;
 pub mod manager;
 pub mod one_password;
 pub mod origin;
+pub mod sign_in;
 
 pub use origin::LoginOrigin;
 use serde::{Deserialize, Serialize};
