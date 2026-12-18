@@ -345,8 +345,13 @@ impl RenderOnce for Dialog {
                                 "enter" => submit(window, cx),
                                 _ => {}
                             }
-                            // No key reaches what is under the dialog.
-                            cx.stop_propagation();
+                            // No key reaches what is under the dialog, but
+                            // one that types in a field of the dialog: the
+                            // system makes the text of a key only when the
+                            // window lets it through.
+                            if !types_text(event, window) {
+                                cx.stop_propagation();
+                            }
                         }
                     })
                     .on_mouse_down(MouseButton::Left, move |_, window, cx| {
@@ -366,4 +371,14 @@ impl RenderOnce for Dialog {
         .with_priority(PRIORITY)
         .into_any_element()
     }
+}
+
+/// Whether `event` types text in a text field of the window: a key with a
+/// character, pressed with no modifier but Shift, or with Ctrl and Alt
+/// together, as Windows reports AltGr (`@` on a French keyboard).
+fn types_text(event: &KeyDownEvent, window: &Window) -> bool {
+    let keystroke = &event.keystroke;
+    let modifiers = keystroke.modifiers;
+    let typing = !modifiers.platform && !modifiers.function && modifiers.control == modifiers.alt;
+    typing && keystroke.key_char.is_some() && crate::editing_text(window)
 }
