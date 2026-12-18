@@ -642,15 +642,16 @@ mod declares in [`network`](#network-hosts-a-view-reaches).
 
 `cx.tabs()`: the tabs of the window, those of every space, in their order.
 Each is `{ id, title, address, pinned, active, asleep, space }`; `active`
-is the tab the window shows, `space` the id of its space. A view that read
-them is drawn again when they change.
+is the tab the window shows, `space` the id of its space. The pinned tabs
+and favorites are in every window: one whose page another window has is
+`asleep` here. A view that read them is drawn again when they change.
 
 ```js
 const pinned = cx.tabs().filter((tab) => tab.pinned).length;
 ```
 
-`cx.spaces()`: the spaces of the window, `{ id, name, shown }`, in their
-order.
+`cx.spaces()`: the spaces, `{ id, name, shown }`, in their order. Every
+window has the same spaces; `shown` is the one this window shows.
 
 ```js
 const shown = cx.spaces().find((space) => space.shown).name;

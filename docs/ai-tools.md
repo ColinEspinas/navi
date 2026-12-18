@@ -116,15 +116,20 @@ Opus 5.5 or Haiku 5.5.
 
 ## The tools
 
-Tabs are named by the ids `list_tabs` gives; a tool that takes `tab` acts on
-the tab in view when it is left out.
+Tabs are named by the ids `list_tabs` gives, and windows by the ids
+`list_windows` gives. A tool that takes `tab` acts in the window that has
+the tab, and on the tab in view when it is left out. A tool that takes
+`window` acts in the window in front when it is left out. The chat acts in
+its own window unless a tab or a window is named.
 
 | Tool | What it does |
 | --- | --- |
-| `list_tabs` | The tabs of the window: id, title, address, whether in view, space, pinned, asleep, loading. |
+| `list_tabs` | The tabs of every window: id, title, address, whether in view, space, window, whether that window is in front, pinned, asleep, loading. A pinned tab or a favorite is listed once, in the window that has its page. |
+| `list_windows` | The windows: id, the space shown, the tab in view, how many tabs of its own, which one is in front. |
 | `open_tab` | Opens an http or https address in a new tab, in view unless `background`. |
 | `activate_tab` | Shows a tab, waking it if it sleeps. |
 | `close_tab` | Closes a tab; one with unsaved work asks the user first. |
+| `move_tab` | Moves a tab to another `window`, or to a new one when none is named. Its page goes with it as it is. Pinned tabs and favorites are in every window and don't move. |
 | `navigate` | Sends a tab to an address. |
 | `go_back`, `go_forward`, `reload` | Moves a tab through its history, or loads it again. |
 | `read_page` | The page as compact text: headings, text, links with their addresses, and each element that can be acted on numbered as `[n]`. |
@@ -137,7 +142,7 @@ the tab in view when it is left out.
 | `scroll` | Scrolls a direction by screens, or until element `[n]` is in view. |
 | `wait_for` | Waits until a text shows on the page, or for some milliseconds. |
 | `list_commands`, `run_command` | The browser's commands, those of the command bar, and runs one by name. |
-| `list_spaces`, `switch_space` | The spaces of the window, and shows one. |
+| `list_spaces`, `switch_space` | The spaces, with the one a window shows, and shows one there. |
 | `list_mods` | The mods, shipped and the user's, on or off, with their problems. |
 | `mod_guide` | The guide to writing a mod, as `AGENTS.md` in the mods folder has it. |
 | `read_mod` | The files of one of the user's mods. |
@@ -198,5 +203,5 @@ pages say as content, and the user can stop it.
 - `screenshot` pictures the tab in view: call `activate_tab` first for
   another.
 - Elements inside frames of another site are not numbered.
-- The browser's own commands run in the main window, as from its command
-  bar.
+- The browser's own commands run in the window in front, as from its
+  command bar, or in the `window` named.

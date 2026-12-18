@@ -297,6 +297,11 @@ pub fn label(tool: &str, input: &Value) -> String {
         "open_tab" => format!("Opened {}", site(text("url"))),
         "activate_tab" => "Switched tabs".into(),
         "close_tab" => "Closed a tab".into(),
+        "list_windows" => "Looked at the windows".into(),
+        "move_tab" => match input.get("window").filter(|window| !window.is_null()) {
+            Some(_) => "Moved a tab to another window".into(),
+            None => "Moved a tab to a new window".into(),
+        },
         "navigate" => format!("Went to {}", site(text("url"))),
         "go_back" => "Went back".into(),
         "go_forward" => "Went forward".into(),

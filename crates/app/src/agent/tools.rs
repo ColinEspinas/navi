@@ -56,9 +56,18 @@ fn nothing() -> Value {
 
 const TAB: &str = "The tab's id from list_tabs. Leave it out for the tab in view.";
 
+const WINDOW: &str = "The window's id from list_windows. Leave it out for the window in front.";
+
 fn tab_only() -> Value {
     object(
         json!({ "tab": { "type": "integer", "description": TAB } }),
+        &[],
+    )
+}
+
+fn window_only() -> Value {
+    object(
+        json!({ "window": { "type": "integer", "description": WINDOW } }),
         &[],
     )
 }
@@ -67,7 +76,13 @@ fn tab_only() -> Value {
 pub const TOOLS: &[Tool] = &[
     Tool {
         name: "list_tabs",
-        description: "List the browser's open tabs in every space: id, title, address, which one is in view, its space, and whether it is pinned, asleep or loading. Private tabs are never listed.",
+        description: "List the browser's open tabs in every window and space: id, title, address, which one is in view, its space, its window, and whether it is pinned, asleep or loading. Pinned tabs and favorites are in every window: each is listed once, with the window that has its page. Private tabs are never listed.",
+        read_only: true,
+        schema: nothing,
+    },
+    Tool {
+        name: "list_windows",
+        description: "List the browser's windows: id, the space each shows, its tab in view, how many tabs of its own it has, and which one is in front. Private windows are never listed.",
         read_only: true,
         schema: nothing,
     },
@@ -80,6 +95,7 @@ pub const TOOLS: &[Tool] = &[
                 json!({
                     "url": { "type": "string", "description": "An http or https address. A bare host such as example.com gets https." },
                     "background": { "type": "boolean", "description": "Open it without bringing it into view. Default false." },
+                    "window": { "type": "integer", "description": WINDOW },
                 }),
                 &["url"],
             )
@@ -118,6 +134,20 @@ pub const TOOLS: &[Tool] = &[
                     "tab": { "type": "integer", "description": TAB },
                 }),
                 &["url"],
+            )
+        },
+    },
+    Tool {
+        name: "move_tab",
+        description: "Move a tab to another window, or to a new window, with its page as it is. Pinned tabs and favorites are in every window and don't move. Returns the window the tab is in then.",
+        read_only: false,
+        schema: || {
+            object(
+                json!({
+                    "tab": { "type": "integer", "description": "The tab's id from list_tabs." },
+                    "window": { "type": "integer", "description": "The window's id from list_windows. Leave it out for a new window." },
+                }),
+                &["tab"],
             )
         },
     },
@@ -268,24 +298,30 @@ pub const TOOLS: &[Tool] = &[
         read_only: false,
         schema: || {
             object(
-                json!({ "name": { "type": "string", "description": "The command's name, like reload or split-view." } }),
+                json!({
+                    "name": { "type": "string", "description": "The command's name, like reload or split-view." },
+                    "window": { "type": "integer", "description": WINDOW },
+                }),
                 &["name"],
             )
         },
     },
     Tool {
         name: "list_spaces",
-        description: "List the browser's spaces: id, name, whether it is shown, and how many tabs it has.",
+        description: "List the browser's spaces: id, name, whether the window shows it, and how many tabs it has there.",
         read_only: true,
-        schema: nothing,
+        schema: window_only,
     },
     Tool {
         name: "switch_space",
-        description: "Show another space, named by its id from list_spaces.",
+        description: "Show another space in a window, named by its id from list_spaces.",
         read_only: false,
         schema: || {
             object(
-                json!({ "space": { "type": "integer", "description": "The space's id from list_spaces." } }),
+                json!({
+                    "space": { "type": "integer", "description": "The space's id from list_spaces." },
+                    "window": { "type": "integer", "description": WINDOW },
+                }),
                 &["space"],
             )
         },
@@ -456,15 +492,22 @@ pub const WAIT_AT_MOST: u64 = 10_000;
 #[derive(Clone, Debug, PartialEq)]
 pub enum ToolCall {
     ListTabs,
+    ListWindows,
     OpenTab {
         url: String,
         background: bool,
+        window: Option<u64>,
     },
     ActivateTab {
         tab: u64,
     },
     CloseTab {
         tab: u64,
+    },
+    /// Moves a tab to the window named, or to a new one.
+    MoveTab {
+        tab: u64,
+        window: Option<u64>,
     },
     Navigate {
         tab: Option<u64>,
@@ -519,10 +562,14 @@ pub enum ToolCall {
     ListCommands,
     RunCommand {
         command: Command,
+        window: Option<u64>,
     },
-    ListSpaces,
+    ListSpaces {
+        window: Option<u64>,
+    },
     SwitchSpace {
         space: u64,
+        window: Option<u64>,
     },
     ListMods,
     ModGuide,
@@ -574,10 +621,24 @@ struct RequiredTab {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct WindowArg {
+    window: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct OpenArgs {
     url: String,
     #[serde(default)]
     background: bool,
+    window: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MoveArgs {
+    tab: u64,
+    window: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -652,12 +713,14 @@ struct WaitArgs {
 #[serde(deny_unknown_fields)]
 struct NameArgs {
     name: String,
+    window: Option<u64>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SpaceArgs {
     space: u64,
+    window: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -721,9 +784,18 @@ impl ToolCall {
         }
         Ok(match name {
             "list_tabs" => args::<NoArgs>(arguments).map(|_| ToolCall::ListTabs)?,
+            "list_windows" => args::<NoArgs>(arguments).map(|_| ToolCall::ListWindows)?,
             "open_tab" => {
-                let OpenArgs { url, background } = args(arguments)?;
-                ToolCall::OpenTab { url, background }
+                let OpenArgs {
+                    url,
+                    background,
+                    window,
+                } = args(arguments)?;
+                ToolCall::OpenTab {
+                    url,
+                    background,
+                    window,
+                }
             }
             "activate_tab" => ToolCall::ActivateTab {
                 tab: args::<RequiredTab>(arguments)?.tab,
@@ -731,6 +803,10 @@ impl ToolCall {
             "close_tab" => ToolCall::CloseTab {
                 tab: args::<RequiredTab>(arguments)?.tab,
             },
+            "move_tab" => {
+                let MoveArgs { tab, window } = args(arguments)?;
+                ToolCall::MoveTab { tab, window }
+            }
             "navigate" => {
                 let NavigateArgs { url, tab } = args(arguments)?;
                 ToolCall::Navigate { tab, url }
@@ -825,18 +901,21 @@ impl ToolCall {
             }
             "list_commands" => args::<NoArgs>(arguments).map(|_| ToolCall::ListCommands)?,
             "run_command" => {
-                let NameArgs { name } = args(arguments)?;
+                let NameArgs { name, window } = args(arguments)?;
                 let command = Command::named(name.trim())
                     .filter(|command| commands().any(|allowed| allowed == *command))
                     .ok_or_else(|| {
                         format!("{name:?} isn't a command that can be run here. See list_commands.")
                     })?;
-                ToolCall::RunCommand { command }
+                ToolCall::RunCommand { command, window }
             }
-            "list_spaces" => args::<NoArgs>(arguments).map(|_| ToolCall::ListSpaces)?,
-            "switch_space" => ToolCall::SwitchSpace {
-                space: args::<SpaceArgs>(arguments)?.space,
+            "list_spaces" => ToolCall::ListSpaces {
+                window: args::<WindowArg>(arguments)?.window,
             },
+            "switch_space" => {
+                let SpaceArgs { space, window } = args(arguments)?;
+                ToolCall::SwitchSpace { space, window }
+            }
             "list_mods" => args::<NoArgs>(arguments).map(|_| ToolCall::ListMods)?,
             "mod_guide" => args::<NoArgs>(arguments).map(|_| ToolCall::ModGuide)?,
             "read_mod" => ToolCall::ReadMod {
@@ -875,13 +954,50 @@ impl ToolCall {
         })
     }
 
+    /// The tab the call names: it acts in the window that has it.
+    pub fn tab(&self) -> Option<u64> {
+        match self {
+            ToolCall::ActivateTab { tab }
+            | ToolCall::CloseTab { tab }
+            | ToolCall::MoveTab { tab, .. } => Some(*tab),
+            ToolCall::Navigate { tab, .. }
+            | ToolCall::GoBack { tab }
+            | ToolCall::GoForward { tab }
+            | ToolCall::Reload { tab }
+            | ToolCall::ReadPage { tab }
+            | ToolCall::FindInPage { tab, .. }
+            | ToolCall::Screenshot { tab }
+            | ToolCall::Click { tab, .. }
+            | ToolCall::Type { tab, .. }
+            | ToolCall::SelectOption { tab, .. }
+            | ToolCall::PressKey { tab, .. }
+            | ToolCall::Scroll { tab, .. }
+            | ToolCall::WaitFor { tab, .. } => *tab,
+            _ => None,
+        }
+    }
+
+    /// The window the call names to act in. That of `move_tab` is where
+    /// the tab goes, not where it acts.
+    pub fn window(&self) -> Option<u64> {
+        match self {
+            ToolCall::OpenTab { window, .. }
+            | ToolCall::RunCommand { window, .. }
+            | ToolCall::ListSpaces { window }
+            | ToolCall::SwitchSpace { window, .. } => *window,
+            _ => None,
+        }
+    }
+
     /// The tool's name, for the log.
     pub fn name(&self) -> &'static str {
         match self {
             ToolCall::ListTabs => "list_tabs",
+            ToolCall::ListWindows => "list_windows",
             ToolCall::OpenTab { .. } => "open_tab",
             ToolCall::ActivateTab { .. } => "activate_tab",
             ToolCall::CloseTab { .. } => "close_tab",
+            ToolCall::MoveTab { .. } => "move_tab",
             ToolCall::Navigate { .. } => "navigate",
             ToolCall::GoBack { .. } => "go_back",
             ToolCall::GoForward { .. } => "go_forward",
@@ -897,7 +1013,7 @@ impl ToolCall {
             ToolCall::WaitFor { .. } => "wait_for",
             ToolCall::ListCommands => "list_commands",
             ToolCall::RunCommand { .. } => "run_command",
-            ToolCall::ListSpaces => "list_spaces",
+            ToolCall::ListSpaces { .. } => "list_spaces",
             ToolCall::SwitchSpace { .. } => "switch_space",
             ToolCall::ListMods => "list_mods",
             ToolCall::ModGuide => "mod_guide",
@@ -919,7 +1035,7 @@ impl ToolCall {
             ToolCall::Click { target, .. }
             | ToolCall::Type { target, .. }
             | ToolCall::SelectOption { target, .. } => format!("{} ref {target}", self.name()),
-            ToolCall::RunCommand { command } => format!("{} {}", self.name(), command.name()),
+            ToolCall::RunCommand { command, .. } => format!("{} {}", self.name(), command.name()),
             ToolCall::WriteModFile { id, path, content } => {
                 format!("{} {id}/{path} ({} bytes)", self.name(), content.len())
             }
@@ -1114,7 +1230,8 @@ mod tests {
         assert_eq!(
             ToolCall::read("run_command", Some(json!({ "name": "reload" }))),
             Ok(ToolCall::RunCommand {
-                command: Command::Reload
+                command: Command::Reload,
+                window: None,
             })
         );
         assert!(commands().all(|command| !REFUSED_COMMANDS.contains(&command)));
@@ -1212,6 +1329,46 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn a_call_names_the_tab_or_the_window_it_acts_in() {
+        let moved =
+            ToolCall::read("move_tab", Some(json!({ "tab": 4, "window": 9 }))).expect("read");
+        assert_eq!(
+            moved,
+            ToolCall::MoveTab {
+                tab: 4,
+                window: Some(9)
+            }
+        );
+        // It acts where the tab is: the window named is where it goes.
+        assert_eq!((moved.tab(), moved.window()), (Some(4), None));
+        assert_eq!(
+            ToolCall::read("move_tab", Some(json!({ "tab": 4 }))),
+            Ok(ToolCall::MoveTab {
+                tab: 4,
+                window: None
+            })
+        );
+        assert!(ToolCall::read("move_tab", Some(json!({ "window": 9 }))).is_err());
+        let opened = ToolCall::read(
+            "open_tab",
+            Some(json!({ "url": "https://a.example/", "window": 2 })),
+        )
+        .expect("read");
+        assert_eq!((opened.tab(), opened.window()), (None, Some(2)));
+        assert_eq!(
+            ToolCall::read("list_spaces", None),
+            Ok(ToolCall::ListSpaces { window: None })
+        );
+        assert_eq!(
+            ToolCall::read("click", Some(json!({ "ref": 1, "tab": 6 })))
+                .expect("read")
+                .tab(),
+            Some(6)
+        );
+        assert!(ToolCall::read("list_windows", Some(json!({ "window": 1 }))).is_err());
     }
 
     #[test]

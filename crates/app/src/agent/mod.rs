@@ -25,7 +25,7 @@ mod snapshot;
 pub mod tools;
 
 pub use consent::display_name;
-pub use driver::{AgentTab, Step};
+pub use driver::{AgentTab, AgentWindow, Step};
 pub use relay::CHAT_TOKEN;
 pub use service::{Agent, Asks, ChatLink, answered};
 pub use tools::{Ask, ToolCall};

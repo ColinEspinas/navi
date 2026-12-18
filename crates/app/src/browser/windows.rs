@@ -219,6 +219,24 @@ impl Browser {
             .find(|open| key_of(open.handle.window_id()) == key)
             .map(|open| open.handle)
     }
+
+    /// The key of the window `handle`: the number AI tools know it by.
+    pub fn window_key(handle: WindowHandle<Shell>) -> WindowKey {
+        key_of(handle.window_id())
+    }
+
+    /// The normal window of the key `key`, while it is open.
+    pub fn normal_window_by_key(&self, key: WindowKey) -> Option<WindowHandle<Shell>> {
+        self.windows
+            .iter()
+            .find(|open| open.kind == WindowKind::Normal && key_of(open.handle.window_id()) == key)
+            .map(|open| open.handle)
+    }
+
+    /// The window that holds the page of the pinned tab or favorite `tab`.
+    pub fn holder_of(&self, tab: TabId) -> Option<WindowHandle<Shell>> {
+        self.window_by_key(self.together.holders.holder_of(tab)?)
+    }
 }
 
 /// Opens the windows saved as the browser was left, the one in front last

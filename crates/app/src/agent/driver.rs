@@ -1,6 +1,8 @@
-//! What each tool does in the browser that runs: on the tabs of a window,
-//! the main one or the one a chat is in, through the shell, and in their
-//! pages, through the developer tools protocol.
+//! What each tool does in the browser that runs: on the tabs of its normal
+//! windows, through their shells, and in their pages, through the developer
+//! tools protocol. A call acts in the window that has the tab it names, or
+//! in the window it names; otherwise in the window a chat is in, or in the
+//! one in front.
 //!
 //! This is the in-process side every way in shares: [`run_in`] carries out a
 //! [`ToolCall`] and says what came of it. Whoever calls it has the user's
@@ -18,7 +20,12 @@ use super::{
     mods, snapshot,
     tools::{Direction, Scroll, ToolCall, ToolResult, Wait, commands},
 };
-use crate::{browser::Browser, cli, shell::Shell};
+use crate::{
+    browser::{Browser, MoveTo},
+    cli,
+    shell::Shell,
+};
+use browser_core::{TabId, windows::WindowKey};
 use engine::{DevToolsCall, Engine, PageId};
 use futures::channel::oneshot;
 use gpui::{AsyncApp, Context, WeakEntity, Window, WindowHandle};
@@ -62,7 +69,8 @@ pub fn answered(call: DevToolsCall, result: Result<String, String>) {
 /// What a tool works with.
 struct Driver {
     browser: WeakEntity<Browser>,
-    /// The window acted on: the window in front when none is named.
+    /// The window acted on: the window in front when none is named. See
+    /// [`Driver::aim`].
     window: Option<WindowHandle<Shell>>,
     engine: Rc<Engine>,
     cx: AsyncApp,
@@ -194,7 +202,7 @@ const CHOOSE: &str = r#"function (wanted) {
 const POSITION: &str = "({ x: Math.round(scrollX), y: Math.round(scrollY), width: document.documentElement.scrollWidth, height: document.documentElement.scrollHeight, viewportWidth: innerWidth, viewportHeight: innerHeight })";
 
 /// A tab as an agent knows it.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct AgentTab {
     pub id: u64,
     pub title: String,
@@ -204,10 +212,14 @@ pub struct AgentTab {
     pub pinned: bool,
     pub asleep: bool,
     pub loading: bool,
+    /// A pinned tab or a favorite: every window has it.
+    pub shared: bool,
 }
 
 impl AgentTab {
-    fn listed(&self) -> Value {
+    /// The tab as `list_tabs` gives it, in the window of the key `window`
+    /// (none for a pinned tab whose page no window has).
+    fn listed(&self, window: Option<u64>, front: bool) -> Value {
         json!({
             "id": self.id,
             "title": self.title,
@@ -217,8 +229,48 @@ impl AgentTab {
             "pinned": self.pinned,
             "asleep": self.asleep,
             "loading": self.loading,
+            "window": window,
+            "front_window": front,
         })
     }
+}
+
+/// A normal window as an agent knows it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AgentWindow {
+    /// The name of the space it shows.
+    pub space: String,
+    /// Its tab in view, by id and title, unless it is private.
+    pub active: Option<(u64, String)>,
+    /// How many tabs of its own it has, pinned tabs and favorites aside.
+    pub tabs: usize,
+}
+
+/// The tabs of the windows, `windows` the key and the tabs of each, the one
+/// in front first, as `list_tabs` gives them: each window's own tabs in it,
+/// and each pinned tab or favorite once, as the window that has its page
+/// knows it (`holder`), or as the one in front does when none has.
+fn gather(
+    windows: &[(u64, Vec<AgentTab>)],
+    holder: impl Fn(u64) -> Option<u64>,
+) -> Vec<(AgentTab, Option<u64>)> {
+    let mut listed: Vec<(AgentTab, Option<u64>)> = Vec::new();
+    for (key, tabs) in windows {
+        for tab in tabs {
+            if !tab.shared {
+                listed.push((tab.clone(), Some(*key)));
+                continue;
+            }
+            let held = holder(tab.id);
+            let here = held == Some(*key);
+            match listed.iter_mut().find(|(seen, _)| seen.id == tab.id) {
+                Some(seen) if here => *seen = (tab.clone(), held),
+                Some(_) => {}
+                None => listed.push((tab.clone(), held.filter(|_| here))),
+            }
+        }
+    }
+    listed
 }
 
 /// Which way a tab goes through its history.
@@ -244,6 +296,126 @@ impl Driver {
         handle
             .update(&mut self.cx, f)
             .map_err(|_| NO_WINDOW.to_string())
+    }
+
+    fn browser(&self) -> Result<gpui::Entity<Browser>, String> {
+        self.browser.upgrade().ok_or_else(|| NO_WINDOW.to_string())
+    }
+
+    /// The normal window of the key `key`.
+    fn window_named(&mut self, key: u64) -> Result<WindowHandle<Shell>, String> {
+        let browser = self.browser()?;
+        self.cx
+            .update(|cx| browser.read(cx).normal_window_by_key(WindowKey(key)))
+            .ok_or_else(|| {
+                format!("There is no window {key}. Call list_windows for the windows there are.")
+            })
+    }
+
+    /// The normal window that has `tab`: among its own tabs, or, for a
+    /// pinned tab or a favorite, the one that has its page.
+    fn window_of_tab(&mut self, tab: u64) -> Result<Option<WindowHandle<Shell>>, String> {
+        let browser = self.browser()?;
+        Ok(self.cx.update(|cx| {
+            let browser = browser.read(cx);
+            browser
+                .normal_windows()
+                .into_iter()
+                .find(|handle| handle.read(cx).is_ok_and(|shell| shell.agent_has_own(tab)))
+                .or_else(|| browser.holder_of(TabId::from_u64(tab)))
+        }))
+    }
+
+    /// Aims the driver at the window `call` acts in: the window it names,
+    /// or the one that has the tab it names. Otherwise it acts in the
+    /// window it was given, or in the one in front.
+    fn aim(&mut self, call: &ToolCall) -> Result<(), String> {
+        if let Some(key) = call.window() {
+            self.window = Some(self.window_named(key)?);
+        } else if let Some(tab) = call.tab()
+            && let Some(handle) = self.window_of_tab(tab)?
+        {
+            self.window = Some(handle);
+        }
+        Ok(())
+    }
+
+    /// The tabs of every normal window, as `list_tabs` gives them.
+    fn list_tabs(&mut self) -> Result<Value, String> {
+        let browser = self.browser()?;
+        Ok(self.cx.update(|cx| {
+            let browser = browser.read(cx);
+            let windows: Vec<(u64, Vec<AgentTab>)> = browser
+                .normal_windows()
+                .into_iter()
+                .filter_map(|handle| {
+                    let tabs = handle.read(cx).ok()?.agent_tabs();
+                    Some((Browser::window_key(handle).0, tabs))
+                })
+                .collect();
+            let front = windows.first().map(|(key, _)| *key);
+            let holder = |tab: u64| {
+                browser
+                    .holder_of(TabId::from_u64(tab))
+                    .map(|handle| Browser::window_key(handle).0)
+            };
+            Value::Array(
+                gather(&windows, holder)
+                    .into_iter()
+                    .map(|(tab, window)| tab.listed(window, window.is_some() && window == front))
+                    .collect(),
+            )
+        }))
+    }
+
+    /// The normal windows, the one in front first, as `list_windows` gives
+    /// them.
+    fn list_windows(&mut self) -> Result<Value, String> {
+        let browser = self.browser()?;
+        Ok(self.cx.update(|cx| {
+            let windows = browser.read(cx).normal_windows();
+            Value::Array(
+                windows
+                    .into_iter()
+                    .enumerate()
+                    .filter_map(|(at, handle)| {
+                        let window = handle.read(cx).ok()?.agent_window();
+                        Some(json!({
+                            "id": Browser::window_key(handle).0,
+                            "space": window.space,
+                            "active_tab": window.active.map(|(id, title)| json!({ "id": id, "title": title })),
+                            "tabs": window.tabs,
+                            "front": at == 0,
+                        }))
+                    })
+                    .collect(),
+            )
+        }))
+    }
+
+    /// Moves `tab` to the window of the key `to`, or to a new window, and
+    /// says which window has it then.
+    async fn move_tab(&mut self, tab: u64, to: Option<u64>) -> Result<ToolResult, String> {
+        let to = match to {
+            Some(key) => {
+                self.window_named(key)?;
+                MoveTo::Window(WindowKey(key))
+            }
+            None => MoveTo::NewWindow,
+        };
+        let from = self.shell(|shell, window, cx| shell.agent_move(tab, to, window, cx))??;
+        let start = Instant::now();
+        loop {
+            self.sleep(POLL).await;
+            let now = self.window_of_tab(tab)?;
+            if let Some(now) = now.filter(|now| Browser::window_key(*now) != from) {
+                let key = Browser::window_key(now).0;
+                return Ok(ToolResult::json(&json!({ "tab": tab, "window": key })));
+            }
+            if start.elapsed() > LOAD_TIMEOUT {
+                return Err(format!("Tab {tab} didn't reach its window in time."));
+            }
+        }
     }
 
     async fn sleep(&self, time: Duration) {
@@ -389,12 +561,12 @@ impl Driver {
     }
 
     async fn carry_out(&mut self, call: ToolCall) -> Result<ToolResult, String> {
+        self.aim(&call)?;
         Ok(match call {
-            ToolCall::ListTabs => {
-                let tabs = self.shell(|shell, _, _| shell.agent_tabs())?;
-                ToolResult::json(&Value::Array(tabs.iter().map(AgentTab::listed).collect()))
-            }
-            ToolCall::OpenTab { url, background } => {
+            ToolCall::ListTabs => ToolResult::json(&self.list_tabs()?),
+            ToolCall::ListWindows => ToolResult::json(&self.list_windows()?),
+            ToolCall::MoveTab { tab, window } => self.move_tab(tab, window).await?,
+            ToolCall::OpenTab { url, background, .. } => {
                 let url = web_address(&url)?;
                 let tab = self.shell(|shell, window, cx| shell.agent_open(&url, background, window, cx))?;
                 ToolResult::json(&self.settled(tab).await?)
@@ -545,11 +717,11 @@ impl Driver {
                     .map(|command| json!({ "name": command.name(), "label": command.label() }))
                     .collect(),
             )),
-            ToolCall::RunCommand { command } => {
+            ToolCall::RunCommand { command, .. } => {
                 self.shell(|shell, window, cx| shell.agent_run(command, window, cx))??;
                 ToolResult::text(format!("Ran {}.", command.name()))
             }
-            ToolCall::ListSpaces => ToolResult::json(&Value::Array(
+            ToolCall::ListSpaces { .. } => ToolResult::json(&Value::Array(
                 self.shell(|shell, _, _| shell.agent_spaces())?
                     .into_iter()
                     .map(|(id, name, shown, tabs)| {
@@ -557,7 +729,7 @@ impl Driver {
                     })
                     .collect(),
             )),
-            ToolCall::SwitchSpace { space } => {
+            ToolCall::SwitchSpace { space, .. } => {
                 self.shell(|shell, window, cx| shell.agent_show_space(space, window, cx))??;
                 ToolResult::text(format!("Space {space} is shown."))
             }
@@ -843,6 +1015,59 @@ mod tests {
         assert!(Driver::node_of(7, 0).is_err());
         assert!(Driver::node_of(7, 4).is_err());
         assert!(Driver::node_of(8, 1).is_err());
+    }
+
+    fn tab(id: u64, shared: bool, asleep: bool) -> AgentTab {
+        AgentTab {
+            id,
+            title: format!("Tab {id}"),
+            url: format!("https://{id}.example/"),
+            in_view: false,
+            space: "Home".into(),
+            pinned: shared,
+            asleep,
+            loading: false,
+            shared,
+        }
+    }
+
+    #[test]
+    fn a_pinned_tab_is_listed_once_in_the_window_that_has_its_page() {
+        // Window 1 is in front; window 2 has the page of pinned tab 10.
+        let windows = vec![
+            (
+                1,
+                vec![
+                    tab(10, true, true),
+                    tab(11, true, true),
+                    tab(20, false, false),
+                ],
+            ),
+            (
+                2,
+                vec![
+                    tab(10, true, false),
+                    tab(11, true, true),
+                    tab(30, false, false),
+                ],
+            ),
+        ];
+        let listed = gather(&windows, |tab| (tab == 10).then_some(2));
+        let ids: Vec<(u64, Option<u64>, bool)> = listed
+            .iter()
+            .map(|(tab, window)| (tab.id, *window, tab.asleep))
+            .collect();
+        assert_eq!(
+            ids,
+            vec![
+                // As the window that has it knows it: awake.
+                (10, Some(2), false),
+                // No window has its page: asleep, in none.
+                (11, None, true),
+                (20, Some(1), false),
+                (30, Some(2), false),
+            ]
+        );
     }
 
     #[test]

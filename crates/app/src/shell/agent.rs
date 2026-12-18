@@ -1,16 +1,18 @@
-//! The window in front as AI tools reach it: its tabs and spaces, which the
-//! tools of [`crate::agent`] act on, the question the user is asked before
-//! a client acts the first time, and the bar that shows that one acts.
+//! A normal window as AI tools reach it: its tabs and spaces, which the
+//! tools of [`crate::agent`] act on, and, in the window in front, the
+//! question the user is asked before a client acts the first time and the
+//! bar that shows that one acts.
 //!
-//! Only the normal window in front is reached, and of it no private tab: what is
+//! Only normal windows are reached, and of them no private tab: what is
 //! private is never listed, read or acted on.
 
 use super::Shell;
 use crate::{
-    agent::{AgentTab, Step},
+    agent::{AgentTab, AgentWindow, Step},
+    browser::{Browser, MoveTo},
     pages::{self, Over},
 };
-use browser_core::{Command, Session, SpaceId, Tab, TabId, session::Placement};
+use browser_core::{Command, Session, SpaceId, Tab, TabId, session::Placement, windows::WindowKey};
 use engine::PageId;
 use fndn::{
     ActiveTheme as _, Button, ButtonSize, ButtonVariant, Dialog, Elevated as _, Shape, elevation,
@@ -94,6 +96,7 @@ impl Shell {
             pinned: tab.is_pinned(),
             asleep: !tab.is_awake(),
             loading: tab.is_loading(),
+            shared: tab.pinned_address().is_some(),
         }
     }
 
@@ -102,6 +105,51 @@ impl Shell {
         listed(&self.session)
             .map(|tab| self.agent_listed(tab))
             .collect()
+    }
+
+    /// Whether `tab` is one of the window's own tabs that tools may reach:
+    /// not a pinned tab nor a favorite, which every window has.
+    pub fn agent_has_own(&self, tab: u64) -> bool {
+        self.agent_reachable(tab)
+            .is_ok_and(|tab| tab.pinned_address().is_none())
+    }
+
+    /// The window as `list_windows` gives it.
+    pub fn agent_window(&self) -> AgentWindow {
+        AgentWindow {
+            space: self.session.shown_space().name().to_string(),
+            active: self
+                .session
+                .active()
+                .filter(|tab| !tab.is_private())
+                .map(|tab| (tab.id().as_u64(), tab.label().to_string())),
+            tabs: listed(&self.session)
+                .filter(|tab| tab.pinned_address().is_none())
+                .count(),
+        }
+    }
+
+    /// Moves `tab`, one of the window's own, to `to`, as "Move to" of the
+    /// tab menu does, and gives the key of this window.
+    pub fn agent_move(
+        &mut self,
+        tab: u64,
+        to: MoveTo,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<WindowKey, String> {
+        let found = self.agent_reachable(tab)?;
+        if found.pinned_address().is_some() {
+            return Err(format!(
+                "Tab {tab} is pinned or a favorite: every window has it already. Call activate_tab in the window to show it there."
+            ));
+        }
+        let here = Browser::window_key(self.handle);
+        if to == MoveTo::Window(here) {
+            return Err(format!("Tab {tab} is in window {} already.", here.0));
+        }
+        self.move_tabs(&[TabId::from_u64(tab)], to, window, cx);
+        Ok(here)
     }
 
     /// The tab `tab`, or the active one.

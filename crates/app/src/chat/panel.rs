@@ -844,7 +844,8 @@ fn glyph(tool: &str) -> IconName {
         "open_tab" | "navigate" | "go_back" | "go_forward" | "reload" | "activate_tab" => {
             IconName::Globe
         }
-        "list_tabs" | "close_tab" | "list_spaces" | "switch_space" => IconName::Browsers,
+        "list_tabs" | "close_tab" | "list_spaces" | "switch_space" | "list_windows"
+        | "move_tab" => IconName::Browsers,
         "click" | "type" | "select_option" | "press_key" | "scroll" | "wait_for" => {
             IconName::Command
         }
