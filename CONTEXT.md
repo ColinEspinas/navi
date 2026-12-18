@@ -179,6 +179,10 @@ _Avoid_: internal page, about page, special page
 The built-in page a tab starts on, before it has gone anywhere. It is also what the window shows when no tab is open.
 _Avoid_: start page, home page, blank page
 
+**Welcome**:
+The **Built-in page** a new **Profile** opens on, once: a few short steps, each skippable, to **Import** from another browser, make this the default browser, and pick a **Layout** and a theme. It ends on a new tab. A command shows it again.
+_Avoid_: onboarding, first-run wizard, setup assistant, tour
+
 **Session**:
 The user's spaces and their tabs: in each space, the tabs' order, which of them are pinned and in which **Folders**, and which one is active; the **Favorites**; and which space is shown. It is restored when the browser starts again.
 _Avoid_: window state, workspace

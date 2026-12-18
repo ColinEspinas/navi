@@ -144,6 +144,7 @@ mod switching;
 mod tab_names;
 mod translation;
 mod web_panels;
+mod welcoming;
 
 /// How many places to go the command bar offers.
 const SUGGESTIONS: usize = 7;
@@ -415,6 +416,8 @@ pub enum Intent {
     /// Ask the user whether to uninstall this app, and uninstall it if they
     /// agree.
     AskToUninstallApp(browser_core::web_apps::AppId),
+    /// Something about the welcome.
+    Welcome(crate::welcome_page::WelcomeAsk),
 }
 
 pub type IntentHandler = Rc<dyn Fn(Intent, &mut Window, &mut App)>;
@@ -559,6 +562,8 @@ pub struct Shell {
     spaces: spaces::SpaceQuestions,
     folders: folders::FolderQuestions,
     importing: importing::Importing,
+    /// The welcome a new profile opens on.
+    welcoming: welcoming::Welcoming,
     /// The card that installs a site as an app, and the question before
     /// one is uninstalled.
     installing: installed_app::Installing,
@@ -711,6 +716,7 @@ impl Shell {
         let shared = browser.read(cx);
         let engine = shared.engine().clone();
         let mut app = None;
+        let mut welcomed = false;
         let session = match kind {
             // An app's window starts where the app does.
             WindowKind::App(id) => {
@@ -733,10 +739,16 @@ impl Shell {
                 session.open(BuiltIn::NewTab.url(), Placement::End, true);
                 session
             }
-            WindowKind::Main => shared
-                .profile()
-                .load_session(shared.settings().restore_tabs, shared.tab_ids()),
+            WindowKind::Main => {
+                let mut session = shared
+                    .profile()
+                    .load_session(shared.settings().restore_tabs, shared.tab_ids());
+                // A new profile opens on the welcome.
+                welcomed = welcoming::greet(&mut session, shared.profile());
+                session
+            }
         };
+        let welcoming = welcoming::Welcoming::new(&session, welcomed, shared.is_default_browser());
         let shortcuts = shortcuts_of(shared.keymap());
         // What all windows share is drawn again in each when it changes.
         // The settings may say tabs sleep sooner, or later.
@@ -908,6 +920,7 @@ impl Shell {
             spaces,
             folders,
             importing,
+            welcoming,
             installing: installed_app::Installing::default(),
             pages: Pages::new(engine.clone(), host),
             engine,
@@ -1155,6 +1168,7 @@ impl Shell {
             }
             Command::ShowPrivacyReport => self.show(BuiltIn::PrivacyReport),
             Command::ShowApps => self.show(BuiltIn::Apps),
+            Command::ShowWelcome => self.show_welcome(cx),
             Command::InstallSiteAsApp => {
                 if let Some(tab) = self.session.in_view_id() {
                     return self.offer_install(tab, window, cx);
@@ -1638,6 +1652,7 @@ impl Shell {
             }
             Intent::Favorite(asked) => self.on_favorite(asked),
             Intent::Archive(asked) => self.on_archive(asked, cx),
+            Intent::Welcome(asked) => self.welcome_asked(asked, window, cx),
         }
         self.settle(window, cx);
     }
@@ -4612,6 +4627,9 @@ impl Render for Shell {
                 )
                 .into_any_element(),
             ),
+            Some((_, Some(BuiltIn::Welcome))) => {
+                Content::BuiltIn(self.welcome_page(shared, on_intent.clone()))
+            }
             Some((_, Some(BuiltIn::PrivacyReport))) => Content::BuiltIn(
                 PrivacyReportPage::new(
                     shared.settings(),

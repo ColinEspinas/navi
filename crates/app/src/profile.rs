@@ -6,7 +6,10 @@ use browser_core::{
     Downloads, History, Permissions, Session, Settings, TabIds, downloads::DownloadsSnapshot,
     session::SessionSnapshot, site_settings::SiteSettings, store,
 };
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 /// The directory the browser keeps its data in, among those of the user's
 /// other applications.
@@ -29,6 +32,9 @@ pub struct Profile {
     directory: PathBuf,
     /// The profile is one named for trying things out, not the user's own.
     for_trying: bool,
+    /// The profile was made by this start: the main window opens on the
+    /// welcome, once.
+    welcome_due: AtomicBool,
 }
 
 impl Profile {
@@ -52,12 +58,27 @@ impl Profile {
                 }
             }
         };
+        Self::at(directory, for_trying)
+    }
+
+    /// Opens the profile in `directory`, creating it when it is not there.
+    /// It is new unless the browser kept a session or settings there.
+    fn at(directory: PathBuf, for_trying: bool) -> Result<Self> {
+        let new = !is_profile(&directory);
         std::fs::create_dir_all(&directory)
             .with_context(|| format!("creating the profile in {}", directory.display()))?;
         Ok(Self {
             directory,
             for_trying,
+            welcome_due: AtomicBool::new(new),
         })
+    }
+
+    /// Whether the welcome is to be shown: `true` once, on a profile this
+    /// start made, and `false` from then on and on any profile that was
+    /// there before.
+    pub fn take_welcome(&self) -> bool {
+        self.welcome_due.swap(false, Ordering::Relaxed)
     }
 
     /// Where the web engine keeps what belongs to it: cookies, cache, site data.
@@ -316,6 +337,7 @@ mod tests {
         let profile = Profile {
             directory: folder.path().to_path_buf(),
             for_trying: true,
+            welcome_due: AtomicBool::new(false),
         };
         // A new profile keeps none.
         assert_eq!(profile.kept_storages(), Some(Vec::new()));
@@ -331,11 +353,48 @@ mod tests {
     }
 
     #[test]
+    fn a_profile_with_nothing_kept_is_welcomed_once() {
+        let folder = tempfile::tempdir().expect("folder");
+        let profile = Profile::at(folder.path().join("profile"), true).expect("profile");
+        assert!(profile.directory().is_dir());
+        assert!(profile.take_welcome());
+        // A second main window of the same run is not welcomed again.
+        assert!(!profile.take_welcome());
+        // An empty folder named for it, as a test copy's, is new too.
+        let empty = tempfile::tempdir().expect("folder");
+        let profile = Profile::at(empty.path().to_path_buf(), true).expect("profile");
+        assert!(profile.take_welcome());
+    }
+
+    #[test]
+    fn a_profile_with_a_session_or_settings_is_never_welcomed() {
+        for kept in ["session.json", "settings.json"] {
+            let folder = tempfile::tempdir().expect("folder");
+            write(&folder.path().join(kept));
+            let profile = Profile::at(folder.path().to_path_buf(), false).expect("profile");
+            assert!(!profile.take_welcome(), "{kept}");
+        }
+    }
+
+    #[test]
+    fn what_the_engine_or_the_mods_left_does_not_make_a_profile_known() {
+        // A start that ended before anything of the browser's was saved
+        // left the engine's folder and the guides for mod authors: the
+        // next start welcomes the user, who saw nothing yet.
+        let folder = tempfile::tempdir().expect("folder");
+        write(&folder.path().join("engine/engine.log"));
+        write(&folder.path().join("mods/README.md"));
+        let profile = Profile::at(folder.path().to_path_buf(), false).expect("profile");
+        assert!(profile.take_welcome());
+    }
+
+    #[test]
     fn the_engine_log_of_the_last_run_is_kept_in_place_of_the_one_before() {
         let folder = tempfile::tempdir().expect("folder");
         let profile = Profile {
             directory: folder.path().to_path_buf(),
             for_trying: true,
+            welcome_due: AtomicBool::new(false),
         };
         let engine = profile.engine_directory();
         fs::create_dir_all(&engine).expect("folder");

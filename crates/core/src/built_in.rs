@@ -26,6 +26,9 @@ pub enum BuiltIn {
     Downloads,
     /// The sites installed as apps.
     Apps,
+    /// What a new profile opens on: bringing tabs from another browser,
+    /// the default browser, the layout. Shown again by its command.
+    Welcome,
     /// A view of a mod shown as a page: its address names the mod and the
     /// view, as [`mod_page`] reads it.
     ModPage,
@@ -47,7 +50,7 @@ pub fn mod_page(url: &str) -> Option<(&str, &str)> {
 }
 
 impl BuiltIn {
-    const ALL: [BuiltIn; 10] = [
+    const ALL: [BuiltIn; 11] = [
         BuiltIn::NewTab,
         BuiltIn::Settings,
         BuiltIn::History,
@@ -58,6 +61,7 @@ impl BuiltIn {
         BuiltIn::PrivacyReport,
         BuiltIn::Downloads,
         BuiltIn::Apps,
+        BuiltIn::Welcome,
     ];
 
     /// The built-in page at `url`, if it is the address of one.
@@ -82,6 +86,7 @@ impl BuiltIn {
             BuiltIn::PrivacyReport => "about:privacy-report",
             BuiltIn::Downloads => "about:downloads",
             BuiltIn::Apps => "about:apps",
+            BuiltIn::Welcome => "about:welcome",
             // Each has its own, after this.
             BuiltIn::ModPage => MOD_PAGE,
         }
@@ -99,6 +104,7 @@ impl BuiltIn {
             BuiltIn::PrivacyReport => "Privacy report",
             BuiltIn::Downloads => "Downloads",
             BuiltIn::Apps => "Apps",
+            BuiltIn::Welcome => "Welcome",
             BuiltIn::ModPage => "Mod",
         }
     }

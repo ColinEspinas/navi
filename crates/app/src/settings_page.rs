@@ -14,7 +14,7 @@
 //! undone and asks first.
 
 mod ai_tools;
-mod choices;
+pub(crate) mod choices;
 mod group;
 mod saved;
 mod shortcuts;
