@@ -82,6 +82,7 @@ pub use components::{
     tabs::Tabs,
     tag::{Tag, TagSize, TagTone, TagVariant},
     text_field::{TextEdit, TextField, TextFieldEvent, TextFieldMenu, on_text_field_menu},
+    toast::Toast,
     toggle_group::{Toggle, ToggleGroup},
     tooltip::{Tooltip, tooltip_chip},
 };
