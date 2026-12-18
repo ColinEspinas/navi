@@ -21,7 +21,8 @@ use gpui::{
     Styled as _, Window, canvas, div, px,
 };
 
-const WIDTH: f32 = 320.;
+/// Wide enough for the three answers on one line, "Update" the longest.
+const WIDTH: f32 = 344.;
 const GLYPH: f32 = 16.;
 
 /// What the prompt offers.

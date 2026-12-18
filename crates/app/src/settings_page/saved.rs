@@ -23,7 +23,7 @@ impl SettingsPage {
             vec![
                 SettingRow::new(
                     "Passwords",
-                    "Saved logins, and the password managers read.",
+                    "Saved logins and password managers.",
                     open("open-passwords", Command::ShowPasswords),
                 ),
                 SettingRow::new(

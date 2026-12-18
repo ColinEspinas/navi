@@ -273,6 +273,11 @@ impl Shell {
                 offer => offers.push((Saving::Address(address), offer)),
             }
         }
+        log::debug!(
+            "a form was sent with {} fields: {} to offer to save",
+            fields.len(),
+            offers.len()
+        );
         if offers.is_empty() {
             return;
         }

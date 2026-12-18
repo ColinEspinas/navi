@@ -152,13 +152,16 @@ impl Address {
     }
 
     /// Whether `other` is the same place as this one: the same street and
-    /// postal code, as letters and digits.
+    /// postal code, as letters and digits. The street is the same by its
+    /// first line, or whole: a form with one field for it has every line
+    /// in that one.
     fn same_place(&self, other: &Address) -> bool {
-        let street = |address: &Address| {
+        let first = |address: &Address| {
             comparable(address.street_lines().first().copied().unwrap_or_default())
         };
-        !street(self).is_empty()
-            && street(self) == street(other)
+        let whole = |address: &Address| comparable(&address.street);
+        !first(self).is_empty()
+            && (first(self) == first(other) || whole(self) == whole(other))
             && (self.postal_code.is_empty()
                 || other.postal_code.is_empty()
                 || comparable(&self.postal_code) == comparable(&other.postal_code))
@@ -172,11 +175,12 @@ impl Address {
             .all(|(kept, given)| given.trim().is_empty() || comparable(kept) == comparable(given))
     }
 
-    /// This address, with the parts `newer` has in place of its own.
+    /// This address, with the parts `newer` has in place of its own. A part
+    /// written another way, such as a street in one line, stays as it was.
     fn merged(&self, newer: &Address) -> Address {
         let mut merged = self.clone();
         for (kept, given) in merged.parts_mut().into_iter().zip(newer.parts()) {
-            if !given.trim().is_empty() {
+            if !given.trim().is_empty() && comparable(kept) != comparable(given) {
                 kept.clone_from(given);
             }
         }

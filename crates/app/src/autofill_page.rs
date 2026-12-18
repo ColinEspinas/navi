@@ -303,14 +303,15 @@ impl AutofillPage {
                 })
             }
         };
-        self.said = Some(match done {
+        // Saved, the list shows it: only a problem is told.
+        self.said = match done {
             Ok(true) => {
                 self.editing = None;
-                "Changes saved".into()
+                None
             }
-            Ok(false) => "Another saved card has this number.".into(),
-            Err(error) => format!("Couldn't save the changes: {error:#}").into(),
-        });
+            Ok(false) => Some("Another saved card has this number.".into()),
+            Err(error) => Some(format!("Couldn't save the changes: {error:#}").into()),
+        };
         cx.notify();
     }
 

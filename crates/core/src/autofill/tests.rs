@@ -130,6 +130,22 @@ fn an_address_is_offered_once_and_updated_with_what_it_lacked() -> Result<()> {
     assert_eq!(saved.address.organization, "Analytical Engines");
     assert_eq!(saved.changed, 2);
 
+    // The same street in one line, as a form with one field for it has it:
+    // the same place, and the lines it was saved in stay.
+    let one_line = Address {
+        street: "12 St James's Square, Flat 3".into(),
+        email: "ada@lovelace.example".into(),
+        ..Address::default()
+    };
+    assert_eq!(
+        store.offer_address(&one_line, "shop.example"),
+        Offer::Update(id)
+    );
+    store.save_address(one_line, Some(id), 3)?;
+    let saved = store.address(id).expect("still saved");
+    assert_eq!(saved.address.street, "12 St James's Square\nFlat 3");
+    assert_eq!(saved.address.email, "ada@lovelace.example");
+
     // Another place altogether.
     let elsewhere = Address {
         street: "1 Rue de Rivoli".into(),

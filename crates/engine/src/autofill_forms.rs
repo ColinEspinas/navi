@@ -39,6 +39,7 @@ pub fn heard(
     };
     let kind = text(arguments.string(0));
     let what = text(arguments.string(1));
+    log::trace!("a frame of {page:?} told of its forms: {kind}");
     let Some(report) = autofill::read(&kind, &what) else {
         log::debug!("{page:?} told something of its forms that is not read: {kind}");
         return true;
