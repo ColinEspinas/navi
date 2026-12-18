@@ -80,6 +80,42 @@ and the partitioned cache, which show only in what does not happen. With
 `BROWSER_LOG=debug` the engine logs the features it asked for and, for each
 preference, whether Chromium knows it, took it, and what it holds afterwards.
 
+## What sites store, and where
+
+Every page keeps what sites store (cookies, local storage, IndexedDB, the
+cache, service workers) in one of three places, chosen by its tab
+(`browser_core::pages::PageStorage`):
+
+- The profile's, in `<profile>/engine/default`: the tabs of every space
+  that is not separate.
+- A separate space's, in `<profile>/engine/spaces/<16 hex digits>`: the
+  digits are the space's storage, random, saved with the space in
+  `session.json`. Each is a Chromium profile of its own, a CEF request
+  context made the first time a page of that space opens
+  (`engine::storages`).
+- Private tabs': in memory, gone with the last private tab.
+
+Each place is given the same handlers and the same preferences: the
+privacy preferences above, the third-party cookie switch, the languages
+spellchecked and the ones sites are told, as each changes
+(`privacy::PROFILE_PREFERENCES`, checked by a test). Downloads, the
+address cleaner, the blocker, the logins offered and every question a page
+asks go through the same code for all of them.
+
+Site permissions (camera, microphone, location, notifications…) are the
+browser's own, kept per site in the profile, and are the same in every
+space: a site allowed in one is allowed in all, as saved passwords are.
+Chromium keeps answers of its own per profile; "forget" in the settings
+makes every one of them forget, separate spaces' included, loading those not
+in use to do it.
+
+A separate space made to share again, or deleted, has its cookies and cache
+deleted at once, and its folder once no page uses it; when the engine still
+holds a file of it, the folder goes at the next start, which deletes every
+folder under `spaces` that no saved space names. Turned on again, a space
+gets a new, empty storage. There is no "clear browsing data" yet; when there
+is, it is to cover every storage.
+
 What is not covered, and what it costs:
 
 - In a build run by hand on Windows (`navi-app`), pages are not sandboxed:

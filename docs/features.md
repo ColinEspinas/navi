@@ -88,6 +88,26 @@ version see the [README](../README.md); for how it is built, see
   can give them some. A private window has no spaces: its
   tabs are one set. A session saved before there were spaces comes back as
   one space.
+- Separate spaces: the card of a space (new, or its mark's "Rename space")
+  has a switch, "Separate sign-ins": what sites store for that space's tabs
+  (cookies, site data, the cache) is then its own, so a site can be signed
+  in to with one account there and another elsewhere, as Arc's profiles and
+  Firefox's containers do. Its tabs reload as the switch is turned on. Turned
+  off again, the user is asked first, and the space's sign-ins and site data
+  are deleted; so they are with the space. A tab moved into or out of a
+  separate space reloads with the sign-ins of the space it goes to, and
+  says so; one with a download under way is not moved. Saved passwords,
+  history and the site permissions are the same in every space.
+- Sites a space claims: the same card has "Sites to open here", sites typed
+  with commas between them (`github.com, figma.com`), and a tab's menu has
+  "Always open github.com here" (and "Stop opening github.com here") when
+  the window has other spaces. A link of a claimed site that another program
+  hands over, and a new tab sent to one, open in the space that claims it;
+  a site claims its subdomains, and when two spaces claim the same address,
+  the one that names it most closely wins, then the first. A site is
+  claimed by one space at a time: claiming it moves it. Links followed
+  inside a page stay where they are, and private windows are never sent
+  anywhere. This is Arc's "Air Traffic Control", made simpler.
 - A tab's menu: the other button on a tab, in the sidebar or in the strip,
   opens the same kind of menu for that tab, which need not be the one in
   view: reload it, duplicate it, pin or unpin it, copy its address, move

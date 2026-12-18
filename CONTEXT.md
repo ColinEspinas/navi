@@ -123,6 +123,14 @@ _Avoid_: workspace, profile, tab group, container
 What a space is known by at a glance: an icon chosen among a few, tinted with the colour the user gave the space if they gave it one. The marks of a window's spaces stand at the foot of the sidebar, and go from one space to another.
 _Avoid_: space icon, emoji, avatar
 
+**Separate space**:
+A space whose tabs keep what sites store for them (cookies, site data, the cache) in a storage of their own, apart from every other space: a site can be signed in to there with another account. Its storage goes with the space, and with the switch that made it separate. Saved passwords, the history and site permissions are the same in every space. The other spaces share the profile's storage.
+_Avoid_: container, profile, isolated space, sandboxed space
+
+**Claimed site**:
+A **Site** a space asks to have: a link of it that another program hands over, or a new tab sent to it, opens in that space. A site claims its subdomains too. One space claims a site at a time; links followed inside a page, and a **Private window**, are left where they are.
+_Avoid_: route, rule, air traffic control, redirect
+
 **Site**:
 The host of an address, without a leading `www.`: what the user recognises a page by.
 _Avoid_: domain, origin, hostname
