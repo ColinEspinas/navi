@@ -1,7 +1,7 @@
 //! The views, run as the browser runs them, on a host that keeps what it is
 //! asked.
 
-use crate::{Detail, Event, Host, Node, Space, Tab, View};
+use crate::{Detail, Event, Host, Node, Request, Response, Space, Tab, View};
 use std::{
     cell::RefCell,
     rc::Rc,
@@ -16,6 +16,8 @@ struct Asked {
     logged: Vec<String>,
     store: Option<String>,
     tabs: Vec<Tab>,
+    toasts: Vec<(String, Option<String>)>,
+    fetched: Vec<(u32, Request)>,
 }
 
 #[derive(Clone, Default)]
@@ -71,6 +73,21 @@ impl Host for TestHost {
             "arrow-counter-clockwise",
         ]
         .contains(&name)
+    }
+
+    fn toast(&mut self, text: &str, action: Option<&str>) {
+        self.0
+            .borrow_mut()
+            .toasts
+            .push((text.to_string(), action.map(str::to_string)));
+    }
+
+    fn fetch(&mut self, id: u32, request: Request) -> Result<(), String> {
+        if !request.url.starts_with("https://api.example.com/") {
+            return Err(format!("{:?} is not a host the mod declares", request.url));
+        }
+        self.0.borrow_mut().fetched.push((id, request));
+        Ok(())
     }
 }
 
@@ -533,4 +550,381 @@ fn the_shipped_focus_timer_starts_pauses_and_starts_over() {
 
     view.handle(click(&paused, 1)).expect("started over");
     assert_eq!(label(&rendered(&mut view)).0, "Focus");
+}
+
+/// The problem of a view whose render is `body`, with every part imported.
+fn problem_rendering(body: &str) -> crate::Problem {
+    problem_of(&format!(
+        "import {{ View, stack, text, input, select, menu, tooltip, tag, ring, list, divider, count }} from \"navi\";\n\
+         export default class extends View {{\n\
+         \x20 render(cx) {{\n\
+         \x20   return {body};\n\
+         \x20 }}\n\
+         }}\n"
+    ))
+}
+
+#[test]
+fn a_field_tells_what_is_typed_and_what_is_submitted() {
+    let (mut view, _) = load(
+        r#"
+        import { View, input, text, stack } from "navi";
+        export default class extends View {
+          init() { this.typed = ""; this.sent = []; }
+          render(cx) {
+            return stack(
+              input({ value: this.typed, placeholder: "Add a task", icon: "plus",
+                onInput: (text) => { this.typed = text; },
+                onSubmit: (text) => { this.sent.push(text); this.typed = ""; } }),
+              text(this.sent.join(",") || "none"),
+            );
+          }
+        }"#,
+    );
+    let tree = rendered(&mut view);
+    let Node::Input {
+        key,
+        value,
+        placeholder,
+        icon,
+        on_input: Some(typed),
+        on_submit: Some(submitted),
+    } = &tree.children()[0]
+    else {
+        panic!("not a field: {tree:?}");
+    };
+    assert_eq!(key, "input-1");
+    assert_eq!(value, "");
+    assert_eq!(placeholder.as_deref(), Some("Add a task"));
+    assert_eq!(icon.as_deref(), Some("plus"));
+    view.handle(Event::Text(*typed, "Buy bread".into()))
+        .expect("typed");
+    view.handle(Event::Text(*submitted, "Buy bread".into()))
+        .expect("submitted");
+    let tree = rendered(&mut view);
+    assert!(matches!(&tree.children()[0], Node::Input { value, .. } if value.is_empty()));
+    assert!(matches!(&tree.children()[1], Node::Text { text, .. } if text == "Buy bread"));
+}
+
+#[test]
+fn a_select_is_told_the_option_chosen_by_its_words() {
+    let (mut view, _) = load(
+        r#"
+        import { View, select } from "navi";
+        export default class extends View {
+          init() { this.range = "Week"; }
+          render(cx) {
+            return select({ options: ["Day", "Week", "Month"], value: this.range,
+              onChange: (range) => { this.range = range; } });
+          }
+        }"#,
+    );
+    let Node::Select {
+        selected: Some(1),
+        on_change: Some(handler),
+        ..
+    } = rendered(&mut view)
+    else {
+        panic!("not a select on its second option");
+    };
+    view.handle(Event::Choose(handler, 2)).expect("chosen");
+    assert!(matches!(
+        rendered(&mut view),
+        Node::Select {
+            selected: Some(2),
+            ..
+        }
+    ));
+    let problem = problem_rendering(r#"select({ options: ["A"], value: "B" })"#);
+    assert!(
+        problem.message().contains("one of its options"),
+        "{problem}"
+    );
+    let problem = problem_rendering(r#"select({ options: [] })"#);
+    assert!(problem.message().contains("1 to 100 strings"), "{problem}");
+}
+
+#[test]
+fn a_menu_runs_the_action_chosen() {
+    let (mut view, host) = load(
+        r#"
+        import { View, menu, divider } from "navi";
+        export default class extends View {
+          render(cx) {
+            return menu({ icon: "plus", items: [
+              { label: "New tab", icon: "plus", onSelect: () => cx.run("new-tab") },
+              divider(),
+              { label: "Gone", danger: true, disabled: true },
+            ] });
+          }
+        }"#,
+    );
+    let Node::Menu {
+        label: None,
+        children,
+        ..
+    } = rendered(&mut view)
+    else {
+        panic!("not a menu");
+    };
+    assert_eq!(children.len(), 3);
+    assert!(matches!(children[1], Node::Divider));
+    assert!(matches!(
+        &children[2],
+        Node::MenuItem {
+            danger: true,
+            disabled: true,
+            on_select: None,
+            ..
+        }
+    ));
+    let Node::MenuItem {
+        on_select: Some(handler),
+        ..
+    } = &children[0]
+    else {
+        panic!("not an action");
+    };
+    view.handle(Event::Click(*handler)).expect("chosen");
+    assert_eq!(host.0.borrow().ran, ["new-tab"]);
+
+    let problem = problem_rendering(r#"menu({ label: "M", items: [{ lable: "x" }] })"#);
+    assert!(problem.message().contains("no prop \"lable\""), "{problem}");
+    let problem = problem_rendering(r#"menu({ label: "M", items: [divider()] })"#);
+    assert!(problem.message().contains("at least one item"), "{problem}");
+}
+
+#[test]
+fn a_tooltip_a_tag_and_a_ring_are_checked_where_they_are_made() {
+    let (mut view, _) = load(
+        r#"
+        import { View, tooltip, tag, ring, row } from "navi";
+        export default class extends View {
+          render(cx) {
+            return row(tooltip("Three of five", ring({ value: 0.6, tone: "green", label: "3" })),
+              tag("Beta", { tone: "purple", variant: "outline" }));
+          }
+        }"#,
+    );
+    let tree = rendered(&mut view);
+    assert!(matches!(
+        &tree.children()[0],
+        Node::Tooltip { text, children } if text == "Three of five"
+            && matches!(children[0], Node::Ring { tone: crate::RingTone::Green, .. })
+    ));
+    assert!(matches!(
+        &tree.children()[1],
+        Node::Tag { label, tone: crate::TagTone::Purple, variant: crate::TagVariant::Outline, .. }
+            if label == "Beta"
+    ));
+    for (body, says) in [
+        (r#"tooltip("Hi", "not a part")"#, "made by navi"),
+        (r#"tag("x", { tone: "teal" })"#, "\"neutral\""),
+        (r#"ring({ value: 2 })"#, "from 0 to 1"),
+        (r#"ring({ value: 0.5, label: "12345" })"#, "at most 4"),
+        (r#"ring({})"#, "needs a value"),
+    ] {
+        let problem = problem_rendering(body);
+        assert!(problem.message().contains(says), "{body}: {problem}");
+    }
+}
+
+#[test]
+fn a_list_draws_the_rows_in_view_and_those_around_them() {
+    let (mut view, _) = load(
+        r#"
+        import { View, list, item } from "navi";
+        export default class extends View {
+          render(cx) {
+            return list({ count: 1000, rows: 5, key: "all",
+              row: (at) => item({ label: `Row ${at}`, onClick: () => cx.log(`clicked ${at}`) }) });
+          }
+        }"#,
+    );
+    let Node::List {
+        key,
+        count: 1000,
+        rows: 5,
+        first: 0,
+        children,
+    } = rendered(&mut view)
+    else {
+        panic!("not a list from its start");
+    };
+    assert_eq!(key, "all");
+    // The five in view, and five more after them.
+    assert_eq!(children.len(), 10);
+
+    // Scrolled, it is drawn again around the rows in view.
+    view.show_rows("all", 500, 5);
+    assert!(view.wants_render());
+    let Node::List {
+        first, children, ..
+    } = rendered(&mut view)
+    else {
+        panic!("not a list");
+    };
+    assert_eq!(first, 495);
+    assert_eq!(children.len(), 15);
+    assert!(matches!(&children[5], Node::Item { label, .. } if label == "Row 500"));
+    // Told the same rows again, it is not.
+    view.show_rows("all", 500, 5);
+    assert!(!view.wants_render());
+
+    let problem = problem_rendering(r#"list({ count: 3, row: (at) => 3 })"#);
+    assert!(problem.message().contains("row(0) returns"), "{problem}");
+    let problem = problem_rendering(r#"list({ count: 3, rows: 50, row: (at) => "x" })"#);
+    assert!(problem.message().contains("from 1 to 20"), "{problem}");
+}
+
+#[test]
+fn a_notice_is_told_at_most_every_two_seconds_and_its_action_runs() {
+    let (mut view, host) = load(
+        r#"
+        import { View, stack, item } from "navi";
+        export default class extends View {
+          render(cx) {
+            return stack(
+              item({ label: "Tell", onClick: () => {
+                this.first = cx.toast("Saved", { action: { label: "Undo", run: () => cx.log("undone") } });
+                this.second = cx.toast("Saved again");
+                cx.log(String(this.first), String(this.second));
+              } }),
+            );
+          }
+        }"#,
+    );
+    let tree = rendered(&mut view);
+    view.handle(click(&tree, 0)).expect("told");
+    assert_eq!(
+        host.0.borrow().toasts,
+        [("Saved".to_string(), Some("Undo".to_string()))]
+    );
+    assert!(
+        host.0
+            .borrow()
+            .logged
+            .iter()
+            .any(|said| said == "true false")
+    );
+    view.toast_action().expect("ran");
+    assert!(host.0.borrow().logged.iter().any(|said| said == "undone"));
+
+    let problem = problem_rendering(r#"(cx.toast("Hi", { action: { label: "Go" } }), null)"#);
+    assert!(
+        problem.message().contains("needs a label and run"),
+        "{problem}"
+    );
+}
+
+const FETCHING: &str = r#"
+    import { View, text } from "navi";
+    export default class extends View {
+      init(props, cx) {
+        this.said = "waiting";
+        this.ask = async (address) => {
+          const answer = await cx.fetch(address, { method: "post", headers: { "Content-Type": "application/json" }, body: "{}" });
+          const json = await answer.json();
+          this.said = `${answer.status} ${answer.ok} ${json.temperature} ${answer.headers["content-type"]}`;
+          cx.notify();
+        };
+        this.ask("https://api.example.com/weather");
+      }
+      render(cx) { return text(this.said); }
+    }"#;
+
+#[test]
+fn a_request_is_answered_on_a_later_turn() {
+    let (mut view, host) = load(FETCHING);
+    assert!(matches!(rendered(&mut view), Node::Text { text, .. } if text == "waiting"));
+    let (id, request) = host.0.borrow().fetched[0].clone();
+    assert_eq!(request.method, "POST");
+    assert_eq!(request.url, "https://api.example.com/weather");
+    assert_eq!(
+        request.headers,
+        [("Content-Type".to_string(), "application/json".to_string())]
+    );
+    assert_eq!(request.body.as_deref(), Some("{}"));
+
+    view.fetched(
+        id,
+        Ok(Response {
+            status: 200,
+            headers: [("content-type".to_string(), "application/json".to_string())].into(),
+            body: r#"{"temperature":21}"#.into(),
+        }),
+    )
+    .expect("settled");
+    assert!(view.wants_render());
+    assert!(matches!(
+        rendered(&mut view),
+        Node::Text { text, .. } if text == "200 true 21 application/json"
+    ));
+}
+
+#[test]
+fn a_request_that_fails_with_nothing_to_catch_it_stops_the_view() {
+    let (mut view, host) = load(FETCHING);
+    rendered(&mut view);
+    let id = host.0.borrow().fetched[0].0;
+    let problem = view
+        .fetched(id, Err("the server was not reached".into()))
+        .expect_err("stopped");
+    assert_eq!(problem.message(), "cx.fetch: the server was not reached");
+    assert_eq!(view.problem(), Some(&problem));
+}
+
+#[test]
+fn a_request_to_a_host_the_mod_does_not_declare_is_refused_on_its_line() {
+    let problem = problem_of(
+        "import { View } from \"navi\";\n\
+         export default class extends View {\n\
+         \x20 init(props, cx) {\n\
+         \x20   cx.fetch(\"https://elsewhere.example.org/\");\n\
+         \x20 }\n\
+         \x20 render() { return null; }\n\
+         }\n",
+    );
+    assert!(
+        problem.message().contains("is not a host the mod declares"),
+        "{problem}"
+    );
+    assert_eq!(problem.line(), Some(4), "{problem}");
+}
+
+#[test]
+fn a_request_caught_by_the_script_leaves_the_view_running() {
+    let (mut view, _) = load(
+        r#"
+        import { View, text } from "navi";
+        export default class extends View {
+          init(props, cx) {
+            this.said = "";
+            cx.fetch("https://elsewhere.example.org/").catch((error) => { this.said = error.message; });
+          }
+          render(cx) { return text(this.said); }
+        }"#,
+    );
+    assert!(matches!(
+        rendered(&mut view),
+        Node::Text { text, .. } if text.contains("not a host the mod declares")
+    ));
+}
+
+#[test]
+fn a_view_has_at_most_eight_requests_under_way() {
+    let problem = problem_of(
+        r#"
+        import { View } from "navi";
+        export default class extends View {
+          init(props, cx) {
+            for (let at = 0; at < 9; at++) cx.fetch("https://api.example.com/" + at);
+          }
+          render() { return null; }
+        }"#,
+    );
+    assert!(
+        problem.message().contains("at most 8 requests"),
+        "{problem}"
+    );
 }

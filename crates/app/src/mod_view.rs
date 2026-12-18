@@ -19,7 +19,10 @@
 //! folder, until the mod is changed and the view starts again.
 //!
 //! Each part of a view is one of fndn's components; the items are the
-//! sidebar's own rows.
+//! sidebar's own rows. A field's text is the window's: its view is told
+//! what is typed, and what it gives back as the field's value replaces it
+//! only when the view changes it. A long list draws the rows in view, and
+//! has its view draw others as it scrolls to them.
 
 use crate::{
     browser::{Browser, BrowserEvent},
@@ -32,16 +35,27 @@ use browser_core::{
 };
 use fndn::{
     ActiveTheme as _, Button, ButtonSize, ButtonVariant, Count, CountSize, CountVariant,
-    EmptyState, EmptyStateSize, GlideList, Icon, IconName, Kbd, Progress, ProgressSize, Shape,
-    Switch, SwitchSize, tabular_figures, tokens,
+    EmptyState, EmptyStateSize, GlideList, Icon, IconName, InputGroup, Kbd, Menu, MenuItem,
+    Progress, ProgressRing, ProgressSize, RingSize, Select, Shape, Switch, SwitchSize, Tag,
+    TagTone, TagVariant, TextField, TextFieldEvent, Tooltip, tabular_figures, tokens,
 };
 use gpui::{
-    AnyElement, App, Context, ElementId, Entity, EventEmitter, FontWeight, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Task,
-    WeakEntity, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, Context, ElementId, Entity, EventEmitter, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window, div,
+    prelude::FluentBuilder as _, px, uniform_list,
 };
-use mod_views::{Detail, Event, Gap, Host, Justify, Node, Problem, TextSize, Tone, View, Weight};
-use std::{cell::RefCell, rc::Rc, sync::Arc, time::Instant};
+use mod_views::{
+    Detail, Event, Gap, Handler, Host, Justify, Node, Problem, RingTone, TextSize, Tone, View,
+    Weight,
+};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    rc::Rc,
+    sync::Arc,
+    time::Instant,
+};
 
 /// The views of mods in one place of one window: its sidebar, or its new
 /// tab page.
@@ -59,6 +73,19 @@ pub struct ModViews {
     ticking: Option<(Instant, Task<()>)>,
     /// Whether any view showed something when they were last drawn.
     shows: bool,
+    /// The fields of the views, by the id of their mod and their key.
+    fields: HashMap<(String, String), Field>,
+}
+
+/// A field of a view: the window holds what is typed in it.
+struct Field {
+    text: Entity<TextField>,
+    /// The value the view last gave it.
+    given: String,
+    /// What the view runs as the text changes, and as it is submitted.
+    on_input: Option<Handler>,
+    on_submit: Option<Handler>,
+    _changed: Subscription,
 }
 
 /// What a view asks of its window, done once it has returned.
@@ -74,6 +101,14 @@ pub enum ModViewsEvent {
     /// The views began to show something, or stopped showing anything:
     /// their place makes their room, or takes it back.
     Shown,
+    /// Tell the user `text` for a moment, as the window tells its notices,
+    /// with a button for `action`: pressed, the view of the mod `id` hears
+    /// of it through [`ModViews::toast_action`].
+    Toast {
+        id: String,
+        text: String,
+        action: Option<String>,
+    },
 }
 
 impl EventEmitter<ModViewsEvent> for ModViews {}
@@ -181,6 +216,7 @@ impl ModViews {
             views: Vec::new(),
             ticking: None,
             shows: false,
+            fields: HashMap::new(),
         };
         views.follow(cx);
         views
@@ -278,6 +314,115 @@ impl ModViews {
         self.draw_again(cx);
     }
 
+    /// The user acted on a part of the view of the mod `id`.
+    fn act_on(&mut self, id: &str, event: Event, cx: &mut Context<Self>) {
+        if let Some(place) = self.views.iter().position(|running| running.id == id) {
+            self.act(place, event, cx);
+        }
+    }
+
+    /// The list `key` of the view at `place` was laid out with `shown`
+    /// rows from `first` on: its view draws them, if it did not.
+    fn show_rows(
+        &mut self,
+        place: usize,
+        key: &str,
+        first: u32,
+        shown: u32,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(Ok(view)) = self.views.get_mut(place).map(|running| &mut running.view) else {
+            return;
+        };
+        view.show_rows(key, first, shown);
+        self.draw_again(cx);
+    }
+
+    /// Makes the fields the views draw, gives them what their views give,
+    /// and lets go of those no view draws any more.
+    fn keep_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut drawn = HashSet::new();
+        for running in &self.views {
+            let Some(tree) = &running.tree else { continue };
+            let mut inputs = Vec::new();
+            fields_in(tree, &mut inputs);
+            for input in inputs {
+                let Node::Input {
+                    key,
+                    value,
+                    placeholder,
+                    on_input,
+                    on_submit,
+                    ..
+                } = input
+                else {
+                    continue;
+                };
+                let at = (running.id.clone(), key.clone());
+                drawn.insert(at.clone());
+                let placeholder = placeholder.clone().unwrap_or_default();
+                match self.fields.get_mut(&at) {
+                    Some(field) => {
+                        field.on_input = *on_input;
+                        field.on_submit = *on_submit;
+                        let given = value != &field.given;
+                        field.text.update(cx, |text, cx| {
+                            // Only a value the view changed replaces what
+                            // is typed: one it echoes leaves the caret be.
+                            if given && text.text() != value.as_str() {
+                                text.set_text(value.clone(), cx);
+                            }
+                            text.set_placeholder(placeholder, cx);
+                        });
+                        field.given = value.clone();
+                    }
+                    None => {
+                        let text = cx.new(|cx| {
+                            let mut text = TextField::new(window, cx).placeholder(placeholder);
+                            text.set_text(value.clone(), cx);
+                            text
+                        });
+                        let (id, key) = at.clone();
+                        let changed = cx.subscribe(&text, move |views, text, event, cx| {
+                            let TextFieldEvent::Changed = event;
+                            let typed = text.read(cx).text().to_string();
+                            let handler = views
+                                .fields
+                                .get(&(id.clone(), key.clone()))
+                                .and_then(|field| field.on_input);
+                            if let Some(handler) = handler {
+                                views.act_on(&id, Event::Text(handler, typed), cx);
+                            }
+                        });
+                        self.fields.insert(
+                            at,
+                            Field {
+                                text,
+                                given: value.clone(),
+                                on_input: *on_input,
+                                on_submit: *on_submit,
+                                _changed: changed,
+                            },
+                        );
+                    }
+                }
+            }
+        }
+        self.fields.retain(|at, _| drawn.contains(at));
+    }
+
+    /// The text of a field was submitted, with Enter.
+    fn submit(&mut self, id: &str, key: &str, cx: &mut Context<Self>) {
+        let Some(field) = self.fields.get(&(id.to_string(), key.to_string())) else {
+            return;
+        };
+        let (Some(handler), text) = (field.on_submit, field.text.read(cx).text().to_string())
+        else {
+            return;
+        };
+        self.act_on(id, Event::Text(handler, text), cx);
+    }
+
     /// The user acted on a part of the view at `place`.
     fn act(&mut self, place: usize, event: Event, cx: &mut Context<Self>) {
         let Some(Ok(view)) = self.views.get_mut(place).map(|running| &mut running.view) else {
@@ -287,6 +432,19 @@ impl ModViews {
         // drawn again.
         let _ = view.handle(event);
         view.refresh();
+        self.draw_again(cx);
+    }
+
+    /// The button of a notice the view of the mod `id` asked for was
+    /// pressed.
+    pub fn toast_action(&mut self, id: &str, cx: &mut Context<Self>) {
+        for running in self.views.iter_mut().filter(|running| running.id == id) {
+            if let Ok(view) = &mut running.view {
+                // A problem is the view's own, kept in it.
+                let _ = view.toast_action();
+                view.refresh();
+            }
+        }
         self.draw_again(cx);
     }
 
@@ -398,7 +556,8 @@ impl ModViews {
 }
 
 impl Render for ModViews {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.keep_fields(window, cx);
         let this = cx.weak_entity();
         let blocks: Vec<AnyElement> = self
             .views
@@ -409,11 +568,19 @@ impl Render for ModViews {
                     return Some(stopped_row(place, &running.name, cx));
                 }
                 let tree = running.tree.as_ref()?;
+                let fields = self
+                    .fields
+                    .iter()
+                    .filter(|((id, _), _)| *id == running.id)
+                    .map(|((_, key), field)| (key.clone(), field.text.clone()))
+                    .collect();
                 let mut draw = Draw {
                     this: this.clone(),
                     place,
+                    id: running.id.clone(),
                     key: format!("mod-view-{}-{}", self.place.field(), running.id).into(),
                     parts: 0,
+                    fields: Rc::new(fields),
                 };
                 Some(draw.block(tree, cx))
             })
@@ -452,14 +619,42 @@ fn stopped_row(place: usize, name: &SharedString, cx: &mut Context<ModViews>) ->
 }
 
 /// Draws the tree of one view.
+#[derive(Clone)]
 struct Draw {
     this: WeakEntity<ModViews>,
     /// The place of the view among the window's.
     place: usize,
+    /// The id of its mod.
+    id: String,
     /// What the ids of its parts are named from.
     key: SharedString,
     /// The parts given an id so far.
     parts: u64,
+    /// The view's fields, by their keys.
+    fields: Rc<HashMap<String, Entity<TextField>>>,
+}
+
+/// The fields of a tree, in its order.
+fn fields_in<'a>(node: &'a Node, out: &mut Vec<&'a Node>) {
+    if matches!(node, Node::Input { .. }) {
+        out.push(node);
+    }
+    for child in node.children() {
+        fields_in(child, out);
+    }
+}
+
+/// The item a part is, with the words of the tooltip around it if it has
+/// one: an item stays a row of its list under a tooltip.
+fn as_item(node: &Node) -> Option<(&Node, Option<&String>)> {
+    match node {
+        Node::Item { .. } => Some((node, None)),
+        Node::Tooltip { text, children } => match children.as_slice() {
+            [item @ Node::Item { .. }] => Some((item, Some(text))),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 impl Draw {
@@ -474,7 +669,7 @@ impl Draw {
         let (this, place) = (self.this.clone(), self.place);
         move |cx: &mut App| {
             // The views may have gone with their window.
-            let _ = this.update(cx, |views, cx| views.act(place, event, cx));
+            let _ = this.update(cx, |views, cx| views.act(place, event.clone(), cx));
         }
     }
 
@@ -494,16 +689,16 @@ impl Draw {
         let mut column = div().flex().flex_col().gap(space(gap));
         let mut list: Option<GlideList> = None;
         for child in children {
-            if matches!(child, Node::Item { .. }) {
+            if let Some((item, tip)) = as_item(child) {
                 let row_key = self.id();
-                let row = self.item(child, cx);
+                let row = self.item(item, tip, cx);
                 let rows = match list.take() {
                     Some(rows) => rows,
                     None => GlideList::new(self.id(), px(sidebar::ROW_HEIGHT))
                         .gap(px(ROW_GAP))
                         .radius(px(ROW_RADIUS)),
                 };
-                list = Some(match child {
+                list = Some(match item {
                     Node::Item { on_click: None, .. } => rows.row_unpointed(row_key, row),
                     _ => rows.row(row_key, row),
                 });
@@ -514,7 +709,7 @@ impl Draw {
             }
             let part = self.part(child, cx);
             column = column.child(match child {
-                Node::Divider | Node::Stack { .. } | Node::Empty { .. } => part,
+                Node::Divider | Node::Stack { .. } | Node::Empty { .. } | Node::List { .. } => part,
                 _ => div().px(px(ROW_INSET)).child(part).into_any_element(),
             });
         }
@@ -572,7 +767,7 @@ impl Draw {
                 .child(text.clone())
                 .into_any_element(),
             // An item in a row is a row of its own.
-            Node::Item { .. } => self.item(node, cx),
+            Node::Item { .. } => self.item(node, None, cx),
             Node::Button {
                 label,
                 icon,
@@ -581,15 +776,8 @@ impl Draw {
                 on_click,
             } => {
                 let mut button = Button::new(self.id())
-                    .variant(match variant {
-                        mod_views::ButtonVariant::Outline => ButtonVariant::Outline,
-                        mod_views::ButtonVariant::Ghost => ButtonVariant::Ghost,
-                        mod_views::ButtonVariant::Secondary => ButtonVariant::Secondary,
-                    })
-                    .size(match size {
-                        mod_views::ButtonSize::Xs => ButtonSize::Xs,
-                        mod_views::ButtonSize::Sm => ButtonSize::Sm,
-                    })
+                    .variant(button_variant(*variant))
+                    .size(button_size(*size))
                     .shape(Shape::Rounded);
                 if let Some(label) = label {
                     button = button.label(label.clone());
@@ -672,12 +860,245 @@ impl Draw {
                 }
                 empty.into_any_element()
             }
+            Node::Input {
+                key,
+                placeholder: _,
+                icon,
+                ..
+            } => match self.fields.get(key).cloned() {
+                Some(text) => {
+                    let mut group = InputGroup::new(self.id(), text);
+                    if let Some(icon) = icon.as_deref().and_then(IconName::named) {
+                        group = group.start(icon);
+                    }
+                    let (this, id, key) = (self.this.clone(), self.id.clone(), key.clone());
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .on_key_down(move |event, _, cx| {
+                            let keystroke = &event.keystroke;
+                            let held = keystroke.modifiers;
+                            if keystroke.key == "enter"
+                                && !(held.control || held.alt || held.platform || held.shift)
+                            {
+                                cx.stop_propagation();
+                                let _ = this.update(cx, |views, cx| views.submit(&id, &key, cx));
+                            }
+                        })
+                        .child(group)
+                        .into_any_element()
+                }
+                // Made as the views were drawn: one is missing only for
+                // the moment its view drew it first.
+                None => div().into_any_element(),
+            },
+            Node::Select {
+                options,
+                selected,
+                placeholder,
+                on_change,
+            } => {
+                let at = selected.map_or(usize::MAX, |at| at as usize);
+                let mut select = Select::new(self.id(), at, px(0.))
+                    .fill()
+                    .placeholder(placeholder.clone().unwrap_or_default());
+                for option in options {
+                    select = select.option(option.clone());
+                }
+                if let Some(handler) = *on_change {
+                    let (this, place) = (self.this.clone(), self.place);
+                    select = select.on_change(move |at, _, cx| {
+                        let chosen = u32::try_from(at).unwrap_or(u32::MAX);
+                        let _ = this.update(cx, |views, cx| {
+                            views.act(place, Event::Choose(handler, chosen), cx)
+                        });
+                    });
+                }
+                select.into_any_element()
+            }
+            Node::Menu {
+                label,
+                icon,
+                variant,
+                size,
+                children,
+            } => {
+                let mut trigger = Button::new(self.id())
+                    .variant(button_variant(*variant))
+                    .size(button_size(*size))
+                    .shape(Shape::Rounded);
+                if let Some(label) = label {
+                    trigger = trigger.label(label.clone());
+                }
+                if let Some(icon) = icon.as_deref().and_then(IconName::named) {
+                    trigger = trigger.icon(icon);
+                }
+                let mut menu = Menu::new(self.id(), trigger);
+                let mut handlers = Vec::new();
+                for entry in children {
+                    match entry {
+                        Node::MenuItem {
+                            label,
+                            icon,
+                            disabled,
+                            danger,
+                            on_select,
+                        } => {
+                            menu = menu.item(
+                                MenuItem::new(label.clone())
+                                    .icon(icon.as_deref().and_then(IconName::named))
+                                    .danger(*danger)
+                                    .disabled(*disabled || on_select.is_none()),
+                            );
+                            handlers.push(*on_select);
+                        }
+                        _ => menu = menu.separator(),
+                    }
+                }
+                let (this, place) = (self.this.clone(), self.place);
+                menu.on_choose(move |action, _, cx| {
+                    if let Some(Some(handler)) = handlers.get(action) {
+                        let handler = *handler;
+                        let _ = this
+                            .update(cx, |views, cx| views.act(place, Event::Click(handler), cx));
+                    }
+                })
+                .into_any_element()
+            }
+            // Drawn within its menu.
+            Node::MenuItem { .. } => div().into_any_element(),
+            Node::Tooltip { text, children } => {
+                let Some(child) = children.first() else {
+                    return div().into_any_element();
+                };
+                let part = self.part(child, cx);
+                let text: SharedString = text.clone().into();
+                div()
+                    .id(self.id())
+                    .flex()
+                    .flex_none()
+                    .child(part)
+                    .tooltip(move |_, cx| Tooltip::build(text.clone(), None, cx))
+                    .into_any_element()
+            }
+            Node::Tag {
+                label,
+                tone,
+                variant,
+                icon,
+            } => Tag::new(label.clone())
+                .tone(tag_tone(*tone))
+                .variant(match variant {
+                    mod_views::TagVariant::Tint => TagVariant::Tint,
+                    mod_views::TagVariant::Outline => TagVariant::Outline,
+                })
+                .icon(icon.as_deref().and_then(IconName::named))
+                .into_any_element(),
+            Node::Ring { value, tone, label } => ProgressRing::new(self.id(), *value)
+                .size(RingSize::Sm)
+                .color(match tone {
+                    RingTone::Orange => colors.orange,
+                    RingTone::Green => colors.green,
+                    RingTone::Red => colors.red,
+                    RingTone::Accent => colors.accent,
+                })
+                .children(label.clone().map(|label| {
+                    div()
+                        .text_size(px(tokens::TEXT_2XS))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_features(tabular_figures())
+                        .line_height(gpui::relative(1.))
+                        .text_color(colors.ink)
+                        .child(label)
+                }))
+                .into_any_element(),
+            Node::List {
+                key,
+                count,
+                rows,
+                first,
+                children,
+            } => self.list(key, *count, *rows, *first, children),
         }
+    }
+
+    /// A long list: the rows in view, each as high as a row of the
+    /// sidebar. Scrolled to rows its view did not draw, it has it draw
+    /// them, and shows them blank meanwhile.
+    fn list(
+        &mut self,
+        key: &str,
+        count: u32,
+        rows: u8,
+        first: u32,
+        children: &[Node],
+    ) -> AnyElement {
+        let id = self.id();
+        let drawn = Rc::new(children.to_vec());
+        let draw = Draw {
+            key: format!("{}-{key}", self.key).into(),
+            parts: 0,
+            ..self.clone()
+        };
+        let key: SharedString = key.to_string().into();
+        let first = first as usize;
+        let shown = f32::from(rows) * sidebar::ROW_HEIGHT;
+        uniform_list(id, count as usize, move |range, _, cx| {
+            let covered = range.start >= first && range.end <= first + drawn.len();
+            if !covered && range.end > range.start {
+                let (this, place, key) = (draw.this.clone(), draw.place, key.clone());
+                let (start, len) = (range.start as u32, range.len() as u32);
+                cx.defer(move |cx| {
+                    let _ =
+                        this.update(cx, |views, cx| views.show_rows(place, &key, start, len, cx));
+                });
+            }
+            range
+                .map(|at| {
+                    let mut row = Draw {
+                        key: format!("{}-{at}", draw.key).into(),
+                        parts: 0,
+                        ..draw.clone()
+                    };
+                    let part = at.checked_sub(first).and_then(|index| drawn.get(index));
+                    let content = match part.map(|node| (node, as_item(node))) {
+                        Some((_, Some((item, tip)))) => {
+                            let row_key = row.id();
+                            let element = row.item(item, tip, cx);
+                            let list = GlideList::new(row.id(), px(sidebar::ROW_HEIGHT))
+                                .radius(px(ROW_RADIUS));
+                            match item {
+                                Node::Item { on_click: None, .. } => {
+                                    list.row_unpointed(row_key, element)
+                                }
+                                _ => list.row(row_key, element),
+                            }
+                            .into_any_element()
+                        }
+                        Some((node, None)) => div()
+                            .flex()
+                            .items_center()
+                            .h_full()
+                            .px(px(ROW_INSET))
+                            .child(row.part(node, cx))
+                            .into_any_element(),
+                        None => div().into_any_element(),
+                    };
+                    div()
+                        .h(px(sidebar::ROW_HEIGHT))
+                        .w_full()
+                        .child(content)
+                        .into_any_element()
+                })
+                .collect()
+        })
+        .h(px(shown))
+        .into_any_element()
     }
 
     /// An item: a row of the sidebar, as a tab's, with what follows its
     /// label at its end.
-    fn item(&mut self, node: &Node, cx: &App) -> AnyElement {
+    fn item(&mut self, node: &Node, tip: Option<&String>, cx: &App) -> AnyElement {
         let Node::Item {
             icon,
             label,
@@ -715,7 +1136,11 @@ impl Draw {
         .font_weight(FontWeight::MEDIUM)
         .text_color(if *active { colors.ink } else { colors.ink_2 })
         .when(*active, |row| row.bg(colors.hover_2))
-        .children(detail);
+        .children(detail)
+        .when_some(tip.cloned(), |row, tip| {
+            let tip: SharedString = tip.into();
+            row.tooltip(move |_, cx| Tooltip::build(tip.clone(), None, cx))
+        });
         match on_click {
             Some(handler) => {
                 let act = self.acting(Event::Click(*handler));
@@ -725,6 +1150,36 @@ impl Draw {
             }
             None => row.cursor_default().into_any_element(),
         }
+    }
+}
+
+fn button_variant(variant: mod_views::ButtonVariant) -> ButtonVariant {
+    match variant {
+        mod_views::ButtonVariant::Outline => ButtonVariant::Outline,
+        mod_views::ButtonVariant::Ghost => ButtonVariant::Ghost,
+        mod_views::ButtonVariant::Secondary => ButtonVariant::Secondary,
+    }
+}
+
+fn button_size(size: mod_views::ButtonSize) -> ButtonSize {
+    match size {
+        mod_views::ButtonSize::Xs => ButtonSize::Xs,
+        mod_views::ButtonSize::Sm => ButtonSize::Sm,
+    }
+}
+
+fn tag_tone(tone: mod_views::TagTone) -> TagTone {
+    match tone {
+        mod_views::TagTone::Neutral => TagTone::Neutral,
+        mod_views::TagTone::Accent => TagTone::Accent,
+        mod_views::TagTone::Blue => TagTone::Blue,
+        mod_views::TagTone::Green => TagTone::Green,
+        mod_views::TagTone::Orange => TagTone::Orange,
+        mod_views::TagTone::Red => TagTone::Red,
+        mod_views::TagTone::Purple => TagTone::Purple,
+        mod_views::TagTone::Cyan => TagTone::Cyan,
+        mod_views::TagTone::Yellow => TagTone::Yellow,
+        mod_views::TagTone::Pink => TagTone::Pink,
     }
 }
 
@@ -810,5 +1265,17 @@ impl Host for WindowHost {
 
     fn knows_icon(&self, name: &str) -> bool {
         IconName::named(name).is_some()
+    }
+
+    fn toast(&mut self, text: &str, action: Option<&str>) {
+        self.asked.borrow_mut().requests.push(ModViewsEvent::Toast {
+            id: self.id.clone(),
+            text: text.to_string(),
+            action: action.map(str::to_string),
+        });
+    }
+
+    fn fetch(&mut self, _: u32, _: mod_views::Request) -> Result<(), String> {
+        Err("its mod declares no host to reach".into())
     }
 }

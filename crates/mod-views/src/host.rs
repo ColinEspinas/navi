@@ -1,8 +1,9 @@
 //! What a view is lent by the browser it runs in: the [`Host`].
 //!
 //! The view reads the tabs and the spaces of its window, asks for commands
-//! to run and addresses to open, and keeps a small store of its own. It
-//! reaches nothing else: no network, no programs, no files.
+//! to run and addresses to open, keeps a small store of its own, tells the
+//! user a few words, and asks the hosts its mod declares for what they
+//! hold. It reaches nothing else: no other site, no programs, no files.
 
 use serde::Serialize;
 
@@ -63,4 +64,189 @@ pub trait Host {
 
     /// Whether fndn has an icon of this name.
     fn knows_icon(&self, name: &str) -> bool;
+
+    /// Tells the user `text` for a moment, as the browser tells its own
+    /// notices, with a button for `action` when there is one: pressed, it
+    /// is handed back with [`View::toast_action`](crate::View::toast_action).
+    /// The view keeps its notices from coming too often itself.
+    fn toast(&mut self, text: &str, action: Option<&str>);
+
+    /// Sends `request`, numbered `id` among the view's: its answer is
+    /// handed back with [`View::fetched`](crate::View::fetched). Says why
+    /// not when it may not be sent: an address that is not one of the
+    /// hosts its mod declares, for one.
+    fn fetch(&mut self, id: u32, request: Request) -> Result<(), String>;
+}
+
+/// A request a view sends with `cx.fetch`, checked for its form: the
+/// method is one of [`METHODS`], the headers are ones a view may give, and
+/// only a request that may have a body has one. Its address is the host's
+/// to check.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Request {
+    pub method: String,
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+    pub body: Option<String>,
+}
+
+/// The methods a view's request may have.
+pub const METHODS: [&str; 6] = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"];
+/// The most headers a request has.
+const MOST_HEADERS: usize = 32;
+/// The longest body a request sends, in bytes.
+pub const LONGEST_BODY: usize = 256 * 1024;
+
+impl Request {
+    /// The request, when a view may send it as it is.
+    pub(crate) fn checked(
+        method: String,
+        url: String,
+        headers: Vec<(String, String)>,
+        body: Option<String>,
+    ) -> Result<Self, String> {
+        if !METHODS.contains(&method.as_str()) {
+            return Err(format!(
+                "the method is one of {}, not {method:?}",
+                METHODS.join(", ")
+            ));
+        }
+        if headers.len() > MOST_HEADERS {
+            return Err(format!("a request has at most {MOST_HEADERS} headers"));
+        }
+        for (name, value) in &headers {
+            if let Some(problem) = header_problem(name, value) {
+                return Err(format!("the header {name:?} {problem}"));
+            }
+        }
+        if let Some(body) = &body {
+            if matches!(method.as_str(), "GET" | "HEAD") {
+                return Err(format!("a {method} request has no body"));
+            }
+            if body.len() > LONGEST_BODY {
+                return Err(format!(
+                    "the body is longer than {} KiB",
+                    LONGEST_BODY / 1024
+                ));
+            }
+        }
+        Ok(Self {
+            method,
+            url,
+            headers,
+            body,
+        })
+    }
+}
+
+/// What is wrong with a header a view gives, if anything. The browser says
+/// who it is, how long the body is and how the connection goes: a view
+/// gives none of that, nor cookies.
+fn header_problem(name: &str, value: &str) -> Option<&'static str> {
+    let token = |c: char| c.is_ascii_alphanumeric() || "!#$%&'*+-.^_`|~".contains(c);
+    if name.is_empty() || !name.chars().all(token) {
+        return Some("is not a header's name");
+    }
+    if value.contains(['\r', '\n', '\0']) {
+        return Some("has a line break in its value");
+    }
+    let lower = name.to_ascii_lowercase();
+    let kept = [
+        "host",
+        "cookie",
+        "cookie2",
+        "connection",
+        "content-length",
+        "transfer-encoding",
+        "upgrade",
+        "keep-alive",
+        "te",
+        "trailer",
+        "expect",
+        "origin",
+        "referer",
+        "via",
+        "dnt",
+    ];
+    if kept.contains(&lower.as_str()) || lower.starts_with("proxy-") || lower.starts_with("sec-") {
+        return Some("is the browser's to give");
+    }
+    None
+}
+
+/// What answered a view's request.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Response {
+    pub status: u16,
+    /// By their names, in lower case.
+    pub headers: std::collections::BTreeMap<String, String>,
+    /// The content, read as text.
+    pub body: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Request;
+
+    fn request(
+        method: &str,
+        headers: &[(&str, &str)],
+        body: Option<&str>,
+    ) -> Result<Request, String> {
+        Request::checked(
+            method.into(),
+            "https://api.example.com/".into(),
+            headers
+                .iter()
+                .map(|(name, value)| (name.to_string(), value.to_string()))
+                .collect(),
+            body.map(Into::into),
+        )
+    }
+
+    #[test]
+    fn a_request_has_a_method_of_the_web_and_a_body_only_where_one_goes() {
+        assert!(request("POST", &[("Content-Type", "application/json")], Some("{}")).is_ok());
+        assert!(request("FLY", &[], None).expect_err("refused").contains("method"));
+        assert!(
+            request("GET", &[], Some("x"))
+                .expect_err("refused")
+                .contains("no body")
+        );
+        let long = "x".repeat(super::LONGEST_BODY + 1);
+        assert!(
+            request("PUT", &[], Some(&long))
+                .expect_err("refused")
+                .contains("KiB")
+        );
+    }
+
+    #[test]
+    fn a_view_gives_no_cookie_nor_what_the_browser_says_of_itself() {
+        for name in [
+            "Cookie",
+            "host",
+            "Proxy-Authorization",
+            "Sec-Fetch-Site",
+            "Origin",
+        ] {
+            assert!(
+                request("GET", &[(name, "x")], None)
+                    .expect_err("refused")
+                    .contains("browser's"),
+                "{name}"
+            );
+        }
+        assert!(request("GET", &[("Authorization", "Bearer t")], None).is_ok());
+        assert!(
+            request("GET", &[("X-Key", "a\r\nCookie: b")], None)
+                .expect_err("refused")
+                .contains("line break")
+        );
+        assert!(
+            request("GET", &[("Bad Name", "x")], None)
+                .expect_err("refused")
+                .contains("name")
+        );
+    }
 }

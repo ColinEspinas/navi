@@ -51,7 +51,7 @@ use crate::{
     mod_view::{self, ModViews, ModViewsEvent},
     navigation::NavButtons,
     new_tab_page::{self, NewTabPage},
-    page_area::{AreaHandler, Content, Floating, Notice, PageArea},
+    page_area::{AreaHandler, Content, Floating, Notice, NoticeAction, PageArea},
     page_menu::{self, Here},
     pages::{self, Over, Pages},
     password_prompt::{self, PasswordPrompt},
@@ -178,6 +178,11 @@ enum Told {
 
 /// How long a notice stays told over a page.
 const NOTICE_TIME: Duration = Duration::from_millis(1500);
+/// How long a mod's view's notice stays: a few words to read, not a
+/// number. One with something to do about it stays longer, as fndn's
+/// toasts do.
+const MOD_NOTICE_TIME: Duration = Duration::from_millis(3000);
+const MOD_TOAST_TIME: Duration = Duration::from_millis(5000);
 
 /// What was just done about a tab's page, told over it for a moment: its
 /// new zoom, or that its address was copied.
@@ -189,6 +194,9 @@ struct PageNotice {
     /// Which notice this is: each one starts the wait over.
     turn: u64,
     showing: bool,
+    /// What a mod's view offers to do about it: the label of its button,
+    /// and the views to tell when it is pressed, of which the mod's.
+    action: Option<(SharedString, gpui::WeakEntity<ModViews>, String)>,
 }
 /// The key that gives the screen back, as key hints name it. The engine
 /// keeps it for that while a page has the screen.
@@ -2855,24 +2863,72 @@ impl Shell {
         keys: Option<SharedString>,
         cx: &mut Context<Self>,
     ) {
+        self.tell_for(tab, text, keys, None, NOTICE_TIME, cx);
+    }
+
+    /// Tells a notice a mod's view asked for over the page in view, with
+    /// the button of its action if it has one.
+    fn tell_for_mod(
+        &mut self,
+        views: &Entity<ModViews>,
+        id: &str,
+        text: &str,
+        action: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.session.in_view_id() else {
+            return;
+        };
+        let action = action.map(|label| {
+            (
+                SharedString::from(label.to_string()),
+                views.downgrade(),
+                id.to_string(),
+            )
+        });
+        let time = if action.is_some() {
+            MOD_TOAST_TIME
+        } else {
+            MOD_NOTICE_TIME
+        };
+        self.tell_for(tab, text.to_string(), None, action, time, cx);
+    }
+
+    /// Puts away the notice being told, if it is still `turn`.
+    fn put_notice_away(&mut self, turn: u64, cx: &mut Context<Self>) {
+        if let Some(notice) = self.notice.as_mut().filter(|notice| notice.turn == turn) {
+            notice.showing = false;
+            self.pages.set_overlay(Over::Toast, None, 1.);
+            cx.notify();
+        }
+    }
+
+    fn tell_for(
+        &mut self,
+        tab: TabId,
+        text: impl Into<SharedString>,
+        keys: Option<SharedString>,
+        action: Option<(SharedString, gpui::WeakEntity<ModViews>, String)>,
+        time: Duration,
+        cx: &mut Context<Self>,
+    ) {
         let turn = self.notice.as_ref().map_or(0, |notice| notice.turn + 1);
+        if action.is_none() {
+            self.pages.set_overlay(Over::Toast, None, 1.);
+        }
         self.notice = Some(PageNotice {
             tab,
             text: text.into(),
             keys,
             turn,
             showing: true,
+            action,
         });
         cx.notify();
         cx.spawn(async move |shell, cx| {
-            cx.background_executor().timer(NOTICE_TIME).await;
-            let _ = shell.update(cx, |shell, cx| {
-                // A later notice waits its own time.
-                if let Some(notice) = shell.notice.as_mut().filter(|notice| notice.turn == turn) {
-                    notice.showing = false;
-                    cx.notify();
-                }
-            });
+            cx.background_executor().timer(time).await;
+            // A later notice waits its own time.
+            let _ = shell.update(cx, |shell, cx| shell.put_notice_away(turn, cx));
         })
         .detach();
     }
@@ -3141,7 +3197,7 @@ impl Shell {
     /// Does what a view of a mod asked for.
     fn mod_views_event(
         &mut self,
-        _: &Entity<ModViews>,
+        views: &Entity<ModViews>,
         event: &ModViewsEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -3160,6 +3216,9 @@ impl Shell {
             }
             // Their place makes their room, or takes it back.
             ModViewsEvent::Shown => cx.notify(),
+            ModViewsEvent::Toast { id, text, action } => {
+                self.tell_for_mod(views, id, text, action.as_deref(), cx)
+            }
         }
     }
 
@@ -3511,6 +3570,42 @@ impl Render for Shell {
                 text: notice.text.clone(),
                 keys: notice.keys.clone(),
                 showing: notice.showing,
+                action: notice.action.as_ref().map(|(label, views, id)| {
+                    let turn = notice.turn;
+                    let shell = cx.weak_entity();
+                    let (views, id) = (views.clone(), id.clone());
+                    NoticeAction {
+                        label: label.clone(),
+                        run: Rc::new({
+                            let shell = shell.clone();
+                            move |_, cx| {
+                                let _ = views.update(cx, |views, cx| views.toast_action(&id, cx));
+                                let _ =
+                                    shell.update(cx, |shell, cx| shell.put_notice_away(turn, cx));
+                            }
+                        }),
+                        close: Rc::new({
+                            let shell = shell.clone();
+                            move |_, cx| {
+                                let _ =
+                                    shell.update(cx, |shell, cx| shell.put_notice_away(turn, cx));
+                            }
+                        }),
+                        on_bounds: Rc::new(move |bounds, window, cx| {
+                            let scale = window.scale_factor();
+                            let _ = shell.update(cx, |shell: &mut Shell, _| {
+                                let showing = shell
+                                    .notice
+                                    .as_ref()
+                                    .is_some_and(|notice| notice.turn == turn && notice.showing);
+                                if showing {
+                                    let overlay = Some((bounds, px(tokens::RADIUS_CARD)));
+                                    shell.pages.set_overlay(Over::Toast, overlay, scale);
+                                }
+                            });
+                        }),
+                    }
+                }),
             });
         // The history page shows the history as it is now.
         let history_shown = shown.iter().any(|(tab, _)| {
@@ -3852,7 +3947,13 @@ impl Render for Shell {
             .map(|pane| {
                 let focused = Some(pane.tab) == active_id;
                 let tab = self.session.tab(pane.tab).filter(|_| pane.place.is_some());
+                // A built-in page takes the notice over it as the area's.
+                let mut told = None;
                 let content = match tab {
+                    Some(tab) if focused && tab.built_in().is_some() && peek.is_none() => {
+                        told = notice.take();
+                        content_of(Some(tab), None, false)
+                    }
                     Some(tab) if focused => content_of(Some(tab), notice.take(), peek.is_some()),
                     Some(tab) => content_of(Some(tab), None, false),
                     // A pane that closes is a frame: its tab is out of view.
@@ -3869,6 +3970,7 @@ impl Render for Shell {
                     },
                 };
                 let page = PageArea::new(content, on_area_at(pane.place))
+                    .notice(told)
                     .whole(whole)
                     .moving(!layout.settled)
                     .into_any_element();

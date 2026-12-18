@@ -28,8 +28,21 @@ const LONGEST_TEXT = 500;
 // most timers a view keeps.
 const SHORTEST_TIMER = 250;
 const MOST_TIMERS = 16;
+// The longest text of a field, the most rows of a list and the most it
+// shows at once, the most options of a select.
+const LONGEST_INPUT = 4096;
+const MOST_ROWS = 100000;
+const MOST_ROWS_SHOWN = 20;
+const MOST_OPTIONS = 100;
+// The most requests a view has under way at once, and the longest body it
+// sends.
+const MOST_FETCHES = 8;
+const LONGEST_BODY = 256 * 1024;
 
 const made = new WeakSet();
+// The fields and lists drawn so far by the render under way: those not
+// given a key are known by their order.
+const drawn = { inputs: 0, lists: 0 };
 
 function fail(part, message) {
   throw new TypeError(`${part}: ${message}`);
@@ -53,6 +66,16 @@ const kinds = {
     "a string, or a whole number",
   ],
   icon: [(value) => typeof value === "string" && host.knowsIcon(value), "the name of one of fndn's icons, as \"clock\""],
+  list: [(value) => Array.isArray(value), "an array"],
+  typed: [(value) => typeof value === "string" && value.length <= LONGEST_INPUT, `a string of at most ${LONGEST_INPUT} characters`],
+  options: [
+    (value) =>
+      Array.isArray(value) &&
+      value.length >= 1 &&
+      value.length <= MOST_OPTIONS &&
+      value.every((option) => typeof option === "string" && option.length <= LONGEST_TEXT),
+    `an array of 1 to ${MOST_OPTIONS} strings`,
+  ],
 };
 
 function oneOf(...words) {
@@ -73,7 +96,7 @@ function checked(part, given, allowed) {
     if (value === undefined) continue;
     const [fits, words] = kind;
     if (!fits(value)) fail(part, `"${key}" is ${words}, not ${described(value)}`);
-    if (typeof value === "string" && value.length > LONGEST_TEXT) {
+    if (typeof value === "string" && kind !== kinds.typed && value.length > LONGEST_TEXT) {
       fail(part, `"${key}" is longer than ${LONGEST_TEXT} characters`);
     }
     props[key] = value;
@@ -233,6 +256,164 @@ export function empty(props) {
   return node({ kind: "empty", title: given.title, hint: given.hint ?? null, icon: given.icon ?? null });
 }
 
+/** A field of one line of text. The browser keeps what is typed: give
+ * `value` back from `onInput` to keep the two in step. */
+export function input(props) {
+  const given = checked("input", props, {
+    value: kinds.typed,
+    placeholder: kinds.text,
+    icon: kinds.icon,
+    key: kinds.text,
+    onInput: kinds.handler,
+    onSubmit: kinds.handler,
+  });
+  return node({
+    kind: "input",
+    key: given.key ?? `input-${++drawn.inputs}`,
+    value: given.value ?? "",
+    placeholder: given.placeholder ?? null,
+    icon: given.icon ?? null,
+    onInput: given.onInput ?? null,
+    onSubmit: given.onSubmit ?? null,
+  });
+}
+
+/** A choice of one among `options`, strings: `value` is the one chosen,
+ * and `onChange` is given the one the user chose. */
+export function select(props) {
+  const given = checked("select", props, {
+    options: kinds.options,
+    value: kinds.text,
+    placeholder: kinds.text,
+    onChange: kinds.handler,
+  });
+  if (given.options === undefined) fail("select", "it needs options");
+  const selected = given.value === undefined ? -1 : given.options.indexOf(given.value);
+  if (given.value !== undefined && selected < 0) {
+    fail("select", `"value" is one of its options, not ${described(given.value)}`);
+  }
+  const onChange = given.onChange;
+  const options = [...given.options];
+  return node({
+    kind: "select",
+    options,
+    selected: selected < 0 ? null : selected,
+    placeholder: given.placeholder ?? null,
+    onChange: onChange === undefined ? null : (at) => onChange(options[at]),
+  });
+}
+
+/** A button that opens a menu of `items`: actions, `{ label, icon,
+ * disabled, danger, onSelect }`, and `divider()`s between them. */
+export function menu(props) {
+  const given = checked("menu", props, {
+    label: kinds.text,
+    icon: kinds.icon,
+    variant: oneOf("outline", "ghost", "secondary"),
+    size: oneOf("xs", "sm"),
+    items: kinds.list,
+  });
+  if (given.label === undefined && given.icon === undefined) fail("menu", "it needs a label, an icon, or both");
+  const items = [];
+  for (const entry of given.items ?? []) {
+    if (entry === null || entry === undefined || entry === false) continue;
+    if (made.has(entry) && entry.kind === "divider") {
+      items.push(entry);
+      continue;
+    }
+    const action = checked("menu", entry, {
+      label: kinds.text,
+      icon: kinds.icon,
+      disabled: kinds.flag,
+      danger: kinds.flag,
+      onSelect: kinds.handler,
+    });
+    if (action.label === undefined) fail("menu", "each of its items needs a label");
+    items.push(
+      node({
+        kind: "menu-item",
+        label: action.label,
+        icon: action.icon ?? null,
+        disabled: action.disabled ?? false,
+        danger: action.danger ?? false,
+        onSelect: action.onSelect ?? null,
+      }),
+    );
+  }
+  if (!items.some((item) => item.kind === "menu-item")) fail("menu", "it needs at least one item");
+  return node({
+    kind: "menu",
+    label: given.label ?? null,
+    icon: given.icon ?? null,
+    variant: given.variant ?? "outline",
+    size: given.size ?? "sm",
+    children: items,
+  });
+}
+
+/** `words` shown while the pointer is on `part`. */
+export function tooltip(text, part) {
+  words("tooltip", text, "its words");
+  if (!made.has(part)) fail("tooltip", `it shows over a part made by navi's functions, not ${described(part)}`);
+  return node({ kind: "tooltip", text, children: [part] });
+}
+
+/** A small label: a category, a state. */
+export function tag(label, props) {
+  const given = checked("tag", props, {
+    tone: oneOf("neutral", "accent", "blue", "green", "orange", "red", "purple", "cyan", "yellow", "pink"),
+    variant: oneOf("tint", "outline"),
+    icon: kinds.icon,
+  });
+  return node({
+    kind: "tag",
+    label: words("tag", label, "its label"),
+    tone: given.tone ?? "neutral",
+    variant: given.variant ?? "tint",
+    icon: given.icon ?? null,
+  });
+}
+
+/** A small ring that shows how far something has come, from 0 to 1, with
+ * a few characters in its middle. */
+export function ring(props) {
+  const given = checked("ring", props, {
+    value: kinds.value,
+    tone: oneOf("orange", "green", "red", "accent"),
+    label: [(value) => typeof value === "string" && value.length <= 4, "a string of at most 4 characters"],
+  });
+  if (given.value === undefined) fail("ring", "it needs a value");
+  return node({ kind: "ring", value: given.value, tone: given.tone ?? "orange", label: given.label ?? null });
+}
+
+/** A long list, of which only the rows in view are drawn: `row(index)`
+ * gives the part of the row at `index`, as the list scrolls to it. */
+export function list(props) {
+  const given = checked("list", props, {
+    count: [(value) => Number.isInteger(value) && value >= 0 && value <= MOST_ROWS, `a whole number from 0 to ${MOST_ROWS}`],
+    rows: [(value) => Number.isInteger(value) && value >= 1 && value <= MOST_ROWS_SHOWN, `a whole number from 1 to ${MOST_ROWS_SHOWN}`],
+    row: kinds.handler,
+    key: kinds.text,
+  });
+  if (given.count === undefined) fail("list", "it needs a count");
+  if (given.row === undefined) fail("list", "it needs row, the function that draws a row");
+  const key = given.key ?? `list-${++drawn.lists}`;
+  const rows = given.rows ?? 8;
+  // The rows in view as the list was last laid out, and as many again on
+  // each side: the next scroll shows rows drawn already.
+  const [top, shown] = host.listWindow(key) ?? [0, rows];
+  const first = Math.max(0, Math.min(top - rows, given.count));
+  const end = Math.min(given.count, top + shown + rows);
+  const children = [];
+  for (let at = first; at < end; at++) {
+    const part = given.row(at);
+    if (typeof part === "string") children.push(text(part));
+    else if (made.has(part)) children.push(part);
+    else fail("list", `row(${at}) returns a part made by navi's functions, or a string, not ${described(part)}`);
+  }
+  return node({ kind: "list", key, count: given.count, rows, first, children });
+}
+
 // The running view: what the browser calls, never the mod.
 
 let view = null;
@@ -241,6 +422,61 @@ let cx = null;
 let handlers = [];
 const timers = new Map();
 let lastTimer = 0;
+// What the action of the last notice runs.
+let toastAction = null;
+// The requests under way, by their number: what settles each one's promise.
+const fetches = new Map();
+let lastFetch = 0;
+
+const METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"];
+
+// What `cx.fetch` gives: as the web's own response, read once it is whole.
+function response(answer) {
+  const headers = Object.freeze({ ...answer.headers });
+  const body = answer.body;
+  return Object.freeze({
+    status: answer.status,
+    ok: answer.status >= 200 && answer.status < 300,
+    headers,
+    text: () => Promise.resolve(body),
+    json: () => new Promise((resolve) => resolve(JSON.parse(body))),
+  });
+}
+
+// The request `cx.fetch` sends, checked here so that a mistake names the
+// line that made it. The browser checks it again, and the address too.
+function request(address, options) {
+  words("cx.fetch", address, "the address");
+  if (options === undefined || options === null) options = {};
+  if (typeof options !== "object" || Array.isArray(options)) {
+    fail("cx.fetch", `its options are an object, not ${described(options)}`);
+  }
+  for (const key of Object.keys(options)) {
+    if (!["method", "headers", "body"].includes(key)) {
+      fail("cx.fetch", `there is no option "${key}": it takes method, headers, body`);
+    }
+  }
+  const method = options.method === undefined ? "GET" : String(options.method).toUpperCase();
+  if (!METHODS.includes(method)) fail("cx.fetch", `"method" is one of ${METHODS.join(", ")}, not ${described(options.method)}`);
+  const headers = [];
+  if (options.headers !== undefined) {
+    if (options.headers === null || typeof options.headers !== "object" || Array.isArray(options.headers)) {
+      fail("cx.fetch", `"headers" is an object of strings, not ${described(options.headers)}`);
+    }
+    for (const [name, value] of Object.entries(options.headers)) {
+      if (typeof value !== "string") fail("cx.fetch", `the header "${name}" is a string, not ${described(value)}`);
+      headers.push([name, value]);
+    }
+  }
+  let body = null;
+  if (options.body !== undefined && options.body !== null) {
+    if (typeof options.body !== "string") fail("cx.fetch", `"body" is a string, not ${described(options.body)}`);
+    if (method === "GET" || method === "HEAD") fail("cx.fetch", `a ${method} request has no body`);
+    if (options.body.length > LONGEST_BODY) fail("cx.fetch", `"body" is longer than ${LONGEST_BODY / 1024} KiB`);
+    body = options.body;
+  }
+  return { method, url: address, headers, body };
+}
 
 function context() {
   return Object.freeze({
@@ -261,6 +497,37 @@ function context() {
     },
     log(...parts) {
       host.log(parts.map((part) => (typeof part === "string" ? part : JSON.stringify(part))).join(" "));
+    },
+    toast(message, options) {
+      words("cx.toast", message, "its words");
+      if (options === undefined || options === null) options = {};
+      if (typeof options !== "object" || Array.isArray(options)) {
+        fail("cx.toast", `its options are an object, not ${described(options)}`);
+      }
+      for (const key of Object.keys(options)) {
+        if (key !== "action") fail("cx.toast", `there is no option "${key}": it takes action`);
+      }
+      let action = null;
+      if (options.action !== undefined && options.action !== null) {
+        action = checked("cx.toast", options.action, { label: kinds.text, run: kinds.handler });
+        if (action.label === undefined || action.run === undefined) {
+          fail("cx.toast", "its action needs a label and run, the function it runs");
+        }
+      }
+      const shown = host.toast(message, action === null ? undefined : action.label);
+      if (shown) toastAction = action === null ? null : action.run;
+      return shown;
+    },
+    fetch(address, options) {
+      return new Promise((resolve, reject) => {
+        const asked = request(address, options);
+        if (fetches.size >= MOST_FETCHES) {
+          throw new RangeError(`cx.fetch: a view has at most ${MOST_FETCHES} requests under way`);
+        }
+        const id = ++lastFetch;
+        host.fetch(id, asked.method, asked.url, JSON.stringify(asked.headers), asked.body ?? undefined);
+        fetches.set(id, { resolve, reject });
+      });
     },
     store: Object.freeze({
       get(key) {
@@ -322,6 +589,8 @@ export const __runtime = Object.freeze({
   },
   render() {
     handlers = [];
+    drawn.inputs = 0;
+    drawn.lists = 0;
     const tree = view.render(cx);
     if (tree === null || tree === undefined || tree === false) return "null";
     if (!made.has(tree)) {
@@ -336,5 +605,19 @@ export const __runtime = Object.freeze({
   fire(timer) {
     const run = timers.get(timer);
     if (run !== undefined) run();
+  },
+  toastAction() {
+    const run = toastAction;
+    toastAction = null;
+    if (run !== null) run();
+  },
+  // A request is over: `answer` is the response as JSON, or why there is
+  // none.
+  settle(id, ok, answer) {
+    const waiting = fetches.get(id);
+    if (waiting === undefined) return;
+    fetches.delete(id);
+    if (ok) waiting.resolve(response(JSON.parse(answer)));
+    else waiting.reject(new Error(`cx.fetch: ${answer}`));
   },
 });
