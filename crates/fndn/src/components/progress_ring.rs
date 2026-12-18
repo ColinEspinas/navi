@@ -3,7 +3,8 @@
 //!
 //! The recipe's ring: a track the colour of a line, an arc in the accent
 //! that starts at the top and travels when the value changes (under reduced
-//! motion it jumps), and the content in the middle.
+//! motion it jumps), and the content in the middle: a count, or a mark.
+//! Sizes sm (24px), what fits in a button of a toolbar, and md (28px).
 
 use crate::{
     ActiveTheme as _,
@@ -11,18 +12,38 @@ use crate::{
 };
 use gpui::{
     AnyElement, App, Bounds, ElementId, Hsla, IntoElement, LineCap, ParentElement, PathBuilder,
-    PathStyle, Pixels, RenderOnce, StrokeOptions, Styled as _, Window, canvas, div, point, px,
+    PathStyle, Pixels, RenderOnce, Rgba, StrokeOptions, Styled as _, Window, canvas, div, point,
+    px,
 };
 use std::f32::consts::TAU;
 
-/// The recipe's small size: what fits in a button of a toolbar.
-const SIZE: f32 = 24.;
 const STROKE: f32 = 2.;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RingSize {
+    /// 24px: what fits in a button of a toolbar.
+    #[default]
+    Sm,
+    /// 28px.
+    Md,
+}
+
+impl RingSize {
+    /// Its side, in pixels.
+    pub fn side(self) -> f32 {
+        match self {
+            RingSize::Sm => 24.,
+            RingSize::Md => 28.,
+        }
+    }
+}
 
 #[derive(IntoElement)]
 pub struct ProgressRing {
     id: ElementId,
     value: f32,
+    size: RingSize,
+    color: Option<Rgba>,
     children: Vec<AnyElement>,
 }
 
@@ -32,8 +53,23 @@ impl ProgressRing {
         Self {
             id: id.into(),
             value: value.clamp(0., 1.),
+            size: RingSize::default(),
+            color: None,
             children: Vec::new(),
         }
+    }
+
+    pub fn size(mut self, size: RingSize) -> Self {
+        self.size = size;
+        self
+    }
+
+    /// The colour of the arc, the accent's unless told: the recipe's tones
+    /// are orange for what is under way, green for what is done and red
+    /// for what went wrong.
+    pub fn color(mut self, color: Rgba) -> Self {
+        self.color = Some(color);
+        self
     }
 }
 
@@ -81,7 +117,7 @@ fn paint_arc(bounds: Bounds<Pixels>, share: f32, color: Hsla, window: &mut Windo
 impl RenderOnce for ProgressRing {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.theme().colors();
-        let (track, bar) = (colors.line, colors.accent);
+        let (track, bar) = (colors.line, self.color.unwrap_or(colors.accent));
         let shown = motion::follow(self.id, self.value, Timing::MOVE, window, cx);
         div()
             .relative()
@@ -89,7 +125,7 @@ impl RenderOnce for ProgressRing {
             .flex_none()
             .items_center()
             .justify_center()
-            .size(px(SIZE))
+            .size(px(self.size.side()))
             .child(
                 canvas(
                     |_, _, _| (),

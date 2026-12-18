@@ -14,10 +14,10 @@ use crate::{
     profile_mods::{self, StoppedViews},
 };
 use browser_core::{
-    Command,
+    Invocation,
     mods::{MANIFEST, Mod, Mods, Origin, Switched, ViewPlace},
 };
-use mod_views::{Host, Space, Tab, View};
+use mod_views::{Host, Request, Space, Tab, View};
 use std::{
     fmt::Write as _,
     path::{Path, PathBuf},
@@ -179,9 +179,16 @@ impl Host for Checking {
     }
 
     fn run(&mut self, name: &str) -> Result<(), String> {
-        Command::named(name).map(|_| ()).ok_or_else(|| {
-            format!("there is no command {name:?}: commands are named as in keys, as \"new-tab\"")
-        })
+        // Named as a window takes it: the browser's, or a mod's.
+        Invocation::named(name).map(|_| ())
+    }
+
+    fn toast(&mut self, _: &str, _: Option<&str>) {}
+
+    // Nothing is sent while checking: the request stays under way, as one
+    // that takes long would, and the view goes on.
+    fn fetch(&mut self, _: u32, _: Request) -> Result<(), String> {
+        Ok(())
     }
 
     fn open(&mut self, address: &str) -> Result<(), String> {
@@ -357,7 +364,7 @@ mod tests {
         );
         let said = status_of(&mods, &Switched::off(["kagi"]));
         let lines: Vec<&str> = said.lines().collect();
-        assert_eq!(lines.len(), 6, "{said}");
+        assert_eq!(lines.len(), 7, "{said}");
         assert!(
             lines[0].starts_with("search-engines  on   shipped  ok"),
             "{said}"
@@ -367,12 +374,16 @@ mod tests {
             "{said}"
         );
         assert!(
-            lines[3].starts_with("broken          on   yours    EOF"),
+            lines[3].starts_with("tasks           off  shipped  ok"),
             "{said}"
         );
-        assert_eq!(lines[4], "kagi            off  yours    ok");
+        assert!(
+            lines[4].starts_with("broken          on   yours    EOF"),
+            "{said}"
+        );
+        assert_eq!(lines[5], "kagi            off  yours    ok");
         assert_eq!(
-            lines[5],
+            lines[6],
             "stopped         on   yours    The sidebar view (no.js) stopped: line 1: no"
         );
     }

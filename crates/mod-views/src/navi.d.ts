@@ -54,6 +54,29 @@ declare module "navi" {
   /** What JSON can write: what the store keeps. */
   export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
+  /** How `cx.fetch` asks. */
+  export type Method = "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE";
+
+  /** What `cx.fetch` gives back once the whole answer is in. */
+  export interface Answer {
+    readonly status: number;
+    /** The status is from 200 to 299. */
+    readonly ok: boolean;
+    readonly headers: { readonly [name: string]: string };
+    text(): Promise<string>;
+    json(): Promise<Json>;
+  }
+
+  /** A choice of a `menu`. */
+  export interface MenuAction {
+    label: string;
+    icon?: IconName;
+    disabled?: boolean;
+    /** Drawn in red: for what removes or cannot be undone. */
+    danger?: boolean;
+    onSelect?: () => void;
+  }
+
   /** What the browser lends a view. It reaches nothing else. */
   export interface Cx {
     /** The tabs of the window, those of every space, in their order. Reading them has the view drawn again when they change. */
@@ -70,6 +93,20 @@ declare module "navi" {
      * once, in `init`; a later call replaces `run`. The view is drawn again after it runs.
      */
     onCommand(run: (id: string, args: { [key: string]: Json }) => void): void;
+    /**
+     * Tells the user `words` for a moment, with a button when `action` is given.
+     * At most one notice every 2 seconds: gives `false` when this one was not shown.
+     */
+    toast(words: string, options?: { action?: { label: string; run: () => void } }): boolean;
+    /**
+     * Sends a request over https to one of the hosts the mod declares in `network`.
+     * No cookies or saved sign-ins go with it, and redirects are not followed.
+     * At most 8 under way, 256 KiB sent and 1 MiB received; it gives up after 20 seconds.
+     */
+    fetch(
+      address: string,
+      options?: { method?: Method; headers?: { [name: string]: string }; body?: string },
+    ): Promise<Answer>;
     /** Opens an `http` or `https` address in a new tab. */
     open(address: string): void;
     /** Writes to the browser's log, under the mod's id. */
@@ -162,4 +199,53 @@ declare module "navi" {
 
   /** What shows where there is nothing to show. */
   export function empty(props: { title: string; hint?: string; icon?: IconName }): Part;
+
+  /** A field of text. `key` keeps what is typed apart when a view draws several. */
+  export function input(props: {
+    value?: string;
+    placeholder?: string;
+    icon?: IconName;
+    key?: string;
+    onInput?: (text: string) => void;
+    onSubmit?: (text: string) => void;
+  }): Part;
+
+  /** One choice among `options`. */
+  export function select(props: {
+    options: string[];
+    value?: string;
+    placeholder?: string;
+    onChange?: (option: string) => void;
+  }): Part;
+
+  /** A button that opens a list of choices; `divider()` sets them apart. */
+  export function menu(props: {
+    label?: string;
+    icon?: IconName;
+    variant?: "outline" | "ghost" | "secondary";
+    size?: "xs" | "sm";
+    items: (MenuAction | Part | null | undefined | false)[];
+  }): Part;
+
+  /** Words shown while the pointer rests on `part`. */
+  export function tooltip(words: string, part: Part): Part;
+
+  /** A short label in a colour. */
+  export function tag(
+    label: string,
+    props?: {
+      tone?: "neutral" | "accent" | "blue" | "green" | "orange" | "red" | "purple" | "cyan" | "yellow" | "pink";
+      variant?: "tint" | "outline";
+      icon?: IconName;
+    },
+  ): Part;
+
+  /** A ring filled from 0 to 1. */
+  export function ring(props: { value: number; tone?: "orange" | "green" | "red" | "accent"; label?: string }): Part;
+
+  /**
+   * `count` rows, of which only those in view are drawn: `row` is asked for each.
+   * `rows` is how many show at once, 20 at most. Up to 100,000 rows.
+   */
+  export function list(props: { count: number; rows?: number; key?: string; row: (index: number) => Part | string }): Part;
 }

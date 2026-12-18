@@ -7,12 +7,12 @@
 //! a call into CEF or Win32.
 
 use crate::{
-    ColorScheme, Config, Credentials, Dialog, DialogAnswer, DialogRequestId, Document, DownloadEnd,
-    DownloadEvent, DownloadId, Edit, Editable, Event, FetchError, FetchId, Hider, Hiding,
-    HostWindow, KeyPress, Leaving, LoadFailure, LoginFrame, MoreHiding, Overlay, PageEvent, PageId,
-    PageLook, Permission, PermissionAnswer, PermissionRequestId, Pointed, Rect, RequestFilter,
-    ResourceKind, ResourceRequest, Scripter, SignInRequestId, Sound, StartError, Stoppage, Storage,
-    Styler, Zoom,
+    Answer, ColorScheme, Config, Credentials, Dialog, DialogAnswer, DialogRequestId, Document,
+    DownloadEnd, DownloadEvent, DownloadId, Edit, Editable, Event, FetchError, FetchId, Hider,
+    Hiding, HostWindow, KeyPress, Leaving, LoadFailure, LoginFrame, MoreHiding, Overlay, PageEvent,
+    PageId, PageLook, Permission, PermissionAnswer, PermissionRequestId, Pointed, Rect,
+    RequestFilter, ResourceKind, ResourceRequest, Scripter, SignInRequestId, Sound, StartError,
+    Stoppage, Storage, Styler, Zoom,
     app_link::is_app_link,
     background, hiding, keys, languages,
     layout::{Arrangement, Placement},
@@ -116,6 +116,11 @@ pub enum Op {
         /// is not held in memory.
         into: Option<(PathBuf, u64)>,
     },
+    Request {
+        id: FetchId,
+        request: crate::Request,
+    },
+    CancelFetch(FetchId),
     SaveDownload(DownloadId, PathBuf),
     CancelDownload(DownloadId),
     BlockThirdPartyCookies(bool),
@@ -144,6 +149,9 @@ struct Fetch {
     too_large: bool,
     /// Where the content goes when it is not held in `body`.
     sink: Option<Sink>,
+    /// The most bytes taken of a request's answer, which is told whatever
+    /// its status: see [`request`].
+    answering: Option<usize>,
 }
 
 /// The file what is fetched is written to as it arrives.
@@ -1055,6 +1063,13 @@ fn carry_out(op: Op) {
         Op::LookUpNames(lookup) => privacy::look_up_names(&lookup),
         Op::CheckSpellingIn(spelled) => languages::check_spelling_in(&spelled),
         Op::Fetch { id, url, into } => fetch(id, &url, into),
+        Op::Request { id, request } => send_request(id, request),
+        Op::CancelFetch(id) => {
+            let request = state(|state| state.fetches.get_mut(&id)?.request.clone());
+            if let Some(request) = request {
+                request.cancel();
+            }
+        }
         Op::SaveDownload(id, path) => {
             let place = state(|state| state.downloads.get_mut(&id)?.place.take());
             if let Some(place) = place {
@@ -1360,6 +1375,73 @@ fn fetch(id: FetchId, url: &str, into: Option<(PathBuf, u64)>) {
     }
 }
 
+/// Sends a request of the application's own, whose answer is told whatever
+/// its status.
+fn send_request(id: FetchId, asked: crate::Request) {
+    let failed = || send(Event::Answered(id, Err(FetchError::Network)));
+    let Some(mut request) = request_create() else {
+        return failed();
+    };
+    request.set_url(Some(&CefString::from(asked.url.as_str())));
+    request.set_method(Some(&CefString::from(asked.method.as_str())));
+    if !asked.headers.is_empty() {
+        let mut headers = CefStringMultimap::new();
+        for (name, value) in &asked.headers {
+            headers.append(name, value);
+        }
+        request.set_header_map(Some(&mut headers));
+    }
+    if let Some(body) = &asked.body {
+        let (Some(mut data), Some(mut element)) = (post_data_create(), post_data_element_create())
+        else {
+            return failed();
+        };
+        element.set_to_bytes(body.len(), body.as_ptr());
+        data.add_element(Some(&mut element));
+        request.set_post_data(Some(&mut data));
+    }
+    // Neither the cache the pages use, nor a redirect to elsewhere than
+    // what was asked: the application checked the address it asked for.
+    // Without the flag that allows them, no cookie or stored credential is
+    // sent, and none is kept.
+    let flags = sys::cef_urlrequest_flags_t::UR_FLAG_DISABLE_CACHE.0
+        | sys::cef_urlrequest_flags_t::UR_FLAG_STOP_ON_REDIRECT.0;
+    request.set_flags(flags as c_int);
+    state(|state| {
+        state.fetches.insert(
+            id,
+            Fetch {
+                answering: Some(asked.limit),
+                ..Fetch::default()
+            },
+        )
+    });
+    let mut client = FetchClient::new(id);
+    let running = urlrequest_create(Some(&mut request), Some(&mut client), None);
+    let started = running.is_some();
+    let _over = state(|state| match state.fetches.get_mut(&id) {
+        Some(fetch) if started => {
+            fetch.request = running;
+            None
+        }
+        _ => state.fetches.remove(&id),
+    });
+    if !started {
+        failed();
+    }
+}
+
+/// The headers of a response, by their names in lower case, but the
+/// cookies it sets.
+fn headers_of(response: &Response) -> Vec<(String, String)> {
+    let mut map = CefStringMultimap::new();
+    response.header_map(Some(&mut map));
+    map.into_iter()
+        .map(|(name, values)| (name.to_ascii_lowercase(), values.join(", ")))
+        .filter(|(name, _)| name != "set-cookie" && name != "set-cookie2")
+        .collect()
+}
+
 wrap_urlrequest_client! {
     struct FetchClient {
         id: FetchId,
@@ -1389,7 +1471,7 @@ wrap_urlrequest_client! {
                     progress = sink.progress().filter(|_| goes_on);
                     return !goes_on;
                 }
-                if fetch.body.len() + bytes.len() > FETCH_LIMIT {
+                if fetch.body.len() + bytes.len() > fetch.answering.unwrap_or(FETCH_LIMIT) {
                     fetch.too_large = true;
                     fetch.body = Vec::new();
                 } else if !fetch.too_large {
@@ -1413,9 +1495,25 @@ wrap_urlrequest_client! {
             let finished = request
                 .as_ref()
                 .is_some_and(|request| request.request_status() == UrlrequestStatus::SUCCESS);
-            let status = request
-                .and_then(|request| request.response())
-                .map_or(0, |response| response.status());
+            let response = request.and_then(|request| request.response());
+            let status = response.as_ref().map_or(0, |response| response.status());
+            if fetch.answering.is_some() {
+                // A redirect stops the request there: it is the answer.
+                let redirected = (300..400).contains(&status);
+                let result = if fetch.too_large {
+                    Err(FetchError::TooLarge)
+                } else if !(finished || redirected) || status <= 0 {
+                    Err(FetchError::Network)
+                } else {
+                    Ok(Answer {
+                        status: u16::try_from(status).unwrap_or(0),
+                        headers: response.as_ref().map(headers_of).unwrap_or_default(),
+                        body: fetch.body,
+                    })
+                };
+                log::debug!("{id:?} is answered: {:?}", result.as_ref().map(|answer| answer.status));
+                return send(Event::Answered(id, result));
+            }
             if let Some(sink) = fetch.sink {
                 let result = sink.end(finished, status);
                 log::debug!("{id:?} is over: {result:?}");

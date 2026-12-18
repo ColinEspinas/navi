@@ -458,8 +458,9 @@ its default export is a class that extends `View`:
   when the tabs or the spaces it read the last time change, after a timer,
   and after a click on one of its parts.
 
-A view does nothing between those calls: there is no `setTimeout`, no
-promise left to finish, and the timers are those of `cx.timer`.
+A view does nothing between those calls: there is no `setTimeout`, the
+timers are those of `cx.timer`, and the only promises that settle later are
+those of `cx.fetch`.
 
 #### The parts
 
@@ -537,15 +538,87 @@ progress({ value: done / total })
 empty({ title: "No downloads", hint: "Files you keep show here", icon: "download-simple" })
 ```
 
+`input({ value, placeholder, icon, key, onInput, onSubmit })`: a field of one
+line. The browser keeps what is typed in it and has the keys while it has
+the focus; `onInput` is given the text at each change, `onSubmit` the text
+when Enter is pressed. `value` sets the text when it changes from one render
+to the next: keep what `onInput` was given and give it back, or give `""`
+to empty the field. Give each field of a view a `key` of its own when their
+number changes from one render to the next; a field keeps its text under it.
+
+```js
+input({ placeholder: "Add a task", icon: "plus", value: this.typed, onInput: (typed) => (this.typed = typed), onSubmit: (typed) => this.add(cx, typed) })
+```
+
+`select({ options, value, placeholder, onChange })`: one of `options`, up to
+100 strings, chosen from a list that opens under it. `value` is the option
+chosen, `placeholder` what shows while none is. `onChange` is given the
+option the user chose. In a `row`, fields and selects share its width
+evenly.
+
+```js
+select({ options: ["All", "To do", "Done"], value: this.shown, onChange: (shown) => this.show(cx, shown) })
+```
+
+`menu({ label, icon, variant, size, items })`: a button, as `button`, that
+opens a menu of actions under it. Each item is `{ label, icon, disabled,
+danger, onSelect }`, or `divider()` between two. A `danger` item is red; one
+without `onSelect`, or `disabled`, cannot be chosen.
+
+```js
+menu({ icon: "dots-three", variant: "ghost", size: "xs", items: [
+  { label: "Clear done", icon: "minus-circle", onSelect: () => this.clear(cx) },
+  divider(),
+  { label: "Clear all", icon: "trash", danger: true, onSelect: () => this.clearAll(cx) },
+] })
+```
+
+`tooltip(words, part)`: `words` shown while the pointer is on `part`, any
+part. A tooltip on an item is the item's own: it stays a row of its list.
+
+```js
+tooltip("3 of 5 done", ring({ value: 0.6 }))
+```
+
+`tag(label, { tone, variant, icon })`: a small label, for a category or a
+state. `tone` is `"neutral"` (the default), `"accent"`, `"blue"`, `"green"`,
+`"orange"`, `"red"`, `"purple"`, `"cyan"`, `"yellow"` or `"pink"`; `variant` is
+`"tint"` (the default) or `"outline"`.
+
+```js
+tag("2 to do", { tone: "blue" })
+```
+
+`ring({ value, tone, label })`: a small ring that fills from 0 to 1, with at
+most 4 characters in it. `tone` is `"orange"` (the default), `"green"`,
+`"red"` or `"accent"`.
+
+```js
+ring({ value: 0.75, tone: "green", label: "3/4" })
+```
+
+`list({ count, rows, row, key })`: a list of `count` rows, up to 100 000,
+`rows` high (8 by default, 20 at most), that scrolls. `row(index)` gives the
+part of the row at `index`, as high as an item. Only the rows in view are
+made, and a few on each side: as the list scrolls, the view is drawn again
+for the rows it comes to. Items in a list are the rows of one list, as in a
+`stack`.
+
+```js
+list({ count: this.lines.length, rows: 10, row: (at) => item({ label: this.lines[at] }) })
+```
+
 Icons are named as fndn names them, in
 [`crates/fndn/spec/icon-paths.json`](../crates/fndn/spec/icon-paths.json):
 `"clock"`, `"check-circle"`, `"arrow-counter-clockwise"`. A view shows at most
-400 parts, 12 deep, and a text holds at most 500 characters.
+400 parts, 12 deep, and a text holds at most 500 characters; a field holds
+at most 4096.
 
 #### `cx`
 
 `cx` is what the browser lends the view. It reaches nothing else: no
-network, no files, no other program, and no `eval`.
+files, no other program, no `eval`, and of the network only the hosts its
+mod declares in [`network`](#network-hosts-a-view-reaches).
 
 `cx.tabs()`: the tabs of the window, those of every space, in their order.
 Each is `{ id, title, address, pinned, active, asleep, space }`; `active`
@@ -632,6 +705,43 @@ cx.open("https://example.com/agenda");
 cx.log("started with", props);
 ```
 
+`cx.toast(words, { action })`: a notice over the page, for a few seconds.
+`action` is `{ label, run }`: a button in the notice that runs `run` in the
+view, as an undo. A view tells at most one notice every 2 seconds: it gives
+`true` when the notice shows, `false` when it came too soon after the last.
+
+```js
+cx.toast("1 task cleared", { action: { label: "Undo", run: () => this.restore(cx) } });
+```
+
+`cx.fetch(address, { method, headers, body })`: sends a request to one of the
+hosts the mod declares in [`network`](#network-hosts-a-view-reaches), and
+gives a promise of what answered: `{ status, ok, headers, text(), json() }`,
+whatever the status. `method` is `"GET"` (the default), `"HEAD"`, `"POST"`,
+`"PUT"`, `"PATCH"` or `"DELETE"`; `headers` an object of strings; `body` a
+string of at most 256 KiB, for the methods that send one. The headers are
+lower case, and `text()` and `json()` give promises, as the web's do.
+
+```js
+async refresh(cx) {
+  const answer = await cx.fetch("https://api.example.com/today?city=Lyon");
+  this.today = answer.ok ? await answer.json() : null;
+  cx.notify();
+}
+```
+
+The request is the browser's own, sent outside every page: it carries none
+of your cookies or saved sign-ins and keeps none it is sent, is not in the
+cache the pages use, and follows no redirect (a redirect is the answer).
+Only `https` addresses are sent. The promise fails when the host is not
+declared, the address is not `https`, nothing answers in 20 seconds, or the
+answer is longer than 1 MiB. A view has at most 8 requests under way; the
+browser chooses the headers that are its own, such as `Cookie`, `Origin`,
+`Referer` and `Host`.
+
+A request is answered on a later turn: the view runs nothing while it
+waits, and its 50 milliseconds are counted afresh when the answer comes.
+
 #### When a view goes wrong
 
 A view runs for at most 50 milliseconds at a time (250 as it starts), in
@@ -641,6 +751,13 @@ block says so where it was, with the mod's name, and a click on it shows
 
 ```
 The sidebar view stopped: line 12: TypeError: item: there is no prop "lable": item takes icon, label, detail, active, onClick
+```
+
+A promise that fails with nothing to catch it stops the view as a throw
+does, with the line where it failed:
+
+```
+Its new tab view stopped: line 4: TypeError: cx.fetch: tracker.example.net is not one of the hosts the mod declares in "network"
 ```
 
 The same words are in `mod.error` beside the manifest. A part with a prop
@@ -675,6 +792,29 @@ in one is seen in the other. When one stops, its mod says which:
 The new tab view stopped: line 4: ReferenceError: tab is not defined
 ```
 
+### `network`: hosts a view reaches
+
+```json
+"network": ["api.example.com", "*.example.org"]
+```
+
+The hosts the mod's views send requests to with `cx.fetch`, and the only
+ones. A host is named whole, `"api.example.com"`, which is that host alone,
+or with `*.` before it, `"*.example.org"`, which is every host under it and
+not `example.org` itself: name both when both are meant. Write a host alone,
+in lower case or not, without `https://`, a path or a port; a host by
+number, `localhost`, a public suffix such as `*.com` or `github.io`, and
+more than 32 hosts refuse the manifest.
+
+The settings say under the mod which hosts it connects to. A mod without
+`network` reaches none.
+
+### The parts and `cx`, as TypeScript
+
+The mods folder holds `navi.d.ts`, the declarations of the module `"navi"`:
+every part and every method of `cx`, for an editor that reads them. It is
+written again at every start, from the same source as this page.
+
 ## The shipped mods
 
 The mods the browser comes with are in [`mods/`](../mods) of its source, and
@@ -686,6 +826,9 @@ listed in **Settings → Mods** under "Shipped with Navi":
   a break. It is off until you turn it on, and its script is an example of
   a view to start from. Its commands, `focus-timer.start`, `.pause` and
   `.reset`, are in the command bar and can be given keys.
+- `tasks`: a short list of things to do in the new tab page, off until
+  you turn it on. Its script draws a field, a select, a menu, a tooltip,
+  tags, a ring, a long list and a notice with an undo.
 
 They are part of the program and cannot be edited in place. **Copy to
 change** puts a copy of one in your mods folder, under the same id. A mod of
@@ -746,7 +889,11 @@ sites it names with everything those pages have: what you are signed in as,
 what you type in them. Run only scripts you have read, or that come from
 someone you trust as you would trust the sites themselves.
 
-A view in the sidebar is bounded again: its script runs in the browser, not
-in a page, and reaches only what `cx` lends it: the titles and addresses of
-the window's tabs, its own store, commands, and new tabs for addresses of
-the web. It cannot fetch, read a file or see a page.
+A view is bounded again: its script runs in the browser, not in a page, and
+reaches only what `cx` lends it: the titles and addresses of the window's
+tabs, its own store, commands, notices, new tabs for addresses of the web,
+and requests to the hosts its manifest declares. Those requests carry none
+of your cookies or sign-ins and go through no page. A view cannot read a
+file or see a page. What it is shown, the titles and addresses of your
+tabs among it, it can send to the hosts it declares: read which they are
+under the mod in the settings.

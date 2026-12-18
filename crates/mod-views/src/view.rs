@@ -1,9 +1,9 @@
 //! A view, running: one mod's script in a QuickJS runtime of its own.
 
 use crate::{
-    host::Host,
+    host::{Host, Request, Response},
     store,
-    tree::{self, Event, Node},
+    tree::{self, Event, LONGEST_INPUT, Node},
 };
 use rquickjs::{
     CatchResultExt as _, CaughtError, Context, Ctx, Exception, Function, Module, Object,
@@ -14,7 +14,7 @@ use rquickjs::{
 };
 use std::{
     cell::{Cell, RefCell},
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     fmt,
     rc::Rc,
     time::{Duration, Instant},
@@ -29,6 +29,9 @@ pub const LOADING_BUDGET: Duration = Duration::from_millis(250);
 pub const MEMORY: usize = 16 * 1024 * 1024;
 /// How deep the script's calls may go, in bytes of the stack.
 const STACK: usize = 512 * 1024;
+/// The least time between two notices of a view: one asked for sooner is
+/// not shown.
+pub const TOAST_GAP: Duration = Duration::from_secs(2);
 
 /// The module the script imports from.
 const NAVI: &str = include_str!("navi.js");
@@ -193,7 +196,17 @@ struct Shared {
     timers: RefCell<BTreeMap<u32, Timer>>,
     /// The script listens for its mod's commands: `cx.onCommand`.
     listens: Cell<bool>,
+    /// The rows of each list in view as it was last laid out: the first,
+    /// and how many.
+    lists: RefCell<HashMap<String, (u32, u32)>>,
+    /// When the view last told the user something.
+    toasted: Cell<Option<Instant>>,
 }
+
+/// A promise the script rejected with nothing to catch it, and what it was
+/// rejected with. Kept only while a call runs: one still there when it
+/// ends stops the view.
+type Rejections = Rc<RefCell<Vec<(Persistent<Value<'static>>, Problem)>>>;
 
 /// One mod's view, running.
 ///
@@ -208,6 +221,7 @@ struct Shared {
 pub struct View {
     // What lives in the runtime is let go before it.
     calls: Persistent<Object<'static>>,
+    rejections: Rejections,
     context: Context,
     runtime: Runtime,
     shared: Rc<Shared>,
@@ -268,7 +282,24 @@ impl View {
             read_window: Cell::new(false),
             timers: RefCell::default(),
             listens: Cell::new(false),
+            lists: RefCell::default(),
+            toasted: Cell::new(None),
         });
+        let rejections = Rejections::default();
+        runtime.set_host_promise_rejection_tracker(Some(Box::new({
+            let (rejections, name) = (rejections.clone(), name.to_string());
+            move |ctx: Ctx<'_>, promise: Value<'_>, reason: Value<'_>, handled: bool| {
+                let mut rejections = rejections.borrow_mut();
+                if handled {
+                    rejections.retain(|(rejected, _)| {
+                        rejected.clone().restore(&ctx).ok().as_ref() != Some(&promise)
+                    });
+                } else {
+                    let problem = rejected(&reason, &name);
+                    rejections.push((Persistent::save(&ctx, promise), problem));
+                }
+            }
+        })));
 
         deadline.set(Some(Instant::now() + LOADING_BUDGET));
         let calls = context.with(|ctx| {
@@ -286,15 +317,21 @@ impl View {
                 drain_jobs(&ctx)?;
                 Ok(calls)
             })();
-            started
+            let unhandled = take_rejection(&rejections);
+            let calls = started
                 .catch(&ctx)
                 .map(|calls| Persistent::save(&ctx, calls))
-                .map_err(|error| imports_only_navi(problem(&ctx, name, error, &stops)))
+                .map_err(|error| imports_only_navi(problem(&ctx, name, error, &stops)))?;
+            match unhandled {
+                Some(problem) => Err(problem),
+                None => Ok(calls),
+            }
         });
         deadline.set(None);
         let calls = calls?;
         Ok(View {
             calls,
+            rejections,
             context,
             runtime,
             shared,
@@ -348,6 +385,13 @@ impl View {
         match event {
             Event::Click(_) => self.call("dispatch", (handler,)),
             Event::Switch(_, on) => self.call("dispatch", (handler, on)),
+            Event::Text(_, mut text) => {
+                if let Some((end, _)) = text.char_indices().nth(LONGEST_INPUT) {
+                    text.truncate(end);
+                }
+                self.call("dispatch", (handler, text))
+            }
+            Event::Choose(_, at) => self.call("dispatch", (handler, at)),
         }
     }
 
@@ -365,6 +409,36 @@ impl View {
             return Ok(());
         }
         self.call("command", (id.to_string(), args.to_string()))
+    }
+
+    /// The list of `key` was laid out with `shown` rows in view from
+    /// `first` on: when the view did not draw them, it is to be drawn
+    /// again, and its list then draws them and those around them.
+    pub fn show_rows(&mut self, key: &str, first: u32, shown: u32) {
+        let mut lists = self.shared.lists.borrow_mut();
+        if lists.get(key) != Some(&(first, shown)) {
+            lists.insert(key.to_string(), (first, shown));
+            self.shared.wants_render.set(true);
+        }
+    }
+
+    /// The button of the view's last notice was pressed: what its action
+    /// runs, runs.
+    pub fn toast_action(&mut self) -> Result<(), Problem> {
+        self.call("toastAction", ())
+    }
+
+    /// The request `id` of the view was answered, or why not: its
+    /// promise settles, and what waited for it runs.
+    pub fn fetched(&mut self, id: u32, answer: Result<Response, String>) -> Result<(), Problem> {
+        let (ok, said) = match answer {
+            Ok(response) => (
+                true,
+                serde_json::to_string(&response).unwrap_or_else(|_| "null".into()),
+            ),
+            Err(why) => (false, why),
+        };
+        self.call("settle", (id, ok, said))
     }
 
     /// When the next of the view's timers is due, while it has any.
@@ -422,6 +496,7 @@ impl View {
         let calls = self.calls.clone();
         let name = self.name.clone();
         let stops = self.stops.clone();
+        let rejections = self.rejections.clone();
         let result = self.context.with(|ctx| {
             let result = (|| {
                 let calls = calls.restore(&ctx)?;
@@ -430,9 +505,14 @@ impl View {
                 drain_jobs(&ctx)?;
                 Ok(returned)
             })();
-            result
+            let unhandled = take_rejection(&rejections);
+            let returned = result
                 .catch(&ctx)
-                .map_err(|error| problem(&ctx, &name, error, &stops))
+                .map_err(|error| problem(&ctx, &name, error, &stops))?;
+            match unhandled {
+                Some(problem) => Err(problem),
+                None => Ok(returned),
+            }
         });
         self.deadline.set(None);
         result.map_err(|problem| self.stop(problem))
@@ -479,6 +559,62 @@ impl<'js> IntoArgsOnce<'js> for (String, String) {
     fn call<R: rquickjs::FromJs<'js>>(self, function: &Function<'js>) -> rquickjs::Result<R> {
         function.call(self)
     }
+}
+
+impl<'js> IntoArgsOnce<'js> for (u32, u32) {
+    fn call<R: rquickjs::FromJs<'js>>(self, function: &Function<'js>) -> rquickjs::Result<R> {
+        function.call(self)
+    }
+}
+
+impl<'js> IntoArgsOnce<'js> for (u32, String) {
+    fn call<R: rquickjs::FromJs<'js>>(self, function: &Function<'js>) -> rquickjs::Result<R> {
+        function.call(self)
+    }
+}
+
+impl<'js> IntoArgsOnce<'js> for (u32, bool, String) {
+    fn call<R: rquickjs::FromJs<'js>>(self, function: &Function<'js>) -> rquickjs::Result<R> {
+        function.call(self)
+    }
+}
+
+impl Drop for View {
+    fn drop(&mut self) {
+        // What the tracker kept of the runtime goes before the runtime.
+        self.rejections.borrow_mut().clear();
+    }
+}
+
+/// The first promise left rejected with nothing to catch it, as the
+/// problem it is; and nothing more is kept of the others.
+fn take_rejection(rejections: &Rejections) -> Option<Problem> {
+    let mut rejections = rejections.borrow_mut();
+    let first = rejections.first().map(|(_, problem)| problem.clone());
+    rejections.clear();
+    first
+}
+
+/// What a promise was rejected with, as a problem of the script `name`.
+fn rejected(reason: &Value<'_>, name: &str) -> Problem {
+    if let Some(exception) = reason.as_exception() {
+        let kind: Option<String> = exception.get("name").ok();
+        let message = exception.message().unwrap_or_default();
+        let message = match kind {
+            Some(kind) if !kind.is_empty() && kind != "Error" => format!("{kind}: {message}"),
+            _ => message,
+        };
+        let line = exception.stack().and_then(|stack| line_in(&stack, name));
+        return Problem { message, line };
+    }
+    let said = reason
+        .ctx()
+        .json_stringify(reason.clone())
+        .ok()
+        .flatten()
+        .and_then(|text| text.to_string().ok())
+        .unwrap_or_else(|| "something that is not an error".into());
+    Problem::new(format!("a promise was rejected with {said}"))
 }
 
 /// Lends the module what the browser gives a view, as `globalThis.__navi`,
@@ -565,6 +701,57 @@ fn lend<'js>(ctx: &Ctx<'js>, shared: &Rc<Shared>) -> rquickjs::Result<()> {
         Function::new(ctx.clone(), move |name: String| {
             shared_.host.borrow().knows_icon(&name)
         })?,
+    )?;
+    let shared_ = shared.clone();
+    navi.set(
+        "listWindow",
+        Function::new(ctx.clone(), move |key: String| {
+            shared_
+                .lists
+                .borrow()
+                .get(&key)
+                .map(|(first, shown)| vec![*first, *shown])
+        })?,
+    )?;
+    let shared_ = shared.clone();
+    navi.set(
+        "toast",
+        Function::new(ctx.clone(), move |text: String, action: Option<String>| {
+            let now = Instant::now();
+            let soon = shared_
+                .toasted
+                .get()
+                .is_some_and(|last| now.duration_since(last) < TOAST_GAP);
+            if soon {
+                shared_.host.borrow().log(&format!(
+                    "a notice came too soon after the last, and was not shown: {text}"
+                ));
+                return false;
+            }
+            shared_.toasted.set(Some(now));
+            shared_.host.borrow_mut().toast(&text, action.as_deref());
+            true
+        })?,
+    )?;
+    let shared_ = shared.clone();
+    navi.set(
+        "fetch",
+        Function::new(
+            ctx.clone(),
+            move |ctx: Ctx<'js>,
+                  id: u32,
+                  method: String,
+                  url: String,
+                  headers: String,
+                  body: Option<String>| {
+                let fail = |why: String| Exception::throw_type(&ctx, &format!("cx.fetch: {why}"));
+                let headers: Vec<(String, String)> =
+                    serde_json::from_str(&headers).map_err(|error| fail(error.to_string()))?;
+                let request = Request::checked(method, url, headers, body).map_err(fail)?;
+                let sent = shared_.host.borrow_mut().fetch(id, request);
+                sent.map_err(fail)
+            },
+        )?,
     )?;
     let shared_ = shared.clone();
     navi.set(

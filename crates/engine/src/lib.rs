@@ -182,6 +182,9 @@ pub enum Event {
     Page(PageId, PageEvent),
     /// What [`Engine::fetch`] was asked for arrived, or did not.
     Fetched(FetchId, Result<Vec<u8>, FetchError>),
+    /// What answered a request sent with [`Engine::request`], whatever its
+    /// status, or why nothing did.
+    Answered(FetchId, Result<Answer, FetchError>),
     /// This many bytes of what [`Engine::fetch_into`] was asked for are in
     /// its file. Told a few times a second at most, while they arrive.
     Saving(FetchId, u64),
@@ -207,6 +210,15 @@ impl fmt::Debug for Event {
                 .debug_tuple("Fetched")
                 .field(id)
                 .field(&result.as_ref().map(Vec::len))
+                .finish(),
+            Event::Answered(id, result) => f
+                .debug_tuple("Answered")
+                .field(id)
+                .field(
+                    &result
+                        .as_ref()
+                        .map(|answer| (answer.status, answer.body.len())),
+                )
                 .finish(),
             Event::Saving(id, bytes) => f.debug_tuple("Saving").field(id).field(bytes).finish(),
             Event::Saved(id, result) => f.debug_tuple("Saved").field(id).field(result).finish(),
@@ -263,6 +275,28 @@ pub enum DownloadEnd {
     Cancelled,
     /// The transfer broke, or the file could not be written. No file is left.
     Failed,
+}
+
+/// A request the application sends for itself with [`Engine::request`]:
+/// a method, headers and a body of its own, to an address it checked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Request {
+    pub method: String,
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+    pub body: Option<Vec<u8>>,
+    /// The most bytes of the answer taken: more, and it is given up.
+    pub limit: usize,
+}
+
+/// What answered a [`Request`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Answer {
+    pub status: u16,
+    /// By their names, in lower case. Cookies set are not among them: the
+    /// request is not anyone's to keep them.
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
 }
 
 /// Why something was not fetched.
@@ -1500,6 +1534,22 @@ impl Engine {
             url: url.to_string(),
             into: None,
         });
+    }
+
+    /// Sends `request` and reports what answered as [`Event::Answered`],
+    /// whatever its status. As with [`Engine::fetch`], the request is the
+    /// browser's own: it carries none of the user's cookies or stored
+    /// credentials and keeps none it is given, does not pass the
+    /// [`RequestFilter`], leaves nothing in the cache the pages use, and
+    /// follows no redirect: a redirect is the answer.
+    pub fn request(&self, id: FetchId, request: Request) {
+        backend::ask(backend::Op::Request { id, request });
+    }
+
+    /// Gives up the fetch or the request `id`, if it is still under way:
+    /// its end is told as a failure of the network.
+    pub fn cancel_fetch(&self, id: FetchId) {
+        backend::ask(backend::Op::CancelFetch(id));
     }
 
     /// As [`Engine::fetch`], for what is too large to hold in memory: the
