@@ -111,8 +111,11 @@ impl SiteIcons {
     /// on disk, the first time it is asked for in a run, and arrives later.
     pub fn get(&self, site: &str) -> Option<&Arc<Image>> {
         let icon = self.shown.get(site);
+        // Asked at every frame for every tab with no icon: what was asked
+        // before costs a lookup, and nothing is made for it.
         if icon.is_none()
             && let Some(disk) = &self.disk
+            && !disk.asked.borrow().contains(site)
             && file_name(site).is_some()
             && disk.asked.borrow_mut().insert(site.to_string())
         {
