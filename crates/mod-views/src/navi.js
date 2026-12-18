@@ -241,6 +241,8 @@ let cx = null;
 let handlers = [];
 const timers = new Map();
 let lastTimer = 0;
+// What runs the mod's commands, once the view listens for them.
+let commandHandler = null;
 
 function context() {
   return Object.freeze({
@@ -258,6 +260,11 @@ function context() {
     },
     open(address) {
       host.open(words("cx.open", address, "the address"));
+    },
+    onCommand(run) {
+      if (typeof run !== "function") fail("cx.onCommand", `it is given a function, not ${described(run)}`);
+      commandHandler = run;
+      host.listen();
     },
     log(...parts) {
       host.log(parts.map((part) => (typeof part === "string" ? part : JSON.stringify(part))).join(" "));
@@ -336,5 +343,8 @@ export const __runtime = Object.freeze({
   fire(timer) {
     const run = timers.get(timer);
     if (run !== undefined) run();
+  },
+  command(id, args) {
+    if (commandHandler !== null) commandHandler(id, JSON.parse(args));
   },
 });

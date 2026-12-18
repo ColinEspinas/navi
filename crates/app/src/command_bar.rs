@@ -7,7 +7,7 @@
 //! what the user chose.
 
 use browser_core::{
-    Command,
+    Command, Invocation,
     address::{self, Destination},
     suggest::Suggestion,
 };
@@ -20,7 +20,7 @@ use gpui::{
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Render,
     SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 const WIDTH: f32 = 640.;
 /// The row of the field, as fndn's search has it: 40px high, its 14px
@@ -73,7 +73,10 @@ pub struct CommandBar {
     offered: usize,
     highlighted: usize,
     /// The chord of each command that has one, shown on its row.
-    shortcuts: HashMap<Command, SharedString>,
+    shortcuts: HashMap<Invocation, SharedString>,
+    /// The mods whose commands cannot run in this window now: no view of
+    /// theirs runs here and listens for them. Their rows are disabled.
+    idle: HashSet<String>,
 }
 
 impl EventEmitter<CommandBarEvent> for CommandBar {}
@@ -86,12 +89,30 @@ impl Focusable for CommandBar {
 
 impl CommandBar {
     /// Says anew which keys run which commands: they changed.
-    pub fn set_shortcuts(&mut self, shortcuts: HashMap<Command, SharedString>) {
+    pub fn set_shortcuts(&mut self, shortcuts: HashMap<Invocation, SharedString>) {
         self.shortcuts = shortcuts;
     }
 
+    /// Says which mods' commands cannot run here now: see
+    /// [`CommandBar::idle`].
+    pub fn set_idle(&mut self, idle: HashSet<String>) {
+        self.idle = idle;
+    }
+
+    /// Whether the row cannot be chosen: it runs the command of a mod none
+    /// of whose views here takes it.
+    fn is_idle(&self, row: &Suggestion) -> bool {
+        match row {
+            Suggestion::Entry(entry) => entry
+                .runs
+                .of_a_mod()
+                .is_some_and(|(id, _)| self.idle.contains(id)),
+            _ => false,
+        }
+    }
+
     pub fn new(
-        shortcuts: HashMap<Command, SharedString>,
+        shortcuts: HashMap<Invocation, SharedString>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -107,6 +128,7 @@ impl CommandBar {
             offered: 0,
             highlighted: 0,
             shortcuts,
+            idle: HashSet::new(),
         }
     }
 
@@ -157,7 +179,7 @@ impl CommandBar {
     }
 
     fn choose(&mut self, row: usize, cx: &mut Context<Self>) {
-        if let Some(suggestion) = self.rows.get(row) {
+        if let Some(suggestion) = self.rows.get(row).filter(|row| !self.is_idle(row)) {
             cx.emit(CommandBarEvent::Chosen(suggestion.clone()));
         }
     }
@@ -185,14 +207,26 @@ impl CommandBar {
 
     fn row(&self, index: usize, cx: &mut Context<Self>) -> OptionRow {
         let shortcut = match &self.rows[index] {
-            Suggestion::Run(command) => self.shortcuts.get(command).cloned(),
+            Suggestion::Run(command) => self.shortcuts.get(&Invocation::Command(*command)).cloned(),
+            Suggestion::Entry(entry) => self.shortcuts.get(&entry.runs).cloned(),
             _ => None,
         };
+        let idle = self.is_idle(&self.rows[index]);
         let (icon, text, description) = match &self.rows[index] {
             Suggestion::Run(command) => (
                 command_icon(*command),
                 command.label().to_string(),
                 String::new(),
+            ),
+            // A mod's row says which mod adds it, and when it cannot run.
+            Suggestion::Entry(entry) => (
+                invocation_icon(&entry.runs),
+                entry.title.clone(),
+                if idle {
+                    format!("{} · Not running", entry.source)
+                } else {
+                    entry.source.clone()
+                },
             ),
             Suggestion::Go(Destination::Address(url)) => (
                 IconName::Globe,
@@ -224,6 +258,7 @@ impl CommandBar {
             .description(description)
             // A command shows its chord.
             .when_some(shortcut, |row, keys| row.meta(Kbd::new(keys)))
+            .disabled(idle)
             .on_click(cx.listener(move |bar, _, _, cx| bar.choose(index, cx)))
     }
 }
@@ -287,6 +322,17 @@ impl Render for CommandBar {
                         .child(rows),
                 )
             })
+    }
+}
+
+/// The icon a row a mod adds is listed with: its command's own, an
+/// address's or a space's, or the mods' for a mod's command.
+fn invocation_icon(runs: &Invocation) -> IconName {
+    match runs {
+        Invocation::Command(command) => command_icon(*command),
+        Invocation::Open(_) => IconName::Globe,
+        Invocation::ShowSpace(_) => IconName::SquaresFour,
+        Invocation::Mod { .. } => IconName::Package,
     }
 }
 

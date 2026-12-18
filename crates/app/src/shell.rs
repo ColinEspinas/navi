@@ -78,7 +78,8 @@ use crate::{
     window_controls::{self, window_controls},
 };
 use browser_core::{
-    BuiltIn, Command, Keymap, Placement, Session, Settings, SpaceId, Tab, TabId, address,
+    BuiltIn, Command, Invocation, Keymap, Placement, Session, Settings, SpaceId, Tab, TabId,
+    address,
     calendar::Clock,
     downloads::DownloadState,
     mods::ViewPlace,
@@ -110,6 +111,7 @@ use std::{
     time::Duration,
 };
 
+mod invoking;
 mod logins;
 mod spaces;
 
@@ -377,12 +379,16 @@ enum About {
 }
 
 /// The keys shown next to the commands of the command bar: for each
-/// command that has one, the first chord that runs it.
-fn shortcuts_of(keymap: &Keymap) -> HashMap<Command, SharedString> {
-    Command::LISTED
-        .iter()
-        .filter_map(|command| Some((*command, keymap.chord_for(*command)?.to_string().into())))
-        .collect()
+/// command that has one, the browser's and the mods' alike, the first
+/// chord that runs it.
+fn shortcuts_of(keymap: &Keymap) -> HashMap<Invocation, SharedString> {
+    let mut shortcuts = HashMap::new();
+    for (_, chord, command) in keymap.bindings() {
+        shortcuts
+            .entry(command.clone())
+            .or_insert_with(|| chord.to_string().into());
+    }
+    shortcuts
 }
 
 /// How near the window's edges a menu may come.
@@ -1759,9 +1765,13 @@ impl Shell {
                 if self.login_list_key(&press, window, cx) {
                     return self.settle(window, cx);
                 }
-                let command = self.keymap(cx).command_for(&keys::chord_of_press(&press));
+                let contexts = self.key_contexts(true);
+                let command = self
+                    .keymap(cx)
+                    .action_for(&keys::chord_of_press(&press), &contexts)
+                    .cloned();
                 if let Some(command) = command {
-                    return self.run(command, window, cx);
+                    return self.invoke(&command, window, cx);
                 }
             }
             PageEvent::OpenRequested { url, background } => {
@@ -2946,6 +2956,9 @@ impl Shell {
         };
         let text = self.command_bar.read(cx).text(cx);
         let mut suggested = Vec::new();
+        // The rows the mods add, and which of them cannot run here now.
+        let palette = self.browser.read(cx).mods().mods().palette();
+        let idle = self.idle_mods(cx);
         let rows = match listing {
             Listing::Places => {
                 let shared = self.browser.read(cx);
@@ -2954,6 +2967,7 @@ impl Shell {
                     history: shared.history(),
                     search: shared.search(),
                     now: now(),
+                    palette: &palette,
                 };
                 let rows = suggest::suggestions(&text, &sources, SUGGESTIONS);
                 self.ask_search_engine(&text, cx);
@@ -2966,10 +2980,11 @@ impl Shell {
             Listing::Commands => {
                 // The name of a command is not a search.
                 self.search_suggestions.forget();
-                suggest::commands(&text, usize::MAX)
+                suggest::commands(&text, &palette, usize::MAX)
             }
         };
         self.command_bar.update(cx, |bar, cx| {
+            bar.set_idle(idle);
             bar.offer(rows, cx);
             bar.offer_after(suggested, cx);
         });
@@ -3194,7 +3209,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         match event {
-            ModViewsEvent::Run(command) => self.run(*command, window, cx),
+            ModViewsEvent::Run(command) => self.invoke(command, window, cx),
             ModViewsEvent::Open(url) => {
                 self.session.open(url.clone(), Placement::End, true);
                 self.bar = None;
@@ -3240,6 +3255,10 @@ impl Shell {
                 // The command may open the bar again, for something else.
                 self.bar = None;
                 return self.run(*command, window, cx);
+            }
+            CommandBarEvent::Chosen(Suggestion::Entry(entry)) => {
+                self.bar = None;
+                return self.invoke(&entry.runs, window, cx);
             }
         }
         self.bar = None;
@@ -3296,11 +3315,12 @@ impl Shell {
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let contexts = self.key_contexts(false);
         let command = keys::chord_of_keystroke(&event.keystroke)
-            .and_then(|chord| self.keymap(cx).command_for(&chord));
+            .and_then(|chord| self.keymap(cx).action_for(&chord, &contexts).cloned());
         if let Some(command) = command {
             cx.stop_propagation();
-            self.run(command, window, cx);
+            self.invoke(&command, window, cx);
         }
     }
 }

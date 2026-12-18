@@ -534,3 +534,109 @@ fn the_shipped_focus_timer_starts_pauses_and_starts_over() {
     view.handle(click(&paused, 1)).expect("started over");
     assert_eq!(label(&rendered(&mut view)).0, "Focus");
 }
+
+#[test]
+fn a_view_runs_its_mod_s_commands_once_it_listens() {
+    let (mut view, _) = load(
+        r#"
+import { View, text } from "navi";
+
+export default class extends View {
+  init(props, cx) {
+    this.said = "nothing yet";
+    cx.onCommand((id, args) => {
+      this.said = `${id} for ${args.minutes ?? "no"} minutes`;
+      cx.notify();
+    });
+  }
+  render(cx) {
+    return text(this.said);
+  }
+}
+"#,
+    );
+    assert!(view.takes_commands());
+    rendered(&mut view);
+    view.command("start", r#"{"minutes":50}"#).expect("ran");
+    assert!(view.wants_render());
+    assert!(
+        matches!(rendered(&mut view), Node::Text { text, .. } if text == "start for 50 minutes")
+    );
+    view.command("start", "{}").expect("ran");
+    assert!(
+        matches!(rendered(&mut view), Node::Text { text, .. } if text == "start for no minutes")
+    );
+}
+
+#[test]
+fn a_view_that_does_not_listen_takes_no_command() {
+    let (mut view, _) = load(COUNTER);
+    assert!(!view.takes_commands());
+    view.command("start", "{}").expect("nothing to run");
+    let problem = problem_of(
+        r#"
+import { View } from "navi";
+export default class extends View {
+  init(props, cx) { cx.onCommand("start"); }
+  render() { return null; }
+}
+"#,
+    );
+    assert!(problem.message().contains("cx.onCommand"), "{problem}");
+}
+
+#[test]
+fn a_command_that_throws_stops_the_view() {
+    let (mut view, _) = load(
+        r#"
+import { View } from "navi";
+export default class extends View {
+  init(props, cx) { cx.onCommand(() => { throw new Error("no"); }); }
+  render() { return null; }
+}
+"#,
+    );
+    assert!(view.command("start", "{}").is_err());
+    assert!(view.problem().is_some());
+    assert!(!view.takes_commands());
+}
+
+#[test]
+fn the_shipped_focus_timer_runs_its_commands() {
+    let host = TestHost::default();
+    let mut view = View::load(
+        "focus-timer.js",
+        include_str!("../../../mods/focus-timer/focus-timer.js"),
+        r#"{"minutes":1}"#,
+        Box::new(host.clone()),
+    )
+    .expect("loaded");
+    assert!(view.takes_commands());
+    let kept = || host.0.borrow().store.clone().unwrap_or_default();
+    let first = |view: &mut View| match rendered(view) {
+        Node::Item { label, .. } => label,
+        Node::Stack { children, .. } => match &children[0] {
+            Node::Item { label, .. } => label.clone(),
+            other => panic!("not an item: {other:?}"),
+        },
+        other => panic!("not an item: {other:?}"),
+    };
+    assert_eq!(first(&mut view), "Focus");
+
+    view.command("start", "{}").expect("started");
+    assert!(kept().contains("endsAt"), "{}", kept());
+    view.command("pause", "{}").expect("paused");
+    assert_eq!(first(&mut view), "Paused");
+    view.command("start", "{}").expect("going on");
+    assert!(kept().contains("endsAt"));
+    view.command("reset", "{}").expect("reset");
+    assert_eq!(first(&mut view), "Focus");
+    // Started for so many minutes, it counts them down.
+    view.command("start", r#"{"minutes":10}"#).expect("started");
+    assert!(kept().contains("600000"), "{}", kept());
+    assert!(matches!(
+        rendered(&mut view),
+        Node::Stack { children, .. }
+            if matches!(&children[0], Node::Item { detail: Some(Detail::Text(left)), .. } if left.starts_with("10:") || left.starts_with("9:"))
+    ));
+}

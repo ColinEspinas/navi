@@ -191,6 +191,8 @@ struct Shared {
     /// The script read the tabs or the spaces since this was last cleared.
     read_window: Cell<bool>,
     timers: RefCell<BTreeMap<u32, Timer>>,
+    /// The script listens for its mod's commands: `cx.onCommand`.
+    listens: Cell<bool>,
 }
 
 /// One mod's view, running.
@@ -265,6 +267,7 @@ impl View {
             wants_render: Cell::new(true),
             read_window: Cell::new(false),
             timers: RefCell::default(),
+            listens: Cell::new(false),
         });
 
         deadline.set(Some(Instant::now() + LOADING_BUDGET));
@@ -346,6 +349,22 @@ impl View {
             Event::Click(_) => self.call("dispatch", (handler,)),
             Event::Switch(_, on) => self.call("dispatch", (handler, on)),
         }
+    }
+
+    /// Whether the view runs its mod's commands: it is running, and its
+    /// script gave `cx.onCommand` what runs them.
+    pub fn takes_commands(&self) -> bool {
+        self.stopped.is_none() && self.shared.listens.get()
+    }
+
+    /// Runs the mod's command `id`, given `args`, a JSON object, with what
+    /// the script gave `cx.onCommand`. A view that does not listen does
+    /// nothing.
+    pub fn command(&mut self, id: &str, args: &str) -> Result<(), Problem> {
+        if !self.takes_commands() {
+            return Ok(());
+        }
+        self.call("command", (id.to_string(), args.to_string()))
     }
 
     /// When the next of the view's timers is due, while it has any.
@@ -456,6 +475,12 @@ impl<'js> IntoArgsOnce<'js> for (u32, bool) {
     }
 }
 
+impl<'js> IntoArgsOnce<'js> for (String, String) {
+    fn call<R: rquickjs::FromJs<'js>>(self, function: &Function<'js>) -> rquickjs::Result<R> {
+        function.call(self)
+    }
+}
+
 /// Lends the module what the browser gives a view, as `globalThis.__navi`,
 /// which the module takes away as it is read.
 fn lend<'js>(ctx: &Ctx<'js>, shared: &Rc<Shared>) -> rquickjs::Result<()> {
@@ -499,6 +524,11 @@ fn lend<'js>(ctx: &Ctx<'js>, shared: &Rc<Shared>) -> rquickjs::Result<()> {
             let opened = shared_.host.borrow_mut().open(&address);
             opened.map_err(|why| Exception::throw_type(&ctx, &format!("cx.open: {why}")))
         })?,
+    )?;
+    let shared_ = shared.clone();
+    navi.set(
+        "listen",
+        Function::new(ctx.clone(), move || shared_.listens.set(true))?,
     )?;
     let shared_ = shared.clone();
     navi.set(

@@ -27,7 +27,7 @@ use crate::{
     sidebar::{self, Fold, GLYPH, ROW_GAP, ROW_INSET, ROW_RADIUS},
 };
 use browser_core::{
-    Command, Session,
+    Invocation, Session,
     mods::{ModView, ViewPlace, ViewSource},
 };
 use fndn::{
@@ -65,7 +65,7 @@ pub struct ModViews {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ModViewsEvent {
     /// Run this command, as a key would.
-    Run(Command),
+    Run(Invocation),
     /// Open this address in a tab of its own.
     Open(String),
     /// Show the mods in the settings, where the user reads why a view
@@ -371,6 +371,41 @@ impl ModViews {
         if changed {
             cx.notify();
         }
+    }
+
+    /// Whether a view of the mod `id` runs here and listens for its
+    /// commands.
+    pub fn takes_commands(&self, id: &str) -> bool {
+        self.views.iter().any(|running| {
+            running.id == id && running.view.as_ref().is_ok_and(View::takes_commands)
+        })
+    }
+
+    /// Gives the mod `id`'s command `command`, with `args`, to each of its
+    /// views here that listen for commands, and says how many did.
+    pub fn command(
+        &mut self,
+        id: &str,
+        command: &str,
+        args: &str,
+        cx: &mut Context<Self>,
+    ) -> usize {
+        let mut ran = 0;
+        for running in self.views.iter_mut().filter(|running| running.id == id) {
+            if let Ok(view) = &mut running.view
+                && view.takes_commands()
+            {
+                // A problem is the view's own, kept in it: it is reported
+                // as it is drawn again.
+                let _ = view.command(command, args);
+                view.refresh();
+                ran += 1;
+            }
+        }
+        if ran > 0 {
+            self.draw_again(cx);
+        }
+        ran
     }
 
     /// Waits for the next timer of a view that is due, while there is one.
@@ -761,9 +796,9 @@ impl Host for WindowHost {
     }
 
     fn run(&mut self, name: &str) -> Result<(), String> {
-        let command = Command::named(name).ok_or_else(|| {
-            format!("unknown command {name:?}: use a command name such as \"new-tab\"")
-        })?;
+        // A command is named as in keys: "new-tab", or a mod's, as
+        // "focus-timer.start". One that takes arguments is no use here.
+        let command = Invocation::named(name)?;
         self.asked
             .borrow_mut()
             .requests
@@ -778,7 +813,7 @@ impl Host for WindowHost {
             .map(|(scheme, _)| scheme.to_ascii_lowercase());
         if !matches!(scheme.as_deref(), Some("http" | "https")) {
             return Err(format!(
-                "{address:?} is not a web address: views open http and https addresses only"
+                "{address:?} is not an address of the web: a view opens http and https addresses"
             ));
         }
         self.asked
