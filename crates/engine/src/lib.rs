@@ -273,7 +273,8 @@ pub enum DownloadEvent {
         /// shows none: the page was opened for this download.
         page_shows: Option<String>,
     },
-    /// So much of the file has arrived.
+    /// So much of the file has arrived. Told again once a paused or broken
+    /// download goes on.
     Received {
         bytes: u64,
         /// The size of the whole file, when the server said it.
@@ -281,6 +282,15 @@ pub enum DownloadEvent {
         /// How fast it arrives now, in bytes per second.
         per_second: u64,
     },
+    /// The download waits, paused with [`Engine::pause_download`], until
+    /// [`Engine::resume_download`]. What arrived stays in its file.
+    Paused,
+    /// The transfer broke before the end: the connection was lost, or the
+    /// server stopped answering. What arrived stays in its file, and
+    /// [`Engine::resume_download`] goes on from there where the server
+    /// allows it, from the start where it does not. The engine may also go
+    /// on by itself.
+    Interrupted,
     /// The download is over. Nothing more is told of it.
     Ended(DownloadEnd),
 }
@@ -292,7 +302,8 @@ pub enum DownloadEnd {
     Saved,
     /// It was stopped with [`Engine::cancel_download`]. No file is left.
     Cancelled,
-    /// The transfer broke, or the file could not be written. No file is left.
+    /// It cannot go on: the server refused it, or the file could not be
+    /// written. No file is left.
     Failed,
 }
 
@@ -1681,6 +1692,38 @@ impl Engine {
     /// of it. It ends as [`DownloadEnd::Cancelled`].
     pub fn cancel_download(&self, id: DownloadId) {
         backend::ask(backend::Op::CancelDownload(id));
+    }
+
+    /// Pauses a download being received: it is told as
+    /// [`DownloadEvent::Paused`], and keeps what arrived.
+    pub fn pause_download(&self, id: DownloadId) {
+        backend::ask(backend::Op::PauseDownload(id));
+    }
+
+    /// Has a paused or broken download go on, from where it stopped when
+    /// the server allows it. It is told as received again.
+    pub fn resume_download(&self, id: DownloadId) {
+        backend::ask(backend::Op::ResumeDownload(id));
+    }
+
+    /// Fetches the rest of a file the browser had begun to download in an
+    /// earlier run: `file` holds its first `from` bytes, and the server is
+    /// asked for what comes after them. A server that sends the whole file
+    /// instead has it written from the start.
+    ///
+    /// The request carries the user's cookies, as the page's download did,
+    /// and goes through the engine's network stack; it does not pass the
+    /// [`RequestFilter`]. [`Event::Saving`] tells how many bytes the file
+    /// holds as they arrive, and [`Event::Saved`] how it ended. Whatever
+    /// the end, nothing is removed: what arrived stays in `file`, to go on
+    /// from later. [`Engine::cancel_fetch`] stops it.
+    pub fn continue_download(&self, id: FetchId, url: &str, file: &Path, from: u64) {
+        backend::ask(backend::Op::ContinueDownload {
+            id,
+            url: url.to_string(),
+            file: file.to_path_buf(),
+            from,
+        });
     }
 
     /// Has the system's own dialog offer to print a page.

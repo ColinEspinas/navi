@@ -314,6 +314,10 @@ pub enum Intent {
     DismissDownloads,
     /// Stop receiving this file.
     CancelDownload(browser_core::downloads::DownloadId),
+    /// Pause this download.
+    PauseDownload(browser_core::downloads::DownloadId),
+    /// Have this download go on from what arrived.
+    ResumeDownload(browser_core::downloads::DownloadId),
     /// Show this file where it is, in the system's file manager.
     RevealDownload(browser_core::downloads::DownloadId),
     /// Open this file with the program the system has for it.
@@ -1261,7 +1265,15 @@ impl Shell {
                 .update(cx, |browser, cx| browser.copy_shipped_mod(&id, cx)),
             Intent::DismissDownloads => self.downloads_open = false,
             // The list says it stopped when the engine does.
-            Intent::CancelDownload(download) => self.browser.read(cx).cancel_download(download),
+            Intent::CancelDownload(download) => self
+                .browser
+                .update(cx, |browser, cx| browser.cancel_download(download, cx)),
+            Intent::PauseDownload(download) => self
+                .browser
+                .update(cx, |browser, _| browser.pause_download(download)),
+            Intent::ResumeDownload(download) => self
+                .browser
+                .update(cx, |browser, cx| browser.resume_download(download, cx)),
             Intent::RevealDownload(download) => {
                 let revealed = self
                     .browser
@@ -1491,6 +1503,12 @@ impl Shell {
             } => self.browser.update(cx, |browser, cx| {
                 browser.download_received(download.0, bytes, of, per_second, cx)
             }),
+            halt @ (DownloadEvent::Paused | DownloadEvent::Interrupted) => {
+                let paused = halt == DownloadEvent::Paused;
+                self.browser.update(cx, |browser, cx| {
+                    browser.download_halted(download.0, paused, cx)
+                });
+            }
             DownloadEvent::Ended(end) => {
                 if let Some(tab) = self.downloading.remove(&download) {
                     self.pages.download_ended(tab);
@@ -2314,6 +2332,16 @@ impl Shell {
             .collect()
     }
 
+    /// Whether what arrived of every download under way is kept when the
+    /// browser quits, to go on from: none is a private tab's.
+    fn downloads_kept_at_quit(&self, cx: &App) -> bool {
+        self.browser
+            .read(cx)
+            .downloads()
+            .receiving()
+            .all(|download| download.url().is_some())
+    }
+
     /// The user asks for the window to be closed: whether it may close now.
     /// It may not while a page is still to have its say: see [`Quitting`].
     fn asked_to_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -2442,11 +2470,23 @@ impl Shell {
                 "Closing the window",
             )
         };
-        let description = match receiving.as_slice() {
-            [one] => format!(
+        // Quitting keeps what arrived of each, but a private tab's, to go
+        // on from at the next start.
+        let resumable = self.closing_ends_browser(cx) && self.downloads_kept_at_quit(cx);
+        let description = match (receiving.as_slice(), resumable) {
+            ([one], true) => {
+                format!(
+                    "“{one}” is still downloading. It stops, and you can resume it from Downloads."
+                )
+            }
+            (many, true) => format!(
+                "{} files are still downloading. They stop, and you can resume them from Downloads.",
+                many.len()
+            ),
+            ([one], false) => format!(
                 "“{one}” is still downloading. {stops} cancels it, and you will have to start it again."
             ),
-            many => format!(
+            (many, false) => format!(
                 "{} files are still downloading. {stops} cancels them, and you will have to start them again.",
                 many.len()
             ),

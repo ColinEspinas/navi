@@ -54,6 +54,7 @@ mod privacy_report_page;
 mod profile;
 mod profile_mods;
 mod quitting;
+mod resuming;
 mod safe_mode;
 mod search_suggestions;
 mod setting_row;

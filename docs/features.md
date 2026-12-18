@@ -372,7 +372,7 @@ version see the [README](../README.md); for how it is built, see
   user stays on one, with the tabs of the pages that closed for it kept,
   to load again when gone to. Before that, a download still in progress
   has the user asked whether to quit all the same: it stops with the
-  browser and does not pick up where it was. A page that asks again can be stopped from asking, with a
+  browser, and can be resumed from the downloads at the next start. A page that asks again can be stopped from asking, with a
   checkbox in its prompt: what it asks after that is answered for it, as
   not agreed to, until the tab loads a page anew.
 - A link for another program (`mailto:`, a call, a meeting, an editor) is
@@ -445,14 +445,23 @@ version see the [README](../README.md); for how it is built, see
 - Downloads: a file a page gives is saved in the Downloads folder, under a
   name that takes no other file's place. A button beside the address shows
   how far the files have come, and its list (`Ctrl+J`) says the size and the
-  time left of each, stops one, or shows one in its folder. A tab opened for
+  time left of each, pauses, resumes or stops one, or shows one in its
+  folder. A tab opened for
   a file alone closes by itself. The list is kept between runs, in
   `downloads.json` in the profile: the last hundred downloads, with where
   their files are and how they ended. Where one came from is kept only while
   it is needed: for one that ended without its file, and never for a private
   tab's. One the browser was closed on comes back as not finished, and one
-  whose file was moved or deleted says so. One that did not finish, failed or
-  was stopped can be downloaded again, from the start, in its place. A download is taken out of the list on
+  whose file was moved or deleted says so. A download whose connection
+  broke says "Interrupted" and resumes where it stopped (Chromium also
+  tries again by itself, asking the server for the rest). Quitting while a
+  download runs asks first; what arrived is then kept beside the file, as
+  `<name>.part`, and at the next start the download is listed as
+  "Stopped" with Resume, which asks the server for the rest, with the
+  user's cookies; a server that does not send parts sends the whole file
+  again. A private tab's download keeps nothing and cannot be resumed. One
+  that failed or was stopped can be downloaded again, from the start, in its
+  place. A download is taken out of the list on
   its own, or all of them at once, there or in the settings; the files stay.
 
 ## When a page fails
@@ -709,8 +718,6 @@ asking macOS that it is the user before a password is shown; Linux.
 On macOS the menus are the system's own, as its users expect of every
 application; on Windows and Linux they are the browser's, as they are in
 the browsers of those systems.
-A download under way ends when the browser is closed: the list names it as
-not finished at the next start, and there is no way yet to take it up again.
 
 Nothing is done yet against a site recognising the browser by what it can
 read of the machine (fonts, canvas, screen, graphics card).

@@ -27,6 +27,7 @@ use crate::{
     passwords::Passwords,
     profile::Profile,
     profile_mods::{ModStores, ProfileMods},
+    resuming::{self, Outcome, Resuming},
     safe_mode,
     search_suggestions::SearchSuggestions,
     shell::Shell,
@@ -158,6 +159,8 @@ pub struct Browser {
     is_default_browser: Option<bool>,
     /// The files kept from pages, in this run and in the ones before.
     downloads: Downloads,
+    /// The downloads of an earlier run that go on from what arrived.
+    resuming: Resuming,
     /// What the user decided sites may do.
     permissions: Permissions,
     /// Where the tabs of every window are named from.
@@ -253,6 +256,7 @@ impl Browser {
             visits_revision: 0,
             permissions: profile.load_permissions(),
             downloads: profile.load_downloads(),
+            resuming: Resuming::default(),
             keymap,
             base_keymap,
             mod_stores: Rc::new(RefCell::new(ModStores::new(profile.mod_data_directory()))),
@@ -823,10 +827,140 @@ impl Browser {
         said
     }
 
+    /// A download was paused, or broke: it waits to go on.
+    pub fn download_halted(&mut self, download: DownloadId, paused: bool, cx: &mut Context<Self>) {
+        if paused {
+            self.downloads.pause(download);
+        } else {
+            self.downloads.interrupt(download);
+        }
+        self.profile.save_downloads(&self.downloads);
+        cx.notify();
+    }
+
     /// Stops receiving this file. The list says it stopped when the engine
     /// does.
-    pub fn cancel_download(&self, download: DownloadId) {
+    pub fn cancel_download(&mut self, download: DownloadId, cx: &mut Context<Self>) {
+        if self.resuming.cancel(&self.engine, download) {
+            return;
+        }
+        // One that goes on from what arrived, and waits: nothing receives
+        // it, and what arrived goes.
+        let waiting = self
+            .downloads
+            .iter()
+            .find(|one| one.id() == download && one.state().is_under_way())
+            .and_then(|one| one.partial().map(PathBuf::from));
+        if let Some(partial) = waiting {
+            let _ = std::fs::remove_file(partial);
+            self.downloads.end(download, DownloadState::Cancelled);
+            self.profile.save_downloads(&self.downloads);
+            cx.notify();
+            return;
+        }
         self.engine.cancel_download(engine::DownloadId(download));
+    }
+
+    /// Pauses this download. The list says it waits when it does.
+    pub fn pause_download(&mut self, download: DownloadId) {
+        if !self.resuming.pause(&self.engine, download) {
+            self.engine.pause_download(engine::DownloadId(download));
+        }
+    }
+
+    /// Has this download go on from what arrived: in the engine that runs
+    /// it, or, for one the browser had closed on, from its file of what
+    /// arrived.
+    pub fn resume_download(&mut self, download: DownloadId, cx: &mut Context<Self>) {
+        let Some(one) = self
+            .downloads
+            .iter()
+            .find(|one| one.id() == download && one.can_resume())
+            .cloned()
+        else {
+            return;
+        };
+        if one.partial().is_none() {
+            self.engine.resume_download(engine::DownloadId(download));
+            return;
+        }
+        if self.resuming.start(&self.engine, &one, one.size()) {
+            self.downloads.go_on(download);
+        } else {
+            // Its file of what arrived is gone: it can only start again.
+            self.downloads.lose_partial(download);
+        }
+        self.profile.save_downloads(&self.downloads);
+        cx.notify();
+    }
+
+    /// The file of a download that goes on holds `bytes`.
+    fn download_going(&mut self, fetch: FetchId, bytes: u64, cx: &mut Context<Self>) {
+        if let Some((download, bytes, of, per_second)) = self.resuming.saving(fetch, bytes) {
+            self.downloads.receive(download, bytes, of, per_second);
+            cx.notify();
+        }
+    }
+
+    /// The fetch of a download that goes on is over.
+    fn download_went_on(
+        &mut self,
+        fetch: FetchId,
+        result: Result<u64, FetchError>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((download, outcome)) = self.resuming.saved(fetch, &result) else {
+            return;
+        };
+        let files = self
+            .downloads
+            .iter()
+            .find(|one| one.id() == download)
+            .and_then(|one| Some((one.partial()?.to_path_buf(), one.path().to_path_buf())));
+        match (outcome, files) {
+            (Outcome::Whole, Some((partial, path))) => {
+                match resuming::put_in_place(&self.downloads, &partial, &path) {
+                    Ok(place) => {
+                        self.downloads.saved_at(download, place);
+                    }
+                    Err(error) => {
+                        log::warn!("{} could not be put in place: {error}", path.display());
+                        self.downloads.interrupt(download);
+                    }
+                }
+            }
+            (Outcome::Cancelled, files) => {
+                if let Some((partial, _)) = files {
+                    let _ = std::fs::remove_file(partial);
+                }
+                self.downloads.end(download, DownloadState::Cancelled);
+            }
+            (Outcome::Paused, _) => self.downloads.pause(download),
+            (Outcome::Whole | Outcome::Broke, _) => self.downloads.interrupt(download),
+        }
+        self.profile.save_downloads(&self.downloads);
+        cx.notify();
+    }
+
+    /// The browser ends while downloads are under way: what arrived of
+    /// each, but a private tab's, is kept beside it, to go on from at the
+    /// next start. The engine removes the files it was writing as it quits.
+    fn keep_partial_downloads(&mut self) {
+        let under_way: Vec<(DownloadId, PathBuf)> = self
+            .downloads
+            .receiving()
+            .filter(|one| one.partial().is_none() && one.url().is_some())
+            .map(|one| (one.id(), one.path().to_path_buf()))
+            .collect();
+        if under_way.is_empty() {
+            return;
+        }
+        for (download, path) in under_way {
+            if let Some(partial) = resuming::keep_partial(&path) {
+                self.downloads.keep_partial(download, partial);
+            }
+        }
+        self.profile.save_downloads(&self.downloads);
     }
 
     /// Shows this file where it is, in the system's file manager. `false`
@@ -856,6 +990,10 @@ impl Browser {
     /// ended. Their files stay. The profile is written, so that they do not
     /// come back.
     pub fn forget_downloads(&mut self, download: Option<DownloadId>, cx: &mut Context<Self>) {
+        // What arrived of one that cannot go on any more is of no use.
+        for partial in self.downloads.partials_forgotten(download) {
+            let _ = std::fs::remove_file(partial);
+        }
         match download {
             Some(download) => self.downloads.forget(download),
             None => self.downloads.clear(),
@@ -986,6 +1124,7 @@ impl Browser {
     /// its place is started, when the user asked to restart on a version
     /// that is ready.
     fn ending(&mut self, cx: &mut Context<Self>) {
+        self.keep_partial_downloads();
         self.save();
         self.blocking.read(cx).save();
         if std::mem::take(&mut self.restart_to_update) {
@@ -1203,6 +1342,8 @@ pub fn download_event(
             of,
             per_second,
         } => browser.download_received(download.0, bytes, of, per_second, cx),
+        engine::DownloadEvent::Paused => browser.download_halted(download.0, true, cx),
+        engine::DownloadEvent::Interrupted => browser.download_halted(download.0, false, cx),
         engine::DownloadEvent::Ended(end) => {
             browser.download_ended(download.0, download_state(end), cx);
         }
@@ -1220,6 +1361,9 @@ pub fn download_state(end: engine::DownloadEnd) -> DownloadState {
 
 /// Takes in how far a file fetched for the browser itself is.
 pub fn saving(browser: &Entity<Browser>, fetch: FetchId, saved: u64, cx: &mut App) {
+    if Resuming::asked(fetch) {
+        return browser.update(cx, |browser, cx| browser.download_going(fetch, saved, cx));
+    }
     let updating = browser.read(cx).updating.clone();
     updating.update(cx, |updating, cx| updating.saving(fetch, saved, cx));
 }
@@ -1231,6 +1375,11 @@ pub fn saved(
     result: Result<u64, FetchError>,
     cx: &mut App,
 ) {
+    if Resuming::asked(fetch) {
+        return browser.update(cx, |browser, cx| {
+            browser.download_went_on(fetch, result, cx)
+        });
+    }
     let updating = browser.read(cx).updating.clone();
     updating.update(cx, |updating, cx| updating.saved(fetch, result, cx));
 }
