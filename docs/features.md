@@ -338,7 +338,32 @@ version see the [README](../README.md); for how it is built, see
 - A history page (`Ctrl+H`): the pages visited, the last first, searched by
   word and narrowed to a period. A row's menu removes its page, or forgets
   its whole site. It links to the archived tabs, and to clearing browsing
-  data.
+  data. Above, while nothing is searched, "Recently closed" lists the last
+  five tabs closed in that window and the main window when it was closed
+  while another stayed open ("Window · 4 tabs", with its spaces' names),
+  each reopened with a click.
+- Reopening a closed window: the main window closed while a private or mini
+  window stays open is kept for as long as the browser runs. `Ctrl+Shift+T`
+  in a window with no closed tab of its own (a private window, a mini
+  window or an app's), the history page's "Recently closed" list, or a link
+  that opens the main window again brings it back whole: its spaces, their
+  tabs, the favorites, the space shown, whatever Settings say of restoring
+  tabs at a start. Private, mini and app windows are never kept. The main
+  window is the only one that keeps tabs: there is no second normal window
+  yet, so that is the window there is to reopen.
+- Saved sessions, as in Vivaldi or OneTab: "Save tabs as session…" in the
+  command bar saves the tabs of the space shown, or of every space when
+  "All spaces" is chosen, under a name (the space's name and the day,
+  "Home · 18 Dec", to keep or type over), closing them after when "Close
+  tabs after saving" is ticked. Pinned tabs, favorites, private tabs and
+  built-in pages are not saved. "Open session…" lists the sessions, the
+  last saved first, with their tab count and when they were saved, to open
+  one in a new space (a space per space saved) or in the space shown, its
+  tabs asleep but the first; or to delete one, after asking. `about:sessions`
+  ("Saved sessions" in the command bar) shows them with their tabs, to open
+  or delete. They are kept in the profile's `sessions.json`, written at
+  once, and clearing browsing data leaves them, as bookmarks are left. A
+  private window can open one among its tabs, but saves none.
 - Clear browsing data (`Ctrl+Shift+Delete`, `Cmd+Shift+Backspace` on
   macOS, also from the command bar, Settings → Privacy and the history
   page): a dialog with a time range (the last hour, day, week, 4 weeks, all

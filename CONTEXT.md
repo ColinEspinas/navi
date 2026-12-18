@@ -11,7 +11,7 @@ The browser's own interface: everything in the window that is not a page.
 _Avoid_: chrome, UI, frontend
 
 **Main window**:
-The window the browser starts with, whose **Session** is kept and comes back at the next start. With it closed and another window open, the next link given to the browser opens a main window again.
+The window the browser starts with, whose **Session** is kept and comes back at the next start. With it closed and another window open, the next link given to the browser opens a main window again, and it is kept until then: that link, `Ctrl+Shift+T` from the other window or the history page's "Recently closed" bring it back whole. It is the one window that is ever reopened so.
 _Avoid_: first window, primary window
 
 **Private window**:
@@ -194,6 +194,10 @@ _Avoid_: onboarding, first-run wizard, setup assistant, tour
 **Session**:
 The user's spaces and their tabs: in each space, the tabs' order, which of them are pinned and in which **Folders**, and which one is active; the **Favorites**; and which space is shown. It is restored when the browser starts again.
 _Avoid_: window state, workspace
+
+**Saved session**:
+Tabs the user saved under a name to open again later: those of the **Space** shown or of every space, each set under its space's name and mark. Opening one makes new spaces of it, or adds its tabs to the space shown; the saved session stays until deleted. **Pinned tabs**, **Favorites** and private tabs are never in one. It is not the **Session**, which the browser keeps by itself, nor the **Archive**.
+_Avoid_: tab group, workspace, snapshot, collection
 
 **Space**:
 A set of tabs of their own in a window, under a name and a mark: its pinned tabs, its other tabs, and the tab that is active in it. A window shows one space at a time, and its lists show that space's tabs alone; a tab the user opens goes into it. Going to another space leaves the pages of the one left as they are. Deleting a space closes its tabs, and a window keeps its last space. A **Private window** has no spaces: its tabs are one set.

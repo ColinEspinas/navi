@@ -258,6 +258,7 @@ The commands:
 `open-dev-tools`, `view-source`, `toggle-blocking`, `show-blocking`,
 `show-site-settings`,
 `go-to-prompt`, `keep-peek`, `close-peek`, `show-history`, `show-downloads`,
+`save-session`, `open-session`, `show-sessions`,
 `fill-password`, `show-passwords`, `open-settings`, `show-commands`, `next-space`, `previous-space`, `new-space`,
 `rename-space`, `delete-space`, `restart-in-safe-mode`, and with arguments `open`, `select-tab`,
 `show-space`.
