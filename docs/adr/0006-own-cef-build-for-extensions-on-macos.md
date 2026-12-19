@@ -110,7 +110,12 @@ CEF kept as the layer over Chromium.
    popup and store install working there. Close #7 and #4 then.
 4. **Ship our CEF**: CI builds Navi against our CEF (with PGO on) instead of
    the official download; build machines are the user's Windows PC and
-   MacBook, as self-hosted runners.
+   MacBook, as self-hosted runners. Since 2026-12-20 the macOS job does:
+   it takes the archive of a release of the fork
+   (`scripts/fetch-cef-macos.sh`, see `docs/releasing.md`). That first
+   archive was built on the MacBook by hand, without PGO; one with PGO is
+   to replace it. Windows still takes CEF as published, and is to change
+   the same way.
 5. Later, each when the user decides: H.264/AAC (their patent licence is
    undecided) and Helium-style privacy patches, now possible since we build
    the engine.
@@ -213,9 +218,9 @@ developer tools, a dead key, the emoji picker under the caret, dragging
 inside a page, what assistive tools are told of a page, fifteen starts in a
 row. Not tried: an input method with a list of candidates (none is set up
 on the MacBook), a file dragged in from the Finder (a drag cannot be
-simulated from there), VoiceOver itself. The patch is on a
-branch of the checkout only; nothing is sent to CEF's repository until the
-user says so.
+simulated from there), VoiceOver itself. The patch is on our fork of CEF
+(`github.com/ColinEspinas/cef`, branch `navi-8127`: upstream's 8127 and our
+commit); nothing is sent to CEF's own repository until the user says so.
 
 **Order of work.** The bridge and CEF's part are tried in `cefclient`,
 CEF's own test application, with a native parent and Chrome style on
