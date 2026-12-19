@@ -512,6 +512,9 @@ pub enum Intent {
     ControlMedia(TabId, MediaControl),
     /// Open the menu of the window's spaces, at this place of the window.
     OpenSpacesMenu(Point<Pixels>),
+    /// Open the menu of this space, asked for on its mark, at this place of
+    /// the window.
+    OpenSpaceMenu(SpaceId, Point<Pixels>),
     /// Open the menu of the sidebar, asked for beside its rows, at this
     /// place of the window.
     OpenSidebarMenu(Point<Pixels>),
@@ -626,6 +629,8 @@ enum About {
     Field(Entity<TextField>),
     /// The spaces of the window.
     Spaces,
+    /// A space, asked about on its mark.
+    Space(SpaceId),
     /// A folder of the pinned tabs, or a group of the others.
     Folder(browser_core::FolderId),
     /// The sidebar, beside its rows.
@@ -662,6 +667,7 @@ impl Menu {
             About::Tabs(_)
             | About::Field(_)
             | About::Spaces
+            | About::Space(_)
             | About::Folder(_)
             | About::Sidebar
             | About::LiveFolder(_)
@@ -2045,6 +2051,7 @@ impl Shell {
             Intent::ToggleMuted(tab) => self.toggle_muted(tab),
             Intent::ControlMedia(tab, control) => self.control_media(tab, control),
             Intent::OpenSidebarMenu(at) => self.open_sidebar_menu(at),
+            Intent::OpenSpaceMenu(space, at) => self.open_space_menu(space, at),
             Intent::OpenSpacesMenu(at) => {
                 self.menu = Some(Menu {
                     about: About::Spaces,
@@ -3252,6 +3259,7 @@ impl Shell {
             // The command bar's own field has a menu as any other has.
             About::Field(_) => false,
             About::Spaces | About::Sidebar | About::App => self.bar.is_some(),
+            About::Space(space) => self.bar.is_some() || self.session.space(space).is_none(),
             About::Folder(folder) => self.bar.is_some() || self.session.folder(folder).is_none(),
             About::LiveFolder(folder) => {
                 self.bar.is_some() || self.session.live_folder(folder).is_none()
@@ -3944,6 +3952,7 @@ impl Shell {
                 self.bar = None;
             }
             Some((About::Spaces, Action::Run(command))) => self.run(command, window, cx),
+            Some((About::Space(space), action)) => self.take_on_space(space, action, cx),
             Some((About::Folder(folder), action)) => {
                 self.take_on_folder(folder, action, window, cx)
             }
@@ -4146,6 +4155,8 @@ impl Shell {
             | Action::NewGroup => {}
             // Offered by the menu of a live folder only.
             Action::Live(_) => {}
+            // Offered by the menu of a space's mark only.
+            Action::EditSpace | Action::DeleteSpace => {}
             Action::AddToNotes(quote) => return self.add_to_notes(tab, quote, window, cx),
             // Offered by the menu of an app window only.
             Action::OpenAppInBrowser | Action::UninstallApp => {}
@@ -5730,7 +5741,10 @@ impl Render for Shell {
         let mut faces = TabFace::all(&self.session, shared.icons(), shared.site_settings());
         self.mark_sound(&mut faces);
         let media_row = self.media_row(shared.icons());
-        let spaces = Spaces::of(&self.session);
+        let spaces = Spaces {
+            under_menu: menu_open,
+            ..Spaces::of(&self.session)
+        };
         let mut favorite_faces =
             TabFace::favorites(&self.session, shared.icons(), shared.site_settings());
         for face in faces.iter_mut().chain(&mut favorite_faces) {

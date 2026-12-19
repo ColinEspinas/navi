@@ -1,5 +1,6 @@
 //! The card that names a space and gives it its mark: for a new space,
-//! before it is made, and for the space shown, to change it.
+//! before it is made, and for a space there is, to change it: the space
+//! shown, or the one whose mark's menu asked for it.
 //!
 //! It is fndn's popover, standing by the button that opened it: the button
 //! that makes a space, or the space's own mark. The command bar opens it
@@ -352,8 +353,22 @@ impl SpacePopover {
         if self.editing.is_none() {
             return;
         }
-        // No key reaches what is under the card.
-        cx.stop_propagation();
+        let held = self.card_key(event, window, cx);
+        // No key reaches what is under the card, but one that types in its
+        // fields: the system makes the text of a key only when the window
+        // lets it through.
+        if held || !fndn::types_text(event, window) {
+            cx.stop_propagation();
+        }
+    }
+
+    /// Does what a key does in the card, saying whether it did anything.
+    fn card_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let key = event.keystroke.key.as_str();
         let modifiers = &event.keystroke.modifiers;
         let plain = !(modifiers.control || modifiers.alt || modifiers.platform);
@@ -389,8 +404,9 @@ impl SpacePopover {
             }
             (Stop::Save, "space") if plain => self.close(true, cx),
             (_, "enter") if plain => self.close(true, cx),
-            _ => {}
+            _ => return false,
         }
+        true
     }
 
     /// The trigger the card stands by this frame: the first of its own that

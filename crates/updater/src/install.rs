@@ -264,6 +264,25 @@ impl Install {
         }
     }
 
+    /// Tells the system the install has changed, after an update put a new
+    /// version in its place. On macOS, Launch Services keeps what it read of
+    /// a bundle (its icon, its name, the links it opens) by the bundle's path,
+    /// and a bundle exchanged under the same path by a rename is not read
+    /// again: the Dock and the Finder would go on showing the version before,
+    /// and its icon. Nothing to do for a folder.
+    pub fn made_known(&self) {
+        if self.layout != Layout::Bundle {
+            return;
+        }
+        const LSREGISTER: &str = "/System/Library/Frameworks/CoreServices.framework/Frameworks/\
+                                  LaunchServices.framework/Support/lsregister";
+        match Command::new(LSREGISTER).arg("-f").arg(&self.place).status() {
+            Ok(status) if status.success() => {}
+            Ok(status) => log::warn!("the system was not told of the new version: {status}"),
+            Err(error) => log::warn!("the system was not told of the new version: {error}"),
+        }
+    }
+
     /// Starts the installed browser with what this one was started with,
     /// to take its place: this one is to end at once. With `after_quit`,
     /// the browser started waits for this one to be gone.

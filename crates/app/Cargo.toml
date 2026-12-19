@@ -129,3 +129,37 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
 
 [lints]
 workspace = true
+
+# What Navi's Windows installer is made from, by cargo-packager
+# (scripts/installer-windows.ps1): the folder scripts/package-windows.ps1
+# gathers, the program, the browser library and the engine's files.
+# packaging/installer.nsi is the installer itself. The version is the
+# crate's.
+[package.metadata.packager]
+product-name = "Navi"
+identifier = "com.navi.browser"
+publisher = "Navi"
+description = "A small, private, moddable browser."
+homepage = "https://github.com/ColinEspinas/navi"
+out-dir = "../../dist"
+binaries-dir = "../../dist/Navi"
+icons = ["assets/icon/navi.ico"]
+formats = ["nsis"]
+resources = [
+  "../../dist/Navi/*.dll",
+  "../../dist/Navi/*.pak",
+  "../../dist/Navi/*.bin",
+  "../../dist/Navi/*.dat",
+  "../../dist/Navi/*.json",
+  "../../dist/Navi/locales",
+]
+
+[[package.metadata.packager.binaries]]
+path = "navi"
+main = true
+
+[package.metadata.packager.nsis]
+installer-mode = "currentUser"
+installer-icon = "assets/icon/navi.ico"
+template = "../../packaging/installer.nsi"
+appdata-paths = ["$LOCALAPPDATA/Navi"]

@@ -42,6 +42,7 @@ mod feed_fetch;
 mod find_bar;
 mod helpers;
 mod history_page;
+mod installed;
 mod keys;
 mod link_drop;
 mod link_status;
@@ -110,6 +111,7 @@ mod translation;
 mod update_button;
 mod updating;
 mod user_check;
+mod user_path;
 mod web_app_install;
 mod welcome_page;
 mod whats_new;
@@ -236,6 +238,7 @@ fn hold_profile(
     {
         // Let go before the new version wants it.
         drop(alone);
+        install.made_known();
         match install.start(false) {
             Ok(()) => return Held::HandedOver,
             Err(error) => log::error!("the new version could not be started: {error}"),
@@ -275,6 +278,10 @@ fn start(
     cx: &mut App,
 ) -> anyhow::Result<()> {
     let settings = profile.load_settings();
+    // The tools the browser runs, the password managers' and Claude Code,
+    // are looked for where the user's shell finds them: its PATH is read
+    // while the browser starts.
+    user_path::start_reading();
     // Those who write mods find the guide of this version in their folder.
     if let Err(error) = author_guides::write(&profile.mods_directory()) {
         log::warn!("the guides for mod authors could not be written: {error}");

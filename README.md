@@ -224,6 +224,14 @@ xattr -dr com.apple.quarantine /Applications/Navi.app
 | macOS | New, on Apple silicon: it starts, shows pages and takes the keyboard, and has been used little. |
 | Linux | Not started. Pages will have to be drawn off screen there, as Wayland does not let one program's window sit inside another's. |
 
+If Navi quits on its own, the reason is often in what Chromium logged, in
+the profile: `%LOCALAPPDATA%\Navi\profile` on Windows,
+`~/Library/Application Support/Navi/profile` on macOS. Until Navi starts
+again it is `engine/engine.log`; the next start keeps it as
+`engine/engine.last.log`, and the start after that replaces it, so attach
+it to the report before starting Navi twice. On macOS the system's crash
+report is in `~/Library/Logs/DiagnosticReports`.
+
 Not built yet:
 
 - Mods that change the layout, or add views elsewhere than the sidebar and

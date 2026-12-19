@@ -130,7 +130,32 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks" "$app/Contents/Resources"
 
 cp "$target/navi-app" "$app/Contents/MacOS/$name"
-cp "$root/crates/app/assets/icon/navi.icns" "$app/Contents/Resources/navi.icns"
+
+# The icon, written again by the system's own tool from the one in the
+# repository: what is in the bundle is then a file macOS made, in the kinds
+# it reads, and a source it cannot read stops the build here rather than
+# leaving the application with the system's blank icon.
+icon_work="$(mktemp -d)"
+trap 'rm -rf "$icon_work"' EXIT
+iconset="$icon_work/navi.iconset"
+iconutil -c iconset -o "$iconset" "$root/crates/app/assets/icon/navi.icns"
+large="$iconset/icon_512x512@2x.png"
+if [ ! -f "$large" ]; then
+    echo "the icon has no 1024 px picture: make it again with tools/icons" >&2
+    exit 1
+fi
+# Each picture the set must have, by its name and its size in pixels; one
+# missing is drawn from the largest.
+for entry in 16x16:16 16x16@2x:32 32x32:32 32x32@2x:64 128x128:128 \
+    128x128@2x:256 256x256:256 256x256@2x:512 512x512:512; do
+    picture="$iconset/icon_${entry%%:*}.png"
+    if [ ! -f "$picture" ]; then
+        pixels="${entry##*:}"
+        sips -z "$pixels" "$pixels" "$large" --out "$picture" >/dev/null
+    fi
+done
+iconutil -c icns -o "$app/Contents/Resources/navi.icns" "$iconset"
+
 plist "$app/Contents/Info.plist" "$name" "$identifier" no
 
 # Symbolic links inside the framework are kept as they are.

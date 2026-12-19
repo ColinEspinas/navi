@@ -1,6 +1,29 @@
 {
   "releases": [
     {
+      "version": "0.2.3",
+      "date": "2026-12-18",
+      "changes": [
+        "On a Mac, the Bitwarden and 1Password command-line tools are found when they come from Homebrew, npm or nvm, even with Navi opened from the Dock."
+      ]
+    },
+    {
+      "version": "0.2.2",
+      "date": "2026-12-18",
+      "changes": [
+        "Right-click a space’s icon to edit or delete that space, without going to it."
+      ]
+    },
+    {
+      "version": "0.2.1",
+      "date": "2026-12-18",
+      "changes": [
+        "On Windows, Navi-windows-x64-setup.exe installs Navi for you alone, with no administrator rights, and adds it to the Start menu and to Settings › Apps.",
+        "Typing works again in the card that makes a new space.",
+        "On a Mac, Navi’s icon shows again after an update."
+      ]
+    },
+    {
       "version": "0.2.0",
       "date": "2026-12-18",
       "features": [

@@ -1,5 +1,6 @@
-**Installing.** Windows: unzip `Navi-windows-x64.zip` where you keep programs
-and run `navi.exe`. macOS (Apple silicon): open `Navi-macos-arm64.dmg` and
+**Installing.** Windows: run `Navi-windows-x64-setup.exe`. It installs Navi for
+you alone, with no administrator rights, and adds it to the Start menu.
+`Navi-windows-x64.zip` is the same browser to unzip and run where you like. macOS (Apple silicon): open `Navi-macos-arm64.dmg` and
 drag Navi to the Applications folder.
 
 Navi is not yet signed by a known developer, so the system asks once before
@@ -17,4 +18,4 @@ checks its signature and installs it the next time it starts (Settings →
 General → Updates). Your profile and your mods are not touched.
 
 `navi-release.json` and its signature are what installed browsers read;
-`Navi-macos-arm64.zip` is the application they update from.
+`Navi-windows-x64.zip` and `Navi-macos-arm64.zip` are what they update from.

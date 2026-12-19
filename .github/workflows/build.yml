@@ -1,4 +1,5 @@
-# Builds Navi for each system it runs on, runs the tests there, and keeps the
+# Builds Navi for each system it runs on, runs the tests there (not again for
+# a version tag on a commit master has passed), and keeps the
 # result of each run as a download: a folder to unzip on Windows, a disk
 # image on macOS. A tag that names a version (v0.1.0), the one Cargo.toml
 # has, also publishes a release: the packages, downloaded without signing
@@ -27,6 +28,10 @@ jobs:
   windows:
     name: Windows (x64)
     runs-on: windows-latest
+    permissions:
+      contents: read
+      # To find the runs of master for the commit a tag is on.
+      actions: read
     steps:
       - uses: actions/checkout@v4
       - name: Check the version
@@ -49,7 +54,19 @@ jobs:
           key: cef-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
       - name: Build
         run: cargo build --release --workspace
+      # A version tag goes on a commit master has built and tested on both
+      # systems already: the tests are not run again for it.
+      - name: Check the commit was tested
+        id: tested
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passed=$(gh api "repos/${{ github.repository }}/actions/runs?head_sha=${{ github.sha }}&event=push&status=success"  --jq '[.workflow_runs[] | select(.head_branch == "master" and .name == "Build")] | length')
+          if [ "$passed" -gt 0 ]; then echo "passed=true" >> "$GITHUB_OUTPUT"; fi
       - name: Test
+        if: steps.tested.outputs.passed != 'true'
         run: cargo test --release --workspace
       - name: Package
         run: scripts/package-windows.ps1
@@ -58,10 +75,27 @@ jobs:
           name: Navi-windows-x64
           path: dist/Navi
           if-no-files-found: error
+      # The installer people download: the same folder, installed for the
+      # user. Made for version tags only: it is the slowest step.
+      - name: Make the installer
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          cargo install cargo-packager --locked --version 0.11.8
+          scripts/installer-windows.ps1
+      - uses: actions/upload-artifact@v4
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: Navi-windows-x64-setup
+          path: dist/Navi-windows-x64-setup.exe
+          if-no-files-found: error
 
   macos:
     name: macOS (Apple silicon)
     runs-on: macos-15
+    permissions:
+      contents: read
+      # To find the runs of master for the commit a tag is on.
+      actions: read
     steps:
       - uses: actions/checkout@v4
       - name: Check the version
@@ -82,7 +116,19 @@ jobs:
           key: cef-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
       - name: Build
         run: cargo build --release --workspace
+      # A version tag goes on a commit master has built and tested on both
+      # systems already: the tests are not run again for it.
+      - name: Check the commit was tested
+        id: tested
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passed=$(gh api "repos/${{ github.repository }}/actions/runs?head_sha=${{ github.sha }}&event=push&status=success"  --jq '[.workflow_runs[] | select(.head_branch == "master" and .name == "Build")] | length')
+          if [ "$passed" -gt 0 ]; then echo "passed=true" >> "$GITHUB_OUTPUT"; fi
       - name: Test
+        if: steps.tested.outputs.passed != 'true'
         run: cargo test --release --workspace
       - name: Make the application
         run: sh scripts/bundle-macos.sh
@@ -128,6 +174,10 @@ jobs:
         with:
           name: Navi-macos-arm64
           path: .
+      - uses: actions/download-artifact@v4
+        with:
+          name: Navi-windows-x64-setup
+          path: .
       - uses: actions/checkout@v4
         with:
           path: source
@@ -147,7 +197,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: >
           gh release create "$GITHUB_REF_NAME"
-          Navi-macos-arm64.dmg Navi-macos-arm64.zip Navi-windows-x64.zip
+          Navi-windows-x64-setup.exe Navi-macos-arm64.dmg
+          Navi-macos-arm64.zip Navi-windows-x64.zip
           navi-release.json navi-release.json.sig
           --repo "$GITHUB_REPOSITORY"
           --title "Navi $GITHUB_REF_NAME"

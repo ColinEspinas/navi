@@ -673,10 +673,16 @@ mod tests {
                 })
                 .collect()
         };
+        // The browser's own: all listed but the palette itself and those
+        // this system is not offered.
+        let own = Command::LISTED
+            .iter()
+            .filter(|command| **command != Command::ShowCommands && command.is_offered())
+            .count();
         let all = commands("", &palette, usize::MAX);
-        assert_eq!(all.len(), Command::LISTED.len() - 1 + 2);
+        assert_eq!(all.len(), own + 2);
         assert_eq!(
-            titles(all)[Command::LISTED.len() - 1..],
+            titles(all)[own..],
             ["Check mail (Mail)", "Open my mail (Mail)"]
         );
         // Found by their words and by the name of their mod.

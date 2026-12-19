@@ -16,12 +16,15 @@
 //! Where there is no sidebar, the tab strip starts with the mark of the
 //! space shown alone, which opens the menu of the spaces: see [`menu`].
 //!
+//! The other button on a mark, wherever it is, opens the menu of that
+//! space, which edits or deletes it without going to it: see [`mark_menu`].
+//!
 //! When another space is shown, the tabs of a list come in from the side
 //! that space is on, a short way, as they fade in: those of the space left
 //! are gone at once. Under reduced motion they only fade.
 
 use crate::{
-    context_menu::{Action, Item},
+    context_menu::{self, Action, Item},
     shell::{Intent, IntentHandler},
     tab_drag,
 };
@@ -147,6 +150,9 @@ pub struct Spaces {
     /// The window has a row of marks: a private window has no spaces to go
     /// between, its tabs being one set.
     pub switcher: bool,
+    /// A menu is open: a mark asks for its own through it, and shows no
+    /// tooltip under it.
+    pub under_menu: bool,
 }
 
 impl Spaces {
@@ -169,6 +175,7 @@ impl Spaces {
                 .unwrap_or(0),
             faces,
             switcher: !session.is_private(),
+            under_menu: false,
         }
     }
 
@@ -369,6 +376,23 @@ pub fn menu(spaces: &Spaces) -> Vec<Vec<Item>> {
     vec![go, change, make]
 }
 
+/// The menu of one space, asked for on its mark: what changes that space,
+/// whichever is shown. The last space stays.
+pub fn mark_menu(spaces: &Spaces) -> Vec<Vec<Item>> {
+    vec![
+        vec![Item::new("Edit space…", Action::EditSpace)],
+        vec![Item::new("Delete space", Action::DeleteSpace).enabled(spaces.faces.len() > 1)],
+    ]
+}
+
+/// Has the place of the mark of `space` ask for the menu of that space
+/// with the pointer's other button.
+fn asking_menu(place: Div, space: SpaceId, under_menu: bool, on_intent: IntentHandler) -> Div {
+    context_menu::asking(place, under_menu, move |at, window, cx| {
+        on_intent(Intent::OpenSpaceMenu(space, at), window, cx)
+    })
+}
+
 /// The mark of the space shown, as a button that opens the menu of the
 /// spaces, under itself when the keys pressed it, where the pointer is
 /// otherwise. `None` in a window without spaces to go between. It stays
@@ -391,17 +415,20 @@ pub fn switcher(
         .shape(Shape::Rounded)
         .muted()
         .open(pressed)
-        .when(!pressed, |mark| {
+        .when(!pressed && !spaces.under_menu, |mark| {
             mark.tooltip(face.name.clone(), None::<SharedString>)
         });
     let mark = match face.color {
         Some(color) => mark.icon_color(color_of(color, cx.theme())),
         None => mark,
     };
-    let mark = mark.on_click(move |event, window, cx| {
-        on_intent(Intent::OpenSpacesMenu(event.position()), window, cx)
+    let mark = mark.on_click({
+        let on_intent = on_intent.clone();
+        move |event, window, cx| on_intent(Intent::OpenSpacesMenu(event.position()), window, cx)
     });
-    Some(noted(div().child(mark), Trigger::Space(face.id)))
+    // The other button asks for the menu of the space shown alone.
+    let place = asking_menu(div().child(mark), face.id, spaces.under_menu, on_intent);
+    Some(noted(place, Trigger::Space(face.id)))
 }
 
 /// The row of the marks of the spaces, at the foot of the sidebar.
@@ -485,14 +512,19 @@ impl RenderOnce for SpaceBar {
                 continue;
             }
             let id = face.id;
+            // Pressed for the space shown, and while the card of its space
+            // stands by it.
+            let pressed = is_shown || open == Some(Trigger::Space(id));
             let mark = Button::new(ElementId::NamedInteger("space-mark".into(), id.as_u64()))
                 .icon(icon_of(face.icon))
                 .variant(ButtonVariant::Ghost)
                 .size(ButtonSize::Sm)
                 .shape(Shape::Rounded)
                 .muted()
-                .open(is_shown)
-                .tooltip(face.name, None::<SharedString>);
+                .open(pressed)
+                .when(!spaces.under_menu, |mark| {
+                    mark.tooltip(face.name, None::<SharedString>)
+                });
             let mark = match face.color {
                 Some(color) => mark.icon_color(color_of(color, theme)),
                 None => mark,
@@ -508,6 +540,8 @@ impl RenderOnce for SpaceBar {
                 .rounded(px(tokens::RADIUS_CHIP))
                 .opacity(opacity)
                 .child(mark);
+            // The other button asks for the menu of its space.
+            let place = asking_menu(place, id, spaces.under_menu, on_intent.clone());
             let place = noted(place, Trigger::Space(id));
             // A tab goes to another space by being let go on its mark.
             let place = if is_shown {
@@ -624,6 +658,34 @@ mod tests {
         let delete = menu(&Spaces::of(&alone))[1]
             .iter()
             .find(|item| item.action == Action::Run(Command::DeleteSpace))
+            .map(|item| item.enabled);
+        assert_eq!(delete, Some(false), "the last space stays");
+    }
+
+    #[test]
+    fn the_menu_of_a_mark_edits_or_deletes_its_space_but_the_last() {
+        let mut session = Session::new();
+        session
+            .add_space("Work", SpaceIcon::Code, None)
+            .expect("a session that is kept has spaces");
+        let actions: Vec<_> = mark_menu(&Spaces::of(&session))
+            .into_iter()
+            .flatten()
+            .map(|item| (item.label, item.action, item.enabled))
+            .collect();
+        assert_eq!(
+            actions,
+            [
+                ("Edit space…".into(), Action::EditSpace, true),
+                ("Delete space".into(), Action::DeleteSpace, true),
+            ]
+        );
+
+        let alone = mark_menu(&Spaces::of(&Session::new()));
+        let delete = alone
+            .iter()
+            .flatten()
+            .find(|item| item.action == Action::DeleteSpace)
             .map(|item| item.enabled);
         assert_eq!(delete, Some(false), "the last space stays");
     }

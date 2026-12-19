@@ -2,7 +2,9 @@
 //! them, rename them, delete them, and say what each keeps apart.
 //!
 //! Making a space and changing one go through the [`SpacePopover`], by the
-//! button that opened it or the mark of the space. Deleting a space closes
+//! button that opened it or the mark of the space. The commands change the
+//! space shown; the menu of a mark changes its space, whichever is shown,
+//! without going to it. Deleting a space closes
 //! its tabs: the user is asked first when it has some, or sign-ins of its
 //! own, which go with it. A window keeps its last space, and a private
 //! window has no other.
@@ -18,7 +20,7 @@ use super::{NOTICE_TIME, Shell};
 use crate::context_menu::{Action, Item};
 use crate::{
     command_bar::Listing,
-    space_bar::Trigger,
+    space_bar::{self, Spaces, Trigger},
     space_popover::{Apart, Chosen, Editing, SpacePopover, SpacePopoverEvent},
 };
 use browser_core::{
@@ -127,60 +129,90 @@ impl Shell {
                     )
                 });
             }
-            Command::RenameSpace => {
-                let space = self.session.shown_space();
-                let (id, name, icon, color) = (
-                    space.id(),
-                    space.name().to_string(),
-                    space.icon(),
-                    space.color(),
-                );
-                let apart = Apart {
-                    separate: space.is_separate(),
-                    sites: space.claimed_sites().join(", "),
-                };
-                self.spaces.naming = true;
-                self.spaces.card.update(cx, |card, cx| {
-                    let triggers = vec![Trigger::Space(id)];
-                    card.open(
-                        Editing::Space(id),
-                        &name,
-                        &name,
-                        icon,
-                        color,
-                        apart,
-                        triggers,
-                        cx,
-                    )
-                });
-            }
-            Command::DeleteSpace => {
-                let space = self.session.shown_space();
-                let (id, tabs, separate) = (space.id(), space.tabs().len(), space.is_separate());
-                if self.session.spaces().len() <= 1 {
-                    if let Some(tab) = self.session.in_view_id() {
-                        self.tell(tab, "Can't delete the last space", cx);
-                    }
-                } else if tabs == 0 && !separate {
-                    self.session.delete_space(id);
-                } else {
-                    let closes = match tabs {
-                        0 => String::new(),
-                        1 => "This closes its tab.".to_string(),
-                        many => format!("This closes its {many} tabs."),
-                    };
-                    let description = match separate {
-                        true => format!("{closes} Its sign-ins and site data are deleted too.")
-                            .trim()
-                            .to_string(),
-                        false => closes,
-                    };
-                    self.spaces.deleting_words =
-                        (format!("Delete “{}”?", space.name()), description);
-                    self.spaces.deleting = Some(id);
-                }
-            }
+            Command::RenameSpace => self.edit_space(self.session.shown_space_id(), cx),
+            Command::DeleteSpace => self.delete_space(self.session.shown_space_id(), cx),
             _ => {}
+        }
+    }
+
+    /// The menu of a space, asked for on its mark at `at`.
+    pub(super) fn open_space_menu(&mut self, space: SpaceId, at: gpui::Point<gpui::Pixels>) {
+        // A private window's tabs are one set, with nothing to change.
+        if self.session.is_private() || self.session.space(space).is_none() {
+            return;
+        }
+        self.menu = Some(Menu {
+            groups: space_bar::mark_menu(&Spaces::of(&self.session)),
+            about: About::Space(space),
+            at,
+            highlighted: None,
+            sub: None,
+        });
+    }
+
+    /// Does what was chosen in the menu of a space.
+    pub(super) fn take_on_space(&mut self, space: SpaceId, action: Action, cx: &mut Context<Self>) {
+        self.bar = None;
+        if self.session.is_private() {
+            return;
+        }
+        match action {
+            Action::EditSpace => self.edit_space(space, cx),
+            Action::DeleteSpace => self.delete_space(space, cx),
+            _ => {}
+        }
+    }
+
+    /// Opens the card that names and marks `space`, by its mark, the space
+    /// shown staying the one shown.
+    fn edit_space(&mut self, id: SpaceId, cx: &mut Context<Self>) {
+        let Some(space) = self.session.space(id) else {
+            return;
+        };
+        let (name, icon, color) = (space.name().to_string(), space.icon(), space.color());
+        let apart = Apart {
+            separate: space.is_separate(),
+            sites: space.claimed_sites().join(", "),
+        };
+        // By its mark, or the button in its place when the marks do not all
+        // fit.
+        let triggers = vec![Trigger::Space(id), Trigger::AllSpaces];
+        self.spaces.naming = true;
+        self.spaces.card.update(cx, |card, cx| {
+            card.open(
+                Editing::Space(id),
+                &name,
+                &name,
+                icon,
+                color,
+                apart,
+                triggers,
+                cx,
+            )
+        });
+    }
+
+    /// Deletes `space`, closing its tabs: the user is asked first when it
+    /// has some, or sign-ins of its own. The last space stays.
+    fn delete_space(&mut self, id: SpaceId, cx: &mut Context<Self>) {
+        let Some(space) = self.session.space(id) else {
+            return;
+        };
+        let (name, tabs, separate) = (
+            space.name().to_string(),
+            space.tabs().len(),
+            space.is_separate(),
+        );
+        if self.session.spaces().len() <= 1 {
+            if let Some(tab) = self.session.in_view_id() {
+                self.tell(tab, "Can't delete the last space", cx);
+            }
+        } else if tabs == 0 && !separate {
+            self.session.delete_space(id);
+        } else {
+            self.spaces.deleting_words =
+                (format!("Delete “{name}”?"), deleting_words(tabs, separate));
+            self.spaces.deleting = Some(id);
         }
     }
 
@@ -510,5 +542,40 @@ impl Shell {
             .child(self.spaces.card.clone())
             .child(self.deleting_space_dialog(cx))
             .child(self.sharing_space_dialog(cx))
+    }
+}
+
+/// What the question asked before a space is deleted says goes with it:
+/// its `tabs`, and its sign-ins when it is `separate`.
+fn deleting_words(tabs: usize, separate: bool) -> String {
+    let closes = match tabs {
+        0 => String::new(),
+        1 => "This closes its tab.".to_string(),
+        many => format!("This closes its {many} tabs."),
+    };
+    match separate {
+        true => format!("{closes} Its sign-ins and site data are deleted too.")
+            .trim()
+            .to_string(),
+        false => closes,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::deleting_words;
+
+    #[test]
+    fn the_question_before_deleting_a_space_says_what_goes_with_it() {
+        assert_eq!(deleting_words(1, false), "This closes its tab.");
+        assert_eq!(deleting_words(3, false), "This closes its 3 tabs.");
+        assert_eq!(
+            deleting_words(2, true),
+            "This closes its 2 tabs. Its sign-ins and site data are deleted too."
+        );
+        assert_eq!(
+            deleting_words(0, true),
+            "Its sign-ins and site data are deleted too."
+        );
     }
 }

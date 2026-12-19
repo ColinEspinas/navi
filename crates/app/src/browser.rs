@@ -342,6 +342,7 @@ impl Browser {
             cx.new(|_| Translations::new(engine.clone(), profile.directory().join("translations")));
         let (icons, icons_found) = SiteIcons::open(profile.icons_directory());
         let notes = cx.new(|_| crate::notes::NotesStore::open(&profile));
+        crate::installed::note_version();
         let mut browser = Self {
             _mods_watch: mods_watch,
             history: profile.load_history(),

@@ -130,6 +130,11 @@ pub enum Action {
     ClaimSite(bool),
     /// Shows this space in the window.
     ShowSpace(SpaceId),
+    /// Opens the card that names and marks the space the menu is about.
+    EditSpace,
+    /// Deletes the space the menu is about, and closes its tabs: the user
+    /// is asked first when it has some.
+    DeleteSpace,
     /// Takes the pinned tab back to its pinned address.
     BackToPinned,
     /// Makes the address the pinned tab is at its pinned address.

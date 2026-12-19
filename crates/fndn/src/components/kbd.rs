@@ -1,13 +1,13 @@
 //! kbd — a keyboard hint, one or more keys.
 
-use crate::{ActiveTheme as _, Elevated as _, elevation, tokens};
+use crate::{ActiveTheme as _, Elevated as _, components::button::edge_of, elevation, tokens};
 use gpui::{
     App, IntoElement, ParentElement as _, RenderOnce, SharedString, Styled as _, Window, div, px,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum KbdVariant {
-    /// Each key a small raised key: palettes, documentation.
+    /// Each key a small key edged by a line: palettes, documentation.
     #[default]
     Boxed,
     /// Text in the surrounding color: tooltips, menu rows.
@@ -59,7 +59,8 @@ impl RenderOnce for Kbd {
                         .px(px(5.))
                         .rounded(px(tokens::RADIUS_CHIP))
                         .bg(colors.surface)
-                        .elevated(px(tokens::RADIUS_CHIP), elevation(shadows.btn))
+                        // Flat like a button, edged by a line: see [`edge_of`].
+                        .elevated(px(tokens::RADIUS_CHIP), edge_of(elevation(shadows.btn)))
                         .font_family(cx.theme().mono_family())
                         .text_size(px(tokens::TEXT_2XS))
                         .text_color(colors.ink_2)
