@@ -12,7 +12,7 @@ use crate::shell::{Intent, IntentHandler};
 use browser_core::passwords::manager::ManagerId;
 use fndn::{
     ActiveTheme as _, Button, ButtonSize, ButtonVariant, CardBody, CardFooter, CardHeader,
-    Elevated as _, Icon, IconName, SegmentedControl, Shape, elevation, tokens,
+    Elevated as _, Icon, IconName, Select, Shape, elevation, tokens,
 };
 use gpui::{
     App, Bounds, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, RenderOnce,
@@ -26,11 +26,6 @@ pub const RADIUS: f32 = tokens::RADIUS_CARD;
 const GLYPH: f32 = 16.;
 /// How a password is shown in the prompt: never as it is.
 const HIDDEN: &str = "••••••••";
-/// The widest a place's segment is, when the user chooses between them.
-const SEGMENT_WIDTH: f32 = 136.;
-/// The room the segments share: the prompt's width, less its body's
-/// insets and the control's own.
-const SEGMENTS_ROOM: f32 = WIDTH - 2. * tokens::SPACE_4 - 8.;
 
 /// Told where the prompt is in the window each time it is drawn.
 pub type BoundsHandler = Rc<dyn Fn(Bounds<Pixels>, &mut Window, &mut App)>;
@@ -89,12 +84,12 @@ impl PasswordPrompt {
     }
 }
 
-/// What the prompt asks, in its header.
+/// What the prompt asks, in its header; the site is said under it.
 pub fn question(offered: &Offered) -> SharedString {
     if offered.update {
-        format!("Update password for {}?", offered.site).into()
+        "Update password?".into()
     } else {
-        format!("Save password for {}?", offered.site).into()
+        "Save password?".into()
     }
 }
 
@@ -125,24 +120,33 @@ impl RenderOnce for PasswordPrompt {
             });
         let at = (*chosen.read(cx)).min(self.offered.to.len().saturating_sub(1));
         let to = self.offered.to.get(at).map(|(manager, _)| *manager);
+        // Where the login goes: a row like the others, its name, or a
+        // choice of the places when there are several.
         let place = match self.offered.to.as_slice() {
             [(_, name)] => row(IconName::Database, name.clone()).into_any_element(),
             several => {
-                let control = several.iter().fold(
-                    SegmentedControl::new("password-prompt-manager", at)
-                        .segment_width(
-                            px((SEGMENTS_ROOM / several.len() as f32).min(SEGMENT_WIDTH)),
-                        )
-                        .shape(Shape::Rounded),
-                    |control, (manager, _)| control.option(manager.name()),
-                );
-                control
+                let select = several
+                    .iter()
+                    .fold(
+                        Select::new("password-prompt-manager", at, px(0.)).fill(),
+                        |select, (_, name)| select.option(name.clone()),
+                    )
                     .on_change(move |index, _, cx| {
                         chosen.update(cx, |chosen, cx| {
                             *chosen = index;
                             cx.notify();
                         })
-                    })
+                    });
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(tokens::SPACE_2))
+                    .child(
+                        Icon::new(IconName::Database)
+                            .size(px(GLYPH))
+                            .color(colors.ink_3),
+                    )
+                    .child(div().flex_1().min_w_0().child(select))
                     .into_any_element()
             }
         };
@@ -180,7 +184,7 @@ impl RenderOnce for PasswordPrompt {
                 .absolute()
                 .size_full(),
             )
-            .child(CardHeader::new(question(&self.offered)))
+            .child(CardHeader::new(question(&self.offered)).description(self.offered.site.clone()))
             .child(
                 CardBody::new().child(
                     div()
@@ -232,8 +236,8 @@ mod tests {
             chosen: 0,
             update: false,
         };
-        assert_eq!(question(&offered), "Save password for example.com?");
+        assert_eq!(question(&offered), "Save password?");
         offered.update = true;
-        assert_eq!(question(&offered), "Update password for example.com?");
+        assert_eq!(question(&offered), "Update password?");
     }
 }
