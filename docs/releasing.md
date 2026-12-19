@@ -22,6 +22,23 @@ Navi on Windows and macOS, refuses a tag that is not the version in
 | `navi-release.json` | The manifest the browsers read: the version, and each package's address, size and SHA-256. |
 | `navi-release.json.sig` | Its Ed25519 signature. |
 
+## The CEF of the Mac
+
+On a Mac Navi is built with a CEF we patch (see
+[ADR 0006](adr/0006-own-cef-build-for-extensions-on-macos.md)), which the
+build pipeline takes from a release of our fork of CEF:
+`scripts/fetch-cef-macos.sh` names the archive and its SHA-256. To change
+it:
+
+1. Build CEF from the fork's branch on a Mac (`~/cef/build-cef.sh`), with
+   profile-guided optimisation on for what is shipped, and lay it out as
+   the build expects it (`<version>/cef_macos_aarch64`).
+2. Pack that folder (`tar -cjf navi-cef-<version>-macos-arm64.tar.bz2 -C
+   <folder> .`) and publish it as a release of the fork.
+3. Set `url` and `sha256` in `scripts/fetch-cef-macos.sh`, commit and push.
+
+Windows is built with CEF as it is published.
+
 ## What's new
 
 The first start after an update offers the "What's new" page
