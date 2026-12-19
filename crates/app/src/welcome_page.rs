@@ -595,7 +595,7 @@ impl RenderOnce for WelcomePage {
             div()
                 .text_size(px(tokens::TEXT_XS))
                 .text_color(colors.ink_3)
-                .child("Passwords stay in your password manager: connect it in Passwords.")
+                .child("To bring passwords, export them from that browser and import the file in Passwords.")
         });
         let scroll = gpui::ScrollHandle::new();
         div()
