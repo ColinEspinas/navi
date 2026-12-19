@@ -309,9 +309,13 @@ Extensions are Chrome's, kept in the profile's storage
 - **Not done.** `activeTab` is not granted when the user opens a popup:
   CEF has no way to say an extension's action was used. An extension that
   asks only for windows of the "normal" kind finds no page.
-- **macOS.** CEF cannot make a browser in Chrome's style inside an
-  `NSView` (CEF issue 3294), so pages stay in Alloy's style there and no
-  extension runs: `engine::EXTENSIONS` is false, and neither the button
-  nor the command is offered. A CEF we build and patch is to lift that:
-  see [ADR 0006](adr/0006-own-cef-build-for-extensions-on-macos.md), which
-  also says why drawing off-screen and CEF's Views windows were set aside.
+- **macOS.** CEF as it is published cannot make a browser in Chrome's
+  style inside an `NSView` (CEF issue 3294). The engine is built with a
+  CEF patched for it ([ADR 0006](adr/0006-own-cef-build-for-extensions-on-macos.md)):
+  each page is a browser in Chrome's style in its holder view
+  (`mac::page_window`), and extensions run as on Windows. The popup is in a
+  window of its own without a frame, which the host window owns as a child
+  window (`mac::popup_window`, `mac::place_popup`); the windows Chrome makes
+  by itself are put away the same way (`mac::put_away`). Built with CEF as
+  published, pages come out in Alloy's style and no extension runs, though
+  the button is offered.

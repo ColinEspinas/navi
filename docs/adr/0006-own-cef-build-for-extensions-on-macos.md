@@ -193,6 +193,23 @@ accessibility. To try first: whether the path of installed web apps can be
 used whole, with the embedded bridge as the "application" that hosts
 widgets, which would leave the core widget code almost untouched.
 
+**Done on 2026-12-19, on the MacBook.** The patch exists as one commit on
+CEF 8127 (`mac: Add Chrome style support with a native parent`): about 50
+lines in CEF, and `views_widget_mac_embedded_3294.patch`, 311 lines added in
+seven files of Chromium. In `cefclient --use-native` a page in Chrome's
+style behaves as one in Alloy's: clicks, typing, Tab, Cmd+A, the keyboard
+leaving for a field of the window and coming back, the window resized and
+moved, select lists, Chrome's menu, a dialog of the page. In Navi, on the
+branch `feature/mac-extensions`: tabs, switching and closing them, the
+shell over a page, an extension added from the Chrome Web Store through
+Chrome's own dialog, listed by the extensions button, its popup shown under
+it. What the audit foresaw is what the patch answers; one thing it did not:
+with a parent CEF made the widget without its own native widget class,
+which Chrome's style then wrote past. Not tried yet: several windows, input
+methods, dragging, accessibility, many starts in a row. The patch is on a
+branch of the checkout only; nothing is sent to CEF's repository until the
+user says so.
+
 **Order of work.** The bridge and CEF's part are tried in `cefclient`,
 CEF's own test application, with a native parent and Chrome style on
 macOS, before Navi changes. The design is put to the maintainer on issue
