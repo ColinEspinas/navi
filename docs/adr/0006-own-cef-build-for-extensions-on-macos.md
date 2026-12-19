@@ -90,7 +90,13 @@ CEF kept as the layer over Chromium.
    commit 8900448, Chromium 158.0.8127.108), built with
    `is_official_build=true chrome_pgo_phase=0 symbol_level=1` (no PGO yet),
    packaged with `make_distrib.py --minimal`; Navi built against it with
-   `CEF_PATH` and ran. The macOS build is next, on the user's MacBook.
+   `CEF_PATH` and ran. Done on macOS the same day, on the user's MacBook
+   (arm64, Xcode 27.3): the same version and flags, 3 h 32 min on 10 cores,
+   from a checkout without Chromium's history (31 GB). Two things differ
+   there: Xcode 26 and later need the Metal Toolchain installed apart
+   (`xcodebuild -downloadComponent MetalToolchain`), and the distribution
+   has no `Resources` folder to flatten, the framework holds them. Navi
+   built against it and ran: pages, a video, sites see Chrome 158.
 2. **Write the patch for macOS**: let a Chrome-style browser be created with
    `SetAsChild(NSView*, rect)`, as it is on Windows and Linux, where CEF
    hosts it as a Views widget parented to the native window (a child widget,
@@ -98,6 +104,7 @@ CEF kept as the layer over Chromium.
    (`remote_cocoa`); the child has to be an `NSView` inside Navi's view, not
    a window. Expect first-responder and key-window work. The patch is kept as
    a patch file in CEF's style, rebased at each update, and offered upstream.
+   What it is to be is in "The patch for macOS" below.
 3. **Switch macOS to Chrome style**: `engine::EXTENSIONS` true on both
    systems, the Mac's page code made like Windows', the extension button,
    popup and store install working there. Close #7 and #4 then.
@@ -107,6 +114,90 @@ CEF kept as the layer over Chromium.
 5. Later, each when the user decides: H.264/AAC (their patent licence is
    undecided) and Helium-style privacy patches, now possible since we build
    the engine.
+
+## The patch for macOS
+
+Studied on 2026-12-19 in the sources of Chromium 158 and CEF 8127.
+
+**The gap is in Chromium, not in CEF.** On Windows a Views widget can be a
+child of a native window, and CEF only uses that. On macOS every Views
+widget owns an `NSWindow`, a `TYPE_CONTROL` one too, and a child widget is a
+child window (`ui/views/widget/native_widget_mac.mm`). Nothing lets a widget
+live in a view of someone else's window. No patch, fork or pull request
+doing it was found, and CEF's maintainer has written nothing on the macOS
+side of issue 3294 since 2022.
+
+**One page is one widget, whatever we do.** CEF's documentation
+(`cef_types_runtime.h`): "a Chrome style Window can host at most one Chrome
+style BrowserView". A window of Navi's cannot be one window of CEF's
+holding all its pages: each page that runs extensions is a `Browser` of
+Chrome's with a widget of its own, on every system. To an extension, then,
+each page is a window of one tab. Extensions that manage tabs and windows
+see that; Navi's mods and spaces are its own answer there.
+
+**Navi's side is ready.** GPUI's `NativeView` shows an `NSView` beneath the
+shell's drawing, with rules for the pointer and the keys. The engine has
+only to hand over an `NSView`, as it does in Alloy style today.
+
+**Decided: an embedded bridge.** Chromium already has a seam for a widget
+whose Cocoa side is somewhere else. For installed web apps the window is in
+another process: the browser keeps a window never shown as its handle (a
+"doppelganger" in Chrome's words) and drives the real one through an
+interface of 56 calls (`remote_cocoa`'s `NativeWidgetNSWindow`), which has
+one implementation today, owning an `NSWindow`. The patch adds a second:
+one that puts the widget's content view in the parent `NSView`, answers
+what is asked of a window with what a view can do (place, size, show,
+hide), takes activation from the host's window, and says where it is on
+screen so Chrome's dialogs and bubbles are placed by it. CEF then passes
+the `NSView` of `SetAsChild` to the widget as it passes the `HWND` on
+Windows, and its two guards for macOS go.
+
+Set aside:
+
+- **Moving the content view out of Chrome's window, the window kept as a
+  placeholder**, as Chrome does in immersive fullscreen. Chromium's own
+  code marks it fragile: private AppKit classes, a list of bugs worked
+  around.
+- **Chrome's window as a child window over a placeholder view**, the
+  maintainer's idea of 2022: it is above the shell, and it is the window
+  per page this record already rejected.
+- **Extensions in Alloy style**: CEF removed them in M128.
+
+**Audit of who reaches past the seam.** About 75 places outside tests take
+a widget's `NSWindow` directly. About 45 are parts of Chrome Navi never
+runs (app windows, AppleScript, the share menu, fullscreen toolbars, Chrome's
+own frame); CEF has a widget class of its own. Some 15 to 20 need an
+answer, each a small one:
+
+- six in `native_widget_mac.mm`: the native view and window, stacking,
+  repainting, activating on a focus request;
+- the one lookup from a view to its widget
+  (`NativeWidgetMacNSWindowHost::GetFromNativeView`), which already has a
+  case for fullscreen;
+- `WebContentsViewMac::GetTopLevelNativeWindow`, which answers the window
+  the page's view is in, Navi's: 43 places of Chrome's dialogs and
+  extensions go by it, and it is to answer the doppelganger, as for an
+  installed web app;
+- in CEF, two helpers of `view_util_mac.mm` and where the key commands are
+  set up;
+- menus run by Chrome's views, the watch for a click outside a bubble, one
+  utility of `platform_util_mac.mm`.
+
+None is a blocker. Three things help: a content view outside its window is
+already known to Views (`kMovedContentNSView`), a page's view is attached
+under whatever the widget's native view is, and whether a widget is active
+is told through the interface.
+
+Not shown by the audit, only by building: focus, input methods, dragging,
+accessibility. To try first: whether the path of installed web apps can be
+used whole, with the embedded bridge as the "application" that hosts
+widgets, which would leave the core widget code almost untouched.
+
+**Order of work.** The bridge and CEF's part are tried in `cefclient`,
+CEF's own test application, with a native parent and Chrome style on
+macOS, before Navi changes. The design is put to the maintainer on issue
+3294 early: whether upstream takes the patch decides what each update
+costs.
 
 ## Consequences
 
