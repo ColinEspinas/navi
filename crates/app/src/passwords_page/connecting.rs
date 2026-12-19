@@ -581,7 +581,7 @@ impl Connecting {
         let email = self.account.as_ref().map(|account| account.email.clone());
         Some(match &self.stage {
             Stage::Looking | Stage::Failed => return None,
-            Stage::Missing => format!("Install the {name} command-line tool, then try again."),
+            Stage::Missing => format!("{name} fills logins through its command-line tool."),
             Stage::BitwardenSignIn => "Sign in with your Bitwarden account.".into(),
             Stage::BitwardenUnlock { email: Some(email) } => {
                 format!("Enter the master password of {email}.")
@@ -689,7 +689,44 @@ impl Connecting {
             Stage::Approving => vec![waiting(
                 "Waiting for 1Password… If the 1Password app asks, approve it.".into(),
             )],
-            Stage::Missing | Stage::Failed => Vec::new(),
+            Stage::Missing => {
+                let colors = cx.theme().colors();
+                let steps: &[&str] = match self.manager {
+                    ManagerId::OnePassword | ManagerId::Local => &[
+                        "Install 1Password CLI.",
+                        "In the 1Password app, turn on Settings › Developer › Integrate with 1Password CLI, to approve with the app instead of typing your password.",
+                        "Come back here and select Try again.",
+                    ],
+                    ManagerId::Bitwarden => &[
+                        "Install the Bitwarden CLI.",
+                        "Come back here and select Try again.",
+                    ],
+                };
+                vec![
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap(px(tokens::SPACE_2))
+                        .text_size(px(tokens::TEXT_SM))
+                        .text_color(colors.ink_2)
+                        .children(steps.iter().enumerate().map(|(place, step)| {
+                            div()
+                                .flex()
+                                .gap(px(tokens::SPACE_2))
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .w(px(16.))
+                                        .text_color(colors.ink_3)
+                                        .child(format!("{}.", place + 1)),
+                                )
+                                .child(div().flex_1().min_w_0().child(*step))
+                        }))
+                        .into_any_element(),
+                ]
+            }
+            Stage::Failed => Vec::new(),
             Stage::BitwardenSignIn => vec![
                 text("connecting-email", "Email", &self.email, cx),
                 secret("connecting-password", "Master password", &self.password, cx),
@@ -785,7 +822,9 @@ impl Render for Connecting {
             }
         };
         let name = self.name();
-        let title = if self.connecting {
+        let title = if matches!(self.stage, Stage::Missing) {
+            format!("Set up {name}")
+        } else if self.connecting {
             format!("Connect {name}")
         } else {
             format!("Unlock {name}")

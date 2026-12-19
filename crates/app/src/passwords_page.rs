@@ -368,13 +368,12 @@ impl PasswordsPage {
             .update(cx, |connecting, cx| connecting.open(id, cx));
     }
 
-    /// The row of the manager `id`, and the steps to set it up under it
-    /// when its tool is missing.
-    fn manager(&self, id: ManagerId, view: &WeakEntity<Self>, cx: &App) -> Vec<SettingRow> {
+    /// The row of the manager `id`: where it stands, and the one thing to
+    /// do next. Setting up a missing tool happens in the connect dialog.
+    fn manager(&self, id: ManagerId, view: &WeakEntity<Self>, cx: &App) -> SettingRow {
         let name = id.name();
         let passwords = self.passwords.read(cx);
         let side = passwords.side(id);
-        let pitch = format!("Fill and save logins from {name}.");
         let button = |label: &'static str, act: fn(&mut Self, ManagerId, &mut Context<Self>)| {
             small_button((label, id as usize), label)
                 .on_click(Self::on(view, move |view, _, cx| act(view, id, cx)))
@@ -386,14 +385,11 @@ impl PasswordsPage {
                 .update(cx, |passwords, cx| passwords.ask(id, cx));
         };
         if !passwords.is_connected(id) {
-            if passwords.installed(id) == Some(false) {
-                return vec![
-                    SettingRow::new(name, pitch, div())
-                        .problem(Some(passwords::told(id, &Problem::NotInstalled))),
-                    setup(id, view),
-                ];
-            }
-            return vec![SettingRow::new(name, pitch, button("Connect", connect))];
+            return if passwords.installed(id) == Some(false) {
+                SettingRow::new(name, "Not set up", button("Set up", connect))
+            } else {
+                SettingRow::new(name, "Not connected", button("Connect", connect))
+            };
         }
         let disconnect = small_button(("disconnect", id as usize), "Disconnect")
             .variant(ButtonVariant::Ghost)
@@ -458,23 +454,16 @@ impl PasswordsPage {
                 Some(passwords::told(id, problem)),
                 Some(button("Sign in", connect)),
             ),
-            State::Problem(Problem::NotInstalled) => (
-                pitch,
-                Some(passwords::told(id, &Problem::NotInstalled)),
-                None,
-            ),
+            State::Problem(Problem::NotInstalled) => {
+                ("Not set up".into(), None, Some(button("Set up", connect)))
+            }
             State::Problem(problem) => (
                 "Connected".into(),
                 Some(passwords::told(id, problem)),
                 Some(button("Retry", ask)),
             ),
         };
-        let mut rows =
-            vec![SettingRow::new(name, hint, controls(action, disconnect)).problem(problem)];
-        if side.state == State::Problem(Problem::NotInstalled) {
-            rows.push(setup(id, view));
-        }
-        rows
+        SettingRow::new(name, hint, controls(action, disconnect)).problem(problem)
     }
 
     /// The row of the logins kept on this device.
@@ -849,11 +838,11 @@ impl Render for PasswordsPage {
         }
         let view = cx.weak_entity();
         let header = PageHeader::new("Passwords")
-            .description("Kept on this computer, or in your password manager.".to_string());
+            .description("Fill and save logins on the sites you visit.".to_string());
         let mut places = vec![self.local(&view, cx)];
         places.extend(self.set_aside(&view, cx));
-        places.extend(self.manager(ManagerId::OnePassword, &view, cx));
-        places.extend(self.manager(ManagerId::Bitwarden, &view, cx));
+        places.push(self.manager(ManagerId::OnePassword, &view, cx));
+        places.push(self.manager(ManagerId::Bitwarden, &view, cx));
         let mut children = vec![header.into_any_element()];
         if let Some(editing) = &self.editing {
             children.push(self.editor(editing, &view, cx));
@@ -905,50 +894,6 @@ fn logins(count: usize) -> String {
         1 => "1 login".to_string(),
         count => format!("{count} logins"),
     }
-}
-
-/// The steps to install the tool of `id` and set it up, and a retry.
-fn setup(id: ManagerId, view: &WeakEntity<PasswordsPage>) -> SettingRow {
-    let steps: &[&str] = match id {
-        ManagerId::OnePassword => &[
-            "1. Install 1Password CLI.",
-            "2. To approve with the 1Password app instead of typing your password, turn on Settings › Developer › Integrate with 1Password CLI in the app.",
-            "3. Retry.",
-        ],
-        ManagerId::Bitwarden => &["1. Install the Bitwarden CLI.", "2. Retry."],
-        ManagerId::Local => &[],
-    };
-    let link = connecting::setup_guide(id);
-    let open = PasswordsPage::on(view, move |view, window, cx| {
-        view.intend(Intent::OpenInNewTab(link.to_string()), window, cx);
-    });
-    let retry = PasswordsPage::on(view, move |view, _, cx| {
-        view.passwords.update(cx, |passwords, cx| {
-            if passwords.is_connected(id) {
-                passwords.ask(id, cx);
-            } else {
-                passwords.look_for_tools(cx);
-            }
-        });
-    });
-    SettingRow::new(
-        format!("Set up {}", id.name()),
-        steps.join(
-            "
-",
-        ),
-        controls(
-            Some(
-                small_button(("setup-guide", id as usize), "Setup guide")
-                    .variant(ButtonVariant::Ghost)
-                    .icon(IconName::ArrowSquareOut)
-                    .on_click(open)
-                    .into_any_element(),
-            ),
-            small_button(("setup-retry", id as usize), "Retry").on_click(retry),
-        ),
-    )
-    .tall()
 }
 
 #[cfg(test)]
