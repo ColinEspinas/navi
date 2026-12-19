@@ -312,4 +312,6 @@ Extensions are Chrome's, kept in the profile's storage
 - **macOS.** CEF cannot make a browser in Chrome's style inside an
   `NSView` (CEF issue 3294), so pages stay in Alloy's style there and no
   extension runs: `engine::EXTENSIONS` is false, and neither the button
-  nor the command is offered.
+  nor the command is offered. A CEF we build and patch is to lift that:
+  see [ADR 0006](adr/0006-own-cef-build-for-extensions-on-macos.md), which
+  also says why drawing off-screen and CEF's Views windows were set aside.
