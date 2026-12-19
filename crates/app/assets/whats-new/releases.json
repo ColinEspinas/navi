@@ -1,6 +1,16 @@
 {
   "releases": [
     {
+      "version": "0.3.0",
+      "date": "2026-12-20",
+      "features": [
+        {
+          "title": "Extensions on a Mac",
+          "text": "Extensions from the Chrome Web Store now run on a Mac, as they do on Windows. Add one from the store, then open it from the puzzle button beside the address."
+        }
+      ]
+    },
+    {
       "version": "0.2.3",
       "date": "2026-12-18",
       "changes": [
