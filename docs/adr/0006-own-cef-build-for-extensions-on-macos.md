@@ -205,8 +205,15 @@ shell over a page, an extension added from the Chrome Web Store through
 Chrome's own dialog, listed by the extensions button, its popup shown under
 it. What the audit foresaw is what the patch answers; one thing it did not:
 with a parent CEF made the widget without its own native widget class,
-which Chrome's style then wrote past. Not tried yet: several windows, input
-methods, dragging, accessibility, many starts in a row. The patch is on a
+which Chrome's style then wrote past; and a page that asked for the whole
+screen had Chrome put the handle window there, which the bridge now refuses.
+Also tried, and working: two windows, a tab moved from one to another with
+its page as it was, a video on the whole screen, printing, the page's
+developer tools, a dead key, the emoji picker under the caret, dragging
+inside a page, what assistive tools are told of a page, fifteen starts in a
+row. Not tried: an input method with a list of candidates (none is set up
+on the MacBook), a file dragged in from the Finder (a drag cannot be
+simulated from there), VoiceOver itself. The patch is on a
 branch of the checkout only; nothing is sent to CEF's repository until the
 user says so.
 
