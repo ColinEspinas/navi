@@ -284,7 +284,7 @@ pub enum Event {
 /// Whether pages run the extensions the user adds. They do where pages are
 /// made in Chrome's style: not on macOS, where CEF makes a page in a view
 /// the application gives in Alloy's style only.
-pub const EXTENSIONS: bool = cfg!(windows);
+pub const EXTENSIONS: bool = cfg!(any(windows, target_os = "macos"));
 
 /// The page that lists the extensions, and adds, removes, turns on and off
 /// and sets them up: Chrome's own.

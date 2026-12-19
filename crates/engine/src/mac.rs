@@ -23,7 +23,7 @@ use objc2::{
     runtime::{AnyClass, AnyObject, AnyProtocol, Bool, ClassBuilder, Imp, Sel},
     sel,
 };
-use objc2_foundation::{NSRect, NSSize};
+use objc2_foundation::{NSPoint, NSRect, NSSize};
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -378,13 +378,13 @@ pub fn page_gone(page: PageId) {
 
 /// What CEF is told to make a page's browser in: its holder, all of it.
 ///
-/// In Alloy's style, unlike on Windows: CEF makes a page in a view the
-/// application gives in that style whatever it is asked, as Chrome's style
-/// is not supported in such a view on macOS (CEF issue 3294). So pages run
-/// no extension here.
+/// In Chrome's style, as on Windows, which is what runs extensions. The
+/// CEF the engine is built with has to be the one patched for it (see ADR
+/// 0006): CEF as it is published makes a page in a view the application
+/// gives in Alloy's style whatever it is asked (CEF issue 3294).
 pub fn page_window(_host: HostWindow, page: PageId) -> WindowInfo {
     let window = WindowInfo {
-        runtime_style: RuntimeStyle::ALLOY,
+        runtime_style: RuntimeStyle::CHROME,
         ..Default::default()
     };
     let Some(holder) = holder_of(page) else {
@@ -403,21 +403,211 @@ pub fn page_window(_host: HostWindow, page: PageId) -> WindowInfo {
     )
 }
 
-/// Chrome makes no window of its own here: the pages are in Alloy's style.
-pub fn put_away(_window: *mut c_void) {}
-
-/// No extension runs in a page here (see [`page_window`]): none has a
-/// popup to show.
-pub fn popup_window(_host: HostWindow) -> Option<WindowInfo> {
-    None
+/// Hides the window that holds `window`, the view of a browser: one of
+/// Chrome's own, never to be seen. It is also put out of every screen, for
+/// Chrome may show it again before it is closed.
+pub fn put_away(window: *mut c_void) {
+    // SAFETY: `window` is null or the live view of a browser, and its
+    // window is asked what a window answers.
+    unsafe {
+        let Some(view) = window.cast::<AnyObject>().as_ref() else {
+            return;
+        };
+        let its_window: *mut AnyObject = msg_send![view, window];
+        if let Some(its_window) = its_window.as_ref() {
+            let _: () = msg_send![its_window, orderOut: std::ptr::null::<AnyObject>()];
+            let _: () = msg_send![its_window, setFrameOrigin: NSPoint::new(-32000., -32000.)];
+        }
+    }
 }
 
-/// There is no popup to place: see [`popup_window`].
+thread_local! {
+    /// The window of the popup of extensions of each host window: made the
+    /// first time one opens there, and kept for the next.
+    static POPUP_WINDOWS: RefCell<HashMap<HostWindow, Retained<AnyObject>>> =
+        RefCell::new(HashMap::new());
+}
+
+/// A window without a frame that takes the keyboard, which one without a
+/// title bar does not by itself: a popup has fields to type in.
+fn popup_class() -> &'static AnyClass {
+    static CLASS: OnceLock<&'static AnyClass> = OnceLock::new();
+    CLASS.get_or_init(|| {
+        let name = c"NaviPopupWindow";
+        let Some(mut class) = ClassBuilder::new(name, class!(NSPanel)) else {
+            // Registered already, by another copy of the engine in the process.
+            return AnyClass::get(name).unwrap_or(class!(NSPanel));
+        };
+        // SAFETY: the function has the signature of its selector.
+        unsafe {
+            class.add_method(
+                sel!(canBecomeKeyWindow),
+                popup_takes_keys as extern "C" fn(_, _) -> _,
+            );
+        }
+        class.register()
+    })
+}
+
+extern "C" fn popup_takes_keys(_this: &AnyObject, _: Sel) -> Bool {
+    Bool::YES
+}
+
+/// The window of the popup of `host`, made if it is not yet.
+fn popup_of(host: HostWindow) -> Option<Retained<AnyObject>> {
+    POPUP_WINDOWS.with_borrow_mut(|windows| {
+        if let Some(window) = windows.get(&host) {
+            return Some(window.clone());
+        }
+        let nowhere = NSRect::new(NSPoint::new(0., 0.), NSSize::new(1., 1.));
+        // No frame (0), drawn in a buffer (2), made when it is first shown.
+        // SAFETY: a window class is asked for a window, as AppKit has it.
+        let window: Option<Retained<AnyObject>> = unsafe {
+            let allocated: objc2::rc::Allocated<AnyObject> = msg_send![popup_class(), alloc];
+            msg_send![
+                allocated,
+                initWithContentRect: nowhere,
+                styleMask: 0usize,
+                backing: 2usize,
+                defer: true
+            ]
+        };
+        let window = window?;
+        // SAFETY: `window` is a live window; its content view is a view.
+        unsafe {
+            // Kept here: closing it is not letting go of it.
+            let _: () = msg_send![&*window, setReleasedWhenClosed: false];
+            let _: () = msg_send![&*window, setHasShadow: true];
+            // Clear where its rounded corners leave nothing.
+            let _: () = msg_send![&*window, setOpaque: false];
+            let clear: *mut AnyObject = msg_send![class!(NSColor), clearColor];
+            let _: () = msg_send![&*window, setBackgroundColor: clear];
+            let content: *mut AnyObject = msg_send![&*window, contentView];
+            if let Some(content) = content.as_ref() {
+                let _: () = msg_send![content, setWantsLayer: true];
+            }
+        }
+        windows.insert(host, window.clone());
+        Some(window)
+    })
+}
+
+/// What CEF is told to make the popup of an extension in: the view of a
+/// window of its own, without a frame, that the host window owns, hidden
+/// until it is placed, in Alloy's style.
+///
+/// A view of the host window would be under all the shell draws, and the
+/// shell draws where a popup goes: under the address field, often over the
+/// sidebar. A window the host owns is over it and goes where it goes. In
+/// Chrome's style the popup would be a tab of a window of its own, and the
+/// extension would take it for the tab it is to act on.
+pub fn popup_window(host: HostWindow) -> Option<WindowInfo> {
+    let window = popup_of(host)?;
+    // SAFETY: `window` is a live window; its content view is a view.
+    let content: *mut AnyObject = unsafe { msg_send![&*window, contentView] };
+    let content = NonNull::new(content.cast::<c_void>())?;
+    let info = WindowInfo {
+        runtime_style: RuntimeStyle::ALLOY,
+        ..Default::default()
+    };
+    Some(info.set_as_child(
+        content.as_ptr(),
+        &cef::Rect {
+            x: 0,
+            y: 0,
+            width: 1,
+            height: 1,
+        },
+    ))
+}
+
+/// Moves, shows, rounds or hides the window of an extension's popup, which
+/// holds `window`, the view of its browser: `area` is in the view of
+/// `host`, from its top left, in the pixels of the screen.
 pub fn place_popup(
-    _window: *mut c_void,
-    _host: HostWindow,
-    _area: Option<(crate::Rect, crate::Corners)>,
+    window: *mut c_void,
+    host: HostWindow,
+    area: Option<(crate::Rect, crate::Corners)>,
 ) {
+    // SAFETY: `window` is null or the live view of the popup's browser,
+    // `host` is the live view of a window of the application, and each
+    // object is asked what its class answers.
+    unsafe {
+        let Some(view) = window.cast::<AnyObject>().as_ref() else {
+            return;
+        };
+        let popup: *mut AnyObject = msg_send![view, window];
+        let Some(popup) = popup.as_ref() else {
+            return;
+        };
+        let owner: *mut AnyObject = msg_send![popup, parentWindow];
+        let Some((area, corners)) = area.filter(|(area, _)| area.width > 0 && area.height > 0)
+        else {
+            if let Some(owner) = owner.as_ref() {
+                let _: () = msg_send![owner, removeChildWindow: popup];
+            }
+            let _: () = msg_send![popup, orderOut: std::ptr::null::<AnyObject>()];
+            return;
+        };
+        let Some(host_view) = (host.0 as *mut AnyObject).as_ref() else {
+            return;
+        };
+        let host_window: *mut AnyObject = msg_send![host_view, window];
+        let Some(host_window) = host_window.as_ref() else {
+            return;
+        };
+        // The area is in the pixels of the screen; AppKit counts in points,
+        // and from the bottom of a view that is not flipped.
+        let scale: f64 = msg_send![host_window, backingScaleFactor];
+        let scale = scale.max(1.);
+        let size = NSSize::new(
+            f64::from(area.width) / scale,
+            f64::from(area.height) / scale,
+        );
+        let bounds: NSRect = msg_send![host_view, bounds];
+        let flipped: bool = msg_send![host_view, isFlipped];
+        let top = f64::from(area.y) / scale;
+        let in_view = NSRect::new(
+            NSPoint::new(
+                f64::from(area.x) / scale,
+                if flipped {
+                    top
+                } else {
+                    bounds.size.height - top - size.height
+                },
+            ),
+            size,
+        );
+        let in_window: NSRect =
+            msg_send![host_view, convertRect: in_view, toView: std::ptr::null::<AnyObject>()];
+        let on_screen: NSRect = msg_send![host_window, convertRectToScreen: in_window];
+        let _: () = msg_send![popup, setFrame: on_screen, display: true];
+        let radius = [
+            corners.top_left,
+            corners.top_right,
+            corners.bottom_right,
+            corners.bottom_left,
+        ]
+        .into_iter()
+        .max()
+        .unwrap_or(0);
+        let content: *mut AnyObject = msg_send![popup, contentView];
+        if let Some(content) = content.as_ref() {
+            let layer: *mut AnyObject = msg_send![content, layer];
+            if let Some(layer) = layer.as_ref() {
+                let _: () = msg_send![layer, setCornerRadius: f64::from(radius) / scale];
+                let _: () = msg_send![layer, setMasksToBounds: radius > 0];
+            }
+        }
+        // A window the host owns is over it and moves with it. Adding it
+        // shows it, above the host (1).
+        if !std::ptr::eq(owner, host_window) {
+            if let Some(owner) = owner.as_ref() {
+                let _: () = msg_send![owner, removeChildWindow: popup];
+            }
+            let _: () = msg_send![host_window, addChildWindow: popup, ordered: 1isize];
+        }
+    }
 }
 
 /// What CEF is told to make a hidden page of the engine's in, which no
