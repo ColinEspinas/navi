@@ -31,7 +31,7 @@ build pipeline takes from a release of our fork of CEF:
 it:
 
 1. Build CEF from the fork's branch on a Mac (`~/cef/build-cef.sh`), with
-   profile-guided optimisation on for what is shipped, and lay it out as
+   the arguments ADR 0006 lists ("How our CEF is built"), and lay it out as
    the build expects it (`<version>/cef_macos_aarch64`).
 2. Pack that folder (`tar -cjf navi-cef-<version>-macos-arm64.tar.bz2 -C
    <folder> .`) and publish it as a release of the fork.

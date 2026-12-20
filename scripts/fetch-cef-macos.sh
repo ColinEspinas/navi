@@ -19,8 +19,8 @@ set -eu
 
 # The CEF version the `cef` crate is for, and the archive built for it.
 version="158.0.7"
-url="${NAVI_CEF_URL:-https://github.com/ColinEspinas/cef/releases/download/navi-158.0.7-macos.1/navi-cef-158.0.7-macos-arm64.tar.bz2}"
-sha256="${NAVI_CEF_SHA256:-328e57e45063d041c0777116cb4e7fcd3d35a6adf1cdd8df0df2f4e2958cd46b}"
+url="${NAVI_CEF_URL:-https://github.com/ColinEspinas/cef/releases/download/navi-158.0.7-macos.2/navi-cef-158.0.7-macos-arm64.tar.bz2}"
+sha256="${NAVI_CEF_SHA256:-194ded3ff3e21c1f263a6e1a5a1c957684c6a64040cd1210c575abb16b6f7dfd}"
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cef="${CEF_PATH:-$root/.cef}"

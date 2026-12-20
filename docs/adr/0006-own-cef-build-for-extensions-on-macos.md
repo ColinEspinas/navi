@@ -113,12 +113,66 @@ CEF kept as the layer over Chromium.
    MacBook, as self-hosted runners. Since 2026-12-20 the macOS job does:
    it takes the archive of a release of the fork
    (`scripts/fetch-cef-macos.sh`, see `docs/releasing.md`). That first
-   archive was built on the MacBook by hand, without PGO; one with PGO is
-   to replace it. Windows still takes CEF as published, and is to change
+   archive was built on the MacBook by hand, without PGO. The second, of
+   the same day, is built as what is shipped is to be: see "How our CEF is
+   built" below. Windows still takes CEF as published, and is to change
    the same way.
-5. Later, each when the user decides: H.264/AAC (their patent licence is
-   undecided) and Helium-style privacy patches, now possible since we build
-   the engine.
+5. Later, when the user decides: Helium-style privacy patches, now
+   possible since we build the engine.
+
+## How our CEF is built
+
+Decided on 2026-12-20, after a look at what Helium, Ardia, ungoogled
+Chromium, Thorium and Cromite build with. The arguments given to GN, in
+`~/cef/build-cef.sh` on the Mac that builds:
+
+```
+is_official_build=true chrome_pgo_phase=2 symbol_level=1
+proprietary_codecs=true ffmpeg_branding=Chrome
+enable_mse_mpeg2ts_stream_parser=true
+enable_swiftshader=false enable_swiftshader_vulkan=false
+translate_genders=false enable_remoting=false
+```
+
+- **As Chrome is optimised.** An official build with ThinLTO and the
+  profiles Chromium publishes for its own releases (`chrome_pgo_phase=2`).
+  The profiles are not in a checkout by default: Chromium's is fetched
+  with `tools/update_pgo_profiles.py`, V8's with
+  `v8/tools/builtins-pgo/download_profiles.py`. Tuning for one processor,
+  as Thorium does, was left out: its gains are disputed and it leaves
+  older machines behind.
+- **H.264, AAC and what follows them** (HEVC through the system's hardware
+  decoder, MPEG-2 TS, HLS), decoded by the ffmpeg that is built in, as
+  Helium, Ardia, ungoogled Chromium and Thorium do. The user's choice:
+  the H.264 pool asks nothing for the first 100,000 units a year, the AAC
+  licence is not settled, and it is to be looked at again as the browser
+  grows. Widevine still plays nothing: Google signs the browsers it
+  licenses, and this is not one.
+- **No SwiftShader**, 15 MB: WebGL and WebGPU run on the GPU, and have no
+  software fallback where there is none or it is refused, which Chrome is
+  itself retiring. Neither Chromium nor CEF builds a Mac bundle without it
+  as they come, so the fork carries a second patch,
+  `build_swiftshader_optional`.
+- **One file of strings a language**, not four (`translate_genders`): the
+  three more held no string.
+
+What it gave on the MacBook, Navi built the same way against each:
+
+| | First archive | Second |
+|---|---|---|
+| The framework | 348 MB | 325 MB |
+| The archive the build takes | 142 MB | 136 MB |
+| Navi.app | 381 MB | 358 MB |
+| Memory at rest, one page (`phys_footprint` of every process) | 260 MB | 260 MB |
+
+Tried with a page of its own: H.264 plays, AAC decodes, HEVC, MP3, VP9,
+AV1 and Opus are said playable, WebGL is on ANGLE's Metal renderer and
+WebGPU gives an adapter. Speed is not measured yet.
+
+What is left of the size is the binary (248 MB), the strings of 55
+languages (44 MB), `resources.pak` (22 MB, most of it the pages of
+Chrome's own interface, which Helium's patches cut down) and ICU's data
+(10 MB).
 
 ## The patch for macOS
 
