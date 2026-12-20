@@ -164,10 +164,14 @@ What it gave on the MacBook, Navi built the same way against each:
 | The archive the build takes | 142 MB | 136 MB |
 | Navi.app | 381 MB | 358 MB |
 | Memory at rest, one page (`phys_footprint` of every process) | 260 MB | 260 MB |
+| Speedometer 3.1, mean of four runs taken in turn | 38.9 | 44.4 |
 
 Tried with a page of its own: H.264 plays, AAC decodes, HEVC, MP3, VP9,
 AV1 and Opus are said playable, WebGL is on ANGLE's Metal renderer and
-WebGPU gives an adapter. Speed is not measured yet.
+WebGPU gives an adapter. Speedometer was served from the machine itself
+and run with the windows that are covered kept awake, while the machine
+was in use: each run varies by three or four points, and the second
+archive was ahead in each of the four pairs, by 14 % on the whole.
 
 What is left of the size is the binary (248 MB), the strings of 55
 languages (44 MB), `resources.pak` (22 MB, most of it the pages of
