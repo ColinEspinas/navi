@@ -39,7 +39,9 @@ pub const SCRIPT_NAME: &str = "navi-internal://logins.js";
 pub const REPORT: &str = "navi-logins-report";
 
 /// The name of the message that has a frame fill its login: the name, the
-/// password, then the origin they were chosen for.
+/// password, the origin they were chosen for, then what is filled: empty
+/// for a login, `code` for a one-time code, given as the password, in the
+/// field of codes the user was in.
 pub const FILL: &str = "navi-logins-fill";
 
 /// The longest report read, in bytes.
@@ -72,6 +74,8 @@ impl Place {
 pub enum Role {
     Username,
     Password,
+    /// A field for a one-time code.
+    Code,
 }
 
 /// What a frame tells.
@@ -195,6 +199,21 @@ mod tests {
                 r#"{"field":"other","x":0,"y":0,"width":1,"height":1}"#
             ),
             None
+        );
+        assert_eq!(
+            read(
+                "focus",
+                r#"{"field":"code","x":1,"y":2,"width":3,"height":4}"#
+            ),
+            Some(Report::Focus {
+                role: Role::Code,
+                place: Place {
+                    x: 1.,
+                    y: 2.,
+                    width: 3.,
+                    height: 4.
+                }
+            })
         );
         assert_eq!(read("focus", "not json"), None);
         assert_eq!(read("shout", "{}"), None);

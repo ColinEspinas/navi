@@ -779,6 +779,9 @@ pub struct FrameId(String);
 pub enum LoginField {
     Username,
     Password,
+    /// A field that asks for a one-time code, of the kind an authenticator
+    /// app shows: see [`Engine::fill_code`].
+    OneTimeCode,
 }
 
 /// Where a page is signed in to, as the engine saw it: the frame, and the
@@ -2283,6 +2286,15 @@ impl Engine {
     /// by itself.
     pub fn fill_login(&self, page: PageId, at: &LoginFrame, login: Credentials) {
         backend::ask(backend::Op::FillLogin(page, at.clone(), login));
+    }
+
+    /// Writes `code` in the field of one-time codes the user was last in,
+    /// in the frame `at` names, as if typed; in the boxes of one digit
+    /// each that follow it, one digit a box, when the field takes one
+    /// character. Checked as [`Engine::fill_login`] is, and to be asked
+    /// only for what the user chose.
+    pub fn fill_code(&self, page: PageId, at: &LoginFrame, code: String) {
+        backend::ask(backend::Op::FillCode(page, at.clone(), code));
     }
 
     /// Fills the form the user was last in, in the frame `at` names, with

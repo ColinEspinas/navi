@@ -801,6 +801,89 @@ impl Passwords {
         .detach();
     }
 
+    /// The one-time code of `entry` as it is now, asked of its manager
+    /// away from the window.
+    pub fn one_time_code(
+        &mut self,
+        entry: &Entry,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<Secret, Problem>> {
+        let Some(manager) = self.manager(entry.manager) else {
+            return Task::ready(Err(Problem::Failed(format!(
+                "{} is not connected",
+                entry.manager.name()
+            ))));
+        };
+        let id = entry.manager;
+        let entry = entry.clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { manager.one_time_code(&entry) });
+        self.heard(id, task, cx)
+    }
+
+    /// Whether `entry` has one-time codes: known for the logins on this
+    /// device, `None` for a manager's, which says only when asked.
+    pub fn has_one_time(&self, entry: &Entry) -> Option<bool> {
+        match entry.manager {
+            ManagerId::Local => Some(
+                self.local_store
+                    .as_ref()
+                    .is_some_and(|store| store.has_one_time(entry)),
+            ),
+            ManagerId::OnePassword | ManagerId::Bitwarden => None,
+        }
+    }
+
+    /// The key of the one-time codes of `entry`, one of the logins on this
+    /// device, as it was given.
+    pub fn one_time_key(&self, entry: &Entry) -> Option<Secret> {
+        self.local_store.as_ref()?.one_time_key(entry)
+    }
+
+    /// Changes the name, the password and the key of one-time codes of
+    /// `entry`, one of the logins on this device, away from the window.
+    pub fn edit_local(
+        &mut self,
+        entry: &Entry,
+        username: String,
+        password: Secret,
+        one_time: Option<Secret>,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<Entry, Problem>> {
+        let Some(store) = self.local_store.clone() else {
+            return Task::ready(Err(Problem::Refused(
+                "The logins on this device can't be opened now.".into(),
+            )));
+        };
+        let entry = entry.clone();
+        let editing = cx
+            .background_executor()
+            .spawn(async move { store.edit(&entry, &username, &password, one_time.as_ref()) });
+        cx.spawn(async move |passwords, cx| {
+            let edited = editing.await?;
+            let _ = passwords.update(cx, |passwords, cx| {
+                if let Some(kept) = passwords
+                    .local
+                    .entries
+                    .iter_mut()
+                    .find(|kept| kept.id == edited.id)
+                {
+                    *kept = edited.clone();
+                }
+                cx.notify();
+            });
+            Ok(edited)
+        })
+    }
+
+    /// Every login on this device, as a file other browsers and password
+    /// managers import, with the passwords in the clear. `None` when the
+    /// logins on this device are not open.
+    pub fn export_local(&self) -> Option<zeroize::Zeroizing<String>> {
+        Some(self.local_store.as_ref()?.export())
+    }
+
     /// Gives `entry` the new `password`, away from the window.
     pub fn update(
         &mut self,

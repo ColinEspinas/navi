@@ -11,6 +11,13 @@
 //! | Bitwarden | `login_uri` | `login_username` | `login_password` |
 //! | 1Password | `url` or `website` | `username` | `password` |
 //! | Proton Pass | `url` | `username`, or `email` without one | `password` |
+//! | Navi | `url` | `username` | `password` |
+//!
+//! The key of a login's one-time codes is read too, where the file has it:
+//! `login_totp` (Bitwarden), `otpauth` (1Password, Safari), `totp` (Proton
+//! Pass, Navi). One that is not a key of codes Navi can make is left out,
+//! and the login kept without it. [`write`] writes the logins kept on this
+//! device in the columns of Chrome's file, with `totp` after them.
 //!
 //! A row of another kind than a login (a note, a card, an alias), as
 //! Bitwarden and Proton Pass say in their `type` column, is passed over, and
@@ -31,6 +38,8 @@ pub enum Flavour {
     Bitwarden,
     OnePassword,
     ProtonPass,
+    /// What [`write`] writes.
+    Navi,
     /// Columns of the usual names, in no order known.
     #[default]
     Other,
@@ -45,6 +54,7 @@ impl fmt::Display for Flavour {
             Flavour::Bitwarden => "Bitwarden",
             Flavour::OnePassword => "1Password",
             Flavour::ProtonPass => "Proton Pass",
+            Flavour::Navi => "Navi",
             Flavour::Other => "another password manager",
         })
     }
@@ -56,6 +66,8 @@ pub struct Row {
     pub origin: LoginOrigin,
     pub username: String,
     pub password: Secret,
+    /// The key of its one-time codes, as the file wrote it.
+    pub one_time: Option<Secret>,
 }
 
 /// What a file holds.
@@ -123,6 +135,7 @@ struct Columns {
     email: Option<usize>,
     password: usize,
     kind: Option<usize>,
+    one_time: Option<usize>,
 }
 
 /// Reads the logins of an exported file.
@@ -168,6 +181,7 @@ pub fn read(text: &str) -> Result<Rows> {
         email: find(&["email", "e-mail"]),
         password,
         kind: find(&["type"]),
+        one_time: find(&["totp", "login_totp", "otpauth"]),
     };
     let flavour = flavour_of(&headers);
     let mut rows = Rows {
@@ -196,20 +210,75 @@ pub fn read(text: &str) -> Result<Rows> {
             "" => cell(columns.email),
             username => username,
         };
+        let one_time = Some(cell(columns.one_time))
+            .filter(|key| super::one_time::OneTimeKey::parse(key).is_ok())
+            .map(Secret::new);
         rows.logins.push(Row {
             origin,
             username: username.to_string(),
             password: Secret::new(password),
+            one_time,
         });
     }
     Ok(rows)
+}
+
+/// A login as [`write`] writes it.
+pub struct Written<'a> {
+    pub origin: &'a LoginOrigin,
+    pub username: &'a str,
+    pub password: &'a Secret,
+    pub one_time: Option<&'a Secret>,
+}
+
+/// `logins` as a file other browsers and password managers import: the
+/// columns of Chrome's (`name`, `url`, `username`, `password`, `note`),
+/// which every one of them reads, then `totp`. It holds every password in
+/// the clear, and is wiped from memory when dropped.
+pub fn write<'a>(logins: impl IntoIterator<Item = Written<'a>>) -> zeroize::Zeroizing<String> {
+    let mut writer = csv::Writer::from_writer(Wiped::default());
+    let written = || -> Result<()> {
+        writer.write_record(["name", "url", "username", "password", "note", "totp"])?;
+        for login in logins {
+            writer.write_record([
+                login.origin.site().as_str(),
+                login.origin.as_str(),
+                login.username,
+                login.password.expose(),
+                "",
+                login.one_time.map(Secret::expose).unwrap_or(""),
+            ])?;
+        }
+        Ok(())
+    };
+    // Writing to memory does not fail.
+    let _ = written();
+    let bytes = writer.into_inner().unwrap_or_default();
+    zeroize::Zeroizing::new(String::from_utf8_lossy(&bytes.0).into_owned())
+}
+
+/// Bytes written in memory, wiped when dropped.
+#[derive(Default)]
+struct Wiped(zeroize::Zeroizing<Vec<u8>>);
+
+impl std::io::Write for Wiped {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 /// Which browser or manager wrote a file with these columns, in small
 /// letters.
 fn flavour_of(headers: &[String]) -> Flavour {
     let has = |name: &str| headers.iter().any(|header| header == name);
-    if has("login_uri") && has("login_password") {
+    if headers == ["name", "url", "username", "password", "note", "totp"] {
+        Flavour::Navi
+    } else if has("login_uri") && has("login_password") {
         Flavour::Bitwarden
     } else if has("httprealm") || has("formactionorigin") {
         Flavour::Firefox
@@ -349,6 +418,61 @@ mod tests {
     fn a_file_with_the_mark_of_its_encoding_is_read() -> Result<()> {
         let rows = read("\u{feff}url,username,password\nhttps://example.com,ada,pw\n")?;
         assert_eq!(logins(&rows), [one("https://example.com", "ada", "pw")]);
+        Ok(())
+    }
+
+    #[test]
+    fn the_keys_of_one_time_codes_are_read_where_a_file_has_them() -> Result<()> {
+        let rows = read(
+            "folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n\
+             ,,login,Site,,,,https://example.com,ada,pw,otpauth://totp/Site:ada?secret=JBSWY3DPEHPK3PXP\n\
+             ,,login,Other,,,,https://other.example,bob,pw,not a key\n",
+        )?;
+        let keys: Vec<Option<&str>> = rows
+            .logins
+            .iter()
+            .map(|row| row.one_time.as_ref().map(Secret::expose))
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                Some("otpauth://totp/Site:ada?secret=JBSWY3DPEHPK3PXP"),
+                None
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn what_is_written_is_read_again_whole() -> Result<()> {
+        let origin = LoginOrigin::of("https://example.com/login").expect("an origin");
+        let (password, key) = (Secret::new("pa,ss\"word"), Secret::new("JBSWY3DPEHPK3PXP"));
+        let file = write([
+            Written {
+                origin: &origin,
+                username: "ada",
+                password: &password,
+                one_time: Some(&key),
+            },
+            Written {
+                origin: &origin,
+                username: "bob",
+                password: &password,
+                one_time: None,
+            },
+        ]);
+        assert!(file.starts_with("name,url,username,password,note,totp\n"));
+        let rows = read(&file)?;
+        assert_eq!(rows.flavour, Flavour::Navi);
+        assert_eq!(
+            logins(&rows),
+            [
+                one("https://example.com", "ada", "pa,ss\"word"),
+                one("https://example.com", "bob", "pa,ss\"word")
+            ]
+        );
+        assert_eq!(rows.logins[0].one_time, Some(key));
+        assert_eq!(rows.logins[1].one_time, None);
         Ok(())
     }
 }

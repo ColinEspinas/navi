@@ -29,6 +29,10 @@ ruzstd = "0.8"
 # in with it: a salted hash, never the password. Also the SHA-256 of the
 # translation files.
 sha2 = "0.11"
+# The one-time codes of the logins kept on this device (RFC 6238): an HMAC
+# of SHA-1, SHA-256 or SHA-512, as the site that gave the key says.
+hmac = "0.13"
+sha1 = "0.11"
 url = "2"
 zeroize = "1"
 

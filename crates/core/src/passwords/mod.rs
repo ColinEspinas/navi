@@ -18,6 +18,7 @@ pub mod exchange;
 pub mod local;
 pub mod manager;
 pub mod one_password;
+pub mod one_time;
 pub mod origin;
 pub mod sign_in;
 

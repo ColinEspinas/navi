@@ -75,6 +75,7 @@ pub fn heard(
             let field = match role {
                 Role::Username => LoginField::Username,
                 Role::Password => LoginField::Password,
+                Role::Code => LoginField::OneTimeCode,
             };
             entered(page, browser, frame.clone(), field, place, at.origin);
         }
@@ -176,6 +177,16 @@ pub(crate) fn place_in_page(
 /// Has the frame `at` names fill its login with `login`, if its document
 /// is still of `at`'s origin.
 pub fn fill(page: PageId, at: &LoginFrame, login: Credentials) {
+    send_fill(page, at, &login.name, &login.password, "");
+}
+
+/// Has the frame `at` names write `code` in its field of one-time codes, if
+/// its document is still of `at`'s origin.
+pub fn fill_code(page: PageId, at: &LoginFrame, code: String) {
+    send_fill(page, at, "", &code, "code");
+}
+
+fn send_fill(page: PageId, at: &LoginFrame, name: &str, password: &str, kind: &str) {
     let Some(frame) = browser_of(page).and_then(|browser| {
         browser.frame_by_identifier(Some(&CefString::from(at.frame.0.as_str())))
     }) else {
@@ -190,9 +201,10 @@ pub fn fill(page: PageId, at: &LoginFrame, login: Credentials) {
         return;
     };
     if let Some(list) = message.argument_list() {
-        list.set_string(0, Some(&CefString::from(login.name.as_str())));
-        list.set_string(1, Some(&CefString::from(login.password.as_str())));
+        list.set_string(0, Some(&CefString::from(name)));
+        list.set_string(1, Some(&CefString::from(password)));
         list.set_string(2, Some(&CefString::from(at.origin.as_str())));
+        list.set_string(3, Some(&CefString::from(kind)));
     }
     frame.send_process_message(ProcessId::RENDERER, Some(&mut message));
 }

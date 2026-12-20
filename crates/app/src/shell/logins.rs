@@ -11,6 +11,11 @@
 //! manager as it is filled, and dropped once given to the page. A private
 //! tab never offers to save, and may fill. The logins on this device are
 //! always there to save to.
+//!
+//! A field that asks for a one-time code lists the logins of its origin
+//! that may have one (those on this device without a key of codes are left
+//! out), and is filled with the code of the one chosen, asked of its
+//! manager as it is filled.
 
 use super::{Shell, pages};
 use crate::{
@@ -75,6 +80,8 @@ struct Field {
     tab: TabId,
     at: LoginFrame,
     origin: LoginOrigin,
+    /// What it asks for: a one-time code, or a name or password.
+    kind: LoginField,
     /// Where it is in its page, in the units of the page's place.
     bounds: Rect,
 }
@@ -135,6 +142,7 @@ impl Shell {
             tab,
             at: at.clone(),
             origin,
+            kind: field,
             bounds,
         });
         self.logins.highlighted = None;
@@ -350,12 +358,11 @@ impl Shell {
         let Some(field) = &self.logins.field else {
             return Vec::new();
         };
-        let (offered, locked) = self
-            .browser
-            .read(cx)
-            .passwords()
-            .read(cx)
-            .offered(&field.origin);
+        let passwords = self.browser.read(cx).passwords().read(cx);
+        let (mut offered, locked) = passwords.offered(&field.origin);
+        if field.kind == LoginField::OneTimeCode {
+            offered.retain(|login| passwords.has_one_time(&login.entry) != Some(false));
+        }
         offered
             .into_iter()
             .map(Row::Login)
@@ -382,7 +389,9 @@ impl Shell {
             .iter()
             .filter(|row| matches!(row, Row::Login(login) if !login.same_site))
             .count();
-        if rows.is_empty() {
+        if rows.is_empty() && field.kind == LoginField::OneTimeCode {
+            self.tell(tab, format!("No saved one-time code for {site}"), cx);
+        } else if rows.is_empty() {
             self.tell(tab, format!("No saved password for {site}"), cx);
         } else if exact == 1 && rows.len() == 1 {
             self.fill_with(0, window, cx);
@@ -417,6 +426,26 @@ impl Shell {
             }
             Row::Login(login) => login,
         };
+        if field.kind == LoginField::OneTimeCode {
+            let code = passwords.update(cx, |passwords, cx| {
+                passwords.one_time_code(&login.entry, cx)
+            });
+            let engine = self.engine.clone();
+            cx.spawn(async move |shell, cx| match code.await {
+                Ok(code) => engine.fill_code(
+                    pages::page_of(field.tab),
+                    &field.at,
+                    code.expose().to_string(),
+                ),
+                Err(problem) => {
+                    log::warn!("a one-time code could not be filled: {problem}");
+                    let said = passwords::told(login.entry.manager, &problem);
+                    let _ = shell.update(cx, |shell, cx| shell.tell(field.tab, said, cx));
+                }
+            })
+            .detach();
+            return;
+        }
         let revealed = passwords.update(cx, |passwords, cx| passwords.reveal(&login.entry, cx));
         let engine = self.engine.clone();
         cx.spawn(async move |shell, cx| match revealed.await {

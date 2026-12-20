@@ -12,6 +12,7 @@ use super::{
     LoginOrigin, Secret,
     exchange::{self, Imported},
     manager::{Entry, Manager, ManagerId, NewLogin, Problem, Revealed},
+    one_time::OneTimeKey,
 };
 use crate::sealed::{self, Key, KeyKeeper, Opening};
 use serde::{Deserialize, Serialize};
@@ -37,6 +38,10 @@ struct Login {
     #[serde(default)]
     username: String,
     password: Secret,
+    /// The key of its one-time codes, as the user or the file gave it:
+    /// checked with [`OneTimeKey::parse`] before it is kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    one_time: Option<Secret>,
 }
 
 impl Login {
@@ -131,6 +136,7 @@ impl Local {
                         origin: row.origin,
                         username: row.username,
                         password: row.password,
+                        one_time: row.one_time,
                     });
                     imported.added += 1;
                 }
@@ -143,6 +149,81 @@ impl Local {
             anyhow::bail!("{problem}");
         }
         Ok(imported)
+    }
+
+    /// Changes the name, the password and the key of one-time codes of
+    /// `entry` together, and gives it as it is then. A key is checked
+    /// first: one Navi cannot make codes with is refused, and nothing is
+    /// changed. `None` takes the key away.
+    pub fn edit(
+        &self,
+        entry: &Entry,
+        username: &str,
+        password: &Secret,
+        one_time: Option<&Secret>,
+    ) -> Result<Entry, Problem> {
+        if password.is_empty() {
+            return Err(Problem::Refused("Enter a password.".into()));
+        }
+        let one_time = one_time.filter(|key| !key.expose().trim().is_empty());
+        if let Some(key) = one_time {
+            OneTimeKey::parse(key.expose()).map_err(|why| Problem::Refused(why.to_string()))?;
+        }
+        let mut kept = self.kept();
+        let at = self.position(&kept, entry)?;
+        let login = &mut kept.logins[at];
+        let before = (
+            std::mem::replace(&mut login.username, username.trim().to_string()),
+            std::mem::replace(&mut login.password, password.clone()),
+            std::mem::replace(
+                &mut login.one_time,
+                one_time.map(|key| Secret::new(key.expose().trim())),
+            ),
+        );
+        if let Err(problem) = self.write(&kept) {
+            let login = &mut kept.logins[at];
+            (login.username, login.password, login.one_time) = before;
+            return Err(problem);
+        }
+        Ok(kept.logins[at].entry())
+    }
+
+    /// Whether `entry` has a key of one-time codes.
+    pub fn has_one_time(&self, entry: &Entry) -> bool {
+        self.kept()
+            .logins
+            .iter()
+            .any(|login| login.id == entry.id && login.one_time.is_some())
+    }
+
+    /// The key of one-time codes of `entry`, as it was given: shown to the
+    /// user who changes it.
+    pub fn one_time_key(&self, entry: &Entry) -> Option<Secret> {
+        let kept = self.kept();
+        let login = kept.logins.iter().find(|login| login.id == entry.id)?;
+        login.one_time.clone()
+    }
+
+    /// Every login on this device, as a file other browsers and password
+    /// managers import: see [`exchange::write`]. It holds the passwords in
+    /// the clear.
+    pub fn export(&self) -> zeroize::Zeroizing<String> {
+        let kept = self.kept();
+        let mut logins: Vec<&Login> = kept.logins.iter().collect();
+        logins.sort_by_key(|login| (login.origin.site(), login.username.to_lowercase()));
+        exchange::write(logins.into_iter().map(|login| exchange::Written {
+            origin: &login.origin,
+            username: &login.username,
+            password: &login.password,
+            one_time: login.one_time.as_ref(),
+        }))
+    }
+
+    fn position(&self, kept: &Kept, entry: &Entry) -> Result<usize, Problem> {
+        kept.logins
+            .iter()
+            .position(|login| login.id == entry.id)
+            .ok_or_else(|| Problem::Refused("This login is no longer on this device.".into()))
     }
 
     /// The origins older versions were told never to offer saving on.
@@ -224,10 +305,13 @@ impl Manager for Local {
         })
     }
 
-    fn one_time_code(&self, _entry: &Entry) -> Result<Secret, Problem> {
-        Err(Problem::Refused(
-            "No one-time codes are kept on this device.".into(),
-        ))
+    fn one_time_code(&self, entry: &Entry) -> Result<Secret, Problem> {
+        let key = self
+            .one_time_key(entry)
+            .ok_or_else(|| Problem::Refused("This login has no one-time code.".into()))?;
+        let key =
+            OneTimeKey::parse(key.expose()).map_err(|why| Problem::Failed(why.to_string()))?;
+        Ok(key.code_now().0)
     }
 
     fn create(&self, login: &NewLogin) -> Result<Entry, Problem> {
@@ -237,6 +321,7 @@ impl Manager for Local {
             origin: login.origin.clone(),
             username: login.username.clone(),
             password: login.password.clone(),
+            one_time: None,
         });
         if let Err(problem) = self.write(&kept) {
             kept.logins.pop();
@@ -247,11 +332,7 @@ impl Manager for Local {
 
     fn set_password(&self, entry: &Entry, password: &Secret) -> Result<(), Problem> {
         let mut kept = self.kept();
-        let at = kept
-            .logins
-            .iter()
-            .position(|login| login.id == entry.id)
-            .ok_or_else(|| Problem::Refused("This login is no longer on this device.".into()))?;
+        let at = self.position(&kept, entry)?;
         let before = std::mem::replace(&mut kept.logins[at].password, password.clone());
         if let Err(problem) = self.write(&kept) {
             kept.logins[at].password = before;
@@ -393,5 +474,89 @@ mod tests {
             Err(Problem::Refused(_))
         ));
         assert!(local.list().expect("listed").is_empty());
+    }
+
+    #[test]
+    fn a_login_is_changed_whole_with_its_key_of_codes() {
+        let keeper = MemoryKeeper::default();
+        let folder = tempfile::tempdir().expect("a folder");
+        let path = folder.path().join(FILE);
+        let (local, _) = Local::open(&path, &keeper);
+        let entry = local.create(&login("ada", "old")).expect("saved");
+        assert!(!local.has_one_time(&entry));
+        assert!(local.one_time_code(&entry).is_err());
+
+        // A key Navi cannot use changes nothing.
+        let refused = local.edit(
+            &entry,
+            "ada",
+            &Secret::new("new"),
+            Some(&Secret::new("no key!")),
+        );
+        assert!(matches!(refused, Err(Problem::Refused(_))));
+        assert_eq!(
+            local.reveal(&entry).expect("revealed").password.expose(),
+            "old"
+        );
+
+        let key = Secret::new(" JBSWY3DPEHPK3PXP ");
+        let edited = local
+            .edit(&entry, " ada@example.com ", &Secret::new("new"), Some(&key))
+            .expect("edited");
+        assert_eq!(edited.username, "ada@example.com");
+        assert!(local.has_one_time(&entry));
+        assert_eq!(
+            local.one_time_code(&entry).expect("a code").expose().len(),
+            6
+        );
+
+        // Read again from the file, it is as it was left.
+        let (again, _) = Local::open(&path, &keeper);
+        let revealed = again.reveal(&entry).expect("revealed");
+        assert_eq!(
+            (revealed.username.as_str(), revealed.password.expose()),
+            ("ada@example.com", "new")
+        );
+        assert_eq!(
+            again.one_time_key(&entry).expect("a key").expose(),
+            "JBSWY3DPEHPK3PXP"
+        );
+
+        // An empty key takes it away.
+        again
+            .edit(&entry, "ada", &Secret::new("new"), Some(&Secret::new(" ")))
+            .expect("edited");
+        assert!(!again.has_one_time(&entry));
+    }
+
+    #[test]
+    fn the_logins_exported_are_imported_again_whole() {
+        let keeper = MemoryKeeper::default();
+        let folder = tempfile::tempdir().expect("a folder");
+        let (local, _) = Local::open(&folder.path().join(FILE), &keeper);
+        let entry = local.create(&login("ada", "pw")).expect("saved");
+        local
+            .edit(
+                &entry,
+                "ada",
+                &Secret::new("pw"),
+                Some(&Secret::new("JBSWY3DPEHPK3PXP")),
+            )
+            .expect("edited");
+        local.create(&login("bob", "other")).expect("saved");
+        let file = local.export();
+
+        let elsewhere = tempfile::tempdir().expect("a folder");
+        let (other, _) = Local::open(&elsewhere.path().join(FILE), &MemoryKeeper::default());
+        let imported = other.import(&file).expect("imported");
+        assert_eq!(imported.added, 2);
+        assert_eq!(imported.flavour, exchange::Flavour::Navi);
+        let ada = other
+            .list()
+            .expect("listed")
+            .into_iter()
+            .find(|entry| entry.username == "ada")
+            .expect("ada");
+        assert!(other.has_one_time(&ada));
     }
 }

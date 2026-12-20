@@ -146,6 +146,7 @@ pub enum Op {
     Print(PageId),
     Download(PageId, String),
     FillLogin(PageId, LoginFrame, Credentials),
+    FillCode(PageId, LoginFrame, String),
     FillForm(PageId, LoginFrame, Vec<FormFill>),
     /// A call of the developer tools protocol the application makes.
     CallDevTools {
@@ -1571,6 +1572,7 @@ fn carry_out(op: Op) {
             }
         }
         Op::FillLogin(page, at, login) => login_forms::fill(page, &at, login),
+        Op::FillCode(page, at, code) => login_forms::fill_code(page, &at, code),
         Op::FillForm(page, at, fills) => autofill_forms::fill(page, &at, &fills),
         Op::CallDevTools {
             page,

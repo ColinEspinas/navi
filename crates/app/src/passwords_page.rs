@@ -4,7 +4,14 @@
 //! password and the sites it never offers for, and the logins older
 //! versions kept, to move into a manager.
 //!
-//! The page shows no password and changes none: that is the manager's.
+//! The logins kept on this device are the browser's own: the page opens
+//! one to see and change its name, its password and the key of its
+//! one-time codes, shows the code of the moment, imports logins from the
+//! file another browser exported, and exports them all to a file of the
+//! same kind, after saying what that file is.
+//!
+//! The page shows no password of a manager and changes none: that is the
+//! manager's.
 //! Opening the page asks nothing of 1Password, whose app would ask the user
 //! to approve the browser: the user unlocks it with a button. Connecting a
 //! manager, signing in to it and unlocking it happen in a dialog (see
@@ -24,8 +31,9 @@ use crate::{
 use browser_core::{
     Settings,
     passwords::{
-        LoginOrigin,
+        LoginOrigin, Secret,
         manager::{Entry, ManagerId, Problem},
+        one_time::OneTimeKey,
     },
 };
 use connecting::{Connecting, ConnectingEvent};
@@ -47,11 +55,16 @@ const SITE_ICON: f32 = 16.;
 /// The most logins the list shows at once: a search finds the rest.
 const SHOWN_AT_MOST: usize = 200;
 
-/// A login on this device, open to see and change its password.
+/// A login on this device, open to see and change.
 struct Editing {
     entry: Entry,
-    username: String,
+    username: Entity<TextField>,
     password: Entity<TextField>,
+    /// The key of its one-time codes, as the site gave it; empty for none.
+    one_time: Entity<TextField>,
+    /// The key it has now, to show its code: the one typed counts once
+    /// saved.
+    key: Option<OneTimeKey>,
     /// Whether the password is shown rather than hidden.
     shown: bool,
     /// Why the last change was not saved.
@@ -69,6 +82,9 @@ enum Confirm {
     DeleteCopies,
     /// Deleting a login kept on this device.
     DeleteLogin(Entry),
+    /// Writing every login on this device, passwords in the clear, to a
+    /// file.
+    Export,
 }
 
 pub struct PasswordsPage {
@@ -212,20 +228,65 @@ impl PasswordsPage {
                     field.set_text(revealed.password.expose().to_string(), cx);
                     field
                 });
+                let username = cx.new(|cx| {
+                    let mut field = TextField::new(window, cx).placeholder("No username");
+                    field.set_text(revealed.username.clone(), cx);
+                    field
+                });
+                let kept_key = view.passwords.read(cx).one_time_key(&entry);
+                let one_time = cx.new(|cx| {
+                    let mut field = TextField::new(window, cx)
+                        .placeholder("Key from the site's two-step sign-in")
+                        .masked(true);
+                    if let Some(key) = &kept_key {
+                        field.set_text(key.expose().to_string(), cx);
+                    }
+                    field
+                });
                 view.editing = Some(Editing {
+                    key: kept_key.and_then(|key| OneTimeKey::parse(key.expose()).ok()),
                     entry,
-                    username: revealed.username,
+                    username,
                     password,
+                    one_time,
                     shown: false,
                     problem: None,
                 });
+                view.tick_codes(window, cx);
                 cx.notify();
             });
         })
         .detach();
     }
 
-    /// Saves the password typed in the login open.
+    /// Draws the login open again each second while it has a key of
+    /// one-time codes: its code changes, and says how long it lasts.
+    fn tick_codes(&self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |view, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(1))
+                    .await;
+                let going = view.update(cx, |view, cx| {
+                    let ticking = view
+                        .editing
+                        .as_ref()
+                        .is_some_and(|editing| editing.key.is_some());
+                    if ticking {
+                        cx.notify();
+                    }
+                    view.editing.is_some()
+                });
+                if !matches!(going, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Saves the name, the password and the key of codes typed in the
+    /// login open.
     fn save_edit(&mut self, cx: &mut Context<Self>) {
         let Some(editing) = self.editing.as_mut() else {
             return;
@@ -236,15 +297,25 @@ impl PasswordsPage {
             cx.notify();
             return;
         }
+        let username = editing.username.read(cx).text().to_string();
+        let one_time = editing.one_time.read(cx).text().trim().to_string();
+        if !one_time.is_empty()
+            && let Err(why) = OneTimeKey::parse(&one_time)
+        {
+            editing.problem = Some(why.to_string());
+            cx.notify();
+            return;
+        }
         let entry = editing.entry.clone();
         let saving = self.passwords.update(cx, |passwords, cx| {
-            passwords.update(&entry, browser_core::passwords::Secret::new(password), cx)
+            let one_time = (!one_time.is_empty()).then(|| Secret::new(one_time));
+            passwords.edit_local(&entry, username, Secret::new(password), one_time, cx)
         });
         cx.spawn(async move |view, cx| {
             let saved = saving.await;
             let _ = view.update(cx, |view, cx| {
                 match saved {
-                    Ok(()) => view.editing = None,
+                    Ok(_) => view.editing = None,
                     Err(problem) => {
                         if let Some(editing) = view.editing.as_mut() {
                             editing.problem = Some(passwords::told(ManagerId::Local, &problem));
@@ -276,11 +347,6 @@ impl PasswordsPage {
                 .gap(px(tokens::SPACE_3))
                 .min_h(px(32.))
         };
-        let username = if editing.username.is_empty() {
-            div().text_color(colors.ink_3).child("No username")
-        } else {
-            div().text_color(colors.ink).child(editing.username.clone())
-        };
         let shown = editing.shown;
         let show = small_button("show-password", if shown { "Hide" } else { "Show" })
             .variant(ButtonVariant::Ghost)
@@ -290,20 +356,60 @@ impl PasswordsPage {
                     editing
                         .password
                         .update(cx, |field, cx| field.set_masked(shown, cx));
+                    editing
+                        .one_time
+                        .update(cx, |field, cx| field.set_masked(shown, cx));
                 }
                 cx.notify();
             }));
+        // The code of the moment, in two groups as authenticators show it,
+        // and the seconds it lasts.
+        let code = editing.key.as_ref().map(|key| {
+            let (code, left) = key.code_now();
+            let digits = code.expose();
+            let half = digits.len() / 2;
+            let grouped = format!("{} {}", &digits[..half], &digits[half..]);
+            let copied = code.expose().to_string();
+            row()
+                .child(label("Code"))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .items_baseline()
+                        .gap(px(tokens::SPACE_2))
+                        .child(
+                            div()
+                                .text_color(colors.ink)
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(grouped),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(tokens::TEXT_SM))
+                                .text_color(colors.ink_3)
+                                .child(format!("{left} s")),
+                        ),
+                )
+                .child(
+                    small_button("copy-code", "Copy")
+                        .variant(ButtonVariant::Ghost)
+                        .on_click(move |_, _, cx| {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(copied.clone()))
+                        }),
+                )
+        });
         let entry = editing.entry.clone();
         Card::new()
             .title(editing.entry.site())
             .child(
                 CardBody::new().child(
                     row().child(label("Username")).child(
-                        username
+                        div()
                             .flex_1()
                             .min_w_0()
-                            .truncate()
-                            .text_size(px(tokens::TEXT_SM)),
+                            .child(InputGroup::new("login-username", editing.username.clone())),
                     ),
                 ),
             )
@@ -320,6 +426,17 @@ impl PasswordsPage {
                         .child(show),
                 ),
             )
+            .child(
+                CardBody::new().divided(true).child(
+                    row().child(label("One-time code")).child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(InputGroup::new("login-one-time", editing.one_time.clone())),
+                    ),
+                ),
+            )
+            .children(code.map(|code| CardBody::new().divided(true).child(code)))
             .children(editing.problem.clone().map(|problem| {
                 CardBody::new().divided(true).child(
                     div()
@@ -479,11 +596,22 @@ impl PasswordsPage {
                     )
                 }),
                 None,
-                Some(
-                    small_button("import-logins", "Import…")
-                        .on_click(Self::on(view, |view, _, cx| view.import(cx)))
-                        .into_any_element(),
-                ),
+                Some(controls(
+                    Some(
+                        small_button("import-logins", "Import…")
+                            .on_click(Self::on(view, |view, _, cx| view.import(cx)))
+                            .into_any_element(),
+                    ),
+                    div().children((!side.entries.is_empty()).then(|| {
+                        small_button("export-logins", "Export…").on_click(Self::on(
+                            view,
+                            |view, _, cx| {
+                                view.confirming = Some(Confirm::Export);
+                                cx.notify();
+                            },
+                        ))
+                    })),
+                )),
             ),
             State::Problem(problem) => (
                 "Encrypted on this computer".to_string(),
@@ -544,6 +672,61 @@ impl PasswordsPage {
                     }
                 }
                 Err(error) => format!("Couldn't read {}: {error}", path.display()),
+            };
+            let _ = view.update(cx, |view, cx| {
+                view.imported = Some(said);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Asks where to write every login on this device, and writes them
+    /// there, in the file other browsers and password managers import.
+    fn export(&mut self, cx: &mut Context<Self>) {
+        let Some(suggested) = self
+            .browser
+            .upgrade()
+            .map(|browser| browser.read(cx).place_saved_file("Passwords.csv"))
+        else {
+            return;
+        };
+        let folder = suggested
+            .parent()
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_default();
+        let name = suggested
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned());
+        let chosen = cx.prompt_for_new_path(&folder, name.as_deref());
+        cx.spawn(async move |view, cx| {
+            let Ok(Ok(Some(path))) = chosen.await else {
+                return;
+            };
+            let Ok(Some(file)) = view.update(cx, |view, cx| view.passwords.read(cx).export_local())
+            else {
+                return;
+            };
+            let count = file.lines().count().saturating_sub(1);
+            let written = cx
+                .background_executor()
+                .spawn({
+                    let path = path.clone();
+                    async move { write_private(&path, file.as_bytes()) }
+                })
+                .await;
+            let said = match written {
+                Ok(()) => format!(
+                    "Exported {} to {}. Delete the file once you're done: anyone can read it.",
+                    logins(count),
+                    path.file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_default()
+                ),
+                Err(error) => {
+                    log::error!("the logins on this device were not exported: {error}");
+                    format!("Couldn't export: {error}")
+                }
             };
             let _ = view.update(cx, |view, cx| {
                 view.imported = Some(said);
@@ -780,6 +963,13 @@ impl PasswordsPage {
                 "It's deleted from this computer. You can't undo this.",
                 "Delete",
             ),
+            Some(Confirm::Export) => (
+                "Export your passwords?",
+                "The file holds every password on this device, not encrypted: \
+                 anyone who can open it can read them. Delete it once you've \
+                 imported it elsewhere.",
+                "Export…",
+            ),
             None => ("", "", "Delete"),
         };
         let confirm = {
@@ -795,6 +985,7 @@ impl PasswordsPage {
                             view.passwords
                                 .update(cx, |passwords, cx| passwords.delete_local(&entry, cx));
                         }
+                        Some(Confirm::Export) => view.export(cx),
                         None => {}
                     }
                     cx.notify();
@@ -886,6 +1077,18 @@ fn controls(action: Option<AnyElement>, last: impl IntoElement) -> AnyElement {
         .children(action)
         .child(last)
         .into_any_element()
+}
+
+/// Writes `bytes` to `path` whole, readable by the user alone where the
+/// system has such a thing.
+fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(path)?;
+    std::io::Write::write_all(&mut file, bytes)?;
+    file.sync_all()
 }
 
 /// `count` logins, in words.

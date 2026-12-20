@@ -88,6 +88,10 @@
 
   // Words that make a field of text the name a login is for.
   const NAMED = /user|login|email|e-mail|account|identifier|phone/i;
+  // What a field for a one-time code is named, and what a field so named
+  // may be that is not one.
+  const CODE = /one[-_ ]?time|\botp\b|totp|2fa|mfa|two[-_ ]?(factor|step)|verif|auth(entication|enticator)?[-_ ]?code|security[-_ ]?code|passcode|\btoken\b|\bcode\b/i;
+  const NOT_CODE = /card|cvc|cvv|csc|postal|zip|promo|coupon|voucher|discount|gift|country|area|captcha|invite|referr/i;
   const LONGEST = 1024;
 
   const tell = (kind, what) => {
@@ -148,8 +152,41 @@
       && passwords.every((field) => autocomplete(field) === 'new-password') };
   };
 
-  // What `input` is in its login: its name, its password, or neither.
+  // Whether `input` asks for a one-time code: it says so
+  // (`autocomplete="one-time-code"`), or reads as one and stands alone,
+  // with no password beside it. A code in boxes of one digit each is one
+  // field to the browser: see `boxesOf`.
+  const isCode = (input) => {
+    if (!isInput(input)) return false;
+    const type = typeOf(input);
+    if (!['text', 'tel', 'number', '', 'password'].includes(type)) return false;
+    if (autocomplete(input).includes('one-time-code')) return true;
+    if (type === 'password') return false;
+    const label = ['name', 'id', 'placeholder', 'aria-label']
+      .map((name) => apply(attribute, input, [name]) || '')
+      .join(' ');
+    if (NOT_CODE.test(label) || !CODE.test(label)) return false;
+    return !fieldsWith(input).some(isPassword);
+  };
+
+  // The boxes a code is written in from `input`: the field alone, or, when
+  // it takes a single character, it and the fields of one character that
+  // follow it, one digit each.
+  const boxesOf = (input) => {
+    if (apply(attribute, input, ['maxlength']) !== '1') return [input];
+    const fields = fieldsWith(input);
+    const boxes = [];
+    for (let i = fields.indexOf(input); i >= 0 && i < fields.length; i += 1) {
+      if (apply(attribute, fields[i], ['maxlength']) !== '1') break;
+      boxes.push(fields[i]);
+    }
+    return boxes;
+  };
+
+  // What `input` is in its login: its name, its password, a one-time code,
+  // or none of them.
   const roleOf = (input) => {
+    if (isCode(input)) return 'code';
     const login = loginOf(input);
     if (!login || login.fresh) return null;
     if (input === login.password) return 'password';
@@ -314,11 +351,23 @@
 
   return {
     // Fills the login the user was last in with what the browser gives,
-    // when this document is still of the origin it was chosen for.
-    fill(username, password, origin) {
+    // when this document is still of the origin it was chosen for: its
+    // name and password, or, when `kind` is `code`, the one-time code
+    // given as the password, in the field of codes the user was in.
+    fill(username, password, origin, kind) {
       if (window.location.origin !== origin) return false;
       const field = focused && apply(connected, focused, []) ? focused : doc.activeElement;
       if (!isInput(field) || !apply(contains, doc, [field])) return false;
+      if (kind === 'code') {
+        if (!isCode(field)) return false;
+        const boxes = boxesOf(field);
+        if (boxes.length === 1) {
+          write(field, password);
+        } else {
+          boxes.slice(0, password.length).forEach((box, at) => write(box, password[at]));
+        }
+        return true;
+      }
       const login = loginOf(field);
       if (!login) return false;
       if (login.username && username) write(login.username, username);
