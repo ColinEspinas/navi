@@ -21,6 +21,11 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
+  # What is shipped is optimised as one whole program: smaller and quicker,
+  # and several times longer to build, so for a version tag only. The other
+  # builds have a release build's own settings (see Cargo.toml).
+  CARGO_PROFILE_RELEASE_LTO: ${{ startsWith(github.ref, 'refs/tags/v') && 'fat' || 'false' }}
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ startsWith(github.ref, 'refs/tags/v') && '1' || '16' }}
   # Where the CEF download is kept, as mise.toml has it for a developer.
   CEF_PATH: ${{ github.workspace }}/.cef
 

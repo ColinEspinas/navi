@@ -81,11 +81,15 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 opt-level = 2
 
-# What is shipped: the whole program optimised as one, which makes it
-# smaller and quicker at the price of a longer build. The names of functions
-# are kept (`strip` takes the debugging tables only), for a panic's trace
-# to be read.
+# The names of functions are kept (`strip` takes the debugging tables only),
+# for a panic's trace to be read.
+#
+# What is shipped is optimised as one whole program on top of this, which
+# makes it smaller (43.6 MB to 32.1 MB on macOS) and quicker at the price of
+# a build several times longer: the build pipeline turns that on for a
+# version tag only (`CARGO_PROFILE_RELEASE_LTO` and
+# `CARGO_PROFILE_RELEASE_CODEGEN_UNITS` in .github/workflows/build.yml).
+# To build so by hand:
+#   CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 cargo build --release
 [profile.release]
-lto = "fat"
-codegen-units = 1
 strip = "debuginfo"
