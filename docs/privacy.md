@@ -61,7 +61,7 @@ function that cleans an address.
   and Chromium's own password manager off (`credentials_enable_service`,
   `credentials_enable_autosignin` and its leak check): it never saves,
   fills or signs in, and its `Login Data` file stays empty, the logins
-  being the user's password manager's; third-party cookies refused, WebRTC limited to the route the page itself
+  being Navi's own or the user's password manager's; third-party cookies refused, WebRTC limited to the route the page itself
   takes, no prediction (no DNS lookup, connection, fetch or rendering ahead
   of the user), and sites that declare one owner kept apart. Chromium's own
   traffic was already off: sync, updates of its parts, the pings of links,
@@ -337,10 +337,17 @@ What is not covered, and what it costs:
   the system is set to. **Settings → General → Updates** turns it off; a
   build made by hand, or one whose installer sets `NAVI_NO_UPDATE`, never
   asks.
-- Passwords: Navi keeps none. They are the user's password manager's,
-  1Password or Bitwarden, reached through its command-line tool, and each
+- Passwords: kept on this device, or in the user's password manager. On
+  this device they are in one file of the profile, `passwords.vault`,
+  sealed with XChaCha20-Poly1305 under a key of 256 random bits the system
+  keeps (Credential Manager, keychain), never sent anywhere; so are the
+  keys of their one-time codes, whose codes are made on the device. An
+  export writes them in the clear, to a file the user chose after being
+  told so. A manager, 1Password or Bitwarden, is reached through its
+  command-line tool, and each
   is asked only for what the user does: listing the logins of the web,
-  without passwords; the one password filled; a login saved. Secrets go to
+  without passwords; the one password or one-time code filled; a login
+  saved. Secrets go to
   the tool on its input or in its environment, never among its arguments,
   which other programs of the computer can read. Bitwarden's session key is
   kept in memory until the user locks it or quits; 1Password's app decides
@@ -446,10 +453,10 @@ A profile named with `BROWSER_PROFILE`, for trying things without touching
 the user's own, never asks the system to keep a key. The keys the user's
 own profile has the system keep (Windows Credential Manager, the macOS
 keychain) are kept in the profile's `keys` folder, in files readable by the
-user's account only: the key of the addresses and cards and the Claude API
-key. Chromium keeps a fixed key of its own for the cookies and site data
-it seals (its mock keychain on macOS, its basic store on Linux). On macOS
-the keychain knows a program by its signature, and a build made for trying
-is a new program each time it is built: it would ask the user for every
-key, every time. Anyone who can read the profile's folder can read what it
+user's account only: the key of the logins on this device, that of the
+addresses and cards, and the Claude API key. Chromium keeps a fixed key of
+its own for the cookies and site data it seals (its mock keychain on
+macOS, its basic store on Linux). On macOS the keychain knows a program by
+its signature, and a build made for trying is a new program each time it is
+built: it would ask the user for every key, every time. Anyone who can read the profile's folder can read what it
 holds, so a profile for trying is for trying, not for anything to keep.

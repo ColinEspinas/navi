@@ -941,10 +941,11 @@ version see the [README](../README.md); for how it is built, see
 
 ## Passwords
 
-Navi keeps no password. The user's password manager does: 1Password or
-Bitwarden, or both, connected on the Passwords page (`about:passwords`,
-the command "Passwords") and reached through the tool each publishes for
-the command line, `op` and `bw`. Connect and Unlock open a dialog that
+Logins are kept in three places, each a row of the Passwords page
+(`about:passwords`, the command "Passwords"): on this device, encrypted in
+the profile, always there; and in the user's password manager, 1Password or
+Bitwarden, or both, connected there and reached through the tool each
+publishes for the command line, `op` and `bw`. Connect and Unlock open a dialog that
 asks for what the manager needs, then for a code when the manager asks for
 one: nothing goes through a terminal. The settings change only once the
 user is signed in. The dialog closes with Escape, Cancel or its close
@@ -982,6 +983,41 @@ and Navi's own is used.
   to the tool on its input. An account with several two-step methods is
   not supported yet: the dialog says so. Logins that ask for the master
   password again are left out.
+- On this device: `passwords.vault` in the profile, the logins as JSON
+  sealed with XChaCha20-Poly1305 under a key of 256 random bits that the
+  system keeps (the Credential Manager of the user's account on Windows,
+  their keychain on macOS, under "Navi password store" and the profile's
+  folder). The file is written whole, in one step, at each change. One that
+  cannot be decrypted is set aside beside it (`passwords.vault.unreadable-…`),
+  never overwritten, and the page offers to delete those copies. The file
+  older versions kept is this one: its logins are there. A login opens on
+  the page to see and change its name, its password and the key of its
+  one-time codes, and is deleted after asking.
+- Importing: "Import…" reads the file another browser or password manager
+  exports (a table of comma-separated values: Chrome and the browsers made
+  from Chromium, Firefox, Safari, Bitwarden, 1Password, Proton Pass) and
+  adds its logins to this device, with their keys of one-time codes where
+  the file has them (`login_totp`, `otpauth`, `totp`). A login saved
+  already under the same name for the same origin is left as it is. The
+  page says what was added, and to delete the file.
+- Exporting: "Export…" says first that the file holds every password on
+  this device in the clear, then asks where to write it (`Passwords.csv`
+  in the downloads folder by default), readable by the user alone on
+  macOS. Its columns are Chrome's (`name`, `url`, `username`, `password`,
+  `note`), which every other browser and password manager imports, then
+  `totp`; Navi reads it back whole.
+- One-time codes: a login on this device may hold the key a site gives to
+  turn on two-step sign-in, as text in base 32 or as an `otpauth://totp/`
+  address (SHA-1, SHA-256 or SHA-512, 6 to 8 digits, any period); codes
+  counted by use (HOTP) and Steam's are not supported. The page shows the
+  code of the moment and the seconds left, to copy. When the user goes into
+  a field that asks for a code (`autocomplete="one-time-code"`, or a field
+  named like one, with no password in its form, and not a card's), the
+  list under it offers the logins of its origin that may have a code; the
+  one chosen has its code made, or asked of its manager (`op item get
+  --otp`, `bw get totp`), and written in the field as typing would, or one
+  digit a box in a row of boxes of one character. "Fill password" does the
+  same in such a field.
 - What Navi keeps in memory is what each manager lists without passwords:
   ids, titles, names and addresses. The password of a login is asked for as
   it is filled, given to the page, and dropped. Secrets go to the tools on
@@ -1012,8 +1048,10 @@ and Navi's own is used.
   origin, Navi asks it for the password, compares, and offers to update the
   login when it changed. A login Navi just filled is never offered again.
   1Password items with a passkey are not updated: the user is told to
-  update them in 1Password, as its tool would drop the passkey. With no
-  manager connected, nothing is offered. "Never for this site" is kept in
+  update them in 1Password, as its tool would drop the passkey. The prompt
+  saves on this device when no manager is connected, and offers the places
+  in a row of their own when one is, the place last chosen first (kept in
+  `settings.json` as `save-to`). "Never for this site" is kept in
   `settings.json` (the origin alone) and listed on the Passwords page. A
   private tab or window never offers to save, and may fill. Turning off
   "Offer to save passwords" stops the prompt.
@@ -1021,17 +1059,10 @@ and Navi's own is used.
   installed, with the steps to set it up; locked; the number of logins),
   connects and disconnects them, and lists the logins with their site,
   name and manager. Choosing one opens it in the manager: 1Password's
-  link (`start.1password.com/open/i`), Bitwarden's web vault. Navi shows,
-  copies and edits no password itself.
-- Logins kept by older versions of Navi (`passwords.vault` in the profile,
-  encrypted under a key the Credential Manager or the keychain kept): the
-  Passwords page offers to move them to a connected manager, tagged "Navi"
-  in 1Password, skipping those the manager already has with the same
-  password. Once every one is there, the file and its key are deleted; until
-  then the file is only read. "Delete without moving" deletes them after
-  asking. Unreadable copies older versions set aside
-  (`passwords.vault.unreadable-…`) are deleted after asking. The sites
-  never saved on move to `settings.json`.
+  link (`start.1password.com/open/i`), Bitwarden's web vault; a login on
+  this device opens on the page. Navi shows and changes no password a
+  manager keeps. The sites older versions were told never to save on are
+  read from the file on this device and kept in `settings.json`.
 - Chromium's own password manager is off: it never offers to save, fill or
   sign in by itself, and its `Login Data` file stays empty.
 - No mod can reach the passwords. An extension of a password manager can
