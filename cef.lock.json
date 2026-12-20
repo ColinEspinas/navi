@@ -2,8 +2,8 @@
   "version": "158.0.7",
   "archives": {
     "macos-arm64": {
-      "url": "https://github.com/ColinEspinas/cef/releases/download/navi-158.0.7-macos.2/navi-cef-158.0.7-macos-arm64.tar.bz2",
-      "sha256": "194ded3ff3e21c1f263a6e1a5a1c957684c6a64040cd1210c575abb16b6f7dfd"
+      "url": "https://github.com/ColinEspinas/cef/releases/download/navi-158.0.7-3/navi-cef-158.0.7-macos-arm64.tar.bz2",
+      "sha256": "2ed379fbbd91b107829d27fe73e96caee0191c8849328d6c48afc081ab8e5bb3"
     }
   }
 }
