@@ -80,3 +80,12 @@ debug = "line-tables-only"
 # build of them makes the UI stutter. The workspace's own crates stay quick to rebuild.
 [profile.dev.package."*"]
 opt-level = 2
+
+# What is shipped: the whole program optimised as one, which makes it
+# smaller and quicker at the price of a longer build. The names of functions
+# are kept (`strip` takes the debugging tables only), for a panic's trace
+# to be read.
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = "debuginfo"
