@@ -47,11 +47,16 @@ jobs:
         with:
           # A build that got as far as a later step is worth keeping.
           cache-on-failure: true
+      # The CEF the build takes: ours where cef.lock.json names one for
+      # the system, as scripts/fetch-cef.py says, and else the one the
+      # `cef` crate downloads. See ADR 0006.
       - name: Keep the CEF download
         uses: actions/cache@v4
         with:
           path: .cef
-          key: cef-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+          key: cef-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'cef.lock.json', 'scripts/fetch-cef.py') }}
+      - name: Fetch our CEF
+        run: python scripts/fetch-cef.py
       - name: Build
         run: cargo build --release --workspace
       # A version tag goes on a commit master has built and tested on both
@@ -109,15 +114,16 @@ jobs:
         with:
           # A build that got as far as a later step is worth keeping.
           cache-on-failure: true
-      # On a Mac the build is given the CEF we patch, not the one the `cef`
-      # crate would download: see scripts/fetch-cef-macos.sh and ADR 0006.
-      - name: Keep the patched CEF
+      # On a Mac the build is given the CEF we build, not the one the `cef`
+      # crate would download: see cef.lock.json, scripts/fetch-cef.py and
+      # ADR 0006.
+      - name: Keep the CEF download
         uses: actions/cache@v4
         with:
           path: .cef
-          key: cef-patched-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'scripts/fetch-cef-macos.sh') }}
-      - name: Fetch the patched CEF
-        run: sh scripts/fetch-cef-macos.sh
+          key: cef-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'cef.lock.json', 'scripts/fetch-cef.py') }}
+      - name: Fetch our CEF
+        run: python3 scripts/fetch-cef.py
       - name: Build
         run: cargo build --release --workspace
       # A version tag goes on a commit master has built and tested on both

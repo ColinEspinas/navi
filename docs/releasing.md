@@ -22,22 +22,32 @@ Navi on Windows and macOS, refuses a tag that is not the version in
 | `navi-release.json` | The manifest the browsers read: the version, and each package's address, size and SHA-256. |
 | `navi-release.json.sig` | Its Ed25519 signature. |
 
-## The CEF of the Mac
+## Our CEF
 
-On a Mac Navi is built with a CEF we patch (see
-[ADR 0006](adr/0006-own-cef-build-for-extensions-on-macos.md)), which the
-build pipeline takes from a release of our fork of CEF:
-`scripts/fetch-cef-macos.sh` names the archive and its SHA-256. To change
-it:
+Navi is built with a CEF we build ourselves (see
+[ADR 0006](adr/0006-own-cef-build-for-extensions-on-macos.md)): on a Mac
+today, and on Windows once its archive is made. `cef.lock.json`, at the top
+of the repository, names the CEF version the `cef` crate is for and, for
+each system, the archive of a release of our fork of CEF and its SHA-256.
+`scripts/fetch-cef.py` puts the archive of the system it runs on where the
+build looks for CEF, and the build pipeline runs it before building. A
+system the file names no archive for is built with CEF as it is published.
 
-1. Build CEF from the fork's branch on a Mac (`~/cef/build-cef.sh`), with
-   the arguments ADR 0006 lists ("How our CEF is built"), and lay it out as
-   the build expects it (`<version>/cef_macos_aarch64`).
-2. Pack that folder (`tar -cjf navi-cef-<version>-macos-arm64.tar.bz2 -C
-   <folder> .`) and publish it as a release of the fork.
-3. Set `url` and `sha256` in `scripts/fetch-cef-macos.sh`, commit and push.
+To build with it on your own machine, run `python3 scripts/fetch-cef.py`
+once, and again when `cef.lock.json` changes.
 
-Windows is built with CEF as it is published.
+How our CEF is built, changed and kept up with Chromium is in the fork, on
+the branch for the CEF version, in
+[`navi/README.md`](https://github.com/ColinEspinas/cef/blob/navi-8127/navi/README.md).
+In short, on the machine that builds:
+
+1. `python3 navi/build.py all` builds CEF with what `navi/recipe.json`
+   says and packs it.
+2. `python3 navi/build.py publish navi-<CEF version>-<n>` uploads the
+   archive to a release of the fork, and ends with the lines for
+   `cef.lock.json`.
+3. Put them in `cef.lock.json`, commit and push: the pipeline builds and
+   tests Navi with it.
 
 ## What's new
 

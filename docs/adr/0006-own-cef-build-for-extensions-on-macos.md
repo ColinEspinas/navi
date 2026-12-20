@@ -112,7 +112,7 @@ CEF kept as the layer over Chromium.
    the official download; build machines are the user's Windows PC and
    MacBook, as self-hosted runners. Since 2026-12-20 the macOS job does:
    it takes the archive of a release of the fork
-   (`scripts/fetch-cef-macos.sh`, see `docs/releasing.md`). That first
+   (`cef.lock.json` and `scripts/fetch-cef.py`, see `docs/releasing.md`). That first
    archive was built on the MacBook by hand, without PGO. The second, of
    the same day, is built as what is shipped is to be: see "How our CEF is
    built" below. Windows still takes CEF as published, and is to change
@@ -123,8 +123,11 @@ CEF kept as the layer over Chromium.
 ## How our CEF is built
 
 Decided on 2026-12-20, after a look at what Helium, Ardia, ungoogled
-Chromium, Thorium and Cromite build with. The arguments given to GN, in
-`~/cef/build-cef.sh` on the Mac that builds:
+Chromium, Thorium and Cromite build with. The recipe is in the fork, in
+the `navi` folder of the branch: `recipe.json` holds the arguments given
+to GN, and `build.py` builds, packs and publishes on every system
+(`navi/README.md` there says how, and how CEF and Chromium are followed).
+The arguments, on a Mac:
 
 ```
 is_official_build=true chrome_pgo_phase=2 symbol_level=1
