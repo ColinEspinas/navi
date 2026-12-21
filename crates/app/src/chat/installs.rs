@@ -82,8 +82,9 @@ pub struct Installs {
     signed_in: HashMap<AgentKind, bool>,
     /// The agents whose status is being checked.
     checking: std::collections::HashSet<AgentKind>,
-    /// The models each agent offers, as last seen, with the one it runs.
-    models: HashMap<AgentKind, super::agents::ConfigOption>,
+    /// The models each agent offers, as last seen, with the one it runs:
+    /// `None` for an agent found to offer no choice.
+    models: HashMap<AgentKind, Option<super::agents::ConfigOption>>,
     /// The agents whose models are being found out.
     finding_models: std::collections::HashSet<AgentKind>,
 }
@@ -226,9 +227,10 @@ impl Installs {
         self.sign_in_problems.get(&kind).map(String::as_str)
     }
 
-    /// The models `kind` offers, as last seen: `None` when not known.
-    pub fn models(&self, kind: AgentKind) -> Option<&super::agents::ConfigOption> {
-        self.models.get(&kind)
+    /// The models `kind` offers, as last seen: `None` when not known, and
+    /// `Some(None)` when it offers no choice.
+    pub fn models(&self, kind: AgentKind) -> Option<Option<&super::agents::ConfigOption>> {
+        self.models.get(&kind).map(Option::as_ref)
     }
 
     /// Whether `kind`'s models are being found out.
@@ -243,12 +245,12 @@ impl Installs {
         options: &[super::agents::ConfigOption],
         cx: &mut Context<Self>,
     ) {
-        if let Some(models) = options
+        let models = options
             .iter()
             .find(|option| option.category.as_deref() == Some("model"))
-            && self.models.get(&kind) != Some(models)
-        {
-            self.models.insert(kind, models.clone());
+            .cloned();
+        if self.models.get(&kind) != Some(&models) {
+            self.models.insert(kind, models);
             cx.notify();
         }
     }
@@ -295,10 +297,14 @@ impl Installs {
                 installs.finding_models.remove(&kind);
                 match offered {
                     Ok(Ok(options)) => installs.offered(kind, &options, cx),
+                    // Not asked again in this run: it would spin forever.
                     Ok(Err(why)) => {
-                        log::info!("agents: {}'s models aren't known: {why}", kind.name())
+                        log::info!("agents: {}'s models aren't known: {why}", kind.name());
+                        installs.models.insert(kind, None);
                     }
-                    Err(_) => {}
+                    Err(_) => {
+                        installs.models.insert(kind, None);
+                    }
                 }
                 cx.notify();
             });

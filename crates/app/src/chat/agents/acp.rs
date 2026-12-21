@@ -38,13 +38,20 @@ const NO_SUCH_METHOD: i64 = -32601;
 const AUTH_REQUIRED: i64 = -32000;
 
 /// What the chat's requests to the agent were, by their id.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Asked {
     Initialize,
     NewSession,
     Prompt,
     SetOption,
+    /// The session's model, as the older `session/set_model` sets it.
+    SetModel(String),
 }
+
+/// The id the session's models are given when an agent lists them the
+/// older way (`models` in `session/new`'s answer, set by
+/// `session/set_model`), not as a config option.
+pub const SESSION_MODEL: &str = "session-model";
 
 /// The agent spoken to in the Agent Client Protocol.
 pub struct Acp {
@@ -178,7 +185,7 @@ impl Acp {
                 // The option stays as it was, which the chat still shows.
                 // The options stay as they were: said again, for what
                 // showed the change to take it back.
-                Asked::SetOption => {
+                Asked::SetOption | Asked::SetModel(_) => {
                     log::warn!(
                         "chat: {} refused an option: {}",
                         self.kind.name(),
@@ -239,7 +246,7 @@ impl Acp {
                 let waiting = std::mem::take(&mut self.waiting);
                 Reading {
                     events: std::iter::once(Event::Ready)
-                        .chain(options_of(result.get("configOptions")).map(Event::Options))
+                        .chain(session_options(result).map(Event::Options))
                         .collect(),
                     replies: waiting
                         .iter()
@@ -254,6 +261,16 @@ impl Acp {
                     .collect(),
                 replies: Vec::new(),
             },
+            Asked::SetModel(model) => {
+                let mut options = self.options.clone();
+                if let Some(option) = options.iter_mut().find(|option| option.id == SESSION_MODEL) {
+                    option.current = model;
+                }
+                Reading {
+                    events: vec![Event::Options(options)],
+                    replies: Vec::new(),
+                }
+            }
             Asked::Prompt => {
                 self.pending.clear();
                 let reason = result
@@ -481,6 +498,13 @@ impl Acp {
         let Some(session) = self.session.clone() else {
             return Vec::new();
         };
+        if id == SESSION_MODEL {
+            return vec![self.request(
+                Asked::SetModel(value.to_string()),
+                "session/set_model",
+                json!({ "sessionId": session, "modelId": value }),
+            )];
+        }
         vec![self.request(
             Asked::SetOption,
             "session/set_config_option",
@@ -536,6 +560,42 @@ fn logins_of(value: Option<&Value>) -> Vec<Login> {
             })
         })
         .collect()
+}
+
+/// The options `session/new` answered with: its config options, and its
+/// models when it lists them the older way, as one more.
+fn session_options(result: &Value) -> Option<Vec<ConfigOption>> {
+    let mut options = options_of(result.get("configOptions")).unwrap_or_default();
+    let has_models = options
+        .iter()
+        .any(|option| option.category.as_deref() == Some("model"));
+    if !has_models
+        && let Some(models) = result.get("models")
+        && let Some(available) = models.get("availableModels").and_then(Value::as_array)
+    {
+        let choices: Vec<(String, String)> = available
+            .iter()
+            .filter_map(|model| {
+                let id = model.get("modelId")?.as_str()?.to_string();
+                let name = model
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .filter(|name| !name.is_empty())
+                    .map_or_else(|| id.clone(), str::to_string);
+                Some((id, name))
+            })
+            .collect();
+        if !choices.is_empty() {
+            options.push(ConfigOption {
+                id: SESSION_MODEL.to_string(),
+                name: "Model".to_string(),
+                category: Some("model".to_string()),
+                current: text_of(models.get("currentModelId")),
+                choices,
+            });
+        }
+    }
+    (!options.is_empty() || result.get("configOptions").is_some()).then_some(options)
 }
 
 /// The session's options in `value`, as the protocol lists them: each a

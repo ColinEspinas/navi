@@ -5710,7 +5710,7 @@ impl Render for Shell {
                         agent_models: crate::chat::AgentKind::ALL
                             .into_iter()
                             .filter_map(|kind| {
-                                Some((kind, shared.installs().read(cx).models(kind)?.clone()))
+                                Some((kind, shared.installs().read(cx).models(kind)?.cloned()))
                             })
                             .collect(),
                         finding_models: crate::chat::AgentKind::ALL

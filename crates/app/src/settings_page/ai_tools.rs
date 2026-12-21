@@ -41,7 +41,8 @@ pub struct AiTools {
     /// Whether each agent is signed in, where it is known.
     pub agent_signed_in: Vec<(AgentKind, bool)>,
     /// The models each agent offers, where they are known.
-    pub agent_models: Vec<(AgentKind, crate::chat::ConfigOption)>,
+    /// `None` for an agent that offers no choice.
+    pub agent_models: Vec<(AgentKind, Option<crate::chat::ConfigOption>)>,
     /// The agents whose models are being found out.
     pub finding_models: Vec<AgentKind>,
 }

@@ -155,6 +155,13 @@ impl SettingsPage {
                         )
                     });
                 };
+                let Some(models) = models else {
+                    return Some(SettingRow::new(
+                        "Model",
+                        format!("{} picks its own model.", kind.name()),
+                        div(),
+                    ));
+                };
                 (
                     kind.id().to_string(),
                     models.choices.clone(),

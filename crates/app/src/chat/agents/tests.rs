@@ -922,3 +922,42 @@ fn the_quickest_model_is_found_by_its_name() {
     );
     assert_eq!(quickest(&choices(&["Big Pickle", "Iceman"])), None);
 }
+
+#[test]
+fn models_listed_the_older_way_are_read_and_set() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let mut acp = acp::Acp::new(AgentKind::Cursor, &setup(folder.path()));
+    acp.open();
+    acp.read(r#"{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":1}}"#);
+    let reading = acp.read(
+        &json!({ "jsonrpc": "2.0", "id": 1, "result": { "sessionId": "s1",
+        "models": { "currentModelId": "auto", "availableModels": [
+            { "modelId": "auto", "name": "Auto" }, { "modelId": "fast-1", "name": "Fast 1" }] } } })
+        .to_string(),
+    );
+    let Some(Event::Options(options)) = reading.events.get(1) else {
+        panic!("options: {:?}", reading.events);
+    };
+    assert_eq!(options[0].id, acp::SESSION_MODEL);
+    assert_eq!(options[0].category.as_deref(), Some("model"));
+    assert_eq!(options[0].current, "auto");
+    assert_eq!(quickest(&options[0].choices), Some("fast-1".to_string()));
+    let line: Value =
+        serde_json::from_str(&acp.set_option(acp::SESSION_MODEL, "fast-1")[0]).expect("JSON");
+    assert_eq!(line["method"], "session/set_model");
+    assert_eq!(
+        line["params"],
+        json!({ "sessionId": "s1", "modelId": "fast-1" })
+    );
+    let reading =
+        acp.read(&json!({ "jsonrpc": "2.0", "id": line["id"], "result": {} }).to_string());
+    assert!(
+        matches!(&reading.events[0], Event::Options(options) if options[0].current == "fast-1")
+    );
+    // An agent that lists none offers no choice.
+    let mut acp = acp::Acp::new(AgentKind::Cursor, &setup(folder.path()));
+    acp.open();
+    acp.read(r#"{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":1}}"#);
+    let reading = acp.read(r#"{"jsonrpc":"2.0","id":1,"result":{"sessionId":"s1"}}"#);
+    assert_eq!(reading.events, vec![Event::Ready]);
+}
