@@ -161,6 +161,19 @@ impl AgentKind {
         }
     }
 
+    /// Its maker's mark: Claude's and Gemini's in their colours, the
+    /// others, of one colour, in the theme's ink.
+    pub fn logo(self) -> fndn::Glyph {
+        use fndn::Glyph;
+        match self {
+            AgentKind::ClaudeCode => Glyph::Picture("agents/claude.svg".into()),
+            AgentKind::Gemini => Glyph::Picture("agents/gemini.svg".into()),
+            AgentKind::Cursor => Glyph::Path("agents/cursor.svg".into()),
+            AgentKind::OpenCode => Glyph::Path("agents/opencode.svg".into()),
+            AgentKind::Codex => Glyph::Path("agents/openai.svg".into()),
+        }
+    }
+
     /// Who makes it, in a few words.
     pub fn maker(self) -> &'static str {
         match self {

@@ -414,8 +414,10 @@ pub enum Intent {
     InstallAgent(crate::chat::AgentKind),
     /// Remove this coding agent, which the browser installed.
     RemoveAgent(crate::chat::AgentKind),
-    /// Run this coding agent's sign-in in a terminal window.
+    /// Sign in to this coding agent.
     SignInAgent(crate::chat::AgentKind),
+    /// Stop signing in to this coding agent.
+    StopSigningIn(crate::chat::AgentKind),
     /// Make these the settings.
     ChangeSettings(Settings),
     /// Something that held the keys for a moment lets go of them: they go
@@ -1899,9 +1901,12 @@ impl Shell {
                 installs.update(cx, |installs, cx| installs.remove(kind, cx));
             }
             Intent::SignInAgent(kind) => {
-                if let Err(why) = crate::chat::sign_in(kind) {
-                    self.tell_for(self.session.in_view_id(), why, None, None, NOTICE_TIME, cx);
-                }
+                let installs = self.browser.read(cx).installs().clone();
+                installs.update(cx, |installs, cx| installs.sign_in(kind, &[], cx));
+            }
+            Intent::StopSigningIn(kind) => {
+                let installs = self.browser.read(cx).installs().clone();
+                installs.update(cx, |installs, cx| installs.stop_signing_in(kind, cx));
             }
             Intent::ChangeSettings(settings) => self.change_settings(settings, cx),
             Intent::ReturnKeys => self.give_keyboard(window, cx),
@@ -5680,6 +5685,13 @@ impl Render for Shell {
                         agent_setups: crate::chat::AgentKind::ALL
                             .into_iter()
                             .map(|kind| (kind, shared.installs().read(cx).setup(kind)))
+                            .collect(),
+                        agent_problems: crate::chat::AgentKind::ALL
+                            .into_iter()
+                            .filter_map(|kind| {
+                                let problem = shared.installs().read(cx).sign_in_problem(kind)?;
+                                Some((kind, problem.to_string()))
+                            })
                             .collect(),
                         chat_agents: Vec::new(),
                     },

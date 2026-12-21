@@ -127,6 +127,14 @@ pub enum Way {
 }
 
 impl Way {
+    /// Its maker's mark: Claude's for the key.
+    pub fn logo(self) -> fndn::Glyph {
+        match self {
+            Way::Agent(kind) => kind.logo(),
+            Way::ApiKey => AgentKind::ClaudeCode.logo(),
+        }
+    }
+
     /// What the chat calls it.
     pub fn name(self) -> &'static str {
         match self {
@@ -268,6 +276,14 @@ impl Chat {
         .detach();
         // The program and the browser's hold on it go with the chat.
         cx.on_release(|chat, cx| chat.end_session(cx)).detach();
+        // A sign-in ends: the chat of that agent starts it again, or says
+        // why it couldn't.
+        let installs = browser.read(cx).installs().clone();
+        cx.observe(&installs, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&installs, |chat, _, event, cx| {
+            chat.sign_in_ended(event, cx)
+        })
+        .detach();
         Self {
             browser,
             window: handle,
@@ -1036,25 +1052,87 @@ impl Chat {
 
     /// Runs `kind`'s sign-in in a terminal window of the system's.
     fn sign_in(&mut self, kind: AgentKind, cx: &mut Context<Self>) {
-        let Some(program) = kind.find() else {
-            return;
-        };
         let logins = self
             .logins
             .as_ref()
             .filter(|(of, _)| *of == kind)
             .map(|(_, logins)| logins.clone())
             .unwrap_or_default();
-        let Some(command) = agents::sign_in::command(kind, &program, &logins) else {
-            self.problem = Some(kind.signed_out());
-            cx.notify();
-            return;
+        let installs = self.browser.read(cx).installs().clone();
+        installs.update(cx, |installs, cx| installs.sign_in(kind, &logins, cx));
+        cx.notify();
+    }
+
+    /// What became of a sign-in: the chat waiting on that agent starts it
+    /// again, signed in, or says why it isn't.
+    fn sign_in_ended(&mut self, event: &crate::chat::InstallsEvent, cx: &mut Context<Self>) {
+        use crate::chat::InstallsEvent;
+        let ours = |kind: &AgentKind, chat: &Self, cx: &Context<Self>| {
+            chat.way(cx) == Some(Way::Agent(*kind))
         };
-        log::info!("chat: {}'s sign-in runs in a terminal", kind.name());
-        if let Err(error) = agents::sign_in::open_terminal(&command) {
-            self.problem = Some(format!("A terminal couldn't be opened: {error}."));
-            cx.notify();
+        match event {
+            InstallsEvent::SignedIn(kind) if ours(kind, self, cx) => {
+                if !self.transcript.is_running() {
+                    // A session that started signed out stays so.
+                    self.end_session(cx);
+                    self.problem = None;
+                    self.refresh(cx);
+                }
+            }
+            InstallsEvent::SignInFailed(kind, why) if ours(kind, self, cx) => {
+                self.problem = Some(why.clone());
+                cx.notify();
+            }
+            _ => {}
         }
+    }
+
+    /// While the chat's agent signs in, one line above the field: where
+    /// to finish, and Cancel.
+    fn signing_in_line(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let Some(Way::Agent(kind)) = self.way(cx) else {
+            return None;
+        };
+        let installs = self.browser.read(cx).installs().clone();
+        if !installs.read(cx).is_signing_in(kind) {
+            return None;
+        }
+        let colors = cx.theme().colors();
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(tokens::SPACE_2))
+                .py(px(tokens::SPACE_1))
+                .pl(px(tokens::SPACE_3))
+                .pr(px(tokens::SPACE_1))
+                .min_h(px(36.))
+                .rounded(px(tokens::RADIUS_CARD))
+                .bg(colors.inset)
+                .child(Spinner::new("chat-signing-in"))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(tokens::TEXT_DENSE))
+                        .text_color(colors.ink)
+                        .child(format!(
+                            "Finish signing in to {} in your browser.",
+                            kind.name()
+                        )),
+                )
+                .child(
+                    Button::new("chat-stop-sign-in")
+                        .label("Cancel")
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Xs)
+                        .on_click(cx.listener(move |chat, _, _, cx| {
+                            let installs = chat.browser.read(cx).installs().clone();
+                            installs.update(cx, |installs, cx| installs.stop_signing_in(kind, cx));
+                        })),
+                )
+                .into_any_element(),
+        )
     }
 
     /// The agent offers its choices: the user's earlier ones are given to
@@ -1982,7 +2060,10 @@ impl Chat {
         };
         let mut empty = EmptyState::new(format!("Ask {} about your tabs", self.talking_to(cx)))
             .size(EmptyStateSize::Block)
-            .icon(IconName::Terminal)
+            .icon(
+                self.way(cx)
+                    .map_or(fndn::Glyph::Icon(IconName::Terminal), Way::logo),
+            )
             .hint("It reads and acts in this window, and writes mods.");
         if !private {
             empty = empty.action(
@@ -2253,6 +2334,7 @@ impl Chat {
             "chat-way",
             Button::new("chat-way-button")
                 .label(current.name())
+                .icon(current.logo())
                 .size(ButtonSize::Xs)
                 .shape(Shape::Rounded)
                 .caret(true)
@@ -2271,6 +2353,7 @@ impl Chat {
             menu = menu.item(
                 MenuItem::new(way.name())
                     .radio(*way == current)
+                    .glyph(way.logo())
                     .keys((*way == Way::ApiKey).then_some("Key")),
             );
         }
@@ -2526,11 +2609,11 @@ impl Render for Chat {
             .gap(px(6.))
             .p(px(tokens::SPACE_2))
             .children(self.offered(window, cx))
-            .children(
+            .children(self.signing_in_line(cx).or_else(|| {
                 self.problem
                     .as_deref()
-                    .map(|why| self.problem_line(why, cx)),
-            )
+                    .map(|why| self.problem_line(why, cx))
+            }))
             .child(field);
         div()
             .id("chat")

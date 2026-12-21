@@ -73,7 +73,9 @@ chat runs. In the chat, the menus in the field pick the agent of that chat
 effort. The model and effort are remembered for each agent. The header
 lists the window's chats: **New chat** starts another and keeps the one
 before running, and the menu switches between them or closes one. When an
-agent isn't signed in, **Sign in** opens its sign-in in a terminal window.
+agent isn't signed in, **Sign in** opens its sign-in page in your browser
+(opencode and Gemini CLI ask a question first, in a terminal window), and the
+chat starts the agent again once you're signed in.
 The agents: Claude (Claude Code), Gemini CLI, Cursor, opencode or Codex. **Automatic**
 runs the first one installed, Claude Code first. A chosen agent that isn't
 installed is never replaced by another: the row and the panel say how to
@@ -83,8 +85,7 @@ of their own. **Settings → Agents → Agents** installs any of them in one
 click, from the registry of ACP agents, into the browser's own folder:
 Claude (its adapter, with Claude Code), Cursor and opencode as downloads,
 Gemini CLI and Codex with npm, which needs Node.js. Each row says how the
-agent stands, and has **Sign in**, which runs the agent's sign-in in a
-terminal window, and **Remove** for what the browser installed. Agents you
+agent stands, and has **Sign in** and **Remove** for what the browser installed. Agents you
 installed yourself are found too. Agents keep their own tools (shell,
 file edits), which ask in the chat before they run, with **Allow**,
 **Always allow** and **Deny**. The browser's tools run without asking.

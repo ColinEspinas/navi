@@ -235,11 +235,19 @@ someone can sign in.
 - **Sign in** sits beside a failure that says an agent isn't signed in.
   The chat declares ACP's `auth.terminal`, reads the terminal sign-ins the
   agent offers in `authMethods` (Claude's adapter offers `--cli auth login
-  --claudeai`), and runs the first in a terminal window of the system's (a
-  `.command` file on macOS, which needs no permission to drive the
-  terminal). An agent that offers none gets the one its makers document
-  (`cursor-agent login`, `opencode auth login`). Its questions name the
-  agent too ("Cursor asks to use a tool").
+  --claudeai`), or takes the one its makers document (`cursor-agent
+  login`, `opencode auth login`). A sign-in that only waits on a web page
+  runs with no window: Claude's opens the user's browser itself, Cursor's
+  prints its page (with `NO_OPEN_BROWSER` set), which the browser opens in
+  a tab. The chat says "Finish signing in in your browser" with Cancel,
+  and starts the agent again once it is signed in. A sign-in that asks
+  questions first (opencode's provider, Gemini CLI's way in), or one that
+  fails at once without a page, runs in a terminal window of the system's
+  (a `.command` file on macOS). Its questions name the agent too ("Cursor
+  asks to use a tool").
+- **Logos.** Each agent shows its maker's mark, from the ACP registry's
+  icons: Claude's and Gemini's in their colours, Cursor's, opencode's and
+  OpenAI's, of one colour, in the theme's ink (fndn's `Glyph`).
 - **Claude Code needs its adapter.** Someone who chats through Claude Code
   today installs `claude-agent-acp` once (`npm install -g
   @agentclientprotocol/claude-agent-acp`, or the release archive). Until

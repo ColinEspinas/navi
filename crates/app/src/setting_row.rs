@@ -10,6 +10,8 @@ use gpui::{
 #[derive(IntoElement)]
 pub struct SettingRow {
     title: SharedString,
+    /// A mark before the name, such as an agent's maker's.
+    glyph: Option<fndn::Glyph>,
     /// What the setting does, in a sentence. A setting that its name says
     /// whole has none.
     hint: Option<SharedString>,
@@ -42,6 +44,7 @@ impl SettingRow {
     pub fn named(title: impl Into<SharedString>, control: impl IntoElement) -> Self {
         Self {
             title: title.into(),
+            glyph: None,
             hint: None,
             problem: None,
             control: control.into_any_element(),
@@ -53,6 +56,12 @@ impl SettingRow {
 
     /// Says what is wrong with what the row is about, as a field says its
     /// error: under the words that say what it does, in red.
+    /// Puts `glyph` before the name.
+    pub fn glyph(mut self, glyph: fndn::Glyph) -> Self {
+        self.glyph = Some(glyph);
+        self
+    }
+
     pub fn problem(mut self, problem: Option<impl Into<SharedString>>) -> Self {
         self.problem = problem.map(Into::into);
         self
@@ -101,7 +110,17 @@ impl RenderOnce for SettingRow {
                     .gap(px(2.))
                     // As fndn's settings recipe has them: the name in the
                     // body's weight, what it does a size smaller.
-                    .child(div().text_color(colors.ink).child(self.title))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(tokens::SPACE_2))
+                            .text_color(colors.ink)
+                            .children(self.glyph.map(|glyph| {
+                                fndn::Icon::new(glyph).size(px(16.)).color(colors.ink)
+                            }))
+                            .child(self.title),
+                    )
                     .when_some(self.hint, |name, hint| {
                         name.child(
                             div()

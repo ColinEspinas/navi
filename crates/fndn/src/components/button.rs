@@ -10,8 +10,8 @@
 //! never the colour of the hover, which would hide it.
 
 use crate::{
-    ActiveTheme as _, Elevated as _, Icon, IconName, ProgressRing, Tooltip, css_shadow, elevation,
-    focus,
+    ActiveTheme as _, Elevated as _, Glyph, Icon, IconName, ProgressRing, Tooltip, css_shadow,
+    elevation, focus,
     motion::{self, faded, mix},
     tokens,
 };
@@ -131,7 +131,7 @@ fn beyond(from: Rgba, to: Rgba) -> Rgba {
 pub struct Button {
     id: ElementId,
     label: Option<SharedString>,
-    icon: Option<IconName>,
+    icon: Option<Glyph>,
     icon_color: Option<Rgba>,
     variant: ButtonVariant,
     size: ButtonSize,
@@ -178,8 +178,8 @@ impl Button {
         self
     }
 
-    pub fn icon(mut self, icon: IconName) -> Self {
-        self.icon = Some(icon);
+    pub fn icon(mut self, icon: impl Into<Glyph>) -> Self {
+        self.icon = Some(icon.into());
         self
     }
 

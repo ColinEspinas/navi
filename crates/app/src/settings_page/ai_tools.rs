@@ -36,6 +36,8 @@ pub struct AiTools {
     /// How each agent stands: installed by the browser or the user,
     /// missing, or installing.
     pub agent_setups: Vec<(AgentKind, AgentSetup)>,
+    /// Why an agent's last sign-in failed.
+    pub agent_problems: Vec<(AgentKind, String)>,
 }
 
 impl AiTools {
@@ -47,7 +49,10 @@ impl AiTools {
             .map(|(kind, setup)| {
                 (
                     *kind,
-                    matches!(setup, AgentSetup::Installed(_) | AgentSetup::Found),
+                    matches!(
+                        setup,
+                        AgentSetup::Installed(_) | AgentSetup::Found | AgentSetup::SigningIn
+                    ),
                 )
             })
             .collect();
@@ -126,6 +131,14 @@ impl SettingsPage {
                             .collect(),
                         None,
                     ),
+                    AgentSetup::SigningIn => (
+                        "Finish signing in in your browser.".to_string(),
+                        vec![
+                            intent("stop-sign-in", "Cancel", None, Intent::StopSigningIn(kind))
+                                .variant(ButtonVariant::Ghost),
+                        ],
+                        None,
+                    ),
                     AgentSetup::Found => (
                         "Installed.".to_string(),
                         sign_in.into_iter().collect(),
@@ -185,7 +198,14 @@ impl SettingsPage {
                         .gap(px(tokens::SPACE_2))
                         .children(controls),
                 )
-                .problem(problem)
+                .glyph(kind.logo())
+                .problem(problem.or_else(|| {
+                    self.ai_tools
+                        .agent_problems
+                        .iter()
+                        .find(|(of, _)| *of == kind)
+                        .map(|(_, why)| why.clone())
+                }))
             })
             .collect()
     }

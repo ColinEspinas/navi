@@ -4,13 +4,33 @@
 //! (see [`install::root`]), which [`AgentKind::find`] looks in first.
 
 use super::agents::{
-    AgentKind,
+    AgentKind, Login,
     install::{self, EngineFetch, Installed, Progress},
+    sign_in::{self, Heard, How, Quiet},
 };
 use engine::Engine;
 use futures::{StreamExt as _, channel::mpsc};
-use gpui::Context;
-use std::{collections::HashMap, path::PathBuf, rc::Rc, sync::OnceLock};
+use gpui::{Context, EventEmitter};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    rc::Rc,
+    sync::OnceLock,
+    time::{Duration, Instant},
+};
+
+/// A sign-in that ends this soon, failed, without having named its page,
+/// needed a terminal: it is run in one.
+const NEEDED_A_TERMINAL: Duration = Duration::from_secs(3);
+
+/// What happens to an agent's sign-in, for those who wait on it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InstallsEvent {
+    /// Open this page in a tab: the sign-in waits on it.
+    OpenPage(String),
+    SignedIn(AgentKind),
+    SignInFailed(AgentKind, String),
+}
 
 /// Where this browser installs agents, set once as it starts.
 static ROOT: OnceLock<PathBuf> = OnceLock::new();
@@ -43,13 +63,21 @@ pub enum AgentSetup {
         received: u64,
         unpacking: bool,
     },
+    /// Signing in, in the user's browser.
+    SigningIn,
     Failed(String),
 }
 
 pub struct Installs {
     engine: Rc<Engine>,
     states: HashMap<AgentKind, InstallState>,
+    /// The sign-ins running with no window.
+    signing_in: HashMap<AgentKind, Quiet>,
+    /// Why the last sign-in of an agent failed.
+    sign_in_problems: HashMap<AgentKind, String>,
 }
+
+impl EventEmitter<InstallsEvent> for Installs {}
 
 impl Installs {
     /// Installs for the profile `profile`, downloading through `engine`.
@@ -58,11 +86,16 @@ impl Installs {
         Self {
             engine,
             states: HashMap::new(),
+            signing_in: HashMap::new(),
+            sign_in_problems: HashMap::new(),
         }
     }
 
     /// How `kind` stands now.
     pub fn setup(&self, kind: AgentKind) -> AgentSetup {
+        if self.signing_in.contains_key(&kind) {
+            return AgentSetup::SigningIn;
+        }
         match self.states.get(&kind) {
             Some(InstallState::Installing {
                 received,
@@ -173,6 +206,116 @@ impl Installs {
         .detach();
     }
 
+    /// Why `kind`'s last sign-in failed, when it did.
+    pub fn sign_in_problem(&self, kind: AgentKind) -> Option<&str> {
+        self.sign_in_problems.get(&kind).map(String::as_str)
+    }
+
+    /// Whether `kind`'s sign-in runs now.
+    pub fn is_signing_in(&self, kind: AgentKind) -> bool {
+        self.signing_in.contains_key(&kind)
+    }
+
+    /// Signs in to `kind`, with the first of `logins` it offered, or the
+    /// sign-in its makers document: with no window where it only waits on
+    /// a web page, in a terminal window where it asks questions.
+    pub fn sign_in(&mut self, kind: AgentKind, logins: &[Login], cx: &mut Context<Self>) {
+        if self.signing_in.contains_key(&kind) {
+            return;
+        }
+        self.sign_in_problems.remove(&kind);
+        let Some(program) = kind.find() else {
+            cx.emit(InstallsEvent::SignInFailed(
+                kind,
+                format!("{} isn't installed.", kind.name()),
+            ));
+            return;
+        };
+        let Some(how) = sign_in::how(kind, &program, logins) else {
+            cx.emit(InstallsEvent::SignInFailed(kind, kind.signed_out()));
+            return;
+        };
+        let (command, environment, opens_page) = match how {
+            How::InTerminal(command) => {
+                if let Err(error) = sign_in::open_terminal(&command) {
+                    cx.emit(InstallsEvent::SignInFailed(
+                        kind,
+                        format!("A terminal couldn't be opened: {error}."),
+                    ));
+                }
+                return;
+            }
+            How::Quietly {
+                command,
+                environment,
+                opens_page,
+            } => (command, environment, opens_page),
+        };
+        let (quiet, mut heard) = match sign_in::run_quietly(&command, &environment) {
+            Ok(running) => running,
+            Err(error) => {
+                cx.emit(InstallsEvent::SignInFailed(
+                    kind,
+                    format!("{}'s sign-in couldn't start: {error}.", kind.name()),
+                ));
+                return;
+            }
+        };
+        log::info!("agents: {} signs in, with no window", kind.name());
+        self.signing_in.insert(kind, quiet);
+        cx.notify();
+        let started = Instant::now();
+        cx.spawn(async move |installs, cx| {
+            let mut named_page = false;
+            while let Some(heard) = heard.next().await {
+                let gone = installs
+                    .update(cx, |installs, cx| match heard {
+                        Heard::Page(page) => {
+                            if !named_page && opens_page {
+                                cx.emit(InstallsEvent::OpenPage(page));
+                            }
+                            named_page = true;
+                        }
+                        Heard::Ended { signed_in, said } => {
+                            installs.signing_in.remove(&kind);
+                            if signed_in {
+                                log::info!("agents: {} is signed in", kind.name());
+                                cx.emit(InstallsEvent::SignedIn(kind));
+                            } else if !named_page && started.elapsed() < NEEDED_A_TERMINAL {
+                                // It wanted a terminal to ask in.
+                                log::info!("agents: {}'s sign-in needs a terminal", kind.name());
+                                if let Err(error) = sign_in::open_terminal(&command) {
+                                    cx.emit(InstallsEvent::SignInFailed(
+                                        kind,
+                                        format!("A terminal couldn't be opened: {error}."),
+                                    ));
+                                }
+                            } else if !said.is_empty() {
+                                log::warn!("agents: {} wasn't signed in: {said}", kind.name());
+                                let why = format!("{} wasn't signed in. {said}", kind.name());
+                                installs.sign_in_problems.insert(kind, why.clone());
+                                cx.emit(InstallsEvent::SignInFailed(kind, why));
+                            }
+                            cx.notify();
+                        }
+                    })
+                    .is_err();
+                if gone {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Stops `kind`'s sign-in.
+    pub fn stop_signing_in(&mut self, kind: AgentKind, cx: &mut Context<Self>) {
+        if let Some(quiet) = self.signing_in.remove(&kind) {
+            quiet.stop();
+            cx.notify();
+        }
+    }
+
     /// Removes `kind`, when the browser installed it.
     pub fn remove(&mut self, kind: AgentKind, cx: &mut Context<Self>) {
         self.states.remove(&kind);
@@ -183,16 +326,4 @@ impl Installs {
         }
         cx.notify();
     }
-}
-
-/// Runs `kind`'s sign-in in a terminal window of the system's: the one its
-/// makers document, for the settings, where no session told of another.
-pub fn sign_in(kind: AgentKind) -> Result<(), String> {
-    let program = kind
-        .find()
-        .ok_or_else(|| format!("{} isn't installed.", kind.name()))?;
-    let command =
-        super::agents::sign_in::command(kind, &program, &[]).ok_or_else(|| kind.signed_out())?;
-    super::agents::sign_in::open_terminal(&command)
-        .map_err(|error| format!("A terminal couldn't be opened: {error}."))
 }

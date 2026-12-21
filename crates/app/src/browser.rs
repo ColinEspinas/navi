@@ -316,6 +316,14 @@ impl Browser {
         let installs = cx.new(|_| crate::chat::Installs::new(engine.clone(), &profile));
         // What the settings say of an agent changes as it installs.
         cx.observe(&installs, |_, _, cx| cx.notify()).detach();
+        // A sign-in's page opens in a tab, as a link from another program.
+        cx.subscribe(&installs, |_, _, event, cx| {
+            if let crate::chat::InstallsEvent::OpenPage(page) = event {
+                let (browser, pages) = (cx.entity(), vec![page.clone()]);
+                cx.defer(move |cx| launched(&browser, pages, cx));
+            }
+        })
+        .detach();
         let passwords = cx.new(|_| {
             Passwords::open(
                 profile.directory(),

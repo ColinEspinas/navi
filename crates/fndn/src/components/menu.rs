@@ -40,8 +40,8 @@
 //! does, for a menu whose keys its caller holds.
 
 use crate::{
-    ActiveTheme as _, Button, Elevated as _, GlideList, Icon, IconName, Kbd, KbdVariant, OptionRow,
-    elevation,
+    ActiveTheme as _, Button, Elevated as _, GlideList, Glyph, Icon, IconName, Kbd, KbdVariant,
+    OptionRow, elevation,
     motion::{self, Timing},
     tokens,
 };
@@ -141,7 +141,7 @@ pub struct MenuItem {
     disabled: bool,
     /// One of a set of which one is chosen, and whether it is the one.
     radio: Option<bool>,
-    icon: Option<IconName>,
+    icon: Option<Glyph>,
     danger: bool,
     /// The row opens a sub-menu, shown beside it when there is one.
     opens: Option<Option<AnyElement>>,
@@ -170,7 +170,14 @@ impl MenuItem {
     /// An icon before the label. Give one to every action of a menu or to
     /// none, so that the labels line up.
     pub fn icon(mut self, icon: Option<IconName>) -> Self {
-        self.icon = icon;
+        self.icon = icon.map(Glyph::Icon);
+        self
+    }
+
+    /// An icon of the application's before the label, such as a maker's
+    /// mark: beside the radio, when it has one.
+    pub fn glyph(mut self, glyph: impl Into<Glyph>) -> Self {
+        self.icon = Some(glyph.into());
         self
     }
 
@@ -397,16 +404,24 @@ impl RenderOnce for MenuPanel {
                 .height(OptionRow::HEIGHT_MD)
                 .disabled(item.disabled)
                 .danger(item.danger)
-                .when_some(item.radio, |row, chosen| {
-                    row.leading(radio_control(chosen, cx))
-                })
-                .when_some(item.icon, |row, icon| {
+                .when(item.radio.is_some() || item.icon.is_some(), |row| {
                     let ink = if item.danger {
                         colors.red
                     } else {
                         colors.ink_3
                     };
-                    row.leading(Icon::new(icon).size(px(14.)).color(ink))
+                    row.leading(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .children(item.radio.map(|chosen| radio_control(chosen, cx)))
+                            .children(
+                                item.icon
+                                    .clone()
+                                    .map(|icon| Icon::new(icon).size(px(14.)).color(ink)),
+                            ),
+                    )
                 })
                 .when_some(item.keys, |row, keys| {
                     row.meta(Kbd::new(keys).variant(KbdVariant::Plain))
