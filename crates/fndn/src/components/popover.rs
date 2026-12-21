@@ -18,6 +18,7 @@
 //! to, [above](Popover::above) it. It goes to the other side when it does
 //! not fit on its own, and comes from its trigger either way.
 
+use crate::layer::layer;
 use crate::{
     ActiveTheme as _, Elevated as _, elevation,
     motion::{self, Timing},
@@ -26,7 +27,7 @@ use crate::{
 use gpui::{
     Anchor, AnyElement, App, Bounds, ElementId, FocusHandle, FontWeight, InteractiveElement as _,
     IntoElement, KeyDownEvent, ParentElement, Pixels, Point, RenderOnce, SharedString, Styled as _,
-    Window, anchored, deferred, div, point, prelude::FluentBuilder as _, px,
+    Window, anchored, div, point, prelude::FluentBuilder as _, px,
 };
 use std::{rc::Rc, sync::Arc};
 
@@ -297,8 +298,7 @@ impl RenderOnce for Popover {
                     ))
             }
         };
-        holder.child(
-            deferred(placed.snap_to_window_with_margin(px(8.)).child(surface)).with_priority(1),
-        )
+        holder
+            .child(layer(placed.snap_to_window_with_margin(px(8.)).child(surface)).with_priority(1))
     }
 }

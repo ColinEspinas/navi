@@ -16,6 +16,7 @@
 //! The actions are Buttons the caller makes: their placement alone is the
 //! dialog's.
 
+use crate::layer::layer;
 use crate::{
     ActiveTheme as _, Button, ButtonSize, ButtonVariant, Elevated as _, IconName, Shape, elevation,
     motion::{self, Timing, faded},
@@ -24,7 +25,7 @@ use crate::{
 use gpui::{
     AnyElement, App, ElementId, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
     KeyDownEvent, MouseButton, ParentElement, RenderOnce, SharedString, Styled as _, Window,
-    anchored, deferred, div, point, prelude::FluentBuilder as _, px, relative,
+    anchored, div, point, prelude::FluentBuilder as _, px, relative,
 };
 use std::{rc::Rc, sync::Arc};
 
@@ -316,7 +317,7 @@ impl RenderOnce for Dialog {
 
         let viewport = window.viewport_size();
         let dismissed_outside = self.dismissed_outside;
-        deferred(
+        layer(
             anchored().position(point(px(0.), px(0.))).child(
                 div()
                     .id(part("backdrop"))

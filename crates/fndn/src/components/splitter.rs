@@ -15,12 +15,13 @@
 //! clip the grip, which is wider than a gap and reaches over the cards on
 //! each side by as much.
 
+use crate::layer;
 use crate::{
     ActiveTheme as _, Elevated as _, IconName, components::button::edge_of, elevation, tokens,
 };
 use gpui::{
-    App, IntoElement, ParentElement as _, RenderOnce, Styled as _, Transformation, Window,
-    deferred, div, prelude::FluentBuilder as _, px, radians, svg,
+    App, IntoElement, ParentElement as _, RenderOnce, Styled as _, Transformation, Window, div,
+    prelude::FluentBuilder as _, px, radians, svg,
 };
 
 /// The grip's size across the rule and along it: fndn's 12 by 24.
@@ -148,7 +149,7 @@ impl RenderOnce for SplitterHandle {
             self.end,
         )
         .child(grip);
-        layer.child(deferred(
+        layer.child(layer::layer(
             div()
                 .absolute()
                 .top_0()

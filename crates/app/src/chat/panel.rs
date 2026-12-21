@@ -1587,10 +1587,9 @@ impl Chat {
                     .into_any_element(),
             );
         }
-        // The row cuts the chips that do not fit, and leaves the ring of
-        // the one with the keys the room to show whole.
+        // The row cuts the chips that do not fit.
         (!chips.is_empty()).then(|| {
-            fndn::focus::ring_room(div())
+            div()
                 .flex()
                 .items_center()
                 .min_w_0()

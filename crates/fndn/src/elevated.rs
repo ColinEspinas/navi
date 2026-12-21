@@ -33,9 +33,10 @@
 //! something drawn by another, would be darkened by its own shadow:
 //! [`Elevated::elevated_around`] draws the shadows outside its shape only.
 
+use crate::layer::unclipped;
 use gpui::{
     BorderStyle, Bounds, BoxShadow, ContentMask, Corners, IntoElement, ParentElement, Pixels,
-    Styled, canvas, point, px, quad, transparent_black,
+    Styled, canvas, div, point, px, quad, transparent_black,
 };
 
 /// How far, in device pixels, an outline is moved toward the origin before
@@ -74,9 +75,28 @@ fn with_rings<E: ParentElement>(element: E, radius: Pixels, rings: Vec<BoxShadow
     let Some(edge) = rings.first().map(|ring| f32::from(ring.spread_radius)) else {
         return element;
     };
-    rings.into_iter().rev().fold(element, |element, ring| {
-        element.child(outline(radius, ring, edge))
-    })
+    // A stack whose rings reach past the element's edge, the halo of a
+    // focused field, is drawn past what clips the element, whole and in
+    // its order: see `layer`.
+    let reaches_out = rings
+        .iter()
+        .any(|ring| f32::from(ring.spread_radius) > edge);
+    let outlines = rings
+        .into_iter()
+        .rev()
+        .map(|ring| outline(radius, ring, edge).into_any_element());
+    if reaches_out {
+        element.child(unclipped(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .children(outlines),
+        ))
+    } else {
+        element.children(outlines)
+    }
 }
 
 impl<E: Styled + ParentElement> Elevated for E {}

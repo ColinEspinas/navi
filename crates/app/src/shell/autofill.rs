@@ -27,10 +27,9 @@ use browser_core::{
     },
 };
 use engine::{FormField, FormFill, KeyPress, LoginFrame, PageEvent, Rect};
+use fndn::layer::layer;
 use fndn::motion::{self, Timing};
-use gpui::{
-    AnyElement, App, Context, IntoElement as _, ParentElement as _, Window, anchored, deferred, px,
-};
+use gpui::{AnyElement, App, Context, IntoElement as _, ParentElement as _, Window, anchored, px};
 use std::{rc::Rc, time::Duration};
 
 /// How long the list waits, once the page said its field was left, before
@@ -585,7 +584,7 @@ impl Shell {
         )
         .highlighted(self.forms.highlighted);
         Some(
-            deferred(anchored().position(at).snap_to_window().child(list))
+            layer(anchored().position(at).snap_to_window().child(list))
                 .with_priority(1)
                 .into_any_element(),
         )

@@ -9,6 +9,7 @@
 //! ([`Select::fill`]): its list is then as wide as its trigger was last
 //! drawn.
 
+use crate::layer::layer;
 use crate::{
     ActiveTheme as _, Elevated as _, GlideList, Icon, IconName, OptionRow, elevation, focus,
     motion::{self, Timing, mix},
@@ -17,7 +18,7 @@ use crate::{
 use gpui::{
     App, ClickEvent, ElementId, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
     ParentElement as _, Pixels, RenderOnce, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, anchored, canvas, deferred, div, point, prelude::FluentBuilder as _, px,
+    Styled as _, Window, anchored, canvas, div, point, prelude::FluentBuilder as _, px,
 };
 use std::{rc::Rc, sync::Arc};
 
@@ -295,7 +296,7 @@ impl RenderOnce for Select {
                 });
             // Drawn after everything else, so over it, and kept inside the
             // window: a list near the bottom edge opens upward.
-            deferred(
+            layer(
                 anchored()
                     .snap_to_window_with_margin(px(8.))
                     .offset(point(

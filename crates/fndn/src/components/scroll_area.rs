@@ -11,18 +11,11 @@
 //! The thumb is dragged to scroll; a press on the track beside it scrolls a
 //! page towards the press. The wheel scrolls the region over the bar too.
 //!
-//! The region clips what it holds at its four edges (GPUI cuts the sides of
-//! an area that scrolls up and down too), the focus ring of a control with
-//! the rest, and the ring reaches [`RING_REACH`](crate::focus::RING_REACH)
-//! past its control. So what the region holds stands at least that far from
-//! its edges: a page's padding does it. A region whose content runs up to
-//! its edge is given the room with [`focus::ring_room`](crate::focus::ring_room),
-//! which moves its edges out and leaves what it holds where it was; a row
-//! that fills it edge to edge wears its ring inside its edge instead
-//! ([`focus::inset_ring`](crate::focus::inset_ring)). The control the keys
-//! go to out of sight is brought into view by
-//! [`focus::keep_in_view`](crate::focus::keep_in_view), put last in the
-//! region. See [`focus`](crate::focus) for the whole rule.
+//! The region clips what it holds at its four edges, but not the focus ring
+//! of a control in it, which is drawn past them: what it holds can run up
+//! to its edges. The control the keys go to out of sight is brought into
+//! view by [`focus::keep_in_view`](crate::focus::keep_in_view), put last in
+//! the region. See [`focus`](crate::focus).
 
 use crate::{
     ActiveTheme as _,

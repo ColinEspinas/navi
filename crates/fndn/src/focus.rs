@@ -29,31 +29,23 @@
 //! a pixel when the keys come or go. Neither reaches more than
 //! [`RING_REACH`] past the control's edge.
 //!
-//! # What holds a control must not cut its ring
+//! # Nothing cuts a ring
 //!
-//! An element that clips (`overflow_hidden`, a scroll) cuts whatever reaches
-//! past it, the ring with the rest. Each kind of container gives it room
-//! its own way, so that the spacing seen without the keys stays the same:
+//! An element that clips (`overflow_hidden`, a scroll, a card's rounded
+//! corners) cuts whatever reaches past it. Not a ring: [`ring`] and the halo
+//! of [`field_ring`] are drawn past what clips their control, by as far as a
+//! ring reaches and no further, over what is drawn with them
+//! ([`layer::unclipped`](crate::layer::unclipped)). An area can hold its
+//! controls right up to its edges, and needs no room for their rings.
 //!
-//! - **An area that scrolls** ([`ScrollArea`](crate::ScrollArea), a
-//!   [`GlideList`](crate::GlideList) given a height, any element that
-//!   scrolls) keeps what it holds at least [`RING_REACH`] from its edges:
-//!   a page's own padding does. GPUI cuts all four of them, whichever way
-//!   the area scrolls. Where what it holds runs up to its edge,
-//!   [`ring_room`] moves its edges out by [`RING_REACH`] and what it holds
-//!   back in by as much: the area clips further out, and nothing in it
-//!   moves.
-//! - **A container that clips only to animate** (a region that opens or
-//!   closes, a panel that slides, a field that folds with the sidebar) clips
-//!   only while it moves. At rest it does not clip, and a ring reaches past
-//!   it as it does past any other element.
-//! - **A row that fills a list edge to edge** (the sidebar's rows, a tree's,
-//!   a field the name of a row is edited in) has no room around it: it wears
-//!   the ring inside its edge, as macOS draws it in its lists, with
-//!   [`inset_ring`] or [`inset_field_ring`]. [`pressable`] does it for a
-//!   row that opens something.
+//! A row that fills a list edge to edge (the sidebar's rows, a tree's, a
+//! field the name of a row is edited in) still wears the ring inside its
+//! edge, as macOS draws it in its lists, with [`inset_ring`] or
+//! [`inset_field_ring`]: a ring round it would lie over the rows beside it.
+//! [`pressable`] does it for a row that opens something.
 
 use crate::ActiveTheme as _;
+use crate::layer::unclipped;
 use gpui::{
     App, Bounds, BoxShadow, Div, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
     KeyDownEvent, MouseButton, ParentElement as _, Pixels, Rgba, ScrollHandle, Stateful, Styled,
@@ -66,8 +58,8 @@ use std::{cell::Cell, sync::Arc};
 pub const RING_LINE: f32 = 2.;
 pub const RING_OUT: f32 = 2.;
 /// How far a ring reaches past the edge of what wears it, the one of a
-/// control and the tint of a field's alike: the room a container that clips
-/// leaves it.
+/// control and the tint of a field's alike: as far past what clips it as it
+/// is drawn.
 pub const RING_REACH: f32 = RING_OUT + RING_LINE;
 /// The line of a field's ring, on its edge.
 const FIELD_LINE: f32 = 1.;
@@ -101,20 +93,30 @@ pub fn ring(radius: f32, accent: Rgba) -> Div {
 /// past it.
 pub fn bordered_ring(radius: f32, border: f32, accent: Rgba) -> Div {
     let out = px(-(border + RING_REACH));
+    // Drawn past what clips the control: the area that scrolls around it
+    // is told where it is now, as it lays out.
     div()
         .absolute()
         .top(out)
         .bottom(out)
         .left(out)
         .right(out)
+        .child(noted())
+        .child(unclipped(ring_line(radius, accent)))
+}
+
+/// The line of [`bordered_ring`], over the box it is put in.
+fn ring_line(radius: f32, accent: Rgba) -> Div {
+    div()
+        .absolute()
+        .inset_0()
         .rounded(px(radius + RING_REACH))
         .border(px(RING_LINE))
         .border_color(accent)
-        .child(noted())
 }
 
 /// The ring inside the edge of a row whose corners are `radius`, for a row
-/// of a list that clips what reaches past it.
+/// that fills a list edge to edge.
 pub fn inset_ring(radius: f32, accent: Rgba) -> Div {
     div()
         .absolute()
@@ -161,17 +163,6 @@ pub fn inset_field_ring(radius: f32, accent: Rgba, tint: Rgba) -> Div {
                 .border_color(tint),
         )
         .child(noted())
-}
-
-/// Gives `element`, which clips, room for the rings of what it holds
-/// without moving anything: its edges go [`RING_REACH`] further out, and
-/// what it holds stays where it was, as far in. For an element whose size
-/// comes from what holds it or from what it holds: one given a size of its
-/// own (a height to stay within) is given it twice [`RING_REACH`] larger,
-/// or what it holds loses the room.
-pub fn ring_room<E: Styled>(element: E) -> E {
-    let reach = px(RING_REACH);
-    element.m(-reach).p(reach)
 }
 
 thread_local! {
@@ -369,13 +360,9 @@ pub fn cycle(scope: &FocusHandle, forward: bool, window: &mut Window, cx: &mut A
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{AbsoluteLength, DefiniteLength, Length};
+    use gpui::{AbsoluteLength, Length};
 
     fn length(pixels: f32) -> Option<Length> {
-        Some(px(pixels).into())
-    }
-
-    fn definite(pixels: f32) -> Option<DefiniteLength> {
         Some(px(pixels).into())
     }
 
@@ -407,6 +394,9 @@ mod tests {
             ),
             (out, out, out, out)
         );
+        let mut line = ring_line(5., gpui::red().into());
+        let style = line.style();
+        assert_eq!(style.inset.top, length(0.));
         let corner = Some(AbsoluteLength::Pixels(px(5. + RING_REACH)));
         assert_eq!(style.corner_radii.top_left, corner);
         assert_eq!(style.corner_radii.bottom_right, corner);
@@ -427,21 +417,6 @@ mod tests {
         );
         let mut ring = inset_ring(6., gpui::red().into());
         assert_eq!(ring.style().inset.left, length(0.));
-    }
-
-    #[test]
-    fn ring_room_moves_the_edge_out_and_nothing_it_holds() {
-        let mut room = ring_room(div());
-        let style = room.style();
-        for (margin, padding) in [
-            (style.margin.top, style.padding.top),
-            (style.margin.right, style.padding.right),
-            (style.margin.bottom, style.padding.bottom),
-            (style.margin.left, style.padding.left),
-        ] {
-            assert_eq!(margin, length(-RING_REACH));
-            assert_eq!(padding, definite(RING_REACH));
-        }
     }
 
     fn key(source: &'static str) -> KeyDownEvent {
