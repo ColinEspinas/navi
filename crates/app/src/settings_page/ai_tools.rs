@@ -12,8 +12,8 @@ use crate::{
     shell::Intent,
 };
 use fndn::{
-    ActiveTheme as _, Button, ButtonSize, ButtonVariant, Icon, IconName, InputGroup, PasswordInput,
-    Select, Shape, Spinner, Switch, TextField, tokens,
+    ActiveTheme as _, Button, ButtonSize, ButtonVariant, EmptyState, EmptyStateSize, Icon,
+    IconName, InputGroup, PasswordInput, Select, Shape, Spinner, Switch, TextField, tokens,
 };
 use gpui::{
     AnyElement, App, ClipboardItem, ElementId, Entity, Focusable as _, IntoElement,
@@ -147,15 +147,9 @@ impl SettingsPage {
             )
             .into_any_element(),
             card(Group::new().title("Chat"), vec![self.chat_agent_row()]).into_any_element(),
-            card(
-                Group::new()
-                    .title("Saved prompts")
-                    .description("Type / in a chat to reuse one."),
-                self.saved_prompts(window, cx),
-            )
-            .into_any_element(),
             self.claude_helpers_card(),
             self.browser_control_card(cx),
+            self.saved_prompts_card(window, cx),
         ]
     }
 
@@ -550,6 +544,31 @@ impl SettingsPage {
         SettingRow::new("Default agent", description, select)
     }
 
+    /// The prompts saved from the chat, or fndn's empty state that says
+    /// how to save one.
+    fn saved_prompts_card(&self, window: &mut Window, cx: &mut App) -> AnyElement {
+        let rows = self.saved_prompts(window, cx);
+        if rows.is_empty() {
+            return Group::new()
+                .title("Saved prompts")
+                .child(
+                    div().py(px(tokens::SPACE_5)).child(
+                        EmptyState::new("No saved prompts")
+                            .hint("Save a message from a chat with the bookmark below it, then type / to reuse it.")
+                            .icon(IconName::BookmarkSimple)
+                            .size(EmptyStateSize::Block),
+                    ),
+                )
+                .into_any_element();
+        }
+        card(
+            Group::new()
+                .title("Saved prompts")
+                .description("Type / in a chat to reuse one."),
+            rows,
+        )
+    }
+
     /// The prompts saved from the chat, each named anew or deleted here.
     fn saved_prompts(&self, window: &mut Window, cx: &mut App) -> Vec<SettingRow> {
         let prompts = self.settings.chat_prompts();
@@ -559,11 +578,7 @@ impl SettingsPage {
             TextField::new(window, cx).placeholder("Name")
         });
         if prompts.is_empty() {
-            return vec![SettingRow::new(
-                "No saved prompts",
-                "Save a message from a chat with the bookmark below it.",
-                div(),
-            )];
+            return Vec::new();
         }
         let renamed = *renaming.read(cx);
         let mut rows = Vec::new();
