@@ -221,7 +221,7 @@ the rows move at once.
 
 Checked on Windows on 2026-12-18, by posting keys to a test copy and
 looking at the window; the find bar, the extensions popover, the bar at the
-top and the strip of the web panels on a Mac, with a French layout, on
+top, the strip of the web panels and the history list on a Mac, with a French layout, on
 2026-12-21. **pass**: worked before; **fixed**: made to work in
 this pass; **left**: still needs the pointer or more work.
 
@@ -234,6 +234,7 @@ this pass; **left**: still needs the pointer or more work.
 | Settings, long sections | scrolls to the control | yes | | | fixed |
 | History: buttons, search, range | yes | yes | yes | | fixed |
 | History: row titles, recently closed | yes | yes | yes | | fixed |
+| History: rows past those in view, row menu | yes, the list scrolls | yes, the menu shows | yes | | fixed |
 | Downloads page: names | yes | yes | yes | | fixed |
 | Archived tabs: names | yes | yes | yes | | fixed |
 | Passwords: saved logins | yes | yes | yes | | fixed |
@@ -268,5 +269,3 @@ this pass; **left**: still needs the pointer or more work.
 ## What is left
 
 - A peek opens from the pointer only (`Shift` and a click on a link).
-- The history list is drawn a part at a time: `Tab` goes through the rows
-  drawn, and the list does not scroll on its own to the next ones.
