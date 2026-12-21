@@ -17,7 +17,9 @@
 //! programs of the computer can read.
 
 pub mod acp;
+pub mod install;
 pub mod process;
+pub mod registry;
 pub mod sign_in;
 
 use crate::agent::Ask;
