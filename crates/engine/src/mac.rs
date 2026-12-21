@@ -74,6 +74,28 @@ unsafe extern "C" {
 
 /// `dlopen`'s mode that resolves every symbol as the library loads.
 const RTLD_NOW: std::ffi::c_int = 2;
+/// `dlopen`'s modes that find a library loaded already, and load none.
+const RTLD_LAZY: std::ffi::c_int = 1;
+const RTLD_NOLOAD: std::ffi::c_int = 0x10;
+
+/// A function of CEF's library, loaded already, by `name`: null when the
+/// library has none of that name, as a CEF of an older Navi.
+pub(crate) fn cef_function(name: &std::ffi::CStr) -> *mut c_void {
+    let Ok(framework) = frameworks(false).map(|folder| folder.join(FRAMEWORK)) else {
+        return std::ptr::null_mut();
+    };
+    let Ok(path) = CString::new(framework.as_os_str().as_bytes()) else {
+        return std::ptr::null_mut();
+    };
+    // SAFETY: a path that ends with a zero; NOLOAD only finds the library
+    // the process loaded at its start, and keeps it loaded.
+    let handle = unsafe { dlopen(path.as_ptr(), RTLD_LAZY | RTLD_NOLOAD) };
+    if handle.is_null() {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: a library loaded, and a name that ends with a zero.
+    unsafe { dlsym(handle, name.as_ptr()) }
+}
 
 /// Puts this helper process in Chromium's sandbox, for what the process is
 /// to do: a page's process, the graphics', the network's. To be called first

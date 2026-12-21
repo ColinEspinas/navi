@@ -77,6 +77,14 @@ pub enum Op {
     ClosePopup(HostWindow),
     /// The extensions the user added are to be told.
     ListExtensions,
+    /// What the buttons of these extensions show on a page, or for every
+    /// tab, is to be told for a window.
+    ReadExtensionActions {
+        host: HostWindow,
+        page: Option<PageId>,
+        ids: Vec<String>,
+        scale: f32,
+    },
     /// Move a page, made already, to another window of the application.
     Move(PageId, HostWindow),
     /// The pages to make the visible ones of a window, at their places
@@ -638,6 +646,11 @@ fn send(event: Event) {
         // The receiver is gone only while the application shuts down.
         let _ = events.unbounded_send(event);
     }
+}
+
+/// What the button of an extension shows may have changed.
+pub(crate) fn send_extension_action_changed(extension_id: String) {
+    send(Event::ExtensionActionChanged(extension_id));
 }
 
 pub(crate) fn send_page(page: PageId, event: PageEvent) {
@@ -1229,10 +1242,23 @@ fn carry_out(op: Op) {
         Op::OpenPopup { host, url, storage } => extension_popup::open(host, &url, storage),
         Op::ClosePopup(host) => extension_popup::close(host),
         Op::ListExtensions => {
+            // What their buttons show is told from now on.
+            crate::extension_actions::follow();
             let listed = state(|state| state.storage.clone())
                 .map(|storage| extensions::list(&storage))
                 .unwrap_or_default();
             send(Event::Extensions(listed));
+        }
+        Op::ReadExtensionActions {
+            host,
+            page,
+            ids,
+            scale,
+        } => {
+            let browser = page
+                .and_then(browser_of)
+                .map(|browser| browser.identifier());
+            send(crate::extension_actions::tell(host, browser, ids, scale));
         }
         Op::SetOverlays(host, overlays) => {
             state(|state| state.arrangements.entry(host).or_default().overlays = overlays);

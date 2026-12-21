@@ -11,6 +11,13 @@
 //! in a tab. In the footer, Chrome's page of the extensions, where they are
 //! added, turned off and removed.
 //!
+//! What each button shows is the extension's to say, as in Chrome: the icon
+//! it sets for the tab in view or for every tab, a badge of a few
+//! characters, a title for its tooltip, and whether it is on there (off, it
+//! is drawn faint). The window reads it for the page in view and again when
+//! the engine says it changed (see [`Extensions::actions_to_read`]); a CEF
+//! that cannot tell leaves the icons of the manifests.
+//!
 //! Each row has a pin too. A pinned extension has a button of its own
 //! beside the button of the extensions, with its icon, in the order the
 //! user pinned them, kept with the settings: pressing it shows its popup
@@ -26,15 +33,18 @@ use crate::{
     tab_face::tool,
 };
 use browser_core::Command;
-use engine::Extension;
-use fndn::{Button, ButtonSize, ButtonVariant, Icon, IconName, OptionRow, Popover, Shape, tokens};
-use gpui::{
-    AnyElement, App, Bounds, ElementId, InteractiveElement as _, IntoElement, MouseButton,
-    MouseDownEvent, ParentElement as _, Pixels, RenderOnce, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, img,
-    prelude::FluentBuilder as _, px,
+use engine::{Extension, ExtensionAction, PageId};
+use fndn::{
+    ActiveTheme as _, Button, ButtonSize, ButtonVariant, Icon, IconName, OptionRow, Popover, Shape,
+    tokens,
 };
-use std::rc::Rc;
+use gpui::{
+    AnyElement, App, Bounds, ElementId, FontWeight, Image, ImageFormat, InteractiveElement as _,
+    IntoElement, MouseButton, MouseDownEvent, ParentElement as _, Pixels, RenderOnce, Rgba,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, canvas, div, img,
+    prelude::FluentBuilder as _, px, relative,
+};
+use std::{collections::HashMap, rc::Rc, sync::Arc};
 
 /// The popover's id, for the list and for a popup alike.
 const PANEL: &str = "extensions-panel";
@@ -43,17 +53,46 @@ const ICON: f32 = 16.;
 /// How much of its icon an extension that is off shows: as much as fndn's
 /// controls that cannot be used.
 const OFF: f32 = 0.5;
+/// The badge over an extension's icon: as tall as fndn's smallest type
+/// leaves room for, its text in a size a few characters fit at.
+const BADGE: f32 = 12.;
+const BADGE_TEXT: f32 = 9.;
 /// The corners of a popup: the popover's own.
 pub const POPUP_RADIUS: f32 = tokens::RADIUS_CARD;
 
 /// Tells where an extension's popup goes in the window.
 pub type PopupBoundsHandler = Rc<dyn Fn(Bounds<Pixels>, &mut Window, &mut App)>;
 
+/// What an extension's button shows on the page in view, as the engine
+/// last told it.
+#[derive(Clone, Debug)]
+pub struct Shown {
+    title: SharedString,
+    badge: SharedString,
+    badge_color: Option<Rgba>,
+    badge_text_color: Option<Rgba>,
+    enabled: bool,
+    /// The PNG the engine gave, and the image made of it: one the same
+    /// as before is not made again.
+    icon: Option<(Arc<Vec<u8>>, Arc<Image>)>,
+}
+
+/// A colour of the engine's, as ARGB, as GPUI has colours.
+fn color_of(argb: u32) -> Rgba {
+    gpui::rgba(argb.rotate_left(8))
+}
+
 /// What the shell keeps of the extensions of its window.
 #[derive(Default)]
 pub struct Extensions {
     /// The extensions the user added, as the engine last told them.
     listed: Vec<Extension>,
+    /// What their buttons show on the page in view, by id.
+    shown: HashMap<String, Shown>,
+    /// The page and the scale what they show was last read for.
+    read_for: Option<(Option<PageId>, f32)>,
+    /// What they show may have changed since.
+    stale: bool,
     /// The panel is open.
     open: bool,
     /// The extension whose popup the panel shows, and the size its
@@ -69,6 +108,57 @@ pub struct Extensions {
 impl Extensions {
     pub fn set_listed(&mut self, listed: Vec<Extension>) {
         self.listed = listed;
+        self.stale = true;
+    }
+
+    /// What an extension's button shows may have changed, on some page.
+    pub fn actions_changed(&mut self) {
+        self.stale = true;
+    }
+
+    /// The extensions whose buttons' looks are to be read for `page`, the
+    /// page in view, at `scale`: all those on, when the page or the scale
+    /// is another than they were read for, or they may have changed since.
+    /// None when what is shown is up to date.
+    pub fn actions_to_read(&mut self, page: Option<PageId>, scale: f32) -> Option<Vec<String>> {
+        let read_for = Some((page, scale));
+        if !self.stale && self.read_for == read_for {
+            return None;
+        }
+        self.stale = false;
+        self.read_for = read_for;
+        Some(
+            self.listed
+                .iter()
+                .filter(|extension| extension.enabled)
+                .map(|extension| extension.id.clone())
+                .collect(),
+        )
+    }
+
+    /// Takes in what the buttons show, as the engine read it: an
+    /// extension it said nothing of shows its manifest's icon.
+    pub fn take_actions(&mut self, actions: Vec<(String, ExtensionAction)>) {
+        let mut before = std::mem::take(&mut self.shown);
+        for (id, action) in actions {
+            let kept = before.remove(&id).and_then(|shown| shown.icon);
+            let icon = action.icon.map(|png| match kept {
+                Some((same, image)) if same == png => (same, image),
+                _ => {
+                    let image = Arc::new(Image::from_bytes(ImageFormat::Png, png.to_vec()));
+                    (png, image)
+                }
+            });
+            let shown = Shown {
+                title: action.title.into(),
+                badge: action.badge.into(),
+                badge_color: action.badge_color.map(color_of),
+                badge_text_color: action.badge_text_color.map(color_of),
+                enabled: action.enabled,
+                icon,
+            };
+            self.shown.insert(id, shown);
+        }
     }
 
     pub fn is_open(&self) -> bool {
@@ -171,6 +261,8 @@ pub struct ExtensionsButton {
     anchor: Option<String>,
     /// How many pinned extensions have a button: as many as there is room for.
     room: usize,
+    /// What their buttons show on the page in view, by id.
+    shown: HashMap<String, Shown>,
     /// The room between the buttons: that between the tools around them.
     gap: f32,
     /// The size of the popup shown, while one is.
@@ -197,6 +289,7 @@ impl ExtensionsButton {
             pinned: pinned.to_vec(),
             anchor: extensions.anchor.clone(),
             room: usize::MAX,
+            shown: extensions.shown.clone(),
             gap: navigation::GAP,
             popup: extensions.popup.as_ref().map(|(_, size)| *size),
             end: false,
@@ -266,19 +359,66 @@ fn popup(panel: Popover, size: Option<(f32, f32)>, on_bounds: PopupBoundsHandler
     )
 }
 
-/// An extension's icon, faint while it is off.
-fn icon_of(extension: &Extension) -> AnyElement {
-    let icon = match &extension.icon {
-        Some(icon) => img(icon.clone()).size(px(ICON)).into_any_element(),
-        None => Icon::new(IconName::PuzzlePiece)
+/// An extension's icon: the one it shows on the page in view, else its
+/// manifest's. Faint while the extension is off, or off on the page; with
+/// its badge over its corner, as Chrome draws it.
+fn icon_of(extension: &Extension, shown: Option<&Shown>, cx: &App) -> AnyElement {
+    let icon = match (shown.and_then(|shown| shown.icon.as_ref()), &extension.icon) {
+        (Some((_, image)), _) => img(image.clone()).size(px(ICON)).into_any_element(),
+        (None, Some(icon)) => img(icon.clone()).size(px(ICON)).into_any_element(),
+        (None, None) => Icon::new(IconName::PuzzlePiece)
             .size(px(ICON))
             .into_any_element(),
     };
+    let off = !extension.enabled || shown.is_some_and(|shown| !shown.enabled);
     div()
+        .relative()
         .flex()
-        .when(!extension.enabled, |icon| icon.opacity(OFF))
-        .child(icon)
+        .flex_none()
+        .size(px(ICON))
+        .child(div().flex().when(off, |icon| icon.opacity(OFF)).child(icon))
+        .when_some(
+            shown.filter(|shown| extension.enabled && !shown.badge.is_empty()),
+            |icon, shown| icon.child(badge(shown, cx)),
+        )
         .into_any_element()
+}
+
+/// The badge an extension sets: a few characters on its colour, or on the
+/// accent when it sets none, over the icon's lower end.
+fn badge(shown: &Shown, cx: &App) -> impl IntoElement {
+    let colors = cx.theme().colors();
+    let fill = shown.badge_color.unwrap_or(colors.accent);
+    let ink = shown.badge_text_color.unwrap_or_else(|| readable_on(fill));
+    div()
+        .absolute()
+        .right(px(-6.))
+        .bottom(px(-5.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .h(px(BADGE))
+        .min_w(px(BADGE))
+        .max_w(px(3. * BADGE))
+        .px(px(3.))
+        .rounded(px(BADGE / 2.))
+        .bg(fill)
+        .text_color(ink)
+        .text_size(px(BADGE_TEXT))
+        .font_weight(FontWeight::BOLD)
+        .line_height(relative(1.))
+        .overflow_hidden()
+        .child(shown.badge.clone())
+}
+
+/// Black or white, whichever reads on `fill`.
+fn readable_on(fill: Rgba) -> Rgba {
+    let light = 0.2126 * fill.r + 0.7152 * fill.g + 0.0722 * fill.b;
+    if light > 0.6 {
+        gpui::rgb(0x000000)
+    } else {
+        gpui::rgb(0xffffff)
+    }
 }
 
 /// The button of a row that pins its extension, or unpins it: pressed
@@ -314,6 +454,7 @@ fn pin(at: usize, id: String, pinned: bool, on_intent: &IntentHandler) -> Button
 /// with none.
 fn list(
     rows: Vec<Extension>,
+    shown: &HashMap<String, Shown>,
     pinned: &[String],
     on_intent: &IntentHandler,
     window: &mut Window,
@@ -340,7 +481,7 @@ fn list(
         // presses it as the pointer does.
         let slot: ElementId = ("extension", at).into();
         let row = OptionRow::new(("extension-row", at), extension.name.clone())
-            .leading(icon_of(&extension))
+            .leading(icon_of(&extension, shown.get(&extension.id), cx))
             .when_some(described(&extension), OptionRow::description)
             .when_some(pin, OptionRow::meta);
         let row =
@@ -388,13 +529,14 @@ fn press_aware(
 impl RenderOnce for ExtensionsButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let open = self.open;
-        let shown: Vec<Extension> = self.pinned_shown().into_iter().cloned().collect();
+        let pinned: Vec<Extension> = self.pinned_shown().into_iter().cloned().collect();
+        let shown = self.shown.clone();
         // The panel drops from the button it was opened from, or from that
         // of the extensions when that one has no button here.
         let anchor = self
             .anchor
             .clone()
-            .filter(|id| shown.iter().any(|extension| &extension.id == id));
+            .filter(|id| pinned.iter().any(|extension| &extension.id == id));
         let dismiss = {
             let on_intent = self.on_intent.clone();
             move |window: &mut Window, cx: &mut App| {
@@ -420,7 +562,14 @@ impl RenderOnce for ExtensionsButton {
                     open,
                     "Extensions",
                     None,
-                    list(self.rows, &self.pinned, &self.on_intent, window, cx),
+                    list(
+                        self.rows,
+                        &self.shown,
+                        &self.pinned,
+                        &self.on_intent,
+                        window,
+                        cx,
+                    ),
                     [manage.into_any_element()],
                 )
             }
@@ -428,8 +577,8 @@ impl RenderOnce for ExtensionsButton {
         let panel = panel.on_dismiss(dismiss);
         let mut panel = Some(if self.end { panel.end() } else { panel });
 
-        let mut tools = Vec::with_capacity(shown.len() + 1);
-        for extension in shown {
+        let mut tools = Vec::with_capacity(pinned.len() + 1);
+        for extension in pinned {
             let here = anchor.as_deref() == Some(extension.id.as_str());
             let open_here = open && here;
             let on_intent = self.on_intent.clone();
@@ -437,13 +586,19 @@ impl RenderOnce for ExtensionsButton {
             let button = Button::new(ElementId::Name(
                 format!("pinned-extension-{}", extension.id).into(),
             ))
-            .picture(icon_of(&extension))
+            .picture(icon_of(&extension, shown.get(&extension.id), cx))
             .variant(ButtonVariant::Ghost)
             .size(ButtonSize::Sm)
             .shape(Shape::Rounded)
             .muted()
             .when(!open_here, |button| {
-                button.tooltip(extension.name.clone(), None::<SharedString>)
+                // The title the extension gives its button, else its name.
+                let title = shown
+                    .get(&extension.id)
+                    .map(|shown| shown.title.clone())
+                    .filter(|title| !title.is_empty())
+                    .unwrap_or_else(|| extension.name.clone().into());
+                button.tooltip(title, None::<SharedString>)
             });
             let tool = press_aware(
                 ElementId::Name(format!("pinned-extension-press-{}", extension.id).into()),
@@ -532,6 +687,63 @@ mod tests {
         extensions.show_popup("a");
         assert!(extensions.close());
         assert!(!extensions.close());
+    }
+
+    fn action(badge: &str, png: &[u8]) -> ExtensionAction {
+        ExtensionAction {
+            title: "Wappalyzer".into(),
+            badge: badge.into(),
+            badge_color: Some(0xff_33_66_99),
+            badge_text_color: None,
+            enabled: true,
+            icon: Some(Arc::new(png.to_vec())),
+        }
+    }
+
+    #[test]
+    fn a_colour_of_the_engine_is_read_as_argb() {
+        let color = color_of(0x80_33_66_99);
+        assert_eq!(color, gpui::rgba(0x33_66_99_80));
+        assert_eq!(readable_on(gpui::rgb(0xffffff)), gpui::rgb(0x000000));
+        assert_eq!(readable_on(gpui::rgb(0x1a3c8c)), gpui::rgb(0xffffff));
+    }
+
+    #[test]
+    fn the_buttons_are_read_again_for_another_page_or_after_a_change() {
+        let mut extensions = Extensions::default();
+        let mut off = extension("b", false);
+        off.enabled = false;
+        extensions.set_listed(vec![extension("a", false), off]);
+        let page = Some(PageId(1));
+        // Only those that are on are read.
+        assert_eq!(extensions.actions_to_read(page, 2.), Some(vec!["a".into()]));
+        assert_eq!(extensions.actions_to_read(page, 2.), None);
+        assert!(extensions.actions_to_read(Some(PageId(2)), 2.).is_some());
+        assert!(extensions.actions_to_read(Some(PageId(2)), 1.).is_some());
+        extensions.actions_changed();
+        assert!(extensions.actions_to_read(Some(PageId(2)), 1.).is_some());
+        assert_eq!(extensions.actions_to_read(Some(PageId(2)), 1.), None);
+    }
+
+    #[test]
+    fn an_icon_the_same_as_before_keeps_its_image() {
+        let mut extensions = Extensions::default();
+        extensions.take_actions(vec![("a".into(), action("3", b"one"))]);
+        let image = |extensions: &Extensions| {
+            extensions.shown["a"]
+                .icon
+                .as_ref()
+                .map(|(_, image)| image.clone())
+        };
+        let before = image(&extensions).expect("an icon");
+        extensions.take_actions(vec![("a".into(), action("4", b"one"))]);
+        assert!(Arc::ptr_eq(&before, &image(&extensions).expect("an icon")));
+        assert_eq!(extensions.shown["a"].badge.as_ref(), "4");
+        extensions.take_actions(vec![("a".into(), action("4", b"two"))]);
+        assert!(!Arc::ptr_eq(&before, &image(&extensions).expect("an icon")));
+        // One the engine no longer tells of shows its manifest's icon.
+        extensions.take_actions(Vec::new());
+        assert!(extensions.shown.is_empty());
     }
 
     #[test]

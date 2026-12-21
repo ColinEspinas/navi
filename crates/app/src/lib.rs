@@ -404,6 +404,12 @@ async fn drive_engine(
                 Some(Event::Extensions(listed)) => {
                     cx.update(|cx| browser::extensions_listed(&browser, listed, cx));
                 }
+                Some(Event::ExtensionActionChanged(_)) => {
+                    cx.update(|cx| browser::extension_actions_changed(&browser, cx));
+                }
+                Some(Event::ExtensionActions { host, actions }) => {
+                    cx.update(|cx| browser::extension_actions(&browser, host, actions, cx));
+                }
                 Some(Event::Popup(host, event)) => {
                     cx.update(|cx| browser::popup_event(&browser, host, event, cx));
                 }

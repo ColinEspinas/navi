@@ -2457,9 +2457,46 @@ impl Shell {
     }
 
     /// The engine told what extensions the user added.
-    pub fn extensions_listed(&mut self, listed: Vec<engine::Extension>, cx: &mut Context<Self>) {
+    pub fn extensions_listed(
+        &mut self,
+        listed: Vec<engine::Extension>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.extensions.set_listed(listed);
+        self.read_extension_actions(window);
         cx.notify();
+    }
+
+    /// What an extension's button shows may have changed.
+    pub fn extension_actions_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.extensions.actions_changed();
+        self.read_extension_actions(window);
+        cx.notify();
+    }
+
+    /// What the buttons of extensions show on the page in view, as read.
+    pub fn extension_actions(
+        &mut self,
+        actions: Vec<(String, engine::ExtensionAction)>,
+        cx: &mut Context<Self>,
+    ) {
+        self.extensions.take_actions(actions);
+        cx.notify();
+    }
+
+    /// Has what the extensions' buttons show read for the page in view,
+    /// when it is another page than they were read for, or they changed.
+    fn read_extension_actions(&mut self, window: &Window) {
+        if !engine::EXTENSIONS {
+            return;
+        }
+        let page = self.session.in_view_id().map(pages::page_of);
+        let scale = window.scale_factor();
+        if let Some(ids) = self.extensions.actions_to_read(page, scale) {
+            self.engine
+                .read_extension_actions(self.pages.host(), page, ids, scale);
+        }
     }
 
     /// Takes in what the engine tells of the popup of an extension over
@@ -3144,6 +3181,8 @@ impl Shell {
         });
         let closed = self.pages.sync(&self.session);
         self.pages.attach_views(window, cx);
+        // The extensions' buttons show what they show on the page in view.
+        self.read_extension_actions(window);
         for page in &closed {
             self.media_page_gone(pages::tab_of(*page));
         }

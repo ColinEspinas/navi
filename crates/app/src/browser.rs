@@ -1841,7 +1841,37 @@ pub fn extensions_listed(browser: &Entity<Browser>, listed: Vec<engine::Extensio
     browser.update(cx, |browser, _| browser.extensions = listed.clone());
     for handle in browser.read(cx).windows() {
         let listed = listed.clone();
-        let _ = handle.update(cx, |shell, _, cx| shell.extensions_listed(listed, cx));
+        let _ = handle.update(cx, |shell, window, cx| {
+            shell.extensions_listed(listed, window, cx)
+        });
+    }
+}
+
+/// What an extension's button shows may have changed: every window reads
+/// it again for its page in view.
+pub fn extension_actions_changed(browser: &Entity<Browser>, cx: &mut App) {
+    for handle in browser.read(cx).windows() {
+        let _ = handle.update(cx, |shell, window, cx| {
+            shell.extension_actions_changed(window, cx)
+        });
+    }
+}
+
+/// What the buttons of extensions show, read for the window of `host`.
+pub fn extension_actions(
+    browser: &Entity<Browser>,
+    host: engine::HostWindow,
+    actions: Vec<(String, engine::ExtensionAction)>,
+    cx: &mut App,
+) {
+    let windows = browser.read(cx).windows();
+    for handle in windows {
+        let actions = actions.clone();
+        let _ = handle.update(cx, |shell, _, cx| {
+            if shell.is_in(host) {
+                shell.extension_actions(actions, cx);
+            }
+        });
     }
 }
 
