@@ -50,7 +50,7 @@ or took away stays theirs when the defaults move.
 | Developer tools | `F12`, `Ctrl+Shift+I` | `⌥⌘I` | Chrome |
 | View page source | `Ctrl+U` | `⌥⌘U` | Chrome |
 | History | `Ctrl+H` | `⌘Y` | Arc |
-| Downloads | `Ctrl+J` | `⇧⌘J` | Chrome |
+| Downloads | `Ctrl+J` | `⇧⌘J` | Arc, Chrome |
 | Clear browsing data | `Ctrl+Shift+Delete` | `⇧⌘Backspace` | Chrome |
 | Settings | `Ctrl+,` | `⌘,` | Arc |
 | Fill password | `Ctrl+Shift+L` | `⇧⌘L` | ours |
@@ -247,7 +247,6 @@ this pass; **left**: still needs the pointer or more work.
 | Blocker panel | yes | yes | yes | yes | fixed |
 | Translate panel | yes | yes | yes | yes | fixed (not seen: needs a page in another language) |
 | Downloads card (from the button) | yes | yes | yes | yes | fixed |
-| Downloads panel beside the page (`Ctrl+J`) | yes | yes | yes | Escape gives the page back | fixed (not seen) |
 | Clear browsing data dialog | yes, inside it | yes | yes | back to the button | fixed |
 | Space card | yes, its own keys | yes | yes | to the sidebar | pass |
 | Save and open session cards | yes, inside them | yes | yes | yes | fixed (not seen: needs web tabs) |

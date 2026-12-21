@@ -159,6 +159,9 @@ pub fn name_lookup(chosen: &browser_core::dns::SecureDns) -> engine::NameLookup 
 
 pub struct Browser {
     engine: Rc<Engine>,
+    /// The extensions the user added, as the engine last told them: a
+    /// window opened since starts with them, its pinned ones shown.
+    extensions: Vec<engine::Extension>,
     profile: Profile,
     settings: Settings,
     history: History,
@@ -391,6 +394,7 @@ impl Browser {
             app_icons: HashMap::new(),
             agent: crate::agent::Agent::default(),
             notes,
+            extensions: Vec::new(),
         };
         browser.give_engine_site_settings();
         browser.hear_notification_clicks(cx);
@@ -414,6 +418,11 @@ impl Browser {
 
     pub fn engine(&self) -> &Rc<Engine> {
         &self.engine
+    }
+
+    /// The extensions the user added, as the engine last told them.
+    pub fn extensions(&self) -> &[engine::Extension] {
+        &self.extensions
     }
 
     /// The AI tools that reach the browser.
@@ -1829,9 +1838,40 @@ fn window_of(
 
 /// Passes the extensions the engine told of on to every window.
 pub fn extensions_listed(browser: &Entity<Browser>, listed: Vec<engine::Extension>, cx: &mut App) {
+    browser.update(cx, |browser, _| browser.extensions = listed.clone());
     for handle in browser.read(cx).windows() {
         let listed = listed.clone();
-        let _ = handle.update(cx, |shell, _, cx| shell.extensions_listed(listed, cx));
+        let _ = handle.update(cx, |shell, window, cx| {
+            shell.extensions_listed(listed, window, cx)
+        });
+    }
+}
+
+/// What an extension's button shows may have changed: every window reads
+/// it again for its page in view.
+pub fn extension_actions_changed(browser: &Entity<Browser>, cx: &mut App) {
+    for handle in browser.read(cx).windows() {
+        let _ = handle.update(cx, |shell, window, cx| {
+            shell.extension_actions_changed(window, cx)
+        });
+    }
+}
+
+/// What the buttons of extensions show, read for the window of `host`.
+pub fn extension_actions(
+    browser: &Entity<Browser>,
+    host: engine::HostWindow,
+    actions: Vec<(String, engine::ExtensionAction)>,
+    cx: &mut App,
+) {
+    let windows = browser.read(cx).windows();
+    for handle in windows {
+        let actions = actions.clone();
+        let _ = handle.update(cx, |shell, _, cx| {
+            if shell.is_in(host) {
+                shell.extension_actions(actions, cx);
+            }
+        });
     }
 }
 

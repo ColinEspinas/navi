@@ -797,7 +797,7 @@ const MAC_KEYS: &[(&str, Command)] = &[
     ("cmd-shift-p", Command::ShowCommands),
     ("cmd-y", Command::ShowHistory),
     ("cmd-shift-backspace", Command::ClearBrowsingData),
-    ("cmd-alt-l", Command::ShowDownloads),
+    ("cmd-shift-j", Command::ShowDownloads),
     ("ctrl-shift-a", Command::GoToPrompt),
     ("cmd-,", Command::OpenSettings),
     ("cmd-shift-l", Command::FillPassword),
@@ -1461,8 +1461,6 @@ mod tests {
         Command::ShowExtensions,
         Command::AddMod,
         Command::ShowPrivacyReport,
-        // "Downloads" has the key browsers teach for them.
-        Command::ShowAllDownloads,
         Command::RestartInSafeMode,
         // Vivaldi and Edge have none.
         Command::AddWebPanel,

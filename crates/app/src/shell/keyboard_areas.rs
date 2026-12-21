@@ -218,12 +218,10 @@ impl Shell {
         }
     }
 
-    /// The chat, the notes and the downloads let go of the keys, for the
-    /// page.
+    /// The chat and the notes let go of the keys, for the page.
     fn leave_side_keys(&mut self) {
         self.chat_ui.let_go_of_keys();
         self.notes_ui.let_go_of_keys();
-        self.downloads_ui.let_go_of_keys();
     }
 
     /// Gives the keys to the rows of the sidebar, on the row of the tab in
@@ -452,7 +450,6 @@ impl Shell {
             Some(Keyboard::Sidebar) => self.sidebar_focus.clone(),
             Some(Keyboard::Controls(area)) => self.controls_focus(area).clone(),
             Some(Keyboard::Notes) => self.notes_focus.clone(),
-            Some(Keyboard::Downloads) => self.downloads_focus.clone(),
             Some(Keyboard::Chat) => self.chat_focus.clone(),
             _ => return false,
         };

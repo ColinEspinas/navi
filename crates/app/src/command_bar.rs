@@ -450,7 +450,7 @@ fn command_icon(command: Command) -> IconName {
         Command::ShowArchive => IconName::Stack,
         Command::ClearBrowsingData => IconName::Trash,
         Command::ForgetSite => IconName::MinusCircle,
-        Command::ShowDownloads | Command::ShowAllDownloads => IconName::DownloadSimple,
+        Command::ShowDownloads => IconName::DownloadSimple,
         Command::OpenSettings => IconName::Gear,
         Command::ShowCommands => IconName::List,
         Command::NextSpace => IconName::CaretDoubleRight,

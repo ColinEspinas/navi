@@ -167,7 +167,7 @@ impl TopBar {
 
     /// Gives the bar the extensions to hold, after the address.
     pub fn extensions(mut self, extensions: Option<ExtensionsButton>) -> Self {
-        self.extensions = extensions.map(ExtensionsButton::end);
+        self.extensions = extensions.map(|extensions| extensions.end().gap(GAP));
         self
     }
 

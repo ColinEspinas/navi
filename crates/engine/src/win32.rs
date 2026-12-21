@@ -26,6 +26,24 @@ use windows_sys::Win32::{
     },
 };
 
+/// A function of CEF's library, loaded already, by `name`: null when the
+/// library has none of that name, as a CEF of an older Navi.
+pub(crate) fn cef_function(name: &std::ffi::CStr) -> *mut c_void {
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    let library: Vec<u16> = "libcef.dll\0".encode_utf16().collect();
+    // SAFETY: a name that ends with a zero; the library is the process's,
+    // loaded as it started, and the handle takes no reference to it.
+    let module = unsafe { GetModuleHandleW(library.as_ptr()) };
+    if module.is_null() {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: a module loaded, and a name that ends with a zero.
+    match unsafe { GetProcAddress(module, name.as_ptr().cast()) } {
+        Some(function) => function as *mut c_void,
+        None => std::ptr::null_mut(),
+    }
+}
+
 /// What CEF hands over with a key: the system's own event for it.
 pub type KeyEventHandle<'event> = Option<&'event mut sys::MSG>;
 
