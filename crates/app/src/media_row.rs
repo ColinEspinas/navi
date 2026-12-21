@@ -16,8 +16,8 @@
 //! is muted.
 //!
 //! It opens its room as it comes and gives it back as it goes (see
-//! [`motion::presence`]): the room opens, then the card fades in as it
-//! rises into it; it fades as it sinks before the room closes. It fades
+//! [`motion::presence`]): the card fades in as it rises into its place,
+//! and fades as it sinks on its way out. It fades
 //! with the sidebar's texts as the sidebar folds: a rail has no room for
 //! it.
 
@@ -69,12 +69,8 @@ const TELL_REST: std::time::Duration = std::time::Duration::from_millis(500);
 const TELL_GAP: f32 = 2.;
 /// How far the card rises into its place as it comes, and sinks as it goes.
 const RISE: f32 = tokens::SPACE_2;
-/// Of the way in, the share over which the room opens...
-const OPENS_BY: f32 = 0.5;
-/// ...and where the card starts to show. The way out is the way in
-/// backwards, and its curve is quick at first: the card is gone early, and
-/// the room, which shows nothing, closes after it.
-const SHOWS_FROM: f32 = 0.35;
+/// How much of the way out is left when the card is gone.
+const GONE_BY: f32 = 0.3;
 
 /// What the row shows.
 #[derive(Clone)]
@@ -123,22 +119,25 @@ pub fn foot(
     // row takes it back while it has less than its room, so that the gap
     // opens with it and nothing over it jumps as it comes or once it is
     // gone.
-    let room: f32 = present
-        .iter()
-        .map(|present| opening(present.presence))
-        .sum();
+    let room: f32 = present.iter().map(|present| present.presence).sum();
     let rows = present.into_iter().map(|present| {
         let leaving = present.leaving;
-        let shown = showing(present.presence);
-        // The room opens first and the card comes into it whole, fading in
-        // as it rises the last few pixels; it goes the way it came, fading
-        // as it sinks, before the room closes. Nothing clips it on the way.
+        // Going, it is gone before its room is: a card fading over the
+        // whole of the way out lingers as a ghost.
+        let shown = match leaving {
+            true => ((present.presence - GONE_BY) / (1. - GONE_BY)).max(0.),
+            false => present.presence,
+        };
+        // The room grows up from the spaces, and the card, pinned to its
+        // bottom, does not move with it: it fades in as it rises the last
+        // few pixels into its place, and goes the way it came, fading as it
+        // sinks. Nothing clips it on the way.
         div()
             .flex()
             .flex_col()
             .justify_end()
             .flex_none()
-            .h(px(HEIGHT * opening(present.presence)))
+            .h(px(HEIGHT * shown))
             .child(
                 div()
                     .relative()
@@ -156,18 +155,6 @@ pub fn foot(
             .children(rows)
             .into_any_element(),
     )
-}
-
-/// How far the row's room is open, as the row comes: it opens over the
-/// first half of the way, before the card shows.
-fn opening(presence: f32) -> f32 {
-    (presence / OPENS_BY).min(1.)
-}
-
-/// How far the card shows: it starts as its room is nearly open, and as it
-/// goes it is gone before its room starts to close.
-fn showing(presence: f32) -> f32 {
-    ((presence - SHOWS_FROM) / (1. - SHOWS_FROM)).clamp(0., 1.)
 }
 
 fn draw(
