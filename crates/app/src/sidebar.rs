@@ -149,8 +149,9 @@ pub struct Sidebar {
     blocks: Vec<Block>,
     /// The views of mods among the buttons at its top.
     toolbar_views: Option<Entity<ModViews>>,
-    /// What plays in a tab out of view, over the spaces at the foot.
-    media: Option<MediaRow>,
+    /// What plays in the tabs out of view, the front first, over the
+    /// spaces at the foot.
+    media: Vec<MediaRow>,
     /// What has the keys while they are among the sidebar's rows and
     /// buttons: Tab goes through the buttons inside it.
     keys: Option<FocusHandle>,
@@ -312,7 +313,7 @@ impl Sidebar {
             new_space: shortcut(keymap, Command::NewSpace),
             blocks: Block::shipped(),
             toolbar_views: None,
-            media: None,
+            media: Vec::new(),
             keys: None,
             new_tab_keyed: false,
             on_intent,
@@ -341,7 +342,7 @@ impl Sidebar {
         self
     }
 
-    pub fn media(mut self, media: Option<MediaRow>) -> Self {
+    pub fn media(mut self, media: Vec<MediaRow>) -> Self {
         self.media = media;
         self
     }

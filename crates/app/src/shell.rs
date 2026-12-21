@@ -5740,7 +5740,7 @@ impl Render for Shell {
         };
         let mut faces = TabFace::all(&self.session, shared.icons(), shared.site_settings());
         self.mark_sound(&mut faces);
-        let media_row = self.media_row(shared.icons());
+        let media_deck = self.media_deck(shared.icons());
         let spaces = Spaces {
             under_menu: menu_open,
             ..Spaces::of(&self.session)
@@ -5902,7 +5902,7 @@ impl Render for Shell {
                 .favorites(favorite_faces.clone())
                 .outline(outline.clone())
                 .live_folders(live_folders.clone())
-                .media(media_row.clone())
+                .media(media_deck.clone())
                 .links_over(self.links_over.clone())
                 .spaces(spaces.clone())
                 .folded(self.sidebar_folded && docked.is_some())
