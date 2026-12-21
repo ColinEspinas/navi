@@ -88,30 +88,31 @@ version see the [README](../README.md); for how it is built, see
   to" → "New folder" in a pinned tab's menu makes one where the tab stands,
   with it; "New folder with 3 tabs" in the menu of pinned tabs picked
   together makes one where the first stands, with all of them; and letting a
-  pinned tab go onto another makes a folder of the two. Each way, the new
-  folder's name is changed at once in its row. A pinned tab dragged over the
-  middle of a folder goes into it, at its end; between two rows it goes
-  after the row above, first in an open folder; past the last pinned row it
-  goes out of every folder, last. A folder's row is a heading, as in Arc and
-  Ardia: its glyph a folder, closed or open, its name in the first ink and,
-  at the row's end where a pinned tab's pin stands, a small caret. A click
-  opens or closes a folder: its glyph opens or closes, its caret turns down
-  or back, and its tabs come and go as tabs open and close. Closed, its row
-  ends with what its tabs have unread. A folder stays open or closed across
-  starts. Its menu renames it or deletes it, which closes the tabs it holds
-  after asking. A closed folder hides its tabs from the sidebar, the strip
-  and the keys that go to the next tab, but the tab in view, which stays
-  listed under it. In the sidebar each level is 16px further in, with no
-  line down it; in the rail the levels close up. Its name is changed where
-  it stands, the field in its place. "Edit folder…" in its menu opens the
-  card a space has, by its row, but for what a space keeps apart: its name,
-  an icon of the fourteen a space can have, which stands for the folder
-  glyph, and a colour of the eight, which tints it, or none. The pointer on
-  a folder, its row or its tabs, shows it whole: they are one card in fndn's
-  inset, a shade lighter than the sidebar, with the corners of a card. In
-  the rail, each folder at the top is such a card with the tabs it lists,
-  the only mark there of what it holds; the card comes as the sidebar folds.
-  Folders cannot be dragged yet.
+  pinned tab go onto another makes a folder of the two, where that one
+  stood, the tab let go first. Each way, the new folder's name is changed at
+  once in its row. A pinned tab dragged over the middle of a folder goes
+  into it, at its end; between two rows it goes after the row above, first
+  in an open folder; past the last pinned row it goes out of every folder,
+  last. A folder's row is a heading, as in Arc and Ardia: its glyph a
+  folder, closed or open, its name in the first ink and, at the row's end
+  where a pinned tab's pin stands, a small caret. A click opens or closes a
+  folder: its glyph opens or closes, its caret turns down or back, and its
+  tabs come and go as tabs open and close. Closed, its row ends with what
+  its tabs have unread. A folder stays open or closed across starts. Its
+  menu renames it or deletes it, which closes the tabs it holds after
+  asking. A closed folder hides its tabs from the sidebar, the strip and the
+  keys that go to the next tab, but the tab in view, which stays listed
+  under it. In the sidebar each level is 16px further in, with no line down
+  it; in the rail the levels close up. Its name is changed where it stands,
+  the field in its place. "Edit folder…" in its menu opens the card a space
+  has, by its row, but for what a space keeps apart: its name, an icon of
+  the fourteen a space can have, which stands for the folder glyph, and a
+  colour of the eight, which tints it, or none. The pointer on a folder, its
+  row or its tabs, shows it whole: they are one card in fndn's inset, a
+  shade lighter than the sidebar, with the corners of a card. In the rail,
+  each folder at the top is such a card with the tabs it lists, the only
+  mark there of what it holds; the card comes as the sidebar folds. Folders
+  cannot be dragged yet.
 - How folders and groups move: a folder or a group opens as one wipe down
   through what it holds, each row uncovered where it stays, and closes as
   the same wipe back up (200ms, fndn's ease-out-strong); its glyph turns
@@ -123,15 +124,20 @@ version see the [README](../README.md); for how it is built, see
   row goes; its name is changed in place. A row dragged there lands as the
   drag has it. Under reduced motion the wipes and the travel are there at
   once.
-- Drop target: while a tab is carried over the middle of a row it would be
-  let go onto (its middle half; the quarters at either end land it between
-  rows), the row is washed with the accent, edged with a 1px accent line,
-  and says what letting go does at its end, in small accent text: "New
-  folder" on a pinned tab, "New group" on another tab, "Add to group" on a
-  tab of a group or a group's row, "Add to folder" on a folder's row. Over a
-  folder's row, the whole folder is washed instead, its row and the rows it
-  holds, as one card with the corners of a card, and no line edges it. Both
-  fade in and out over 150ms. The rail has no room for the words.
+- Drop target: while the pointer carrying a tab is over the middle of a row
+  it would be let go onto (its middle 60%, wherever on the tab it was taken;
+  the fifths at either end land it between rows), the row alone is washed,
+  nothing moving, so that a tab carried past rows moves as before; once the
+  pointer has rested there 350ms, the rows show what letting it go there
+  makes, before it is made, and no words say it: onto a tab, the folder or
+  the group of the two, its heading ("New folder" or "New group", faint),
+  then the carried tab, first where it is held, then the tab, a level in;
+  onto a folder or a group, the carried tab at its end; onto a tab of a
+  group, the carried tab after it. What it makes or joins is washed with the
+  accent as one card, and the tab under the pointer fades, its row being in
+  the list. Let go, what the rows showed is made where it stands, with
+  nothing moving. The heading opens as a row does (200ms), the rows step in
+  (200ms), the wash and the carried tab fade over 100ms.
 - Groups: the tabs that are not pinned can be put in named groups, which are
   their folders: a group's row is a folder's heading, and opens, closes and
   is renamed as a folder is. A group has no colour of its own: as a folder,
@@ -140,26 +146,26 @@ version see the [README](../README.md); for how it is built, see
   group" in a tab's menu (and the command "New group with tab", which has no
   key), where the tab stands; with "Group 3 tabs" in the menu of tabs picked
   together, where the first stands, all of them in their order; by letting a
-  tab go onto another, a group of the two where the second stood; or with
-  "New group" in the sidebar's menu, which opens a new tab in a new group
-  after the others. Each way, its name ("New group" until then) is changed
-  at once in its row. Let go onto a tab of a group, or a group's row, a tab
-  joins that group; between two of its tabs it is in it; past its last row,
-  at the top. A tab opened from a tab of a group joins it; one the user
-  opens goes last, in none. "Remove from group" in a grouped tab's menu puts
-  it right after its group. A group's menu has "Rename", "Edit group…", "Pin
-  group", "Ungroup" (its tabs stay where they are, the group goes) and
-  "Close group", which closes its tabs with no question, each to be reopened
-  as a closed tab is, in its group when that still stands. A group stays
-  while one tab is left, and goes with its last. Its tabs sleep, are
-  archived and close as the others do. A tab pinned out of a group leaves
-  it; "Pin group" pins all of its tabs and makes it a folder after the
-  pinned tabs, with its name, its mark and as open as it was, a private tab
-  of it staying among the others (a private window has no "Pin group"). A
-  closed group hides its tabs from the sidebar, the strip and the keys, but
-  the tab in view. Moving a tab with the keys carries a group of one tab
-  along with it. Groups are saved with the session, with their marks, and a
-  session saved before there were groups loads as it was.
+  tab go onto another, a group of the two where the second stood, the tab
+  let go first; or with "New group" in the sidebar's menu, which opens a new
+  tab in a new group after the others. Each way, its name ("New group" until
+  then) is changed at once in its row. Let go onto a tab of a group, or a
+  group's row, a tab joins that group; between two of its tabs it is in it;
+  past its last row, at the top. A tab opened from a tab of a group joins
+  it; one the user opens goes last, in none. "Remove from group" in a
+  grouped tab's menu puts it right after its group. A group's menu has
+  "Rename", "Edit group…", "Pin group", "Ungroup" (its tabs stay where they
+  are, the group goes) and "Close group", which closes its tabs with no
+  question, each to be reopened as a closed tab is, in its group when that
+  still stands. A group stays while one tab is left, and goes with its last.
+  Its tabs sleep, are archived and close as the others do. A tab pinned out
+  of a group leaves it; "Pin group" pins all of its tabs and makes it a
+  folder after the pinned tabs, with its name, its mark and as open as it
+  was, a private tab of it staying among the others (a private window has no
+  "Pin group"). A closed group hides its tabs from the sidebar, the strip
+  and the keys, but the tab in view. Moving a tab with the keys carries a
+  group of one tab along with it. Groups are saved with the session, with
+  their marks, and a session saved before there were groups loads as it was.
 - The sidebar's menu: the other button beside the rows (under the last
   one, or on the room that pushes the spaces down) asks for "New folder"
   and "New group".

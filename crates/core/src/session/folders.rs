@@ -708,10 +708,11 @@ impl Session {
     }
 
     /// Puts the pinned tab `tab` and the pinned tab `onto` together in a new
-    /// folder, where `onto` stands, `onto` first, and tells its id. Two tabs
-    /// that are not pinned are put in a group so: see
-    /// [`Session::group_onto`]. The two are tabs of one space and of one
-    /// kind, or nothing happens: `None`.
+    /// folder, where `onto` stands, `tab` first: it is let go where it was
+    /// held, and `onto` goes under it. Tells its id. Two tabs that are not
+    /// pinned are put in a new group so, or `tab` joins the group of `onto`
+    /// after it: see [`Session::group_onto`]. The two are tabs of one space
+    /// and of one kind, or nothing happens: `None`.
     pub fn fold_together(&mut self, tab: TabId, onto: TabId) -> Option<FolderId> {
         if tab == onto {
             return None;
@@ -721,13 +722,36 @@ impl Session {
         if self.locate(tab)?.0 != space {
             return None;
         }
+        let first = OutlinePlace {
+            folder: None,
+            index: 0,
+        };
         if !pinned(tab) && !pinned(onto) {
-            return self.group_onto(tab, onto);
+            let joins = self.group_of(onto).is_some();
+            let group = self.group_onto(tab, onto)?;
+            if !joins {
+                self.place_unpinned(
+                    tab,
+                    OutlinePlace {
+                        folder: Some(group),
+                        ..first
+                    },
+                );
+            }
+            return Some(group);
         }
         if !pinned(tab) || !pinned(onto) {
             return None;
         }
-        self.fold_tabs(&[onto, tab])
+        let folder = self.fold_tabs(&[onto, tab])?;
+        self.place_pinned(
+            tab,
+            OutlinePlace {
+                folder: Some(folder),
+                ..first
+            },
+        );
+        Some(folder)
     }
 
     /// Puts `tabs`, pinned tabs of one space, in a new folder, in their
@@ -1195,7 +1219,8 @@ mod tests {
     fn a_pinned_tab_dropped_on_another_makes_a_folder_of_the_two_where_that_one_is() {
         let (mut session, ids) = pinned_session(&["a", "b", "c"]);
         let folder = session.fold_together(ids[0], ids[1]).expect("a folder");
-        assert_eq!(rows(&session), ["[New folder 2]", ".b", ".a", "c"]);
+        // Where `b` stood, `a` first: let go where it was held.
+        assert_eq!(rows(&session), ["[New folder 2]", ".a", ".b", "c"]);
         assert_eq!(session.folder(folder).map(Folder::name), Some(NEW_FOLDER));
         // Not with itself, nor with a tab that is not pinned.
         let other = session.open("d", Placement::End, true);
@@ -1249,12 +1274,12 @@ mod tests {
     fn a_pinned_tab_moved_by_its_place_goes_into_the_folder_it_lands_in() {
         let (mut session, ids) = pinned_session(&["a", "b", "c"]);
         session.fold_together(ids[2], ids[1]);
-        // a, [b, c]: a moved one place later lands before c, in the folder.
+        // a, [c, b]: a moved one place later lands before b, in the folder.
         session.move_to(ids[0], 1);
-        assert_eq!(rows(&session), ["[New folder 3]", ".b", ".a", ".c"]);
+        assert_eq!(rows(&session), ["[New folder 3]", ".c", ".a", ".b"]);
         // Moved to the last place, it is at the end of the top.
         session.move_to(ids[0], 2);
-        assert_eq!(rows(&session), ["[New folder 2]", ".b", ".c", "a"]);
+        assert_eq!(rows(&session), ["[New folder 2]", ".c", ".b", "a"]);
     }
 
     #[test]

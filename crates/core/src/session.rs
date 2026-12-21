@@ -2455,10 +2455,8 @@ mod tests {
                     depth: 0,
                     tabs: 4,
                 },
-                OutlineRow::Tab {
-                    id: tabs[0],
-                    depth: 1
-                },
+                // The carried tab first, the others it took after it, and
+                // the tab it was let go onto last.
                 OutlineRow::Tab {
                     id: tabs[1],
                     depth: 1
@@ -2469,6 +2467,10 @@ mod tests {
                 },
                 OutlineRow::Tab {
                     id: tabs[2],
+                    depth: 1
+                },
+                OutlineRow::Tab {
+                    id: tabs[0],
                     depth: 1
                 },
             ]

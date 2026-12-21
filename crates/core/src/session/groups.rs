@@ -673,10 +673,11 @@ mod tests {
     fn a_tab_let_go_onto_another_makes_a_group_or_joins_its_group() {
         let (mut session, ids) = session_of(&["a", "b", "c", "d"]);
         let group = session.fold_together(ids[0], ids[2]).expect("a group");
-        assert_eq!(rows(&session), ["b", "[New group 2]", ".c", ".a", "d"]);
+        // Where `c` stood, `a` first: let go where it was held.
+        assert_eq!(rows(&session), ["b", "[New group 2]", ".a", ".c", "d"]);
         // Onto a tab of a group, it joins that group after it.
         assert_eq!(session.fold_together(ids[3], ids[2]), Some(group));
-        assert_eq!(rows(&session), ["b", "[New group 3]", ".c", ".d", ".a"]);
+        assert_eq!(rows(&session), ["b", "[New group 3]", ".a", ".c", ".d"]);
         // A pinned tab and another make nothing.
         session.pin(ids[1]);
         assert_eq!(session.fold_together(ids[1], ids[0]), None);

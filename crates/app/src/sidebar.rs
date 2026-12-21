@@ -226,6 +226,9 @@ struct Kept {
     /// The first and last rows of the folder a carried tab was last over,
     /// for its wash to keep its corners while it fades.
     washed: Option<(Row, Row)>,
+    /// The rows showed, the frame before, what letting the carried tab go
+    /// would make.
+    previewed: bool,
     /// The row the pointer is on, and the first and last rows of the
     /// folder it showed as a card last, for the card to keep its corners
     /// while it fades.
@@ -652,11 +655,6 @@ impl RenderOnce for Sidebar {
             true => sidebar_folders::link_positions(&items[pinned_rows..], pinned_tabs),
             false => Vec::new(),
         };
-        // What letting a carried tab go onto each row would do.
-        let onto_labels: HashMap<Row, &'static str> = items
-            .iter()
-            .map(|item| (item.row(), item.onto_label()))
-            .collect();
         let splits = split_rows(items.iter().map(|item| {
             item.tab()
                 .map_or((None, false), |face| (face.split, face.split_room))
@@ -692,12 +690,19 @@ impl RenderOnce for Sidebar {
             Some(spaces) => space_bar::keyed(key, spaces),
             None => key.into(),
         };
+        // A tab let go onto another lands where the rows showed it would:
+        // what that makes is there at once, in the place of what showed it.
+        let carrying_now = tab_drag::in_progress(window, cx);
+        let carrying = window.use_keyed_state(keyed("sidebar-carrying"), cx, |_, _| false);
+        let let_go = *carrying.read(cx) && !carrying_now;
+        carrying.update(cx, |carrying, _| *carrying = carrying_now);
+        let arriving = Timing::REVEAL.unless(let_go);
         // A folder that opens reveals what it holds, and one that closes
         // folds it away, as tabs that open and close come and go.
         let mut tabs = motion::presence(
             keyed("tabs-present"),
             items.into_iter().map(|item| (item.row(), item)).collect(),
-            Timing::REVEAL,
+            arriving,
             window,
             cx,
         );
@@ -788,6 +793,96 @@ impl RenderOnce for Sidebar {
             .any(|tab| tab.picked && drag.carries(tab.id));
         // The row a carried tab would be let go onto.
         let onto = drag.onto().and_then(|row| rows_in_order.get(row).copied());
+        // A tab carried over the middle of a row shows what letting it go
+        // there makes: the folder or the group, its heading before the row
+        // it is made of, that row a level in, and the carried tab's place
+        // after it; or the folder it joins, its place at its end. The words
+        // that said so stood under the carried tab, where they could not be
+        // read.
+        let carried_at = tabs
+            .iter()
+            .position(|row| !row.leaving && row.item.tab().is_some_and(|tab| drag.carries(tab.id)));
+        // Passing over rows, only the row a tab would be let go onto is
+        // washed, and nothing moves: the preview opens once the pointer has
+        // rested on that row's middle for a moment.
+        let resting = window.use_keyed_state(keyed("sidebar-onto-since"), cx, |_, _| None);
+        let now = std::time::Instant::now();
+        let since = match (onto, *resting.read(cx)) {
+            (Some(row), Some((was, at))) if was == row => Some(at),
+            (Some(_), _) => Some(now),
+            (None, _) => None,
+        };
+        resting.update(cx, |resting, _| *resting = onto.zip(since));
+        let rested = since.is_some_and(|at| now.duration_since(at) >= sidebar_folders::REST);
+        if onto.is_some() && !rested {
+            window.request_animation_frame();
+        }
+        let preview = carried_at
+            .zip(onto.filter(|_| rested))
+            .and_then(|(carried_at, target)| {
+                let rows: Vec<(Row, usize, bool)> = tabs
+                    .iter()
+                    .enumerate()
+                    .filter(|(at, row)| *at != carried_at && !row.leaving)
+                    .map(|(_, row)| (row.item.row(), row.item.depth(), row.item.pinned()))
+                    .collect();
+                sidebar_folders::preview(&rows, target)
+            });
+        let carried_row = carried_at.map(|at| tabs[at].item.row());
+        cx.set_global(Previewing(preview.is_some()));
+        if let (Some(plan), Some(carried_at)) = (preview, carried_at) {
+            let mut carried = tabs.remove(carried_at);
+            if let Item::Tab { depth, .. } = &mut carried.item {
+                *depth = plan.depth;
+            }
+            for row in &mut tabs {
+                if Some(row.item.row()) == plan.deeper
+                    && let Item::Tab { depth, .. } = &mut row.item
+                {
+                    *depth += 1;
+                }
+            }
+            let at = tabs
+                .iter()
+                .position(|row| row.item.row() == plan.beside)
+                .map_or(tabs.len(), |at| if plan.before { at } else { at + 1 });
+            tabs.insert(at, carried);
+        }
+        // The heading of what it would make comes and goes as a row does,
+        // right before the carried tab; let go, it is there at once as the
+        // folder made.
+        let ghost_kept = window.use_keyed_state(keyed("sidebar-ghost-before"), cx, |_, _| None);
+        let ghost = motion::presence(
+            keyed("sidebar-ghost"),
+            preview
+                .and_then(|plan| plan.ghost.zip(carried_row))
+                .map(|(depth, carried)| {
+                    let pinned = tabs
+                        .iter()
+                        .find(|row| row.item.row() == carried)
+                        .is_some_and(|row| row.item.pinned());
+                    (sidebar_folders::ghost_id(), Item::Ghost { depth, pinned })
+                })
+                .into_iter()
+                .collect(),
+            // Its room is there at once, pushing nothing as the carried
+            // tab's row takes the place it is held at; it fades in.
+            Timing::NONE,
+            window,
+            cx,
+        );
+        let ghost_before = preview
+            .and_then(|plan| plan.ghost)
+            .and(carried_row)
+            .or(*ghost_kept.read(cx));
+        ghost_kept.update(cx, |kept, _| *kept = ghost_before);
+        for ghost in ghost {
+            let at = ghost_before
+                .and_then(|before| tabs.iter().position(|row| row.item.row() == before));
+            if let Some(at) = at {
+                tabs.insert(at, ghost);
+            }
+        }
 
         // Where each tab's row is in the list: the rows have one height, so
         // no frame is needed to measure them.
@@ -823,34 +918,36 @@ impl RenderOnce for Sidebar {
         // A drag moves the rows itself where it lands them.
         let along_timing = level_timing.unless(drag.is_travelling());
         let settled_tops = settled_places(&tabs, rule.map(|(row, _)| row));
-        // A folder a carried tab would be let go onto is washed whole, its
-        // row and what it holds: its first row and its last.
-        let washed = match onto {
-            Some(Row::Folder(folder)) => {
-                let rows: Vec<(Row, usize)> = tabs
-                    .iter()
-                    .filter(|row| !row.leaving)
-                    .map(|row| row.item.row())
-                    .zip(sidebar_folders::places(
-                        tabs.iter().filter(|row| !row.leaving).map(|row| &row.item),
-                    ))
-                    .map(|(row, place)| (row, place.depth))
-                    .collect();
-                rows.iter()
-                    .position(|(row, _)| *row == Row::Folder(folder))
-                    .map(|start| {
-                        let depth = rows[start].1;
-                        let end = rows[start + 1..]
-                            .iter()
-                            .take_while(|(_, below)| *below > depth)
-                            .count();
-                        (rows[start].0, rows[start + end].0)
-                    })
+        // The frame the rows start or stop showing what letting the carried
+        // tab go would make.
+        let preview_turned = preview.is_some() != kept.read(cx).previewed;
+        // What a carried tab would be let go into is washed whole: its
+        // first row and its last.
+        let washed = match (preview, onto) {
+            (Some(plan), _) => {
+                carried_row.map(|carried| (plan.first, plan.last.unwrap_or(carried)))
             }
-            _ => None,
+            // Before it opens, the row alone, or the folder whole.
+            (None, Some(target)) => {
+                let rows: Vec<Row> = tabs.iter().map(|row| row.item.row()).collect();
+                let depths: Vec<usize> = tabs.iter().map(|row| row.item.depth()).collect();
+                let at = rows.iter().position(|row| *row == target);
+                at.map(|at| {
+                    let held = match target {
+                        Row::Folder(_) => depths[at + 1..]
+                            .iter()
+                            .take_while(|below| **below > depths[at])
+                            .count(),
+                        Row::Tab(_) => 0,
+                    };
+                    (target, rows[at + held])
+                })
+            }
+            (None, None) => None,
         };
         let washed = washed.or_else(|| kept.read(cx).washed);
-        let mut in_wash = false;
+        // Where each row is drawn, this frame: see `drawn_at` below.
+        let mut drawn_at: Vec<(Row, f32, f32)> = Vec::new();
         // The folder the pointer is on is shown whole, as a card: its row
         // and what it lists. In the rail, every folder at the top is, the
         // only mark of what it holds there.
@@ -999,70 +1096,52 @@ impl RenderOnce for Sidebar {
             let presence = item.presence;
             // How far from its place the row is, while a drag has the rows
             // travel to theirs, or while they travel to another folder.
-            let settled_top = settled_tops[row];
-            let along = motion::follow(key("tab-settled"), settled_top, along_timing, window, cx)
-                - settled_top;
-            let offset = drag.offset(key("tab-place"), top, window, cx) + along;
-            // The level it is drawn at, on its way to another.
-            let depth = match &item.item {
-                Item::Tab { depth, .. } => *depth,
-                Item::Folder(folder) => folder.depth,
-            };
-            let level = motion::follow(key("tab-level"), depth as f32, level_timing, window, cx);
-            // Its place in the list.
-            let index = row;
-            // The folder a carried tab would be let go onto, its rows
-            // together.
             let this_row = item.item.row();
-            let first = washed.is_some_and(|(first, _)| first == this_row);
-            let last = washed.is_some_and(|(_, last)| last == this_row);
-            if first {
-                in_wash = true;
-            }
-            let wash_to = if in_wash && matches!(onto, Some(Row::Folder(_))) {
-                1.
-            } else {
-                0.
-            };
-            let wash = motion::follow(key("tab-wash"), wash_to, Timing::FAST, window, cx);
-            let wash = sidebar_folders::onto_wash(wash, first, last, cx);
-            if last {
-                in_wash = false;
-            }
-            let is_onto = Onto {
-                now: onto == Some(item.item.row()),
-                says: onto_labels
-                    .get(&item.item.row())
-                    .copied()
-                    .unwrap_or_default(),
-            };
-            // The folder under the pointer, and in the rail every folder at
-            // the top, as one card.
-            let in_card = card_region.is_some_and(|(first, last)| (first..=last).contains(&index));
-            let card_shown = motion::follow(
-                key("tab-card"),
-                if in_card { 1. } else { 0. },
+            let settled_top = settled_tops[row];
+            let depth = item.item.depth();
+            // The carried tab's row is where the tab is held as the rows
+            // start or stop showing what letting it go makes, and its place
+            // where it was as they stop: it does not travel there while the
+            // tab under the pointer fades.
+            let still = carried_row == Some(this_row) && (preview.is_some() || preview_turned);
+            // In the preview, the carried tab's row fades in where the tab
+            // under the pointer fades out, and so does the heading.
+            let fades_in = motion::follow_from(
+                key("tab-in-preview"),
+                0.,
+                if preview.is_some() { 1. } else { 0. },
                 Timing::FAST,
                 window,
                 cx,
-            ) * fold.copy();
-            let card = sidebar_folders::card_fill(
-                card_fill,
-                card_shown,
-                carded.is_some_and(|(first, _)| first == this_row),
-                carded.is_some_and(|(_, last)| last == this_row),
             );
-            let rail_card = regions
-                .iter()
-                .find(|(first, last, depth)| *depth == 0 && (*first..=*last).contains(&index))
-                .and_then(|(first, last, _)| {
-                    sidebar_folders::card_fill(
-                        card_fill,
-                        1. - fold.copy(),
-                        *first == index,
-                        *last == index,
-                    )
-                });
+            let fades_in = match &item.item {
+                Item::Ghost { .. } => fades_in,
+                _ if carried_row == Some(this_row) && preview.is_some() => fades_in,
+                _ => 1.,
+            };
+            let (offset, along, level) = if still {
+                motion::follow(key("tab-settled"), settled_top, Timing::NONE, window, cx);
+                motion::follow(key("tab-place"), top, Timing::NONE, window, cx);
+                let level =
+                    motion::follow(key("tab-level"), depth as f32, Timing::NONE, window, cx);
+                (0., 0., level)
+            } else {
+                let along =
+                    motion::follow(key("tab-settled"), settled_top, along_timing, window, cx)
+                        - settled_top;
+                let offset = drag.offset(key("tab-place"), top, window, cx) + along;
+                // The level it is drawn at, on its way to another.
+                let level =
+                    motion::follow(key("tab-level"), depth as f32, level_timing, window, cx);
+                (offset, along, level)
+            };
+            // Where it is drawn this frame, for the cards of folders behind
+            // the rows to run from the first of theirs to the last.
+            drawn_at.push((this_row, top + offset, ROW_HEIGHT * presence));
+            let is_onto = Onto {
+                now: false,
+                says: "",
+            };
             let point = {
                 let kept = kept.clone();
                 move |hovered: &bool, _: &mut Window, cx: &mut App| {
@@ -1085,10 +1164,13 @@ impl RenderOnce for Sidebar {
             let row = match item {
                 _ if view.is_some_and(|view| !view.is_near(top)) => div().into_any_element(),
                 // Its place stands in the split it would go in.
-                Item::Tab { face, .. } if drag.carries(face.id) => {
+                // Over the middle of a row, it is drawn in its place in what
+                // letting it go makes, as a row of it: see `preview`.
+                Item::Tab { face, .. } if drag.carries(face.id) && preview.is_none() => {
                     let end = drag.split_end(Row::Tab(face.id), None);
                     in_split(landing_place(face.key("tab-landing"), cx), end, cx).into_any_element()
                 }
+                Item::Ghost { pinned, .. } => sidebar_folders::ghost_row(pinned, level, fold, cx),
                 Item::Tab { mut face, .. } => {
                     // While a tab is carried, the rows of a split close up
                     // on its place, or open to take it in.
@@ -1136,18 +1218,64 @@ impl RenderOnce for Sidebar {
                 .relative()
                 .top(px(offset))
                 .on_hover(point)
-                .children(rail_card)
-                .children(card)
-                .children(wash)
                 .when(along.abs() > 0.5, |row| {
                     row.rounded(px(ROW_RADIUS)).bg(crate::material::canvas(cx))
                 })
+                .when(fades_in < 1., |row| row.opacity(fades_in))
                 .child(row);
             list = list.row_present(slot, row, presence);
         }
+        // The cards of folders, each one shape behind the rows, so that no
+        // two layers of a fill add up where rows meet or pass each other:
+        // the folder a carried tab would be let go into, washed with the
+        // accent; the folder under the pointer, and in the rail each folder
+        // at the top, in fndn's inset.
+        let span = |(first, last): (Row, Row)| -> Option<(f32, f32)> {
+            let at = |row: Row| drawn_at.iter().position(|(each, ..)| *each == row);
+            let (a, b) = (at(first)?, at(last)?);
+            let rows = &drawn_at[a.min(b)..=a.max(b)];
+            let top = rows.iter().map(|(_, top, _)| *top).fold(f32::MAX, f32::min);
+            let bottom = rows
+                .iter()
+                .map(|(_, top, height)| top + height)
+                .fold(f32::MIN, f32::max);
+            (bottom > top).then_some((top, bottom))
+        };
+        // It comes as the pointer rests on what it would wash, and goes at
+        // once as the pointer leaves it: the rows are back where they were,
+        // and a wash fading there would lie on others.
+        let wash_shown = motion::follow(
+            keyed("sidebar-wash"),
+            if onto.is_some() { 1. } else { 0. },
+            Timing::FAST.unless(onto.is_none()),
+            window,
+            cx,
+        );
+        let card_shown = motion::follow(
+            keyed("sidebar-card"),
+            if card_region.is_some() { 1. } else { 0. },
+            Timing::FAST,
+            window,
+            cx,
+        ) * fold.copy();
+        let mut layers: Vec<AnyElement> = regions
+            .iter()
+            .filter(|(.., depth)| *depth == 0)
+            .filter_map(|(first, last, _)| span((row_keys[*first], row_keys[*last])))
+            .filter_map(|(top, bottom)| {
+                sidebar_folders::card_layer(card_fill, 1. - fold.copy(), top, bottom)
+            })
+            .collect();
+        layers.extend(carded.and_then(span).and_then(|(top, bottom)| {
+            sidebar_folders::card_layer(card_fill, card_shown, top, bottom)
+        }));
+        layers.extend(washed.and_then(span).and_then(|(top, bottom)| {
+            sidebar_folders::card_layer(sidebar_folders::wash_fill(cx), wash_shown, top, bottom)
+        }));
         // Kept once the tab has left it, for its wash to fade with its
         // corners: a wash that has faded draws nothing.
         kept.update(cx, |kept, _| {
+            kept.previewed = preview.is_some();
             kept.washed = washed;
             kept.carded = carded;
             kept.places = places
@@ -1205,6 +1333,7 @@ impl RenderOnce for Sidebar {
                         .relative()
                         .left(px(look.shift))
                         .opacity(look.fade)
+                        .children(layers)
                         .child(list)
                         .children(link_line),
                 )
@@ -1807,6 +1936,16 @@ fn carried(
 ) -> AnyElement {
     let colors = cx.theme().colors();
     let shadows = cx.theme().shadows();
+    // While the rows show it in what letting it go makes, it fades: its row
+    // there is where it is.
+    let previewing = cx.try_global::<Previewing>().is_some_and(|shown| shown.0);
+    let shown = motion::follow(
+        "tab-carried-shown",
+        if previewing { 0. } else { 1. },
+        Timing::FAST,
+        window,
+        cx,
+    );
     let whole = mates.filter(|mates| mates.len() > 1 && window.modifiers().alt);
     let rows: Vec<AnyElement> = match whole {
         Some(mates) => mates
@@ -1834,6 +1973,7 @@ fn carried(
         ],
     };
     div()
+        .opacity(shown)
         // As wide as the rows of the list.
         .w(px(fold.width() - 2. * PADDING))
         .rounded(px(ROW_RADIUS))
@@ -1858,6 +1998,14 @@ fn landing_place(id: ElementId, cx: &App) -> Stateful<gpui::Div> {
         .rounded(px(ROW_RADIUS))
         .bg(cx.theme().colors().hover_2)
 }
+
+/// Whether the rows show, this frame, what letting the carried tab go
+/// would make, the tab among them: the tab under the pointer then fades
+/// away, its row being in the list.
+#[derive(Default)]
+struct Previewing(bool);
+
+impl gpui::Global for Previewing {}
 
 /// The rows of the splits among rows that are each told by where they
 /// stand in their split, if in one, and whether it has room: each split's

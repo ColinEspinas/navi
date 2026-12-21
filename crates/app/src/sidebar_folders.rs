@@ -31,11 +31,13 @@
 use crate::{
     context_menu,
     shell::{Intent, IntentHandler},
-    sidebar::{Fold, GLYPH, ROW_GAP, ROW_HEIGHT, ROW_RADIUS, row},
+    sidebar::{Fold, GLYPH, ROW_RADIUS, row},
     tab_drag::Row,
     tab_face::{TabFace, UnreadMark},
 };
-use browser_core::{FolderId, OutlinePlace, OutlineRow, SpaceColor, SpaceIcon, TabId};
+use browser_core::{
+    FolderId, NEW_FOLDER, NEW_GROUP, OutlinePlace, OutlineRow, SpaceColor, SpaceIcon, TabId,
+};
 use fndn::{
     ActiveTheme as _, Icon, IconName, TextField,
     motion::{self, Present, Timing, faded},
@@ -106,8 +108,23 @@ pub struct FolderFace {
 /// kind, or a folder or a group.
 #[derive(Clone)]
 pub enum Item {
-    Tab { face: TabFace, depth: usize },
+    Tab {
+        face: TabFace,
+        depth: usize,
+    },
     Folder(FolderFace),
+    /// The heading of the folder or the group a carried tab would make,
+    /// shown before it is made: see [`preview`].
+    Ghost {
+        depth: usize,
+        pinned: bool,
+    },
+}
+
+/// The key the heading a carried tab would make is drawn under: no folder
+/// has it.
+pub fn ghost_id() -> FolderId {
+    FolderId::from_u64(u64::MAX)
 }
 
 impl Item {
@@ -115,6 +132,7 @@ impl Item {
         match self {
             Item::Tab { face, .. } => Row::Tab(face.id),
             Item::Folder(folder) => Row::Folder(folder.id),
+            Item::Ghost { .. } => Row::Folder(ghost_id()),
         }
     }
 
@@ -123,25 +141,22 @@ impl Item {
         match self {
             Item::Tab { face, .. } => face.pinned,
             Item::Folder(folder) => folder.pinned,
+            Item::Ghost { pinned, .. } => *pinned,
+        }
+    }
+
+    /// How deep in its outline the row is drawn.
+    pub fn depth(&self) -> usize {
+        match self {
+            Item::Tab { depth, .. } | Item::Ghost { depth, .. } => *depth,
+            Item::Folder(folder) => folder.depth,
         }
     }
 
     pub fn tab(&self) -> Option<&TabFace> {
         match self {
             Item::Tab { face, .. } => Some(face),
-            Item::Folder(_) => None,
-        }
-    }
-
-    /// What letting a carried tab go onto this row does, as the row says
-    /// it while the tab is over it.
-    pub fn onto_label(&self) -> &'static str {
-        match self {
-            Item::Tab { face, .. } if face.pinned => "New folder",
-            Item::Tab { depth, .. } if *depth > 0 => "Add to group",
-            Item::Tab { .. } => "New group",
-            Item::Folder(folder) if folder.pinned => "Add to folder",
-            Item::Folder(_) => "Add to group",
+            Item::Folder(_) | Item::Ghost { .. } => None,
         }
     }
 }
@@ -260,6 +275,7 @@ pub fn link_positions(items: &[Item], from: usize) -> Vec<usize> {
                 position: face.position,
             },
             Item::Folder(folder) => Spot::Group { tabs: folder.tabs },
+            Item::Ghost { .. } => Spot::Group { tabs: 0 },
         }),
         from,
     )
@@ -317,17 +333,16 @@ pub fn places<'a>(items: impl IntoIterator<Item = &'a Item>) -> Vec<Place> {
     items
         .into_iter()
         .map(|item| {
-            let depth = match item {
-                Item::Tab { depth, .. } => *depth,
-                Item::Folder(folder) => folder.depth,
-            };
+            let depth = item.depth();
             open.truncate(depth);
             let place = Place {
                 folder: depth.checked_sub(1).and_then(|up| open.get(up).copied()),
                 depth,
             };
-            if let Item::Folder(folder) = item {
-                open.push(folder.id);
+            match item {
+                Item::Folder(folder) => open.push(folder.id),
+                Item::Ghost { .. } => open.push(ghost_id()),
+                Item::Tab { .. } => {}
             }
             place
         })
@@ -361,6 +376,117 @@ pub fn innermost(regions: &[(usize, usize, usize)], at: usize) -> Option<(usize,
         .max_by_key(|(first, ..)| *first)
         .map(|(first, last, _)| (*first, *last))
 }
+
+/// What the rows show of where a carried tab would go, let go onto a row:
+/// the folder or group it would make, or the one it would join, with the
+/// tab's place in it, before it is made. See [`preview`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Preview {
+    /// The heading of the folder or group it would make, at this depth: it
+    /// stands right before the carried tab.
+    pub ghost: Option<usize>,
+    /// A row that would go a level further in, into that folder.
+    pub deeper: Option<Row>,
+    /// The row the carried tab stands next to, before it when `before`,
+    /// after it otherwise; and how deep it stands.
+    pub beside: Row,
+    pub before: bool,
+    pub depth: usize,
+    /// The first row of the folder washed, the carried tab's place being
+    /// its last unless this says another.
+    pub first: Row,
+    pub last: Option<Row>,
+}
+
+/// Where a carried tab would go let go onto `target`, among `rows`, each
+/// with its depth and whether it is pinned, the carried tab's own left
+/// out. Onto a folder or a group, it goes at its end, the whole of it
+/// washed. Onto a tab of a group, it goes after that tab, the group
+/// washed. Onto another tab, pinned or not, a folder or a group of the two
+/// is made where the tab stands: its heading, then the carried tab, which
+/// is let go where it is held, then the tab, a level in.
+pub fn preview(rows: &[(Row, usize, bool)], target: Row) -> Option<Preview> {
+    let at = rows.iter().position(|(row, ..)| *row == target)?;
+    let (_, depth, pinned) = rows[at];
+    // The last of the rows a folder at `start` holds.
+    let end_of = |start: usize| {
+        let depth = rows[start].1;
+        start
+            + rows[start + 1..]
+                .iter()
+                .take_while(|(_, below, _)| *below > depth)
+                .count()
+    };
+    Some(match target {
+        Row::Folder(_) => Preview {
+            ghost: None,
+            deeper: None,
+            beside: rows[end_of(at)].0,
+            before: false,
+            depth: depth + 1,
+            first: target,
+            last: None,
+        },
+        Row::Tab(_) if !pinned && depth > 0 => {
+            let group = rows[..at]
+                .iter()
+                .rposition(|(row, above, _)| matches!(row, Row::Folder(_)) && *above < depth)?;
+            let end = end_of(group);
+            Preview {
+                ghost: None,
+                deeper: None,
+                beside: target,
+                before: false,
+                depth,
+                first: rows[group].0,
+                last: (end != at).then(|| rows[end].0),
+            }
+        }
+        Row::Tab(_) => Preview {
+            ghost: Some(depth),
+            deeper: Some(target),
+            beside: target,
+            before: true,
+            depth: depth + 1,
+            first: Row::Folder(ghost_id()),
+            last: Some(target),
+        },
+    })
+}
+
+/// The heading a carried tab would make, at `level`: a folder's row, faint,
+/// with the name it would be given until it is named.
+pub fn ghost_row(pinned: bool, level: f32, fold: Fold, cx: &App) -> AnyElement {
+    let colors = cx.theme().colors();
+    let name: SharedString = if pinned { NEW_FOLDER } else { NEW_GROUP }.into();
+    let glyph = folder_glyph(1., None, None, cx);
+    let row = row("folder-ghost", glyph, SharedString::default(), fold)
+        .opacity(GHOST)
+        .child(
+            div()
+                .relative()
+                .left(px(-fold.drift()))
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .opacity(fold.copy())
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(colors.ink_2)
+                .child(name),
+        )
+        .child(caret_end(1., fold, cx));
+    div()
+        .pl(px(indent(level, fold)))
+        .child(row)
+        .into_any_element()
+}
+
+/// How long a carried tab rests over the middle of a row before the rows
+/// show what letting it go there makes: passing over rows, nothing moves.
+pub const REST: std::time::Duration = std::time::Duration::from_millis(350);
+
+/// How faint the heading a carried tab would make is.
+const GHOST: f32 = 0.55;
 
 /// Whether a row that was listed `before` is now in another folder or at
 /// another depth, among the rows `now`: a tab joined a folder or a group,
@@ -445,7 +571,7 @@ pub fn landed(items: &[Row], outline: &Outline, pinned_tabs: usize) -> crate::ta
 pub struct Onto {
     /// The tab is over the middle of the row, and would be let go onto it.
     pub now: bool,
-    /// What letting it go there does: see [`Item::onto_label`].
+    /// What letting it go there does, which the rows show: see [`preview`].
     pub says: &'static str,
 }
 
@@ -698,33 +824,26 @@ pub fn folder_glyph(
         .into_any_element()
 }
 
-/// The wash of a folder a carried tab would be let go onto, behind each of
-/// its rows, `shown` of the way in: see [`card_fill`].
-pub fn onto_wash(shown: f32, first: bool, last: bool, cx: &App) -> Option<AnyElement> {
-    card_fill(
-        faded(cx.theme().colors().accent, ONTO_TINT),
-        shown,
-        first,
-        last,
-    )
+/// The fill of what a carried tab would be let go into: the accent, faint.
+pub fn wash_fill(cx: &App) -> gpui::Rgba {
+    faded(cx.theme().colors().accent, ONTO_TINT)
 }
 
-/// What stands behind a row of a folder shown as one card, `shown` of the
-/// way in: all of its rows together are one card of `fill`, with the
-/// corners of fndn's cards at the folder's row and at its last, the gaps
-/// between them filled.
-pub fn card_fill(fill: gpui::Rgba, shown: f32, first: bool, last: bool) -> Option<AnyElement> {
+/// A folder shown as one card behind its rows, from `top` to `bottom` of
+/// the list, `shown` of the way in: one shape, with the corners of fndn's
+/// cards, so that no two layers of its fill add up where rows meet or pass
+/// each other.
+pub fn card_layer(fill: gpui::Rgba, shown: f32, top: f32, bottom: f32) -> Option<AnyElement> {
     (shown > 0.).then(|| {
-        let radius = px(tokens::RADIUS_CARD);
         div()
             .absolute()
-            .top_0()
             .left_0()
             .right_0()
-            .h(px(ROW_HEIGHT + if last { 0. } else { ROW_GAP }))
-            .when(first, |card| card.rounded_t(radius))
-            .when(last, |card| card.rounded_b(radius))
-            .bg(faded(fill, shown))
+            .top(px(top))
+            .h(px(bottom - top))
+            .rounded(px(tokens::RADIUS_CARD))
+            .bg(fill)
+            .opacity(shown)
             .into_any_element()
     })
 }
@@ -809,6 +928,57 @@ mod tests {
                 (None, 0)
             ]
         );
+    }
+
+    #[test]
+    fn a_tab_carried_onto_another_shows_the_folder_it_would_make() {
+        let f = FolderId::from_u64;
+        let t = |id| Row::Tab(TabId::from_u64(id));
+        // Pinned: a tab, a folder of two. Others: a tab, a group of two.
+        let rows = [
+            (t(1), 0, true),
+            (Row::Folder(f(1)), 0, true),
+            (t(2), 1, true),
+            (t(3), 1, true),
+            (t(4), 0, false),
+            (Row::Folder(f(2)), 0, false),
+            (t(5), 1, false),
+            (t(6), 1, false),
+        ];
+        // Onto a tab at the top: a heading, the carried tab before it, it a
+        // level in, all washed from the heading.
+        assert_eq!(
+            preview(&rows, t(1)),
+            Some(Preview {
+                ghost: Some(0),
+                deeper: Some(t(1)),
+                beside: t(1),
+                before: true,
+                depth: 1,
+                first: Row::Folder(ghost_id()),
+                last: Some(t(1)),
+            })
+        );
+        // Onto a pinned tab in a folder: a folder in that folder.
+        let into = preview(&rows, t(2)).expect("a preview");
+        assert_eq!((into.ghost, into.depth), (Some(1), 2));
+        // Onto a folder: at its end, the folder washed.
+        let onto = preview(&rows, Row::Folder(f(1))).expect("a preview");
+        assert_eq!(
+            (onto.beside, onto.before, onto.depth, onto.first),
+            (t(3), false, 1, Row::Folder(f(1)))
+        );
+        assert_eq!(onto.ghost, None);
+        // Onto a tab of a group: after it, the whole group washed to its
+        // last row.
+        let join = preview(&rows, t(5)).expect("a preview");
+        assert_eq!((join.beside, join.before, join.depth), (t(5), false, 1));
+        assert_eq!((join.first, join.last), (Row::Folder(f(2)), Some(t(6))));
+        assert_eq!(join.ghost, None);
+        // Onto the last tab of a group, the carried tab is its last.
+        assert_eq!(preview(&rows, t(6)).expect("a preview").last, None);
+        // Onto a tab of the others at the top: a group.
+        assert_eq!(preview(&rows, t(4)).expect("a preview").ghost, Some(0));
     }
 
     #[test]

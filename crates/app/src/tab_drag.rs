@@ -186,10 +186,20 @@ impl Slots {
             ),
         };
         let along = f32::from(along);
+        // Where a tab can be let go onto a row, it lands where the pointer
+        // is, and not the middle of the tab carried: the pointer on a row is
+        // what the user aims, wherever on the tab they took it.
+        let pointed = match self.axis {
+            Axis::Vertical => pointer.y - list.top() - scrolled.y,
+            Axis::Horizontal => pointer.x - list.left() - scrolled.x,
+        };
         within_reach(f32::from(aside), f32::from(breadth)).then(|| {
-            let onto =
-                group_of(&self.groups, from).is_some_and(|(group, _)| self.onto.contains(&group));
-            if onto {
+            let onto = group_of(&self.groups, from)
+                .filter(|(group, _)| self.onto.contains(group))
+                .map(|(group, _)| self.groups[group].pitch);
+            if let Some(pitch) = onto {
+                // As far as its start would be, the pointer at its middle.
+                let along = f32::from(pointed) - pitch / 2.;
                 landing_or_onto(&self.groups, from, along, last)
             } else {
                 (landing_in(&self.groups, from, along), None)
@@ -633,10 +643,11 @@ fn landing_in(groups: &[Group], from: usize, along: f32) -> usize {
     first + position_at(middle, group.pitch, group.count)
 }
 
-/// Where the share of a row a carried tab's middle is over starts having it
-/// let go onto that row, and where it ends: over the row's first or last
-/// quarter, the tab is between it and its neighbour.
-const ONTO: std::ops::Range<f32> = 0.25..0.75;
+/// Where the share of a row the pointer is over starts having the carried
+/// tab let go onto that row, and where it ends: its middle 60%, the most of
+/// the row that still leaves room to aim between two; over the row's first
+/// or last fifth, the tab is between it and its neighbour.
+const ONTO: std::ops::Range<f32> = 0.2..0.8;
 
 /// Where the tab at `from` would land when its start is `along` from the
 /// start of what is scrolled, in a group whose rows take a tab let go onto
@@ -1817,12 +1828,15 @@ mod tests {
     fn a_tab_over_the_middle_of_a_row_below_is_let_go_onto_it() {
         // Where it was, it is where it was.
         assert_eq!(from_second(29., 1), (1, None));
-        // Its middle over the first quarter of the row below: still above it.
+        // Its middle over the first fifth of the row below: still above it.
         assert_eq!(from_second(29. + 5., 1), (1, None));
         // Over that row's middle: onto it, the third row as they were.
         assert_eq!(from_second(58., 1), (1, Some(2)));
-        // Past its last quarter: below it.
+        // Past its last fifth: below it.
         assert_eq!(from_second(70., 1), (2, None));
+        // Over the second fifth of the row below, it is onto it already:
+        // the middle 60% of a row takes it.
+        assert_eq!(from_second(29. + 21., 1), (1, Some(2)));
         // Further down, over the middle of the fourth row, drawn where the
         // others made room for it: onto that row, the fourth as they were.
         assert_eq!(from_second(87., 2), (2, Some(3)));
