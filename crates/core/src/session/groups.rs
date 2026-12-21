@@ -377,8 +377,11 @@ impl Session {
                     name,
                     open,
                     entries,
+                    color,
+                    icon,
                 } => {
-                    let group = self.new_folder(name, NEW_GROUP, *open);
+                    let mut group = self.new_folder(name, NEW_GROUP, *open);
+                    (group.color, group.icon) = (*color, *icon);
                     let mut inside = Vec::new();
                     tabs(entries, brought, &mut inside);
                     outline.push(Entry::Folder(group, inside));
@@ -477,7 +480,7 @@ fn place_by_list(
 mod tests {
     use super::*;
     use crate::{
-        Placement,
+        Placement, SpaceColor, SpaceIcon,
         session::{SessionSnapshot, SpaceSnapshot},
     };
 
@@ -796,6 +799,58 @@ mod tests {
         assert!(Session::restore_pinned(read).group_rows().is_empty());
     }
 
+    /// The colours of the groups of the space shown, in their order.
+    fn colors(session: &Session) -> Vec<Option<SpaceColor>> {
+        session
+            .group_rows()
+            .iter()
+            .filter_map(|row| match row {
+                OutlineRow::Folder { folder, .. } => Some(folder.color()),
+                OutlineRow::Tab { .. } => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_new_group_has_no_colour_nor_icon_of_its_own() {
+        let (mut session, ids) = session_of(&["a", "b"]);
+        let group = session.group_tabs(&[ids[0]]).expect("a group");
+        session.group_tabs(&[ids[1]]).expect("a group");
+        assert_eq!(colors(&session), [None, None]);
+        assert_eq!(session.folder(group).and_then(|group| group.icon()), None);
+    }
+
+    #[test]
+    fn a_group_marked_keeps_its_mark_across_starts_and_once_pinned() {
+        let (mut session, ids) = session_of(&["a", "b"]);
+        let group = session.group_tabs(&[ids[0]]).expect("a group");
+        session.mark_folder(group, Some(SpaceIcon::Star), Some(SpaceColor::Pink));
+        assert_eq!(colors(&session), [Some(SpaceColor::Pink)]);
+        let file = serde_json::to_string(&session.snapshot()).expect("written");
+        let read: SessionSnapshot = serde_json::from_str(&file).expect("read back");
+        let restored = Session::restore(read);
+        assert_eq!(colors(&restored), [Some(SpaceColor::Pink)]);
+        // Pinned, it is a folder with the same mark.
+        assert!(session.pin_group(group));
+        let folder = session.folder(group).expect("a folder");
+        assert_eq!(
+            (folder.icon(), folder.color()),
+            (Some(SpaceIcon::Star), Some(SpaceColor::Pink))
+        );
+    }
+
+    #[test]
+    fn a_group_saved_without_a_mark_has_none() {
+        let file = r#"{"spaces":[{"name":"Home","tabs":[{"url":"a"},{"url":"b"}],
+            "groups":[{"folder":{"name":"G","open":true,"entries":[{"tab":0}]}},
+                      {"folder":{"name":"H","open":true,"entries":[{"tab":1}],"color":"blue","icon":"star"}}]}]}"#;
+        let read: SessionSnapshot = serde_json::from_str(file).expect("a session reads");
+        assert_eq!(
+            colors(&Session::restore(read)),
+            [None, Some(SpaceColor::Blue)]
+        );
+    }
+
     #[test]
     fn a_session_saved_before_there_were_groups_has_none_and_saves_none() {
         let (session, _) = session_of(&["a", "b"]);
@@ -823,14 +878,20 @@ mod tests {
                                 name: "Inner".into(),
                                 open: true,
                                 entries: vec![EntrySnapshot::Tab(0)],
+                                color: None,
+                                icon: None,
                             },
                             EntrySnapshot::Tab(1),
                         ],
+                        color: None,
+                        icon: None,
                     },
                     EntrySnapshot::Folder {
                         name: "Empty".into(),
                         open: true,
                         entries: vec![],
+                        color: None,
+                        icon: None,
                     },
                 ],
                 ..SpaceSnapshot::first(

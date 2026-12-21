@@ -1199,6 +1199,12 @@ impl TabDrag {
         }
     }
 
+    /// Whether the tabs travel to their places on this frame: see
+    /// [`TabDrag::offset`].
+    pub fn is_travelling(&self) -> bool {
+        self.travelling
+    }
+
     /// Whether a tab of the list is carried.
     pub fn is_on(&self) -> bool {
         self.carried.is_some()

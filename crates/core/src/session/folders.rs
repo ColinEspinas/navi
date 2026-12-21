@@ -21,6 +21,7 @@
 //! told apart by the outline they stand in ([`Session::is_group`]).
 
 use super::{ClosedTab, PinnedAddress, Session, Space, Split, Tab, TabId};
+use crate::{SpaceColor, SpaceIcon};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
@@ -36,14 +37,22 @@ impl FolderId {
     pub fn as_u64(self) -> u64 {
         self.0
     }
+
+    pub fn from_u64(id: u64) -> Self {
+        Self(id)
+    }
 }
 
-/// A folder of pinned tabs: its name, and whether it is open.
+/// A folder of pinned tabs: its name, whether it is open, and the mark the
+/// user gave it, if any: an icon and a colour, as a space has. A group is
+/// one too.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Folder {
     pub(super) id: FolderId,
     pub(super) name: String,
     pub(super) open: bool,
+    pub(super) icon: Option<SpaceIcon>,
+    pub(super) color: Option<SpaceColor>,
 }
 
 impl Folder {
@@ -58,6 +67,16 @@ impl Folder {
     /// Whether the tabs in it are listed.
     pub fn is_open(&self) -> bool {
         self.open
+    }
+
+    /// The icon the user gave it, which stands for the folder's own.
+    pub fn icon(&self) -> Option<SpaceIcon> {
+        self.icon
+    }
+
+    /// The colour the user gave it, which tints its glyph.
+    pub fn color(&self) -> Option<SpaceColor> {
+        self.color
     }
 }
 
@@ -205,6 +224,15 @@ pub enum EntrySnapshot {
         open: bool,
         #[serde(default)]
         entries: Vec<EntrySnapshot>,
+        /// The mark the user gave it: by name, as a space's.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        icon: Option<SpaceIcon>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "crate::space::read_color"
+        )]
+        color: Option<SpaceColor>,
     },
 }
 
@@ -372,6 +400,8 @@ pub(super) fn saved(entries: &[Entry], kept: &[&Tab]) -> Vec<EntrySnapshot> {
                 name: folder.name.clone(),
                 open: folder.open,
                 entries: saved(inside, kept),
+                icon: folder.icon,
+                color: folder.color,
             }),
         })
         .collect()
@@ -480,6 +510,8 @@ impl Session {
             id: FolderId(self.last_folder),
             name: name.to_string(),
             open,
+            icon: None,
+            color: None,
         }
     }
 
@@ -498,6 +530,34 @@ impl Session {
         put(at, place.index, Entry::Folder(folder, entries));
         self.tidy_outlines(space);
         id
+    }
+
+    /// Gives a folder or a group a mark of the user's: an icon, which stands
+    /// for its own, and a colour; none of either is its own again.
+    pub fn mark_folder(
+        &mut self,
+        id: FolderId,
+        icon: Option<SpaceIcon>,
+        color: Option<SpaceColor>,
+    ) {
+        fn find(entries: &mut [Entry], id: FolderId) -> Option<&mut Folder> {
+            entries.iter_mut().find_map(|entry| match entry {
+                Entry::Folder(folder, _) if folder.id == id => Some(folder),
+                Entry::Folder(_, inside) => find(inside, id),
+                Entry::Tab(_) => None,
+            })
+        }
+        for space in &mut self.spaces {
+            let found = find(&mut space.outline, id);
+            let found = match found {
+                Some(folder) => Some(folder),
+                None => find(&mut space.grouped, id),
+            };
+            if let Some(folder) = found {
+                (folder.icon, folder.color) = (icon, color);
+                return;
+            }
+        }
     }
 
     /// Names a folder anew. A name of nothing but spaces leaves it as it
@@ -758,6 +818,8 @@ impl Session {
                         id: FolderId(self.last_folder),
                         name,
                         open: false,
+                        icon: None,
+                        color: None,
                     },
                     inside,
                 ))
@@ -786,6 +848,8 @@ impl Session {
                         name,
                         open,
                         entries: inside,
+                        icon,
+                        color,
                     } => {
                         let inside = entries(session, inside, brought);
                         session.last_folder += 1;
@@ -794,6 +858,8 @@ impl Session {
                                 id: FolderId(session.last_folder),
                                 name: name.clone(),
                                 open: *open,
+                                icon: *icon,
+                                color: *color,
                             },
                             inside,
                         ))
@@ -1331,6 +1397,8 @@ mod tests {
                         name: "F".into(),
                         open: true,
                         entries: vec![EntrySnapshot::Tab(0), EntrySnapshot::Tab(0)],
+                        icon: None,
+                        color: None,
                     },
                 ],
                 ..SpaceSnapshot::first(

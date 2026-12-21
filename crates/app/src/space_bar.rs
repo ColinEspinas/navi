@@ -197,6 +197,9 @@ pub enum Trigger {
     /// The mark of this space: in the row, or alone at the start of the tab
     /// strip for the space shown.
     Space(SpaceId),
+    /// The row of this folder or group in the sidebar, whose card is the
+    /// same: see [`crate::space_popover`].
+    Folder(browser_core::FolderId),
 }
 
 /// Where the triggers of each window are drawn: in the frame being drawn,
@@ -212,7 +215,7 @@ impl Global for Triggers {}
 
 /// Has `place`, which holds the button of `trigger` alone, say where the
 /// button is each time it is drawn.
-fn noted(place: Div, trigger: Trigger) -> Div {
+pub(crate) fn noted(place: Div, trigger: Trigger) -> Div {
     place.on_children_prepainted(move |bounds, window, cx| {
         if let Some(bounds) = bounds.first() {
             let window = window.window_handle().window_id();

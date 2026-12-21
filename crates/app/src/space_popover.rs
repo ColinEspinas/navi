@@ -1,6 +1,8 @@
 //! The card that names a space and gives it its mark: for a new space,
 //! before it is made, and for a space there is, to change it: the space
-//! shown, or the one whose mark's menu asked for it.
+//! shown, or the one whose mark's menu asked for it. A folder or a group
+//! of the sidebar has the same card, by its row, but for what a space
+//! keeps apart.
 //!
 //! It is fndn's popover, standing by the button that opened it: the button
 //! that makes a space, or the space's own mark. The command bar opens it
@@ -25,7 +27,7 @@
 //! room for it.
 
 use crate::space_bar::{self, Trigger, color_of, icon_label, icon_of};
-use browser_core::{SpaceColor, SpaceIcon, SpaceId};
+use browser_core::{FolderId, SpaceColor, SpaceIcon, SpaceId};
 use fndn::{
     ActiveTheme as _, Button, ButtonSize, ButtonVariant, Field, InputGroup, Popover, Shape, Switch,
     SwitchSize, TextField, Tooltip, focus,
@@ -64,6 +66,9 @@ pub enum Editing {
     New,
     /// This space, to rename and mark anew.
     Space(SpaceId),
+    /// This folder or group of the sidebar, to rename and mark anew: a
+    /// space's card without what a space keeps apart.
+    Folder(FolderId),
 }
 
 /// What a space keeps apart from the others, as the card shows it.
@@ -119,6 +124,16 @@ enum Stop {
 }
 
 impl Stop {
+    /// Where Tab goes from here, or Shift-Tab when `back`, in the card of
+    /// a folder, which has no switch nor sites: past them.
+    fn next_in(self, back: bool, folder: bool) -> Stop {
+        let mut next = self.next(back);
+        while folder && matches!(next, Stop::Separate | Stop::Sites) {
+            next = next.next(back);
+        }
+        next
+    }
+
     /// Where Tab goes from here, or Shift-Tab when `back`: through the card
     /// as it reads, from the icon and the name to the button, and round.
     fn next(self, back: bool) -> Stop {
@@ -380,7 +395,10 @@ impl SpacePopover {
                 cx.notify();
             }
             (_, "escape") => self.close(false, cx),
-            (_, "tab") if !modifiers.control => self.go(stop.next(modifiers.shift), window, cx),
+            (_, "tab") if !modifiers.control => {
+                let folder = matches!(self.last, Editing::Folder(_));
+                self.go(stop.next_in(modifiers.shift, folder), window, cx)
+            }
             (Stop::Icon, "enter" | "space" | "down") if plain => {
                 self.toggle_icons(true, window, cx)
             }
@@ -677,7 +695,7 @@ impl Render for SpacePopover {
             .lead(self.mark_button(stop, cx));
         let action = match self.last {
             Editing::New => "Create",
-            Editing::Space(_) => "Save",
+            Editing::Space(_) | Editing::Folder(_) => "Save",
         };
         let save = Button::new("space-popover-save")
             .label(action)
@@ -716,7 +734,9 @@ impl Render for SpacePopover {
             .child(field)
             .children(after)
             .child(colors)
-            .child(self.apart(stop, cx))
+            .when(!matches!(self.last, Editing::Folder(_)), |card| {
+                card.child(self.apart(stop, cx))
+            })
             .child(footer);
         div().child(
             Popover::new("space-popover-surface", open)
@@ -762,6 +782,19 @@ mod tests {
         // Out of the grid, forward to the name, back to its button.
         assert_eq!(Stop::Icons.next(false), Stop::Name);
         assert_eq!(Stop::Icons.next(true), Stop::Icon);
+    }
+
+    #[test]
+    fn a_folder_s_card_has_no_switch_nor_sites_to_tab_to() {
+        let mut stop = Stop::Icon;
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            seen.push(stop);
+            stop = stop.next_in(false, true);
+        }
+        assert_eq!(seen, [Stop::Icon, Stop::Name, Stop::Colors, Stop::Save]);
+        assert_eq!(stop, Stop::Icon);
+        assert_eq!(Stop::Save.next_in(true, true), Stop::Colors);
     }
 
     #[test]

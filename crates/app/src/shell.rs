@@ -4248,6 +4248,7 @@ impl Shell {
             | Action::DeleteFolder
             | Action::PinGroup
             | Action::Ungroup
+            | Action::EditFolder
             | Action::CloseGroup
             | Action::NewGroup => {}
             // Offered by the menu of a live folder only.

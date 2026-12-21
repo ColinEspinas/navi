@@ -28,7 +28,7 @@ mod presence;
 mod spring;
 
 pub use follower::{Follower, follow, follow_from, hover, hover_after};
-pub use presence::{Present, presence};
+pub use presence::{Present, as_one, presence};
 pub use spring::Spring;
 
 use crate::{ActiveTheme as _, tokens};

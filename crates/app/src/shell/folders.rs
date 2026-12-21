@@ -286,6 +286,7 @@ impl Shell {
                 self.session.pin_group(folder);
             }
             Action::Ungroup => self.session.ungroup(folder),
+            Action::EditFolder => self.edit_folder(folder, cx),
             // Each of its tabs closes as it would alone, the one in view
             // last, for the next in view to be one that stays.
             Action::CloseGroup => {
@@ -413,7 +414,10 @@ pub(super) fn rename_folder_item(on_row: bool) -> Item {
 /// not: see [`rename_folder_item`].
 fn folder_menu(keymap: &Keymap, on_row: bool) -> Vec<Vec<Item>> {
     vec![
-        vec![rename_folder_item(on_row)],
+        vec![
+            rename_folder_item(on_row),
+            Item::new("Edit folder…", Action::EditFolder),
+        ],
         vec![
             Item::new(
                 Command::NewLiveFolder.label(),
@@ -431,6 +435,7 @@ fn group_menu(private: bool, on_row: bool) -> Vec<Vec<Item>> {
     vec![
         vec![
             rename_folder_item(on_row),
+            Item::new("Edit group…", Action::EditFolder),
             Item::new("Pin group", Action::PinGroup).enabled(!private),
             Item::new("Ungroup", Action::Ungroup),
         ],
@@ -442,6 +447,26 @@ fn group_menu(private: bool, on_row: bool) -> Vec<Vec<Item>> {
 mod tests {
     use super::*;
     use browser_core::Chord;
+
+    #[test]
+    fn folders_and_groups_alike_are_edited_from_their_menu() {
+        let edit = |groups: &[Vec<Item>]| {
+            groups
+                .iter()
+                .flatten()
+                .find(|item| item.action == Action::EditFolder)
+                .map(|item| item.label.to_string())
+        };
+        let keymap = Keymap::standard();
+        assert_eq!(
+            edit(&folder_menu(&keymap, false)).as_deref(),
+            Some("Edit folder…")
+        );
+        assert_eq!(
+            edit(&group_menu(false, false)).as_deref(),
+            Some("Edit group…")
+        );
+    }
 
     #[test]
     fn a_folder_s_menu_shows_its_keys_where_they_act_on_it() {
@@ -456,13 +481,16 @@ mod tests {
         // No command renames a folder: F2 does on its row, when the keys
         // are there.
         let f2 = Some(Chord::new("f2", false, false, false));
-        assert_eq!(keys(&folder_menu(&keymap, false)), [None, None, None]);
-        assert_eq!(keys(&folder_menu(&keymap, true)), [f2.clone(), None, None]);
+        assert_eq!(keys(&folder_menu(&keymap, false)), [None, None, None, None]);
+        assert_eq!(
+            keys(&folder_menu(&keymap, true)),
+            [f2.clone(), None, None, None]
+        );
         assert_eq!(keys(&group_menu(false, true))[0], f2);
         assert!(keys(&group_menu(false, false)).iter().all(Option::is_none));
         // A command the user gave a key shows it.
         let live: Chord = "alt-shift-f7".parse().expect("a chord");
         keymap.rebind(live.clone(), Some(Command::NewLiveFolder));
-        assert_eq!(keys(&folder_menu(&keymap, false))[1], Some(live));
+        assert_eq!(keys(&folder_menu(&keymap, false))[2], Some(live));
     }
 }

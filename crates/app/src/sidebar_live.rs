@@ -3,7 +3,7 @@
 //! They stand over the pinned tabs, under the favorites, in a list of their
 //! own: a live folder holds no tab, so no tab is dragged among its rows.
 //! A folder's row is a folder's (see [`crate::sidebar_folders`]): its
-//! caret turns as it opens, and what it holds comes and goes. Each item of
+//! glyph opens as it does, and what it holds comes and goes. Each item of
 //! its feed is a row that looks like a tab asleep: the site's icon, faded,
 //! and the item's title, with a dot at its end while it is unread. A closed
 //! folder with unread items has the dot too. A feed that could not be read
@@ -14,7 +14,7 @@ use crate::{
     context_menu,
     shell::{Intent, IntentHandler},
     sidebar::{Fold, GLYPH, ROW_GAP, ROW_HEIGHT, ROW_RADIUS, row},
-    sidebar_folders::{guides, indent},
+    sidebar_folders::{caret_end, folder_glyph, heading, indent},
     site_icons,
 };
 use browser_core::session::live_folders::LiveFolderId;
@@ -25,16 +25,13 @@ use fndn::{
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, FontWeight, Image, InteractiveElement as _,
     IntoElement, MouseButton, ParentElement as _, Pixels, Point, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Transformation, Window, div, percentage,
-    prelude::FluentBuilder as _, px, svg,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use std::{
     hash::{DefaultHasher, Hash as _, Hasher as _},
     sync::Arc,
 };
 
-/// The caret's glyph, as a folder's row has it.
-const CARET: f32 = 13.;
 /// The box at the end of a row the dot, the warning or the spinner is in:
 /// as wide as a tab's close button, so the titles end on one line.
 const END: f32 = crate::tab_face::UNREAD_END;
@@ -146,7 +143,9 @@ pub fn list(
             }));
         }
     }
-    let rows = motion::presence("live-present", rows, Timing::REVEAL, window, cx);
+    // A folder opens or closes as one wipe through what it holds.
+    let mut rows = motion::presence("live-present", rows, Timing::REVEAL, window, cx);
+    motion::as_one(&mut rows);
     let mut list = GlideList::new("live-list", px(ROW_HEIGHT))
         .gap(px(ROW_GAP))
         .radius(px(ROW_RADIUS))
@@ -245,6 +244,14 @@ fn folder_row(
     let colors = cx.theme().colors();
     let id = folder.id;
     let key = |part: &'static str| ElementId::NamedInteger(part.into(), id.as_u64());
+    let open = motion::follow(
+        key("live-folder-open"),
+        if folder.open { 1. } else { 0. },
+        Timing::BASE,
+        window,
+        cx,
+    );
+    let glyph = folder_glyph(open, None, None, cx);
     let turn = motion::follow(
         key("live-folder-turn"),
         if folder.open { 1. } else { 0. },
@@ -252,12 +259,6 @@ fn folder_row(
         window,
         cx,
     );
-    let caret = svg()
-        .path(IconName::CaretRight.path())
-        .flex_none()
-        .size(px(CARET))
-        .text_color(colors.ink_3)
-        .with_transformation(Transformation::rotate(percentage(turn * 0.25)));
     let end = folder_end(&folder, cx).filter(|_| fold.copy() > 0.);
     let told = match folder.unread {
         0 => format!("{} · live folder", folder.name),
@@ -265,14 +266,14 @@ fn folder_row(
         unread => format!("{} · {unread} unread", folder.name),
     };
     let under_menu = folder.under_menu;
-    row(key("live-folder"), caret, folder.name.clone(), fold)
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(colors.ink_2)
+    row(key("live-folder"), glyph, SharedString::default(), fold)
+        .child(heading(folder.name.clone(), fold, cx))
         .active(|row| row.bg(colors.hover_2))
         .when(folder.keyed, |row| {
             row.child(crate::sidebar_keys::ring(ROW_RADIUS, cx))
         })
         .children(end.map(|end| div().flex_none().opacity(fold.copy()).child(end)))
+        .child(caret_end(turn, fold, cx))
         .when(!leaving, |row| {
             let toggle = {
                 let on_intent = on_intent.clone();
@@ -355,12 +356,7 @@ fn item_row(
             .on_mouse_down(MouseButton::Middle, move |_, window, cx| middle(window, cx))
         });
     // An item is a level into its folder, as a pinned tab in a folder is.
-    div()
-        .relative()
-        .pl(px(indent(1, fold)))
-        .children(guides(1, fold, cx))
-        .child(row)
-        .into_any_element()
+    div().pl(px(indent(1., fold))).child(row).into_any_element()
 }
 
 #[cfg(test)]

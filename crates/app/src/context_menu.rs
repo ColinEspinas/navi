@@ -160,6 +160,9 @@ pub enum Action {
     /// Takes the tabs of the group the menu is about out of it, where it
     /// stood, and the group goes.
     Ungroup,
+    /// Opens the card that names and marks the folder or the group the
+    /// menu is about: its icon and its colour.
+    EditFolder,
     /// Closes the tabs of the group the menu is about, and the group goes.
     CloseGroup,
     /// Opens a tab in a new group, and has the user name the group.

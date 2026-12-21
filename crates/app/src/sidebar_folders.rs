@@ -3,35 +3,43 @@
 //! The pinned tabs of a space are an outline (see
 //! [`browser_core::OutlineRow`]): a folder's row comes before what it holds,
 //! which is drawn a level further in while the folder is open. The rows
-//! follow fndn's tree view at the sidebar's size: a level is 26px, the
-//! caret's 20px box and the gap after it, so a tab's glyph is under its
-//! folder's name; a hairline in `line-strong` runs down each level, under
-//! its folder's caret. The caret turns down over `duration.move` as the
-//! folder opens, and what it holds comes and goes as tabs open and close:
-//! revealed, the rows taking their room. In the rail, the levels close up,
-//! so every glyph stays in its middle.
+//! follow the sidebars of Arc and Ardia: a folder's row is a heading, its
+//! glyph a folder, closed or open, the one fading into the other over
+//! `duration.base`, then its name in the first ink, and at the row's end,
+//! where a pinned tab's pin stands, a small caret that turns down as it
+//! opens. What it holds stands a level, 16px,
+//! further in, with no line down it. What it holds comes and goes as one wipe
+//! through its rows ([`fndn::motion::as_one`]), each uncovered where it
+//! stays. A row that changes folder or depth travels to its place and its
+//! level, and the rows around it make room: see [`places`] and
+//! [`regrouped`]. In the rail, the levels close up, so every glyph stays in
+//! its middle.
 //!
 //! A folder's row takes a tab let go onto it, as a pinned tab's row does,
 //! which makes a folder of the two: see [`crate::tab_drag`]. While a tab is
-//! carried over the middle of a row, that row is washed with the accent,
-//! edged with it, and says what letting go there does.
+//! carried over the middle of a tab's row, that row is washed with the
+//! accent, edged with it, and says what letting go there does; over a
+//! folder's, the whole folder is washed, its row and what it holds, as one
+//! card ([`onto_wash`]).
 //!
 //! The other tabs have an outline too, whose folders are their groups
 //! (see [`browser_core::session::groups`]): a group's row is a folder's,
-//! drawn alike, and a tab let go onto another of them makes a group of
-//! the two, or joins its group.
+//! drawn alike. Either can have a mark the user gives it, as a space has:
+//! an icon for its glyph and a colour that tints the glyph. A tab let go
+//! onto another of them makes a group of the two, or joins its group.
 
 use crate::{
     context_menu,
     shell::{Intent, IntentHandler},
-    sidebar::{Fold, ROW_GAP, ROW_HEIGHT, ROW_INSET, ROW_RADIUS, row},
+    sidebar::{Fold, GLYPH, ROW_GAP, ROW_HEIGHT, ROW_RADIUS, row},
     tab_drag::Row,
     tab_face::{TabFace, UnreadMark},
 };
-use browser_core::{FolderId, OutlinePlace, OutlineRow, TabId};
+use browser_core::{FolderId, OutlinePlace, OutlineRow, SpaceColor, SpaceIcon, TabId};
 use fndn::{
-    ActiveTheme as _, IconName, TextField, Tooltip,
+    ActiveTheme as _, Icon, IconName, TextField,
     motion::{self, Present, Timing, faded},
+    tokens,
 };
 use gpui::{
     AnyElement, App, ClickEvent, Entity, FontWeight, InteractiveElement as _, IntoElement,
@@ -40,14 +48,10 @@ use gpui::{
 };
 use std::collections::{HashMap, HashSet};
 
-/// How far in each level of the outline is: the caret's box and the gap
-/// after it, as fndn's tree view has them at this size.
-pub const LEVEL: f32 = 26.;
-/// The caret's glyph, in the box a row's glyph is in.
-const CARET: f32 = 13.;
-/// Where a level's hairline stands, from the start of the level above:
-/// under the middle of that level's caret.
-const GUIDE_AT: f32 = ROW_INSET + 10.;
+/// How far in each level of the outline is: fndn's `space-4`, the step
+/// the sidebars of Arc and Ardia take. No line runs down a level: its rows
+/// stand in by as much.
+pub const LEVEL: f32 = tokens::SPACE_4;
 
 /// What the user asks of the folders and the groups, and of where a tab
 /// goes among them.
@@ -81,6 +85,10 @@ pub struct FolderFace {
     pub open: bool,
     /// A folder of the pinned tabs, and not a group of the others.
     pub pinned: bool,
+    /// The mark the user gave it, if any: an icon for its glyph, and a
+    /// colour that tints the glyph.
+    pub icon: Option<SpaceIcon>,
+    pub color: Option<SpaceColor>,
     pub depth: usize,
     /// How many tabs it holds, at every level.
     pub tabs: usize,
@@ -196,6 +204,8 @@ impl Outline {
                     name: folder.name().to_string().into(),
                     open: folder.is_open(),
                     pinned,
+                    icon: folder.icon(),
+                    color: folder.color(),
                     depth: *depth,
                     tabs: *tabs,
                     renaming: self
@@ -245,7 +255,7 @@ pub fn items(tabs: Vec<TabFace>, outline: Option<&Outline>, under_menu: bool) ->
 pub fn link_positions(items: &[Item], from: usize) -> Vec<usize> {
     gaps(
         items.iter().map(|item| match item {
-            Item::Tab { face, depth } => Spot::Tab {
+            Item::Tab { face, depth, .. } => Spot::Tab {
                 depth: *depth,
                 position: face.position,
             },
@@ -289,6 +299,76 @@ fn gaps(spots: impl IntoIterator<Item = Spot>, from: usize) -> Vec<usize> {
     }
     gaps.push(next);
     gaps
+}
+
+/// Where a row stands in its outline: the folder or group it is in, none
+/// at the top, and how deep.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub folder: Option<FolderId>,
+    pub depth: usize,
+}
+
+/// Where each of `items` stands in its outline, in their order: a row is
+/// in the last folder above it a level up.
+pub fn places<'a>(items: impl IntoIterator<Item = &'a Item>) -> Vec<Place> {
+    // The folders the rows are in, a level at a time.
+    let mut open: Vec<FolderId> = Vec::new();
+    items
+        .into_iter()
+        .map(|item| {
+            let depth = match item {
+                Item::Tab { depth, .. } => *depth,
+                Item::Folder(folder) => folder.depth,
+            };
+            open.truncate(depth);
+            let place = Place {
+                folder: depth.checked_sub(1).and_then(|up| open.get(up).copied()),
+                depth,
+            };
+            if let Item::Folder(folder) = item {
+                open.push(folder.id);
+            }
+            place
+        })
+        .collect()
+}
+
+/// The rows of each folder of `rows`, at `depths`: from the folder's row
+/// to the last of the rows after it that are deeper, as first and last
+/// place, with the folder's depth.
+pub fn regions(rows: &[Row], depths: &[usize]) -> Vec<(usize, usize, usize)> {
+    rows.iter()
+        .enumerate()
+        .filter(|(_, row)| matches!(row, Row::Folder(_)))
+        .map(|(start, _)| {
+            let depth = depths[start];
+            let held = depths[start + 1..]
+                .iter()
+                .take_while(|below| **below > depth)
+                .count();
+            (start, start + held, depth)
+        })
+        .collect()
+}
+
+/// The innermost of `regions` that holds the row at `at`: the folder it is
+/// the row of, or the one it is in.
+pub fn innermost(regions: &[(usize, usize, usize)], at: usize) -> Option<(usize, usize)> {
+    regions
+        .iter()
+        .filter(|(first, last, _)| (*first..=*last).contains(&at))
+        .max_by_key(|(first, ..)| *first)
+        .map(|(first, last, _)| (*first, *last))
+}
+
+/// Whether a row that was listed `before` is now in another folder or at
+/// another depth, among the rows `now`: a tab joined a folder or a group,
+/// or left one, a folder or a group was made of tabs, or went and left
+/// them. Its rows then travel to where they go, along and across.
+pub fn regrouped(before: &HashMap<Row, Place>, now: &[(Row, Place)]) -> bool {
+    now.iter()
+        .any(|(row, place)| before.get(row).is_some_and(|was| was != place))
 }
 
 /// The rows of `rows` but that of `tab`.
@@ -416,38 +496,19 @@ pub fn onto_says(onto: Onto, shown: f32, fold: Fold, cx: &App) -> Option<AnyElem
 }
 
 /// How far in a row at `depth` starts, as far as the sidebar is open.
-pub fn indent(depth: usize, fold: Fold) -> f32 {
-    LEVEL * depth as f32 * fold.openness()
+pub fn indent(level: f32, fold: Fold) -> f32 {
+    LEVEL * level * fold.openness()
 }
 
-/// The hairlines down the levels a row at `depth` is in, each under the
-/// caret of the folder that level is in, over the gap under the row too, so
-/// that each level is one line.
-pub fn guides(depth: usize, fold: Fold, cx: &App) -> impl Iterator<Item = AnyElement> {
-    let color = faded(cx.theme().colors().line_strong, fold.copy());
-    let openness = fold.openness();
-    (0..depth).map(move |level| {
-        div()
-            .absolute()
-            .top_0()
-            .h(px(ROW_HEIGHT + ROW_GAP))
-            .left(px(GUIDE_AT + LEVEL * level as f32 * openness))
-            .w(px(0.))
-            .border_l_1()
-            .border_color(color)
-            .into_any_element()
-    })
-}
-
-/// A folder's row, or a group's: its caret, which turns down while it is
-/// open, and its name, or the field that changes it. A click opens or
-/// closes it.
+/// A folder's row, or a group's: a heading. Its glyph, a folder open or
+/// closed, in the hue of a group, then its name in the first ink and a
+/// small caret right after it, which turns down as it opens; or the field
+/// that changes its name. A click opens or closes it.
 pub fn folder_row(
     folder: Present<FolderFace>,
+    level: f32,
     fold: Fold,
     onto: Onto,
-    // Nothing tells a name while a tab is carried.
-    carrying: bool,
     on_intent: IntentHandler,
     window: &mut Window,
     cx: &mut App,
@@ -460,6 +521,15 @@ pub fn folder_row(
     } = folder;
     let id = folder.id;
     let key = |part: &'static str| gpui::ElementId::NamedInteger(part.into(), id.as_u64());
+    // The glyph goes from closed to open as the folder opens, a crossfade
+    // in place, and the caret turns with it.
+    let open = motion::follow(
+        key("folder-open"),
+        if folder.open { 1. } else { 0. },
+        Timing::BASE,
+        window,
+        cx,
+    );
     let turn = motion::follow(
         key("folder-turn"),
         if folder.open { 1. } else { 0. },
@@ -467,56 +537,46 @@ pub fn folder_row(
         window,
         cx,
     );
-    // The row a carried tab would be let go onto is washed with the accent
-    // and says what letting it go does.
+    // The row a carried tab would be let go onto says what letting it go
+    // does; the folder's rows are washed with the accent, all together:
+    // see [`onto_wash`].
     let shown = onto_shown(key("folder-onto"), onto, window, cx);
-    let caret = svg()
-        .path(IconName::CaretRight.path())
-        .flex_none()
-        .size(px(CARET))
-        .text_color(colors.ink_3)
-        .with_transformation(Transformation::rotate(percentage(turn * 0.25)));
-    let name = folder.name.clone();
+    let glyph = folder_glyph(open, folder.icon, folder.color, cx);
     let renaming = folder.renaming.clone().filter(|_| fold.copy() > 0.);
-    // Renamed, the row's text is the field that changes it.
-    let text = if renaming.is_some() {
-        SharedString::default()
-    } else {
-        name.clone()
-    };
-    let row = row(key("folder"), caret, text, fold)
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(colors.ink_2)
-        .bg(onto_fill(faded(colors.hover_2, 0.), shown, cx))
+    // Closed, it says what its tabs have unread, as a live folder does;
+    // open, its tabs say it.
+    let unread = folder
+        .unread
+        .filter(|_| renaming.is_none() && !folder.open && fold.copy() > 0. && shown == 0.)
+        .map(|mark| {
+            div()
+                .flex_none()
+                .opacity(fold.copy() * (1. - open))
+                .child(crate::tab_face::unread_end(mark, cx))
+        });
+    let row = row(key("folder"), glyph, SharedString::default(), fold)
         .active(|row| row.bg(colors.hover_2))
+        .map(|row| match &renaming {
+            Some(field) => row.child(renaming_field(field.clone(), fold)),
+            None => row.child(heading(folder.name.clone(), fold, cx)),
+        })
         .children(onto_says(onto, shown, fold, cx))
-        .children(onto_edge(shown, cx))
         .when(folder.keyed && renaming.is_none(), |row| {
             row.child(crate::sidebar_keys::ring(ROW_RADIUS, cx))
         })
-        // Closed, it says what its tabs have unread, as a live folder does;
-        // open, its tabs say it.
-        .children(
-            folder
-                .unread
-                .filter(|_| !folder.open && renaming.is_none() && fold.copy() > 0.)
-                .map(|mark| {
-                    div()
-                        .opacity(fold.copy())
-                        .child(crate::tab_face::unread_end(mark, cx))
-                }),
-        );
+        .children(unread)
+        .when(renaming.is_none(), |row| {
+            row.child(caret_end(turn, fold, cx))
+        });
     let row = match renaming {
-        // The row is then a field the keys are in: the surface and the
-        // accent ring, the name where it was. Enter keeps the name, Escape
-        // leaves it as it was, and so does a press anywhere else.
-        Some(field) => {
+        // The name is then changed where it stands, the field in its
+        // place, as a name is edited in a list of files. Enter keeps the
+        // name, Escape leaves it as it was, and so does a press anywhere
+        // else.
+        Some(_) => {
             let ask = on_intent.clone();
             let away = on_intent.clone();
-            // The row fills the list edge to edge, which clips: the ring is
-            // inside its edge.
-            row.bg(colors.surface)
-                .cursor_text()
+            row.cursor_text()
                 .on_key_down(
                     move |event, window, cx| match event.keystroke.key.as_str() {
                         "enter" => {
@@ -533,13 +593,8 @@ pub fn folder_row(
                 .on_mouse_down_out(move |_, window, cx| {
                     away(Intent::Folder(FolderAsk::Renamed(true)), window, cx)
                 })
-                .child(renaming_field(field, fold))
-                .child(fndn::focus::inset_field_ring(
-                    ROW_RADIUS,
-                    colors.accent,
-                    colors.accent_tint,
-                ))
         }
+        // Its name is on the row: no tooltip says it again.
         None => row.when(!leaving, |row| {
             let toggle = {
                 let on_intent = on_intent.clone();
@@ -547,28 +602,131 @@ pub fn folder_row(
                     on_intent(Intent::Folder(FolderAsk::Toggle(id)), window, cx)
                 }
             };
-            let told = match folder.tabs {
-                1 => format!("{name} · 1 tab"),
-                tabs => format!("{name} · {tabs} tabs"),
-            };
             let under_menu = folder.under_menu;
-            row.when(!under_menu && !carrying, |row| {
-                row.tooltip(move |_, cx| Tooltip::build(told.clone(), None, cx))
-            })
-            .on_click(toggle)
-            .map(|row| {
+            row.on_click(toggle).map(|row| {
                 context_menu::asking(row, under_menu, move |at, window, cx| {
                     on_intent(Intent::Folder(FolderAsk::Menu(id, at)), window, cx)
                 })
             })
         }),
     };
+    // The card that edits the folder stands by its row.
+    crate::space_bar::noted(
+        div().pl(px(indent(level, fold))).child(row),
+        crate::space_bar::Trigger::Folder(id),
+    )
+    .into_any_element()
+}
+
+/// A folder's name as its row shows it, in the first ink. It fades and
+/// drifts away as the sidebar folds, as a tab's title does.
+pub fn heading(name: SharedString, fold: Fold, cx: &App) -> AnyElement {
     div()
         .relative()
-        .pl(px(indent(folder.depth, fold)))
-        .children(guides(folder.depth, fold, cx))
-        .child(row)
+        .left(px(-fold.drift()))
+        .flex_1()
+        .min_w_0()
+        .truncate()
+        .opacity(fold.copy())
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(cx.theme().colors().ink)
+        .child(name)
         .into_any_element()
+}
+
+/// The caret at the end of a folder's row, in the box a pinned tab's pin
+/// is in, `turn` of the way from pointing right, closed, to pointing down,
+/// open. It fades as the sidebar folds, the rail having no room for it.
+pub fn caret_end(turn: f32, fold: Fold, cx: &App) -> AnyElement {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(crate::tab_face::UNREAD_END))
+        .opacity(fold.copy())
+        .child(
+            svg()
+                .path(IconName::CaretRight.path())
+                .size(px(CARET))
+                .text_color(cx.theme().colors().ink_3)
+                .with_transformation(Transformation::rotate(percentage(turn * 0.25))),
+        )
+        .into_any_element()
+}
+
+/// The caret at a folder's row's end.
+const CARET: f32 = 10.;
+
+/// A folder's glyph, `open` from 0, closed, to 1, open: the icon the user
+/// gave it, or fndn's folder, the closed one fading into the open one; in
+/// the colour the user gave it, or the second ink. In the glyph's place of
+/// a tab.
+pub fn folder_glyph(
+    open: f32,
+    icon: Option<SpaceIcon>,
+    color: Option<SpaceColor>,
+    cx: &App,
+) -> AnyElement {
+    let ink = match color {
+        Some(color) => crate::space_bar::color_of(color, cx.theme()),
+        None => cx.theme().colors().ink_2,
+    };
+    if let Some(icon) = icon {
+        return Icon::new(crate::space_bar::icon_of(icon))
+            .size(px(GLYPH))
+            .color(ink)
+            .into_any_element();
+    }
+    let layer = |glyph: IconName, opacity: f32| {
+        div()
+            .absolute()
+            .inset_0()
+            .opacity(opacity)
+            .child(Icon::new(glyph).size(px(GLYPH)).color(ink))
+    };
+    div()
+        .relative()
+        .flex_none()
+        .size(px(GLYPH))
+        .when(open < 1., |glyph| {
+            glyph.child(layer(IconName::Folder, 1. - open))
+        })
+        .when(open > 0., |glyph| {
+            glyph.child(layer(IconName::FolderOpen, open))
+        })
+        .into_any_element()
+}
+
+/// The wash of a folder a carried tab would be let go onto, behind each of
+/// its rows, `shown` of the way in: see [`card_fill`].
+pub fn onto_wash(shown: f32, first: bool, last: bool, cx: &App) -> Option<AnyElement> {
+    card_fill(
+        faded(cx.theme().colors().accent, ONTO_TINT),
+        shown,
+        first,
+        last,
+    )
+}
+
+/// What stands behind a row of a folder shown as one card, `shown` of the
+/// way in: all of its rows together are one card of `fill`, with the
+/// corners of fndn's cards at the folder's row and at its last, the gaps
+/// between them filled.
+pub fn card_fill(fill: gpui::Rgba, shown: f32, first: bool, last: bool) -> Option<AnyElement> {
+    (shown > 0.).then(|| {
+        let radius = px(tokens::RADIUS_CARD);
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .h(px(ROW_HEIGHT + if last { 0. } else { ROW_GAP }))
+            .when(first, |card| card.rounded_t(radius))
+            .when(last, |card| card.rounded_b(radius))
+            .bg(faded(fill, shown))
+            .into_any_element()
+    })
 }
 
 /// The field a folder's name is changed in, where its name was. The row's
@@ -607,6 +765,103 @@ pub fn listed(tabs: &[TabFace], outline: &Outline) -> Vec<TabFace> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn folder_item(id: u64, depth: usize) -> Item {
+        Item::Folder(FolderFace {
+            id: FolderId::from_u64(id),
+            name: SharedString::default(),
+            open: true,
+            pinned: true,
+            icon: None,
+            color: None,
+            depth,
+            tabs: 0,
+            renaming: None,
+            under_menu: false,
+            keyed: false,
+            unread: None,
+        })
+    }
+
+    #[test]
+    fn a_row_is_in_the_last_folder_above_it_a_level_up() {
+        let f = FolderId::from_u64;
+        // A folder 1 holding folder 2, then a row of each level under them,
+        // and a folder 3 at the top.
+        let items = [
+            folder_item(1, 0),
+            folder_item(2, 1),
+            folder_item(4, 2),
+            folder_item(5, 1),
+            folder_item(3, 0),
+        ];
+        let places: Vec<(Option<FolderId>, usize)> = places(&items)
+            .into_iter()
+            .map(|place| (place.folder, place.depth))
+            .collect();
+        assert_eq!(
+            places,
+            [
+                (None, 0),
+                (Some(f(1)), 1),
+                (Some(f(2)), 2),
+                (Some(f(1)), 1),
+                (None, 0)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_folder_s_card_runs_from_its_row_to_the_last_it_holds() {
+        let f = FolderId::from_u64;
+        let t = |id| Row::Tab(TabId::from_u64(id));
+        // A folder holding a tab and a folder of one tab, then a tab at
+        // the top, then a closed folder with none listed.
+        let rows = [
+            Row::Folder(f(1)),
+            t(1),
+            Row::Folder(f(2)),
+            t(2),
+            t(3),
+            Row::Folder(f(3)),
+        ];
+        let depths = [0, 1, 1, 2, 0, 0];
+        let regions = regions(&rows, &depths);
+        assert_eq!(regions, [(0, 3, 0), (2, 3, 1), (5, 5, 0)]);
+        // The pointer on a tab of the inner folder shows the inner folder;
+        // on a tab of the outer, the outer; at the top, none.
+        assert_eq!(innermost(&regions, 3), Some((2, 3)));
+        assert_eq!(innermost(&regions, 1), Some((0, 3)));
+        assert_eq!(innermost(&regions, 4), None);
+        assert_eq!(innermost(&regions, 5), Some((5, 5)));
+    }
+
+    #[test]
+    fn rows_travel_when_one_changes_folder_or_depth_and_not_otherwise() {
+        let f = FolderId::from_u64;
+        let at = |folder: Option<u64>, depth| Place {
+            folder: folder.map(f),
+            depth,
+        };
+        let before: HashMap<Row, Place> = [
+            (Row::Folder(f(1)), at(None, 0)),
+            (Row::Folder(f(2)), at(Some(1), 1)),
+        ]
+        .into();
+        // The same places, and a row that was not there before: nothing.
+        let same = [
+            (Row::Folder(f(1)), at(None, 0)),
+            (Row::Folder(f(2)), at(Some(1), 1)),
+            (Row::Folder(f(3)), at(Some(1), 1)),
+        ];
+        assert!(!regrouped(&before, &same));
+        // One that went out of its folder: they travel.
+        let out = [
+            (Row::Folder(f(1)), at(None, 0)),
+            (Row::Folder(f(2)), at(None, 0)),
+        ];
+        assert!(regrouped(&before, &out));
+    }
 
     fn tab(depth: usize, position: usize) -> Spot {
         Spot::Tab { depth, position }

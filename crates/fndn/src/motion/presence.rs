@@ -1,6 +1,7 @@
 //! Arrivals and removals that make room: what joins a list opens its space
 //! while it fades in, and what leaves gives its space back while it fades
-//! out, so that its neighbours slide and never jump.
+//! out, so that its neighbours slide and never jump. Items that come or go
+//! together can open or close their room as one: see [`as_one`].
 
 use super::{Follower, Timing};
 use gpui::{App, ElementId, Window};
@@ -146,10 +147,87 @@ where
     present
 }
 
+/// Has the items that came or are going together, side by side, open or
+/// give back their room as one region, a wipe through them, rather than
+/// each at once in its own room: what a folder holds as it opens, or a
+/// list of rows that went in one change.
+///
+/// Items of one run arrive (or leave) at the same moment, so they share
+/// one presence: a run of `n` takes `presence × n` rows of room, the first
+/// of them whole and the one at the wipe's edge in part. An item that
+/// arrives alone is drawn as it was.
+pub fn as_one<T>(items: &mut [Present<T>]) {
+    let mut start = 0;
+    while start < items.len() {
+        let first = &items[start];
+        let (presence, leaving) = (first.presence, first.leaving);
+        let mut end = start + 1;
+        if presence < 1. {
+            while end < items.len()
+                && items[end].leaving == leaving
+                && (items[end].presence - presence).abs() < 1e-4
+            {
+                end += 1;
+            }
+            let run = (end - start) as f32;
+            for (index, item) in items[start..end].iter_mut().enumerate() {
+                item.presence = (presence * run - index as f32).clamp(0., 1.);
+            }
+        }
+        start = end;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::tokens;
+
+    fn present(presence: f32, leaving: bool) -> Present<()> {
+        Present {
+            item: (),
+            presence,
+            leaving,
+        }
+    }
+
+    fn shares(items: &[Present<()>]) -> Vec<f32> {
+        items.iter().map(|item| item.presence).collect()
+    }
+
+    #[test]
+    fn rows_that_come_together_are_uncovered_as_one() {
+        // A folder of four rows opening, halfway: the first two are there,
+        // the rows around them are not touched.
+        let mut items = vec![
+            present(1., false),
+            present(0.5, false),
+            present(0.5, false),
+            present(0.5, false),
+            present(0.5, false),
+            present(1., false),
+        ];
+        as_one(&mut items);
+        assert_eq!(shares(&items), [1., 1., 1., 0., 0., 1.]);
+        // A quarter of the way, the second is in part.
+        let mut items = vec![present(0.375, false), present(0.375, false)];
+        as_one(&mut items);
+        assert_eq!(shares(&items), [0.75, 0.]);
+        // The room the run takes is the room it took.
+        let mut items = vec![present(0.3, true); 3];
+        as_one(&mut items);
+        assert!((shares(&items).iter().sum::<f32>() - 0.9).abs() < 1e-4);
+        assert_eq!(shares(&items)[2], 0.);
+    }
+
+    #[test]
+    fn rows_that_come_and_rows_that_go_are_wiped_apart() {
+        // Rows leaving next to rows arriving at the same share are two
+        // runs, as are two runs at different shares.
+        let mut items = vec![present(0.5, true), present(0.5, false), present(0.2, false)];
+        as_one(&mut items);
+        assert_eq!(shares(&items), [0.5, 0.5, 0.2]);
+    }
 
     fn list(keys: &[u32]) -> Vec<(u32, u32)> {
         keys.iter().map(|key| (*key, *key)).collect()
