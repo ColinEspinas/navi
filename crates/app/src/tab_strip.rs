@@ -42,7 +42,7 @@ use crate::{
 };
 use browser_core::{Command, Keymap, TabId};
 use fndn::{
-    ActiveTheme as _, Elevated as _, Icon, IconName, Tooltip, elevation,
+    ActiveTheme as _, Elevated as _, Icon, IconName, Tooltip, elevation, focus,
     motion::{self, Present, Timing, faded, mix},
     tokens,
 };
@@ -652,8 +652,9 @@ fn strip_tab(
         },
     );
 
+    let face_id = tab.key("strip-tab");
     face(&tab, width, window, cx)
-        .id(tab.key("strip-tab"))
+        .id(face_id.clone())
         .relative()
         .w(px(width * presence))
         .mr(px(GAP * presence))
@@ -698,22 +699,36 @@ fn strip_tab(
                     ),
                 }
             };
-            tab.when(hinted, |tab| {
-                tab.tooltip(move |_, cx| Tooltip::build(title.clone(), None, cx))
-            })
-            .on_click(activate)
-            .on_mouse_down(MouseButton::Middle, {
-                let on_intent = on_intent.clone();
-                move |_, window, cx| on_intent(Intent::Close(id), window, cx)
-            })
-            // The other button asks for the tab's menu, where the pointer
-            // is. With a menu open, it moves the menu here.
-            .map(|tab| {
-                context_menu::asking(tab, under_menu, move |at, window, cx| {
-                    on_intent(Intent::OpenTabMenu(id, at), window, cx)
+            // From the keyboard, Tab reaches it, Enter or Space shows it and
+            // Delete closes it. The strip cuts what reaches past a tab: the
+            // ring is inside its edge.
+            let closing = on_intent.clone();
+            focus::pressable(tab, &face_id, tokens::RADIUS_CHIP, window, cx)
+                .on_key_down(move |event, window, cx| {
+                    let key = event.keystroke.key.as_str();
+                    if matches!(key, "delete" | "backspace")
+                        && !event.keystroke.modifiers.modified()
+                    {
+                        cx.stop_propagation();
+                        closing(Intent::Close(id), window, cx);
+                    }
                 })
-            })
-            .child(grip)
+                .when(hinted, |tab| {
+                    tab.tooltip(move |_, cx| Tooltip::build(title.clone(), None, cx))
+                })
+                .on_click(activate)
+                .on_mouse_down(MouseButton::Middle, {
+                    let on_intent = on_intent.clone();
+                    move |_, window, cx| on_intent(Intent::Close(id), window, cx)
+                })
+                // The other button asks for the tab's menu, where the pointer
+                // is. With a menu open, it moves the menu here.
+                .map(|tab| {
+                    context_menu::asking(tab, under_menu, move |at, window, cx| {
+                        on_intent(Intent::OpenTabMenu(id, at), window, cx)
+                    })
+                })
+                .child(grip)
         })
         .into_any_element()
 }
