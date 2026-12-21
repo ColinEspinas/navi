@@ -2053,17 +2053,17 @@ impl Session {
         }
     }
 
-    /// Shows the space after the one shown, going around at the end.
-    pub fn show_next_space(&mut self) {
-        let next = (self.shown_index() + 1) % self.spaces.len();
-        self.show_space(self.spaces[next].id);
+    /// The space after the one shown: none past the last.
+    pub fn next_space_id(&self) -> Option<SpaceId> {
+        self.spaces
+            .get(self.shown_index() + 1)
+            .map(|space| space.id)
     }
 
-    /// Shows the space before the one shown, going around at the start.
-    pub fn show_previous_space(&mut self) {
-        let count = self.spaces.len();
-        let previous = (self.shown_index() + count - 1) % count;
-        self.show_space(self.spaces[previous].id);
+    /// The space before the one shown: none before the first.
+    pub fn previous_space_id(&self) -> Option<SpaceId> {
+        let previous = self.shown_index().checked_sub(1)?;
+        self.spaces.get(previous).map(|space| space.id)
     }
 
     /// Adds a space with no tab after the others, and tells its id. It is
@@ -3981,16 +3981,14 @@ mod tests {
     }
 
     #[test]
-    fn the_next_space_goes_around_the_spaces() {
+    fn the_spaces_beside_stop_at_the_first_and_the_last() {
         let (mut session, spaces, _) = session_of_spaces(&[&["a"], &["b"], &["c"]]);
-        session.show_next_space();
-        assert_eq!(session.shown_space_id(), spaces[1]);
-        session.show_next_space();
-        session.show_next_space();
-        assert_eq!(session.shown_space_id(), spaces[0]);
-        session.show_previous_space();
-        assert_eq!(session.shown_space_id(), spaces[2]);
-        assert_eq!(active_url(&session), Some("c"));
+        session.show_space(spaces[0]);
+        assert_eq!(session.next_space_id(), Some(spaces[1]));
+        assert_eq!(session.previous_space_id(), None);
+        session.show_space(spaces[2]);
+        assert_eq!(session.next_space_id(), None);
+        assert_eq!(session.previous_space_id(), Some(spaces[1]));
     }
 
     #[test]

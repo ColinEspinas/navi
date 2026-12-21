@@ -27,8 +27,8 @@
 //! The favorites come before every tab, the same in every space, a square
 //! tile each: see [`favorites_grid`](crate::favorites_grid).
 //!
-//! The tabs are those of the space shown, and turn in when another space is,
-//! as in the sidebar: see [`space_bar`](crate::space_bar). The strip starts
+//! The tabs are those of the space shown, there at once when another space
+//! is: see [`space_bar`](crate::space_bar). The strip starts
 //! with the mark of that space, which opens the menu of the spaces.
 
 use crate::{
@@ -268,10 +268,7 @@ impl RenderOnce for TabStrip {
             )
             .collect();
         // Each space has its own strip: going to another changes all of it
-        // at once, and its tabs turn in.
-        let turn = spaces.as_ref().map_or(space_bar::Turn::STILL, |spaces| {
-            space_bar::turning("strip-turn", spaces, false, window, cx)
-        });
+        // at once.
         let keyed = |key: &'static str| match &spaces {
             Some(spaces) => space_bar::keyed(key, spaces),
             None => key.into(),
@@ -450,13 +447,7 @@ impl RenderOnce for TabStrip {
                 favorites
                     .map(|favorites| div().flex_none().mr(px(tokens::SPACE_2)).child(favorites)),
             )
-            .child(
-                div()
-                    .relative()
-                    .left(px(turn.shift))
-                    .opacity(turn.fade)
-                    .child(list),
-            )
+            .child(div().relative().child(list))
             .child(
                 tool("strip-new-tab", IconName::Plus)
                     .tooltip("New tab", new_tab)

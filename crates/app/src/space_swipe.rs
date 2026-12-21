@@ -32,18 +32,19 @@
 
 use crate::{
     shell::{Intent, IntentHandler},
-    space_bar::{Spaces, Turn},
+    space_bar::Spaces,
     system::{self, ScrollFacts, Stage},
 };
 use browser_core::SpaceId;
 use fndn::{ActiveTheme as _, motion::Spring, tokens};
 use gpui::{
     AnyElement, App, DispatchPhase, HitboxBehavior, IntoElement, MouseDownEvent, Pixels,
-    ScrollEvent, Styled as _, TouchPhase, Window, canvas,
+    ScrollEvent, Styled as _, TouchPhase, Window, WindowId, canvas,
 };
 use std::{
+    cell::RefCell,
     cmp::Ordering,
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -59,6 +60,9 @@ const SPEED_SPAN: Duration = Duration::from_millis(80);
 const PROJECTION: f32 = 0.15;
 /// How stiff the give past the first and the last space is: iOS's.
 const RUBBER: f32 = 0.55;
+/// How fast a key throws the list toward a space that is not there, in
+/// pixels a second: it goes some 16 points, and comes back.
+const BUMP: f32 = 960.;
 /// The fastest a list is let go, in pixels a second: a hard flick lands
 /// as fast as a brisk one.
 const TOP_SPEED: f32 = 4000.;
@@ -172,6 +176,14 @@ pub struct Look {
     pub shift: f32,
     /// How much of it shows, from 0 to 1.
     pub fade: f32,
+}
+
+impl Look {
+    /// A list at rest on its space.
+    pub const STILL: Look = Look {
+        shift: 0.,
+        fade: 1.,
+    };
 }
 
 /// A swipe between the spaces of one list.
@@ -500,12 +512,6 @@ impl Swipe {
         }
     }
 
-    /// Whether the space shown was asked for by the swipe, which moves the
-    /// list to it: no other motion of the list is wanted for it.
-    pub fn asked(&self) -> bool {
-        matches!(self.state, State::Settling { asked: Some(_), .. })
-    }
-
     /// Whether the list still settles at `now`; at rest, the swipe is over.
     pub fn settles(&mut self, now: Instant) -> bool {
         let State::Settling { spring, .. } = &self.state else {
@@ -556,8 +562,8 @@ impl Swipe {
     }
 
     /// Goes to the space on the side of `landing` as a swipe let go there
-    /// would, from where the list is and at the speed it has: a space's
-    /// mark was clicked. The space changes as the list crosses the middle,
+    /// would, from where the list is and at the speed it has: a space was
+    /// asked for, by its mark, a key or a menu. The space changes as the list crosses the middle,
     /// as for the fingers. Fingers still down on a list move it no more.
     pub fn go(&mut self, landing: Landing, room: Room, now: Instant) {
         let speed = match &self.state {
@@ -567,6 +573,26 @@ impl Swipe {
         let at = Self::shift_of(&self.state, now);
         self.spent = self.holds_fingers();
         self.state = Self::settle(at, speed, landing, room, now);
+    }
+
+    /// Gives a little toward `landing` and comes back, from where the list
+    /// is: a key asked for a space where there is none. Fingers down on the
+    /// list keep it.
+    pub fn bump(&mut self, landing: Landing, room: Room, now: Instant) {
+        if self.holds_fingers() {
+            return;
+        }
+        let kick = match landing {
+            Landing::Before => BUMP,
+            Landing::After => -BUMP,
+            Landing::Back => return,
+        };
+        let speed = match &self.state {
+            State::Settling { spring, .. } => spring.speed_at(now),
+            _ => 0.,
+        };
+        let at = Self::shift_of(&self.state, now);
+        self.state = Self::settle(at, speed + kick, Landing::Back, room, now);
     }
 
     /// Ends the swipe at once, the list in its place: the space shown
@@ -659,22 +685,83 @@ struct Kept {
 
 /// What a swipe does to the sidebar in this frame.
 pub struct Swiping {
-    /// Where the tabs are drawn, in place of their turn to the space
-    /// shown, while a swipe moves them.
-    pub turn: Option<Turn>,
-    /// The space shown changed by the swipe, which moves the tabs to it:
-    /// they do not turn to it as well.
-    pub quiet: bool,
+    /// Where the tabs are drawn while a swipe moves them.
+    pub look: Option<Look>,
     /// The mark of the space the fingers head to, and how far they are.
     pub aimed: Option<(SpaceId, f32)>,
     /// What takes the scrolls: to put over the whole sidebar, last.
     pub catcher: AnyElement,
     /// Goes to a space as a swipe let go would: for its mark, clicked.
-    pub go: GoTo,
+    pub reach: Reach,
 }
 
-/// Goes to a space with the motion of a swipe: see [`Swiping::go`].
-pub type GoTo = Rc<dyn Fn(SpaceId, &mut Window, &mut App)>;
+/// How the sidebar drawn goes to another space, or gives at its ends: for
+/// whatever asks for a space but the fingers, a mark clicked, a key, a
+/// menu.
+#[derive(Clone)]
+pub struct Reach {
+    kept: gpui::Entity<Kept>,
+    room: Room,
+    /// The spaces, in their order.
+    places: Rc<[SpaceId]>,
+    /// The place of the space shown.
+    shown: usize,
+}
+
+impl Reach {
+    /// Goes to `space` as a swipe let go there would: the space changes as
+    /// the list crosses the middle. Whether it does: a space the list does
+    /// not know is the caller's to show.
+    pub fn go(&self, space: SpaceId, cx: &mut App) -> bool {
+        let Some(to) = self.places.iter().position(|id| *id == space) else {
+            return false;
+        };
+        let landing = match to.cmp(&self.shown) {
+            Ordering::Less => Landing::Before,
+            Ordering::Greater => Landing::After,
+            Ordering::Equal => return true,
+        };
+        let room = self.room;
+        self.kept.update(cx, |kept, cx| {
+            kept.swipe.go(landing, room, Instant::now());
+            kept.goal = Some(space);
+            kept.target = None;
+            cx.notify();
+        });
+        true
+    }
+
+    /// Gives a little toward `landing` and comes back: a key asked for the
+    /// space past the last or before the first, and there is none.
+    pub fn bump(&self, landing: Landing, cx: &mut App) {
+        let room = self.room;
+        self.kept.update(cx, |kept, cx| {
+            kept.swipe.bump(landing, room, Instant::now());
+            kept.goal = None;
+            kept.target = None;
+            cx.notify();
+        });
+    }
+}
+
+thread_local! {
+    /// The sidebar drawn in the last frame of each window. A window whose
+    /// last frame drew none has none.
+    static DRAWN: RefCell<HashMap<WindowId, Reach>> = RefCell::new(HashMap::new());
+}
+
+/// Forgets the window's sidebar: the window is drawn again, or it closed.
+pub fn forget_drawn(window: &Window) {
+    let id = window.window_handle().window_id();
+    DRAWN.with_borrow_mut(|drawn| drawn.remove(&id));
+}
+
+/// The sidebar the window drew last, to go to another space with: none
+/// where none was drawn, and the space is shown at once.
+pub fn drawn(window: &Window) -> Option<Reach> {
+    let id = window.window_handle().window_id();
+    DRAWN.with_borrow(|drawn| drawn.get(&id).cloned())
+}
 
 /// The swipe of the list named `key`, between `spaces`, a page being
 /// `page` wide: the list's breadth.
@@ -703,7 +790,7 @@ pub fn swiping(
         spaces.faces.get(place).map(|face| face.id)
     };
     let active = window.is_window_active();
-    let (ask, look, aimed, quiet, settles) = kept.update(cx, |kept, _| {
+    let (ask, look, aimed, settles) = kept.update(cx, |kept, _| {
         // Another space shown than the one the swipe asked for, by a key
         // or a click, ends it where it is: the new list is simply shown.
         if shown != kept.shown && shown != kept.target && kept.swipe.is_on() {
@@ -728,13 +815,12 @@ pub fn swiping(
             .swipe
             .aim(now)
             .and_then(|(landing, amount)| Some((heads_to(landing)?, amount)));
-        let quiet = arrived && kept.swipe.asked();
         let settles = kept.swipe.settles(now);
         if !kept.swipe.is_on() {
             kept.target = None;
             kept.goal = None;
         }
-        (ask, look, aimed, quiet, settles)
+        (ask, look, aimed, settles)
     });
     if let Some(space) = ask {
         // Not while the window is drawn: after it.
@@ -747,36 +833,23 @@ pub fn swiping(
     }
     // Under reduced motion, nothing travels: the list fades in place.
     let travels = !cx.theme().reduced_motion();
-    let turn = look.map(|look| Turn {
+    let look = look.map(|look| Look {
         fade: look.fade,
         shift: if travels { look.shift } else { 0. },
     });
-    let places: Vec<SpaceId> = spaces.faces.iter().map(|face| face.id).collect();
-    let from = spaces.shown;
-    let go: GoTo = Rc::new({
-        let kept = kept.clone();
-        move |space, _, cx| {
-            let Some(to) = places.iter().position(|id| *id == space) else {
-                return;
-            };
-            let landing = match to.cmp(&from) {
-                Ordering::Less => Landing::Before,
-                Ordering::Greater => Landing::After,
-                Ordering::Equal => return,
-            };
-            kept.update(cx, |kept, cx| {
-                kept.swipe.go(landing, room, Instant::now());
-                kept.goal = Some(space);
-                kept.target = None;
-                cx.notify();
-            });
-        }
-    });
+    let reach = Reach {
+        kept: kept.clone(),
+        room,
+        places: spaces.faces.iter().map(|face| face.id).collect(),
+        shown: spaces.shown,
+    };
+    // What asks for a space elsewhere, a key or a menu, goes there by it.
+    let id = window.window_handle().window_id();
+    DRAWN.with_borrow_mut(|drawn| drawn.insert(id, reach.clone()));
     Swiping {
-        turn,
-        quiet,
+        look,
         aimed,
-        go,
+        reach,
         // Drawn in its place, the window's hit test never counted it under
         // the pointer: something the window draws after the sidebar keeps
         // the pointer from it. Deferred, it is drawn after the rest of the
@@ -1048,7 +1121,6 @@ mod tests {
             asked.extend(swipe.ask(fingers.at));
         }
         assert_eq!(asked, [Landing::After]);
-        assert!(swipe.asked());
         // The list of the new space comes on from the right, to its place.
         let look = swipe.look(fingers.at, true).expect("still settling");
         assert!(look.shift >= 0. && look.shift < 1., "{look:?}");
@@ -1157,6 +1229,28 @@ mod tests {
         }
         assert_eq!(asked, 1);
         assert!(!swipe.settles(fingers.at + Duration::from_millis(500)));
+    }
+
+    #[test]
+    fn a_key_past_the_last_space_bumps_the_list_and_it_comes_back() {
+        let last = Room {
+            page: PAGE,
+            before: true,
+            after: false,
+        };
+        let (mut swipe, mut fingers) = (Swipe::default(), Fingers::new());
+        swipe.bump(Landing::After, last, fingers.at);
+        let mut farthest: f32 = 0.;
+        for _ in 0..60 {
+            fingers.wait(8);
+            assert_eq!(swipe.ask(fingers.at), None, "no space is asked for");
+            let look = swipe.look(fingers.at, false).expect("it bumps");
+            assert_eq!(look.fade, 1., "the list stays in full");
+            assert!(look.shift <= 0.01, "it goes the way of the key only");
+            farthest = farthest.min(look.shift);
+        }
+        assert!((-20.0..-12.).contains(&farthest), "{farthest}");
+        assert!(!swipe.settles(fingers.at));
     }
 
     #[test]

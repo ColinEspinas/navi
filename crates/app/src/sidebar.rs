@@ -617,10 +617,10 @@ impl RenderOnce for Sidebar {
             item.tab()
                 .map_or((None, false), |face| (face.split, face.split_room))
         }));
-        // Each space has its own list: going to another changes all of it
-        // at once, and its tabs turn in. Two fingers swiped sideways move
-        // them to the space beside, and are the whole of the motion when
-        // they go there; a mark clicked moves them as a swipe let go does.
+        // Each space has its own list: going to another changes all of it.
+        // Two fingers swiped sideways move it to the space beside, and
+        // whatever else goes to a space, a mark clicked, a key or a menu,
+        // moves it there as the fingers let go would.
         let swipe = spaces
             .as_ref()
             .filter(|spaces| spaces.switcher)
@@ -634,19 +634,16 @@ impl RenderOnce for Sidebar {
                     cx,
                 )
             });
-        let quiet = swipe.as_ref().is_some_and(|swipe| swipe.quiet);
-        let turn = spaces.as_ref().map_or(space_bar::Turn::STILL, |spaces| {
-            space_bar::turning("sidebar-turn", spaces, quiet, window, cx)
-        });
-        let (turn, aimed, go, catcher) = match swipe {
+        let (look, aimed, reach, catcher) = match swipe {
             Some(swipe) => (
-                swipe.turn.unwrap_or(turn),
+                swipe.look,
                 swipe.aimed,
-                Some(swipe.go),
+                Some(swipe.reach),
                 Some(swipe.catcher),
             ),
-            None => (turn, None, None, None),
+            None => (None, None, None, None),
         };
+        let look = look.unwrap_or(space_swipe::Look::STILL);
         let keyed = |key: &'static str| match &spaces {
             Some(spaces) => space_bar::keyed(key, spaces),
             None => key.into(),
@@ -929,8 +926,8 @@ impl RenderOnce for Sidebar {
                 .child(
                     div()
                         .relative()
-                        .left(px(turn.shift))
-                        .opacity(turn.fade)
+                        .left(px(look.shift))
+                        .opacity(look.fade)
                         .child(list)
                         .children(link_line),
                 )
@@ -1001,7 +998,7 @@ impl RenderOnce for Sidebar {
                                 .folding(fold.openness, fold.copy, TOOL_INSET)
                                 .room(inside)
                                 .aimed(aimed)
-                                .going(go.clone()),
+                                .reaching(reach.clone()),
                         )
                         .into_any_element()
                 }),
