@@ -33,6 +33,7 @@ or took away stays theirs when the defaults move.
 | New private tab | `Ctrl+Shift+N` | `⇧⌘N` | Arc, Chrome |
 | New private window | `Alt+Shift+N` | `⌥⇧⌘N` | ours |
 | New mini window | none | `⌥⌘N` | Arc (Little Arc) |
+| Close window | none | `⇧⌘W` (the menu bar) | Chrome |
 | Quit | `Ctrl+Shift+Q` | `⌘Q` (the menu bar) | Chrome on Linux |
 | Toggle sidebar | `Ctrl+S`, `Ctrl+Shift+B` | `⌘S`, `⇧⌘B` | Arc, Search |
 | Focus sidebar | `Alt+Shift+T` | `⌥⌘S` | Chrome |
@@ -84,7 +85,9 @@ Some chords are left alone on purpose:
   `⌃⌥` a PC gives with `Alt+Shift`; Arc's split keys (`Ctrl+Shift+=`,
   `Ctrl+Shift+-`) are not taken, as `=` and `-` move from layout to layout
   (on AZERTY `-` is the key of `6`).
-- `Ctrl+Shift+W` is left for closing a window.
+- `Ctrl+Shift+W` is left for closing a window, which `⇧⌘W` does on a Mac.
+  No page receives `⌘Q` nor `⇧⌘W`: one that makes something of every key
+  would keep its user from quitting.
 - The system's keys: `Alt+F4`, `Alt+Tab`, the Windows key; `⌘Q`, `⌘H`,
   `⌘M`, `⌘Tab`, `⌘Space` on a Mac.
 

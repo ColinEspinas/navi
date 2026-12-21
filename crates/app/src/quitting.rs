@@ -14,7 +14,16 @@
 //! where a page closed on its own takes its tab with it.
 
 use browser_core::TabId;
-use std::collections::HashSet;
+use std::{
+    collections::HashSet,
+    time::{Duration, Instant},
+};
+
+/// How long a page asked to close may take before the browser goes without
+/// it. Chromium itself gives a page half a second to say whether it would
+/// rather stay, then half a second to put itself away, and goes on without
+/// an answer: this is past both, for a page whose closing is never told.
+pub const PAGES_CLOSE_WITHIN: Duration = Duration::from_secs(2);
 
 /// What became of a page that closed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +45,9 @@ pub struct Quitting {
     waiting: HashSet<TabId>,
     /// The user stayed on a page: the browser stays too.
     called_off: bool,
+    /// Since when the pages are waited on with nothing for the user to
+    /// answer.
+    since: Option<Instant>,
 }
 
 impl Quitting {
@@ -45,6 +57,19 @@ impl Quitting {
     pub fn ask(&mut self, asked: impl IntoIterator<Item = TabId>) {
         self.waiting.extend(asked);
         self.called_off = false;
+        self.since = None;
+    }
+
+    /// Whether the pages waited on had long enough by `now`. While the user
+    /// is asked something by one of them, no time passes: the question is
+    /// theirs to answer when they please.
+    pub fn waited_enough(&mut self, now: Instant, user_is_asked: bool) -> bool {
+        let since = *self.since.get_or_insert(now);
+        if user_is_asked {
+            self.since = Some(now);
+            return false;
+        }
+        self.is_waiting() && now.duration_since(since) >= PAGES_CLOSE_WITHIN
     }
 
     /// Whether the browser is closing, and waits on a page to do so.
@@ -129,6 +154,35 @@ mod tests {
         quitting.stayed(tab(2));
         assert!(quitting.is_waiting());
         assert_eq!(quitting.closed(tab(1)), Closed::Last);
+    }
+
+    #[test]
+    fn a_page_that_never_closes_is_waited_on_for_a_while_only() {
+        let start = Instant::now();
+        let mut quitting = Quitting::default();
+        quitting.ask([tab(1)]);
+        assert!(!quitting.waited_enough(start, false));
+        assert!(!quitting.waited_enough(start + PAGES_CLOSE_WITHIN / 2, false));
+        assert!(quitting.waited_enough(start + PAGES_CLOSE_WITHIN, false));
+        // One that stayed is not waited on, nor one that closed.
+        quitting.stayed(tab(1));
+        assert!(!quitting.waited_enough(start + PAGES_CLOSE_WITHIN * 2, false));
+        // Asked again, the pages have as long again.
+        quitting.ask([tab(1)]);
+        assert!(!quitting.waited_enough(start + PAGES_CLOSE_WITHIN * 3, false));
+    }
+
+    #[test]
+    fn a_question_to_the_user_has_all_the_time_it_takes() {
+        let start = Instant::now();
+        let mut quitting = Quitting::default();
+        quitting.ask([tab(1)]);
+        assert!(!quitting.waited_enough(start, false));
+        let answered = start + PAGES_CLOSE_WITHIN * 100;
+        assert!(!quitting.waited_enough(answered, true));
+        // Answered, the page has the time it had to close.
+        assert!(!quitting.waited_enough(answered + PAGES_CLOSE_WITHIN / 2, false));
+        assert!(quitting.waited_enough(answered + PAGES_CLOSE_WITHIN, false));
     }
 
     #[test]
