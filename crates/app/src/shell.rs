@@ -471,6 +471,11 @@ pub enum Intent {
     /// Show the popup of the extension of this id, or its settings when it
     /// has none.
     OpenExtension(String),
+    /// Show what the pinned extension of this id shows, from its button.
+    OpenPinnedExtension(String),
+    /// Pin the extension of this id beside the button of the extensions,
+    /// or unpin it.
+    PinExtension(String, bool),
     /// Show the downloads beside the page, or their page where there is no
     /// room: "See all downloads" in the card.
     OpenDownloadsPanel,
@@ -1330,6 +1335,14 @@ impl Shell {
             translating: translation::Translating::default(),
             helping: helping::Helping::default(),
         };
+        // The pinned extensions have their buttons from the start: the
+        // window takes the extensions as the engine last told them, and
+        // asks for them again, for those added since.
+        if engine::EXTENSIONS {
+            let listed = shell.browser.read(cx).extensions().to_vec();
+            shell.extensions.set_listed(listed);
+            shell.engine.list_extensions();
+        }
         if shell.session.active().is_none()
             || matches!(kind, WindowKind::Private | WindowKind::Mini)
         {
@@ -1979,6 +1992,20 @@ impl Shell {
             }
             Intent::DismissExtensions => self.close_extensions(),
             Intent::OpenExtension(id) => self.open_extension(&id, cx),
+            Intent::OpenPinnedExtension(id) => {
+                if self.extensions.opened_from(&id) {
+                    self.close_extensions();
+                } else {
+                    self.close_extensions();
+                    self.extensions.open_pinned(&id, window.bounds());
+                    self.open_extension(&id, cx);
+                }
+            }
+            Intent::PinExtension(id, pinned) => {
+                let mut settings = self.browser.read(cx).settings().clone();
+                settings.set_extension_pinned(&id, pinned);
+                self.change_settings(settings, cx);
+            }
             Intent::OpenDownloadsPanel => {
                 self.downloads_open = false;
                 // From the card, the keys go with it, as they were there.
@@ -5842,12 +5869,13 @@ impl Render for Shell {
         let extensions = engine::EXTENSIONS.then(|| {
             ExtensionsButton::new(
                 &self.extensions,
+                shared.settings().pinned_extensions(),
                 self.in_private_tab(),
                 on_intent.clone(),
                 self.extension_popup_bounds(cx),
             )
         });
-        let tools = usize::from(extensions.is_some())
+        let tools = extensions.as_ref().map_or(0, ExtensionsButton::tools)
             + usize::from(downloads.is_some())
             + usize::from(update.is_some());
         let top_bar = TopBar::new(frame.top, controls).leading(lights_on_bar);

@@ -11,17 +11,23 @@
 //! in a tab. In the footer, Chrome's page of the extensions, where they are
 //! added, turned off and removed.
 //!
+//! Each row has a pin too. A pinned extension has a button of its own
+//! beside the button of the extensions, with its icon, in the order the
+//! user pinned them, kept with the settings: pressing it shows its popup
+//! in the popover, dropped from that button. The sidebar has the room of
+//! a few of them at most: the others are in the panel all the same.
+//!
 //! In a private window only the extensions allowed in private windows are
 //! listed: the others do not run there.
 
 use crate::{
-    list_popover,
+    list_popover, navigation,
     shell::{Intent, IntentHandler},
     tab_face::tool,
 };
 use browser_core::Command;
 use engine::Extension;
-use fndn::{Icon, IconName, OptionRow, Popover, tokens};
+use fndn::{Button, ButtonSize, ButtonVariant, Icon, IconName, OptionRow, Popover, Shape, tokens};
 use gpui::{
     AnyElement, App, Bounds, ElementId, InteractiveElement as _, IntoElement, MouseButton,
     MouseDownEvent, ParentElement as _, Pixels, RenderOnce, SharedString,
@@ -55,6 +61,9 @@ pub struct Extensions {
     popup: Option<(String, Option<(f32, f32)>)>,
     /// Where the window was when the panel opened.
     window_at: Option<Bounds<Pixels>>,
+    /// The pinned extension whose button the panel drops from, by id: the
+    /// button of the extensions when none.
+    anchor: Option<String>,
 }
 
 impl Extensions {
@@ -71,6 +80,20 @@ impl Extensions {
         self.open = true;
         self.popup = None;
         self.window_at = Some(window_at);
+        self.anchor = None;
+    }
+
+    /// Opens the panel from the button of the pinned extension of `id`, to
+    /// show what it shows, in a window that is at `window_at`.
+    pub fn open_pinned(&mut self, id: &str, window_at: Bounds<Pixels>) {
+        self.open(window_at);
+        self.anchor = Some(id.to_string());
+    }
+
+    /// Whether the panel is open from the button of the pinned extension
+    /// of `id`.
+    pub fn opened_from(&self, id: &str) -> bool {
+        self.open && self.anchor.as_deref() == Some(id)
     }
 
     /// Whether the panel is open and its window is no longer where it was
@@ -85,6 +108,7 @@ impl Extensions {
     #[must_use]
     pub fn close(&mut self) -> bool {
         self.open = false;
+        self.anchor = None;
         self.popup.take().is_some()
     }
 
@@ -110,6 +134,7 @@ impl Extensions {
     pub fn popup_closed(&mut self) {
         if self.popup.take().is_some() {
             self.open = false;
+            self.anchor = None;
         }
     }
 
@@ -140,6 +165,14 @@ fn described(extension: &Extension) -> Option<&'static str> {
 pub struct ExtensionsButton {
     open: bool,
     rows: Vec<Extension>,
+    /// The ids of the pinned extensions, in their order.
+    pinned: Vec<String>,
+    /// The pinned extension whose button the panel drops from.
+    anchor: Option<String>,
+    /// How many pinned extensions have a button: as many as there is room for.
+    room: usize,
+    /// The room between the buttons: that between the tools around them.
+    gap: f32,
     /// The size of the popup shown, while one is.
     popup: Option<Option<(f32, f32)>>,
     /// The panel lines up with the button's end rather than its start: the
@@ -153,6 +186,7 @@ pub struct ExtensionsButton {
 impl ExtensionsButton {
     pub fn new(
         extensions: &Extensions,
+        pinned: &[String],
         private: bool,
         on_intent: IntentHandler,
         on_popup_bounds: PopupBoundsHandler,
@@ -160,6 +194,10 @@ impl ExtensionsButton {
         Self {
             open: extensions.open,
             rows: extensions.in_window(private),
+            pinned: pinned.to_vec(),
+            anchor: extensions.anchor.clone(),
+            room: usize::MAX,
+            gap: navigation::GAP,
             popup: extensions.popup.as_ref().map(|(_, size)| *size),
             end: false,
             opacity: 1.,
@@ -172,6 +210,35 @@ impl ExtensionsButton {
     pub fn end(mut self) -> Self {
         self.end = true;
         self
+    }
+
+    /// Puts `gap` between the buttons, as between the tools around them.
+    pub fn gap(mut self, gap: f32) -> Self {
+        self.gap = gap;
+        self
+    }
+
+    /// Gives buttons to as many pinned extensions as `room` at most.
+    pub fn room(mut self, room: usize) -> Self {
+        self.room = room;
+        self
+    }
+
+    /// How many buttons there are: that of the extensions, and those of the
+    /// pinned extensions there is room for.
+    pub fn tools(&self) -> usize {
+        1 + self.pinned_shown().len()
+    }
+
+    /// The pinned extensions with a button, in their order: those listed
+    /// here that are on, as many as there is room for.
+    fn pinned_shown(&self) -> Vec<&Extension> {
+        self.pinned
+            .iter()
+            .filter_map(|id| self.rows.iter().find(|row| &row.id == id))
+            .filter(|extension| extension.enabled)
+            .take(self.room)
+            .collect()
     }
 
     /// How opaque the button is: the sidebar that holds it folds.
@@ -214,10 +281,40 @@ fn icon_of(extension: &Extension) -> AnyElement {
         .into_any_element()
 }
 
+/// The button of a row that pins its extension, or unpins it: pressed
+/// while it is pinned.
+fn pin(at: usize, id: String, pinned: bool, on_intent: &IntentHandler) -> Button {
+    let on_intent = on_intent.clone();
+    // A button of its own for each: the tooltip, built as the pointer
+    // comes, then names what a press does now.
+    let key = if pinned {
+        "extension-unpin"
+    } else {
+        "extension-pin"
+    };
+    Button::new((key, at))
+        .icon(IconName::PushPin)
+        .variant(ButtonVariant::Ghost)
+        .size(ButtonSize::Xs)
+        .shape(Shape::Rounded)
+        .muted()
+        .open(pinned)
+        .tooltip(
+            if pinned { "Unpin" } else { "Pin to toolbar" },
+            None::<SharedString>,
+        )
+        .on_click(move |_, window, cx| {
+            // The row under the button would take the press as its own.
+            cx.stop_propagation();
+            on_intent(Intent::PinExtension(id.clone(), !pinned), window, cx)
+        })
+}
+
 /// The list of the extensions, a row for each, or what the popover says
 /// with none.
 fn list(
     rows: Vec<Extension>,
+    pinned: &[String],
     on_intent: &IntentHandler,
     window: &mut Window,
     cx: &mut App,
@@ -234,12 +331,18 @@ fn list(
     for (at, extension) in rows.into_iter().enumerate() {
         let on_intent = on_intent.clone();
         let id = extension.id.clone();
+        let is_pinned = pinned.contains(&id);
+        // One that is off has no button to pin, unless it was pinned: it
+        // can be unpinned then.
+        let pin =
+            (extension.enabled || is_pinned).then(|| pin(at, id.clone(), is_pinned, &on_intent));
         // The row is the press: the keys reach it with Tab, and Enter
         // presses it as the pointer does.
         let slot: ElementId = ("extension", at).into();
         let row = OptionRow::new(("extension-row", at), extension.name.clone())
             .leading(icon_of(&extension))
-            .when_some(described(&extension), OptionRow::description);
+            .when_some(described(&extension), OptionRow::description)
+            .when_some(pin, OptionRow::meta);
         let row =
             fndn::focus::pressable(div().id(slot.clone()), &slot, OptionRow::RADIUS, window, cx)
                 .rounded(px(OptionRow::RADIUS))
@@ -252,33 +355,46 @@ fn list(
     list_popover::list(list).into_any_element()
 }
 
+/// A button of the extensions' own, `key` naming it: what the panel was
+/// when it was pressed says whether releasing it opens the panel, since
+/// pressing outside the open panel closes it, and the button is outside.
+fn press_aware(
+    key: ElementId,
+    open_here: bool,
+    button: Button,
+    on_release: impl Fn(&mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> gpui::Div {
+    let pressed_open = window.use_keyed_state(key, cx, |_, _| false);
+    let note_press = {
+        let pressed_open = pressed_open.clone();
+        move |_: &MouseDownEvent, _: &mut Window, cx: &mut App| {
+            pressed_open.update(cx, |was_open, _| *was_open = open_here);
+        }
+    };
+    let button = button.open(open_here).on_click(move |_, window, cx| {
+        if !*pressed_open.read(cx) {
+            on_release(window, cx)
+        }
+    });
+    div()
+        .relative()
+        .flex_none()
+        .on_mouse_down(MouseButton::Left, note_press)
+        .child(button)
+}
+
 impl RenderOnce for ExtensionsButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let open = self.open;
-        // Pressing outside the open panel closes it, and the button is
-        // outside it: what the panel was when the button was pressed says
-        // whether releasing it opens the panel.
-        let pressed_open = window.use_keyed_state("extensions-press", cx, |_, _| false);
-        let note_press = {
-            let pressed_open = pressed_open.clone();
-            move |_: &MouseDownEvent, _: &mut Window, cx: &mut App| {
-                pressed_open.update(cx, |was_open, _| *was_open = open);
-            }
-        };
-        let toggle = {
-            let on_intent = self.on_intent.clone();
-            move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
-                if !*pressed_open.read(cx) {
-                    on_intent(Intent::ToggleExtensions, window, cx)
-                }
-            }
-        };
-        let button = tool("extensions", IconName::PuzzlePiece)
-            .open(open)
-            .on_click(toggle)
-            .when(!open, |button| {
-                button.tooltip("Extensions", None::<SharedString>)
-            });
+        let shown: Vec<Extension> = self.pinned_shown().into_iter().cloned().collect();
+        // The panel drops from the button it was opened from, or from that
+        // of the extensions when that one has no button here.
+        let anchor = self
+            .anchor
+            .clone()
+            .filter(|id| shown.iter().any(|extension| &extension.id == id));
         let dismiss = {
             let on_intent = self.on_intent.clone();
             move |window: &mut Window, cx: &mut App| {
@@ -304,19 +420,62 @@ impl RenderOnce for ExtensionsButton {
                     open,
                     "Extensions",
                     None,
-                    list(self.rows, &self.on_intent, window, cx),
+                    list(self.rows, &self.pinned, &self.on_intent, window, cx),
                     [manage.into_any_element()],
                 )
             }
         };
         let panel = panel.on_dismiss(dismiss);
+        let mut panel = Some(if self.end { panel.end() } else { panel });
+
+        let mut tools = Vec::with_capacity(shown.len() + 1);
+        for extension in shown {
+            let here = anchor.as_deref() == Some(extension.id.as_str());
+            let open_here = open && here;
+            let on_intent = self.on_intent.clone();
+            let id = extension.id.clone();
+            let button = Button::new(ElementId::Name(
+                format!("pinned-extension-{}", extension.id).into(),
+            ))
+            .picture(icon_of(&extension))
+            .variant(ButtonVariant::Ghost)
+            .size(ButtonSize::Sm)
+            .shape(Shape::Rounded)
+            .muted()
+            .when(!open_here, |button| {
+                button.tooltip(extension.name.clone(), None::<SharedString>)
+            });
+            let tool = press_aware(
+                ElementId::Name(format!("pinned-extension-press-{}", extension.id).into()),
+                open_here,
+                button,
+                move |window, cx| on_intent(Intent::OpenPinnedExtension(id.clone()), window, cx),
+                window,
+                cx,
+            );
+            tools.push(tool.when(here, |tool| tool.children(panel.take())));
+        }
+        let on_intent = self.on_intent.clone();
+        let button = tool("extensions", IconName::PuzzlePiece)
+            .when(!open || anchor.is_some(), |button| {
+                button.tooltip("Extensions", None::<SharedString>)
+            });
+        let extensions = press_aware(
+            "extensions-press".into(),
+            open && anchor.is_none(),
+            button,
+            move |window, cx| on_intent(Intent::ToggleExtensions, window, cx),
+            window,
+            cx,
+        );
+        tools.push(extensions.children(panel.take()));
         div()
-            .relative()
+            .flex()
             .flex_none()
+            .items_center()
+            .gap(px(self.gap))
             .opacity(self.opacity)
-            .on_mouse_down(MouseButton::Left, note_press)
-            .child(button)
-            .child(if self.end { panel.end() } else { panel })
+            .children(tools)
     }
 }
 

@@ -510,6 +510,20 @@ impl RenderOnce for Sidebar {
         // What the sidebar holds is as wide as the open sidebar's inside.
         let inside = width - 2. * PADDING;
         let (navigation, field) = address.unzip();
+        // The pinned extensions have the room the row of the tools leaves:
+        // that of the fold button, the address's, the extensions', the
+        // downloads' and a version's that is ready.
+        let extensions = extensions.map(|extensions| {
+            let taken = TOOL_INSET
+                + TOOL
+                + navigation.as_ref().map_or(0., |_| navigation::WIDTH)
+                + (TOOL + navigation::GAP)
+                    * (1.
+                        + f32::from(u8::from(downloads.is_some()))
+                        + f32::from(u8::from(update.is_some())));
+            let room = ((inside - taken) / (TOOL + navigation::GAP)).max(0.);
+            extensions.room(room as usize)
+        });
 
         let tools = div()
             .flex()
