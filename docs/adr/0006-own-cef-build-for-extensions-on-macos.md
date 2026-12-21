@@ -115,8 +115,8 @@ CEF kept as the layer over Chromium.
    (`cef.lock.json` and `scripts/fetch-cef.py`, see `docs/releasing.md`). That first
    archive was built on the MacBook by hand, without PGO. The second, of
    the same day, is built as what is shipped is to be: see "How our CEF is
-   built" below. Windows still takes CEF as published, and is to change
-   the same way.
+   built" below. Windows takes ours since 2026-12-21, an archive of the
+   same release built on the Windows PC from the same commit.
 5. Later, when the user decides: Helium-style privacy patches, now
    possible since we build the engine.
 
@@ -176,7 +176,15 @@ and run with the windows that are covered kept awake, while the machine
 was in use: each run varies by three or four points, and the second
 archive was ahead in each of the four pairs, by 14 % on the whole.
 
-What is left of the size is the binary (248 MB), the strings of 55
+On Windows (x64, built on the PC with the same recipe, SwiftShader kept:
+the patch that makes it optional is for a Mac bundle), `libcef.dll` is
+304.9 MB against 302.5 MB as published, the 2.4 MB being the codecs; the
+archive is 182 MB, and the packaged program 466 MB. An H.264 file with AAC
+sound plays in Navi's own package, through its sandboxed launcher. Its
+speed was not measured: Speedometer wants the window in front, and the
+PC was in use.
+
+What is left of the size on a Mac is the binary (248 MB), the strings of 55
 languages (44 MB), `resources.pak` (22 MB, most of it the pages of
 Chrome's own interface, which Helium's patches cut down) and ICU's data
 (10 MB).
