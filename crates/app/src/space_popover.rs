@@ -786,8 +786,8 @@ mod tests {
         assert_eq!(step_in_grid(2, "down", count), 2 + COLUMNS);
         assert_eq!(step_in_grid(2 + COLUMNS, "up", count), 2);
         assert_eq!(step_in_grid(2, "up", count), 2);
-        // The second row is shorter: nothing under its end.
-        assert_eq!(step_in_grid(6, "down", count), 6);
+        // A last row that is shorter has nothing under the first's end.
+        assert_eq!(step_in_grid(6, "down", 2 * COLUMNS - 1), 6);
         assert_eq!(step_in_grid(count - 1, "right", count), count - 1);
         assert_eq!(step_in_grid(5, "end", count), count - 1);
         assert_eq!(step_in_grid(5, "home", count), 0);

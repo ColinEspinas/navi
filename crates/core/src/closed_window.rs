@@ -210,7 +210,7 @@ mod tests {
         session.open("https://b.example/", Placement::End, true);
         let closed = ClosedWindow::of(&session, None, 1_000).expect("kept");
         assert_eq!(closed.label(), "Window · 2 tabs");
-        assert_eq!(closed.spaces(), "Home");
+        assert_eq!(closed.spaces(), "Space 1");
     }
 
     #[test]

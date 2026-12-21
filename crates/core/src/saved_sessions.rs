@@ -423,7 +423,7 @@ mod tests {
         let old = &read.listed()[0];
         assert_eq!(old.name, "Old");
         assert_eq!(old.saved_at, 0);
-        assert_eq!(old.spaces[0].icon, SpaceIcon::House);
+        assert_eq!(old.spaces[0].icon, SpaceIcon::Globe);
         assert_eq!(old.spaces[0].color, None);
         assert_eq!(old.tab_count(), 1);
         // The next one saved is not given an id that is taken.
@@ -519,7 +519,7 @@ mod tests {
         session.add_favorite(favorite, None);
         let saved = spaces_to_save(&session, SaveScope::ShownSpace);
         assert_eq!(saved.len(), 1);
-        assert_eq!(saved[0].name, "Home");
+        assert_eq!(saved[0].name, "Space 1");
         assert_eq!(
             saved[0].tabs,
             [SavedTab {
@@ -545,7 +545,7 @@ mod tests {
         assert_eq!(shown[0].name, "Work");
         let all = spaces_to_save(&session, SaveScope::AllSpaces);
         let names: Vec<&str> = all.iter().map(|space| space.name.as_str()).collect();
-        assert_eq!(names, ["Home", "Work"]);
+        assert_eq!(names, ["Space 1", "Work"]);
         // A private window keeps nothing.
         let private = Session::private(crate::TabIds::new());
         assert!(spaces_to_save(&private, SaveScope::AllSpaces).is_empty());
@@ -557,7 +557,7 @@ mod tests {
         let today = clock().date(clock().today());
         assert_eq!(
             offered_name(&session, SaveScope::ShownSpace, &clock()),
-            format!("Home · {today}")
+            format!("Space 1 · {today}")
         );
         assert_eq!(
             offered_name(&session, SaveScope::AllSpaces, &clock()),
@@ -601,7 +601,7 @@ mod tests {
         };
         open(&mut session, &saved, OpenInto::NewSpace).expect("opened");
         let names: Vec<&str> = session.spaces().iter().map(|space| space.name()).collect();
-        assert_eq!(names, ["Home", "Home", "Work"]);
+        assert_eq!(names, ["Space 1", "Home", "Work"]);
         // The first of them is shown.
         assert_eq!(session.shown_space().id(), session.spaces()[1].id());
         assert_eq!(session.spaces()[2].tabs().len(), 2);
