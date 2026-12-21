@@ -38,8 +38,8 @@ use crate::{
 use browser_core::SpaceId;
 use fndn::{ActiveTheme as _, motion::Spring, tokens};
 use gpui::{
-    AnyElement, App, DispatchPhase, HitboxBehavior, IntoElement, Pixels, ScrollEvent, Styled as _,
-    TouchPhase, Window, canvas,
+    AnyElement, App, DispatchPhase, HitboxBehavior, IntoElement, MouseDownEvent, Pixels,
+    ScrollEvent, Styled as _, TouchPhase, Window, canvas,
 };
 use std::{
     collections::VecDeque,
@@ -179,6 +179,9 @@ pub struct Swipe {
     /// What the system coasts on after a swipe is the swipe's too, until
     /// the fingers touch again: it scrolls nothing.
     coasting: bool,
+    /// The fingers still down are those of a swipe broken off: what they
+    /// do is still the swipe's, and scrolls nothing, until they lift.
+    spent: bool,
 }
 
 #[derive(Debug, Default)]
@@ -219,6 +222,17 @@ impl Swipe {
     /// The fingers that touch start a swipe only if `may_begin`: over the
     /// sidebar, with swipes between pages on.
     pub fn step(&mut self, step: Step, room: Room, may_begin: bool) -> Answer {
+        if self.spent {
+            match step.phase {
+                Phase::Changed => return Answer::Hold,
+                Phase::Ended | Phase::Cancelled => {
+                    self.spent = false;
+                    self.coasting = step.phase == Phase::Ended;
+                    return Answer::Hold;
+                }
+                _ => self.spent = false,
+            }
+        }
         let state = std::mem::take(&mut self.state);
         let (state, answer) = match (state, step.phase) {
             (state, Phase::Began) => {
@@ -506,6 +520,45 @@ impl Swipe {
     pub fn is_on(&self) -> bool {
         !matches!(self.state, State::Idle | State::Declined)
     }
+
+    /// Whether the fingers down move the list.
+    fn holds_fingers(&self) -> bool {
+        match self.state {
+            State::Pending { from, .. } => from != 0.,
+            State::Tracking { .. } => true,
+            _ => false,
+        }
+    }
+
+    /// Breaks off the swipe of fingers that still move the list, as when
+    /// a button is pressed or the window put aside: the system may say
+    /// nothing more of those fingers, and the list would stay where they
+    /// left it. It goes back to its place, and nothing of theirs moves it
+    /// again. Whether there was such a swipe to break off.
+    pub fn break_off(&mut self, now: Instant) -> bool {
+        let room = match &self.state {
+            State::Pending { from, room, .. } if *from != 0. => *room,
+            State::Tracking { room, .. } => *room,
+            // Fingers that have not moved yet were no swipe: a press with
+            // two fingers down is the other button's.
+            State::Pending { .. } => {
+                self.state = State::Idle;
+                return false;
+            }
+            _ => return false,
+        };
+        let at = Self::shift_of(&self.state, now);
+        self.state = Self::settle(at, 0., Landing::Back, room, now);
+        self.spent = true;
+        true
+    }
+
+    /// Ends the swipe at once, the list in its place: the space shown
+    /// changed by other means, and what the swipe was doing is moot.
+    pub fn drop_now(&mut self) {
+        self.spent = self.holds_fingers();
+        self.state = State::Idle;
+    }
 }
 
 /// How the list looks `shift` from its place: it fades out by the middle
@@ -581,6 +634,8 @@ struct Kept {
     swipe: Swipe,
     /// The space the swipe asked for.
     target: Option<SpaceId>,
+    /// The space shown when the sidebar was last drawn.
+    shown: Option<SpaceId>,
 }
 
 /// What a swipe does to the sidebar in this frame.
@@ -623,7 +678,19 @@ pub fn swiping(
         };
         spaces.faces.get(place).map(|face| face.id)
     };
+    let active = window.is_window_active();
     let (ask, look, aimed, quiet, settles) = kept.update(cx, |kept, _| {
+        // Another space shown than the one the swipe asked for, by a key
+        // or a click, ends it where it is: the new list is simply shown.
+        if shown != kept.shown && shown != kept.target && kept.swipe.is_on() {
+            kept.swipe.drop_now();
+            kept.target = None;
+        }
+        kept.shown = shown;
+        // The window put aside may never hear of the fingers again.
+        if !active {
+            kept.swipe.break_off(now);
+        }
         let ask = kept.swipe.ask(now).and_then(neighbour);
         if ask.is_some() {
             kept.target = ask;
@@ -676,6 +743,7 @@ fn catcher(kept: gpui::Entity<Kept>, room: Room) -> impl IntoElement {
         |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
         move |_, hitbox, window, _| {
             let line_height = window.line_height();
+            let kept_for_presses = kept.clone();
             window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
                 if phase != DispatchPhase::Capture {
                     return;
@@ -701,6 +769,28 @@ fn catcher(kept: gpui::Entity<Kept>, room: Room) -> impl IntoElement {
                     step.along
                 );
                 if answer == Answer::Hold {
+                    cx.stop_propagation();
+                }
+            });
+            // A button pressed while the fingers move the list breaks the
+            // swipe off: the system may then say nothing more of them,
+            // and a press of two fingers is the other button's, which
+            // would ask for a menu of what moves under it. The press is
+            // the swipe's, and does nothing else.
+            let kept = kept_for_presses;
+            window.on_mouse_event(move |_: &MouseDownEvent, phase, _, cx| {
+                if phase != DispatchPhase::Capture {
+                    return;
+                }
+                let broke = kept.update(cx, |kept, cx| {
+                    let broke = kept.swipe.break_off(Instant::now());
+                    if broke {
+                        cx.notify();
+                    }
+                    broke
+                });
+                if broke {
+                    log::trace!("broken off by a press");
                     cx.stop_propagation();
                 }
             });
@@ -948,6 +1038,59 @@ mod tests {
         fingers.wait(1000);
         assert_eq!(swipe.ask(fingers.at), None);
         assert_eq!(shift(&swipe, fingers.at), 0.);
+    }
+
+    #[test]
+    fn a_press_breaks_the_swipe_off_and_the_rest_of_its_fingers_scroll_nothing() {
+        let (mut swipe, mut fingers) = (Swipe::default(), Fingers::new());
+        swipe_by(&mut swipe, &mut fingers, BOTH, &[-40., -40.]);
+        assert!(swipe.break_off(fingers.at));
+        // It goes back from where the fingers left it, with no space asked
+        // for, though the system says nothing more of them.
+        assert_eq!(shift(&swipe, fingers.at), -80.);
+        for _ in 0..80 {
+            fingers.wait(8);
+            assert_eq!(swipe.ask(fingers.at), None);
+        }
+        assert_eq!(shift(&swipe, fingers.at), 0.);
+        assert!(!swipe.settles(fingers.at));
+        // If it does say more of them, none of it moves or scrolls the list,
+        // nor what coasts after them.
+        let moved = swipe.step(fingers.step(Phase::Changed, -60., 2.), BOTH, true);
+        assert_eq!(moved, Answer::Hold);
+        assert!(!swipe.is_on());
+        swipe.step(fingers.step(Phase::Ended, 0., 0.), BOTH, true);
+        let coast = swipe.step(fingers.step(Phase::Momentum, -8., 0.), BOTH, true);
+        assert_eq!(coast, Answer::Hold);
+        // Fingers that touch again swipe anew.
+        let again = swipe_by(&mut swipe, &mut fingers, BOTH, &[-20.]);
+        assert_eq!(again, Answer::Hold);
+        assert_eq!(shift(&swipe, fingers.at), -20.);
+    }
+
+    #[test]
+    fn a_press_with_fingers_that_have_not_moved_is_no_swipe() {
+        let (mut swipe, mut fingers) = (Swipe::default(), Fingers::new());
+        swipe.step(fingers.step(Phase::Began, 0., 0.), BOTH, true);
+        assert!(!swipe.break_off(fingers.at), "two fingers pressed: a menu");
+        let scroll = swipe.step(fingers.step(Phase::Changed, 0., 20.), BOTH, true);
+        assert_eq!(scroll, Answer::Pass);
+        // Nor is one while nothing moves the list.
+        let mut idle = Swipe::default();
+        assert!(!idle.break_off(fingers.at));
+    }
+
+    #[test]
+    fn another_space_shown_meanwhile_ends_the_swipe_at_once() {
+        let (mut swipe, mut fingers) = (Swipe::default(), Fingers::new());
+        swipe_by(&mut swipe, &mut fingers, BOTH, &[50., 50.]);
+        swipe.drop_now();
+        assert!(!swipe.is_on());
+        assert_eq!(shift(&swipe, fingers.at), 0.);
+        // The fingers still down move nothing.
+        let moved = swipe.step(fingers.step(Phase::Changed, 30., 0.), BOTH, true);
+        assert_eq!(moved, Answer::Hold);
+        assert!(!swipe.is_on());
     }
 
     #[test]

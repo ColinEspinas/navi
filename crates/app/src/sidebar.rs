@@ -705,7 +705,8 @@ impl RenderOnce for Sidebar {
         link_drop::keep_list(&slots);
         let link_line = links_over.as_ref().and_then(|links| {
             let landing = slots.link_landing(links.pointer)?;
-            let breadth = f32::from(scroll.bounds().size.width);
+            // The list reaches into the sidebar's padding: the rows do not.
+            let breadth = f32::from(scroll.bounds().size.width) - 2. * PADDING;
             Some(tab_drag::link_line(
                 Axis::Vertical,
                 landing.along,
@@ -909,6 +910,12 @@ impl RenderOnce for Sidebar {
                     false => list.flex_1(),
                 })
                 .min_h_0()
+                // A list that scrolls down is clipped at its sides as well:
+                // it reaches to the sidebar's edges, its rows where they
+                // were, for tabs a swipe moves sideways to go out of sight
+                // under the edges rather than at a line within.
+                .mx(px(-PADDING))
+                .px(px(PADDING))
                 .overflow_y_scroll()
                 .track_scroll(&scroll)
                 .relative()
@@ -918,9 +925,9 @@ impl RenderOnce for Sidebar {
                         .relative()
                         .left(px(turn.shift))
                         .opacity(turn.fade)
-                        .child(list),
+                        .child(list)
+                        .children(link_line),
                 )
-                .children(link_line)
                 // The row the keys go to is brought into view.
                 .child(fndn::focus::keep_in_view(&scroll)),
             on_intent.clone(),
