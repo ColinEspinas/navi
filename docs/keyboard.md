@@ -57,6 +57,7 @@ or took away stays theirs when the defaults move.
 | Chat with Claude | `Ctrl+E` | `⌘E` | ours |
 | Notes | `Ctrl+Shift+O` | `⇧⌘O` | ours |
 | Go to page prompt | `Alt+Shift+A` | `⌃⇧A` | Chrome |
+| Open a link in a peek | `Shift+Enter` on the link | `⇧Enter` on the link | Chrome (a window) |
 | Keep peek as tab, close peek | `Ctrl+O`, `Esc` | `⌘O`, `Esc` | Arc |
 
 The other commands have no key until one is given: the rare ones (put a
@@ -260,7 +261,7 @@ this pass; **left**: still needs the pointer or more work.
 | Extensions popover: rows, manage | yes, inside it | yes | yes | back to the button | fixed |
 | A mod's popover | yes, inside it | yes | yes | yes | fixed |
 | Bar at the top: tabs, buttons (`F6`) | yes | yes | yes | back to the page | fixed |
-| Peek card | its commands have keys (`Ctrl+O`, `Esc`) | | | | pass |
+| Peek card | opens with `Shift+Enter` on a link of the page, as `Shift` and a click; its commands have keys (`Ctrl+O`, `Esc`) | | | back to the link | pass (seen on a Mac) |
 | Web panel strip (`F6`) | yes | yes | yes | back to the page | fixed |
 | Sidebar rows | arrows, not Tab | inset ring | yes | yes | fixed |
 | Context menus | `Shift+F10`, menu key | highlight | yes | yes | fixed |
@@ -268,4 +269,4 @@ this pass; **left**: still needs the pointer or more work.
 
 ## What is left
 
-- A peek opens from the pointer only (`Shift` and a click on a link).
+Nothing.
