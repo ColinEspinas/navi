@@ -804,7 +804,7 @@ impl Passwords {
 
     /// The passwords made for forms of the site of `page` and saved with no
     /// login, the latest first.
-    pub fn drafts(&self, page: &LoginOrigin) -> Vec<Draft> {
+    pub fn drafts_for(&self, page: &LoginOrigin) -> Vec<Draft> {
         let mut drafts = self
             .local_store
             .as_ref()
@@ -820,7 +820,7 @@ impl Passwords {
 
     /// The draft that has `password` for `origin`.
     pub fn draft_with(&self, origin: &LoginOrigin, password: &Secret) -> Option<String> {
-        let drafts = self.drafts(origin).into_iter();
+        let drafts = self.drafts_for(origin).into_iter();
         drafts
             .map(|draft| draft.id)
             .find(|id| self.draft_password(id).as_ref() == Some(password))

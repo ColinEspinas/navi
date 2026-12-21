@@ -623,7 +623,7 @@ impl Shell {
                 Offer::Update(entry) => &entry.username,
                 _ => &username,
             };
-            let kept = passwords.read(cx).drafts(&offer.origin);
+            let kept = passwords.read(cx).drafts_for(&offer.origin);
             let tried = |strong: &&Strong| strong.tab == tab && strong.origin == offer.origin;
             for strong in self.logins.strong.iter().filter(tried) {
                 let same_name = kept.iter().any(|draft| {
@@ -709,7 +709,7 @@ impl Shell {
             })
             .map(|strong| strong.draft.as_str());
         let drafts = passwords
-            .drafts(&field.origin)
+            .drafts_for(&field.origin)
             .into_iter()
             .filter(|draft| Some(draft.id.as_str()) != in_page)
             .map(Row::Draft);
