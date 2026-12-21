@@ -27,7 +27,7 @@
 use crate::{
     context_menu::{self, Action, Item},
     shell::{Intent, IntentHandler},
-    space_swipe::GoTo,
+    space_swipe::Reach,
     tab_drag,
 };
 use browser_core::{Command, Session, SpaceColor, SpaceIcon, SpaceId};
@@ -382,7 +382,7 @@ pub struct SpaceBar {
     /// The space a swipe heads to, and how far it has got there, from 0 to 1.
     aimed: Option<(SpaceId, f32)>,
     /// How a mark clicked goes to its space, when not by asking for it.
-    go: Option<GoTo>,
+    reach: Option<Reach>,
     new_space: Option<SharedString>,
     on_intent: IntentHandler,
 }
@@ -396,7 +396,7 @@ impl SpaceBar {
             inset: 0.,
             room: f32::INFINITY,
             aimed: None,
-            go: None,
+            reach: None,
             new_space,
             on_intent,
         }
@@ -424,10 +424,10 @@ impl SpaceBar {
         self
     }
 
-    /// A mark clicked goes to its space by `go`: the tabs move to it as a
-    /// swipe would take them.
-    pub fn going(mut self, go: Option<GoTo>) -> Self {
-        self.go = go;
+    /// A mark clicked goes to its space by `reach`: the tabs move to it as
+    /// a swipe would take them.
+    pub fn reaching(mut self, reach: Option<Reach>) -> Self {
+        self.reach = reach;
         self
     }
 }
@@ -441,7 +441,7 @@ impl RenderOnce for SpaceBar {
             inset,
             room,
             aimed,
-            go,
+            reach,
             new_space,
             on_intent,
         } = self;
@@ -487,9 +487,10 @@ impl RenderOnce for SpaceBar {
                 None => mark,
             };
             let mark = mark.on_click({
-                let (on_intent, go) = (on_intent.clone(), go.clone().filter(|_| !is_shown));
+                let on_intent = on_intent.clone();
+                let reach = reach.clone().filter(|_| !is_shown);
                 move |_, window, cx| {
-                    if !go.as_ref().is_some_and(|go| go(id, None, window, cx)) {
+                    if !reach.as_ref().is_some_and(|reach| reach.go(id, cx)) {
                         on_intent(Intent::ShowSpace(id), window, cx);
                     }
                 }

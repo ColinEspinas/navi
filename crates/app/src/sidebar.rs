@@ -634,8 +634,13 @@ impl RenderOnce for Sidebar {
                     cx,
                 )
             });
-        let (look, aimed, go, catcher) = match swipe {
-            Some(swipe) => (swipe.look, swipe.aimed, Some(swipe.go), Some(swipe.catcher)),
+        let (look, aimed, reach, catcher) = match swipe {
+            Some(swipe) => (
+                swipe.look,
+                swipe.aimed,
+                Some(swipe.reach),
+                Some(swipe.catcher),
+            ),
             None => (None, None, None, None),
         };
         let look = look.unwrap_or(space_swipe::Look::STILL);
@@ -993,7 +998,7 @@ impl RenderOnce for Sidebar {
                                 .folding(fold.openness, fold.copy, TOOL_INSET)
                                 .room(inside)
                                 .aimed(aimed)
-                                .going(go.clone()),
+                                .reaching(reach.clone()),
                         )
                         .into_any_element()
                 }),

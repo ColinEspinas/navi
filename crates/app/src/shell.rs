@@ -3949,7 +3949,7 @@ impl Shell {
                 }
             }
             Some((About::Spaces, Action::ShowSpace(space))) => {
-                self.go_to_space(space, None, window, cx);
+                self.go_to_space(space, window, cx);
             }
             Some((About::Spaces, Action::Run(command))) => self.run(command, window, cx),
             Some((About::Space(space), action)) => self.take_on_space(space, action, cx),
@@ -4094,7 +4094,7 @@ impl Shell {
             Action::LearnWord(word) => self.pages.learn_word(tab, &word),
             Action::Run(command) => return self.run(command, window, cx),
             // Offered by the menu of the spaces only.
-            Action::ShowSpace(space) => self.go_to_space(space, None, window, cx),
+            Action::ShowSpace(space) => self.go_to_space(space, window, cx),
             Action::Inspect(at) => self.pages.inspect(tab, at),
             Action::ReloadTab => {
                 if self.pages.has_page(tab) {
