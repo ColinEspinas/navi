@@ -29,7 +29,7 @@ use crate::{
 use browser_core::TabId;
 use engine::MediaControl;
 use fndn::{
-    ActiveTheme as _, Button, ButtonSize, ButtonVariant, Elevated as _, IconName, Shape,
+    ActiveTheme as _, Button, ButtonSize, ButtonVariant, Elevated as _, IconName, Shape, Tooltip,
     css_shadow, focus,
     motion::{self, Timing, mix},
     tokens,
@@ -258,6 +258,12 @@ fn draw(
         .opacity(shown)
         .when(shown < 1., |room| room.overflow_hidden())
         .child(div().flex_none().w(px(BUTTON)).child(mute));
+    // Resting on the card tells all of what plays, as resting on a tab's
+    // row tells its whole title: the card cuts both lines short.
+    let told: SharedString = match row.detail.is_empty() {
+        true => row.title.clone(),
+        false => format!("{} · {}", row.title, row.detail).into(),
+    };
     let icon = row.face.icon(GLYPH, window, cx);
     div()
         .id(row.face.key("media-row"))
@@ -324,7 +330,9 @@ fn draw(
                 .children(play),
         )
         .when(!leaving, |element| {
-            element.on_click(move |_, window, cx| on_intent(Intent::Activate(tab), window, cx))
+            element
+                .tooltip(move |_, cx| Tooltip::build(told.clone(), None, cx))
+                .on_click(move |_, window, cx| on_intent(Intent::Activate(tab), window, cx))
         })
         // The ring is the card's edge, over what it holds.
         .elevated(
