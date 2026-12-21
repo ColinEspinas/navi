@@ -21,10 +21,21 @@
 //! What each key does is worked out here, from the rows as they are listed
 //! and the one the keys are on; the shell does it.
 
-use browser_core::{FolderId, TabId, session::live_folders::LiveFolderId};
+use browser_core::{Chord, FolderId, TabId, session::live_folders::LiveFolderId};
 use fndn::ActiveTheme as _;
 use gpui::{App, Bounds, IntoElement, ParentElement as _, Pixels, Styled as _, canvas};
 use std::cell::Cell;
+
+/// The key that renames the row the keys are on: a tab, a folder, a live
+/// folder.
+pub const RENAME: &str = "f2";
+/// The key that closes the tab of the row the keys are on.
+pub const CLOSE: &str = "delete";
+
+/// A key of the rows, pressed alone, as a menu shows it.
+pub fn row_chord(key: &str) -> Chord {
+    Chord::new(key, false, false, false)
+}
 
 /// A row of the sidebar that the keys can be on.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -162,7 +173,7 @@ pub fn act<S: Clone + PartialEq>(
                 Kind::Opened => Act::Open(line.spot.clone()),
             }
         }
-        ("delete", false) => match line? {
+        (CLOSE, false) => match line? {
             Line {
                 spot,
                 kind: Kind::Tab,
@@ -170,7 +181,7 @@ pub fn act<S: Clone + PartialEq>(
             } => Act::Close(spot.clone()),
             _ => return stay(),
         },
-        ("f2", false) => match line? {
+        (RENAME, false) => match line? {
             Line {
                 kind: Kind::Opened, ..
             } => return stay(),

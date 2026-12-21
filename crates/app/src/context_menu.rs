@@ -10,7 +10,10 @@
 //! While it is open the keys are the menu's: the arrows move over the
 //! actions that can be taken, Home and End go to the first and the last of
 //! them, a letter to the next one that starts with it, Enter or Space takes
-//! the one they are on, and Escape closes the menu.
+//! the one they are on, and Escape closes the menu. The keys an action
+//! shows at its end take it too, as in the system's own menus: those of a
+//! command, as the user's keymap has them, which do the same to what the
+//! menu is about (see [`Item::shortcut`]).
 //!
 //! An item can hold a sub-menu ([`Item::sub_menu`]), which opens beside it
 //! when it is pointed at or taken, or with the right arrow, and closes with
@@ -21,7 +24,7 @@
 //! it runs on all the same: see [`ASKED_ON_PRESS`].
 
 use crate::shell::{Intent, IntentHandler};
-use browser_core::{Command, SpaceId, windows::WindowKey};
+use browser_core::{Chord, Command, Invocation, Keymap, SpaceId, windows::WindowKey};
 use engine::Edit;
 use fndn::{MenuItem, MenuKey, MenuPanel, menu_key};
 use gpui::{
@@ -169,8 +172,9 @@ pub enum Action {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
     pub label: SharedString,
-    /// The keys that do the same.
-    pub keys: Option<SharedString>,
+    /// The keys that do the same, shown at the item's end as the system
+    /// writes them: `⇧⌘T` on a Mac, `Ctrl+Shift+T` elsewhere.
+    pub keys: Option<Chord>,
     /// The action can be taken now.
     pub enabled: bool,
     /// The action is one of a set of which one is chosen, and whether it is
@@ -259,9 +263,16 @@ impl Item {
             .flat_map(|group| &group.items)
     }
 
-    pub fn keys(mut self, keys: Option<impl Into<SharedString>>) -> Self {
-        self.keys = keys.map(Into::into);
+    pub fn keys(mut self, keys: Option<Chord>) -> Self {
+        self.keys = keys;
         self
+    }
+
+    /// Shows the keys `keymap` gives `command`, as the user set them in the
+    /// settings: none when it has none. Only for an item that does what the
+    /// command's keys do, to what the menu is about.
+    pub fn shortcut(self, keymap: &Keymap, command: impl Into<Invocation>) -> Self {
+        self.keys(keymap.chord_for(command).cloned())
     }
 
     pub fn enabled(mut self, enabled: bool) -> Self {
@@ -304,6 +315,32 @@ pub fn first(groups: &[Vec<Item>]) -> Option<usize> {
 pub fn first_in_sub_menu(item: &Item) -> Option<usize> {
     let items: Vec<&Item> = item.sub_items().collect();
     step(&items, None, true)
+}
+
+/// Every action of a menu of `groups`, those of its sub-menus too, to be
+/// changed by `change`.
+pub fn each_item(groups: &mut [Vec<Item>], mut change: impl FnMut(&mut Item)) {
+    for item in groups.iter_mut().flatten() {
+        change(item);
+        for sub in item.sub_menu.iter_mut().flatten() {
+            sub.items.iter_mut().for_each(&mut change);
+        }
+    }
+}
+
+/// The action whose keys are `chord`, among `items` and their sub-menus,
+/// when it can be taken: pressed while the menu is open, they take it, as
+/// in the system's menus. An item's own come before those of a sub-menu.
+pub fn chosen_by(items: &[&Item], chord: &Chord) -> Option<Intent> {
+    let shows = |item: &Item| item.enabled && item.keys.as_ref() == Some(chord);
+    if let Some(action) = items.iter().position(|item| shows(item)) {
+        return Some(Intent::ChooseInMenu(action));
+    }
+    items.iter().enumerate().find_map(|(of, item)| {
+        item.sub_items()
+            .position(shows)
+            .map(|line| Intent::ChooseInSubMenu { of, line })
+    })
 }
 
 /// The action a letter typed in a menu goes to: the next one after `from`
@@ -398,7 +435,7 @@ impl ContextMenu {
 /// The line of a menu for `item`, as fndn draws it.
 fn line(item: &Item) -> MenuItem {
     let line = MenuItem::new(item.label.clone())
-        .keys(item.keys.clone())
+        .keys(item.keys.as_ref().map(ToString::to_string))
         .disabled(!item.enabled);
     match item.radio {
         Some(chosen) => line.radio(chosen),
@@ -452,7 +489,15 @@ impl RenderOnce for ContextMenu {
             let sub = self.sub;
             move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
                 let items: Vec<&Item> = items.iter().collect();
-                let Some(intent) = keyed(event, &items, highlighted, sub) else {
+                // The keys an action shows take it: a key that is not the
+                // menu's own (an arrow, a letter, Enter) is looked for
+                // among them before it goes on to the commands, which
+                // would act on what is under the pointer, the menu.
+                let shown = || {
+                    let chord = crate::keys::chord_of_keystroke(&event.keystroke, cx)?;
+                    chosen_by(&items, &chord).map(Some)
+                };
+                let Some(intent) = keyed(event, &items, highlighted, sub).or_else(shown) else {
                     return;
                 };
                 // A key of the menu goes no further, whatever it did.
@@ -740,6 +785,48 @@ mod tests {
         );
         assert_eq!(open("left", Some(0)), Some(Some(Intent::CloseSubMenu)));
         assert_eq!(open("escape", Some(0)), Some(Some(Intent::CloseSubMenu)));
+    }
+
+    #[test]
+    fn the_keys_an_action_shows_take_it_while_the_menu_is_open() {
+        let chord = |written: &str| written.parse::<Chord>().expect("a chord");
+        let items = [
+            Item::new("Copy", Action::CloseTab).keys(Some(chord("ctrl-c"))),
+            Item::new("Paste", Action::CloseTab)
+                .keys(Some(chord("ctrl-v")))
+                .enabled(false),
+            Item::sub_menu(
+                "Move to",
+                vec![vec![
+                    Item::new("Work", Action::CloseTab),
+                    Item::new("New window", Action::CloseTab).keys(Some(chord("ctrl-n"))),
+                ]],
+            ),
+        ];
+        let items: Vec<&Item> = items.iter().collect();
+        assert_eq!(
+            chosen_by(&items, &chord("ctrl-c")),
+            Some(Intent::ChooseInMenu(0))
+        );
+        // Not what cannot be taken now, nor keys no action shows.
+        assert_eq!(chosen_by(&items, &chord("ctrl-v")), None);
+        assert_eq!(chosen_by(&items, &chord("ctrl-x")), None);
+        // An action of a sub-menu, closed.
+        assert_eq!(
+            chosen_by(&items, &chord("ctrl-n")),
+            Some(Intent::ChooseInSubMenu { of: 2, line: 1 })
+        );
+    }
+
+    #[test]
+    fn every_action_of_a_menu_is_gone_through_its_sub_menus_too() {
+        let mut groups = vec![vec![
+            Item::new("Copy", Action::CloseTab),
+            Item::sub_menu("Move to", vec![vec![Item::new("Work", Action::CloseTab)]]),
+        ]];
+        let mut seen = Vec::new();
+        each_item(&mut groups, |item| seen.push(item.label.to_string()));
+        assert_eq!(seen, ["Copy", "Move to", "Work"]);
     }
 
     #[test]

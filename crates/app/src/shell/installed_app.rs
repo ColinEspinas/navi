@@ -451,13 +451,19 @@ impl Shell {
             .session
             .active()
             .is_some_and(|tab| tab.built_in().is_none());
+        let keymap = self.keymap(cx);
         self.menu = Some(Menu {
             about: About::App,
             at,
             groups: vec![
                 vec![
-                    Item::new("Open in browser", Action::OpenAppInBrowser).enabled(has_page),
-                    Item::new("App settings", Action::Run(browser_core::Command::ShowApps)),
+                    // What the command that opens a mini window's page in a
+                    // space does in an app's window.
+                    Item::new("Open in browser", Action::OpenAppInBrowser)
+                        .shortcut(keymap, browser_core::Command::OpenInSpace)
+                        .enabled(has_page),
+                    Item::new("App settings", Action::Run(browser_core::Command::ShowApps))
+                        .shortcut(keymap, browser_core::Command::ShowApps),
                 ],
                 vec![Item::new("Uninstall…", Action::UninstallApp)],
             ],

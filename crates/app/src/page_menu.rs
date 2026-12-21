@@ -6,10 +6,7 @@
 //! it, or the page itself. That
 //! choice is made here, by [`groups`], and tested without a window.
 
-use crate::{
-    context_menu::{Action, Item},
-    navigation::shortcut,
-};
+use crate::context_menu::{Action, Item};
 use browser_core::{Chord, Command, Keyboard, Keymap};
 use engine::{Edit, Editable, Misspelling, Pointed};
 
@@ -92,7 +89,7 @@ pub fn groups(pointed: &Pointed, here: Here, keymap: &Keymap) -> Vec<Vec<Item>> 
     }
     if groups.is_empty() {
         let run = |command: Command| {
-            Item::new(command.label(), Action::Run(command)).keys(shortcut(keymap, command))
+            Item::new(command.label(), Action::Run(command)).shortcut(keymap, command)
         };
         groups.push(vec![
             run(Command::Back).enabled(here.can_go_back),
@@ -103,7 +100,7 @@ pub fn groups(pointed: &Pointed, here: Here, keymap: &Keymap) -> Vec<Vec<Item>> 
         if !here.in_peek {
             groups.push(vec![
                 Item::new("Add page to notes", Action::AddToNotes(None))
-                    .keys(shortcut(keymap, Command::AddPageToNotes)),
+                    .shortcut(keymap, Command::AddPageToNotes),
             ]);
         }
     }
@@ -142,8 +139,8 @@ fn corrections(misspelling: &Misspelling) -> Vec<Item> {
 /// The keys that every program has for what is done in a field, as this
 /// system's keyboard gives them: `key` held with Control, or with Command
 /// on a Mac.
-fn held(key: &str) -> Option<String> {
-    Some(Chord::primary(key, Keyboard::here()).to_string())
+fn held(key: &str) -> Option<Chord> {
+    Some(Chord::primary(key, Keyboard::here()))
 }
 
 /// The keys of these are not the keymap's: every field has them.
@@ -275,11 +272,36 @@ mod tests {
         let enabled: Vec<bool> = groups[0].iter().map(|item| item.enabled).collect();
         assert_eq!(enabled, [true, false, true, true]);
         // As the keymap has it for this system's keyboard.
-        let reload = Keymap::standard()
-            .chord_for(Command::Reload)
-            .map(ToString::to_string);
-        assert_eq!(groups[0][2].keys.as_deref(), reload.as_deref());
+        let reload = Keymap::standard().chord_for(Command::Reload).cloned();
+        assert_eq!(groups[0][2].keys, reload);
         assert!(reload.is_some());
+    }
+
+    #[test]
+    fn a_page_s_menu_shows_the_keys_as_the_user_set_them() {
+        let mut keymap = Keymap::standard();
+        // Reload given another key first: it is the one shown. Print's
+        // keys taken away: none are.
+        let reload: Chord = "alt-shift-f9".parse().expect("a chord");
+        keymap.rebind(reload.clone(), Some(Command::Reload));
+        for chord in keymap
+            .chords_for(Command::Print)
+            .cloned()
+            .collect::<Vec<_>>()
+        {
+            keymap.rebind(chord, None);
+        }
+        let groups = groups(&pointed(), Here::default(), &keymap);
+        assert_eq!(groups[0][2].label.as_ref(), "Reload");
+        assert_eq!(groups[0][2].keys, Some(reload));
+        assert_eq!(groups[0][3].label.as_ref(), "Print");
+        assert_eq!(groups[0][3].keys, None);
+        // Given a key, a command that had none shows it.
+        assert_eq!(groups[1][0].keys, None);
+        let notes: Chord = "alt-shift-f8".parse().expect("a chord");
+        keymap.rebind(notes.clone(), Some(Command::AddPageToNotes));
+        let groups = super::groups(&pointed(), Here::default(), &keymap);
+        assert_eq!(groups[1][0].keys, Some(notes));
     }
 
     #[test]

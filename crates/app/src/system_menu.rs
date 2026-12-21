@@ -5,7 +5,12 @@
 //! here in place of drawing it. The system then shows it, follows the
 //! pointer and the keys in it, and what the user chose comes back. On other
 //! systems there is nothing to hand it to, and the shell draws its own.
+//!
+//! The keys of an entry are the system's to show, as a key equivalent:
+//! written at the line's end as its other menus write them, and taking the
+//! entry when they are pressed while the menu is open.
 
+use browser_core::Chord;
 use futures::channel::oneshot;
 use gpui::{Pixels, Point, Window};
 
@@ -17,6 +22,8 @@ pub struct Entry {
     pub enabled: bool,
     /// It is the chosen one of a set: the system marks it.
     pub chosen: bool,
+    /// The keys that do the same.
+    pub keys: Option<Chord>,
     /// The groups of the sub-menu it opens; none when it opens none.
     pub sub_menu: Vec<Group>,
 }
@@ -68,6 +75,60 @@ impl Chosen {
     }
 }
 
+/// The modifier flags of the system's events, as a menu's key equivalent
+/// holds them.
+#[cfg(any(target_os = "macos", test))]
+mod held {
+    pub const SHIFT: usize = 1 << 17;
+    pub const CONTROL: usize = 1 << 18;
+    pub const OPTION: usize = 1 << 19;
+    pub const COMMAND: usize = 1 << 20;
+}
+
+/// `chord` as a Mac's menu item takes its keys: the character of the key,
+/// and the flags of what is held with it. `None` for a key a menu has no
+/// way to write.
+///
+/// A letter is given in lower case, Shift being among the flags: an upper
+/// case one would hold Shift by itself. The keys that type nothing are the
+/// characters the system keeps for them.
+#[cfg(any(target_os = "macos", test))]
+fn key_equivalent(chord: &Chord) -> Option<(String, usize)> {
+    let function = |key: u32| char::from_u32(key).map(String::from);
+    let key = match chord.key.as_str() {
+        "up" => function(0xF700)?,
+        "down" => function(0xF701)?,
+        "left" => function(0xF702)?,
+        "right" => function(0xF703)?,
+        "delete" => function(0xF728)?,
+        "home" => function(0xF729)?,
+        "end" => function(0xF72B)?,
+        "pageup" => function(0xF72C)?,
+        "pagedown" => function(0xF72D)?,
+        "backspace" => "\u{8}".to_string(),
+        "tab" => "\t".to_string(),
+        "enter" => "\r".to_string(),
+        "escape" => "\u{1b}".to_string(),
+        "space" => " ".to_string(),
+        key => match key.strip_prefix('f').and_then(|n| n.parse::<u32>().ok()) {
+            // F1 to F35 follow one another.
+            Some(number @ 1..=35) => function(0xF704 + number - 1)?,
+            _ if key.chars().count() == 1 => key.to_lowercase(),
+            _ => return None,
+        },
+    };
+    let flags = [
+        (chord.shift, held::SHIFT),
+        (chord.ctrl, held::CONTROL),
+        (chord.alt, held::OPTION),
+        (chord.cmd, held::COMMAND),
+    ]
+    .iter()
+    .filter(|(on, _)| *on)
+    .fold(0, |flags, (_, flag)| flags | flag);
+    Some((key, flags))
+}
+
 /// Whether the system shows context menus for the shell.
 pub fn available() -> bool {
     cfg!(target_os = "macos")
@@ -97,7 +158,7 @@ pub fn pop_up(
 
 #[cfg(target_os = "macos")]
 mod mac {
-    use super::{Chosen, Entry, Group};
+    use super::{Chosen, Entry, Group, key_equivalent};
     use futures::channel::oneshot;
     use gpui::{Pixels, Point, Window};
     use objc2::{
@@ -307,6 +368,11 @@ mod mac {
                         let _: () = msg_send![&*item, setTag: chosen.tag()];
                     }
                     let _: () = msg_send![&*item, setEnabled: entry.enabled];
+                    if let Some((key, flags)) = entry.keys.as_ref().and_then(key_equivalent) {
+                        let key = NSString::from_str(&key);
+                        let _: () = msg_send![&*item, setKeyEquivalent: &*key];
+                        let _: () = msg_send![&*item, setKeyEquivalentModifierMask: flags];
+                    }
                     // NSControlStateValueOn: the system's check mark.
                     if entry.chosen {
                         let _: () = msg_send![&*item, setState: 1_isize];
@@ -335,7 +401,44 @@ mod mac {
 
 #[cfg(test)]
 mod tests {
-    use super::Chosen;
+    use super::{Chosen, held, key_equivalent};
+    use browser_core::Chord;
+
+    fn equivalent(chord: &str) -> Option<(String, usize)> {
+        key_equivalent(&chord.parse::<Chord>().expect("a chord"))
+    }
+
+    #[test]
+    fn a_chord_is_given_to_the_system_as_its_menus_take_keys() {
+        assert_eq!(
+            equivalent("cmd-shift-t"),
+            Some(("t".into(), held::COMMAND | held::SHIFT))
+        );
+        assert_eq!(
+            equivalent("ctrl-alt-cmd-n"),
+            Some(("n".into(), held::CONTROL | held::OPTION | held::COMMAND))
+        );
+        assert_eq!(equivalent("cmd-,"), Some((",".into(), held::COMMAND)));
+        assert_eq!(equivalent("cmd-["), Some(("[".into(), held::COMMAND)));
+        // The keys that type nothing, by the characters kept for them.
+        assert_eq!(
+            equivalent("cmd-alt-left"),
+            Some(("\u{F702}".into(), held::OPTION | held::COMMAND))
+        );
+        assert_eq!(equivalent("f2"), Some(("\u{F705}".into(), 0)));
+        assert_eq!(equivalent("delete"), Some(("\u{F728}".into(), 0)));
+        assert_eq!(
+            equivalent("cmd-shift-backspace"),
+            Some(("\u{8}".into(), held::COMMAND | held::SHIFT))
+        );
+        assert_eq!(
+            equivalent("ctrl-pagedown"),
+            Some(("\u{F72D}".into(), held::CONTROL))
+        );
+        assert_eq!(equivalent("ctrl-tab"), Some(("\t".into(), held::CONTROL)));
+        // A key the menu has no way to write is left out.
+        assert_eq!(equivalent("cmd-capslock"), None);
+    }
 
     #[test]
     fn a_line_and_a_line_of_a_sub_menu_are_told_apart_by_their_tags() {
