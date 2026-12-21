@@ -2055,15 +2055,25 @@ impl Session {
 
     /// Shows the space after the one shown, going around at the end.
     pub fn show_next_space(&mut self) {
-        let next = (self.shown_index() + 1) % self.spaces.len();
-        self.show_space(self.spaces[next].id);
+        self.show_space(self.next_space_id());
     }
 
     /// Shows the space before the one shown, going around at the start.
     pub fn show_previous_space(&mut self) {
+        self.show_space(self.previous_space_id());
+    }
+
+    /// The space after the one shown, going around at the end.
+    pub fn next_space_id(&self) -> SpaceId {
+        let next = (self.shown_index() + 1) % self.spaces.len();
+        self.spaces[next].id
+    }
+
+    /// The space before the one shown, going around at the start.
+    pub fn previous_space_id(&self) -> SpaceId {
         let count = self.spaces.len();
         let previous = (self.shown_index() + count - 1) % count;
-        self.show_space(self.spaces[previous].id);
+        self.spaces[previous].id
     }
 
     /// Adds a space with no tab after the others, and tells its id. It is

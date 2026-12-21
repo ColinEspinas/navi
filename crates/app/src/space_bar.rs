@@ -1,6 +1,5 @@
 //! The spaces of a window as its lists of tabs show them: the row of their
-//! marks at the foot of the sidebar, which goes from one to another, and
-//! the way a list of tabs turns to the space shown.
+//! marks at the foot of the sidebar, which goes from one to another.
 //!
 //! A mark is the space's icon, tinted with its colour when it has one. The
 //! mark of the space shown is pressed; each is named by its tooltip. The
@@ -19,11 +18,11 @@
 //! The other button on a mark, wherever it is, opens the menu of that
 //! space, which edits or deletes it without going to it: see [`mark_menu`].
 //!
-//! When another space is shown, the tabs of a list come in from the side
-//! that space is on, a short way, as they fade in: those of the space left
-//! are gone at once. Under reduced motion they only fade. Two fingers
-//! swiped sideways on the sidebar go to the space beside: see
-//! [`space_swipe`](crate::space_swipe).
+//! Another space is gone to as two fingers swiped sideways on the sidebar
+//! go there, whatever asks for it: a mark clicked, a key, a menu. The tabs
+//! of the sidebar move to it as the fingers let go would take them, and the
+//! space changes halfway: see [`space_swipe`](crate::space_swipe). Where
+//! no sidebar shows the spaces, their tabs are there at once.
 
 use crate::{
     context_menu::{self, Action, Item},
@@ -33,9 +32,7 @@ use crate::{
 };
 use browser_core::{Command, Session, SpaceColor, SpaceIcon, SpaceId};
 use fndn::{
-    ActiveTheme as _, Button, ButtonSize, ButtonVariant, IconName, Shape, Theme,
-    motion::{self, Timing},
-    tokens,
+    ActiveTheme as _, Button, ButtonSize, ButtonVariant, IconName, Shape, Theme, motion, tokens,
 };
 use gpui::{
     App, Bounds, Div, ElementId, Global, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -274,78 +271,6 @@ fn open_in(window: &Window, cx: &App) -> Option<Trigger> {
         .copied()
 }
 
-/// What a list keeps of the space it last showed.
-#[derive(Default)]
-struct Shown {
-    space: Option<SpaceId>,
-    place: usize,
-    /// How many times the space shown changed, which names the motion of
-    /// each change.
-    turns: u64,
-    /// Which side the tabs of the last space came from: 1 from the end, -1
-    /// from the start.
-    side: f32,
-}
-
-/// How far a list of tabs is through turning to the space shown.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Turn {
-    /// How much of the tabs shows, from 0 to 1.
-    pub fade: f32,
-    /// How far from their place along the list's cross axis the tabs are.
-    pub shift: f32,
-}
-
-impl Turn {
-    /// A list at rest on its space.
-    pub const STILL: Turn = Turn {
-        fade: 1.,
-        shift: 0.,
-    };
-}
-
-/// Where the list named `key` is in turning to the space it shows,
-/// `spaces.shown`. The first space a list shows is there at once, and so
-/// is one a swipe went to, `quiet`: the swipe moves the list itself.
-pub fn turning(
-    key: &'static str,
-    spaces: &Spaces,
-    quiet: bool,
-    window: &mut Window,
-    cx: &mut App,
-) -> Turn {
-    let Some(space) = spaces.shown_id() else {
-        return Turn::STILL;
-    };
-    let place = spaces.shown;
-    let shown = window.use_keyed_state(key, cx, |_, _| Shown::default());
-    let turns = shown.update(cx, |shown, _| {
-        if shown.space.is_some_and(|before| before != space) && !quiet {
-            shown.turns += 1;
-            shown.side = if place >= shown.place { 1. } else { -1. };
-        }
-        shown.space = Some(space);
-        shown.place = place;
-        shown.turns
-    });
-    if turns == 0 {
-        return Turn::STILL;
-    }
-    let side = shown.read(cx).side;
-    let named = |what: &'static str| ElementId::NamedInteger(format!("{key}-{what}").into(), turns);
-    Turn {
-        fade: motion::follow_from(named("fade"), 0., 1., Timing::BASE, window, cx),
-        shift: motion::follow_from(
-            named("shift"),
-            side * tokens::MOTION_ENTER_SHIFT,
-            0.,
-            Timing::MOVE,
-            window,
-            cx,
-        ),
-    }
-}
-
 /// The key of what a list keeps of the tabs of the space it shows: each
 /// space has its own, so that the tabs of another space are not taken for
 /// tabs that open, nor those left for tabs that close.
@@ -499,9 +424,8 @@ impl SpaceBar {
         self
     }
 
-    /// A mark clicked with the pointer goes to its space by `go`: the
-    /// tabs move to it as a swipe would take them. Keys still go there at
-    /// once.
+    /// A mark clicked goes to its space by `go`: the tabs move to it as a
+    /// swipe would take them.
     pub fn going(mut self, go: Option<GoTo>) -> Self {
         self.go = go;
         self
@@ -564,9 +488,10 @@ impl RenderOnce for SpaceBar {
             };
             let mark = mark.on_click({
                 let (on_intent, go) = (on_intent.clone(), go.clone().filter(|_| !is_shown));
-                move |event, window, cx| match &go {
-                    Some(go) if !event.is_keyboard() => go(id, window, cx),
-                    _ => on_intent(Intent::ShowSpace(id), window, cx),
+                move |_, window, cx| {
+                    if !go.as_ref().is_some_and(|go| go(id, None, window, cx)) {
+                        on_intent(Intent::ShowSpace(id), window, cx);
+                    }
                 }
             });
             let place = div()

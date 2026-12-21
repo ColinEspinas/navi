@@ -43,7 +43,7 @@ impl Shell {
                     .and_then(|index| self.session.spaces().get(index))
                     .map(|space| space.id());
                 if let (false, Some(space)) = (self.session.is_private(), space) {
-                    self.session.show_space(space);
+                    self.go_to_space(space, None, window, cx);
                 }
             }
             Invocation::Mod { name, args } => {

@@ -1824,7 +1824,7 @@ impl Shell {
             | Command::PreviousSpace
             | Command::NewSpace
             | Command::RenameSpace
-            | Command::DeleteSpace => self.run_on_spaces(command, cx),
+            | Command::DeleteSpace => self.run_on_spaces(command, window, cx),
             Command::NewFolder => self.new_folder(cx),
             Command::NewLiveFolder => self.new_live_folder(cx),
             Command::ImportFromBrowser => self.open_import(window, cx),
@@ -3459,6 +3459,7 @@ impl Shell {
     fn closing(&mut self, window: &Window, cx: &mut Context<Self>) {
         crate::link_drop::forget_window(window);
         crate::aimed_tab::forget_window(window);
+        crate::space_swipe::forget_drawn(window);
         self.save(cx);
         if !self.closing_ends_browser(cx) {
             for download in std::mem::take(&mut self.downloading).into_keys() {
@@ -3948,8 +3949,7 @@ impl Shell {
                 }
             }
             Some((About::Spaces, Action::ShowSpace(space))) => {
-                self.session.show_space(space);
-                self.bar = None;
+                self.go_to_space(space, None, window, cx);
             }
             Some((About::Spaces, Action::Run(command))) => self.run(command, window, cx),
             Some((About::Space(space), action)) => self.take_on_space(space, action, cx),
@@ -4094,10 +4094,7 @@ impl Shell {
             Action::LearnWord(word) => self.pages.learn_word(tab, &word),
             Action::Run(command) => return self.run(command, window, cx),
             // Offered by the menu of the spaces only.
-            Action::ShowSpace(space) => {
-                self.session.show_space(space);
-                self.bar = None;
-            }
+            Action::ShowSpace(space) => self.go_to_space(space, None, window, cx),
             Action::Inspect(at) => self.pages.inspect(tab, at),
             Action::ReloadTab => {
                 if self.pages.has_page(tab) {
@@ -5026,6 +5023,8 @@ impl Render for Shell {
         crate::link_drop::forget_lists(window);
         // So do the tabs, for a key to find the one under the pointer.
         crate::aimed_tab::forget_drawn(window);
+        // And the sidebar, how it goes to another space.
+        crate::space_swipe::forget_drawn(window);
         self.note_tab_in_use();
         // The window as its layout has it, with the views of mods that
         // layout and the tabs ask for running.

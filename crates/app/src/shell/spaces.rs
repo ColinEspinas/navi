@@ -22,6 +22,7 @@ use crate::{
     command_bar::Listing,
     space_bar::{self, Spaces, Trigger},
     space_popover::{Apart, Chosen, Editing, SpacePopover, SpacePopoverEvent},
+    space_swipe::{self, Landing},
 };
 use browser_core::{
     Command, SpaceId, StorageId, TabId,
@@ -86,8 +87,31 @@ impl SpaceQuestions {
 }
 
 impl Shell {
+    /// Goes to `space`, as the user asked: in the sidebar, its tabs move
+    /// to it as two fingers swiped sideways would take them, and it is
+    /// shown halfway; where no sidebar shows the spaces, it is shown at
+    /// once. `way` is the side it comes from, when not that of its place:
+    /// the next and the previous spaces go around.
+    pub(super) fn go_to_space(
+        &mut self,
+        space: SpaceId,
+        way: Option<Landing>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.bar = None;
+        if !space_swipe::go_to(space, way, window, cx) {
+            self.session.show_space(space);
+        }
+    }
+
     /// Runs a command about the spaces.
-    pub(super) fn run_on_spaces(&mut self, command: Command, cx: &mut Context<Self>) {
+    pub(super) fn run_on_spaces(
+        &mut self,
+        command: Command,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.bar = None;
         // A private window's tabs are one set: there is nothing to go to,
         // make or delete.
@@ -95,8 +119,14 @@ impl Shell {
             return;
         }
         match command {
-            Command::NextSpace => self.session.show_next_space(),
-            Command::PreviousSpace => self.session.show_previous_space(),
+            Command::NextSpace => {
+                let next = self.session.next_space_id();
+                self.go_to_space(next, Some(Landing::After), window, cx);
+            }
+            Command::PreviousSpace => {
+                let previous = self.session.previous_space_id();
+                self.go_to_space(previous, Some(Landing::Before), window, cx);
+            }
             // The button that makes a space closes the card it opened, as a
             // popover's trigger does.
             Command::NewSpace if self.spaces.card.read(cx).editing() == Some(Editing::New) => {
