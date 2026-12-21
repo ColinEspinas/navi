@@ -9,8 +9,8 @@ use crate::{
     shell::{Intent, IntentHandler},
 };
 use browser_core::{BuiltIn, address, settings_sections::Section};
-use fndn::{Button, ButtonSize, Card, CardBody, EmptyState, EmptyStateSize, IconName, Shape};
-use gpui::{App, IntoElement, ParentElement as _, RenderOnce, SharedString, Window};
+use fndn::{Button, ButtonSize, Card, PageHeader, Shape};
+use gpui::{App, IntoElement, RenderOnce, SharedString, Window};
 
 /// The pages listed, in this order: those people go to by address.
 const PAGES: [BuiltIn; 6] = [
@@ -56,14 +56,8 @@ fn addresses(page: BuiltIn) -> String {
 
 impl RenderOnce for NoSuchPage {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let message = Card::new().child(
-            CardBody::new().child(
-                EmptyState::new("No such page")
-                    .hint(format!("Nothing is at {}.", address::display(&self.url)))
-                    .icon(IconName::File)
-                    .size(EmptyStateSize::Block),
-            ),
-        );
+        let header = PageHeader::new("No such page")
+            .description(format!("Nothing is at {}.", address::display(&self.url)));
         let rows = PAGES
             .into_iter()
             .map(|page| {
@@ -89,7 +83,7 @@ impl RenderOnce for NoSuchPage {
             cx,
             "no-such-page",
             vec![
-                message.into_any_element(),
+                header.into_any_element(),
                 built_in_page::card(Card::new().title("Pages"), rows),
             ],
         )

@@ -5890,17 +5890,17 @@ impl Render for Shell {
             ),
             // With no tab open, the window shows where a new one would start:
             // a private window, a private one.
-            Some((tab, Some(BuiltIn::NewTab))) if tab.is_private() => Content::BuiltIn(
+            Some((tab, Some(BuiltIn::NewTab))) if tab.is_private() => Content::NewTab(
                 NewTabPage::private(keymap, on_intent.clone())
                     .views(new_tab_views.clone())
                     .into_any_element(),
             ),
-            None if self.session.is_private() => Content::BuiltIn(
+            None if self.session.is_private() => Content::NewTab(
                 NewTabPage::private(keymap, on_intent.clone())
                     .views(new_tab_views.clone())
                     .into_any_element(),
             ),
-            Some((_, Some(BuiltIn::NewTab))) | None => Content::BuiltIn(
+            Some((_, Some(BuiltIn::NewTab))) | None => Content::NewTab(
                 NewTabPage::new(
                     shared.history(),
                     shared.icons(),
