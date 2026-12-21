@@ -157,7 +157,11 @@ impl Shell {
             ChatEvent::ShowSettings => {
                 self.chat_ui.has_keys = false;
                 self.keyboard = None;
-                self.handle(Intent::Run(Command::OpenSettings), window, cx);
+                self.handle(
+                    Intent::ShowSettingsSection(browser_core::settings_sections::Section::Agents),
+                    window,
+                    cx,
+                );
             }
             ChatEvent::Close => self.close_chat(),
             ChatEvent::Pressed => {

@@ -553,7 +553,7 @@ impl Chat {
             Ok(Some(key)) => key,
             Ok(None) => {
                 self.transcript.end(TurnState::Failed(
-                    "No API key is saved. Add one in Settings, under Claude and AI tools.".into(),
+                    "No API key is saved. Add one in Settings, under Agents.".into(),
                 ));
                 cx.notify();
                 return;
@@ -1684,7 +1684,7 @@ impl Chat {
         if with_key {
             return EmptyState::new("Add your API key")
                 .icon(IconName::Lock)
-                .hint("You chose to chat with an Anthropic API key. Save it in Settings, under Claude and AI tools.")
+                .hint("You chose to chat with an Anthropic API key. Save it in Settings, under Agents.")
                 .action(
                     Button::new("chat-open-settings")
                         .label("Open settings")

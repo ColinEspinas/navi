@@ -5,7 +5,7 @@ Claude Code. People already pay for and sign in to other coding agents:
 Gemini CLI, Cursor's agent, Codex, opencode, GitHub Copilot and more. This
 ADR makes the chat work with whichever one the user already runs. The
 browser still keeps no credential and bills no one. The user picks the
-agent in **Settings → General → Claude and AI tools → Chat agent**.
+agent in **Settings → Agents → Chat → Chat agent**.
 
 **Decision.** The chat speaks the **Agent Client Protocol** (ACP) to every
 agent, with no exception: Claude Code goes through its ACP adapter,
@@ -188,7 +188,9 @@ someone can sign in.
 
 ## What changes for users
 
-- **Settings → Claude and AI tools → Chat agent** lists every agent known,
+- **Settings → Agents** gathers the chat, its saved prompts, the helpers
+  and the browser's control by outside tools, all once in **General**.
+- **Settings → Agents → Chat → Chat agent** lists every agent known,
   marked "(not installed)" when it isn't found. **Automatic** is the
   default: Claude Code first, then the others in the table's order.
   Someone who has Claude Code sees no change.
@@ -209,10 +211,18 @@ someone can sign in.
 - In the chat, Claude Code now has its own tools and the user's MCP
   servers and settings, as every agent does, and asks before it runs one.
 - **Always allow** appears on a question from an agent that offers it.
-- The API key, its model and the saved prompts don't change. The helpers
-  (tab titles, download names, summaries) still ask Claude alone: through
-  Claude Code when it is installed, whichever agent the chat runs, or
-  through the key. They don't use other agents.
+- The API key, its model and the saved prompts don't change.
+- **The helpers** (tab titles, download names, summaries) ask the chat's
+  agent, whichever it is, or the key: decided by the user on 2026-12-21.
+  Each question is one short ACP session (`chat::agents::ask`), in an empty
+  folder of its own, with no MCP server and no token. Every tool the agent
+  asks for is refused, so it can only answer. It ends after 90 seconds at
+  most. The agent's own model answers: ACP version 1 has no stable way to
+  ask for a quicker one, where `claude -p` was asked for Haiku. The key
+  still asks Claude Haiku.
+- **Browser control** shows what adds the browser to the chat's agent: the
+  `mcp add` line of Claude Code, Gemini CLI or Codex, or the server to add
+  to Cursor's `~/.cursor/mcp.json` or opencode's `opencode.json`.
 
 ## Migration
 
@@ -221,8 +231,9 @@ which means Automatic, which means Claude Code where it is installed, as
 before. In the code:
 
 - `chat::claude_code` is gone. Its process became `agents::process`
-  (`Runner`, `Process`, `Launch`). Finding `claude` for the helpers moved
-  to `helpers::claude`, and the instructions to `chat::instructions`.
+  (`Runner`, `Process`, `Launch`), and the instructions moved to
+  `chat::instructions`. `helpers::claude` became `helpers::model`, its
+  `claude -p` an `Agent` asked through `chat::agents::ask`.
   `chat::stream` (Claude Code's stream-JSON) is gone, but for `Said`, now
   `chat::said`.
 - `chat::agents` is the seam:
@@ -297,8 +308,8 @@ message was sent to any agent: that needs an account.
 - Should Claude Code in the chat be held to the browser's tools again,
   through the adapter's own session options (`_meta.claudeCode.options`)?
   That is an ACP extension of Claude's, so a case apart again.
-- Should the helpers follow the chat's agent (a one-shot ACP session per
-  question), or stay on Claude?
+- Should the helpers ask the agent for a quicker model, once ACP's
+  session config options are stable?
 
 ## Consequences
 

@@ -30,6 +30,7 @@ pub fn section_icon(section: Section) -> IconName {
         Section::General => IconName::SlidersHorizontal,
         Section::Appearance => IconName::Palette,
         Section::Privacy => IconName::EyeSlash,
+        Section::Agents => IconName::Sparkle,
         Section::Shortcuts => IconName::Command,
     }
 }

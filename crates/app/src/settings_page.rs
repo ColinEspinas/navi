@@ -1346,12 +1346,11 @@ impl RenderOnce for SettingsPage {
             Section::General => {
                 let mut cards = self.general();
                 cards.push(self.apps_card());
-                cards.push(self.ai_tools_card(window, cx));
-                cards.push(self.claude_helpers_card());
                 cards
             }
             Section::Appearance => self.appearance(cx),
             Section::Privacy => self.privacy(window, cx),
+            Section::Agents => self.agents(window, cx),
             Section::Shortcuts => shortcuts::section(
                 &self.settings,
                 &self.base_keymap,

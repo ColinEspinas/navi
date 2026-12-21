@@ -213,9 +213,7 @@ impl Failure {
     /// What the panel says.
     pub fn said(&self) -> String {
         match self {
-            Failure::Key => {
-                "The API key was refused. Check it in Settings, under Claude and AI tools.".into()
-            }
+            Failure::Key => "The API key was refused. Check it in Settings, under Agents.".into(),
             Failure::Forbidden => "This API key isn't allowed to do that.".into(),
             Failure::NoModel => {
                 "This API key can't use the chosen model. Choose another in Settings.".into()

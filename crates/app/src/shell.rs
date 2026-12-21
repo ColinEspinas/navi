@@ -921,7 +921,7 @@ pub struct Shell {
     reading: reader::Reading,
     /// The languages of the pages, and those translated.
     translating: translation::Translating,
-    /// What the Claude helpers wait on and offer in this window.
+    /// What the helpers wait on and offer in this window.
     helping: helping::Helping,
     /// The views mods add to the sidebar.
     mod_views: Entity<ModViews>,
@@ -5650,12 +5650,10 @@ impl Render for Shell {
                     shared.translations().read(cx),
                 ))
                 .ai_tools(crate::settings_page::AiTools {
-                    setup: crate::agent::setup_line(
-                        shared
-                            .profile()
-                            .is_for_trying()
-                            .then(|| shared.profile().directory()),
-                    ),
+                    trying_profile: shared
+                        .profile()
+                        .is_for_trying()
+                        .then(|| shared.profile().directory().to_path_buf()),
                     connected: shared.agent().connected(),
                     problem: shared.agent().problem().map(str::to_string),
                     chat_key: crate::chat::ApiKeyStore::of(shared.profile()),

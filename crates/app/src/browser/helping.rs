@@ -1,4 +1,4 @@
-//! What the Claude helpers change in what the browser keeps: the name of a
+//! What the helpers change in what the browser keeps: the name of a
 //! download's file, when the user takes the one offered.
 
 use super::Browser;

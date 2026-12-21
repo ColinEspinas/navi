@@ -1,7 +1,9 @@
-//! The card of the settings about AI tools: whether they may control the
-//! browser, the line that adds it to Claude Code, the clients connected or
-//! allowed; and the chat's: the coding agent it runs, the API key it may
-//! use instead, its model, and the prompts the user saved.
+//! The Agents section of the settings: the chat's card (the coding agent
+//! it runs, the API key it may use instead, its model), the prompts the
+//! user saved, the helpers (see [`super::claude_helpers`]), and the
+//! control of the browser by AI tools outside it: whether they may, the
+//! line that adds it to the chat's agent, the clients connected or
+//! allowed.
 
 use super::{SELECT_WIDTH, SettingsPage, card, group::Group};
 use crate::{
@@ -21,8 +23,8 @@ use gpui::{
 /// What the card says of the AI tools, as the browser has them now.
 #[derive(Clone, Debug, Default)]
 pub struct AiTools {
-    /// The line that adds the browser to Claude Code.
-    pub setup: String,
+    /// The profile `navi mcp` is to open, when it is one for trying.
+    pub trying_profile: Option<std::path::PathBuf>,
     /// The clients connected now, by name.
     pub connected: Vec<String>,
     /// Why the browser couldn't listen for them.
@@ -37,7 +39,55 @@ pub struct AiTools {
 const PROMPT_SHOWN: usize = 120;
 
 impl SettingsPage {
-    pub(super) fn ai_tools_card(&self, window: &mut Window, cx: &mut App) -> AnyElement {
+    /// The cards of the Agents section.
+    pub(super) fn agents(&self, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+        vec![
+            card(
+                Group::new()
+                    .title("Chat")
+                    .description("Your own coding agent, or an API key."),
+                self.chat_rows(window, cx),
+            )
+            .into_any_element(),
+            card(
+                Group::new()
+                    .title("Saved prompts")
+                    .description("Type / in the chat to send one again."),
+                self.saved_prompts(window, cx),
+            )
+            .into_any_element(),
+            self.claude_helpers_card(),
+            self.browser_control_card(cx),
+        ]
+    }
+
+    /// The agent the chat runs: the one the user chose, installed or not,
+    /// or the first installed.
+    pub(super) fn chat_agent(&self) -> Option<AgentKind> {
+        self.settings
+            .chat_agent
+            .as_deref()
+            .and_then(AgentKind::of)
+            .or_else(|| {
+                self.ai_tools
+                    .chat_agents
+                    .iter()
+                    .find(|(_, installed)| *installed)
+                    .map(|(kind, _)| *kind)
+            })
+    }
+
+    /// The agent the chat runs, when it is installed.
+    pub(super) fn installed_chat_agent(&self) -> Option<AgentKind> {
+        self.chat_agent().filter(|kind| {
+            self.ai_tools
+                .chat_agents
+                .iter()
+                .any(|(of, installed)| of == kind && *installed)
+        })
+    }
+
+    fn browser_control_card(&self, cx: &mut App) -> AnyElement {
         let on = self.settings.ai_control;
         let colors = cx.theme().colors();
         let switch = {
@@ -51,13 +101,16 @@ impl SettingsPage {
         let mut rows = vec![
             SettingRow::new(
                 "Allow AI tools to control the browser",
-                "Claude Code, Claude Desktop and other MCP clients can open tabs, read pages, click and type. Each asks you first. Private tabs stay out of reach.",
+                "Coding agents, Claude Desktop and other MCP clients can open tabs, read pages, click and type. Each asks you first. Private tabs stay out of reach.",
                 switch,
             )
             .problem(self.ai_tools.problem.clone().filter(|_| on)),
         ];
         if on {
-            let line = self.ai_tools.setup.clone();
+            let kind = self.chat_agent().unwrap_or(AgentKind::ClaudeCode);
+            let (how, line) =
+                crate::agent::setup_line(kind, self.ai_tools.trying_profile.as_deref());
+            let shown = line.clone();
             let copy = Button::new("copy-ai-setup")
                 .label("Copy")
                 .icon(IconName::Copy)
@@ -82,17 +135,10 @@ impl SettingsPage {
                         .font_family(cx.theme().mono_family())
                         .text_size(px(tokens::TEXT_XS))
                         .text_color(colors.ink)
-                        .child(self.ai_tools.setup.clone()),
+                        .child(shown),
                 )
                 .child(copy);
-            rows.push(
-                SettingRow::new(
-                    "Add to Claude Code",
-                    "Run this once in a terminal. For Claude Desktop, add the same command to its MCP servers.",
-                    setup,
-                )
-                .tall(),
-            );
+            rows.push(SettingRow::new(format!("Add to {}", kind.name()), how, setup).tall());
             rows.push(SettingRow::new(
                 "Connected now",
                 if self.ai_tools.connected.is_empty() {
@@ -120,17 +166,16 @@ impl SettingsPage {
                     }),
             ));
         }
-        rows.extend(self.chat_rows(window, cx));
         card(
             Group::new()
-                .title("Claude and AI tools")
-                .description("Off unless you turn it on."),
+                .title("Browser control")
+                .description("For AI tools outside the browser. Off unless you turn it on."),
             rows,
         )
         .into_any_element()
     }
 
-    /// The rows of the chat: its API key, its model, the prompts saved.
+    /// The rows of the chat: its agent, its API key, its model.
     fn chat_rows(&self, window: &mut Window, cx: &mut App) -> Vec<SettingRow> {
         let store = self.ai_tools.chat_key.clone();
         let kept = store.is_kept();
@@ -242,7 +287,6 @@ impl SettingsPage {
                 select,
             ));
         }
-        rows.extend(self.saved_prompts(window, cx));
         rows
     }
 
@@ -332,17 +376,13 @@ impl SettingsPage {
         });
         if prompts.is_empty() {
             return vec![SettingRow::new(
-                "Saved prompts",
-                "None yet. Save a message you sent in the chat, then type / to send it again.",
+                "None yet",
+                "Save a message you sent in the chat with the bookmark under it.",
                 div(),
             )];
         }
         let renamed = *renaming.read(cx);
-        let mut rows = vec![SettingRow::new(
-            "Saved prompts",
-            "Type / in the chat to send one again.",
-            div(),
-        )];
+        let mut rows = Vec::new();
         for (at, prompt) in prompts.iter().enumerate() {
             let shown: String = prompt.text.chars().take(PROMPT_SHOWN).collect();
             let shown = if prompt.text.chars().count() > PROMPT_SHOWN {

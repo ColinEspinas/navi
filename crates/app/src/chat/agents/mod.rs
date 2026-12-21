@@ -26,6 +26,7 @@ use serde_json::Value;
 use std::{
     io,
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 pub use process::{Heard, Launch, Process, Runner, System};
@@ -208,6 +209,90 @@ pub fn chosen(choice: Option<&str>) -> Option<(AgentKind, Option<PathBuf>)> {
             .next()
             .map(|(kind, program)| (kind, Some(program))),
     }
+}
+
+/// Asks `kind`'s program at `program` one question, `question`, with
+/// `instructions` before it, run in `folder`: what it answers, or why it
+/// didn't, within `time`. It is given none of the browser's tools, and
+/// every tool of its own it asks for is refused. Waits on this thread.
+pub fn ask(
+    runner: &dyn Runner,
+    kind: AgentKind,
+    program: &Path,
+    folder: &Path,
+    instructions: &str,
+    question: &str,
+    time: Duration,
+) -> Result<String, String> {
+    let launch = Launch {
+        program: program.to_path_buf(),
+        arguments: kind.arguments().iter().map(Into::into).collect(),
+        environment: Vec::new(),
+        folder: folder.to_path_buf(),
+    };
+    let (mut process, mut heard) = runner
+        .start(&launch)
+        .map_err(|error| format!("{} couldn't be started: {error}", kind.name()))?;
+    let mut protocol = acp::Acp::with(
+        kind,
+        folder.to_path_buf(),
+        Vec::new(),
+        instructions.to_string(),
+    );
+    let mut write = |lines: Vec<String>| -> Result<(), String> {
+        for line in lines {
+            process
+                .send(&line)
+                .map_err(|error| format!("{} stopped: {error}", kind.name()))?;
+        }
+        Ok(())
+    };
+    let deadline = Instant::now() + time;
+    let mut answer = String::new();
+    let answered = 'heard: {
+        let opening = protocol.open();
+        let asking = protocol.prompt(question);
+        if let Err(error) = write(opening).and_then(|()| write(asking)) {
+            break 'heard Err(error);
+        }
+        loop {
+            let line = match heard.try_recv() {
+                Ok(Heard::Line(line)) => line,
+                Ok(Heard::Ended(errors)) => {
+                    if !errors.is_empty() {
+                        log::warn!("helpers: {} ended: {errors}", kind.name());
+                    }
+                    break 'heard Err(format!("{} stopped before it answered.", kind.name()));
+                }
+                Err(_) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(20));
+                    continue;
+                }
+                Err(_) => break 'heard Err(format!("{} took too long to answer.", kind.name())),
+            };
+            let reading = protocol.read(&line);
+            if let Err(error) = write(reading.replies) {
+                break 'heard Err(error);
+            }
+            for event in reading.events {
+                match event {
+                    Event::Asked(asked, _) => {
+                        if let Err(error) = write(protocol.answer(&asked, Answer::Deny)) {
+                            break 'heard Err(error);
+                        }
+                    }
+                    Event::Said(Said::Text { text, .. }) => answer.push_str(&text),
+                    Event::Said(Said::Ended {
+                        failed: true, text, ..
+                    }) => break 'heard Err(text),
+                    Event::Said(Said::Ended { .. }) => break 'heard Ok(answer),
+                    Event::Said(_) => {}
+                }
+            }
+        }
+    };
+    process.end();
+    answered
 }
 
 /// What the chat gives the agent it starts.

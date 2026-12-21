@@ -49,7 +49,8 @@ enum Asked {
 pub struct Acp {
     kind: AgentKind,
     folder: PathBuf,
-    server: Value,
+    /// The MCP servers it is given: the browser's, for the chat.
+    servers: Vec<Value>,
     /// The browser's instructions, sent before the first message.
     instructions: Option<String>,
     next_id: u64,
@@ -65,12 +66,29 @@ pub struct Acp {
 }
 
 impl Acp {
+    /// The agent of the chat set up as `setup`, given the browser's tools.
     pub fn new(kind: AgentKind, setup: &Setup) -> Self {
+        Self::with(
+            kind,
+            setup.folder.clone(),
+            vec![mcp_server(setup)],
+            crate::chat::instructions::for_agent(),
+        )
+    }
+
+    /// The agent run in `folder` with the MCP servers `servers`, given
+    /// `instructions` before the first message.
+    pub fn with(
+        kind: AgentKind,
+        folder: PathBuf,
+        servers: Vec<Value>,
+        instructions: String,
+    ) -> Self {
         Self {
             kind,
-            folder: setup.folder.clone(),
-            server: mcp_server(setup),
-            instructions: Some(crate::chat::instructions::for_agent()),
+            folder,
+            servers,
+            instructions: Some(instructions),
             next_id: 0,
             requests: Vec::new(),
             session: None,
@@ -176,7 +194,7 @@ impl Acp {
                 }
                 let params = json!({
                     "cwd": self.folder,
-                    "mcpServers": [self.server],
+                    "mcpServers": self.servers,
                 });
                 Reading {
                     events: Vec::new(),

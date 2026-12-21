@@ -671,3 +671,97 @@ fn the_browser_s_tools_are_known_by_the_names_agents_give_them() {
         }
     }
 }
+
+#[test]
+fn a_helper_s_question_is_answered_with_no_tool() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let runner = FakeRunner::new(|line| {
+        let id = line.get("id").cloned().unwrap_or(Value::Null);
+        match line.get("method").and_then(Value::as_str) {
+            Some("initialize") => vec![serde_json::from_str(CURSOR_INITIALIZED).expect("JSON")],
+            Some("session/new") => vec![answer(&id, json!({ "sessionId": "s1" }))],
+            Some("session/prompt") => vec![
+                update(
+                    json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "{\"name\":" } }),
+                ),
+                // It tries a tool of its own: refused.
+                json!({ "jsonrpc": "2.0", "id": 9, "method": "session/request_permission", "params": {
+                    "sessionId": "s1",
+                    "toolCall": { "toolCallId": "c", "title": "Run curl example.com" },
+                    "options": [
+                        { "optionId": "yes", "name": "Allow", "kind": "allow_once" },
+                        { "optionId": "no", "name": "Reject", "kind": "reject_once" },
+                    ],
+                } }),
+                update(
+                    json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": " \"Invoice\"}" } }),
+                ),
+                answer(&id, json!({ "stopReason": "end_turn" })),
+            ],
+            _ => vec![],
+        }
+    });
+    let answered = ask(
+        &runner,
+        AgentKind::Cursor,
+        Path::new("/bin/cursor-agent"),
+        folder.path(),
+        "Name the file.",
+        "{\"file\":\"IMG_2381.pdf\"}",
+        Duration::from_secs(5),
+    );
+    assert_eq!(answered, Ok("{\"name\": \"Invoice\"}".to_string()));
+    let launched = runner.launched.borrow()[0].clone();
+    assert_eq!(launched.arguments, vec![OsString::from("acp")]);
+    assert_eq!(launched.folder, folder.path());
+    // No token: it is given nothing of the browser's.
+    assert!(launched.environment.is_empty());
+    let written = runner.written();
+    assert_eq!(written[1]["params"]["mcpServers"], json!([]));
+    let prompt = &written[2]["params"]["prompt"];
+    assert_eq!(prompt[0]["text"], "Name the file.");
+    assert_eq!(prompt[1]["text"], "{\"file\":\"IMG_2381.pdf\"}");
+    assert_eq!(
+        written[3]["result"]["outcome"],
+        json!({ "outcome": "selected", "optionId": "no" })
+    );
+    assert!(runner.wire.borrow().ended);
+}
+
+#[test]
+fn a_helper_s_question_fails_plainly() {
+    let folder = tempfile::tempdir().expect("a folder");
+    // An agent that never answers is ended in time.
+    let silent = FakeRunner::new(|_| vec![]);
+    let answered = ask(
+        &silent,
+        AgentKind::Gemini,
+        Path::new("/bin/gemini"),
+        folder.path(),
+        "s",
+        "q",
+        Duration::from_millis(60),
+    );
+    assert_eq!(answered, Err("Gemini CLI took too long to answer.".into()));
+    assert!(silent.wire.borrow().ended);
+    // One no one signed in to says how to.
+    let signed_out = FakeRunner::new(|line| {
+        let id = line.get("id").cloned().unwrap_or(Value::Null);
+        match line.get("method").and_then(Value::as_str) {
+            Some("initialize") => vec![answer(&id, json!({ "protocolVersion": 1 }))],
+            Some("session/new") => vec![json!({ "jsonrpc": "2.0", "id": id,
+                "error": { "code": -32000, "message": "Authentication required" } })],
+            _ => vec![],
+        }
+    });
+    let answered = ask(
+        &signed_out,
+        AgentKind::ClaudeCode,
+        Path::new("/bin/claude-agent-acp"),
+        folder.path(),
+        "s",
+        "q",
+        Duration::from_secs(5),
+    );
+    assert_eq!(answered, Err(AgentKind::ClaudeCode.signed_out()));
+}

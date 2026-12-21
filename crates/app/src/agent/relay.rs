@@ -28,7 +28,7 @@ const START_TIMEOUT: Duration = Duration::from_secs(45);
 pub const CHAT_TOKEN: &str = "NAVI_CHAT_TOKEN";
 
 /// What is said when the user has not allowed AI tools.
-pub const OFF: &str = "Browser control is off. Ask the user to turn on \"Allow AI tools to control the browser\" in Navi's Settings, under Claude and AI tools.";
+pub const OFF: &str = "Browser control is off. Ask the user to turn on \"Allow AI tools to control the browser\" in Navi's Settings, under Agents.";
 
 /// Serves MCP on standard input and output until the client leaves.
 pub fn serve() -> i32 {

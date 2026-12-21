@@ -1,5 +1,5 @@
-//! The card of the Claude helpers: a switch for each, off until the user
-//! turns it on, and one line on what it sends to Claude.
+//! The card of the helpers: a switch for each, off until the user turns
+//! it on, and one line on what it sends to the chat's agent.
 
 use super::{SettingsPage, card, group::Group};
 use crate::{chat, setting_row::SettingRow, shell::Intent};
@@ -19,13 +19,13 @@ impl SettingsPage {
             })
         };
         let any_on = helpers.tidy_tab_titles || helpers.name_downloads || helpers.summarize_links;
-        // Turned on with no way to Claude, they do nothing: the card says
+        // Turned on with no way to a model, they do nothing: the card says
         // so where the switches are.
         let no_way = any_on
             && chat::way(
                 self.settings.chat_with_key,
                 self.ai_tools.chat_key.is_kept(),
-                crate::helpers::claude::find_claude_code().map(|_| chat::AgentKind::ClaudeCode),
+                self.installed_chat_agent(),
             )
             .is_none();
         let rows = vec![
@@ -40,7 +40,7 @@ impl SettingsPage {
                     },
                 ),
             )
-            .problem(no_way.then_some("Install Claude Code or add an API key above.")),
+            .problem(no_way.then_some("Install a coding agent or add an API key above.")),
             SettingRow::new(
                 "Tidy download names",
                 "Offers a clear name for files like IMG_2381.pdf. Sends the file name and its page's title and site.",
@@ -68,8 +68,16 @@ impl SettingsPage {
             // The header holds a short line beside the title: the rows say
             // what each helper sends.
             Group::new()
-                .title("Claude helpers")
-                .description("Use the chat's Claude. Not in private tabs."),
+                .title("Helpers")
+                .description(match self.installed_chat_agent() {
+                    Some(kind) if !self.settings.chat_with_key => {
+                        format!(
+                            "Ask {}, as the chat does. Not in private tabs.",
+                            kind.name()
+                        )
+                    }
+                    _ => "Ask the chat's agent or your API key. Not in private tabs.".to_string(),
+                }),
             rows,
         )
         .into_any_element()
