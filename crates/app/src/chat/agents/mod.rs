@@ -194,14 +194,6 @@ impl AgentKind {
         }
     }
 
-    /// What the user does to set it up, in a sentence.
-    pub fn setup_steps(self) -> String {
-        format!(
-            "{} isn't installed. Install it in Settings, under Agents.",
-            self.name()
-        )
-    }
-
     /// Whether the browser can run its sign-in from its program.
     pub fn signs_in(self) -> bool {
         self != AgentKind::Codex

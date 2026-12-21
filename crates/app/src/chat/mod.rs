@@ -18,10 +18,10 @@ mod transcript;
 
 pub use agents::install::{saved as agent_saved, saving as agent_saving};
 pub use agents::{AgentKind, System as Programs, ask as ask_agent};
-pub use api::{DEFAULT_MODEL, MODELS, QUICK_MODEL, ask_once, one_shot_request};
+pub use api::{QUICK_MODEL, ask_once, one_shot_request};
 pub use api_http::{EngineTransport, answered, received};
 pub use api_key::{ApiKeyStore, kept_where};
 pub use chats::Chats;
 pub use installs::{AgentSetup, Installs, InstallsEvent};
 pub use mention::TabChoice;
-pub use panel::{ActiveTab, ChatEvent, Here, Way};
+pub use panel::{ActiveTab, ChatEvent, Here, Way, way_among};

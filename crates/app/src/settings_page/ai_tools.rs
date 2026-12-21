@@ -7,7 +7,7 @@
 
 use super::{SELECT_WIDTH, SettingsPage, card, group::Group};
 use crate::{
-    chat::{AgentKind, AgentSetup, ApiKeyStore, DEFAULT_MODEL, MODELS, kept_where},
+    chat::{AgentKind, AgentSetup, ApiKeyStore, Way, kept_where, way_among},
     setting_row::SettingRow,
     shell::Intent,
 };
@@ -76,10 +76,14 @@ impl SettingsPage {
                 Group::new()
                     .title("Agents")
                     .description("Install one, then sign in."),
-                self.agent_rows(),
+                {
+                    let mut rows = self.agent_rows();
+                    rows.push(self.api_key_row(window, cx));
+                    rows
+                },
             )
             .into_any_element(),
-            card(Group::new().title("Chat"), self.chat_rows(window, cx)).into_any_element(),
+            card(Group::new().title("Chat"), vec![self.chat_agent_row()]).into_any_element(),
             card(
                 Group::new()
                     .title("Saved prompts")
@@ -330,18 +334,17 @@ impl SettingsPage {
         .into_any_element()
     }
 
-    /// The rows of the chat: its agent, its API key, its model.
-    fn chat_rows(&self, window: &mut Window, cx: &mut App) -> Vec<SettingRow> {
+    /// The Claude API, set up as the agents are: the key saved, or the
+    /// field to save one, and where to get one.
+    fn api_key_row(&self, window: &mut Window, cx: &mut App) -> SettingRow {
         let store = self.ai_tools.chat_key.clone();
         let kept = store.is_kept();
-        let with_key = self.settings.chat_with_key;
         let field = window.use_keyed_state("chat-api-key", cx, |window, cx| {
             TextField::new(window, cx)
                 .placeholder("sk-ant-…")
                 .masked(true)
         });
         let problem = window.use_keyed_state("chat-api-key-problem", cx, |_, _| None::<String>);
-        let mut rows = vec![self.chat_agent_row(kept)];
         let key_row = if kept {
             let remove = {
                 let (store, problem) = (store.clone(), problem.clone());
@@ -355,8 +358,8 @@ impl SettingsPage {
                 }
             };
             SettingRow::new(
-                "API key",
-                format!("Stored in {}.", kept_where()),
+                "Claude API",
+                format!("By Anthropic. Your key is stored in {}.", kept_where()),
                 Button::new("chat-api-key-remove")
                     .label("Remove")
                     .size(ButtonSize::Sm)
@@ -380,8 +383,8 @@ impl SettingsPage {
                 }
             };
             SettingRow::new(
-                "API key",
-                format!("Stored in {}.", kept_where()),
+                "Claude API",
+                "By Anthropic. Chat with your API key, billed to your API account.",
                 div()
                     .flex()
                     .items_center()
@@ -413,112 +416,76 @@ impl SettingsPage {
             )
             .tall()
         };
-        rows.push(key_row.problem(problem.read(cx).clone()));
-        if kept || with_key {
-            let chosen = self.settings.chat_model.as_deref().unwrap_or(DEFAULT_MODEL);
-            let selected = MODELS.iter().position(|(id, _)| *id == chosen).unwrap_or(0);
-            let (settings, on_intent) = (self.settings.clone(), self.on_intent.clone());
-            let select = MODELS
-                .iter()
-                .fold(
-                    Select::new("chat-model", selected, px(SELECT_WIDTH)),
-                    |select, (_, name)| select.option(*name),
-                )
-                .on_change(move |choice, window, cx| {
-                    let mut changed = settings.clone();
-                    changed.chat_model = MODELS
-                        .get(choice)
-                        .filter(|(id, _)| *id != DEFAULT_MODEL)
-                        .map(|(id, _)| id.to_string());
-                    on_intent(Intent::ChangeSettings(changed), window, cx);
-                });
-            rows.push(SettingRow::new("Model", "Used with your API key.", select));
-        }
-        rows
+        key_row
+            .glyph(AgentKind::ClaudeCode.logo())
+            .problem(problem.read(cx).clone())
     }
 
-    /// The coding agent the chat runs: the first installed, or the one the
-    /// user chose, with what to do when it isn't installed.
-    /// What new chats go to: Automatic, an agent, or the Claude API with
-    /// the key, one choice for all of them.
-    fn chat_agent_row(&self, key_kept: bool) -> SettingRow {
-        let agents = &self.ai_tools.chat_agents;
-        let with_key = self.settings.chat_with_key;
-        let chosen = self.settings.chat_agent.as_deref().and_then(AgentKind::of);
-        let api = agents.len() + 1;
-        let selected = if with_key {
-            api
+    /// What new chats go to, among what is set up: the agents installed,
+    /// and the Claude API once its key is saved. With no choice, or one no
+    /// longer set up, the first set up.
+    fn chat_agent_row(&self) -> SettingRow {
+        let mut ways: Vec<Way> = self
+            .ai_tools
+            .chat_agents
+            .iter()
+            .filter(|(_, installed)| *installed)
+            .map(|(kind, _)| Way::Agent(*kind))
+            .collect();
+        if self.ai_tools.chat_key.is_kept() {
+            ways.push(Way::ApiKey);
+        }
+        let default = if self.settings.chat_with_key {
+            Some(Way::ApiKey)
         } else {
-            chosen
-                .and_then(|chosen| agents.iter().position(|(kind, _)| *kind == chosen))
-                .map_or(0, |at| at + 1)
+            self.settings
+                .chat_agent
+                .as_deref()
+                .and_then(AgentKind::of)
+                .map(Way::Agent)
         };
-        let first = agents.iter().find(|(_, installed)| *installed);
-        let automatic = match first {
-            Some((kind, _)) => format!("Automatic ({})", kind.name()),
-            None if key_kept => "Automatic (Claude API)".to_string(),
-            None => "Automatic".to_string(),
+        let Some(current) = way_among(None, default, &ways) else {
+            return SettingRow::new(
+                "Default agent",
+                "Install an agent or add an API key above.",
+                div(),
+            );
         };
+        let selected = ways.iter().position(|way| *way == current).unwrap_or(0);
         let (settings, on_intent) = (self.settings.clone(), self.on_intent.clone());
-        let ids: Vec<AgentKind> = agents.iter().map(|(kind, _)| *kind).collect();
-        let select = agents
+        let select = ways
             .iter()
             .fold(
-                Select::new("chat-agent", selected, px(SELECT_WIDTH)).option(automatic),
-                |select, (kind, installed)| {
-                    select.option(if *installed {
-                        kind.name().to_string()
-                    } else {
-                        format!("{} (not installed)", kind.name())
-                    })
-                },
+                Select::new("chat-agent", selected, px(SELECT_WIDTH)),
+                |select, way| select.option(way.name()),
             )
-            .option(if key_kept {
-                "Claude API".to_string()
-            } else {
-                "Claude API (no key)".to_string()
-            })
-            .on_change(move |choice, window, cx| {
-                let mut changed = settings.clone();
-                changed.chat_with_key = choice == api;
-                changed.chat_agent = choice
-                    .checked_sub(1)
-                    .and_then(|at| ids.get(at))
-                    .map(|kind| kind.id().to_string());
-                on_intent(Intent::ChangeSettings(changed), window, cx);
+            .on_change({
+                let ways = ways.clone();
+                move |choice, window, cx| {
+                    let Some(way) = ways.get(choice) else {
+                        return;
+                    };
+                    let mut changed = settings.clone();
+                    match way {
+                        Way::Agent(kind) => {
+                            changed.chat_with_key = false;
+                            changed.chat_agent = Some(kind.id().to_string());
+                        }
+                        Way::ApiKey => changed.chat_with_key = true,
+                    }
+                    on_intent(Intent::ChangeSettings(changed), window, cx);
+                }
             });
-        let running = chosen.or(first.map(|(kind, _)| *kind));
-        let installed = |kind: AgentKind| {
-            agents
-                .iter()
-                .any(|(of, installed)| *of == kind && *installed)
-        };
-        let description = match running {
-            _ if with_key && key_kept => {
-                "New chats use the Anthropic API with your key, billed to your API account."
-                    .to_string()
+        let description = match current {
+            Way::ApiKey => {
+                "New chats use the Anthropic API, billed to your API account.".to_string()
             }
-            _ if with_key => "Save an API key below.".to_string(),
-            Some(kind) if installed(kind) => format!(
+            Way::Agent(kind) => format!(
                 "New chats use {}. What you send goes to its maker.",
                 kind.name()
             ),
-            Some(kind) => kind.setup_steps().to_string(),
-            None if key_kept => {
-                "New chats use the Anthropic API with your key, billed to your API account."
-                    .to_string()
-            }
-            None => "Install an agent above, or add an API key below.".to_string(),
         };
-        SettingRow::new(
-            "Default agent",
-            description,
-            div()
-                .flex()
-                .items_center()
-                .gap(px(tokens::SPACE_2))
-                .child(select),
-        )
+        SettingRow::new("Default agent", description, select)
     }
 
     /// The prompts saved from the chat, each named anew or deleted here.

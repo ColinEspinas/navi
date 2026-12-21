@@ -206,14 +206,15 @@ someone can sign in.
 
 - **Settings → Agents** gathers the chat, its saved prompts, the helpers
   and the browser's control by outside tools, all once in **General**.
-- **Settings → Agents → Chat → Default agent** lists every agent known,
-  marked "(not installed)" when it isn't found. **Automatic** is the
-  default: Claude first, then the others in the table's order.
-  Someone who has Claude Code sees no change.
-- A chosen agent that isn't installed is never replaced by another. Its
-  data goes where the user said, or nowhere. The row, and the chat's empty
-  state, give that agent's setup steps (install it, then sign in once in a
-  terminal) and an **Install** link to its page.
+- **Settings → Agents → Agents** sets every provider up: each agent
+  (install, sign in, remove) and the **Claude API** (its key, saved or
+  removed). **Settings → Agents → Chat → Default agent** lists only what is
+  set up, as the chat does. Without a choice, or when the one chosen is no
+  longer set up, new chats use the first set up: Claude first, then the
+  others in the table's order, then the Claude API. The user decided
+  (2026-12-21) against an "Automatic" choice and against listing what
+  isn't set up: the earlier rule that a chosen agent missing is never
+  replaced gave way to it.
 - **The chat knows only what is set up**: the agents installed, and the
   API key when one is kept. Setting up (installing, the key) is the
   settings' job; a chat with nothing set up says so and opens them.
@@ -259,10 +260,8 @@ someone can sign in.
 - The API key, its model and the saved prompts don't change.
 - **The helpers** (tab titles, download names, summaries) have an agent of
   their own, apart from the chat's, which can change from chat to chat:
-  **Settings → Agents → Helpers → Agent**, Automatic (the first agent
-  installed, or the key without one), an agent, or the API key. Decided by
-  the user on 2026-12-21. A chosen agent that isn't installed is never
-  replaced by another: the card says how to set it up.
+  **Settings → Agents → Helpers → Agent**, among what is set up, the
+  first set up without a choice. Decided by the user on 2026-12-21.
   Each question is one short ACP session (`chat::agents::ask`), in an empty
   folder of its own, with no MCP server and no token. Every tool the agent
   asks for is refused, so it can only answer. It ends after 90 seconds at
@@ -276,8 +275,7 @@ someone can sign in.
 ## Migration
 
 There is nothing to migrate in a profile. `chat_agent` is new and absent,
-which means Automatic, which means Claude Code where it is installed, as
-before. In the code:
+which means the first set up, Claude where it is installed, as before. In the code:
 
 - `chat::claude_code` is gone. Its process became `agents::process`
   (`Runner`, `Process`, `Launch`), and the instructions moved to

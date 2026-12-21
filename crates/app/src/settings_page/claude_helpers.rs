@@ -11,7 +11,7 @@ use crate::{
 };
 use browser_core::settings::{ClaudeHelpers, HELPERS_WITH_KEY};
 use fndn::{Select, Switch};
-use gpui::{AnyElement, IntoElement as _, px};
+use gpui::{AnyElement, IntoElement as _, ParentElement as _, div, px};
 
 impl SettingsPage {
     pub(super) fn claude_helpers_card(&self) -> AnyElement {
@@ -36,55 +36,42 @@ impl SettingsPage {
         let way = model::way(choice, key_kept, installed);
         // Turned on with no way to a model, they do nothing: the card says
         // so where the switches are.
-        let problem = (any_on && way.is_none()).then(|| match choice {
-            Some(HELPERS_WITH_KEY) => "Add an API key in Chat above.".to_string(),
-            Some(id) => AgentKind::of(id).map_or_else(
-                || "Install an agent or add an API key above.".to_string(),
-                |kind| kind.setup_steps().to_string(),
-            ),
-            None => "Install an agent or add an API key above.".to_string(),
-        });
-        let automatic = match model::way(None, key_kept, installed) {
-            Some(Way::Agent(kind)) => format!("Automatic ({})", kind.name()),
-            Some(Way::ApiKey) => "Automatic (API key)".to_string(),
-            None => "Automatic".to_string(),
-        };
-        let selected = match choice {
-            None => 0,
-            Some(HELPERS_WITH_KEY) => AgentKind::ALL.len() + 1,
-            Some(id) => AgentKind::ALL
-                .iter()
-                .position(|kind| kind.id() == id)
-                .map_or(0, |at| at + 1),
-        };
-        let select = AgentKind::ALL
+        let problem =
+            (any_on && way.is_none()).then_some("Install an agent or add an API key above.");
+        // Only what is set up is offered.
+        let mut ways: Vec<Way> = AgentKind::ALL
             .into_iter()
-            .fold(
-                Select::new("helpers-agent", selected, px(SELECT_WIDTH)).option(automatic),
-                |select, kind| {
-                    select.option(if installed(kind) {
-                        kind.name().to_string()
-                    } else {
-                        format!("{} (not installed)", kind.name())
-                    })
-                },
-            )
-            .option("API key")
-            .on_change({
-                let (settings, on_intent) = (self.settings.clone(), self.on_intent.clone());
-                move |choice, window, cx| {
-                    let mut changed = settings.clone();
-                    changed.helpers_agent = match choice {
-                        0 => None,
-                        at => Some(
-                            AgentKind::ALL
-                                .get(at - 1)
-                                .map_or(HELPERS_WITH_KEY.to_string(), |kind| kind.id().to_string()),
-                        ),
-                    };
-                    on_intent(Intent::ChangeSettings(changed), window, cx);
-                }
-            });
+            .filter(|kind| installed(*kind))
+            .map(Way::Agent)
+            .collect();
+        if key_kept {
+            ways.push(Way::ApiKey);
+        }
+        let selected = way
+            .and_then(|way| ways.iter().position(|of| *of == way))
+            .unwrap_or(0);
+        let select = (!ways.is_empty()).then(|| {
+            let (settings, on_intent) = (self.settings.clone(), self.on_intent.clone());
+            ways.iter()
+                .fold(
+                    Select::new("helpers-agent", selected, px(SELECT_WIDTH)),
+                    |select, way| select.option(way.name()),
+                )
+                .on_change({
+                    let ways = ways.clone();
+                    move |choice, window, cx| {
+                        let Some(way) = ways.get(choice) else {
+                            return;
+                        };
+                        let mut changed = settings.clone();
+                        changed.helpers_agent = Some(match way {
+                            Way::Agent(kind) => kind.id().to_string(),
+                            Way::ApiKey => HELPERS_WITH_KEY.to_string(),
+                        });
+                        on_intent(Intent::ChangeSettings(changed), window, cx);
+                    }
+                })
+        });
         // They answer in the background, often: a quick way serves them
         // best, and the key starts no program.
         let asks = match way {
@@ -92,11 +79,13 @@ impl SettingsPage {
                 "Questions go to {}, with no tools. Pick a fast one: an API key with Claude Haiku is fastest.",
                 kind.name()
             ),
-            Some(Way::ApiKey) => "Questions go to Claude Haiku, the fastest.".to_string(),
+            Some(Way::ApiKey) => {
+                "Questions go to the Claude API, on Claude Haiku: the fastest.".to_string()
+            }
             None => "Pick a fast one: an API key with Claude Haiku is fastest.".to_string(),
         };
         let rows = vec![
-            SettingRow::new("Agent", asks, select),
+            SettingRow::new("Agent", asks, div().children(select)),
             SettingRow::new(
                 "Tidy tab titles",
                 "Shortens long tab titles. Sends titles and sites.",

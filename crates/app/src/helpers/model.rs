@@ -37,10 +37,9 @@ pub trait Model {
 
 /// The way the helpers go, by what the user chose for them (`choice`, as
 /// [`Settings::helpers_agent`] holds it), whether the key is kept, and
-/// whether an agent is installed: the agent chosen, when it is installed,
-/// never another in its place; the key, when it was chosen and is kept;
-/// without a choice, the first agent installed, or the key. `None` when
-/// none of these is there.
+/// whether an agent is installed: the one chosen while it is set up, or
+/// else the first agent installed, then the key. `None` when nothing is
+/// set up.
 ///
 /// [`Settings::helpers_agent`]: browser_core::settings::Settings::helpers_agent
 pub fn way(
@@ -48,17 +47,20 @@ pub fn way(
     key_kept: bool,
     mut installed: impl FnMut(AgentKind) -> bool,
 ) -> Option<Way> {
-    match choice {
+    let chosen = match choice {
         Some(HELPERS_WITH_KEY) => key_kept.then_some(Way::ApiKey),
         Some(id) => AgentKind::of(id)
             .filter(|kind| installed(*kind))
             .map(Way::Agent),
-        None => AgentKind::ALL
+        None => None,
+    };
+    chosen.or_else(|| {
+        AgentKind::ALL
             .into_iter()
             .find(|kind| installed(*kind))
             .map(Way::Agent)
-            .or(key_kept.then_some(Way::ApiKey)),
-    }
+            .or(key_kept.then_some(Way::ApiKey))
+    })
 }
 
 /// The way to a model the helpers take now: `None` when there is none.
@@ -256,17 +258,22 @@ mod tests {
         );
         assert_eq!(way(None, true, only(&[])), Some(Way::ApiKey));
         assert_eq!(way(None, false, only(&[])), None);
-        // An agent chosen is the one, and never another in its place.
+        // The one chosen while it is set up; else the first that is.
         assert_eq!(
             way(Some("cursor"), true, only(both)),
             Some(Way::Agent(AgentKind::Cursor))
         );
-        assert_eq!(way(Some("codex"), true, only(both)), None);
-        // The key, when chosen, even with agents installed; none unkept.
+        assert_eq!(
+            way(Some("codex"), true, only(both)),
+            Some(Way::Agent(AgentKind::Gemini))
+        );
         assert_eq!(
             way(Some(HELPERS_WITH_KEY), true, only(both)),
             Some(Way::ApiKey)
         );
-        assert_eq!(way(Some(HELPERS_WITH_KEY), false, only(both)), None);
+        assert_eq!(
+            way(Some(HELPERS_WITH_KEY), false, only(both)),
+            Some(Way::Agent(AgentKind::Gemini))
+        );
     }
 }

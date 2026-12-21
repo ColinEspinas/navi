@@ -76,10 +76,10 @@ before running, and the menu switches between them or closes one. When an
 agent isn't signed in, **Sign in** opens its sign-in page in your browser
 (opencode and Gemini CLI ask a question first, in a terminal window), and the
 chat starts the agent again once you're signed in.
-The agents: Claude (Claude Code), Gemini CLI, Cursor, opencode or Codex. **Automatic**
-runs the first one installed, Claude Code first. A chosen agent that isn't
-installed is never replaced by another: the row and the panel say how to
-install it and sign in. Every agent is spoken to through the Agent Client
+The agents: Claude (Claude Code), Gemini CLI, Cursor, opencode or Codex.
+**Default agent** lists only those set up, and the Claude API once its key
+is saved. Without a choice, or when the one chosen is removed, new chats use
+the first set up, in that order. Every agent is spoken to through the Agent Client
 Protocol. Claude Code and Codex speak it through their adapters, programs
 of their own. **Settings → Agents → Agents** installs any of them in one
 click, from the registry of ACP agents, into the browser's own folder:
@@ -127,12 +127,11 @@ To try the API key on a cheaper model, start the browser with
 ### With an API key
 
 Without Claude Code, or if you'd rather be billed on an API account, open
-**Settings → Agents → Chat**, paste a key from the
-[Claude Console](https://platform.claude.com/) under **API key** and
-select **Save**. Pick **Claude API** in **Default agent** to use it even
-where an agent is installed; **Automatic** uses it only when none is.
-**Model** picks Claude Sonnet 5.5 (the default),
-Opus 5.5 or Haiku 5.5.
+**Settings → Agents**, paste a key in the **Claude API** row (**Get a key**
+opens the Claude Console) and select **Save**. The Claude API then shows in
+**Default agent** and in the chat's agent menu, like an agent. The chat's
+model menu picks Claude Sonnet 5.5 (the default), Opus 5.5 or Haiku 5.5,
+and its effort menu low, medium or high.
 
 - The key is kept by the system: Windows Credential Manager (entry
   "Navi Claude API key"), or the keychain on macOS. It is never written to
