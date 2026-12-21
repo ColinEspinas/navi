@@ -1,5 +1,5 @@
 //! The downloads with room to look through them: the page at
-//! `about:downloads`, which "Downloads" (`Ctrl+J`) and "See all downloads"
+//! `about:downloads`, which "Downloads" (`Ctrl+J`, `⇧⌘J` on a Mac) and "See all downloads"
 //! in the card open. It draws the list of [`crate::downloads_list`], as the
 //! card under the downloads button does: one list, the same rows, buttons
 //! and highlight wherever it is. The page has it in a card under its

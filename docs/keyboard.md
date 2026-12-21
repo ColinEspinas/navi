@@ -50,7 +50,7 @@ or took away stays theirs when the defaults move.
 | Developer tools | `F12`, `Ctrl+Shift+I` | `⌥⌘I` | Chrome |
 | View page source | `Ctrl+U` | `⌥⌘U` | Chrome |
 | History | `Ctrl+H` | `⌘Y` | Arc |
-| Downloads | `Ctrl+J` | `⇧⌘J` | Chrome |
+| Downloads | `Ctrl+J` | `⇧⌘J` | Arc, Chrome |
 | Clear browsing data | `Ctrl+Shift+Delete` | `⇧⌘Backspace` | Chrome |
 | Settings | `Ctrl+,` | `⌘,` | Arc |
 | Fill password | `Ctrl+Shift+L` | `⇧⌘L` | ours |

@@ -1047,7 +1047,7 @@ and Navi's own is used.
 - The list of downloads is one list, shown two ways, with the same rows:
   in a card that drops from the button beside the address, which shows how
   far the files have come; and on a page of its own (`about:downloads`,
-  "Downloads", `Ctrl+J`, `⌥⌘L` on a Mac, as in Chrome and Safari; "See all
+  "Downloads", `Ctrl+J`, `⇧⌘J` on a Mac, as in Arc and Chrome; "See all
   downloads" in the card). Each row has the file's kind on a tile, its
   name, a bar while it comes, and the size and the time left, or how it
   ended, and the site it came from; the row opens the file with the
