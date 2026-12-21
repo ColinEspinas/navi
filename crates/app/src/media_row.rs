@@ -89,6 +89,11 @@ const EDGE_INSET: f32 = 6.;
 const EDGES: usize = 2;
 /// The gap between the cards of the deck fanned out.
 const FAN_GAP: f32 = 6.;
+/// The names of a card's buttons, each kept whatever it shows, which the
+/// keys go to.
+const PLAY: &str = "media-row-play";
+const MUTE: &str = "media-row-mute";
+const BUTTONS: [&str; 2] = [PLAY, MUTE];
 /// How long the pointer rests on the deck before it fans out: crossing it
 /// on the way to the spaces does not.
 const FAN_REST: std::time::Duration = std::time::Duration::from_millis(150);
@@ -133,6 +138,17 @@ pub fn foot(
     // there does not go behind the others under the pointer. A card that
     // comes meanwhile goes to the back, and one that goes leaves its place.
     let (held, on_hold) = motion::hover("media-deck-hold", window, cx);
+    // The keys on a button of the deck fan it out as resting on it does,
+    // and hold its order as the pointer does, for as long as they are
+    // there, whatever the pointer does meanwhile. They reach the front's
+    // buttons first; fanned, those of the cards over it, above them in
+    // the order the keys go.
+    let keyed = rows.iter().any(|row| {
+        BUTTONS
+            .iter()
+            .any(|name| focus::handle(&row.face.key(name), true, window, cx).is_focused(window))
+    });
+    let held = if keyed { 1. } else { held };
     let order = window.use_keyed_state("media-deck-order", cx, |_, _| Vec::<TabId>::new());
     let tabs: Vec<TabId> = rows.iter().map(|row| row.face.id).collect();
     let order = order.update(cx, |order, _| {
@@ -172,8 +188,13 @@ pub fn foot(
     );
     let fan = motion::follow(
         "media-deck-fanned",
-        if fanning > 0. && count > 1 { 1. } else { 0. },
-        Timing::MOVE,
+        if (fanning > 0. || keyed) && count > 1 {
+            1.
+        } else {
+            0.
+        },
+        // What the keys do is there at once.
+        Timing::MOVE.unless(window.last_input_was_keyboard()),
         window,
         cx,
     );
@@ -325,26 +346,33 @@ fn draw(
                 on_intent(intent.clone(), window, cx);
             })
     };
+    // The buttons' places in the order of the keys are kept here and not
+    // by the buttons, under the same names the deck looks for them by:
+    // see [`BUTTONS`].
+    let play_keys = focus::handle(&row.face.key(PLAY), reachable, window, cx);
     // Playing and pausing is what the row is for: its button is in ink.
-    let play = row.can_play.then(|| match row.playing {
-        true => button(
-            "media-row-play",
-            IconName::Pause,
-            "Pause",
-            Intent::ControlMedia(tab, MediaControl::Pause),
-        ),
-        false => button(
-            "media-row-play",
-            IconName::Play,
-            "Play",
-            Intent::ControlMedia(tab, MediaControl::Play),
-        ),
+    let play = row.can_play.then(|| {
+        match row.playing {
+            true => button(
+                PLAY,
+                IconName::Pause,
+                "Pause",
+                Intent::ControlMedia(tab, MediaControl::Pause),
+            ),
+            false => button(
+                PLAY,
+                IconName::Play,
+                "Play",
+                Intent::ControlMedia(tab, MediaControl::Play),
+            ),
+        }
+        .keys(&play_keys)
     });
     // Muting is done now and then: the mute button keeps out of the way
     // until the pointer comes over the card or the keys come to it, and
     // leaves its room to the title meanwhile. A muted tab keeps it, in ink:
     // a switch that is on, which says so without the pointer.
-    let mute_id = row.face.key("media-row-mute");
+    let mute_id = row.face.key(MUTE);
     let mute_keys = focus::handle(&mute_id, reachable, window, cx);
     let kept = motion::follow(
         row.face.key("media-row-mute-kept"),
@@ -359,13 +387,13 @@ fn draw(
     };
     let mute = match row.muted {
         true => button(
-            "media-row-mute",
+            MUTE,
             IconName::SpeakerSlash,
             "Unmute tab",
             Intent::ToggleMuted(tab),
         ),
         false => button(
-            "media-row-mute",
+            MUTE,
             IconName::SpeakerHigh,
             "Mute tab",
             Intent::ToggleMuted(tab),
@@ -529,6 +557,14 @@ fn draw(
         .cursor_pointer()
         .active(|row| row.bg(colors.inset))
         .on_hover(on_hover)
+        // Enter and Space press the button that has the keys, and reach
+        // nothing around the card: the sidebar's rows have keys of their
+        // own.
+        .on_key_down(|event, _, cx| {
+            if focus::presses(event) {
+                cx.stop_propagation();
+            }
+        })
         .children(tell)
         .child(
             div()
