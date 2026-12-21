@@ -4,6 +4,9 @@
 //! `<profile folder>.<service>`; their keychain on macOS, a generic
 //! password of the service and the profile's folder. Nothing here writes a
 //! key. See [`browser_core::passwords::legacy`].
+//!
+//! A profile for trying never asks the system: see [`crate::kept_for_trying`].
+//! Its logins of older versions, if it has any, stay where they are.
 
 use browser_core::passwords::legacy::{SERVICE, SERVICE_FOR_TRYING};
 use std::path::Path;
@@ -14,6 +17,8 @@ pub struct OldKey {
     service: &'static str,
     /// The profile, by its folder: each profile had a key of its own.
     account: String,
+    /// The profile is one for trying: the system is not asked.
+    for_trying: bool,
 }
 
 impl OldKey {
@@ -25,18 +30,22 @@ impl OldKey {
                 SERVICE
             },
             account: profile.display().to_string(),
+            for_trying,
         }
     }
 
     /// The key, as the system keeps it: `None` when it keeps none, or
     /// cannot be asked.
     pub fn read(&self) -> Option<Zeroizing<String>> {
+        if self.for_trying {
+            return None;
+        }
         platform::read(self.service, &self.account)
     }
 
     /// Deletes the key. `true` once the system keeps none.
     pub fn delete(&self) -> bool {
-        platform::delete(self.service, &self.account)
+        self.for_trying || platform::delete(self.service, &self.account)
     }
 }
 

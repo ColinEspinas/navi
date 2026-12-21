@@ -103,7 +103,8 @@ Opus 5.5 or Haiku 5.5.
 
 - The key is kept by the system: Windows Credential Manager (entry
   "Navi Claude API key"), or the keychain on macOS. It is never written to
-  the profile's files or to the log. **Remove** deletes it.
+  the profile's files or to the log. **Remove** deletes it. A profile for
+  trying (`BROWSER_PROFILE`) keeps it in its own `keys` folder instead.
 - The browser sends the conversation to `api.anthropic.com` itself,
   through its own network stack (the system's proxy, none of your
   cookies), and streams the answer into the panel.
