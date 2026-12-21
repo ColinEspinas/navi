@@ -79,9 +79,13 @@ runs the first one installed, Claude Code first. A chosen agent that isn't
 installed is never replaced by another: the row and the panel say how to
 install it and sign in. Every agent is spoken to through the Agent Client
 Protocol. Claude Code and Codex speak it through their adapters, programs
-of their own: install `claude-agent-acp` (`npm install -g
-@agentclientprotocol/claude-agent-acp`, or the archive of its GitHub
-release) or `codex-acp` beside them. Agents keep their own tools (shell,
+of their own. **Settings → Agents → Agents** installs any of them in one
+click, from the registry of ACP agents, into the browser's own folder:
+Claude (its adapter, with Claude Code), Cursor and opencode as downloads,
+Gemini CLI and Codex with npm, which needs Node.js. Each row says how the
+agent stands, and has **Sign in**, which runs the agent's sign-in in a
+terminal window, and **Remove** for what the browser installed. Agents you
+installed yourself are found too. Agents keep their own tools (shell,
 file edits), which ask in the chat before they run, with **Allow**,
 **Always allow** and **Deny**. The browser's tools run without asking.
 

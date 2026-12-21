@@ -127,13 +127,29 @@ request.
   lines. So `chat::agents::acp` is the same: about 450 lines, lenient
   about what it doesn't know. The SDK becomes worth it if the chat ever
   serves `fs/*` or `terminal/*`, or speaks version 2.
-- **Installing agents from the ACP registry**
+- **Installing agents from the ACP registry (chosen, 2026-12-21)**
   (`cdn.agentclientprotocol.com/registry/v1/latest/registry.json`: id,
-  icon, and per-platform binaries with SHA-256 or an `npx`/`uvx` package).
-  It would let the chat offer "Install" in one click. Left for later. It
-  means downloading and running programs, and choosing whose binaries to
-  trust. The first slice finds what the user installed, and links to each
-  agent's own install page.
+  version, and per platform an archive with its program, `args` and
+  usually a SHA-256, or an `npx` package). A normal user doesn't install
+  an adapter from GitHub in a terminal, so **Settings → Agents → Agents**
+  has **Install** for each (`chat::agents::registry`,
+  `chat::agents::install`):
+  - Claude (`claude-acp`, its adapter with its own Claude CLI, about
+    180 MB), Cursor (`cursor`) and opencode (`opencode`) are archives:
+    downloaded through the engine's network stack, so the system's proxy
+    and certificates apply, checked against the registry's SHA-256, and
+    unpacked into the browser's own `agents` folder (the profile's, for a
+    profile for trying), never into the system's. A name that leads out
+    of the folder, or a link that does, refuses the whole archive. Files
+    written by the browser carry no quarantine attribute on macOS.
+  - Cursor's entry has no checksum. Its archive is taken on HTTPS from
+    `downloads.cursor.com` alone, as Cursor's own installer does.
+  - Gemini CLI and Codex's adapter are npm packages only: installed with
+    the user's `npm` (`npm install --prefix …`, no shell), which needs
+    Node.js; without it the row says so.
+  - Each agent keeps a manifest of its version, program and arguments.
+    `AgentKind::find` looks there before the user's own installs, and the
+    program runs with the registry's arguments. **Remove** deletes it.
 - **Serving the tools over the ACP connection itself** (MCP-over-ACP, an
   unstable draft: `{"type":"acp"}` in `mcpServers`, then `mcp/message`
   requests on the same pipe). There would be no `navi mcp` subprocess and
@@ -325,8 +341,6 @@ message was sent to any agent: that needs an account.
 
 ## Questions for the user
 
-- Should the chat install agents itself from the ACP registry (and Claude
-  Code's adapter with it), or keep linking to their pages?
 - The browser's own tools run without asking when the agent names them by
   the browser's server, as Claude Code's did. Keep that, or ask for each
   until **Always allow**?
