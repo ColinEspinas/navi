@@ -42,8 +42,20 @@ pub const DEFAULT_MODEL: &str = "claude-sonnet-5-5";
 /// The most an answer may be, in tokens. Streaming, it is no reason for a
 /// request to time out.
 const MAX_TOKENS: u32 = 64_000;
-/// How hard the model thinks: the level for several steps with tools.
-const EFFORT: &str = "medium";
+/// How hard the model thinks, by id and name: the user picks one in the
+/// chat.
+pub const EFFORTS: &[(&str, &str)] = &[("low", "Low"), ("medium", "Medium"), ("high", "High")];
+/// The level for several steps with tools, unless the user picks another.
+pub const DEFAULT_EFFORT: &str = "medium";
+
+/// The effort the chat asks for: the one chosen, when it is one of the
+/// [`EFFORTS`], or the default.
+pub fn effort(chosen: Option<&str>) -> &'static str {
+    EFFORTS
+        .iter()
+        .find(|(id, _)| Some(*id) == chosen)
+        .map_or(DEFAULT_EFFORT, |(id, _)| id)
+}
 /// The beta of the server's fallback when a model declines a request.
 const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
 /// The most of an answer's body kept to say why it failed, in bytes.
@@ -511,7 +523,7 @@ impl Conversation {
     }
 
     /// The request that goes on with the conversation, with `key`.
-    pub fn request(&self, model: &str, key: &str) -> HttpRequest {
+    pub fn request(&self, model: &str, effort: &str, key: &str) -> HttpRequest {
         let mut body = json!({
             "model": model,
             "max_tokens": MAX_TOKENS,
@@ -525,7 +537,7 @@ impl Conversation {
                 "cache_control": { "type": "ephemeral" },
             }],
             "tools": tools(),
-            "output_config": { "effort": EFFORT },
+            "output_config": { "effort": effort },
             "messages": self.messages,
         });
         let mut headers = vec![
@@ -743,6 +755,7 @@ pub async fn ask_once(
 pub async fn turn(
     conversation: &RefCell<Conversation>,
     model: &str,
+    effort: &str,
     key: &str,
     transport: &mut impl Transport,
     tools: &mut impl Tools,
@@ -757,7 +770,7 @@ pub async fn turn(
         });
     };
     loop {
-        let request = conversation.borrow().request(model, key);
+        let request = conversation.borrow().request(model, effort, key);
         let mut pieces = transport.send(request);
         let mut sse = Sse::default();
         let mut reply = Reply::default();
@@ -1046,7 +1059,7 @@ mod tests {
     fn the_request_caches_the_tools_and_the_prompt_and_keeps_the_key_out_of_the_body() {
         let mut conversation = Conversation::default();
         conversation.ask("Summarize this page");
-        let request = conversation.request("claude-sonnet-5-5", "sk-test");
+        let request = conversation.request("claude-sonnet-5-5", DEFAULT_EFFORT, "sk-test");
         let body: Value = serde_json::from_slice(&request.body).expect("JSON");
         assert_eq!(body["model"], "claude-sonnet-5-5");
         assert_eq!(body["stream"], true);
@@ -1086,12 +1099,17 @@ mod tests {
         assert_eq!(header("anthropic-beta"), Some(FALLBACK_BETA));
         // The same conversation asks the same way: nothing in it moves.
         assert_eq!(
-            conversation.request("claude-sonnet-5-5", "sk-test").body,
+            conversation
+                .request("claude-sonnet-5-5", DEFAULT_EFFORT, "sk-test")
+                .body,
             request.body
         );
         // Haiku has no fallback.
-        let request = conversation.request("claude-haiku-5-5", "k");
+        let request = conversation.request("claude-haiku-5-5", "low", "k");
         let body: Value = serde_json::from_slice(&request.body).expect("JSON");
+        assert_eq!(body["output_config"]["effort"], "low");
+        assert_eq!(effort(Some("high")), "high");
+        assert_eq!(effort(Some("max")), DEFAULT_EFFORT);
         assert!(body.get("fallbacks").is_none());
         assert!(
             request
@@ -1219,6 +1237,7 @@ mod tests {
         futures::executor::block_on(turn(
             &conversation,
             "claude-sonnet-5-5",
+            DEFAULT_EFFORT,
             "sk",
             &mut transport,
             &mut tools,
@@ -1314,6 +1333,7 @@ mod tests {
         futures::executor::block_on(turn(
             &conversation,
             "claude-sonnet-5-5",
+            DEFAULT_EFFORT,
             "bad",
             &mut transport,
             &mut Browser::default(),
@@ -1336,6 +1356,7 @@ mod tests {
         futures::executor::block_on(turn(
             &conversation,
             "claude-sonnet-5-5",
+            DEFAULT_EFFORT,
             "k",
             &mut transport,
             &mut Browser::default(),

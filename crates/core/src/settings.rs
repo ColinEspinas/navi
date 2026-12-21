@@ -154,6 +154,14 @@ pub struct Settings {
     /// where Claude Code is installed. Without Claude Code it uses the key
     /// either way.
     pub chat_with_key: bool,
+    /// What the user chose of each agent's options in the chat, such as
+    /// its model and effort: by the agent's id, then the option's id, the
+    /// value. Applied when the agent offers that value again.
+    pub chat_options:
+        std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+    /// How hard Claude thinks with the key: `low`, `medium` or `high`;
+    /// medium when none.
+    pub chat_effort: Option<String>,
     /// The model the chat asks for with the key, by id: the chat's own
     /// choice when none.
     pub chat_model: Option<String>,
@@ -224,6 +232,8 @@ impl Default for Settings {
             translation: TranslationSettings::default(),
             chat_agent: None,
             helpers_agent: None,
+            chat_options: std::collections::BTreeMap::new(),
+            chat_effort: None,
             chat_with_key: false,
             chat_model: None,
             chat_prompts: Vec::new(),

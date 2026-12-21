@@ -187,7 +187,7 @@ fn said(events: &[Event]) -> Vec<Said> {
         .iter()
         .filter_map(|event| match event {
             Event::Said(said) => Some(said.clone()),
-            Event::Asked(..) => None,
+            _ => None,
         })
         .collect()
 }
@@ -197,7 +197,7 @@ fn question(events: &[Event]) -> (Question, Ask) {
         .iter()
         .find_map(|event| match event {
             Event::Asked(question, ask) => Some((question.clone(), ask.clone())),
-            Event::Said(_) => None,
+            _ => None,
         })
         .expect("a question")
 }
@@ -593,7 +593,7 @@ fn claude_code_goes_through_its_adapter_as_every_agent_does() {
         .iter()
         .filter_map(|event| match event {
             Event::Asked(_, ask) => Some(ask.clone()),
-            Event::Said(_) => None,
+            _ => None,
         })
         .collect();
     assert_eq!(
@@ -644,10 +644,6 @@ fn agents_are_named_in_the_settings_by_their_id() {
         assert!(kind.install_url().starts_with("https://"));
     }
     assert_eq!(AgentKind::of("emacs"), None);
-    // A choice holds even when it isn't installed: the chat says how to set
-    // it up rather than run another.
-    let (kind, _) = chosen(Some("codex")).expect("chosen");
-    assert_eq!(kind, AgentKind::Codex);
 }
 
 #[test]
@@ -764,4 +760,55 @@ fn a_helper_s_question_fails_plainly() {
         Duration::from_secs(5),
     );
     assert_eq!(answered, Err(AgentKind::ClaudeCode.signed_out()));
+}
+
+#[test]
+fn the_model_and_effort_an_agent_offers_are_read_and_set() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let mut acp = acp::Acp::new(AgentKind::ClaudeCode, &setup(folder.path()));
+    acp.open();
+    // Nothing to set before the session is there.
+    assert!(acp.set_option("model", "haiku").is_empty());
+    acp.read(r#"{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":1}}"#);
+    let reading = acp.read(&json!({ "jsonrpc": "2.0", "id": 1, "result": { "sessionId": "s1", "configOptions": [
+        { "id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "default",
+          "options": [{ "value": "default", "name": "Default (Opus)" }, { "value": "haiku", "name": "Haiku" }] },
+        { "id": "effort", "name": "Effort", "category": "thought_level", "type": "select", "currentValue": "medium",
+          "options": [{ "group": "levels", "name": "Levels", "options": [{ "value": "low", "name": "Low" }, { "value": "medium", "name": "Medium" }] }] },
+        { "id": "fast", "name": "Fast", "type": "boolean", "currentValue": false },
+    ] } }).to_string());
+    let Some(Event::Options(options)) = reading.events.first() else {
+        panic!("options: {:?}", reading.events);
+    };
+    assert_eq!(options.len(), 2, "a switch isn't a select");
+    assert_eq!(options[0].category.as_deref(), Some("model"));
+    assert_eq!(options[0].current, "default");
+    assert_eq!(
+        options[1].choices,
+        vec![
+            ("low".into(), "Low".into()),
+            ("medium".into(), "Medium".into())
+        ]
+    );
+    let line: Value = serde_json::from_str(&acp.set_option("model", "haiku")[0]).expect("JSON");
+    assert_eq!(line["method"], "session/set_config_option");
+    assert_eq!(
+        line["params"],
+        json!({ "sessionId": "s1", "configId": "model", "value": "haiku" })
+    );
+    // The answer, and an update the agent sends by itself, give the options
+    // as they stand.
+    let reading = acp.read(&json!({ "jsonrpc": "2.0", "id": line["id"], "result": { "configOptions": [
+        { "id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "haiku",
+          "options": [{ "value": "haiku", "name": "Haiku" }] }] } }).to_string());
+    assert!(matches!(&reading.events[0], Event::Options(options) if options[0].current == "haiku"));
+    let reading = acp.read(
+        &update(json!({ "sessionUpdate": "config_option_update", "configOptions": [] }))
+            .to_string(),
+    );
+    assert_eq!(reading.events, vec![Event::Options(Vec::new())]);
+    // A refusal leaves things as they were.
+    let line: Value = serde_json::from_str(&acp.set_option("model", "nope")[0]).expect("JSON");
+    let reading = acp.read(&json!({ "jsonrpc": "2.0", "id": line["id"], "error": { "code": -32602, "message": "no" } }).to_string());
+    assert_eq!(reading, Reading::default());
 }

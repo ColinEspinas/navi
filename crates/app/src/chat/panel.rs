@@ -12,7 +12,7 @@
 //! the browser (see [`super::api`]).
 
 use super::{
-    agents::{self, AgentKind, Answer, Event, Heard, Question},
+    agents::{self, AgentKind, Answer, ConfigOption, Event, Heard, Question},
     api::{self, Conversation},
     api_http::{self, EngineTransport},
     api_key::ApiKeyStore,
@@ -48,7 +48,6 @@ use serde_json::Value;
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
-    path::PathBuf,
     rc::Rc,
     sync::{Arc, mpsc as sync_mpsc},
     time::Duration,
@@ -71,10 +70,13 @@ const CHIPS_SHOWN: usize = 2;
 const CHIP_NAME: usize = 40;
 /// How far the conversation scrolls before the header draws its rule.
 const RULE_FROM: f32 = 2.;
+/// The most of a chat's first message its title shows, in characters.
+const TITLE_MOST: usize = 48;
 /// The height of a line of the conversation's text.
 const LINE: f32 = 20.;
 
 /// What the chat asks of the window it is in.
+#[derive(Clone, Debug)]
 pub enum ChatEvent {
     /// Open this address in a new tab.
     Open(String),
@@ -87,6 +89,9 @@ pub enum ChatEvent {
     ReturnKeys,
     /// Show the settings, where the API key is kept.
     ShowSettings,
+    /// Start another chat, with this way: picked in a chat that has
+    /// begun, which goes on as it began.
+    NewChat(Way),
 }
 
 /// The tab in view, as the chat may share it.
@@ -121,15 +126,25 @@ pub enum Way {
     ApiKey,
 }
 
-/// How a model is reached: with the API key when the user chose it, or
-/// when no agent is installed; with `agent`, the installed one the user
-/// chose; none when neither is there.
-pub fn way(with_key: bool, key_kept: bool, agent: Option<AgentKind>) -> Option<Way> {
-    match (with_key, key_kept, agent) {
-        (true, true, _) | (false, true, None) => Some(Way::ApiKey),
-        (false, _, Some(agent)) => Some(Way::Agent(agent)),
-        _ => None,
+impl Way {
+    /// What the chat calls it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Way::Agent(kind) => kind.name(),
+            Way::ApiKey => "Claude API",
+        }
     }
+}
+
+/// The way a chat goes: the one picked for it, or the settings' default,
+/// when either is set up, among `available`; or the first set up. The
+/// chat knows only the ways that are set up: the others are the
+/// settings'.
+pub fn way_among(picked: Option<Way>, default: Option<Way>, available: &[Way]) -> Option<Way> {
+    picked
+        .filter(|way| available.contains(way))
+        .or(default.filter(|way| available.contains(way)))
+        .or(available.first().copied())
 }
 
 /// Where the user's answer to a question goes: back to the agent by the
@@ -172,6 +187,10 @@ struct Session {
     agent: agents::Session,
     token: String,
     _hearing: Task<()>,
+    /// The choices the agent offers, such as its model and effort.
+    options: Vec<ConfigOption>,
+    /// The user's earlier choices were given to it.
+    applied: bool,
 }
 
 pub struct Chat {
@@ -192,13 +211,14 @@ pub struct Chat {
     /// How many times something was offered: each time arrives anew.
     offers: u64,
     here: Here,
-    /// The agent the user picked for this chat in its header, in place of
-    /// the settings' default for new chats: the chat's alone.
-    picked: Option<AgentKind>,
-    /// The agent this chat runs, by its id, and where its program is:
-    /// looked for when the choice changes, and again when a conversation
-    /// starts.
-    agent: (Option<String>, Option<(AgentKind, Option<PathBuf>)>),
+    /// The way the user picked for this chat, in place of the settings'
+    /// default for new chats: the chat's alone.
+    picked: Option<Way>,
+    /// The ways set up now: the agents installed, then the key when one
+    /// is kept. Looked for again each time the chat is shown.
+    available: Vec<Way>,
+    /// Why the agent couldn't start, before anything was asked.
+    problem: Option<String>,
     /// The questions put to the user, waiting for their answer, by number.
     asks: HashMap<u64, (Ask, Reply)>,
     asked: u64,
@@ -260,7 +280,8 @@ impl Chat {
             offers: 0,
             here: Here::default(),
             picked: None,
-            agent: (None, agents::chosen(None)),
+            available: Vec::new(),
+            problem: None,
             asks: HashMap::new(),
             asked: 0,
             sending: false,
@@ -290,51 +311,95 @@ impl Chat {
         self.sending || self.transcript.is_running()
     }
 
-    /// The agent this chat runs by the user's choice: the one picked for
-    /// it, or the settings' default, by its id.
-    fn choice(&self, cx: &App) -> Option<String> {
-        self.picked
-            .map(|kind| kind.id().to_string())
-            .or_else(|| self.browser.read(cx).settings().chat_agent.clone())
+    /// Looks again for the ways set up, and starts the chat's agent, so
+    /// that the choices it offers are there before the first message.
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        let mut available: Vec<Way> = agents::installed()
+            .into_iter()
+            .map(|(kind, _)| Way::Agent(kind))
+            .collect();
+        if self.key_store(cx).is_kept() {
+            available.push(Way::ApiKey);
+        }
+        self.available = available;
+        self.warm(cx);
+        cx.notify();
     }
 
-    /// The agent the user chose, or the first installed, and where it is.
-    fn agent(&self, cx: &App) -> Option<(AgentKind, Option<PathBuf>)> {
-        let choice = self.choice(cx);
-        if choice == self.agent.0 {
-            self.agent.1.clone()
+    /// Gives the chat a way of its own, in place of the default.
+    pub fn start_with(&mut self, way: Option<Way>) {
+        self.picked = way;
+    }
+
+    /// The way the settings give new chats.
+    fn default_way(&self, cx: &App) -> Option<Way> {
+        let settings = self.browser.read(cx).settings();
+        if settings.chat_with_key {
+            Some(Way::ApiKey)
         } else {
-            agents::chosen(choice.as_deref())
+            settings
+                .chat_agent
+                .as_deref()
+                .and_then(AgentKind::of)
+                .map(Way::Agent)
         }
     }
 
-    /// Looks for the agent again.
-    fn find_agent(&mut self, cx: &App) {
-        let choice = self.choice(cx);
-        self.agent = (choice.clone(), agents::chosen(choice.as_deref()));
-    }
-
-    /// How the chat reaches a model now: with the API key when the user
-    /// chose it, or when no agent is installed; none when neither is
-    /// there.
-    fn way(&self, cx: &App) -> Option<Way> {
-        let with_key = self.browser.read(cx).settings().chat_with_key;
-        let kept = self.key_store(cx).is_kept();
-        let installed = self
-            .agent(cx)
-            .and_then(|(kind, program)| program.map(|_| kind));
-        way(with_key, kept, installed)
-    }
-
-    /// What the header calls the one the user talks to.
-    fn talking_to(&self, cx: &App) -> &'static str {
+    /// How the chat reaches a model now: the way its conversation began,
+    /// or the one it would begin with; none when nothing is set up.
+    pub fn way(&self, cx: &App) -> Option<Way> {
         if let Some(session) = &self.session {
-            return session.agent.kind().name();
+            return Some(Way::Agent(session.agent.kind()));
         }
-        match self.way(cx) {
-            Some(Way::Agent(kind)) => kind.name(),
-            Some(Way::ApiKey) => "Claude",
-            None => "Chat",
+        if self.api.is_some() {
+            return Some(Way::ApiKey);
+        }
+        way_among(self.picked, self.default_way(cx), &self.available)
+    }
+
+    /// What the chat calls the one the user talks to.
+    pub fn talking_to(&self, cx: &App) -> &'static str {
+        self.way(cx).map_or("Chat", Way::name)
+    }
+
+    /// What the chat is called among the others: its first message.
+    pub fn title(&self) -> String {
+        match self.transcript.turns.first() {
+            Some(turn) => {
+                let asked = turn.asked.split_whitespace().collect::<Vec<_>>().join(" ");
+                if asked.chars().count() > TITLE_MOST {
+                    let cut: String = asked.chars().take(TITLE_MOST).collect();
+                    format!("{}…", cut.trim_end())
+                } else {
+                    asked
+                }
+            }
+            None => "New chat".to_string(),
+        }
+    }
+
+    /// Whether nothing was asked yet.
+    pub fn is_empty(&self) -> bool {
+        self.transcript.turns.is_empty()
+    }
+
+    /// Whether a turn is under way.
+    pub fn is_busy(&self) -> bool {
+        self.busy() || self.stopping
+    }
+
+    /// Whether the conversation is scrolled under the header.
+    pub fn is_scrolled(&self) -> bool {
+        -self.scroll.offset().y > px(RULE_FROM)
+    }
+
+    /// Starts the chat's agent before anything is asked, when it is one.
+    fn warm(&mut self, cx: &mut Context<Self>) {
+        if self.session.is_some() || self.api.is_some() || self.transcript.is_running() {
+            return;
+        }
+        if let Some(Way::Agent(kind)) = self.way(cx) {
+            self.problem = self.start_session(kind, cx).err();
         }
     }
 
@@ -509,26 +574,15 @@ impl Chat {
         if !self.transcript.is_running() {
             return;
         }
-        if self.session.is_none() {
-            self.find_agent(cx);
-        }
-        let way = if let Some(session) = &self.session {
-            Some(Way::Agent(session.agent.kind()))
-        } else if self.api.is_some() {
-            Some(Way::ApiKey)
-        } else {
-            self.way(cx)
-        };
-        match way {
+        self.problem = None;
+        match self.way(cx) {
             Some(Way::Agent(kind)) => self.deliver_to_agent(kind, message, cx),
             Some(Way::ApiKey) => self.deliver_to_api(message, cx),
             None => {
-                let name = self
-                    .agent(cx)
-                    .map_or("a coding agent", |(kind, _)| kind.name());
-                self.transcript.end(TurnState::Failed(format!(
-                    "Install {name} or add an API key to start."
-                )));
+                self.transcript.end(TurnState::Failed(
+                    "No agent is set up. Install one or add an API key in Settings, under Agents."
+                        .into(),
+                ));
                 cx.notify();
             }
         }
@@ -578,6 +632,7 @@ impl Chat {
         };
         let browser = self.browser.read(cx);
         let model = api::model(browser.settings().chat_model.as_deref());
+        let effort = api::effort(browser.settings().chat_effort.as_deref());
         let engine = browser.engine().clone();
         let session = self.api.get_or_insert_with(|| ApiSession {
             conversation: Rc::default(),
@@ -600,6 +655,7 @@ impl Chat {
             api::turn(
                 &conversation,
                 &model,
+                effort,
                 key.as_str(),
                 &mut transport,
                 &mut tools,
@@ -680,6 +736,8 @@ impl Chat {
             agent: running,
             token,
             _hearing: hearing,
+            options: Vec::new(),
+            applied: false,
         });
         Ok(())
     }
@@ -710,6 +768,7 @@ impl Chat {
                 let Some(session) = self.session.as_mut() else {
                     return;
                 };
+                let mut failed_outside = None;
                 for event in session.agent.heard(&line) {
                     let said = match event {
                         Event::Said(said) => said,
@@ -717,7 +776,22 @@ impl Chat {
                             self.ask(ask, Reply::Agent(question), cx);
                             continue;
                         }
+                        Event::Options(options) => {
+                            self.offered_options(options, cx);
+                            continue;
+                        }
                     };
+                    // The agent couldn't start before anything was asked:
+                    // said above the field, and started again with the
+                    // next message.
+                    if let Said::Ended {
+                        failed: true, text, ..
+                    } = &said
+                        && !self.transcript.is_running()
+                    {
+                        failed_outside = Some(text.clone());
+                        continue;
+                    }
                     if let Said::Ended {
                         cost_usd, failed, ..
                     } = &said
@@ -731,6 +805,10 @@ impl Chat {
                     }
                     self.transcript.hear(said);
                 }
+                if let Some(why) = failed_outside {
+                    self.end_session(cx);
+                    self.problem = Some(why);
+                }
             }
             Heard::Ended(errors) => {
                 let name = self
@@ -741,9 +819,14 @@ impl Chat {
                     log::warn!("chat: {name} ended: {errors}");
                 }
                 self.end_session(cx);
-                self.transcript.end(TurnState::Failed(format!(
-                    "{name} stopped. Send a message to start a new conversation."
-                )));
+                if self.transcript.is_running() {
+                    self.transcript.end(TurnState::Failed(format!(
+                        "{name} stopped. Send a message to start a new conversation."
+                    )));
+                } else {
+                    self.problem =
+                        Some(format!("{name} stopped. Send a message to start it again."));
+                }
             }
         }
         cx.notify();
@@ -786,19 +869,6 @@ impl Chat {
                 self.end_session(cx);
             }
         }
-        cx.notify();
-    }
-
-    /// Starts over: the conversation is let go, and the agent with it.
-    fn new_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.end_session(cx);
-        self.transcript = Transcript::default();
-        self.opened.clear();
-        self.sending = false;
-        self.sent += 1;
-        self.share_page = true;
-        self.named.clear();
-        self.take_keys(window, cx);
         cx.notify();
     }
 
@@ -871,13 +941,101 @@ impl Chat {
         self.composer_changed(cx);
     }
 
-    /// The user picks the agent this chat runs, for this chat alone: the
-    /// settings' default for new chats stays. It takes over at the next
-    /// conversation, or this one when none has started.
-    fn choose(&mut self, kind: AgentKind, cx: &mut Context<Self>) {
-        log::info!("chat: this chat's agent is now {}", kind.name());
-        self.picked = Some(kind);
-        self.find_agent(cx);
+    /// The user picks the way this chat goes, for this chat alone: the
+    /// settings' default for new chats stays. A chat that has begun goes
+    /// on as it began: another chat starts with the way picked.
+    fn choose(&mut self, way: Way, cx: &mut Context<Self>) {
+        if self.way(cx) == Some(way) {
+            return;
+        }
+        if !self.transcript.turns.is_empty() {
+            cx.emit(ChatEvent::NewChat(way));
+            return;
+        }
+        log::info!("chat: this chat goes to {} now", way.name());
+        self.end_session(cx);
+        self.picked = Some(way);
+        self.problem = None;
+        self.warm(cx);
+        cx.notify();
+    }
+
+    /// The agent offers its choices: the user's earlier ones are given to
+    /// it the first time, where it still offers them.
+    fn offered_options(&mut self, options: Vec<ConfigOption>, cx: &mut Context<Self>) {
+        let Some(kind) = self.session.as_ref().map(|session| session.agent.kind()) else {
+            return;
+        };
+        let saved = self
+            .browser
+            .read(cx)
+            .settings()
+            .chat_options
+            .get(kind.id())
+            .cloned()
+            .unwrap_or_default();
+        let Some(session) = self.session.as_mut() else {
+            return;
+        };
+        if !session.applied {
+            session.applied = true;
+            for option in &options {
+                if let Some(value) = saved.get(&option.id)
+                    && *value != option.current
+                    && option.choices.iter().any(|(offered, _)| offered == value)
+                    && let Err(error) = session.agent.set_option(&option.id, value)
+                {
+                    log::warn!("chat: {} couldn't be given a choice: {error}", kind.name());
+                }
+            }
+        }
+        session.options = options;
+        cx.notify();
+    }
+
+    /// The user picks `value` for the agent's option `id`: for this chat,
+    /// and the next with this agent.
+    fn choose_option(&mut self, id: String, value: String, cx: &mut Context<Self>) {
+        let Some(session) = self.session.as_mut() else {
+            return;
+        };
+        let kind = session.agent.kind();
+        if let Err(error) = session.agent.set_option(&id, &value) {
+            log::warn!("chat: {} couldn't be given a choice: {error}", kind.name());
+        }
+        // Shown at once: the agent's answer says it again, or puts it back.
+        if let Some(option) = session.options.iter_mut().find(|option| option.id == id) {
+            option.current = value.clone();
+        }
+        self.browser.update(cx, |browser, cx| {
+            let mut changed = browser.settings().clone();
+            changed
+                .chat_options
+                .entry(kind.id().to_string())
+                .or_default()
+                .insert(id, value);
+            browser.change_settings(changed, cx);
+        });
+        cx.notify();
+    }
+
+    /// The user picks the model or the effort the key asks for.
+    fn choose_api(
+        &mut self,
+        model: Option<String>,
+        effort: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.browser.update(cx, |browser, cx| {
+            let mut changed = browser.settings().clone();
+            if let Some(model) = model {
+                changed.chat_model = (model != api::DEFAULT_MODEL).then_some(model);
+            }
+            if let Some(effort) = effort {
+                changed.chat_effort = (effort != api::DEFAULT_EFFORT).then_some(effort);
+            }
+            browser.change_settings(changed, cx);
+        });
         cx.notify();
     }
 
@@ -1683,70 +1841,20 @@ impl Chat {
             .into_any_element()
     }
 
-    /// What says how to set the chat up: the agent the user chose, or
-    /// Claude Code when they chose none, or an API key. fndn's empty state.
-    fn install(&self, cx: &Context<Self>) -> AnyElement {
-        let with_key = self.browser.read(cx).settings().chat_with_key;
-        if with_key {
-            return EmptyState::new("Add your API key")
-                .icon(IconName::Lock)
-                .hint("You chose to chat with an Anthropic API key. Save it in Settings, under Agents.")
-                .action(
-                    Button::new("chat-open-settings")
-                        .label("Open settings")
-                        .icon(IconName::Gear)
-                        .size(ButtonSize::Sm)
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::ShowSettings))),
-                )
-                .into_any_element();
-        }
-        let kind = self
-            .agent(cx)
-            .map_or(AgentKind::ClaudeCode, |(kind, _)| kind);
-        // Another agent that is installed is offered in its place, never
-        // run without the user's say.
-        let other = agents::installed()
-            .into_iter()
-            .map(|(other, _)| other)
-            .find(|other| *other != kind);
-        let actions = div()
-            .flex()
-            .flex_wrap()
-            .justify_center()
-            .gap(px(6.))
-            .child(
-                Button::new("chat-install")
-                    .label(format!("Install {}", kind.name()))
-                    .icon(IconName::ArrowSquareOut)
-                    .variant(ButtonVariant::Primary)
-                    .size(ButtonSize::Sm)
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.emit(ChatEvent::Open(kind.install_url().into()))
-                    })),
-            )
-            .child(
+    /// What the chat shows when nothing is set up: the agents are set up
+    /// in the settings, and the chat knows only those that are.
+    fn set_up(&self, cx: &Context<Self>) -> AnyElement {
+        EmptyState::new("Set up an agent")
+            .icon(IconName::DownloadSimple)
+            .hint("Install Claude, Cursor or another coding agent in Settings, or add an Anthropic API key. The chat uses your own plan.")
+            .action(
                 Button::new("chat-open-settings")
                     .label("Open settings")
                     .icon(IconName::Gear)
+                    .variant(ButtonVariant::Primary)
                     .size(ButtonSize::Sm)
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::ShowSettings))),
             )
-            .children(other.map(|other| {
-                div().w_full().flex().justify_center().child(
-                    Button::new("chat-use-other")
-                        .label(format!("Use {} instead", other.name()))
-                        .variant(ButtonVariant::Ghost)
-                        .size(ButtonSize::Sm)
-                        .on_click(cx.listener(move |chat, _, _, cx| chat.choose(other, cx))),
-                )
-            }));
-        EmptyState::new(format!("Set up {}", kind.name()))
-            .icon(IconName::DownloadSimple)
-            .hint(format!(
-                "{} The chat uses your own plan, or an Anthropic API key from Settings.",
-                kind.setup_steps()
-            ))
-            .action(actions)
             .into_any_element()
     }
 
@@ -1755,7 +1863,7 @@ impl Chat {
     fn starting(&self, cx: &Context<Self>) -> AnyElement {
         let colors = cx.theme().colors();
         if self.way(cx).is_none() {
-            return self.install(cx);
+            return self.set_up(cx);
         }
         // Nothing of a private tab is offered to be sent.
         let private = self
@@ -2036,62 +2144,149 @@ impl Chat {
         )
     }
 
-    /// The agent the chat runs, named in the header: a menu of fndn's
-    /// that picks another for this chat, from its next conversation.
-    fn agent_menu(&self, cx: &Context<Self>) -> AnyElement {
-        let colors = cx.theme().colors();
-        let name = self.talking_to(cx);
-        if self.browser.read(cx).settings().chat_with_key && self.way(cx) == Some(Way::ApiKey) {
-            return div()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .px(px(6.))
-                .child(
-                    Icon::new(IconName::Sparkle)
-                        .size(px(15.))
-                        .color(colors.ink_2),
-                )
-                .child(div().font_weight(FontWeight::MEDIUM).child(name))
-                .into_any_element();
+    /// The way the chat goes, in the field's row: a menu of the agents set
+    /// up, and the key when one is kept, that picks another for this chat.
+    fn way_menu(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let current = self.way(cx)?;
+        let mut ways = self.available.clone();
+        // A conversation under way goes on with its agent, even one
+        // removed since.
+        if !ways.contains(&current) {
+            ways.insert(0, current);
         }
-        let current = self
-            .session
-            .as_ref()
-            .map(|session| session.agent.kind())
-            .or_else(|| self.agent(cx).map(|(kind, _)| kind));
-        let installed: Vec<AgentKind> = agents::installed()
-            .into_iter()
-            .map(|(kind, _)| kind)
-            .collect();
         let mut menu = Menu::new(
-            "chat-agent-menu",
-            Button::new("chat-agent")
-                .label(name)
-                .icon(IconName::Terminal)
+            "chat-way",
+            Button::new("chat-way-button")
+                .label(current.name())
                 .variant(ButtonVariant::Ghost)
                 .size(ButtonSize::Sm)
                 .shape(Shape::Rounded)
-                .tooltip("Choose the agent", None::<SharedString>),
+                .shrinks()
+                .tooltip(
+                    if self.transcript.turns.is_empty() {
+                        "Choose the agent"
+                    } else {
+                        "Choose the agent of a new chat"
+                    },
+                    None::<SharedString>,
+                ),
         );
-        for kind in AgentKind::ALL {
-            menu = menu.item(
-                MenuItem::new(kind.name())
-                    .radio(current == Some(kind))
-                    .keys((!installed.contains(&kind)).then_some("Not installed")),
-            );
+        for way in &ways {
+            menu = menu.item(MenuItem::new(way.name()).radio(*way == current));
         }
         let chat = cx.weak_entity();
-        menu.separator()
-            .item(MenuItem::new("Chat settings"))
-            .on_choose(move |action, _, cx| {
-                let _ = chat.update(cx, |chat, cx| match AgentKind::ALL.get(action) {
-                    Some(kind) => chat.choose(*kind, cx),
-                    None => cx.emit(ChatEvent::ShowSettings),
-                });
-            })
-            .into_any_element()
+        Some(
+            menu.separator()
+                .item(MenuItem::new("Agent settings"))
+                .on_choose(move |action, _, cx| {
+                    let _ = chat.update(cx, |chat, cx| match ways.get(action) {
+                        Some(way) => chat.choose(*way, cx),
+                        None => cx.emit(ChatEvent::ShowSettings),
+                    });
+                })
+                .into_any_element(),
+        )
     }
+
+    /// The model and the effort, in the field's row: what the agent
+    /// offers, or the key's models and efforts.
+    fn option_menus(&self, cx: &Context<Self>) -> Vec<AnyElement> {
+        let chat = cx.weak_entity();
+        match self.way(cx) {
+            Some(Way::ApiKey) => {
+                let settings = self.browser.read(cx).settings();
+                let model = api::model(settings.chat_model.as_deref());
+                let effort = api::effort(settings.chat_effort.as_deref());
+                let models: Vec<(String, String)> = api::MODELS
+                    .iter()
+                    .map(|(id, name)| (id.to_string(), name.to_string()))
+                    .collect();
+                let efforts: Vec<(String, String)> = api::EFFORTS
+                    .iter()
+                    .map(|(id, name)| (id.to_string(), name.to_string()))
+                    .collect();
+                let on_model = {
+                    let chat = chat.clone();
+                    move |value: String, cx: &mut App| {
+                        let _ = chat.update(cx, |chat, cx| chat.choose_api(Some(value), None, cx));
+                    }
+                };
+                let on_effort = move |value: String, cx: &mut App| {
+                    let _ = chat.update(cx, |chat, cx| chat.choose_api(None, Some(value), cx));
+                };
+                vec![
+                    choice_menu("chat-model", "Model", models, &model, on_model),
+                    choice_menu("chat-effort", "Effort", efforts, effort, on_effort),
+                ]
+            }
+            Some(Way::Agent(_)) => {
+                let Some(session) = &self.session else {
+                    return Vec::new();
+                };
+                ["model", "thought_level"]
+                    .iter()
+                    .filter_map(|category| {
+                        session
+                            .options
+                            .iter()
+                            .find(|option| option.category.as_deref() == Some(category))
+                    })
+                    .filter(|option| option.choices.len() > 1)
+                    .map(|option| {
+                        let (chat, id) = (chat.clone(), option.id.clone());
+                        choice_menu(
+                            ElementId::Name(format!("chat-option-{}", option.id).into()),
+                            option.name.as_str(),
+                            option.choices.clone(),
+                            &option.current,
+                            move |value, cx| {
+                                let id = id.clone();
+                                let _ =
+                                    chat.update(cx, |chat, cx| chat.choose_option(id, value, cx));
+                            },
+                        )
+                    })
+                    .collect()
+            }
+            None => Vec::new(),
+        }
+    }
+}
+
+/// A menu of `choices`, by value and name, on a quiet button that names
+/// the one chosen, `current`: `on_choose` is given the value picked.
+fn choice_menu(
+    id: impl Into<ElementId>,
+    what: &str,
+    choices: Vec<(String, String)>,
+    current: &str,
+    on_choose: impl Fn(String, &mut App) + 'static,
+) -> AnyElement {
+    let id = id.into();
+    let shown = choices
+        .iter()
+        .find(|(value, _)| value == current)
+        .map_or(current.to_string(), |(_, name)| name.clone());
+    let mut menu = Menu::new(
+        id.clone(),
+        Button::new(ElementId::Name(format!("{id}-button").into()))
+            .label(shown)
+            .variant(ButtonVariant::Ghost)
+            .size(ButtonSize::Sm)
+            .shape(Shape::Rounded)
+            .muted()
+            .shrinks()
+            .tooltip(what.to_string(), None::<SharedString>),
+    );
+    for (value, name) in &choices {
+        menu = menu.item(MenuItem::new(name.clone()).radio(value == current));
+    }
+    menu.on_choose(move |action, _, cx| {
+        if let Some((value, _)) = choices.get(action) {
+            on_choose(value.clone(), cx);
+        }
+    })
+    .into_any_element()
 }
 
 impl Render for Chat {
@@ -2110,44 +2305,6 @@ impl Render for Chat {
         let busy = self.busy();
         let empty = self.composer.read(cx).text().trim().is_empty();
         let focused = self.composer.focus_handle(cx).is_focused(window);
-        // Scrolled, the conversation passes under the header: a hairline
-        // parts them.
-        let ruled = scrolled > px(RULE_FROM);
-        let header = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(tokens::SPACE_1))
-            .h(px(44.))
-            .border_b_1()
-            .border_color(if ruled {
-                colors.line.into()
-            } else {
-                gpui::transparent_black()
-            })
-            .pl(px(6.))
-            .pr(px(tokens::SPACE_2))
-            .child(self.agent_menu(cx))
-            .child(div().flex_1())
-            .child(
-                Button::new("chat-new")
-                    .icon(IconName::NotePencil)
-                    .variant(ButtonVariant::Ghost)
-                    .size(ButtonSize::Sm)
-                    .muted()
-                    .disabled(self.transcript.turns.is_empty())
-                    .tooltip("New chat", None::<SharedString>)
-                    .on_click(cx.listener(|chat, _, window, cx| chat.new_chat(window, cx))),
-            )
-            .child(
-                Button::new("chat-close")
-                    .icon(IconName::X)
-                    .variant(ButtonVariant::Ghost)
-                    .size(ButtonSize::Sm)
-                    .muted()
-                    .tooltip("Close", None::<SharedString>)
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::Close))),
-            );
         let conversation = if self.transcript.turns.is_empty() {
             self.starting(cx)
         } else {
@@ -2160,7 +2317,7 @@ impl Render for Chat {
                 && self.api.is_none()
                 && !self.transcript.is_running()
                 && self.way(cx).is_none())
-            .then(|| self.install(cx));
+            .then(|| self.set_up(cx));
             div()
                 .flex()
                 .flex_col()
@@ -2220,7 +2377,17 @@ impl Render for Chat {
                             .tooltip("Add a tab", Some("@"))
                             .on_click(cx.listener(|chat, _, window, cx| chat.mention(window, cx))),
                     )
-                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(2.))
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .children(self.way_menu(cx))
+                            .children(self.option_menus(cx)),
+                    )
                     .child(action),
             )
             .elevated(
@@ -2238,6 +2405,23 @@ impl Render for Chat {
             .gap(px(6.))
             .p(px(tokens::SPACE_2))
             .children(self.offered(window, cx))
+            .children(self.problem.as_deref().map(|why| {
+                let (title, rest) = title_and_rest(why);
+                let mut alert = Alert::new(AlertTone::Red).title(title).action(
+                    Button::new("chat-start-again")
+                        .label("Try again")
+                        .icon(IconName::ArrowClockwise)
+                        .size(ButtonSize::Sm)
+                        .on_click(cx.listener(|chat, _, _, cx| {
+                            chat.problem = None;
+                            chat.refresh(cx);
+                        })),
+                );
+                if let Some(rest) = rest {
+                    alert = alert.description(rest);
+                }
+                alert
+            }))
             .child(field);
         div()
             .id("chat")
@@ -2256,7 +2440,6 @@ impl Render for Chat {
             )
             .capture_key_down(cx.listener(Self::offer_keys))
             .on_key_down(cx.listener(Self::key_down))
-            .child(header)
             .child(
                 div()
                     .id("chat-conversation")
@@ -2308,20 +2491,24 @@ mod tests {
     }
 
     #[test]
-    fn the_way_is_the_key_when_chosen_or_when_no_agent_is_there() {
-        let claude = Some(AgentKind::ClaudeCode);
+    fn a_chat_goes_its_own_way_among_those_set_up() {
+        let cursor = Way::Agent(AgentKind::Cursor);
+        let claude = Way::Agent(AgentKind::ClaudeCode);
+        let both = [claude, cursor, Way::ApiKey];
+        // Picked for the chat, then the default, then the first set up.
         assert_eq!(
-            way(false, false, claude),
-            Some(Way::Agent(AgentKind::ClaudeCode))
+            way_among(Some(cursor), Some(Way::ApiKey), &both),
+            Some(cursor)
         );
+        assert_eq!(way_among(None, Some(Way::ApiKey), &both), Some(Way::ApiKey));
+        assert_eq!(way_among(None, None, &both), Some(claude));
+        // What isn't set up is never the chat's.
         assert_eq!(
-            way(false, true, claude),
-            Some(Way::Agent(AgentKind::ClaudeCode))
+            way_among(Some(cursor), None, &[Way::ApiKey]),
+            Some(Way::ApiKey)
         );
-        assert_eq!(way(true, true, claude), Some(Way::ApiKey));
-        assert_eq!(way(false, true, None), Some(Way::ApiKey));
-        // The key chosen but not kept: the agent isn't run in its place.
-        assert_eq!(way(true, false, claude), None);
-        assert_eq!(way(false, false, None), None);
+        assert_eq!(way_among(Some(cursor), Some(claude), &[]), None);
+        assert_eq!(Way::ApiKey.name(), "Claude API");
+        assert_eq!(claude.name(), "Claude");
     }
 }

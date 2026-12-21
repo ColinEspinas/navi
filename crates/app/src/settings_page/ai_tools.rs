@@ -327,7 +327,9 @@ impl SettingsPage {
                 kind.name()
             ),
             Some(kind) => kind.setup_steps().to_string(),
-            None => "None is installed. Install one, such as Claude Code, Gemini CLI or Cursor, and sign in once in a terminal.".to_string(),
+            None => {
+                "None is installed. Install one, such as Claude, Gemini CLI or Cursor.".to_string()
+            }
         };
         let install = running.filter(|kind| !installed(*kind)).map(|kind| {
             let on_intent = self.on_intent.clone();

@@ -5,7 +5,7 @@
 //! A private window has no chat: nothing of it may leave the computer.
 
 use super::{GUTTER, Intent, NOTICE_TIME, Shell};
-use crate::chat::{ActiveTab, Chat, ChatEvent, Here, TabChoice};
+use crate::chat::{ActiveTab, ChatEvent, Chats, Here, TabChoice};
 use browser_core::{Command, Session, Tab, session::Placement};
 use fndn::motion;
 use gpui::{
@@ -29,7 +29,7 @@ pub(super) struct ChatEdge;
 pub(super) struct ChatUi {
     /// Made the first time it is opened, and kept while the window is: put
     /// away, the conversation is still there when it opens again.
-    chat: Option<Entity<Chat>>,
+    chat: Option<Entity<Chats>>,
     open: bool,
     /// The keys are the chat's, until the user presses in the page.
     has_keys: bool,
@@ -112,13 +112,17 @@ impl Shell {
                 None => {
                     let browser = self.browser.clone();
                     let handle = self.handle;
-                    let chat = cx.new(|cx| Chat::new(browser, handle, window, cx));
+                    let chat = cx.new(|cx| Chats::new(browser, handle, window, cx));
                     cx.subscribe_in(&chat, window, Self::chat_said).detach();
                     self.chat_ui.chat = Some(chat.clone());
                     chat
                 }
             };
-            chat.update(cx, |chat, _| chat.follow(self.chat_here()));
+            let here = self.chat_here();
+            chat.update(cx, |chats, cx| {
+                chats.follow(here, cx);
+                chats.refresh(cx);
+            });
             self.chat_ui.open = true;
             self.chat_ui.has_keys = true;
             self.notes_ui.let_go_of_keys();
@@ -137,7 +141,7 @@ impl Shell {
 
     fn chat_said(
         &mut self,
-        _: &Entity<Chat>,
+        _: &Entity<Chats>,
         event: &ChatEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -164,6 +168,8 @@ impl Shell {
                 );
             }
             ChatEvent::Close => self.close_chat(),
+            // The chats start another themselves.
+            ChatEvent::NewChat(_) => {}
             ChatEvent::Pressed => {
                 if !self.chat_ui.has_keys {
                     self.chat_ui.has_keys = true;
@@ -207,7 +213,7 @@ impl Shell {
         }
         let chat = self.chat_ui.chat.clone()?;
         let here = self.chat_here();
-        chat.update(cx, |chat, _| chat.follow(here));
+        chat.update(cx, |chats, cx| chats.follow(here, cx));
         // The edge was let go: the width it was dragged to is kept, for
         // every window.
         let resizing = cx.has_active_drag() && self.chat_ui.dragged.is_some();

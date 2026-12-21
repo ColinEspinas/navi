@@ -71,7 +71,7 @@ impl AgentKind {
     /// Its name, as the user knows it.
     pub fn name(self) -> &'static str {
         match self {
-            AgentKind::ClaudeCode => "Claude Code",
+            AgentKind::ClaudeCode => "Claude",
             AgentKind::Gemini => "Gemini CLI",
             AgentKind::Cursor => "Cursor",
             AgentKind::OpenCode => "opencode",
@@ -198,19 +198,6 @@ pub fn installed() -> Vec<(AgentKind, PathBuf)> {
         .collect()
 }
 
-/// The agent the chat runs: the one the user chose, installed or not (the
-/// chat then says how to set it up, and never runs another in its place);
-/// without a choice, the first installed.
-pub fn chosen(choice: Option<&str>) -> Option<(AgentKind, Option<PathBuf>)> {
-    match choice.and_then(AgentKind::of) {
-        Some(kind) => Some((kind, kind.find())),
-        None => installed()
-            .into_iter()
-            .next()
-            .map(|(kind, program)| (kind, Some(program))),
-    }
-}
-
 /// Asks `kind`'s program at `program` one question, `question`, with
 /// `instructions` before it, run in `folder`: what it answers, or why it
 /// didn't, within `time`. It is given none of the browser's tools, and
@@ -286,7 +273,7 @@ pub fn ask(
                         failed: true, text, ..
                     }) => break 'heard Err(text),
                     Event::Said(Said::Ended { .. }) => break 'heard Ok(answer),
-                    Event::Said(_) => {}
+                    Event::Said(_) | Event::Options(_) => {}
                 }
             }
         }
@@ -354,12 +341,30 @@ pub enum Answer {
     AlwaysAllow,
 }
 
+/// A choice the agent offers for its session, such as its model or how
+/// hard it thinks, by its id, as the protocol's session config options
+/// give it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConfigOption {
+    pub id: String,
+    pub name: String,
+    /// What it is about: `model`, `thought_level` (its effort), `mode`, or
+    /// another the agent names.
+    pub category: Option<String>,
+    /// The value chosen now.
+    pub current: String,
+    /// The values it takes, each with its name.
+    pub choices: Vec<(String, String)>,
+}
+
 /// What the chat takes from an agent's line.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     Said(Said),
     /// The agent asks the user, through its protocol.
     Asked(Question, Ask),
+    /// The choices the agent offers for the session, as they stand now.
+    Options(Vec<ConfigOption>),
 }
 
 /// What a line of the agent's comes to: what the chat shows of it, and the
@@ -433,6 +438,12 @@ impl Session {
             log::warn!("chat: {} couldn't be answered: {error}", self.kind.name());
         }
         reading.events
+    }
+
+    /// Sets the agent's option `id` to `value`, for the session.
+    pub fn set_option(&mut self, id: &str, value: &str) -> io::Result<()> {
+        let lines = self.protocol.set_option(id, value);
+        self.write(&lines)
     }
 
     /// Gives the agent the user's answer to a question it asked.

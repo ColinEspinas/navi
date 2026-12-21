@@ -25,7 +25,7 @@
 //! let be, and a request the chat does not serve is answered that it
 //! isn't there: a newer agent may say more than this reads.
 
-use super::{AgentKind, Answer, Event, OptionKind, Question, Reading, Setup};
+use super::{AgentKind, Answer, ConfigOption, Event, OptionKind, Question, Reading, Setup};
 use crate::{agent::Ask, chat::said::Said};
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -43,6 +43,7 @@ enum Asked {
     Initialize,
     NewSession,
     Prompt,
+    SetOption,
 }
 
 /// The agent spoken to in the Agent Client Protocol.
@@ -171,6 +172,15 @@ impl Acp {
                         .unwrap_or("it gave no reason.")
                 ),
                 Asked::NewSession | Asked::Prompt => self.why(error),
+                // The option stays as it was, which the chat still shows.
+                Asked::SetOption => {
+                    log::warn!(
+                        "chat: {} refused an option: {}",
+                        self.kind.name(),
+                        error.get("message").and_then(Value::as_str).unwrap_or("")
+                    );
+                    return Reading::default();
+                }
             };
             self.waiting.clear();
             return Reading {
@@ -215,13 +225,23 @@ impl Acp {
                 self.session = Some(session.to_string());
                 let waiting = std::mem::take(&mut self.waiting);
                 Reading {
-                    events: Vec::new(),
+                    events: options_of(result.get("configOptions"))
+                        .map(Event::Options)
+                        .into_iter()
+                        .collect(),
                     replies: waiting
                         .iter()
                         .map(|message| self.send_prompt(message))
                         .collect(),
                 }
             }
+            Asked::SetOption => Reading {
+                events: options_of(result.get("configOptions"))
+                    .map(Event::Options)
+                    .into_iter()
+                    .collect(),
+                replies: Vec::new(),
+            },
             Asked::Prompt => {
                 self.pending.clear();
                 let reason = result
@@ -281,6 +301,12 @@ impl Acp {
             Some("tool_call_update") => tool_ended(&text_of(update.get("toolCallId")), update)
                 .into_iter()
                 .collect(),
+            Some("config_option_update") => {
+                return options_of(update.get("configOptions"))
+                    .map(Event::Options)
+                    .into_iter()
+                    .collect();
+            }
             // Its thinking, its plan, its commands and modes: not shown yet.
             _ => Vec::new(),
         };
@@ -423,6 +449,19 @@ impl Acp {
         }
     }
 
+    /// The lines that set the session's option `id` to `value`: none
+    /// before the session is there.
+    pub fn set_option(&mut self, id: &str, value: &str) -> Vec<String> {
+        let Some(session) = self.session.clone() else {
+            return Vec::new();
+        };
+        vec![self.request(
+            Asked::SetOption,
+            "session/set_config_option",
+            json!({ "sessionId": session, "configId": id, "value": value }),
+        )]
+    }
+
     /// The lines that give the agent the user's answer to `question`.
     pub fn answer(&mut self, question: &Question, answer: Answer) -> Vec<String> {
         // Asked of a turn that was stopped since: answered then.
@@ -444,6 +483,50 @@ impl Acp {
             ],
         }
     }
+}
+
+/// The session's options in `value`, as the protocol lists them: each a
+/// select of values, flat or in groups. `None` when the agent gave none.
+fn options_of(value: Option<&Value>) -> Option<Vec<ConfigOption>> {
+    let options = value?.as_array()?;
+    Some(
+        options
+            .iter()
+            .filter_map(|option| {
+                if option.get("type").and_then(Value::as_str) != Some("select") {
+                    return None;
+                }
+                let mut choices = Vec::new();
+                for choice in option.get("options")?.as_array()? {
+                    match choice.get("options").and_then(Value::as_array) {
+                        // A group: its values, by their own names.
+                        Some(grouped) => choices.extend(grouped.iter().filter_map(choice_of)),
+                        None => choices.extend(choice_of(choice)),
+                    }
+                }
+                Some(ConfigOption {
+                    id: option.get("id")?.as_str()?.to_string(),
+                    name: text_of(option.get("name")),
+                    category: option
+                        .get("category")
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
+                    current: text_of(option.get("currentValue")),
+                    choices,
+                })
+            })
+            .collect(),
+    )
+}
+
+fn choice_of(choice: &Value) -> Option<(String, String)> {
+    let value = choice.get("value")?.as_str()?.to_string();
+    let name = choice
+        .get("name")
+        .and_then(Value::as_str)
+        .filter(|name| !name.is_empty())
+        .map_or_else(|| value.clone(), str::to_string);
+    Some((value, name))
 }
 
 /// The answer to the request `id` that picks the option `option`.
