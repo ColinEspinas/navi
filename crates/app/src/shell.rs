@@ -5489,6 +5489,16 @@ impl Render for Shell {
             _ => lights,
         };
         let controls = window_controls(window, cx);
+        // Whether the agents are signed in is found out as the settings
+        // show them.
+        if self
+            .session
+            .active()
+            .is_some_and(|tab| tab.built_in() == Some(BuiltIn::Settings))
+        {
+            let installs = self.browser.read(cx).installs().clone();
+            installs.update(cx, |installs, cx| installs.check_signed_in(cx));
+        }
         // What all the windows share, read for what is drawn of it.
         let browser = self.browser.clone();
         let shared = browser.read(cx);
@@ -5685,6 +5695,12 @@ impl Render for Shell {
                         agent_setups: crate::chat::AgentKind::ALL
                             .into_iter()
                             .map(|kind| (kind, shared.installs().read(cx).setup(kind)))
+                            .collect(),
+                        agent_signed_in: crate::chat::AgentKind::ALL
+                            .into_iter()
+                            .filter_map(|kind| {
+                                Some((kind, shared.installs().read(cx).is_signed_in(kind)?))
+                            })
                             .collect(),
                         agent_problems: crate::chat::AgentKind::ALL
                             .into_iter()

@@ -804,6 +804,13 @@ impl Chat {
                             self.logins = Some((kind, logins));
                             continue;
                         }
+                        Event::Ready => {
+                            let installs = self.browser.read(cx).installs().clone();
+                            installs.update(cx, |installs, cx| {
+                                installs.found_signed_in(kind, true, cx)
+                            });
+                            continue;
+                        }
                     };
                     // The agent couldn't start before anything was asked:
                     // said above the field, and started again with the
@@ -830,6 +837,11 @@ impl Chat {
                     self.transcript.hear(said);
                 }
                 if let Some(why) = failed_outside {
+                    if why == kind.signed_out() {
+                        let installs = self.browser.read(cx).installs().clone();
+                        installs
+                            .update(cx, |installs, cx| installs.found_signed_in(kind, false, cx));
+                    }
                     self.end_session(cx);
                     self.problem = Some(why);
                 }

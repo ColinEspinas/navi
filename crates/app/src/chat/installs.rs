@@ -19,6 +19,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// How long an agent may take to say whether it is signed in.
+const STATUS_TIME: Duration = Duration::from_secs(20);
+
 /// A sign-in that ends this soon, failed, without having named its page,
 /// needed a terminal: it is run in one.
 const NEEDED_A_TERMINAL: Duration = Duration::from_secs(3);
@@ -75,6 +78,10 @@ pub struct Installs {
     signing_in: HashMap<AgentKind, Quiet>,
     /// Why the last sign-in of an agent failed.
     sign_in_problems: HashMap<AgentKind, String>,
+    /// Whether each agent is signed in, as last found.
+    signed_in: HashMap<AgentKind, bool>,
+    /// The agents whose status is being checked.
+    checking: std::collections::HashSet<AgentKind>,
 }
 
 impl EventEmitter<InstallsEvent> for Installs {}
@@ -88,6 +95,8 @@ impl Installs {
             states: HashMap::new(),
             signing_in: HashMap::new(),
             sign_in_problems: HashMap::new(),
+            signed_in: HashMap::new(),
+            checking: std::collections::HashSet::new(),
         }
     }
 
@@ -211,6 +220,54 @@ impl Installs {
         self.sign_in_problems.get(&kind).map(String::as_str)
     }
 
+    /// Whether `kind` is signed in, as last found: `None` when not known.
+    pub fn is_signed_in(&self, kind: AgentKind) -> Option<bool> {
+        self.signed_in.get(&kind).copied()
+    }
+
+    /// Says whether `kind` is signed in, as a chat found it.
+    pub fn found_signed_in(&mut self, kind: AgentKind, signed_in: bool, cx: &mut Context<Self>) {
+        if self.signed_in.insert(kind, signed_in) != Some(signed_in) {
+            cx.notify();
+        }
+    }
+
+    /// Finds out whether the agents installed are signed in, those whose
+    /// status a command says and that weren't found out yet, away from the
+    /// windows.
+    pub fn check_signed_in(&mut self, cx: &mut Context<Self>) {
+        for kind in AgentKind::ALL {
+            if self.signed_in.contains_key(&kind)
+                || self.checking.contains(&kind)
+                || self.signing_in.contains_key(&kind)
+            {
+                continue;
+            }
+            let Some(program) = kind.find() else {
+                continue;
+            };
+            let Some(command) = sign_in::status_command(kind, &program) else {
+                continue;
+            };
+            self.checking.insert(kind);
+            let (told, heard) = futures::channel::oneshot::channel();
+            std::thread::spawn(move || {
+                let _ = told.send(sign_in::check_status(kind, &command, STATUS_TIME));
+            });
+            cx.spawn(async move |installs, cx| {
+                let signed_in = heard.await.ok().flatten();
+                let _ = installs.update(cx, |installs, cx| {
+                    installs.checking.remove(&kind);
+                    if let Some(signed_in) = signed_in {
+                        installs.signed_in.insert(kind, signed_in);
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+    }
+
     /// Whether `kind`'s sign-in runs now.
     pub fn is_signing_in(&self, kind: AgentKind) -> bool {
         self.signing_in.contains_key(&kind)
@@ -280,6 +337,7 @@ impl Installs {
                             installs.signing_in.remove(&kind);
                             if signed_in {
                                 log::info!("agents: {} is signed in", kind.name());
+                                installs.signed_in.insert(kind, true);
                                 cx.emit(InstallsEvent::SignedIn(kind));
                             } else if !named_page && started.elapsed() < NEEDED_A_TERMINAL {
                                 // It wanted a terminal to ask in.

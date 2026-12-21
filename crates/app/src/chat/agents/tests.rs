@@ -776,7 +776,9 @@ fn the_model_and_effort_an_agent_offers_are_read_and_set() {
           "options": [{ "group": "levels", "name": "Levels", "options": [{ "value": "low", "name": "Low" }, { "value": "medium", "name": "Medium" }] }] },
         { "id": "fast", "name": "Fast", "type": "boolean", "currentValue": false },
     ] } }).to_string());
-    let Some(Event::Options(options)) = reading.events.first() else {
+    // The session is there, then its options.
+    assert_eq!(reading.events.first(), Some(&Event::Ready));
+    let Some(Event::Options(options)) = reading.events.get(1) else {
         panic!("options: {:?}", reading.events);
     };
     assert_eq!(options.len(), 2, "a switch isn't a select");

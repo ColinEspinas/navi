@@ -38,6 +38,8 @@ pub struct AiTools {
     pub agent_setups: Vec<(AgentKind, AgentSetup)>,
     /// Why an agent's last sign-in failed.
     pub agent_problems: Vec<(AgentKind, String)>,
+    /// Whether each agent is signed in, where it is known.
+    pub agent_signed_in: Vec<(AgentKind, bool)>,
 }
 
 impl AiTools {
@@ -112,7 +114,13 @@ impl SettingsPage {
                         }
                         button.on_click(move |_, window, cx| on_intent(intent.clone(), window, cx))
                     };
-                let sign_in = kind.signs_in().then(|| {
+                let signed_in = self
+                    .ai_tools
+                    .agent_signed_in
+                    .iter()
+                    .find(|(of, _)| *of == kind)
+                    .map(|(_, signed_in)| *signed_in);
+                let sign_in = (kind.signs_in() && signed_in != Some(true)).then(|| {
                     intent(
                         "sign-in",
                         "Sign in",
@@ -123,7 +131,11 @@ impl SettingsPage {
                 let (status, controls, problem): (String, Vec<Button>, Option<String>) = match setup
                 {
                     AgentSetup::Installed(version) => (
-                        format!("Version {version}."),
+                        if signed_in == Some(true) {
+                            format!("Version {version}. Signed in.")
+                        } else {
+                            format!("Version {version}.")
+                        },
                         sign_in
                             .into_iter()
                             .chain([intent("remove", "Remove", None, Intent::RemoveAgent(kind))
@@ -140,7 +152,11 @@ impl SettingsPage {
                         None,
                     ),
                     AgentSetup::Found => (
-                        "Installed.".to_string(),
+                        if signed_in == Some(true) {
+                            "Installed. Signed in.".to_string()
+                        } else {
+                            "Installed.".to_string()
+                        },
                         sign_in.into_iter().collect(),
                         None,
                     ),

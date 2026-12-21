@@ -416,11 +416,15 @@ impl RenderOnce for MenuPanel {
                             .items_center()
                             .gap(px(8.))
                             .children(item.radio.map(|chosen| radio_control(chosen, cx)))
-                            .children(
-                                item.icon
-                                    .clone()
-                                    .map(|icon| Icon::new(icon).size(px(14.)).color(ink)),
-                            ),
+                            .children(item.icon.clone().map(|icon| {
+                                // A system icon is quiet; a mark keeps its
+                                // ink, as the label's.
+                                let ink = match (&icon, item.danger) {
+                                    (_, true) | (Glyph::Icon(_), _) => ink,
+                                    _ => colors.ink,
+                                };
+                                Icon::new(icon).size(px(14.)).color(ink)
+                            })),
                     )
                 })
                 .when_some(item.keys, |row, keys| {

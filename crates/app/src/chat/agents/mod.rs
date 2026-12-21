@@ -328,7 +328,7 @@ pub fn ask(
                         failed: true, text, ..
                     }) => break 'heard Err(text),
                     Event::Said(Said::Ended { .. }) => break 'heard Ok(answer),
-                    Event::Said(_) | Event::Options(_) | Event::Logins(_) => {}
+                    Event::Said(_) | Event::Options(_) | Event::Logins(_) | Event::Ready => {}
                 }
             }
         }
@@ -422,6 +422,8 @@ pub enum Event {
     Options(Vec<ConfigOption>),
     /// The ways the agent says it is signed in to, in a terminal.
     Logins(Vec<Login>),
+    /// The session is there: the agent is signed in.
+    Ready,
 }
 
 /// A sign-in the agent offers, run in a terminal: its own program with

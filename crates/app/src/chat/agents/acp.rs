@@ -230,9 +230,8 @@ impl Acp {
                 self.session = Some(session.to_string());
                 let waiting = std::mem::take(&mut self.waiting);
                 Reading {
-                    events: options_of(result.get("configOptions"))
-                        .map(Event::Options)
-                        .into_iter()
+                    events: std::iter::once(Event::Ready)
+                        .chain(options_of(result.get("configOptions")).map(Event::Options))
                         .collect(),
                     replies: waiting
                         .iter()

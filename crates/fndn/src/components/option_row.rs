@@ -125,7 +125,8 @@ impl RenderOnce for OptionRow {
                         .flex_none()
                         .items_center()
                         .justify_center()
-                        .size(px(16.))
+                        .min_w(px(16.))
+                        .h(px(16.))
                         .text_color(colors.ink_3)
                         .child(leading),
                 )

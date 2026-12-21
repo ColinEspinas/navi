@@ -15,7 +15,7 @@ use super::{AgentKind, Login};
 use futures::channel::mpsc;
 use std::{
     ffi::OsString,
-    io::{self, BufRead as _, BufReader},
+    io::{self, BufRead as _, BufReader, Read as _},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{Arc, Mutex},
@@ -56,6 +56,105 @@ pub fn how(kind: AgentKind, program: &Path, logins: &[Login]) -> Option<How> {
         },
         AgentKind::OpenCode | AgentKind::Gemini | AgentKind::Codex => How::InTerminal(command),
     })
+}
+
+/// The command that says whether `kind`, its program at `program`, is
+/// signed in, for the agents that have one: `None` for the others, which
+/// the chat finds out at their start.
+pub fn status_command(kind: AgentKind, program: &Path) -> Option<Vec<OsString>> {
+    let arguments: &[&str] = match kind {
+        // The adapter runs the Claude CLI it comes with.
+        AgentKind::ClaudeCode => &["--cli", "auth", "status", "--json"],
+        AgentKind::Cursor => &["status"],
+        _ => return None,
+    };
+    Some(
+        std::iter::once(program.as_os_str().to_owned())
+            .chain(arguments.iter().map(OsString::from))
+            .collect(),
+    )
+}
+
+/// Whether what `kind`'s status command printed says it is signed in:
+/// `None` when it can't be read.
+pub fn read_status(kind: AgentKind, printed: &str) -> Option<bool> {
+    match kind {
+        AgentKind::ClaudeCode => {
+            let start = printed.find('{')?;
+            let status: serde_json::Value = serde_json::from_str(printed[start..].trim()).ok()?;
+            status.get("loggedIn")?.as_bool()
+        }
+        AgentKind::Cursor => {
+            let printed = printed.to_lowercase();
+            if printed.contains("not logged in") || printed.contains("not authenticated") {
+                Some(false)
+            } else if printed.contains("logged in") {
+                Some(true)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Runs `command` and says whether it is signed in, as [`read_status`]
+/// reads it, within `time`. Waits on this thread.
+pub fn check_status(kind: AgentKind, command: &[OsString], time: Duration) -> Option<bool> {
+    let (program, arguments) = command.split_first()?;
+    let mut run = Command::new(program);
+    run.args(arguments)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    crate::user_path::give(&mut run, crate::user_path::path());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        run.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = run.spawn().ok()?;
+    let mut outputs = Vec::new();
+    for output in [
+        child
+            .stdout
+            .take()
+            .map(|out| Box::new(out) as Box<dyn io::Read + Send>),
+        child
+            .stderr
+            .take()
+            .map(|err| Box::new(err) as Box<dyn io::Read + Send>),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        outputs.push(std::thread::spawn(move || {
+            let mut printed = String::new();
+            let _ = io::Read::take(output, 64 * 1024).read_to_string(&mut printed);
+            printed
+        }));
+    }
+    let deadline = std::time::Instant::now() + time;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+    let printed: String = outputs
+        .into_iter()
+        .filter_map(|reader| reader.join().ok())
+        .collect::<Vec<_>>()
+        .join("\n");
+    read_status(kind, &printed)
 }
 
 /// What a sign-in running with no window says.
@@ -343,6 +442,32 @@ mod tests {
             Some(How::InTerminal(_))
         ));
         assert!(how(AgentKind::Codex, program, &[]).is_none());
+    }
+
+    #[test]
+    fn whether_an_agent_is_signed_in_is_read_from_its_status() {
+        assert_eq!(
+            read_status(
+                AgentKind::ClaudeCode,
+                r#"{"loggedIn":true,"authMethod":"claude.ai"}"#
+            ),
+            Some(true)
+        );
+        assert_eq!(
+            read_status(AgentKind::ClaudeCode, "{\n  \"loggedIn\": false\n}\n"),
+            Some(false)
+        );
+        assert_eq!(read_status(AgentKind::ClaudeCode, "Not JSON"), None);
+        assert_eq!(
+            read_status(
+                AgentKind::Cursor,
+                "Logged in (unable to fetch user details)"
+            ),
+            Some(true)
+        );
+        assert_eq!(read_status(AgentKind::Cursor, "Not logged in"), Some(false));
+        assert_eq!(read_status(AgentKind::Gemini, "anything"), None);
+        assert!(status_command(AgentKind::OpenCode, Path::new("/bin/opencode")).is_none());
     }
 
     #[test]
