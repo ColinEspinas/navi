@@ -595,6 +595,13 @@ pub fn place_popup(
         .unwrap_or(0);
         let content: *mut AnyObject = msg_send![popup, contentView];
         if let Some(content) = content.as_ref() {
+            // The page fills the window, whatever size the window had when
+            // CEF put the page's view in it: the window is kept from one
+            // popup to the next, and the view, made 1 by 1 and resized
+            // with its margins kept, would keep those of the last popup's
+            // size and stand short of the top and the right edges.
+            let filled: NSRect = msg_send![content, bounds];
+            let _: () = msg_send![view, setFrame: filled];
             let layer: *mut AnyObject = msg_send![content, layer];
             if let Some(layer) = layer.as_ref() {
                 let _: () = msg_send![layer, setCornerRadius: f64::from(radius) / scale];
