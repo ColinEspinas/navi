@@ -379,6 +379,16 @@ impl TextField {
         cx.notify();
     }
 
+    /// Puts the caret at the start: a text longer than the field shows its
+    /// beginning rather than its end, in a field that comes filled.
+    pub fn show_start(&mut self, cx: &mut Context<Self>) {
+        self.selected_range = 0..0;
+        self.selection_reversed = false;
+        self.scroll = px(0.);
+        self.hold_caret();
+        cx.notify();
+    }
+
     pub fn select_all(&mut self, cx: &mut Context<Self>) {
         self.selected_range = 0..self.content.len();
         self.selection_reversed = false;
