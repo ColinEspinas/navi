@@ -360,9 +360,9 @@ fn popup(panel: Popover, size: Option<(f32, f32)>, on_bounds: PopupBoundsHandler
 }
 
 /// An extension's icon: the one it shows on the page in view, else its
-/// manifest's. Faint while the extension is off, or off on the page; with
-/// its badge over its corner, as Chrome draws it.
-fn icon_of(extension: &Extension, shown: Option<&Shown>, cx: &App) -> AnyElement {
+/// manifest's. Faint while the extension is off, or off on the page; on a
+/// button, with its badge over its corner, as Chrome draws it (`cornered`).
+fn icon_of(extension: &Extension, shown: Option<&Shown>, cornered: bool, cx: &App) -> AnyElement {
     let icon = match (shown.and_then(|shown| shown.icon.as_ref()), &extension.icon) {
         (Some((_, image)), _) => img(image.clone()).size(px(ICON)).into_any_element(),
         (None, Some(icon)) => img(icon.clone()).size(px(ICON)).into_any_element(),
@@ -378,23 +378,34 @@ fn icon_of(extension: &Extension, shown: Option<&Shown>, cx: &App) -> AnyElement
         .size(px(ICON))
         .child(div().flex().when(off, |icon| icon.opacity(OFF)).child(icon))
         .when_some(
-            shown.filter(|shown| extension.enabled && !shown.badge.is_empty()),
-            |icon, shown| icon.child(badge(shown, cx)),
+            badged(extension, shown).filter(|_| cornered),
+            |icon, shown| {
+                icon.child(
+                    div()
+                        .absolute()
+                        .right(px(-6.))
+                        .bottom(px(-5.))
+                        .child(badge(shown, cx)),
+                )
+            },
         )
         .into_any_element()
 }
 
+/// What an extension shows when it shows a badge.
+fn badged<'a>(extension: &Extension, shown: Option<&'a Shown>) -> Option<&'a Shown> {
+    shown.filter(|shown| extension.enabled && !shown.badge.is_empty())
+}
+
 /// The badge an extension sets: a few characters on its colour, or on the
-/// accent when it sets none, over the icon's lower end.
+/// accent when it sets none.
 fn badge(shown: &Shown, cx: &App) -> impl IntoElement {
     let colors = cx.theme().colors();
     let fill = shown.badge_color.unwrap_or(colors.accent);
     let ink = shown.badge_text_color.unwrap_or_else(|| readable_on(fill));
     div()
-        .absolute()
-        .right(px(-6.))
-        .bottom(px(-5.))
         .flex()
+        .flex_none()
         .items_center()
         .justify_center()
         .h(px(BADGE))
@@ -477,13 +488,21 @@ fn list(
         // can be unpinned then.
         let pin =
             (extension.enabled || is_pinned).then(|| pin(at, id.clone(), is_pinned, &on_intent));
+        // A row has no corner for the badge: it stands at the row's end,
+        // before the pin.
+        let ends = div()
+            .flex()
+            .items_center()
+            .gap(px(tokens::SPACE_2))
+            .children(badged(&extension, shown.get(&id)).map(|shown| badge(shown, cx)))
+            .children(pin);
         // The row is the press: the keys reach it with Tab, and Enter
         // presses it as the pointer does.
         let slot: ElementId = ("extension", at).into();
         let row = OptionRow::new(("extension-row", at), extension.name.clone())
-            .leading(icon_of(&extension, shown.get(&extension.id), cx))
+            .leading(icon_of(&extension, shown.get(&extension.id), false, cx))
             .when_some(described(&extension), OptionRow::description)
-            .when_some(pin, OptionRow::meta);
+            .meta(ends);
         let row =
             fndn::focus::pressable(div().id(slot.clone()), &slot, OptionRow::RADIUS, window, cx)
                 .rounded(px(OptionRow::RADIUS))
@@ -586,7 +605,7 @@ impl RenderOnce for ExtensionsButton {
             let button = Button::new(ElementId::Name(
                 format!("pinned-extension-{}", extension.id).into(),
             ))
-            .picture(icon_of(&extension, shown.get(&extension.id), cx))
+            .picture(icon_of(&extension, shown.get(&extension.id), true, cx))
             .variant(ButtonVariant::Ghost)
             .size(ButtonSize::Sm)
             .shape(Shape::Rounded)
