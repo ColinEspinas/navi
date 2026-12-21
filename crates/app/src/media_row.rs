@@ -16,9 +16,10 @@
 //! is muted.
 //!
 //! It opens its room as it comes and gives it back as it goes (see
-//! [`motion::presence`]), rising from the spaces under it as its room
-//! opens, and fades with the sidebar's texts as the sidebar folds: a rail
-//! has no room for it.
+//! [`motion::presence`]): the room opens, then the card fades in as it
+//! rises into it; it fades as it sinks before the room closes. It fades
+//! with the sidebar's texts as the sidebar folds: a rail has no room for
+//! it.
 
 use crate::{
     shell::{Intent, IntentHandler},
@@ -53,6 +54,14 @@ const SIDEBAR_GAP: f32 = tokens::SPACE_2;
 /// The width of a button of the row: an icon button of fndn's smallest
 /// size, square.
 const BUTTON: f32 = 24.;
+/// How far the card rises into its place as it comes, and sinks as it goes.
+const RISE: f32 = tokens::SPACE_2;
+/// Of the way in, the share over which the room opens...
+const OPENS_BY: f32 = 0.5;
+/// ...and where the card starts to show. The way out is the way in
+/// backwards, and its curve is quick at first: the card is gone early, and
+/// the room, which shows nothing, closes after it.
+const SHOWS_FROM: f32 = 0.35;
 
 /// What the row shows.
 #[derive(Clone)]
@@ -101,20 +110,29 @@ pub fn foot(
     // row takes it back while it has less than its room, so that the gap
     // opens with it and nothing over it jumps as it comes or once it is
     // gone.
-    let room: f32 = present.iter().map(|present| present.presence).sum();
+    let room: f32 = present
+        .iter()
+        .map(|present| opening(present.presence))
+        .sum();
     let rows = present.into_iter().map(|present| {
         let leaving = present.leaving;
-        // The card is drawn whole and pinned to the bottom of its room: it
-        // rises from the spaces as the room opens.
+        let shown = showing(present.presence);
+        // The room opens first and the card comes into it whole, fading in
+        // as it rises the last few pixels; it goes the way it came, fading
+        // as it sinks, before the room closes. Nothing clips it on the way.
         div()
             .flex()
             .flex_col()
             .justify_end()
             .flex_none()
-            .h(px(HEIGHT * present.presence))
-            .overflow_hidden()
-            .opacity(present.presence * copy)
-            .child(draw(present.item, leaving, on_intent.clone(), window, cx))
+            .h(px(HEIGHT * opening(present.presence)))
+            .child(
+                div()
+                    .relative()
+                    .top(px(RISE * (1. - shown)))
+                    .opacity(shown * copy)
+                    .child(draw(present.item, leaving, on_intent.clone(), window, cx)),
+            )
     });
     Some(
         div()
@@ -125,6 +143,18 @@ pub fn foot(
             .children(rows)
             .into_any_element(),
     )
+}
+
+/// How far the row's room is open, as the row comes: it opens over the
+/// first half of the way, before the card shows.
+fn opening(presence: f32) -> f32 {
+    (presence / OPENS_BY).min(1.)
+}
+
+/// How far the card shows: it starts as its room is nearly open, and as it
+/// goes it is gone before its room starts to close.
+fn showing(presence: f32) -> f32 {
+    ((presence - SHOWS_FROM) / (1. - SHOWS_FROM)).clamp(0., 1.)
 }
 
 fn draw(
@@ -210,9 +240,12 @@ fn draw(
         .muted(),
     }
     .keys(&mute_keys);
-    // Its room opens as it fades in. The room clips it only on the way: the
-    // ring the keys put around it reaches past it.
+    // Its room opens leftward as it fades in, the button held against the
+    // one that plays. The room clips it only on the way: the ring the keys
+    // put around it reaches past it.
     let mute = div()
+        .flex()
+        .justify_end()
         .flex_none()
         .w(px(BUTTON * shown))
         .opacity(shown)
@@ -275,8 +308,11 @@ fn draw(
                 .flex()
                 .flex_none()
                 .items_center()
-                .children(play)
-                .child(mute),
+                // Play or pause holds the end of the card, where the
+                // pointer goes for it: mute opens its room on its left and
+                // moves nothing that is aimed at.
+                .child(mute)
+                .children(play),
         )
         .when(!leaving, |element| {
             element.on_click(move |_, window, cx| on_intent(Intent::Activate(tab), window, cx))
