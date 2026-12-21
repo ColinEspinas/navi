@@ -10,7 +10,7 @@
 //! nothing to show and not drawn otherwise: it is always its first drawing,
 //! so it does not fade.
 
-use crate::{ActiveTheme as _, Elevated as _, Icon, IconName, tokens};
+use crate::{ActiveTheme as _, Elevated as _, Glyph, Icon, tokens};
 use gpui::{
     AnyElement, App, BoxShadow, FontWeight, IntoElement, ParentElement as _, RenderOnce,
     SharedString, Styled as _, Window, div, point, prelude::FluentBuilder as _, px, relative,
@@ -45,7 +45,7 @@ pub enum EmptyStateAlign {
 pub struct EmptyState {
     title: SharedString,
     hint: Option<SharedString>,
-    icon: Option<IconName>,
+    icon: Option<Glyph>,
     size: EmptyStateSize,
     align: EmptyStateAlign,
     actions: Vec<AnyElement>,
@@ -71,8 +71,8 @@ impl EmptyState {
     }
 
     /// An icon for what is not there. It is decoration: the title says it.
-    pub fn icon(mut self, icon: IconName) -> Self {
-        self.icon = Some(icon);
+    pub fn icon(mut self, icon: impl Into<Glyph>) -> Self {
+        self.icon = Some(icon.into());
         self
     }
 

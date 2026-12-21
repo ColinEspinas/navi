@@ -1,19 +1,19 @@
-//! Claude helpers: small things the user's own Claude does beside the
-//! chat, each turned on alone in the settings and off until then.
+//! Helpers: small things the user's own agent does beside the chat, each
+//! turned on alone in the settings and off until then.
 //!
 //! - Tidy tab titles ([`tab_titles`]): a long title gets a short tab name.
 //! - Tidy download names ([`download_names`]): a file with a name that
 //!   says nothing is offered a better one, never renamed by itself.
 //! - Summarize links: a peek can be summed up in three points.
 //!
-//! Each question goes the chat's way, as the user has it ([`claude`]):
-//! their Claude Code, run once with no tool and no MCP server, or the
-//! Messages API with their key. What each sends is in [`prompts`], and
+//! Each question goes the chat's way, as the user has it ([`model`]):
+//! the coding agent they chose, asked once with none of the browser's tools
+//! and none of its own, or the Messages API with their key. What each sends is in [`prompts`], and
 //! said in the settings. Nothing is sent from a private tab, and nothing
 //! at all while a helper is off.
 
-pub mod claude;
 pub mod download_names;
+pub mod model;
 pub mod prompts;
 pub mod tab_titles;
 
@@ -27,7 +27,7 @@ pub enum Kind {
     Summary,
 }
 
-/// What a helper asks Claude: its instructions, and the data, as JSON.
+/// What a helper asks: its instructions, and the data, as JSON.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Question {
     pub kind: Kind,
@@ -46,11 +46,11 @@ pub enum HelperAsk {
 }
 
 #[cfg(test)]
-pub mod test_claude {
-    //! A Claude for the tests: it answers what it is given, in order, and
+pub mod test_model {
+    //! A model for the tests: it answers what it is given, in order, and
     //! keeps what it was asked.
 
-    use super::{Question, claude::Claude};
+    use super::{Question, model::Model};
     use futures::{FutureExt as _, future::LocalBoxFuture};
     use std::cell::RefCell;
 
@@ -72,7 +72,7 @@ pub mod test_claude {
             self.asked.borrow().clone()
         }
 
-        /// Asks as [`Claude::ask`] does.
+        /// Asks as [`Model::ask`] does.
         pub fn ask_now(
             &self,
             question: Question,
@@ -81,7 +81,7 @@ pub mod test_claude {
         }
     }
 
-    impl Claude for Scripted {
+    impl Model for Scripted {
         fn ask(&self, question: Question) -> LocalBoxFuture<'static, Result<String, String>> {
             self.asked.borrow_mut().push(question);
             let mut answers = self.answers.borrow_mut();

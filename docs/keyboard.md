@@ -54,7 +54,7 @@ or took away stays theirs when the defaults move.
 | Clear browsing data | `Ctrl+Shift+Delete` | `⇧⌘Backspace` | Chrome |
 | Settings | `Ctrl+,` | `⌘,` | Arc |
 | Fill password | `Ctrl+Shift+L` | `⇧⌘L` | ours |
-| Chat with Claude | `Ctrl+E` | `⌘E` | ours |
+| Chat | `Ctrl+E` | `⌘E` | ours |
 | Notes | `Ctrl+Shift+O` | `⇧⌘O` | ours |
 | Go to page prompt | `Alt+Shift+A` | `⌃⇧A` | Chrome |
 | Open a link in a peek | `Shift+Enter` on the link | `⇧Enter` on the link | Chrome (a window) |

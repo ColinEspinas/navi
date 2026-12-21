@@ -19,7 +19,7 @@
 //! - Thinking is adaptive, the model's own default, and its blocks are sent
 //!   back as they came.
 
-use super::stream::Said;
+use super::said::Said;
 use crate::agent::{
     ToolCall,
     tools::{CHAT_TOOLS, Content, TOOLS, ToolResult},
@@ -42,18 +42,41 @@ pub const DEFAULT_MODEL: &str = "claude-sonnet-5-5";
 /// The most an answer may be, in tokens. Streaming, it is no reason for a
 /// request to time out.
 const MAX_TOKENS: u32 = 64_000;
-/// How hard the model thinks: the level for several steps with tools.
-const EFFORT: &str = "medium";
+/// How hard the model thinks, by id and name: the user picks one in the
+/// chat.
+pub const EFFORTS: &[(&str, &str)] = &[("low", "Low"), ("medium", "Medium"), ("high", "High")];
+/// The level for several steps with tools, unless the user picks another.
+pub const DEFAULT_EFFORT: &str = "medium";
+
+/// The effort the chat asks for: the one chosen, when it is one of the
+/// [`EFFORTS`], or the default.
+pub fn effort(chosen: Option<&str>) -> &'static str {
+    EFFORTS
+        .iter()
+        .find(|(id, _)| Some(*id) == chosen)
+        .map_or(DEFAULT_EFFORT, |(id, _)| id)
+}
 /// The beta of the server's fallback when a model declines a request.
 const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
 /// The most of an answer's body kept to say why it failed, in bytes.
 const ERROR_KEPT: usize = 64 * 1024;
 
+/// Names the model the chat asks for, for trying it on a cheaper one.
+const MODEL_VARIABLE: &str = "NAVI_CHAT_MODEL";
+
+/// The model named in [`MODEL_VARIABLE`], when one is.
+fn named_model() -> Option<String> {
+    std::env::var(MODEL_VARIABLE)
+        .ok()
+        .map(|model| model.trim().to_string())
+        .filter(|model| !model.is_empty())
+}
+
 /// The model the chat asks for: the one the user chose in the settings,
 /// one of the [`MODELS`]; or, for trying, one named in `NAVI_CHAT_MODEL`
 /// as an id or as `sonnet`, `opus` or `haiku`.
 pub fn model(chosen: Option<&str>) -> String {
-    let named = super::claude_code::model().map(|named| match named.as_str() {
+    let named = named_model().map(|named| match named.as_str() {
         "sonnet" => "claude-sonnet-5-5".to_string(),
         "opus" => "claude-opus-5-5".to_string(),
         "haiku" => "claude-haiku-5-5".to_string(),
@@ -202,9 +225,7 @@ impl Failure {
     /// What the panel says.
     pub fn said(&self) -> String {
         match self {
-            Failure::Key => {
-                "The API key was refused. Check it in Settings, under Claude and AI tools.".into()
-            }
+            Failure::Key => "The API key was refused. Check it in Settings, under Agents.".into(),
             Failure::Forbidden => "This API key isn't allowed to do that.".into(),
             Failure::NoModel => {
                 "This API key can't use the chosen model. Choose another in Settings.".into()
@@ -502,7 +523,7 @@ impl Conversation {
     }
 
     /// The request that goes on with the conversation, with `key`.
-    pub fn request(&self, model: &str, key: &str) -> HttpRequest {
+    pub fn request(&self, model: &str, effort: &str, key: &str) -> HttpRequest {
         let mut body = json!({
             "model": model,
             "max_tokens": MAX_TOKENS,
@@ -512,11 +533,11 @@ impl Conversation {
             "cache_control": { "type": "ephemeral" },
             "system": [{
                 "type": "text",
-                "text": super::claude_code::SYSTEM_PROMPT,
+                "text": super::instructions::SYSTEM_PROMPT,
                 "cache_control": { "type": "ephemeral" },
             }],
             "tools": tools(),
-            "output_config": { "effort": EFFORT },
+            "output_config": { "effort": effort },
             "messages": self.messages,
         });
         let mut headers = vec![
@@ -662,9 +683,15 @@ pub const QUICK_MODEL: &str = "claude-haiku-5-5";
 /// A request of one message and no tools, for a short answer: what the
 /// helpers beside the chat ask (see `crate::helpers`). Nothing is cached:
 /// each is asked once.
-pub fn one_shot_request(system: &str, text: &str, max_tokens: u32, key: &str) -> HttpRequest {
+pub fn one_shot_request(
+    model: &str,
+    system: &str,
+    text: &str,
+    max_tokens: u32,
+    key: &str,
+) -> HttpRequest {
     let body = json!({
-        "model": QUICK_MODEL,
+        "model": model,
         "max_tokens": max_tokens,
         "stream": true,
         "system": [{ "type": "text", "text": system }],
@@ -734,6 +761,7 @@ pub async fn ask_once(
 pub async fn turn(
     conversation: &RefCell<Conversation>,
     model: &str,
+    effort: &str,
     key: &str,
     transport: &mut impl Transport,
     tools: &mut impl Tools,
@@ -748,7 +776,7 @@ pub async fn turn(
         });
     };
     loop {
-        let request = conversation.borrow().request(model, key);
+        let request = conversation.borrow().request(model, effort, key);
         let mut pieces = transport.send(request);
         let mut sse = Sse::default();
         let mut reply = Reply::default();
@@ -1037,7 +1065,7 @@ mod tests {
     fn the_request_caches_the_tools_and_the_prompt_and_keeps_the_key_out_of_the_body() {
         let mut conversation = Conversation::default();
         conversation.ask("Summarize this page");
-        let request = conversation.request("claude-sonnet-5-5", "sk-test");
+        let request = conversation.request("claude-sonnet-5-5", DEFAULT_EFFORT, "sk-test");
         let body: Value = serde_json::from_slice(&request.body).expect("JSON");
         assert_eq!(body["model"], "claude-sonnet-5-5");
         assert_eq!(body["stream"], true);
@@ -1077,12 +1105,17 @@ mod tests {
         assert_eq!(header("anthropic-beta"), Some(FALLBACK_BETA));
         // The same conversation asks the same way: nothing in it moves.
         assert_eq!(
-            conversation.request("claude-sonnet-5-5", "sk-test").body,
+            conversation
+                .request("claude-sonnet-5-5", DEFAULT_EFFORT, "sk-test")
+                .body,
             request.body
         );
         // Haiku has no fallback.
-        let request = conversation.request("claude-haiku-5-5", "k");
+        let request = conversation.request("claude-haiku-5-5", "low", "k");
         let body: Value = serde_json::from_slice(&request.body).expect("JSON");
+        assert_eq!(body["output_config"]["effort"], "low");
+        assert_eq!(effort(Some("high")), "high");
+        assert_eq!(effort(Some("max")), DEFAULT_EFFORT);
         assert!(body.get("fallbacks").is_none());
         assert!(
             request
@@ -1094,7 +1127,7 @@ mod tests {
 
     #[test]
     fn the_model_is_the_chosen_one_or_the_default() {
-        if super::super::claude_code::model().is_some() {
+        if named_model().is_some() {
             return;
         }
         assert_eq!(model(None), DEFAULT_MODEL);
@@ -1210,6 +1243,7 @@ mod tests {
         futures::executor::block_on(turn(
             &conversation,
             "claude-sonnet-5-5",
+            DEFAULT_EFFORT,
             "sk",
             &mut transport,
             &mut tools,
@@ -1258,7 +1292,7 @@ mod tests {
             answers: vec![streamed(ENDS)],
             sent: Vec::new(),
         };
-        let request = one_shot_request("Be brief.", "Hello", 300, "sk-ant-x");
+        let request = one_shot_request(QUICK_MODEL, "Be brief.", "Hello", 300, "sk-ant-x");
         assert!(
             request
                 .headers
@@ -1282,7 +1316,7 @@ mod tests {
         };
         let answer = futures::executor::block_on(ask_once(
             &mut transport,
-            one_shot_request("s", "t", 10, "k"),
+            one_shot_request(QUICK_MODEL, "s", "t", 10, "k"),
         ));
         assert_eq!(answer, Err(Failure::Network.said()));
     }
@@ -1305,6 +1339,7 @@ mod tests {
         futures::executor::block_on(turn(
             &conversation,
             "claude-sonnet-5-5",
+            DEFAULT_EFFORT,
             "bad",
             &mut transport,
             &mut Browser::default(),
@@ -1327,6 +1362,7 @@ mod tests {
         futures::executor::block_on(turn(
             &conversation,
             "claude-sonnet-5-5",
+            DEFAULT_EFFORT,
             "k",
             &mut transport,
             &mut Browser::default(),

@@ -109,9 +109,13 @@ fn outline(radius: Pixels, ring: BoxShadow, edge: f32) -> impl IntoElement {
                     bounds.bottom() + outset - nudge,
                 ),
             );
-            // As CSS spreads a shadow: square corners stay square.
+            // As CSS spreads a shadow: square corners stay square. As CSS
+            // draws a pill, no corner is rounder than half the box: a
+            // larger radius draws no ring at all.
             let radius = if radius > px(0.) {
-                radius + outset
+                (radius + outset)
+                    .min(edge.size.height / 2.)
+                    .min(edge.size.width / 2.)
             } else {
                 radius
             };

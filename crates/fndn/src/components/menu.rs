@@ -40,13 +40,13 @@
 //! does, for a menu whose keys its caller holds.
 
 use crate::{
-    ActiveTheme as _, Button, Elevated as _, GlideList, Icon, IconName, Kbd, KbdVariant, OptionRow,
-    elevation,
+    ActiveTheme as _, Button, Elevated as _, GlideList, Glyph, Icon, IconName, Kbd, KbdVariant,
+    OptionRow, elevation,
     motion::{self, Timing},
     tokens,
 };
 use gpui::{
-    AnyElement, App, Bounds, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
+    Anchor, AnyElement, App, Bounds, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
     KeyDownEvent, ParentElement as _, Pixels, RenderOnce, SharedString, Styled as _, Window,
     anchored, canvas, deferred, div, point, prelude::FluentBuilder as _, px, relative,
 };
@@ -141,7 +141,7 @@ pub struct MenuItem {
     disabled: bool,
     /// One of a set of which one is chosen, and whether it is the one.
     radio: Option<bool>,
-    icon: Option<IconName>,
+    icon: Option<Glyph>,
     danger: bool,
     /// The row opens a sub-menu, shown beside it when there is one.
     opens: Option<Option<AnyElement>>,
@@ -170,7 +170,14 @@ impl MenuItem {
     /// An icon before the label. Give one to every action of a menu or to
     /// none, so that the labels line up.
     pub fn icon(mut self, icon: Option<IconName>) -> Self {
-        self.icon = icon;
+        self.icon = icon.map(Glyph::Icon);
+        self
+    }
+
+    /// An icon of the application's before the label, such as a maker's
+    /// mark: beside the radio, when it has one.
+    pub fn glyph(mut self, glyph: impl Into<Glyph>) -> Self {
+        self.icon = Some(glyph.into());
         self
     }
 
@@ -311,6 +318,29 @@ fn sub_menu_origin(
     point(x, y)
 }
 
+/// Keeps in `at` the bounds of the element this is a child of, a trigger,
+/// as it is laid out: a press there is the trigger's own, which opens and
+/// closes what it opened, and never a press outside that closes it first
+/// and has the trigger open it again.
+pub(crate) fn trigger_bounds(at: &gpui::Entity<Option<Bounds<Pixels>>>) -> impl IntoElement {
+    let at = at.clone();
+    canvas(
+        move |bounds, _, cx| at.update(cx, |at, _| *at = Some(bounds)),
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
+}
+
+/// Whether `position` is on the trigger whose bounds `at` keeps.
+pub(crate) fn on_trigger(
+    at: &gpui::Entity<Option<Bounds<Pixels>>>,
+    position: gpui::Point<Pixels>,
+    cx: &App,
+) -> bool {
+    at.read(cx).is_some_and(|bounds| bounds.contains(&position))
+}
+
 /// Has `element` tell `place` its bounds as it is laid out, by `keep`,
 /// and draw again when they changed.
 fn measured(
@@ -374,16 +404,28 @@ impl RenderOnce for MenuPanel {
                 .height(OptionRow::HEIGHT_MD)
                 .disabled(item.disabled)
                 .danger(item.danger)
-                .when_some(item.radio, |row, chosen| {
-                    row.leading(radio_control(chosen, cx))
-                })
-                .when_some(item.icon, |row, icon| {
+                .when(item.radio.is_some() || item.icon.is_some(), |row| {
                     let ink = if item.danger {
                         colors.red
                     } else {
                         colors.ink_3
                     };
-                    row.leading(Icon::new(icon).size(px(14.)).color(ink))
+                    row.leading(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .children(item.radio.map(|chosen| radio_control(chosen, cx)))
+                            .children(item.icon.clone().map(|icon| {
+                                // A system icon is quiet; a mark keeps its
+                                // ink, as the label's.
+                                let ink = match (&icon, item.danger) {
+                                    (_, true) | (Glyph::Icon(_), _) => ink,
+                                    _ => colors.ink,
+                                };
+                                Icon::new(icon).size(px(14.)).color(ink)
+                            })),
+                    )
                 })
                 .when_some(item.keys, |row, keys| {
                     row.meta(Kbd::new(keys).variant(KbdVariant::Plain))
@@ -510,6 +552,7 @@ pub struct Menu {
     trigger: Button,
     items: Vec<Entry>,
     on_choose: Option<ChooseHandler>,
+    above: bool,
 }
 
 impl Menu {
@@ -521,7 +564,15 @@ impl Menu {
             trigger,
             items: Vec::new(),
             on_choose: None,
+            above: false,
         }
+    }
+
+    /// Opens the panel above the button, for a button at the bottom of
+    /// what it is in, such as a field's row: the panel never covers it.
+    pub fn above(mut self) -> Self {
+        self.above = true;
+        self
     }
 
     pub fn item(mut self, item: MenuItem) -> Self {
@@ -560,6 +611,7 @@ impl RenderOnce for Menu {
         });
         let (button_focus, panel_focus): (FocusHandle, FocusHandle) = focus.read(cx).clone();
         let is_open = *open.read(cx);
+        let trigger_at = window.use_keyed_state(part("trigger-at"), cx, |_, _| None);
         let actions: Rc<Vec<(SharedString, bool)>> = Rc::new(
             self.items
                 .iter()
@@ -604,6 +656,7 @@ impl RenderOnce for Menu {
             cx,
         );
 
+        let above = self.above;
         // The button wears the focus ring when the keys came to it from
         // the keyboard, as the panel closed.
         let ring = !is_open && button_focus.is_focused(window) && window.last_input_was_keyboard();
@@ -695,10 +748,12 @@ impl RenderOnce for Menu {
             panel.entries = self.items;
             // Drawn after everything else, so over it, and kept inside the
             // window: a menu near the bottom edge opens upward.
+            let shift = px(GAP) - motion::popup_shift(shown, cx);
             deferred(
                 anchored()
+                    .when(above, |panel| panel.anchor(Anchor::BottomLeft))
                     .snap_to_window_with_margin(px(8.))
-                    .offset(point(px(0.), px(GAP) - motion::popup_shift(shown, cx)))
+                    .offset(point(px(0.), if above { -shift } else { shift }))
                     .child(
                         div()
                             .id(part("keys"))
@@ -706,7 +761,12 @@ impl RenderOnce for Menu {
                             .track_focus(&panel_focus)
                             .on_key_down(panel_keys)
                             .when(is_open, |panel| {
-                                panel.on_mouse_down_out(move |_, window, cx| close(window, cx))
+                                let trigger_at = trigger_at.clone();
+                                panel.on_mouse_down_out(move |event, window, cx| {
+                                    if !on_trigger(&trigger_at, event.position, cx) {
+                                        close(window, cx)
+                                    }
+                                })
                             })
                             .child(panel),
                     ),
@@ -721,8 +781,15 @@ impl RenderOnce for Menu {
             // The button has the keys: those it makes nothing of come here.
             .on_key_down(button_keys)
             .child(trigger)
+            .child(trigger_bounds(&trigger_at))
             .when_some(panel, |menu, panel| {
-                menu.child(div().absolute().left_0().top(relative(1.)).child(panel))
+                let at = div().absolute().left_0();
+                let at = if above {
+                    at.top_0()
+                } else {
+                    at.top(relative(1.))
+                };
+                menu.child(at.child(panel))
             })
     }
 }

@@ -14,6 +14,7 @@ mod app_menu;
 mod appearance;
 mod apps_page;
 mod archive_page;
+mod assets;
 mod author_guides;
 mod autofill;
 mod autofill_list;
@@ -192,7 +193,7 @@ pub fn run() -> i32 {
     // another program opened, at the start and while it runs. They wait for
     // the window, which takes them as it takes what it was started with.
     let (give, given) = mpsc::unbounded::<Vec<String>>();
-    let application = gpui_platform::application().with_assets(fndn::Assets);
+    let application = gpui_platform::application().with_assets(assets::Assets);
     application.on_open_urls(move |urls| {
         let _ = give.unbounded_send(urls);
     });

@@ -15,15 +15,17 @@ pub enum Section {
     General,
     Appearance,
     Privacy,
+    Agents,
     Shortcuts,
 }
 
 impl Section {
     /// In the order they are listed.
-    pub const ALL: [Section; 4] = [
+    pub const ALL: [Section; 5] = [
         Section::General,
         Section::Appearance,
         Section::Privacy,
+        Section::Agents,
         Section::Shortcuts,
     ];
 
@@ -32,6 +34,7 @@ impl Section {
             Section::General => "General",
             Section::Appearance => "Appearance",
             Section::Privacy => "Privacy",
+            Section::Agents => "Agents",
             Section::Shortcuts => "Shortcuts",
         }
     }
@@ -42,6 +45,7 @@ impl Section {
             Section::General => "general",
             Section::Appearance => "appearance",
             Section::Privacy => "privacy",
+            Section::Agents => "agents",
             Section::Shortcuts => "shortcuts",
         }
     }
@@ -217,18 +221,6 @@ pub const PLACES: &[Place] = &[
         words: &["translate"],
     },
     Place {
-        section: Section::General,
-        card: Some("Claude and AI tools"),
-        name: "Claude and AI tools",
-        words: &["mcp", "api key", "model", "agent"],
-    },
-    Place {
-        section: Section::General,
-        card: Some("Claude helpers"),
-        name: "Claude helpers",
-        words: &["tidy tab titles", "download names", "summarize links"],
-    },
-    Place {
         section: Section::Appearance,
         card: None,
         name: "Appearance",
@@ -299,6 +291,49 @@ pub const PLACES: &[Place] = &[
         card: Some("Browsing data"),
         name: "Clear on quit",
         words: &["clear history on quit", "clear cookies on quit"],
+    },
+    Place {
+        section: Section::Agents,
+        card: None,
+        name: "Agents",
+        words: &["ai", "claude", "assistant"],
+    },
+    Place {
+        section: Section::Agents,
+        card: Some("Chat"),
+        name: "Chat agent",
+        words: &[
+            "claude code",
+            "gemini",
+            "cursor",
+            "opencode",
+            "codex",
+            "api key",
+            "model",
+        ],
+    },
+    Place {
+        section: Section::Agents,
+        card: Some("Saved prompts"),
+        name: "Saved prompts",
+        words: &["prompts"],
+    },
+    Place {
+        section: Section::Agents,
+        card: Some("Helpers"),
+        name: "Helpers",
+        words: &[
+            "claude helpers",
+            "tidy tab titles",
+            "download names",
+            "summarize links",
+        ],
+    },
+    Place {
+        section: Section::Agents,
+        card: Some("Browser control"),
+        name: "Browser control",
+        words: &["mcp", "ai tools", "outside apps", "claude desktop"],
     },
     Place {
         section: Section::Shortcuts,
@@ -383,10 +418,10 @@ mod tests {
             first("default browser"),
             (Section::General, Some("Startup"))
         );
-        assert_eq!(
-            first("claude helpers"),
-            (Section::General, Some("Claude helpers"))
-        );
+        assert_eq!(first("claude helpers"), (Section::Agents, Some("Helpers")));
+        assert_eq!(first("api key"), (Section::Agents, Some("Chat")));
+        assert_eq!(first("mcp"), (Section::Agents, Some("Browser control")));
+        assert_eq!(first("agents"), (Section::Agents, None));
         assert_eq!(first("dns"), (Section::Privacy, Some("Connections")));
         assert_eq!(first("shortcuts settings"), (Section::Shortcuts, None));
     }

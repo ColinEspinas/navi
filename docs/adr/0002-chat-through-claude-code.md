@@ -1,5 +1,12 @@
 # The chat with Claude runs on the user's own Claude Code
 
+Superseded in part by [ADR 0007](0007-chat-with-any-coding-agent.md):
+Claude Code is one of the coding agents the chat can run, the one it picks
+first, and like every one it is spoken to through the Agent Client
+Protocol, by its adapter `claude-agent-acp`. The headless `claude -p`
+below, its flags and its stream-JSON are no longer how the chat runs it.
+The relay, the token and `ask_user` still hold.
+
 The browser has a chat with Claude in a panel beside the page (Ctrl+E,
 Cmd+E on a Mac). It answers questions about the user's tabs, acts in them
 and writes mods. The browser does not talk to a model itself. It starts the
@@ -107,7 +114,8 @@ it.
 
 If `claude` is not found, the panel says how to install it, and offers the
 second way in: the user's own Anthropic API key. The user can also choose
-the key where Claude Code is installed (**Use an API key instead**). A
+the key where Claude Code is installed (**Claude API** in **Default
+agent**, since ADR 0007). A
 conversation keeps the way it began with until **New chat**.
 
 - **Key storage.** The key is pasted in **Settings → General → Claude and

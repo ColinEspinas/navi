@@ -50,6 +50,7 @@ fn settings_shown(url: &str) -> &'static str {
         Section::General => BuiltIn::Settings.title(),
         Section::Appearance => "Settings · Appearance",
         Section::Privacy => "Settings · Privacy",
+        Section::Agents => "Settings · Agents",
         Section::Shortcuts => "Settings · Shortcuts",
     }
 }

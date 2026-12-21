@@ -421,10 +421,12 @@ What is not covered, and what it costs:
   (`BROWSER_PROFILE`) is the exception for every key: see "A profile for
   trying" below.
 - Saved prompts are kept in the profile's settings file, as written.
-- The Claude helpers send nothing until their switch is on, each its own,
-  and never anything from a private tab or window. They go the chat's way
-  (the user's Claude Code, started with no tools, no MCP server and no
-  transcript kept, or the API key), with Claude Haiku, and send only:
+- The helpers send nothing until their switch is on, each its own, and
+  never anything from a private tab or window. They go the way the user
+  chose for them, apart from the chat: a coding agent, asked once in an empty folder with none of
+  the browser's tools and every tool of its own refused, so its maker gets
+  what follows under the user's terms with it; or the API key, with Claude
+  Haiku. They send only:
   - **Tidy tab titles**: the titles of tabs with long titles, and each
     one's site (its host), a few at a time. Not the address's path, not the
     page.

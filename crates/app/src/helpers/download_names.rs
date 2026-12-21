@@ -1,6 +1,6 @@
 //! Tidy download names: a file that arrives under a name that says
 //! nothing ("IMG_2381.pdf", "document(3).pdf") is offered a better one,
-//! made by Claude from the title of the page it came from. The list of the
+//! made by the model from the title of the page it came from. The list of the
 //! downloads shows it as a button; nothing is renamed until the user
 //! presses it.
 
