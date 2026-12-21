@@ -178,7 +178,7 @@ impl AgentKind {
     pub fn install_note(self) -> &'static str {
         match self {
             // The registry has them as npm packages alone.
-            AgentKind::Gemini | AgentKind::Codex => "Requires Node.js.",
+            AgentKind::Gemini | AgentKind::Codex => "Requires Node.js",
             _ => "",
         }
     }

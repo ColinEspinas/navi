@@ -441,9 +441,8 @@ impl SettingsPage {
                     window.refresh();
                 }
             };
-            SettingRow::new(
+            SettingRow::named(
                 "Claude API",
-                "Billed to your Anthropic API account.",
                 div()
                     .flex()
                     .items_center()
@@ -478,7 +477,13 @@ impl SettingsPage {
         let marks = if kept {
             vec![(Mark::Done, format!("Key saved in {}", kept_where()))]
         } else {
-            vec![(Mark::Missing, "Not set up".to_string())]
+            vec![
+                (Mark::Missing, "Not set up".to_string()),
+                (
+                    Mark::Missing,
+                    "Billed to your Anthropic API account".to_string(),
+                ),
+            ]
         };
         key_row
             .detail(marks_line("claude-api", marks, cx))
