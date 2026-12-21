@@ -10,7 +10,8 @@
 //! ended.
 
 use crate::{
-    downloads_list, list_popover,
+    downloads_list::{self, Fit},
+    list_popover,
     shell::{Intent, IntentHandler},
     tab_face::tool,
 };
@@ -115,16 +116,14 @@ impl RenderOnce for DownloadsButton {
         let body = if rows.is_empty() {
             downloads_list::empty(false)
         } else {
-            let mut list = list_popover::rows("downloads-list", downloads_list::CARD_ROW);
-            for row in &rows {
-                list = list.row(
-                    ("download-slot", row.id() as usize),
-                    downloads_list::card_row(row, &on_intent, window, cx),
-                );
-                if let Some(offer) = downloads_list::card_offer(row, &on_intent, cx) {
-                    list = list.row_unpointed(("download-offer", row.id() as usize), offer);
-                }
-            }
+            let list = downloads_list::glide(
+                list_popover::rows("downloads-list", downloads_list::ROW),
+                &rows,
+                Fit::Card,
+                &on_intent,
+                window,
+                cx,
+            );
             list_popover::list(list).into_any_element()
         };
         // The panel beside the page lists them all, with room to look

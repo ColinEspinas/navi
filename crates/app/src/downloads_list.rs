@@ -5,17 +5,16 @@
 //! the rest: where the list is, how much room it has, the field that
 //! narrows it.
 //!
-//! A row follows the downloads of fndn's browser: the file's glyph, its
-//! name, a thin bar while it is received and one line on where it is; at
-//! the end of the row what can be done with it. The name opens the file
-//! while it is there. The list is kept between runs, which fndn's is not,
-//! so a row that has ended has one button more: the one that has it
-//! forgotten alone.
+//! A row follows the downloads of fndn's browser: the file's kind on a
+//! tile, its name, a thin bar while it is received and one line on where
+//! it is; at the end of the row what can be done with it. The list is kept
+//! between runs, which fndn's is not, so a row that has ended has one
+//! button more: the one that has it forgotten alone.
 //!
-//! The card has rows of its own ([`card_row`]), in the glide list of its
-//! popover: the row is the press that opens the file, and the rows share
-//! one highlight, as the extensions' do; a better name offered is a row
-//! of its own under the file's ([`card_offer`]).
+//! Every view puts the rows in a glide list ([`glide`]): the row is the
+//! press that opens the file, and the rows share one highlight, as the
+//! extensions' do; a better name offered is a row of its own under the
+//! file's ([`offer`]).
 //!
 //! Nothing here changes anything: each button asks the shell for it.
 
@@ -23,7 +22,6 @@ use crate::{
     helpers::{DownloadNames, HelperAsk},
     navigation::GAP,
     shell::{Intent, IntentHandler},
-    tab_face::{TOOL, tool},
 };
 use browser_core::{
     Downloads, address,
@@ -31,25 +29,23 @@ use browser_core::{
 };
 use fndn::{
     ActiveTheme as _, Button, ButtonSize, ButtonVariant, Elevated as _, EmptyState, EmptyStateSize,
-    Icon, IconName, OptionRow, Progress, ProgressSize, Shape, css_shadow, tokens,
+    GlideList, Icon, IconName, OptionRow, Progress, ProgressSize, Shape, css_shadow, tokens,
 };
 use gpui::{
-    AnyElement, App, ElementId, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px, relative,
 };
 
-const GLYPH: f32 = 20.;
-/// The height of a row of the card: the file's tile, and its name over
-/// its line and the bar between them.
-pub const CARD_ROW: f32 = 52.;
-/// The tile of a row of the card, as fndn's empty state has one, and the
-/// glyph on it.
+/// The height of a row: the file's tile, and its name over its line and
+/// the bar between them.
+pub const ROW: f32 = 52.;
+/// The tile of a row, as fndn's empty state has one, and the glyph on it.
 const TILE: f32 = 32.;
 const TILE_GLYPH: f32 = 16.;
-/// The side of a button at the end of a row of the card: fndn's xs.
+/// The side of a button at the end of a row: fndn's xs.
 const ACT: f32 = 24.;
-/// The leading of a row of the card's two lines.
+/// The leading of a row's two lines.
 const LEADING: f32 = 1.3;
 /// The side of the sparkle before a name Claude offers.
 const OFFER_GLYPH: f32 = 12.;
@@ -123,11 +119,6 @@ impl Row {
         }
     }
 
-    /// The download the row is of.
-    pub fn id(&self) -> DownloadId {
-        self.id
-    }
-
     /// Whether the user looks for this one with `query`: every word of it
     /// is in its name or its site.
     pub fn matches(&self, query: &str) -> bool {
@@ -145,7 +136,7 @@ pub fn rows(downloads: &Downloads) -> Vec<Row> {
     downloads.iter().map(Row::of).collect()
 }
 
-/// What the card's header says of the downloads under way: how many, while
+/// What a header says of the downloads under way: how many, while
 /// any is.
 pub fn under_way(rows: &[Row]) -> Option<SharedString> {
     match rows.iter().filter(|row| !row.has_ended()).count() {
@@ -202,7 +193,32 @@ pub fn empty(searched: bool) -> AnyElement {
         .into_any_element()
 }
 
-/// The row of one download, in the view `fit`.
+/// `list` with a row for each of `rows` in the view `fit`, and one under
+/// it for the name Claude offers, when it offers one.
+pub fn glide<'a>(
+    mut list: GlideList,
+    rows: impl IntoIterator<Item = &'a Row>,
+    fit: Fit,
+    on_intent: &IntentHandler,
+    window: &mut Window,
+    cx: &mut App,
+) -> GlideList {
+    for row in rows {
+        let key = ElementId::named_usize(format!("downloads-{}-slot", fit.name()), row.id as usize);
+        list = list.row(key, self::row(row, fit, on_intent, window, cx));
+        if let Some(offer) = offer(row, fit, on_intent, cx) {
+            let key =
+                ElementId::named_usize(format!("downloads-{}-offer", fit.name()), row.id as usize);
+            list = list.row_unpointed(key, offer);
+        }
+    }
+    list
+}
+
+/// A row of the list in the view `fit`: the file's tile, its name and one
+/// line on it, the bar between them while it comes, and at the end what
+/// can be done with it. The whole row opens the file while it is there:
+/// the highlight the rows share shows which one the pointer is on.
 pub fn row(
     row: &Row,
     fit: Fit,
@@ -211,137 +227,6 @@ pub fn row(
     cx: &mut App,
 ) -> AnyElement {
     let colors = cx.theme().colors();
-    let under_way = row.state.is_under_way();
-    let send = |intent: fn(DownloadId) -> Intent| {
-        let (on_intent, id) = (on_intent.clone(), row.id);
-        move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
-            on_intent(intent(id), window, cx)
-        }
-    };
-    // A file that is no longer there cannot be shown: its button is faint,
-    // and the line under its name says why.
-    let reveal = (row.state == DownloadState::Saved).then(|| {
-        tool(fit.id("reveal", row.id), IconName::FolderOpen)
-            .disabled(!row.has_file)
-            .tooltip("Show in folder", None::<SharedString>)
-            .on_click(send(Intent::RevealDownload))
-    });
-    // A download being received pauses; one that waits goes on.
-    let pause = row.pausable.then(|| {
-        tool(fit.id("pause", row.id), IconName::Pause)
-            .tooltip("Pause", None::<SharedString>)
-            .on_click(send(Intent::PauseDownload))
-    });
-    let resume = row.resumable.then(|| {
-        tool(fit.id("resume", row.id), IconName::Play)
-            .tooltip("Resume", None::<SharedString>)
-            .on_click(send(Intent::ResumeDownload))
-    });
-    let again = row.again.then(|| {
-        tool(fit.id("again", row.id), IconName::ArrowClockwise)
-            .tooltip("Download again", None::<SharedString>)
-            .on_click(send(Intent::DownloadAgain))
-    });
-    // One button, in one place: it stops the download, then has it
-    // forgotten.
-    let dismiss = tool(fit.id("dismiss", row.id), IconName::X);
-    let dismiss = if under_way {
-        dismiss
-            .tooltip("Cancel download", None::<SharedString>)
-            .on_click(send(Intent::CancelDownload))
-    } else {
-        dismiss
-            .tooltip("Remove from list", None::<SharedString>)
-            .on_click(send(Intent::ForgetDownload))
-    };
-    // The name opens the file, as a link would, while it is there. A file
-    // that did not arrive, or is no longer there, is named more quietly.
-    let name_id = fit.id("name", row.id);
-    let name = div()
-        .id(name_id.clone())
-        .min_w_0()
-        .truncate()
-        .when(fit == Fit::Page, |name| {
-            name.font_weight(FontWeight::MEDIUM)
-        })
-        .when(!under_way && !row.has_file, |name| {
-            name.text_color(colors.ink_2)
-        })
-        .when(row.has_file, |name| {
-            fndn::focus::pressable(name, &name_id, tokens::RADIUS_CHIP, window, cx)
-                .cursor_pointer()
-                .hover(|name| name.underline())
-                .on_click(send(Intent::OpenDownload))
-        })
-        .child(row.name.clone());
-    let about: SharedString = match &row.site {
-        Some(site) => format!("{site} · {}", row.status).into(),
-        None => row.status.clone(),
-    };
-    div()
-        .flex()
-        .items_start()
-        .gap(px(tokens::SPACE_3))
-        .child(
-            div()
-                .flex_none()
-                .mt(px(2.))
-                .text_color(colors.ink_3)
-                .child(Icon::new(glyph(&row.name)).size(px(GLYPH))),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .gap(px(tokens::SPACE_1))
-                .child(name)
-                .when(under_way, |column| {
-                    column.child(
-                        Progress::new(fit.id("progress", row.id), row.progress)
-                            .size(ProgressSize::Sm),
-                    )
-                })
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(px(tokens::TEXT_XS))
-                        .text_color(colors.ink_2)
-                        .child(about),
-                )
-                .children(offered_name(row, fit, on_intent, cx)),
-        )
-        // The room of two buttons is kept where there is one: the names of
-        // a list end at one edge.
-        .child(
-            div()
-                .flex()
-                .flex_none()
-                .justify_end()
-                .gap(px(GAP))
-                .w(px(2. * TOOL + GAP))
-                .children(reveal)
-                .children(pause)
-                .children(resume)
-                .children(again)
-                .child(dismiss),
-        )
-        .into_any_element()
-}
-
-/// A row of the card, in its glide list: the file's tile, its name and one
-/// line on it, the bar between them while it comes, and at the end what
-/// can be done with it. The whole row opens the file while it is there:
-/// the highlight the rows share shows which one the pointer is on.
-pub fn card_row(
-    row: &Row,
-    on_intent: &IntentHandler,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
-    let colors = cx.theme().colors();
-    let fit = Fit::Card;
     let under_way = row.state.is_under_way();
     let failed = row.state == DownloadState::Failed;
     let send = |intent: fn(DownloadId) -> Intent| {
@@ -485,7 +370,7 @@ pub fn card_row(
         .flex()
         .items_center()
         .gap(px(tokens::SPACE_3))
-        .h(px(CARD_ROW))
+        .h(px(ROW))
         .pl(px(tokens::SPACE_2))
         .pr(px(tokens::SPACE_1))
         .rounded(px(OptionRow::RADIUS))
@@ -504,17 +389,18 @@ pub fn card_row(
         .into_any_element()
 }
 
-/// The better name Claude offers for a file of the card, as a row of its
-/// own under the file's, as tall as it is, which the highlight passes
-/// over: the name where the file's line starts, the button that renames
-/// the file, and the one that keeps the name it has.
-pub fn card_offer(row: &Row, on_intent: &IntentHandler, cx: &App) -> Option<AnyElement> {
+/// The better name Claude offers for a saved file whose name says
+/// nothing, as the user asked in the settings, as a row of its own under
+/// the file's, as tall as it is, which the highlight passes over: the
+/// name where the file's line starts, the button that renames the file,
+/// and the one that keeps the name it has. Nothing is renamed until they
+/// press it.
+pub fn offer(row: &Row, fit: Fit, on_intent: &IntentHandler, cx: &App) -> Option<AnyElement> {
     if row.state != DownloadState::Saved || !row.has_file {
         return None;
     }
     let offered = DownloadNames::offered(row.id, cx)?;
     let colors = cx.theme().colors();
-    let fit = Fit::Card;
     let ask = |asked: HelperAsk| {
         let on_intent = on_intent.clone();
         move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
@@ -527,7 +413,7 @@ pub fn card_offer(row: &Row, on_intent: &IntentHandler, cx: &App) -> Option<AnyE
             .flex()
             .items_center()
             .gap(px(tokens::SPACE_2))
-            .h(px(CARD_ROW))
+            .h(px(ROW))
             // Under the file's name: past the row's inset, the tile and
             // the room after it, less the sparkle and its gap.
             .pl(px(tokens::SPACE_2 + TILE + tokens::SPACE_3
@@ -568,70 +454,6 @@ pub fn card_offer(row: &Row, on_intent: &IntentHandler, cx: &App) -> Option<AnyE
                     .on_click(ask(HelperAsk::KeepDownloadName(row.id))),
             )
             .into_any_element(),
-    )
-}
-
-/// The better name Claude offers for a saved file whose name says nothing,
-/// as the user asked in the settings: the name on a line of its own, where
-/// it has the row's width, and under it a button that renames the file and
-/// one that keeps the name it has. Nothing is renamed until they press it.
-fn offered_name(row: &Row, fit: Fit, on_intent: &IntentHandler, cx: &App) -> Option<gpui::Div> {
-    if row.state != DownloadState::Saved || !row.has_file {
-        return None;
-    }
-    let offered = DownloadNames::offered(row.id, cx)?;
-    let colors = cx.theme().colors();
-    let ask = |asked: HelperAsk| {
-        let on_intent = on_intent.clone();
-        move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
-            on_intent(Intent::Helper(asked), window, cx)
-        }
-    };
-    let quoted = format!("\u{201c}{offered}\u{201d}");
-    Some(
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(tokens::SPACE_1))
-            .pt(px(tokens::SPACE_1))
-            .min_w_0()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(tokens::SPACE_1))
-                    .min_w_0()
-                    .text_size(px(tokens::TEXT_XS))
-                    .text_color(colors.ink)
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_color(colors.ink_3)
-                            .child(Icon::new(IconName::Sparkle).size(px(OFFER_GLYPH))),
-                    )
-                    .child(div().min_w_0().truncate().child(quoted.clone())),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(tokens::SPACE_1))
-                    .child(
-                        Button::new(fit.id("rename", row.id))
-                            .label("Rename")
-                            .variant(ButtonVariant::Outline)
-                            .size(ButtonSize::Xs)
-                            .tooltip(format!("Rename to {quoted}"), None::<SharedString>)
-                            .on_click(ask(HelperAsk::RenameDownload(row.id))),
-                    )
-                    .child(
-                        Button::new(fit.id("keep-name", row.id))
-                            .label("Keep name")
-                            .variant(ButtonVariant::Ghost)
-                            .size(ButtonSize::Xs)
-                            .on_click(ask(HelperAsk::KeepDownloadName(row.id))),
-                    ),
-            ),
     )
 }
 
