@@ -42,7 +42,9 @@ use gpui::{
     ScrollEvent, Styled as _, TouchPhase, Window, canvas,
 };
 use std::{
+    cmp::Ordering,
     collections::VecDeque,
+    rc::Rc,
     time::{Duration, Instant},
 };
 
@@ -553,6 +555,20 @@ impl Swipe {
         true
     }
 
+    /// Goes to the space on the side of `landing` as a swipe let go there
+    /// would, from where the list is and at the speed it has: a space's
+    /// mark was clicked. The space changes as the list crosses the middle,
+    /// as for the fingers. Fingers still down on a list move it no more.
+    pub fn go(&mut self, landing: Landing, room: Room, now: Instant) {
+        let speed = match &self.state {
+            State::Settling { spring, .. } => spring.speed_at(now),
+            _ => 0.,
+        };
+        let at = Self::shift_of(&self.state, now);
+        self.spent = self.holds_fingers();
+        self.state = Self::settle(at, speed, landing, room, now);
+    }
+
     /// Ends the swipe at once, the list in its place: the space shown
     /// changed by other means, and what the swipe was doing is moot.
     pub fn drop_now(&mut self) {
@@ -636,6 +652,9 @@ struct Kept {
     target: Option<SpaceId>,
     /// The space shown when the sidebar was last drawn.
     shown: Option<SpaceId>,
+    /// The space whose mark was clicked, which the list goes to in place
+    /// of the one beside, until fingers take it.
+    goal: Option<SpaceId>,
 }
 
 /// What a swipe does to the sidebar in this frame.
@@ -650,7 +669,12 @@ pub struct Swiping {
     pub aimed: Option<(SpaceId, f32)>,
     /// What takes the scrolls: to put over the whole sidebar, last.
     pub catcher: AnyElement,
+    /// Goes to a space as a swipe let go would: for its mark, clicked.
+    pub go: GoTo,
 }
+
+/// Goes to a space with the motion of a swipe: see [`Swiping::go`].
+pub type GoTo = Rc<dyn Fn(SpaceId, &mut Window, &mut App)>;
 
 /// The swipe of the list named `key`, between `spaces`, a page being
 /// `page` wide: the list's breadth.
@@ -691,7 +715,10 @@ pub fn swiping(
         if !active {
             kept.swipe.break_off(now);
         }
-        let ask = kept.swipe.ask(now).and_then(neighbour);
+        // The space the list heads to: the one clicked, or the one beside.
+        let goal = kept.goal;
+        let heads_to = |landing| goal.or_else(|| neighbour(landing));
+        let ask = kept.swipe.ask(now).and_then(heads_to);
         if ask.is_some() {
             kept.target = ask;
         }
@@ -700,11 +727,12 @@ pub fn swiping(
         let aimed = kept
             .swipe
             .aim(now)
-            .and_then(|(landing, amount)| Some((neighbour(landing)?, amount)));
+            .and_then(|(landing, amount)| Some((heads_to(landing)?, amount)));
         let quiet = arrived && kept.swipe.asked();
         let settles = kept.swipe.settles(now);
         if !kept.swipe.is_on() {
             kept.target = None;
+            kept.goal = None;
         }
         (ask, look, aimed, quiet, settles)
     });
@@ -723,10 +751,32 @@ pub fn swiping(
         fade: look.fade,
         shift: if travels { look.shift } else { 0. },
     });
+    let places: Vec<SpaceId> = spaces.faces.iter().map(|face| face.id).collect();
+    let from = spaces.shown;
+    let go: GoTo = Rc::new({
+        let kept = kept.clone();
+        move |space, _, cx| {
+            let Some(to) = places.iter().position(|id| *id == space) else {
+                return;
+            };
+            let landing = match to.cmp(&from) {
+                Ordering::Less => Landing::Before,
+                Ordering::Greater => Landing::After,
+                Ordering::Equal => return,
+            };
+            kept.update(cx, |kept, cx| {
+                kept.swipe.go(landing, room, Instant::now());
+                kept.goal = Some(space);
+                kept.target = None;
+                cx.notify();
+            });
+        }
+    });
     Swiping {
         turn,
         quiet,
         aimed,
+        go,
         // Drawn in its place, the window's hit test never counted it under
         // the pointer: something the window draws after the sidebar keeps
         // the pointer from it. Deferred, it is drawn after the rest of the
@@ -755,6 +805,10 @@ fn catcher(kept: gpui::Entity<Kept>, room: Room) -> impl IntoElement {
                     && hitbox.should_handle_scroll(window)
                     && system::swipes_between_pages();
                 let answer = kept.update(cx, |kept, cx| {
+                    // Fingers that touch take the list from a click.
+                    if step.phase == Phase::Began {
+                        kept.goal = None;
+                    }
                     let answer = kept.swipe.step(step, room, may_begin);
                     if answer == Answer::Hold || kept.swipe.is_on() {
                         cx.notify();
@@ -1078,6 +1132,45 @@ mod tests {
         // Nor is one while nothing moves the list.
         let mut idle = Swipe::default();
         assert!(!idle.break_off(fingers.at));
+    }
+
+    #[test]
+    fn a_mark_clicked_moves_the_list_as_a_swipe_let_go() {
+        let (mut swipe, mut fingers) = (Swipe::default(), Fingers::new());
+        swipe.go(Landing::After, BOTH, fingers.at);
+        assert_eq!(shift(&swipe, fingers.at), 0., "it leaves from its place");
+        let mut asked = 0;
+        let mut last = 0.;
+        for _ in 0..60 {
+            fingers.wait(8);
+            if swipe.ask(fingers.at).is_some() {
+                asked += 1;
+                // Asked for as it crosses the middle, where nothing shows.
+                let look = swipe.look(fingers.at, true).expect("on its way");
+                assert!(look.fade < 0.1, "unseen at the change: {look:?}");
+            }
+            let now = swipe.look(fingers.at, asked > 0).map_or(0., |l| l.shift);
+            if asked == 0 {
+                assert!(now <= last + 0.01, "it goes the fingers' way only");
+                last = now;
+            }
+        }
+        assert_eq!(asked, 1);
+        assert!(!swipe.settles(fingers.at + Duration::from_millis(500)));
+    }
+
+    #[test]
+    fn a_mark_clicked_on_the_way_turns_the_list_without_a_jump() {
+        let (mut swipe, mut fingers) = (Swipe::default(), Fingers::new());
+        swipe.go(Landing::After, BOTH, fingers.at);
+        fingers.wait(40);
+        let before = shift(&swipe, fingers.at);
+        assert!(before < -1., "on its way: {before}");
+        swipe.go(Landing::Before, BOTH, fingers.at);
+        assert!((shift(&swipe, fingers.at) - before).abs() < 0.01);
+        fingers.wait(8);
+        // It still goes on its way for a moment, at the speed it had.
+        assert!(shift(&swipe, fingers.at) < before);
     }
 
     #[test]

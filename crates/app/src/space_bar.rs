@@ -28,6 +28,7 @@
 use crate::{
     context_menu::{self, Action, Item},
     shell::{Intent, IntentHandler},
+    space_swipe::GoTo,
     tab_drag,
 };
 use browser_core::{Command, Session, SpaceColor, SpaceIcon, SpaceId};
@@ -455,6 +456,8 @@ pub struct SpaceBar {
     room: f32,
     /// The space a swipe heads to, and how far it has got there, from 0 to 1.
     aimed: Option<(SpaceId, f32)>,
+    /// How a mark clicked goes to its space, when not by asking for it.
+    go: Option<GoTo>,
     new_space: Option<SharedString>,
     on_intent: IntentHandler,
 }
@@ -468,6 +471,7 @@ impl SpaceBar {
             inset: 0.,
             room: f32::INFINITY,
             aimed: None,
+            go: None,
             new_space,
             on_intent,
         }
@@ -494,6 +498,14 @@ impl SpaceBar {
         self.aimed = aimed;
         self
     }
+
+    /// A mark clicked with the pointer goes to its space by `go`: the
+    /// tabs move to it as a swipe would take them. Keys still go there at
+    /// once.
+    pub fn going(mut self, go: Option<GoTo>) -> Self {
+        self.go = go;
+        self
+    }
 }
 
 impl RenderOnce for SpaceBar {
@@ -505,6 +517,7 @@ impl RenderOnce for SpaceBar {
             inset,
             room,
             aimed,
+            go,
             new_space,
             on_intent,
         } = self;
@@ -550,8 +563,11 @@ impl RenderOnce for SpaceBar {
                 None => mark,
             };
             let mark = mark.on_click({
-                let on_intent = on_intent.clone();
-                move |_, window, cx| on_intent(Intent::ShowSpace(id), window, cx)
+                let (on_intent, go) = (on_intent.clone(), go.clone().filter(|_| !is_shown));
+                move |event, window, cx| match &go {
+                    Some(go) if !event.is_keyboard() => go(id, window, cx),
+                    _ => on_intent(Intent::ShowSpace(id), window, cx),
+                }
             });
             let place = div()
                 .absolute()
