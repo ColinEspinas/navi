@@ -176,8 +176,9 @@ impl Shell {
             || self.folders.is_open()
             || self.importing.is_open()
             || self.layout_views.overlay.is_some()
-            // The keys are among its rows.
+            // The keys are among its rows, or its tabs and buttons.
             || self.sidebar_keys.is_some()
+            || self.controls_keys == Some(super::keyboard_areas::Controls::TopBar)
     }
 
     /// The strip along the edge that brings what hides.

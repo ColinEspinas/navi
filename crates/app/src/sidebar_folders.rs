@@ -30,7 +30,7 @@ use crate::{
 };
 use browser_core::{FolderId, OutlinePlace, OutlineRow, TabId};
 use fndn::{
-    ActiveTheme as _, IconName, TextField, Tooltip, focus_ring,
+    ActiveTheme as _, IconName, TextField, Tooltip,
     motion::{self, Present, Timing, faded},
 };
 use gpui::{
@@ -513,8 +513,9 @@ pub fn folder_row(
         Some(field) => {
             let ask = on_intent.clone();
             let away = on_intent.clone();
+            // The row fills the list edge to edge, which clips: the ring is
+            // inside its edge.
             row.bg(colors.surface)
-                .shadow(focus_ring(colors.accent, colors.accent_tint))
                 .cursor_text()
                 .on_key_down(
                     move |event, window, cx| match event.keystroke.key.as_str() {
@@ -533,6 +534,11 @@ pub fn folder_row(
                     away(Intent::Folder(FolderAsk::Renamed(true)), window, cx)
                 })
                 .child(renaming_field(field, fold))
+                .child(fndn::focus::inset_field_ring(
+                    ROW_RADIUS,
+                    colors.accent,
+                    colors.accent_tint,
+                ))
         }
         None => row.when(!leaving, |row| {
             let toggle = {

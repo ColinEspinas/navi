@@ -165,6 +165,12 @@ impl Extensions {
         self.open
     }
 
+    /// Whether the panel is open on the list, which has the keys. A popup
+    /// in it is a page of the extension's, which takes them itself.
+    pub fn lists(&self) -> bool {
+        self.open && self.popup.is_none()
+    }
+
     /// Opens the panel on the list, in a window that is at `window_at`.
     pub fn open(&mut self, window_at: Bounds<Pixels>) {
         self.open = true;

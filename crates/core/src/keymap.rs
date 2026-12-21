@@ -779,6 +779,10 @@ const MAC_KEYS: &[(&str, Command)] = &[
     ("cmd-alt-s", Command::FocusSidebar),
     ("cmd-alt-]", Command::FocusNextArea),
     ("cmd-alt-[", Command::FocusPreviousArea),
+    // As on the other systems: a keyboard whose layout has no bracket
+    // without Shift (French, German) cannot type the two above.
+    ("f6", Command::FocusNextArea),
+    ("shift-f6", Command::FocusPreviousArea),
     ("ctrl-cmd-f", Command::ToggleFullScreen),
     ("cmd-[", Command::Back),
     ("cmd-]", Command::Forward),

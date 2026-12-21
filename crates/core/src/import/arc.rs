@@ -151,6 +151,7 @@ fn icon_of(space: &Value) -> Option<SpaceIcon> {
     if let Some(emoji) = text(kind, "emoji_v2").or_else(|| text(kind, "emoji")) {
         let emoji = emoji.trim_end_matches('\u{fe0f}');
         return Some(match emoji {
+            "🌐" | "🌍" | "🌎" | "🌏" => SpaceIcon::Globe,
             "🏠" | "🏡" => SpaceIcon::House,
             "📁" | "📂" | "🗂" => SpaceIcon::Folder,
             "👥" | "👪" | "🧑‍🤝‍🧑" => SpaceIcon::Users,
@@ -170,7 +171,8 @@ fn icon_of(space: &Value) -> Option<SpaceIcon> {
         });
     }
     let name = text(kind, "icon")?.to_lowercase();
-    let by_word: [(&[&str], SpaceIcon); 13] = [
+    let by_word: [(&[&str], SpaceIcon); 14] = [
+        (&["globe", "network"], SpaceIcon::Globe),
         (&["house", "home"], SpaceIcon::House),
         (&["folder", "archive", "tray"], SpaceIcon::Folder),
         (&["person", "people", "user"], SpaceIcon::Users),

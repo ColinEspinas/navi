@@ -286,6 +286,7 @@ impl Shell {
     pub(super) fn notes_tile(
         &self,
         with_panels: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if !self.shows_notes() {
@@ -299,10 +300,18 @@ impl Shell {
         let open = self.notes_ui.open;
         let under_menu = self.menu.is_some();
         let keys = navigation::shortcut(self.keymap(cx), Command::ToggleNotes);
+        // From the keyboard, Tab reaches it in the strip, and Enter or Space
+        // press it.
+        let tile = div().id("notes-tile");
+        let tile = fndn::focus::control(
+            tile,
+            &"notes-tile".into(),
+            fndn::tokens::RADIUS_CONTROL,
+            window,
+            cx,
+        );
         Some(
-            div()
-                .id("notes-tile")
-                .flex()
+            tile.flex()
                 .flex_none()
                 .items_center()
                 .justify_center()

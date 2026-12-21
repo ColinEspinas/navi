@@ -12,7 +12,10 @@
 //! sleep, is muted again when it wakes. It is not kept with the session.
 
 use crate::session::TabId;
-use std::collections::{HashMap, HashSet};
+use std::{
+    cmp::Reverse,
+    collections::{HashMap, HashSet},
+};
 
 /// What a tab's page tells of its media elements.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -60,6 +63,11 @@ struct TabMedia {
 impl TabMedia {
     fn sounds(&self) -> bool {
         self.told.audible || self.heard
+    }
+
+    /// Whether something plays in it now, heard or not.
+    fn plays(&self) -> bool {
+        self.told.playing || self.sounds()
     }
 
     /// Whether there is something the row can show for it.
@@ -187,15 +195,23 @@ impl Playing {
         self.tabs.get(&tab).map(|media| &media.told)
     }
 
-    /// The tab the media row is for: of those not in view (`in_view`),
-    /// that where something last began to play and that still has it,
-    /// playing or paused partway.
-    pub fn row(&self, in_view: &[TabId]) -> Option<TabId> {
-        self.tabs
+    /// The tabs the media deck is for, the front first: of those not in
+    /// view (`in_view`) that still have something to play, playing or
+    /// paused partway, those that play and then those paused, each the
+    /// latest to begin playing first.
+    pub fn deck(&self, in_view: &[TabId]) -> Vec<TabId> {
+        let mut tabs: Vec<_> = self
+            .tabs
             .iter()
             .filter(|(tab, media)| !in_view.contains(tab) && media.has_media())
-            .max_by_key(|(_, media)| media.began)
-            .map(|(tab, _)| *tab)
+            .collect();
+        tabs.sort_by_key(|(_, media)| (Reverse(media.plays()), Reverse(media.began)));
+        tabs.into_iter().map(|(tab, _)| *tab).collect()
+    }
+
+    /// The tab at the front of the media deck: see [`Playing::deck`].
+    pub fn row(&self, in_view: &[TabId]) -> Option<TabId> {
+        self.deck(in_view).first().copied()
     }
 
     /// The user left `tab`, which is no longer in view: whether its video
@@ -319,6 +335,29 @@ mod tests {
         assert_eq!(media.row(&[second]), Some(first));
         // Playing on does not make it begin again.
         media.told(first, playing(false));
+        assert_eq!(media.row(&[shown]), Some(second));
+    }
+
+    #[test]
+    fn the_deck_puts_what_plays_before_what_is_paused_the_latest_first() {
+        let [first, second, third, shown] = tabs(4)[..] else {
+            unreachable!()
+        };
+        let mut media = Playing::default();
+        let partway = Told {
+            paused: true,
+            ..Told::default()
+        };
+        assert_eq!(media.deck(&[shown]), []);
+        media.told(first, playing(true));
+        media.told(second, playing(true));
+        media.told(third, playing(true));
+        assert_eq!(media.deck(&[shown]), [third, second, first]);
+        // In view, a tab is not in the deck.
+        assert_eq!(media.deck(&[second]), [third, first]);
+        // Paused, the latest goes behind those that still play.
+        media.told(third, partway);
+        assert_eq!(media.deck(&[shown]), [second, first, third]);
         assert_eq!(media.row(&[shown]), Some(second));
     }
 

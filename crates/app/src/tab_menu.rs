@@ -747,7 +747,7 @@ mod tests {
         assert_eq!(action(&session, tabs[0], "Play"), Action::MoveToSpace(play));
         // From another space, the first is offered and not its own.
         session.move_to_space(tabs[0], work);
-        assert_eq!(moves(&session, tabs[0])[0], strings(["Home", "Play"]));
+        assert_eq!(moves(&session, tabs[0])[0], strings(["Space 1", "Play"]));
     }
 
     #[test]

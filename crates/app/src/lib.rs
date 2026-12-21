@@ -95,6 +95,7 @@ mod site_icons;
 mod site_panel;
 mod space_bar;
 mod space_popover;
+mod space_swipe;
 mod stopped_page;
 mod system;
 mod system_menu;

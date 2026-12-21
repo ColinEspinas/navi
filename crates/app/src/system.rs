@@ -74,6 +74,122 @@ pub fn prefers_reduced_motion() -> bool {
     false
 }
 
+/// Whether two fingers scrolled sideways go from one page to another, as
+/// the user set "Swipe between pages" in their trackpad's settings. A user
+/// who swipes with three fingers, or not at all, keeps two-finger scrolls
+/// for scrolling.
+#[cfg(target_os = "macos")]
+pub fn swipes_between_pages() -> bool {
+    use objc2::{class, msg_send};
+
+    // SAFETY: a class method of the system's that takes nothing and
+    // answers with a boolean.
+    unsafe { msg_send![class!(NSEvent), isSwipeTrackingFromScrollEventsEnabled] }
+}
+
+/// Whether two fingers scrolled sideways go from one page to another.
+/// Elsewhere the system has no such setting: a touchpad's sideways scroll
+/// is one.
+#[cfg(not(target_os = "macos"))]
+pub fn swipes_between_pages() -> bool {
+    true
+}
+
+/// A stage of a gesture on a trackpad, as macOS names it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Stage {
+    /// Not a stage of this kind: a mouse's wheel, or fingers that are not
+    /// what moves.
+    #[default]
+    None,
+    /// Fingers touched, and may begin to move.
+    MayBegin,
+    Began,
+    Changed,
+    /// Fingers rest without moving.
+    Stationary,
+    Ended,
+    /// The system took the gesture, or fingers that touched lifted
+    /// without moving.
+    Cancelled,
+}
+
+/// What macOS says of a scroll that GPUI does not pass on: whether the
+/// fingers move it or it goes on after they lifted (momentum), a gesture
+/// the system took back, and which way the user's scrolling goes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScrollFacts {
+    /// The scroll, in points, as GPUI has it too: what tells this scroll
+    /// from another.
+    pub delta: (f32, f32),
+    /// The stage of the fingers on the trackpad.
+    pub fingers: Stage,
+    /// The stage of the motion that goes on after they lifted.
+    pub momentum: Stage,
+    /// The content follows the fingers ("natural scrolling"), rather than
+    /// going against them.
+    pub natural: bool,
+}
+
+/// What macOS says of the scroll the window is handling, read from the
+/// event the application is dispatching: GPUI hands a scroll to the window
+/// in the same call, so that event is the one being handled. `None` when
+/// the event dispatched is not a scroll.
+#[cfg(target_os = "macos")]
+pub fn scroll_being_handled() -> Option<ScrollFacts> {
+    use objc2::{class, msg_send, runtime::AnyObject};
+
+    /// `NSEventTypeScrollWheel`.
+    const SCROLL_WHEEL: usize = 22;
+    // `NSEventPhase`: one bit a stage.
+    let stage = |bits: usize| match bits {
+        1 => Stage::Began,
+        2 => Stage::Stationary,
+        4 => Stage::Changed,
+        8 => Stage::Ended,
+        16 => Stage::Cancelled,
+        32 => Stage::MayBegin,
+        _ => Stage::None,
+    };
+    // SAFETY: the application object is always there; the event it is
+    // dispatching, when there is one, is alive for the whole dispatch, and
+    // a scroll event answers each of these: its phases with an
+    // `NSUInteger`, its deltas with a `CGFloat`, its direction with a
+    // boolean.
+    unsafe {
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        if app.is_null() {
+            return None;
+        }
+        let event: *mut AnyObject = msg_send![app, currentEvent];
+        if event.is_null() {
+            return None;
+        }
+        let kind: usize = msg_send![event, type];
+        if kind != SCROLL_WHEEL {
+            return None;
+        }
+        let x: f64 = msg_send![event, scrollingDeltaX];
+        let y: f64 = msg_send![event, scrollingDeltaY];
+        let fingers: usize = msg_send![event, phase];
+        let momentum: usize = msg_send![event, momentumPhase];
+        let natural: bool = msg_send![event, isDirectionInvertedFromDevice];
+        Some(ScrollFacts {
+            delta: (x as f32, y as f32),
+            fingers: stage(fingers),
+            momentum: stage(momentum),
+            natural,
+        })
+    }
+}
+
+/// What the system says of the scroll the window is handling, past what
+/// GPUI passes on: nothing, but on a Mac.
+#[cfg(not(target_os = "macos"))]
+pub fn scroll_being_handled() -> Option<ScrollFacts> {
+    None
+}
+
 /// The modifiers held down that make a chord: Shift is not one of them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Held {

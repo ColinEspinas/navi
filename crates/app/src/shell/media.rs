@@ -170,8 +170,17 @@ impl Shell {
     }
 
     /// The row at the foot of the sidebar, for what plays out of view.
-    pub(super) fn media_row(&self, icons: &SiteIcons) -> Option<MediaRow> {
-        let tab = self.media.playing.row(&self.media.in_view)?;
+    /// The cards of the media deck, the front first: see [`Playing::deck`].
+    pub(super) fn media_deck(&self, icons: &SiteIcons) -> Vec<MediaRow> {
+        self.media
+            .playing
+            .deck(&self.media.in_view)
+            .into_iter()
+            .filter_map(|tab| self.media_row(tab, icons))
+            .collect()
+    }
+
+    fn media_row(&self, tab: TabId, icons: &SiteIcons) -> Option<MediaRow> {
         let face = TabFace::of(self.session.tab(tab)?, None, icons);
         let told = self.media.playing.told_of(tab)?;
         let site = self

@@ -594,6 +594,10 @@ enum Keyboard {
     Panel,
     /// The rows of the sidebar: see [`crate::sidebar_keys`].
     Sidebar,
+    /// The controls of the bar at the top of the window or of the strip of
+    /// the web panels, as `F6` brings them: Tab goes through them, Escape
+    /// gives the keys back to the page.
+    Controls(keyboard_areas::Controls),
 }
 
 /// A context menu, open where the user asked for it.
@@ -766,6 +770,15 @@ pub struct Shell {
     page_focus: FocusHandle,
     /// What has the keys while they are among the sidebar's buttons.
     sidebar_focus: FocusHandle,
+    /// What holds the tabs and the buttons of the bar at the top.
+    top_bar_focus: FocusHandle,
+    /// What holds the buttons of the strip of the web panels.
+    strip_focus: FocusHandle,
+    /// The strip of the web panels was drawn last frame: `F6` goes to it.
+    strip_drawn: bool,
+    /// `F6` brought the keys to the controls of the bar at the top or of
+    /// the strip, and they are there.
+    controls_keys: Option<keyboard_areas::Controls>,
     /// Round the notes and the chat beside the page: Tab goes through the
     /// controls inside the one that has the keys.
     notes_focus: FocusHandle,
@@ -1097,7 +1110,8 @@ impl Shell {
         // sidebar too.
         let page_focus = cx.focus_handle();
         cx.on_focus_in(&page_focus, window, |shell, window, cx| {
-            if shell.sidebar_keys.take().is_some() {
+            let controls = shell.controls_keys.take().is_some();
+            if shell.sidebar_keys.take().is_some() || controls {
                 shell.settle(window, cx);
             }
         })
@@ -1254,6 +1268,10 @@ impl Shell {
             keyboard: None,
             page_focus,
             sidebar_focus: cx.focus_handle(),
+            top_bar_focus: cx.focus_handle(),
+            strip_focus: cx.focus_handle(),
+            strip_drawn: false,
+            controls_keys: None,
             notes_focus: cx.focus_handle(),
             chat_focus: cx.focus_handle(),
             keys_before: None,
@@ -1820,7 +1838,7 @@ impl Shell {
             | Command::PreviousSpace
             | Command::NewSpace
             | Command::RenameSpace
-            | Command::DeleteSpace => self.run_on_spaces(command, cx),
+            | Command::DeleteSpace => self.run_on_spaces(command, window, cx),
             Command::NewFolder => self.new_folder(cx),
             Command::NewLiveFolder => self.new_live_folder(cx),
             Command::ImportFromBrowser => self.open_import(window, cx),
@@ -2769,8 +2787,9 @@ impl Shell {
             PageEvent::TookKeyboard => {
                 self.answering = None;
                 self.typing = None;
-                // Nor in the sidebar.
+                // Nor in the sidebar, nor in the bar at the top.
                 self.sidebar_keys = None;
+                self.controls_keys = None;
                 // Nor in the chat or the notes.
                 if self.chat_ui.has_keys() || self.notes_ui.has_keys() {
                     self.chat_ui.let_go_of_keys();
@@ -3498,6 +3517,7 @@ impl Shell {
     fn closing(&mut self, window: &Window, cx: &mut Context<Self>) {
         crate::link_drop::forget_window(window);
         crate::aimed_tab::forget_window(window);
+        crate::space_swipe::forget_drawn(window);
         self.save(cx);
         if !self.closing_ends_browser(cx) {
             for download in std::mem::take(&mut self.downloading).into_keys() {
@@ -3987,8 +4007,7 @@ impl Shell {
                 }
             }
             Some((About::Spaces, Action::ShowSpace(space))) => {
-                self.session.show_space(space);
-                self.bar = None;
+                self.go_to_space(space, window, cx);
             }
             Some((About::Spaces, Action::Run(command))) => self.run(command, window, cx),
             Some((About::Space(space), action)) => self.take_on_space(space, action, cx),
@@ -4133,10 +4152,7 @@ impl Shell {
             Action::LearnWord(word) => self.pages.learn_word(tab, &word),
             Action::Run(command) => return self.run(command, window, cx),
             // Offered by the menu of the spaces only.
-            Action::ShowSpace(space) => {
-                self.session.show_space(space);
-                self.bar = None;
-            }
+            Action::ShowSpace(space) => self.go_to_space(space, window, cx),
             Action::Inspect(at) => self.pages.inspect(tab, at),
             Action::ReloadTab => {
                 if self.pages.has_page(tab) {
@@ -4266,6 +4282,9 @@ impl Shell {
         if self.bar.is_none() && self.sidebar_keys.is_some() {
             return Keyboard::Sidebar;
         }
+        if let (None, Some(area)) = (self.bar, self.controls_keys) {
+            return Keyboard::Controls(area);
+        }
         // The peek over a tab has the keys, not the page under it.
         match (self.bar, self.session.in_view()) {
             (Some(_), _) => Keyboard::Bar,
@@ -4326,8 +4345,11 @@ impl Shell {
             }
             Keyboard::Find(_) => {
                 self.pages.take_keyboard();
-                let bar = self.find_bar.focus_handle(cx);
-                window.focus(&bar, cx);
+                // On a button of the bar, the keys stay there.
+                if !self.find_bar.read(cx).has_keys(window, cx) {
+                    let bar = self.find_bar.focus_handle(cx);
+                    window.focus(&bar, cx);
+                }
             }
             Keyboard::Page(tab) => {
                 window.focus(&self.focus_handle, cx);
@@ -4349,6 +4371,23 @@ impl Shell {
                 self.pages.take_keyboard();
                 if !self.sidebar_focus.contains_focused(window, cx) {
                     window.focus(&self.focus_handle, cx);
+                }
+            }
+            // On the first of the area's controls, or the one they were on.
+            Keyboard::Controls(area) => {
+                self.pages.take_keyboard();
+                let scope = self.controls_focus(area).clone();
+                if !scope.contains_focused(window, cx)
+                    && !fndn::focus::cycle(&scope, true, window, cx)
+                {
+                    // A bar that hides is drawn from the next frame on.
+                    cx.on_next_frame(window, move |shell, window, cx| {
+                        if shell.controls_keys == Some(area) && !scope.contains_focused(window, cx)
+                        {
+                            fndn::focus::cycle(&scope, true, window, cx);
+                            cx.notify();
+                        }
+                    });
                 }
             }
             Keyboard::Dialog => {
@@ -4375,6 +4414,13 @@ impl Shell {
             Keyboard::Sidebar | Keyboard::Menu(_) | Keyboard::Dialog | Keyboard::Panel
         ) {
             self.sidebar_keys = None;
+        }
+        // So do they the bar at the top and the strip.
+        if !matches!(
+            owner,
+            Keyboard::Controls(_) | Keyboard::Menu(_) | Keyboard::Dialog | Keyboard::Panel
+        ) {
+            self.controls_keys = None;
         }
         self.keyboard = Some(owner);
     }
@@ -5032,6 +5078,13 @@ impl Shell {
             cx.stop_propagation();
             return;
         }
+        // Escape in the bar at the top or the strip gives the keys back to
+        // the page.
+        if escape && matches!(self.keyboard, Some(Keyboard::Controls(_))) {
+            self.controls_keys = None;
+            cx.stop_propagation();
+            return self.settle(window, cx);
+        }
         let contexts = self.key_contexts(false);
         let command = keys::chord_of_keystroke(&event.keystroke, cx)
             .filter(|chord| !(keys::edits_text(chord) && self.edits_text_here(window)))
@@ -5053,6 +5106,8 @@ impl Render for Shell {
         crate::link_drop::forget_lists(window);
         // So do the tabs, for a key to find the one under the pointer.
         crate::aimed_tab::forget_drawn(window);
+        // And the sidebar, how it goes to another space.
+        crate::space_swipe::forget_drawn(window);
         self.note_tab_in_use();
         // The window as its layout has it, with the views of mods that
         // layout and the tabs ask for running.
@@ -5767,7 +5822,7 @@ impl Render for Shell {
         };
         let mut faces = TabFace::all(&self.session, shared.icons(), shared.site_settings());
         self.mark_sound(&mut faces);
-        let media_row = self.media_row(shared.icons());
+        let media_deck = self.media_deck(shared.icons());
         let spaces = Spaces {
             under_menu: menu_open,
             ..Spaces::of(&self.session)
@@ -5878,7 +5933,9 @@ impl Render for Shell {
         let tools = extensions.as_ref().map_or(0, ExtensionsButton::tools)
             + usize::from(downloads.is_some())
             + usize::from(update.is_some());
-        let top_bar = TopBar::new(frame.top, controls).leading(lights_on_bar);
+        let top_bar = TopBar::new(frame.top, controls)
+            .leading(lights_on_bar)
+            .keys(self.top_bar_focus.clone());
         // The views of mods are drawn where they show something.
         let showing =
             |views: &Entity<ModViews>| views.read(cx).shows_anything().then(|| views.clone());
@@ -5930,7 +5987,7 @@ impl Render for Shell {
                 .favorites(favorite_faces.clone())
                 .outline(outline.clone())
                 .live_folders(live_folders.clone())
-                .media(media_row.clone())
+                .media(media_deck.clone())
                 .links_over(self.links_over.clone())
                 .spaces(spaces.clone())
                 .folded(self.sidebar_folded && docked.is_some())
@@ -6109,7 +6166,10 @@ impl Render for Shell {
             let panel = self.web_panel_column(true, window, cx);
             let notes = self.notes_column(true, window, cx);
             let chat = self.chat_column(window, cx);
-            let strip = self.web_panel_strip(cx);
+            let ends_window = docked != Some(Side::Right);
+            let strip = self.web_panel_strip(ends_window, window, cx);
+            // The strip holds the gutter after it: see `panel_strip`.
+            let gutter_after = ends_window && strip.is_none();
             let page_row = div()
                 .flex()
                 .flex_1()
@@ -6130,7 +6190,7 @@ impl Render for Shell {
                 .children(notes)
                 .children(chat)
                 .children(strip)
-                .when(docked != Some(Side::Right), |row| row.child(gutter()));
+                .when(gutter_after, |row| row.child(gutter()));
             // A bar at the top that hides leaves a strip along the top, the
             // one that brings it.
             let top_strip = (hidden == Some(Hidden::Top))

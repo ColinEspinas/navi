@@ -422,11 +422,11 @@ mod tests {
             [Suggestion::Reopen(Closed::Window {
                 back: 0,
                 label: "Window · 1 tab".into(),
-                spaces: "Home".into()
+                spaces: "Space 1".into()
             })]
         );
         // After where the text leads, before the commands it names.
-        assert_eq!(kinds(&offered("home"))[..2], ["search", "closed window"]);
+        assert_eq!(kinds(&offered("space 1"))[..2], ["search", "closed window"]);
         assert_eq!(kinds(&offered("wind"))[..2], ["search", "closed window"]);
         assert_eq!(kinds(&offered("secret")), ["search"]);
     }

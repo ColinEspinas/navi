@@ -604,7 +604,7 @@ version see the [README](../README.md); for how it is built, see
 - Saved sessions, as in Vivaldi or OneTab: "Save tabs as session…" in the
   command bar saves the tabs of the space shown, or of every space when
   "All spaces" is chosen, under a name (the space's name and the day,
-  "Home · 18 Dec", to keep or type over), closing them after when "Close
+  "Space 1 · 18 Dec", to keep or type over), closing them after when "Close
   tabs after saving" is ticked. Pinned tabs, favorites, private tabs and
   built-in pages are not saved. "Open session…" lists the sessions, the
   last saved first, with their tab count and when they were saved, to open

@@ -22,6 +22,7 @@ use crate::{
     command_bar::Listing,
     space_bar::{self, Spaces, Trigger},
     space_popover::{Apart, Chosen, Editing, SpacePopover, SpacePopoverEvent},
+    space_swipe::{self, Landing},
 };
 use browser_core::{
     Command, SpaceId, StorageId, TabId,
@@ -86,8 +87,44 @@ impl SpaceQuestions {
 }
 
 impl Shell {
+    /// Goes to `space`, as the user asked: in the sidebar, its tabs move
+    /// to it as two fingers swiped sideways would take them, and it is
+    /// shown halfway; where no sidebar shows the spaces, it is shown at
+    /// once.
+    pub(super) fn go_to_space(&mut self, space: SpaceId, window: &Window, cx: &mut Context<Self>) {
+        self.bar = None;
+        let gone = space_swipe::drawn(window).is_some_and(|reach| reach.go(space, cx));
+        if !gone {
+            self.session.show_space(space);
+        }
+    }
+
+    /// Goes to the space beside the one shown, on the side of `landing`:
+    /// the spaces stop at the first and the last, where the sidebar's tabs
+    /// give a little and come back.
+    fn go_beside(&mut self, landing: Landing, window: &Window, cx: &mut Context<Self>) {
+        let beside = match landing {
+            Landing::Before => self.session.previous_space_id(),
+            Landing::After => self.session.next_space_id(),
+            Landing::Back => None,
+        };
+        match beside {
+            Some(space) => self.go_to_space(space, window, cx),
+            None => {
+                if let Some(reach) = space_swipe::drawn(window) {
+                    reach.bump(landing, cx);
+                }
+            }
+        }
+    }
+
     /// Runs a command about the spaces.
-    pub(super) fn run_on_spaces(&mut self, command: Command, cx: &mut Context<Self>) {
+    pub(super) fn run_on_spaces(
+        &mut self,
+        command: Command,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.bar = None;
         // A private window's tabs are one set: there is nothing to go to,
         // make or delete.
@@ -95,8 +132,8 @@ impl Shell {
             return;
         }
         match command {
-            Command::NextSpace => self.session.show_next_space(),
-            Command::PreviousSpace => self.session.show_previous_space(),
+            Command::NextSpace => self.go_beside(Landing::After, window, cx),
+            Command::PreviousSpace => self.go_beside(Landing::Before, window, cx),
             // The button that makes a space closes the card it opened, as a
             // popover's trigger does.
             Command::NewSpace if self.spaces.card.read(cx).editing() == Some(Editing::New) => {

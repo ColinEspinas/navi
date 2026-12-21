@@ -31,6 +31,9 @@
 //! and it scrolls under a tab that is carried near an end of it. When they
 //! have scrolled the active tab out of view, a pill over the edge it went
 //! past brings the list back to it.
+//!
+//! Two fingers swiped sideways go to the space before or after, open or
+//! folded to a rail: see [`space_swipe`].
 
 use crate::{
     address_field::AddressField,
@@ -46,6 +49,7 @@ use crate::{
     sidebar_folders::{self, Item, Onto, Outline},
     sidebar_live::{self, LiveFace},
     space_bar::{self, SpaceBar, Spaces},
+    space_swipe,
     tab_drag::{self, Group, Row, Slots, SplitRows, TabDrag},
     tab_face::{SplitEnd, TOOL, TabFace, pick_of, tool},
     tab_name::{self, TabNameAsk},
@@ -56,7 +60,7 @@ use crate::{
 use browser_core::{Command, Keymap, TabId, settings::Side};
 use fndn::{
     ActiveTheme as _, Button, ButtonSize, ButtonVariant, Elevated as _, GlideList, Icon, IconName,
-    Kbd, Shape, TextField, Tooltip, elevation, focus_ring,
+    Kbd, Shape, TextField, Tooltip, elevation,
     motion::{self, Present, Timing, faded, mix},
     tokens,
 };
@@ -151,8 +155,9 @@ pub struct Sidebar {
     blocks: Vec<Block>,
     /// The views of mods among the buttons at its top.
     toolbar_views: Option<Entity<ModViews>>,
-    /// What plays in a tab out of view, over the spaces at the foot.
-    media: Option<MediaRow>,
+    /// What plays in the tabs out of view, the front first, over the
+    /// spaces at the foot.
+    media: Vec<MediaRow>,
     /// What has the keys while they are among the sidebar's rows and
     /// buttons: Tab goes through the buttons inside it.
     keys: Option<FocusHandle>,
@@ -330,7 +335,7 @@ impl Sidebar {
             new_space: shortcut(keymap, Command::NewSpace),
             blocks: Block::shipped(),
             toolbar_views: None,
-            media: None,
+            media: Vec::new(),
             keys: None,
             new_tab_keyed: false,
             on_intent,
@@ -359,7 +364,7 @@ impl Sidebar {
         self
     }
 
-    pub fn media(mut self, media: Option<MediaRow>) -> Self {
+    pub fn media(mut self, media: Vec<MediaRow>) -> Self {
         self.media = media;
         self
     }
@@ -644,11 +649,33 @@ impl RenderOnce for Sidebar {
             item.tab()
                 .map_or((None, false), |face| (face.split, face.split_room))
         }));
-        // Each space has its own list: going to another changes all of it
-        // at once, and its tabs turn in.
-        let turn = spaces.as_ref().map_or(space_bar::Turn::STILL, |spaces| {
-            space_bar::turning("sidebar-turn", spaces, window, cx)
-        });
+        // Each space has its own list: going to another changes all of it.
+        // Two fingers swiped sideways move it to the space beside, and
+        // whatever else goes to a space, a mark clicked, a key or a menu,
+        // moves it there as the fingers let go would.
+        let swipe = spaces
+            .as_ref()
+            .filter(|spaces| spaces.switcher)
+            .map(|spaces| {
+                space_swipe::swiping(
+                    "sidebar-swipe",
+                    spaces,
+                    fold.width() - 2. * PADDING,
+                    on_intent.clone(),
+                    window,
+                    cx,
+                )
+            });
+        let (look, aimed, reach, catcher) = match swipe {
+            Some(swipe) => (
+                swipe.look,
+                swipe.aimed,
+                Some(swipe.reach),
+                Some(swipe.catcher),
+            ),
+            None => (None, None, None, None),
+        };
+        let look = look.unwrap_or(space_swipe::Look::STILL);
         let keyed = |key: &'static str| match &spaces {
             Some(spaces) => space_bar::keyed(key, spaces),
             None => key.into(),
@@ -717,7 +744,8 @@ impl RenderOnce for Sidebar {
         link_drop::keep_list(&slots);
         let link_line = links_over.as_ref().and_then(|links| {
             let landing = slots.link_landing(links.pointer)?;
-            let breadth = f32::from(scroll.bounds().size.width);
+            // The list reaches into the sidebar's padding: the rows do not.
+            let breadth = f32::from(scroll.bounds().size.width) - 2. * PADDING;
             Some(tab_drag::link_line(
                 Axis::Vertical,
                 landing.along,
@@ -984,6 +1012,12 @@ impl RenderOnce for Sidebar {
                     false => list.flex_1(),
                 })
                 .min_h_0()
+                // A list that scrolls down is clipped at its sides as well:
+                // it reaches to the sidebar's edges, its rows where they
+                // were, for tabs a swipe moves sideways to go out of sight
+                // under the edges rather than at a line within.
+                .mx(px(-PADDING))
+                .px(px(PADDING))
                 .overflow_y_scroll()
                 .track_scroll(&scroll)
                 .relative()
@@ -991,11 +1025,11 @@ impl RenderOnce for Sidebar {
                 .child(
                     div()
                         .relative()
-                        .left(px(turn.shift))
-                        .opacity(turn.fade)
-                        .child(list),
+                        .left(px(look.shift))
+                        .opacity(look.fade)
+                        .child(list)
+                        .children(link_line),
                 )
-                .children(link_line)
                 // The row the keys go to is brought into view.
                 .child(fndn::focus::keep_in_view(&scroll)),
             on_intent.clone(),
@@ -1074,7 +1108,9 @@ impl RenderOnce for Sidebar {
                         .child(
                             SpaceBar::new(spaces, new_space.clone(), on_intent.clone())
                                 .folding(fold.openness, fold.copy, TOOL_INSET)
-                                .room(inside),
+                                .room(inside)
+                                .aimed(aimed)
+                                .reaching(reach.clone()),
                         )
                         .into_any_element()
                 }),
@@ -1147,6 +1183,9 @@ impl RenderOnce for Sidebar {
                 window,
                 cx,
             ))
+            // Over all of it, what takes a swipe's scrolls before the list
+            // scrolls with them.
+            .children(catcher)
     }
 }
 
@@ -1883,7 +1922,8 @@ fn tab_row(
 }
 
 /// The row of a tab whose name is being changed: the surface and the
-/// accent ring of a field with the keys, the field where the title was.
+/// accent ring of a field with the keys, the field where the title was. The
+/// row fills the list edge to edge, which clips: the ring is inside its edge.
 /// Enter keeps the name, Escape leaves it as it was, and so does a press
 /// anywhere else, as in a folder's row.
 fn naming_row(
@@ -1900,7 +1940,6 @@ fn naming_row(
         .font_weight(FontWeight::MEDIUM)
         .text_color(colors.ink)
         .bg(colors.surface)
-        .shadow(focus_ring(colors.accent, colors.accent_tint))
         .cursor_text()
         .on_key_down(move |event, window, cx| {
             if let Some(asked) = tab_name::keyed(event) {
@@ -1912,6 +1951,11 @@ fn naming_row(
             away(Intent::TabName(TabNameAsk::Named(true)), window, cx)
         })
         .child(div().flex_1().min_w_0().opacity(fold.copy).child(field))
+        .child(fndn::focus::inset_field_ring(
+            ROW_RADIUS,
+            colors.accent,
+            colors.accent_tint,
+        ))
         .into_any_element()
 }
 

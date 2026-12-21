@@ -46,6 +46,7 @@ pub struct Switch {
     size: SwitchSize,
     disabled: bool,
     tab_stop: bool,
+    focused: bool,
     on_change: Option<ChangeHandler>,
 }
 
@@ -57,6 +58,7 @@ impl Switch {
             size: SwitchSize::default(),
             disabled: false,
             tab_stop: true,
+            focused: false,
             on_change: None,
         }
     }
@@ -70,6 +72,13 @@ impl Switch {
     /// keys its caller holds. It is in the order unless told otherwise.
     pub fn tab_stop(mut self, stop: bool) -> Self {
         self.tab_stop = stop;
+        self
+    }
+
+    /// Wears the focus ring, for a switch whose keys its caller holds: a
+    /// control of a card that goes through its controls itself.
+    pub fn focused(mut self, focused: bool) -> Self {
+        self.focused = focused;
         self
     }
 
@@ -111,7 +120,7 @@ impl RenderOnce for Switch {
         // With the keys, Space or Enter flips it.
         let reachable = self.tab_stop && !self.disabled && self.on_change.is_some();
         let keys = focus::handle(&self.id, reachable, window, cx);
-        let ring = !self.disabled && focus::shows(&keys, window);
+        let ring = !self.disabled && (self.focused || focus::shows(&keys, window));
         div()
             .id(self.id)
             .track_focus(&keys)

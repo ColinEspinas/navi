@@ -1,6 +1,5 @@
 //! The spaces of a window as its lists of tabs show them: the row of their
-//! marks at the foot of the sidebar, which goes from one to another, and
-//! the way a list of tabs turns to the space shown.
+//! marks at the foot of the sidebar, which goes from one to another.
 //!
 //! A mark is the space's icon, tinted with its colour when it has one. The
 //! mark of the space shown is pressed; each is named by its tooltip. The
@@ -19,20 +18,21 @@
 //! The other button on a mark, wherever it is, opens the menu of that
 //! space, which edits or deletes it without going to it: see [`mark_menu`].
 //!
-//! When another space is shown, the tabs of a list come in from the side
-//! that space is on, a short way, as they fade in: those of the space left
-//! are gone at once. Under reduced motion they only fade.
+//! Another space is gone to as two fingers swiped sideways on the sidebar
+//! go there, whatever asks for it: a mark clicked, a key, a menu. The tabs
+//! of the sidebar move to it as the fingers let go would take them, and the
+//! space changes halfway: see [`space_swipe`](crate::space_swipe). Where
+//! no sidebar shows the spaces, their tabs are there at once.
 
 use crate::{
     context_menu::{self, Action, Item},
     shell::{Intent, IntentHandler},
+    space_swipe::Reach,
     tab_drag,
 };
 use browser_core::{Command, Session, SpaceColor, SpaceIcon, SpaceId};
 use fndn::{
-    ActiveTheme as _, Button, ButtonSize, ButtonVariant, IconName, Shape, Theme,
-    motion::{self, Timing},
-    tokens,
+    ActiveTheme as _, Button, ButtonSize, ButtonVariant, IconName, Shape, Theme, motion, tokens,
 };
 use gpui::{
     App, Bounds, Div, ElementId, Global, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -81,6 +81,7 @@ fn row_of(count: usize, shown: usize, slots: usize) -> Row {
 /// The picture of a space's icon among fndn's.
 pub fn icon_of(icon: SpaceIcon) -> IconName {
     match icon {
+        SpaceIcon::Globe => IconName::Globe,
         SpaceIcon::House => IconName::House,
         SpaceIcon::Folder => IconName::Folder,
         SpaceIcon::Users => IconName::Users,
@@ -100,6 +101,7 @@ pub fn icon_of(icon: SpaceIcon) -> IconName {
 /// What an icon is called where it is offered.
 pub fn icon_label(icon: SpaceIcon) -> &'static str {
     match icon {
+        SpaceIcon::Globe => "Globe",
         SpaceIcon::House => "House",
         SpaceIcon::Folder => "Folder",
         SpaceIcon::Users => "People",
@@ -271,71 +273,6 @@ fn open_in(window: &Window, cx: &App) -> Option<Trigger> {
         .copied()
 }
 
-/// What a list keeps of the space it last showed.
-#[derive(Default)]
-struct Shown {
-    space: Option<SpaceId>,
-    place: usize,
-    /// How many times the space shown changed, which names the motion of
-    /// each change.
-    turns: u64,
-    /// Which side the tabs of the last space came from: 1 from the end, -1
-    /// from the start.
-    side: f32,
-}
-
-/// How far a list of tabs is through turning to the space shown.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Turn {
-    /// How much of the tabs shows, from 0 to 1.
-    pub fade: f32,
-    /// How far from their place along the list's cross axis the tabs are.
-    pub shift: f32,
-}
-
-impl Turn {
-    /// A list at rest on its space.
-    pub const STILL: Turn = Turn {
-        fade: 1.,
-        shift: 0.,
-    };
-}
-
-/// Where the list named `key` is in turning to the space it shows,
-/// `spaces.shown`. The first space a list shows is there at once.
-pub fn turning(key: &'static str, spaces: &Spaces, window: &mut Window, cx: &mut App) -> Turn {
-    let Some(space) = spaces.shown_id() else {
-        return Turn::STILL;
-    };
-    let place = spaces.shown;
-    let shown = window.use_keyed_state(key, cx, |_, _| Shown::default());
-    let turns = shown.update(cx, |shown, _| {
-        if shown.space.is_some_and(|before| before != space) {
-            shown.turns += 1;
-            shown.side = if place >= shown.place { 1. } else { -1. };
-        }
-        shown.space = Some(space);
-        shown.place = place;
-        shown.turns
-    });
-    if turns == 0 {
-        return Turn::STILL;
-    }
-    let side = shown.read(cx).side;
-    let named = |what: &'static str| ElementId::NamedInteger(format!("{key}-{what}").into(), turns);
-    Turn {
-        fade: motion::follow_from(named("fade"), 0., 1., Timing::BASE, window, cx),
-        shift: motion::follow_from(
-            named("shift"),
-            side * tokens::MOTION_ENTER_SHIFT,
-            0.,
-            Timing::MOVE,
-            window,
-            cx,
-        ),
-    }
-}
-
 /// The key of what a list keeps of the tabs of the space it shows: each
 /// space has its own, so that the tabs of another space are not taken for
 /// tabs that open, nor those left for tabs that close.
@@ -444,6 +381,10 @@ pub struct SpaceBar {
     inset: f32,
     /// The width the row has, open, from the sidebar's edge.
     room: f32,
+    /// The space a swipe heads to, and how far it has got there, from 0 to 1.
+    aimed: Option<(SpaceId, f32)>,
+    /// How a mark clicked goes to its space, when not by asking for it.
+    reach: Option<Reach>,
     new_space: Option<SharedString>,
     on_intent: IntentHandler,
 }
@@ -456,6 +397,8 @@ impl SpaceBar {
             copy: 1.,
             inset: 0.,
             room: f32::INFINITY,
+            aimed: None,
+            reach: None,
             new_space,
             on_intent,
         }
@@ -475,6 +418,20 @@ impl SpaceBar {
         self.room = room;
         self
     }
+
+    /// A swipe heads to the space `aimed`, and has got this far there: its
+    /// mark lights up as it would under a tab carried there.
+    pub fn aimed(mut self, aimed: Option<(SpaceId, f32)>) -> Self {
+        self.aimed = aimed;
+        self
+    }
+
+    /// A mark clicked goes to its space by `reach`: the tabs move to it as
+    /// a swipe would take them.
+    pub fn reaching(mut self, reach: Option<Reach>) -> Self {
+        self.reach = reach;
+        self
+    }
 }
 
 impl RenderOnce for SpaceBar {
@@ -485,6 +442,8 @@ impl RenderOnce for SpaceBar {
             copy,
             inset,
             room,
+            aimed,
+            reach,
             new_space,
             on_intent,
         } = self;
@@ -531,7 +490,12 @@ impl RenderOnce for SpaceBar {
             };
             let mark = mark.on_click({
                 let on_intent = on_intent.clone();
-                move |_, window, cx| on_intent(Intent::ShowSpace(id), window, cx)
+                let reach = reach.clone().filter(|_| !is_shown);
+                move |_, window, cx| {
+                    if !reach.as_ref().is_some_and(|reach| reach.go(id, cx)) {
+                        on_intent(Intent::ShowSpace(id), window, cx);
+                    }
+                }
             });
             let place = div()
                 .absolute()
@@ -539,6 +503,10 @@ impl RenderOnce for SpaceBar {
                 .left(px(inset + left))
                 .rounded(px(tokens::RADIUS_CHIP))
                 .opacity(opacity)
+                .when_some(
+                    aimed.filter(|(aimed, _)| *aimed == id && !is_shown),
+                    |place, (_, amount)| place.bg(motion::faded(theme.colors().hover_2, amount)),
+                )
                 .child(mark);
             // The other button asks for the menu of its space.
             let place = asking_menu(place, id, spaces.under_menu, on_intent.clone());

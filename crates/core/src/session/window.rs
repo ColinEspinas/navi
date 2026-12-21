@@ -344,7 +344,7 @@ mod tests {
         assert_eq!(windows.len(), 2);
         let (front, at) = &windows[0];
         assert_eq!(*at, Some(placement(0.)));
-        assert_eq!(front.shown_space().name(), "Home");
+        assert_eq!(front.shown_space().name(), "Space 1");
         assert_eq!(front.active().map(Tab::url), Some("https://front.example/"));
         let (back, at) = &windows[1];
         assert_eq!(*at, Some(placement(100.)));
