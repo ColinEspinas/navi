@@ -329,7 +329,7 @@ mod mac {
                         let item: Retained<AnyObject> = msg_send![
                             item,
                             initWithTitle: &*title,
-                            action: std::ptr::null::<u8>(),
+                            action: None::<Sel>,
                             keyEquivalent: &*no_key,
                         ];
                         let _: () = msg_send![&*item, setEnabled: false];
@@ -345,7 +345,7 @@ mod mac {
                         msg_send![
                             item,
                             initWithTitle: &*title,
-                            action: std::ptr::null::<u8>(),
+                            action: None::<Sel>,
                             keyEquivalent: &*no_key,
                         ]
                     } else {
