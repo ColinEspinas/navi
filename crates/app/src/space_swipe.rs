@@ -14,9 +14,10 @@
 //!
 //! Sideways means more sideways than down at the start: a swipe takes the
 //! direction its first few points show, and a scroll that starts down the
-//! list stays a scroll whatever it does after. Past the first and the last
-//! space the list gives a little and comes back, as a scroll does at its
-//! end.
+//! list stays a scroll whatever it does after. The spaces go around, as
+//! the keys go through them: past the last space is the first, and before
+//! the first the last. Alone, a space has none beside it, and the list
+//! gives a little and comes back, as a scroll does at its end.
 //!
 //! What the fingers do, the list does: it moves with them whichever way the
 //! user's scrolling goes, as pages do when two fingers swipe between them.
@@ -58,7 +59,7 @@ const SPEED_SPAN: Duration = Duration::from_millis(80);
 /// is decided as though it had gone on that long at that speed. A flick
 /// goes to the next space; fingers that slowed to a stop do not.
 const PROJECTION: f32 = 0.15;
-/// How stiff the give past the first and the last space is: iOS's.
+/// How stiff the give past the space beside, or of a space alone, is: iOS's.
 const RUBBER: f32 = 0.55;
 /// The fastest a list is let go, in pixels a second: a hard flick lands
 /// as fast as a brisk one.
@@ -138,14 +139,28 @@ pub struct Room {
 }
 
 impl Room {
-    /// The room a list going to `landing` has: gone around, it goes to a
-    /// side with no space beside, and has one there now.
-    pub fn toward(self, landing: Landing) -> Room {
+    /// The room among `count` spaces, a page being `page` wide: the spaces
+    /// go around, so any one has another on each side but one alone.
+    pub fn among(count: usize, page: f32) -> Room {
         Room {
-            before: self.before || landing == Landing::Before,
-            after: self.after || landing == Landing::After,
-            ..self
+            page,
+            before: count > 1,
+            after: count > 1,
         }
+    }
+}
+
+/// The place of the space beside the one at `shown` among `count`, on the
+/// side of `landing`: past the last is the first, before the first the
+/// last.
+pub fn beside(shown: usize, count: usize, landing: Landing) -> Option<usize> {
+    if count < 2 {
+        return None;
+    }
+    match landing {
+        Landing::Back => None,
+        Landing::Before => Some((shown + count - 1) % count),
+        Landing::After => Some((shown + 1) % count),
     }
 }
 
@@ -604,8 +619,8 @@ fn look_at(shift: f32, room: Room) -> Look {
 }
 
 /// Where the list is with the fingers `raw` from its place: with them as
-/// far as the next space, and held back past it, or past the first or the
-/// last space, more the further they go.
+/// far as the next space, and held back past it, or where there is none,
+/// more the further they go.
 pub fn rubber(raw: f32, room: Room) -> f32 {
     let page = room.page;
     let band = |over: f32| page * (1. - 1. / (over * RUBBER / page + 1.));
@@ -725,17 +740,10 @@ pub fn swiping(
     let kept = window.use_keyed_state(key, cx, |_, _| Kept::default());
     let now = Instant::now();
     let shown = spaces.shown_id();
-    let room = Room {
-        page: page.max(LEAST_PAGE),
-        before: spaces.shown > 0,
-        after: spaces.shown + 1 < spaces.faces.len(),
-    };
+    let count = spaces.faces.len();
+    let room = Room::among(count, page.max(LEAST_PAGE));
     let neighbour = |landing: Landing| {
-        let place = match landing {
-            Landing::Back => return None,
-            Landing::Before => spaces.shown.checked_sub(1)?,
-            Landing::After => spaces.shown + 1,
-        };
+        let place = beside(spaces.shown, count, landing)?;
         spaces.faces.get(place).map(|face| face.id)
     };
     let active = window.is_window_active();
@@ -800,7 +808,6 @@ pub fn swiping(
                 (Ordering::Less, _) => Landing::Before,
                 (Ordering::Greater, _) => Landing::After,
             };
-            let room = room.toward(landing);
             kept.update(cx, |kept, cx| {
                 kept.swipe.go(landing, room, Instant::now());
                 kept.goal = Some(space);
@@ -919,10 +926,10 @@ mod tests {
         before: true,
         after: true,
     };
-    const FIRST: Room = Room {
+    const ALONE: Room = Room {
         page: PAGE,
         before: false,
-        after: true,
+        after: false,
     };
 
     /// Steps of a scroll, each 8ms after the last, from `start`.
@@ -1035,20 +1042,36 @@ mod tests {
     }
 
     #[test]
-    fn there_is_nowhere_to_go_before_the_first_space() {
-        assert_eq!(decide(180., 2000., FIRST), Landing::Back);
-        assert_eq!(decide(-180., 0., FIRST), Landing::After);
+    fn a_space_alone_has_nowhere_to_go() {
+        assert_eq!(decide(180., 2000., ALONE), Landing::Back);
+        assert_eq!(decide(-180., -2000., ALONE), Landing::Back);
     }
 
     #[test]
-    fn past_the_first_space_the_list_gives_less_and_less() {
-        let a = rubber(50., FIRST);
-        let b = rubber(100., FIRST);
+    fn where_there_is_no_space_the_list_gives_less_and_less() {
+        let a = rubber(50., ALONE);
+        let b = rubber(100., ALONE);
         assert!(a > 0. && a < 50.);
         assert!(b > a && b - a < a, "{a} then {b}");
+        assert!(rubber(-50., ALONE) == -a);
         // Toward a space it follows the fingers, as far as that space.
-        assert_eq!(rubber(-150., FIRST), -150.);
-        assert!(rubber(-250., FIRST) > -250.);
+        assert_eq!(rubber(-150., BOTH), -150.);
+        assert!(rubber(-250., BOTH) > -250.);
+    }
+
+    #[test]
+    fn the_spaces_go_around() {
+        assert_eq!(Room::among(3, PAGE), BOTH);
+        assert_eq!(beside(2, 3, Landing::After), Some(0));
+        assert_eq!(beside(0, 3, Landing::Before), Some(2));
+        assert_eq!(beside(1, 3, Landing::Before), Some(0));
+        assert_eq!(beside(1, 3, Landing::Back), None);
+        // Two spaces are each on both sides of the other.
+        assert_eq!(beside(0, 2, Landing::Before), Some(1));
+        assert_eq!(beside(0, 2, Landing::After), Some(1));
+        // One is alone.
+        assert_eq!(Room::among(1, PAGE), ALONE);
+        assert_eq!(beside(0, 1, Landing::After), None);
     }
 
     #[test]
@@ -1196,21 +1219,6 @@ mod tests {
         }
         assert_eq!(asked, 1);
         assert!(!swipe.settles(fingers.at + Duration::from_millis(500)));
-    }
-
-    #[test]
-    fn the_next_space_after_the_last_is_gone_to_as_any_other() {
-        let last = Room {
-            page: PAGE,
-            before: true,
-            after: false,
-        };
-        let (mut swipe, mut fingers) = (Swipe::default(), Fingers::new());
-        swipe.go(Landing::After, last.toward(Landing::After), fingers.at);
-        fingers.wait(60);
-        // The list fades on its way, as toward any space after.
-        let look = swipe.look(fingers.at, false).expect("on its way");
-        assert!(look.shift < -1. && look.fade < 1., "{look:?}");
     }
 
     #[test]
