@@ -64,6 +64,8 @@ pub struct Acp {
     turn: u64,
     /// The questions the agent asked that the user hasn't answered.
     pending: Vec<Value>,
+    /// The session's options as the agent last gave them.
+    options: Vec<ConfigOption>,
 }
 
 impl Acp {
@@ -96,6 +98,7 @@ impl Acp {
             waiting: Vec::new(),
             turn: 0,
             pending: Vec::new(),
+            options: Vec::new(),
         }
     }
 
@@ -173,13 +176,18 @@ impl Acp {
                 ),
                 Asked::NewSession | Asked::Prompt => self.why(error),
                 // The option stays as it was, which the chat still shows.
+                // The options stay as they were: said again, for what
+                // showed the change to take it back.
                 Asked::SetOption => {
                     log::warn!(
                         "chat: {} refused an option: {}",
                         self.kind.name(),
                         error.get("message").and_then(Value::as_str).unwrap_or("")
                     );
-                    return Reading::default();
+                    return Reading {
+                        events: vec![Event::Options(self.options.clone())],
+                        replies: Vec::new(),
+                    };
                 }
             };
             self.waiting.clear();
@@ -371,6 +379,17 @@ impl Acp {
 
     /// Reads a line the agent wrote.
     pub fn read(&mut self, line: &str) -> Reading {
+        let reading = self.read_line(line);
+        if let Some(options) = reading.events.iter().rev().find_map(|event| match event {
+            Event::Options(options) => Some(options.clone()),
+            _ => None,
+        }) {
+            self.options = options;
+        }
+        reading
+    }
+
+    fn read_line(&mut self, line: &str) -> Reading {
         let Ok(line) = serde_json::from_str::<Value>(line.trim()) else {
             return Reading::default();
         };

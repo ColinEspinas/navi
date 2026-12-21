@@ -5498,6 +5498,17 @@ impl Render for Shell {
         {
             let installs = self.browser.read(cx).installs().clone();
             installs.update(cx, |installs, cx| installs.check_signed_in(cx));
+            // The models the helpers' agent offers, for their select.
+            let browser = self.browser.read(cx);
+            let key_kept = crate::chat::ApiKeyStore::of(browser.profile()).is_kept();
+            let helpers = crate::helpers::model::way(
+                browser.settings().helpers_agent.as_deref(),
+                key_kept,
+                |kind| kind.find().is_some(),
+            );
+            if let Some(crate::chat::Way::Agent(kind)) = helpers {
+                installs.update(cx, |installs, cx| installs.find_models(kind, cx));
+            }
         }
         // What all the windows share, read for what is drawn of it.
         let browser = self.browser.clone();
@@ -5695,6 +5706,16 @@ impl Render for Shell {
                         agent_setups: crate::chat::AgentKind::ALL
                             .into_iter()
                             .map(|kind| (kind, shared.installs().read(cx).setup(kind)))
+                            .collect(),
+                        agent_models: crate::chat::AgentKind::ALL
+                            .into_iter()
+                            .filter_map(|kind| {
+                                Some((kind, shared.installs().read(cx).models(kind)?.clone()))
+                            })
+                            .collect(),
+                        finding_models: crate::chat::AgentKind::ALL
+                            .into_iter()
+                            .filter(|kind| shared.installs().read(cx).is_finding_models(*kind))
                             .collect(),
                         agent_signed_in: crate::chat::AgentKind::ALL
                             .into_iter()

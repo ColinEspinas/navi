@@ -63,6 +63,15 @@ pub fn way(
     })
 }
 
+/// The API's model for the helpers: the one chosen, when it is one of the
+/// API's, or the quickest.
+pub fn api_model(chosen: Option<&str>) -> String {
+    chosen
+        .filter(|chosen| chat::MODELS.iter().any(|(id, _)| id == chosen))
+        .unwrap_or(chat::QUICK_MODEL)
+        .to_string()
+}
+
 /// The way to a model the helpers take now: `None` when there is none.
 pub fn for_browser(browser: &Browser) -> Option<Rc<dyn Model>> {
     if cfg!(debug_assertions) && std::env::var_os(FAKE_VARIABLE).is_some() {
@@ -89,12 +98,19 @@ pub fn for_browser(browser: &Browser) -> Option<Rc<dyn Model>> {
             Some(Rc::new(Agent {
                 kind,
                 program,
+                model: settings.helpers_models.get(kind.id()).cloned(),
                 folder: std::env::temp_dir().join("navi-helpers"),
             }))
         }
         Way::ApiKey => Some(Rc::new(Api {
             engine: browser.engine().clone(),
             store,
+            model: api_model(
+                settings
+                    .helpers_models
+                    .get(HELPERS_WITH_KEY)
+                    .map(String::as_str),
+            ),
         })),
     }
 }
@@ -103,6 +119,9 @@ pub fn for_browser(browser: &Browser) -> Option<Rc<dyn Model>> {
 pub struct Agent {
     kind: AgentKind,
     program: PathBuf,
+    /// The model chosen for the helpers, by its value: the quickest the
+    /// agent offers when none.
+    model: Option<String>,
     /// Where it runs: a folder of its own, empty, so that no project's
     /// files go with the question.
     folder: PathBuf,
@@ -112,6 +131,7 @@ impl Model for Agent {
     fn ask(&self, question: Question) -> LocalBoxFuture<'static, Result<String, String>> {
         let (give, take) = oneshot::channel();
         let (kind, program, folder) = (self.kind, self.program.clone(), self.folder.clone());
+        let model = self.model.clone();
         log::info!("helpers: {:?} goes to {}", question.kind, kind.name());
         let started = std::thread::Builder::new()
             .name("agent-helper".into())
@@ -119,15 +139,20 @@ impl Model for Agent {
                 let answered = std::fs::create_dir_all(&folder)
                     .map_err(|error| format!("The helpers' folder couldn't be made: {error}"))
                     .and_then(|()| {
+                        let brief = chat::Brief {
+                            instructions: question.system,
+                            question: Some(&question.text),
+                            model: model.as_deref(),
+                        };
                         chat::ask_agent(
                             &chat::Programs,
                             kind,
                             &program,
                             &folder,
-                            question.system,
-                            &question.text,
+                            &brief,
                             AGENT_TIME,
                         )
+                        .map(|(answer, _)| answer)
                     });
                 if let Err(error) = &answered {
                     log::warn!("helpers: {} couldn't answer: {error}", kind.name());
@@ -147,22 +172,28 @@ impl Model for Agent {
 pub struct Api {
     engine: Rc<Engine>,
     store: ApiKeyStore,
+    /// One of the API's models: the quickest unless the user chose.
+    model: String,
 }
 
 impl Model for Api {
     fn ask(&self, question: Question) -> LocalBoxFuture<'static, Result<String, String>> {
         // The key is read from the system for this request alone.
         let key = self.store.read();
-        let engine = self.engine.clone();
+        let (engine, model) = (self.engine.clone(), self.model.clone());
         log::info!(
-            "helpers: {:?} goes to the Messages API, for {}",
-            question.kind,
-            chat::QUICK_MODEL
+            "helpers: {:?} goes to the Messages API, for {model}",
+            question.kind
         );
         async move {
             let key = key?.ok_or("No API key is saved.")?;
-            let request =
-                chat::one_shot_request(question.system, &question.text, question.max_tokens, &key);
+            let request = chat::one_shot_request(
+                &model,
+                question.system,
+                &question.text,
+                question.max_tokens,
+                &key,
+            );
             drop(key);
             let mut transport = EngineTransport::new(engine, Rc::default());
             chat::ask_once(&mut transport, request).await

@@ -233,19 +233,73 @@ pub fn installed() -> Vec<(AgentKind, PathBuf)> {
         .collect()
 }
 
-/// Asks `kind`'s program at `program` one question, `question`, with
-/// `instructions` before it, run in `folder`: what it answers, or why it
-/// didn't, within `time`. It is given none of the browser's tools, and
-/// every tool of its own it asks for is refused. Waits on this thread.
+/// What a short session of `kind` is for, as the helpers run them.
+pub struct Brief<'a> {
+    pub instructions: &'a str,
+    /// The question, or `None` to learn the session's options alone.
+    pub question: Option<&'a str>,
+    /// The model wanted, by its value: the quickest the agent offers when
+    /// `None`, or the agent's own when it offers none that reads quick.
+    pub model: Option<&'a str>,
+}
+
+/// The value of the quickest model among `choices`, by value and name, as
+/// their names tell: Haiku, Flash, Mini and the like. `None` when none
+/// reads quick.
+pub fn quickest(choices: &[(String, String)]) -> Option<String> {
+    const QUICK: [&str; 7] = ["haiku", "flash", "mini", "lite", "nano", "fast", "small"];
+    QUICK.iter().find_map(|word| {
+        choices
+            .iter()
+            .find(|(value, name)| {
+                value.to_lowercase().contains(word) || name.to_lowercase().contains(word)
+            })
+            .map(|(value, _)| value.clone())
+    })
+}
+
+/// The changes to make to the session's `options` for a helper: the model
+/// wanted (see [`Brief::model`]), and the lowest effort offered.
+pub fn helper_choices(options: &[ConfigOption], model: Option<&str>) -> Vec<(String, String)> {
+    let mut changes = Vec::new();
+    if let Some(option) = options
+        .iter()
+        .find(|option| option.category.as_deref() == Some("model"))
+    {
+        let wanted = model
+            .filter(|model| option.choices.iter().any(|(value, _)| value == model))
+            .map(str::to_string)
+            .or_else(|| quickest(&option.choices));
+        if let Some(wanted) = wanted.filter(|wanted| *wanted != option.current) {
+            changes.push((option.id.clone(), wanted));
+        }
+    }
+    if let Some(option) = options
+        .iter()
+        .find(|option| option.category.as_deref() == Some("thought_level"))
+        && let Some(lowest) = ["none", "minimal", "low"]
+            .iter()
+            .find(|level| option.choices.iter().any(|(value, _)| value == *level))
+        && option.current != *lowest
+    {
+        changes.push((option.id.clone(), lowest.to_string()));
+    }
+    changes
+}
+
+/// Runs `kind`'s program at `program` for one short session in `folder`,
+/// given none of the browser's tools, every tool of its own it asks for
+/// refused: what it answered to `brief`'s question, and the options it
+/// offered, or why it didn't, within `time`. The helpers' model and effort
+/// are set before the question. Waits on this thread.
 pub fn ask(
     runner: &dyn Runner,
     kind: AgentKind,
     program: &Path,
     folder: &Path,
-    instructions: &str,
-    question: &str,
+    brief: &Brief,
     time: Duration,
-) -> Result<String, String> {
+) -> Result<(String, Vec<ConfigOption>), String> {
     let (arguments, environment) = kind.run_with(program);
     let launch = Launch {
         program: program.to_path_buf(),
@@ -260,7 +314,7 @@ pub fn ask(
         kind,
         folder.to_path_buf(),
         Vec::new(),
-        instructions.to_string(),
+        brief.instructions.to_string(),
     );
     let mut write = |lines: Vec<String>| -> Result<(), String> {
         for line in lines {
@@ -272,10 +326,12 @@ pub fn ask(
     };
     let deadline = Instant::now() + time;
     let mut answer = String::new();
+    let mut options: Vec<ConfigOption> = Vec::new();
+    // The session is there; the changes asked for wait on their answers;
+    // the question went.
+    let (mut ready, mut changing, mut asked) = (false, 0usize, false);
     let answered = 'heard: {
-        let opening = protocol.open();
-        let asking = protocol.prompt(question);
-        if let Err(error) = write(opening).and_then(|()| write(asking)) {
+        if let Err(error) = write(protocol.open()) {
             break 'heard Err(error);
         }
         loop {
@@ -297,10 +353,11 @@ pub fn ask(
             if let Err(error) = write(reading.replies) {
                 break 'heard Err(error);
             }
+            let mut offered = false;
             for event in reading.events {
                 match event {
-                    Event::Asked(asked, _) => {
-                        if let Err(error) = write(protocol.answer(&asked, Answer::Deny)) {
+                    Event::Asked(question, _) => {
+                        if let Err(error) = write(protocol.answer(&question, Answer::Deny)) {
                             break 'heard Err(error);
                         }
                     }
@@ -309,13 +366,43 @@ pub fn ask(
                         failed: true, text, ..
                     }) => break 'heard Err(text),
                     Event::Said(Said::Ended { .. }) => break 'heard Ok(answer),
-                    Event::Said(_) | Event::Options(_) | Event::Logins(_) | Event::Ready => {}
+                    Event::Ready => ready = true,
+                    Event::Options(given) => {
+                        if ready && !asked && changing > 0 {
+                            changing -= 1;
+                        } else {
+                            offered = true;
+                        }
+                        options = given;
+                    }
+                    Event::Said(_) | Event::Logins(_) => {}
+                }
+            }
+            if !ready || asked {
+                continue;
+            }
+            let Some(question) = brief.question else {
+                // Its options were what was wanted.
+                break 'heard Ok(String::new());
+            };
+            if offered {
+                for (id, value) in helper_choices(&options, brief.model) {
+                    if let Err(error) = write(protocol.set_option(&id, &value)) {
+                        break 'heard Err(error);
+                    }
+                    changing += 1;
+                }
+            }
+            if changing == 0 {
+                asked = true;
+                if let Err(error) = write(protocol.prompt(question)) {
+                    break 'heard Err(error);
                 }
             }
         }
     };
     process.end();
-    answered
+    answered.map(|answer| (answer, options))
 }
 
 /// What the chat gives the agent it starts.

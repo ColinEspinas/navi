@@ -4,13 +4,13 @@
 
 use super::{SELECT_WIDTH, SettingsPage, card, group::Group};
 use crate::{
-    chat::{AgentKind, Way},
+    chat::{self, AgentKind, Way},
     helpers::model,
     setting_row::SettingRow,
     shell::Intent,
 };
 use browser_core::settings::{ClaudeHelpers, HELPERS_WITH_KEY};
-use fndn::{Select, Switch};
+use fndn::{Select, Spinner, Switch};
 use gpui::{AnyElement, IntoElement as _, ParentElement as _, div, px};
 
 impl SettingsPage {
@@ -75,6 +75,7 @@ impl SettingsPage {
         // They answer in the background, often: a quick way serves them
         // best, and the key starts no program.
         let asks = "Runs the helpers below, in the background.";
+        let model_row = self.helpers_model_row(way);
         let rows = vec![
             SettingRow::new("Agent", asks, div().children(select)),
             SettingRow::new(
@@ -112,6 +113,10 @@ impl SettingsPage {
                 ),
             ),
         ];
+        let mut rows = rows;
+        if let Some(model_row) = model_row {
+            rows.insert(1, model_row);
+        }
         card(
             // The header holds a short line beside the title: the rows say
             // what each helper sends.
@@ -121,5 +126,76 @@ impl SettingsPage {
             rows,
         )
         .into_any_element()
+    }
+
+    /// The model the helpers ask for, among those `way` offers: the API's,
+    /// or the agent's, once known. None when they aren't known yet.
+    fn helpers_model_row(&self, way: Option<Way>) -> Option<SettingRow> {
+        let (key, choices, offered_current) = match way? {
+            Way::ApiKey => (
+                HELPERS_WITH_KEY.to_string(),
+                chat::MODELS
+                    .iter()
+                    .map(|(id, name)| (id.to_string(), name.to_string()))
+                    .collect::<Vec<_>>(),
+                chat::QUICK_MODEL.to_string(),
+            ),
+            Way::Agent(kind) => {
+                let Some((_, models)) = self
+                    .ai_tools
+                    .agent_models
+                    .iter()
+                    .find(|(of, _)| *of == kind)
+                else {
+                    return self.ai_tools.finding_models.contains(&kind).then(|| {
+                        SettingRow::new(
+                            "Model",
+                            format!("Finding the models {} offers…", kind.name()),
+                            Spinner::new("helpers-model-finding"),
+                        )
+                    });
+                };
+                (
+                    kind.id().to_string(),
+                    models.choices.clone(),
+                    chat::quickest(&models.choices).unwrap_or_else(|| models.current.clone()),
+                )
+            }
+        };
+        if choices.is_empty() {
+            return None;
+        }
+        let current = self
+            .settings
+            .helpers_models
+            .get(&key)
+            .filter(|chosen| choices.iter().any(|(value, _)| value == *chosen))
+            .cloned()
+            .unwrap_or(offered_current);
+        let names = chat::without_shared_prefix(choices.iter().map(|(_, name)| name.as_str()));
+        let selected = choices
+            .iter()
+            .position(|(value, _)| *value == current)
+            .unwrap_or(0);
+        let (settings, on_intent) = (self.settings.clone(), self.on_intent.clone());
+        let select = names
+            .into_iter()
+            .fold(
+                Select::new("helpers-model", selected, px(SELECT_WIDTH)),
+                |select, name| select.option(name),
+            )
+            .on_change(move |choice, window, cx| {
+                let Some((value, _)) = choices.get(choice) else {
+                    return;
+                };
+                let mut changed = settings.clone();
+                changed.helpers_models.insert(key.clone(), value.clone());
+                on_intent(Intent::ChangeSettings(changed), window, cx);
+            });
+        Some(SettingRow::new(
+            "Model",
+            "The model helpers ask. A fast one, such as Haiku, keeps them quick.",
+            select,
+        ))
     }
 }

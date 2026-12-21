@@ -150,6 +150,10 @@ pub struct Settings {
     /// [`HELPERS_WITH_KEY`] for the API key; when none, the first agent
     /// installed, or the key without one.
     pub helpers_agent: Option<String>,
+    /// The model the helpers ask for, by the agent's id (or
+    /// [`HELPERS_WITH_KEY`]), then the model's value: the quickest the
+    /// agent offers when there is none.
+    pub helpers_models: std::collections::BTreeMap<String, String>,
     /// Whether the chat uses the user's API key, kept by the system, even
     /// where Claude Code is installed. Without Claude Code it uses the key
     /// either way.
@@ -232,6 +236,7 @@ impl Default for Settings {
             translation: TranslationSettings::default(),
             chat_agent: None,
             helpers_agent: None,
+            helpers_models: std::collections::BTreeMap::new(),
             chat_options: std::collections::BTreeMap::new(),
             chat_effort: None,
             chat_with_key: false,

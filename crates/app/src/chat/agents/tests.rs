@@ -701,10 +701,14 @@ fn a_helper_s_question_is_answered_with_no_tool() {
         AgentKind::Cursor,
         Path::new("/bin/cursor-agent"),
         folder.path(),
-        "Name the file.",
-        "{\"file\":\"IMG_2381.pdf\"}",
+        &Brief {
+            instructions: "Name the file.",
+            question: Some("{\"file\":\"IMG_2381.pdf\"}"),
+            model: None,
+        },
         Duration::from_secs(5),
-    );
+    )
+    .map(|(answer, _)| answer);
     assert_eq!(answered, Ok("{\"name\": \"Invoice\"}".to_string()));
     let launched = runner.launched.borrow()[0].clone();
     assert_eq!(launched.arguments, vec![OsString::from("acp")]);
@@ -733,10 +737,14 @@ fn a_helper_s_question_fails_plainly() {
         AgentKind::Gemini,
         Path::new("/bin/gemini"),
         folder.path(),
-        "s",
-        "q",
+        &Brief {
+            instructions: "s",
+            question: Some("q"),
+            model: None,
+        },
         Duration::from_millis(60),
-    );
+    )
+    .map(|(answer, _)| answer);
     assert_eq!(answered, Err("Gemini CLI took too long to answer.".into()));
     assert!(silent.wire.borrow().ended);
     // One no one signed in to says how to.
@@ -754,10 +762,14 @@ fn a_helper_s_question_fails_plainly() {
         AgentKind::ClaudeCode,
         Path::new("/bin/claude-agent-acp"),
         folder.path(),
-        "s",
-        "q",
+        &Brief {
+            instructions: "s",
+            question: Some("q"),
+            model: None,
+        },
         Duration::from_secs(5),
-    );
+    )
+    .map(|(answer, _)| answer);
     assert_eq!(answered, Err(AgentKind::ClaudeCode.signed_out()));
 }
 
@@ -808,8 +820,105 @@ fn the_model_and_effort_an_agent_offers_are_read_and_set() {
             .to_string(),
     );
     assert_eq!(reading.events, vec![Event::Options(Vec::new())]);
-    // A refusal leaves things as they were.
+    // A refusal leaves things as they were, and says them again for what
+    // showed the change.
     let line: Value = serde_json::from_str(&acp.set_option("model", "nope")[0]).expect("JSON");
     let reading = acp.read(&json!({ "jsonrpc": "2.0", "id": line["id"], "error": { "code": -32602, "message": "no" } }).to_string());
-    assert_eq!(reading, Reading::default());
+    assert_eq!(reading.events, vec![Event::Options(Vec::new())]);
+    assert!(reading.replies.is_empty());
+}
+
+#[test]
+fn a_helper_s_model_and_effort_are_set_before_it_is_asked() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let options = json!([
+        { "id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "opus",
+          "options": [{ "value": "opus", "name": "Opus" }, { "value": "haiku", "name": "Haiku" }] },
+        { "id": "effort", "name": "Effort", "category": "thought_level", "type": "select", "currentValue": "high",
+          "options": [{ "value": "low", "name": "Low" }, { "value": "high", "name": "High" }] },
+    ]);
+    let given = options.clone();
+    let runner = FakeRunner::new(move |line| {
+        let id = line.get("id").cloned().unwrap_or(Value::Null);
+        match line.get("method").and_then(Value::as_str) {
+            Some("initialize") => vec![answer(&id, json!({ "protocolVersion": 1 }))],
+            Some("session/new") => {
+                vec![answer(
+                    &id,
+                    json!({ "sessionId": "s1", "configOptions": given }),
+                )]
+            }
+            Some("session/set_config_option") => {
+                vec![answer(&id, json!({ "configOptions": given }))]
+            }
+            Some("session/prompt") => vec![
+                update(
+                    json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "ok" } }),
+                ),
+                answer(&id, json!({ "stopReason": "end_turn" })),
+            ],
+            _ => vec![],
+        }
+    });
+    let brief = Brief {
+        instructions: "s",
+        question: Some("q"),
+        model: None,
+    };
+    let (answered, offered) = ask(
+        &runner,
+        AgentKind::ClaudeCode,
+        Path::new("/bin/claude-agent-acp"),
+        folder.path(),
+        &brief,
+        Duration::from_secs(5),
+    )
+    .expect("answered");
+    assert_eq!(answered, "ok");
+    assert_eq!(offered.len(), 2);
+    let methods: Vec<String> = runner
+        .written()
+        .iter()
+        .filter_map(|line| line["method"].as_str().map(str::to_string))
+        .collect();
+    // The quickest model and the lowest effort, both before the question.
+    assert_eq!(
+        methods,
+        [
+            "initialize",
+            "session/new",
+            "session/set_config_option",
+            "session/set_config_option",
+            "session/prompt"
+        ]
+    );
+    let set: Vec<Value> = runner
+        .written()
+        .iter()
+        .filter(|line| line["method"] == "session/set_config_option")
+        .map(|line| line["params"].clone())
+        .collect();
+    assert_eq!(set[0]["configId"], "model");
+    assert_eq!(set[0]["value"], "haiku");
+    assert_eq!(set[1]["configId"], "effort");
+    assert_eq!(set[1]["value"], "low");
+}
+
+#[test]
+fn the_quickest_model_is_found_by_its_name() {
+    let choices = |names: &[&str]| -> Vec<(String, String)> {
+        names
+            .iter()
+            .map(|name| (name.to_lowercase().replace(' ', "-"), name.to_string()))
+            .collect()
+    };
+    assert_eq!(
+        quickest(&choices(&["Default (Opus)", "Sonnet", "Haiku"])),
+        Some("haiku".to_string())
+    );
+    assert_eq!(
+        quickest(&choices(&["Gemini 3 Pro", "Gemini 3 Flash"])),
+        Some("gemini-3-flash".to_string())
+    );
+    assert_eq!(quickest(&choices(&["Big Pickle", "Iceman"])), None);
 }

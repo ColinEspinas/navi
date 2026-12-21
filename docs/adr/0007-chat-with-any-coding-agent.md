@@ -265,9 +265,14 @@ someone can sign in.
   Each question is one short ACP session (`chat::agents::ask`), in an empty
   folder of its own, with no MCP server and no token. Every tool the agent
   asks for is refused, so it can only answer. It ends after 90 seconds at
-  most. The agent's own model answers: ACP version 1 has no stable way to
-  ask for a quicker one, where `claude -p` was asked for Haiku. The key
-  still asks Claude Haiku.
+  most. **Helpers → Model** picks the model they ask (decided by the user
+  on 2026-12-21): the agent's models as its sessions offer them (ACP's
+  `model` config option), learned from a chat or, when no chat has seen
+  them, from a short session that asks nothing; the Claude API's models
+  with the key. Without a choice it takes the quickest the agent offers by
+  its name (Haiku, Flash, Mini…), or the agent's own. Each helper's
+  session sets that model, and the lowest effort the agent offers, before
+  its question (`chat::agents::Brief`).
 - **Browser control** shows what adds the browser to the chat's agent: the
   `mcp add` line of Claude Code, Gemini CLI or Codex, or the server to add
   to Cursor's `~/.cursor/mcp.json` or opencode's `opencode.json`.

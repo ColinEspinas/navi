@@ -82,6 +82,10 @@ pub struct Installs {
     signed_in: HashMap<AgentKind, bool>,
     /// The agents whose status is being checked.
     checking: std::collections::HashSet<AgentKind>,
+    /// The models each agent offers, as last seen, with the one it runs.
+    models: HashMap<AgentKind, super::agents::ConfigOption>,
+    /// The agents whose models are being found out.
+    finding_models: std::collections::HashSet<AgentKind>,
 }
 
 impl EventEmitter<InstallsEvent> for Installs {}
@@ -97,6 +101,8 @@ impl Installs {
             sign_in_problems: HashMap::new(),
             signed_in: HashMap::new(),
             checking: std::collections::HashSet::new(),
+            models: HashMap::new(),
+            finding_models: std::collections::HashSet::new(),
         }
     }
 
@@ -218,6 +224,86 @@ impl Installs {
     /// Why `kind`'s last sign-in failed, when it did.
     pub fn sign_in_problem(&self, kind: AgentKind) -> Option<&str> {
         self.sign_in_problems.get(&kind).map(String::as_str)
+    }
+
+    /// The models `kind` offers, as last seen: `None` when not known.
+    pub fn models(&self, kind: AgentKind) -> Option<&super::agents::ConfigOption> {
+        self.models.get(&kind)
+    }
+
+    /// Whether `kind`'s models are being found out.
+    pub fn is_finding_models(&self, kind: AgentKind) -> bool {
+        self.finding_models.contains(&kind)
+    }
+
+    /// Keeps what `kind` offered in a session: its models.
+    pub fn offered(
+        &mut self,
+        kind: AgentKind,
+        options: &[super::agents::ConfigOption],
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(models) = options
+            .iter()
+            .find(|option| option.category.as_deref() == Some("model"))
+            && self.models.get(&kind) != Some(models)
+        {
+            self.models.insert(kind, models.clone());
+            cx.notify();
+        }
+    }
+
+    /// Finds out the models `kind` offers when they aren't known: a short
+    /// session that asks nothing, away from the windows.
+    pub fn find_models(&mut self, kind: AgentKind, cx: &mut Context<Self>) {
+        if self.models.contains_key(&kind)
+            || self.finding_models.contains(&kind)
+            || self.signed_in.get(&kind) == Some(&false)
+        {
+            return;
+        }
+        let Some(program) = kind.find() else {
+            return;
+        };
+        self.finding_models.insert(kind);
+        cx.notify();
+        let (told, heard) = futures::channel::oneshot::channel();
+        std::thread::spawn(move || {
+            let folder = std::env::temp_dir().join("navi-helpers");
+            let offered = std::fs::create_dir_all(&folder)
+                .map_err(|error| error.to_string())
+                .and_then(|()| {
+                    let brief = super::agents::Brief {
+                        instructions: "",
+                        question: None,
+                        model: None,
+                    };
+                    super::agents::ask(
+                        &super::agents::System,
+                        kind,
+                        &program,
+                        &folder,
+                        &brief,
+                        STATUS_TIME,
+                    )
+                });
+            let _ = told.send(offered.map(|(_, options)| options));
+        });
+        cx.spawn(async move |installs, cx| {
+            let offered = heard.await;
+            let _ = installs.update(cx, |installs, cx| {
+                installs.finding_models.remove(&kind);
+                match offered {
+                    Ok(Ok(options)) => installs.offered(kind, &options, cx),
+                    Ok(Err(why)) => {
+                        log::info!("agents: {}'s models aren't known: {why}", kind.name())
+                    }
+                    Err(_) => {}
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Whether `kind` is signed in, as last found: `None` when not known.

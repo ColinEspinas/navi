@@ -683,9 +683,15 @@ pub const QUICK_MODEL: &str = "claude-haiku-5-5";
 /// A request of one message and no tools, for a short answer: what the
 /// helpers beside the chat ask (see `crate::helpers`). Nothing is cached:
 /// each is asked once.
-pub fn one_shot_request(system: &str, text: &str, max_tokens: u32, key: &str) -> HttpRequest {
+pub fn one_shot_request(
+    model: &str,
+    system: &str,
+    text: &str,
+    max_tokens: u32,
+    key: &str,
+) -> HttpRequest {
     let body = json!({
-        "model": QUICK_MODEL,
+        "model": model,
         "max_tokens": max_tokens,
         "stream": true,
         "system": [{ "type": "text", "text": system }],
@@ -1286,7 +1292,7 @@ mod tests {
             answers: vec![streamed(ENDS)],
             sent: Vec::new(),
         };
-        let request = one_shot_request("Be brief.", "Hello", 300, "sk-ant-x");
+        let request = one_shot_request(QUICK_MODEL, "Be brief.", "Hello", 300, "sk-ant-x");
         assert!(
             request
                 .headers
@@ -1310,7 +1316,7 @@ mod tests {
         };
         let answer = futures::executor::block_on(ask_once(
             &mut transport,
-            one_shot_request("s", "t", 10, "k"),
+            one_shot_request(QUICK_MODEL, "s", "t", 10, "k"),
         ));
         assert_eq!(answer, Err(Failure::Network.said()));
     }

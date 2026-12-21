@@ -1153,6 +1153,8 @@ impl Chat {
         let Some(kind) = self.session.as_ref().map(|session| session.agent.kind()) else {
             return;
         };
+        let installs = self.browser.read(cx).installs().clone();
+        installs.update(cx, |installs, cx| installs.offered(kind, &options, cx));
         let saved = self
             .browser
             .read(cx)
@@ -2451,7 +2453,7 @@ impl Chat {
 /// `names` without the beginning they all share up to a " / ", as an agent
 /// names its models by their provider ("OpenCode / Big Pickle"): what tells
 /// them apart, or the names as they are.
-fn without_shared_prefix<'a>(names: impl Iterator<Item = &'a str>) -> Vec<String> {
+pub fn without_shared_prefix<'a>(names: impl Iterator<Item = &'a str>) -> Vec<String> {
     let names: Vec<&str> = names.collect();
     let prefix = names
         .first()
