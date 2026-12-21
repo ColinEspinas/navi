@@ -21,7 +21,9 @@
 //!
 //! When another space is shown, the tabs of a list come in from the side
 //! that space is on, a short way, as they fade in: those of the space left
-//! are gone at once. Under reduced motion they only fade.
+//! are gone at once. Under reduced motion they only fade. Two fingers
+//! swiped sideways on the sidebar go to the space beside: see
+//! [`space_swipe`](crate::space_swipe).
 
 use crate::{
     context_menu::{self, Action, Item},
@@ -302,15 +304,22 @@ impl Turn {
 }
 
 /// Where the list named `key` is in turning to the space it shows,
-/// `spaces.shown`. The first space a list shows is there at once.
-pub fn turning(key: &'static str, spaces: &Spaces, window: &mut Window, cx: &mut App) -> Turn {
+/// `spaces.shown`. The first space a list shows is there at once, and so
+/// is one a swipe went to, `quiet`: the swipe moves the list itself.
+pub fn turning(
+    key: &'static str,
+    spaces: &Spaces,
+    quiet: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> Turn {
     let Some(space) = spaces.shown_id() else {
         return Turn::STILL;
     };
     let place = spaces.shown;
     let shown = window.use_keyed_state(key, cx, |_, _| Shown::default());
     let turns = shown.update(cx, |shown, _| {
-        if shown.space.is_some_and(|before| before != space) {
+        if shown.space.is_some_and(|before| before != space) && !quiet {
             shown.turns += 1;
             shown.side = if place >= shown.place { 1. } else { -1. };
         }
@@ -444,6 +453,8 @@ pub struct SpaceBar {
     inset: f32,
     /// The width the row has, open, from the sidebar's edge.
     room: f32,
+    /// The space a swipe heads to, and how far it has got there, from 0 to 1.
+    aimed: Option<(SpaceId, f32)>,
     new_space: Option<SharedString>,
     on_intent: IntentHandler,
 }
@@ -456,6 +467,7 @@ impl SpaceBar {
             copy: 1.,
             inset: 0.,
             room: f32::INFINITY,
+            aimed: None,
             new_space,
             on_intent,
         }
@@ -475,6 +487,13 @@ impl SpaceBar {
         self.room = room;
         self
     }
+
+    /// A swipe heads to the space `aimed`, and has got this far there: its
+    /// mark lights up as it would under a tab carried there.
+    pub fn aimed(mut self, aimed: Option<(SpaceId, f32)>) -> Self {
+        self.aimed = aimed;
+        self
+    }
 }
 
 impl RenderOnce for SpaceBar {
@@ -485,6 +504,7 @@ impl RenderOnce for SpaceBar {
             copy,
             inset,
             room,
+            aimed,
             new_space,
             on_intent,
         } = self;
@@ -539,6 +559,10 @@ impl RenderOnce for SpaceBar {
                 .left(px(inset + left))
                 .rounded(px(tokens::RADIUS_CHIP))
                 .opacity(opacity)
+                .when_some(
+                    aimed.filter(|(aimed, _)| *aimed == id && !is_shown),
+                    |place, (_, amount)| place.bg(motion::faded(theme.colors().hover_2, amount)),
+                )
                 .child(mark);
             // The other button asks for the menu of its space.
             let place = asking_menu(place, id, spaces.under_menu, on_intent.clone());
