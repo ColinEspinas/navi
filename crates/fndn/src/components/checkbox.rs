@@ -32,9 +32,6 @@ const EDGE: f32 = 1.5;
 const MARK: f32 = 12.;
 /// The label's line, which the box is centred on.
 const LINE: f32 = 18.;
-/// The focus ring: its width, and how far it stands off the box.
-const FOCUS_LINE: f32 = 2.;
-const FOCUS_OUT: f32 = 2.;
 
 type ChangeHandler = Box<dyn Fn(bool, &mut Window, &mut App) + 'static>;
 
@@ -139,18 +136,7 @@ impl RenderOnce for Checkbox {
             )
             // The ring follows the box's corners, and is not part of it.
             .when(focused && !self.disabled, |control| {
-                let out = px(-(EDGE + FOCUS_OUT + FOCUS_LINE));
-                control.child(
-                    div()
-                        .absolute()
-                        .top(out)
-                        .bottom(out)
-                        .left(out)
-                        .right(out)
-                        .rounded(px(RADIUS + FOCUS_OUT + FOCUS_LINE))
-                        .border(px(FOCUS_LINE))
-                        .border_color(colors.accent),
-                )
+                control.child(focus::bordered_ring(RADIUS, EDGE, colors.accent))
             });
 
         div()

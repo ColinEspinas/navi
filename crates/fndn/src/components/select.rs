@@ -10,9 +10,7 @@
 //! drawn.
 
 use crate::{
-    ActiveTheme as _, Elevated as _, GlideList, Icon, IconName, OptionRow,
-    components::input_group::focus_ring,
-    elevation, focus,
+    ActiveTheme as _, Elevated as _, GlideList, Icon, IconName, OptionRow, elevation, focus,
     motion::{self, Timing, mix},
     tokens,
 };
@@ -182,7 +180,7 @@ impl RenderOnce for Select {
         let (fill, shadow) = if is_open || ringed {
             (
                 colors.surface,
-                focus_ring(colors.accent, colors.accent_tint),
+                focus::field_ring(colors.accent, colors.accent_tint),
             )
         } else {
             (

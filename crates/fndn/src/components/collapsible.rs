@@ -173,10 +173,12 @@ impl RenderOnce for Collapsible {
             .when(!folded, |collapsible| {
                 collapsible.child(
                     // The room the region has so far, and what is folded
-                    // laid out at its own height inside it, cut at the room.
+                    // laid out at its own height inside it, cut at the room
+                    // while it opens or closes only: open, the ring of a
+                    // control at its edge reaches past it.
                     div()
                         .relative()
-                        .overflow_hidden()
+                        .when(room < 1., |region| region.overflow_hidden())
                         .h(px(measured * room))
                         .opacity(fade)
                         .child(

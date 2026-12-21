@@ -16,8 +16,8 @@ use browser_core::{
     saved_sessions::{OpenInto, SavedSession, SavedSessionId},
 };
 use fndn::{
-    ActiveTheme as _, Button, ButtonSize, ButtonVariant, Card, CardBody, CardFooter, EmptyState,
-    EmptyStateSize, Icon, IconName, PageHeader, Shape, TextField, focus_ring, tokens,
+    ActiveTheme as _, Button, ButtonSize, ButtonVariant, Card, CardBody, CardFooter, Elevated as _,
+    EmptyState, EmptyStateSize, Icon, IconName, PageHeader, Shape, TextField, tokens,
 };
 use gpui::{
     AnyElement, App, Entity, FontWeight, Image, InteractiveElement as _, IntoElement, ObjectFit,
@@ -129,7 +129,6 @@ impl SessionsPage {
                             .px(px(EDIT_INSET))
                             .rounded(px(tokens::RADIUS_CHIP))
                             .bg(colors.surface)
-                            .shadow(focus_ring(colors.accent, colors.accent_tint))
                             .cursor_text()
                             .on_key_down(move |event, window, cx| {
                                 let keep = match event.keystroke.key.as_str() {
@@ -141,7 +140,12 @@ impl SessionsPage {
                                 keys(done(keep), window, cx);
                             })
                             .on_mouse_down_out(move |_, window, cx| away(done(true), window, cx))
-                            .child(field),
+                            .child(field)
+                            // fndn's ring of a field, over what it holds.
+                            .elevated(
+                                px(tokens::RADIUS_CHIP),
+                                fndn::focus::field_ring(colors.accent, colors.accent_tint),
+                            ),
                     ),
             )
             .child(

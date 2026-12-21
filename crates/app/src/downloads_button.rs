@@ -117,12 +117,14 @@ impl RenderOnce for DownloadsButton {
             });
 
         // The list scrolls past a few files; the buttons under it stay put.
-        let list = div()
+        // The buttons of a file stand at the top and the end of its row: the
+        // list leaves their rings the room to show whole at its edges.
+        let list = fndn::focus::ring_room(div())
             .id("downloads-list")
             .flex()
             .flex_col()
             .gap(px(tokens::SPACE_3))
-            .max_h(px(LIST_HEIGHT))
+            .max_h(px(LIST_HEIGHT + 2. * fndn::focus::RING_REACH))
             .overflow_y_scroll()
             .when(rows.is_empty(), |list| {
                 list.child(downloads_list::empty(false, Fit::Card))

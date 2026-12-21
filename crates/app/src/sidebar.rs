@@ -58,7 +58,7 @@ use crate::{
 use browser_core::{Command, Keymap, TabId, settings::Side};
 use fndn::{
     ActiveTheme as _, Button, ButtonSize, ButtonVariant, Elevated as _, GlideList, Icon, IconName,
-    Kbd, Shape, TextField, Tooltip, elevation, focus_ring,
+    Kbd, Shape, TextField, Tooltip, elevation,
     motion::{self, Present, Timing, faded, mix},
     tokens,
 };
@@ -1678,7 +1678,8 @@ fn tab_row(
 }
 
 /// The row of a tab whose name is being changed: the surface and the
-/// accent ring of a field with the keys, the field where the title was.
+/// accent ring of a field with the keys, the field where the title was. The
+/// row fills the list edge to edge, which clips: the ring is inside its edge.
 /// Enter keeps the name, Escape leaves it as it was, and so does a press
 /// anywhere else, as in a folder's row.
 fn naming_row(
@@ -1695,7 +1696,6 @@ fn naming_row(
         .font_weight(FontWeight::MEDIUM)
         .text_color(colors.ink)
         .bg(colors.surface)
-        .shadow(focus_ring(colors.accent, colors.accent_tint))
         .cursor_text()
         .on_key_down(move |event, window, cx| {
             if let Some(asked) = tab_name::keyed(event) {
@@ -1707,6 +1707,11 @@ fn naming_row(
             away(Intent::TabName(TabNameAsk::Named(true)), window, cx)
         })
         .child(div().flex_1().min_w_0().opacity(fold.copy).child(field))
+        .child(fndn::focus::inset_field_ring(
+            ROW_RADIUS,
+            colors.accent,
+            colors.accent_tint,
+        ))
         .into_any_element()
 }
 

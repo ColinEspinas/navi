@@ -34,7 +34,7 @@ use browser_core::{
 };
 use fndn::{
     ActiveTheme as _, Button, ButtonSize, ButtonVariant, Elevated as _, EmptyState, EmptyStateSize,
-    Icon, IconName, InputGroup, Kbd, Shape, TextField, focus_ring,
+    Icon, IconName, InputGroup, Kbd, Shape, TextField,
     motion::{self, mix},
     tokens,
 };
@@ -675,7 +675,7 @@ impl Row {
                 .when(ringed, |chip| {
                     chip.elevated(
                         px(tokens::RADIUS_CONTROL),
-                        focus_ring(colors.accent, colors.accent_tint),
+                        fndn::focus::field_ring(colors.accent, colors.accent_tint),
                     )
                     .relative()
                     .child(fndn::focus::noted())
@@ -808,7 +808,7 @@ impl Row {
             .bg(colors.surface)
             .elevated(
                 px(tokens::RADIUS_CONTROL),
-                focus_ring(colors.accent, colors.accent_tint),
+                fndn::focus::field_ring(colors.accent, colors.accent_tint),
             )
             .track_focus(&shared.focus)
             .on_key_down(keyed)
