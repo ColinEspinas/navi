@@ -1048,8 +1048,9 @@ and Navi's own is used.
   its `pattern`, and always its `minlength` and `maxlength`. It is kept
   encrypted on this device before it is written in the page, in the field
   that asks for it again too, and as the user edits it there. One whose form
-  never went through is offered as "Unsaved password" on the site for 30
-  days, then dropped. None is offered in a private tab, on a site never
+  failed, or that the user did not save, is offered as "Unsaved password" on
+  the site for 30 days, then dropped; saving the login of the same name
+  drops it too. None is offered in a private tab, on a site never
   saved on, or with "Offer to save passwords" off.
 - A sign-in in two steps: the name is filled on the first page, and the
   password on the second. The name given is remembered for five minutes in
