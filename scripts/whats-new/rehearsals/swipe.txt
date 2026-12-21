@@ -1,0 +1,30 @@
+# Two fingers go from a space to the next, let go early once, and back.
+size 1000 620
+wait 1200
+nobar
+open http://tides.localhost:8950/
+open http://harbour.localhost:8950/
+open http://boats.localhost:8950/
+open http://ferry.localhost:8950/
+activate 0
+space sun orange Garden
+open http://seeds.localhost:8950/
+open http://bread.localhost:8950/
+open http://market.localhost:8950/
+activate 0
+wait 2200
+screen swipe-second
+goto 0
+wait 1500
+screen swipe-first
+move 112 330
+wait 400
+record swipe 5200
+wait 500
+swipe -90 420            # not far enough: it comes back
+wait 700
+swipe -210 420
+wait 1500
+swipe 210 380
+wait 900
+quit

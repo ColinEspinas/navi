@@ -16,6 +16,13 @@ path = "src/main.rs"
 [features]
 # See the engine's feature of the same name.
 check-only = ["engine/check-only", "mod-views/check-only"]
+# Plays a script in the window and writes the frames it draws, for the
+# pictures of the notes: see src/shell/rehearsal.rs. No release has it. It
+# needs GPUI to hand out its frames, which its feature test-support does and
+# which is given beside this one: --features
+# rehearsal,gpui_platform/test-support. Named here, it would put the forty
+# crates of GPUI's own tests in the lock file, for every build.
+rehearsal = []
 
 [dependencies]
 anyhow.workspace = true

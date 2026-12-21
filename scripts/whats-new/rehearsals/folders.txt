@@ -1,0 +1,44 @@
+# A folder is given an icon and a colour, then a tab let go on another makes
+# a group of the two.
+size 1000 620
+wait 1200
+nobar
+open http://sky.localhost:8950/
+open http://birds.localhost:8950/
+open http://tides.localhost:8950/
+open http://ferry.localhost:8950/
+open http://bread.localhost:8950/
+open http://seeds.localhost:8950/
+activate 1
+wait 2000
+group 1 2
+folder 0 folder none Outdoors
+move 330 330
+wait 600
+screen folders-page
+wait 600
+record folders 8200
+wait 500
+move 26 145 550          # the folder's glyph
+down
+up
+wait 450
+move 196 237 450         # the sun
+down
+up
+wait 350
+move 158 297 400         # orange
+down
+up
+wait 450
+move 330 420 420         # a press outside keeps them
+down
+up
+wait 350
+move 90 261 500          # Bread log
+down
+move 92 334 500          # held over Seed calendar, which the favourites' row moved down
+wait 1200
+up
+wait 1900
+quit
