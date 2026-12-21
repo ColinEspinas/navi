@@ -49,7 +49,7 @@ when a tool is first called, if control is on.
 
 ## The chat in the browser
 
-**Chat with Claude** (Ctrl+E, Cmd+E on a Mac, or the command bar) opens a
+**Chat** (Ctrl+E, Cmd+E on a Mac, or the command bar) opens a
 panel on the right of the page. You can drag its edge to make it wider or
 narrower, and double-click the edge to reset the width. The chat runs on
 your own coding agent, installed and signed in, or on an Anthropic API key

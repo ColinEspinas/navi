@@ -1340,16 +1340,19 @@ macOS: see [architecture.md](architecture.md).
   cookies, passwords or the history, or changes the settings.
 - `navi mcp` starts the browser when a tool is first called and it isn't
   running.
-- **Chat with Claude** (Ctrl+E, Cmd+E on a Mac) opens a chat in a panel on
+- **Chat** (Ctrl+E, Cmd+E on a Mac) opens a chat in a panel on
   the right of the page, and the panel's width is remembered. It runs on
-  the user's own Claude Code, started with the browser's tools only, or on
-  the user's Anthropic API key, kept by the system, with a choice of
-  model. The field grows to eight lines: Enter sends, Shift+Enter starts a
+  the user's own coding agent, picked in its header or in the settings
+  (Claude Code, Gemini CLI, Cursor, opencode or Codex; the others through
+  the Agent Client Protocol), given the browser's tools, or on the user's
+  Anthropic API key, kept by the system, with a choice of model. A
+  question an agent's own tool asks has **Always allow** too, a failed
+  turn **Try again**, and a block of code **Copy**. The field grows to eight lines: Enter sends, Shift+Enter starts a
   new line. A sent message can be saved as a prompt, and `/` offers the
   saved prompts again; the settings rename and delete them.
   Answers stream as Markdown and tool calls show as steps you can unfold.
-  Claude asks with **Allow** and **Deny** before it pays, posts, sends or
-  deletes. A mod Claude writes is linked to the Mods page. The page in view
+  The agent asks with **Allow** and **Deny** before it pays, posts, sends or
+  deletes. A mod it writes is linked to the Mods page. The page in view
   goes with a message unless its chip is turned off, and `@` adds other
   tabs. A private window has no chat. See [ai-tools.md](ai-tools.md#the-chat-in-the-browser).
 - **Claude helpers**, each off until its switch in **Settings → General →

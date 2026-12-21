@@ -184,8 +184,10 @@ checking with each agent once someone can sign in.
   data goes where the user said, or nowhere. The row, and the chat's empty
   state, give that agent's setup steps (install it, then sign in once in a
   terminal) and an **Install** link to its page.
-- The chat's header names the agent ("Claude Code", "Cursor"), and so do
-  its questions ("Cursor asks to use Run ls"). With the API key it says
+- The chat's header names the agent ("Claude Code", "Cursor") in a menu
+  that picks another: it takes over at the next conversation, or at once
+  when none has started. Its questions name it too ("Cursor asks to use a
+  tool"). With the API key it says
   "Claude".
 - **Always allow** appears on a question from an ACP agent that offers it.
 - The API key, its model and the saved prompts don't change. The helpers
@@ -259,9 +261,11 @@ message was sent to any agent: that needs an account.
     only what is in view.
 11. **One chat per window**, and not after a restart. It can't be moved to
     its own window.
-12. **The look.** The panel's spacing, type, bubbles, steps, cards and
-    empty states are its own, not fndn's. This is redesigned next, in its
-    own commit.
+12. **The look.** Redesigned on fndn after this decision (the canvas "Navi
+    chat"): a flat transcript, fndn's empty state, tags, card, alert, menu
+    and popover, one field for the composer. With it came **Try again**
+    on a failed turn and **Copy** on a block of code, so items 2 and 8 are
+    partly answered.
 
 ## Questions for the user
 

@@ -28,16 +28,20 @@ use crate::{
 use browser_core::{address::site_shown, settings::SavedPrompt};
 use engine::FetchId;
 use fndn::{
-    ActiveTheme as _, Button, ButtonSize, ButtonVariant, Icon, IconName, Spinner, TextArea,
-    TextAreaEvent, tokens,
+    ActiveTheme as _, Alert, AlertTone, Button, ButtonSize, ButtonVariant, Elevated as _,
+    EmptyState, Icon, IconName, Menu, MenuItem, Shape, Spinner, Tag, TagSize, TagVariant, TextArea,
+    TextAreaEvent, elevation,
+    motion::{self, Timing},
+    tokens,
 };
 use futures::{StreamExt as _, channel::oneshot};
 use gpui::{
-    AnyElement, App, AppContext as _, AsyncApp, Context, ElementId, Entity, EventEmitter,
-    FocusHandle, Focusable, FontStyle, FontWeight, HighlightStyle, InteractiveElement as _,
-    InteractiveText, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Render,
-    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, StyledText, Task,
-    UnderlineStyle, WeakEntity, Window, WindowHandle, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, AsyncApp, ClipboardItem, Context, ElementId, Entity,
+    EventEmitter, FocusHandle, Focusable, FontStyle, FontWeight, HighlightStyle,
+    InteractiveElement as _, InteractiveText, IntoElement, KeyDownEvent, MouseButton,
+    ParentElement as _, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _,
+    Styled as _, StyledText, Task, UnderlineStyle, WeakEntity, Window, WindowHandle, div,
+    prelude::FluentBuilder as _, px,
 };
 use serde_json::Value;
 use std::{
@@ -45,7 +49,7 @@ use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
     rc::Rc,
-    sync::mpsc as sync_mpsc,
+    sync::{Arc, mpsc as sync_mpsc},
     time::Duration,
 };
 
@@ -66,6 +70,8 @@ const CHIPS_SHOWN: usize = 2;
 const CHIP_NAME: usize = 40;
 /// How far the conversation scrolls before the header draws its rule.
 const RULE_FROM: f32 = 2.;
+/// The height of a line of the conversation's text.
+const LINE: f32 = 20.;
 
 /// What the chat asks of the window it is in.
 pub enum ChatEvent {
@@ -182,6 +188,8 @@ pub struct Chat {
     /// highlighted.
     offered: Vec<Offered>,
     highlighted: usize,
+    /// How many times something was offered: each time arrives anew.
+    offers: u64,
     here: Here,
     /// The agent the user chose, as the settings name it, and where its
     /// program is: looked for when the choice changes, and again when a
@@ -245,6 +253,7 @@ impl Chat {
             named: Vec::new(),
             offered: Vec::new(),
             highlighted: 0,
+            offers: 0,
             here: Here::default(),
             agent: (None, agents::chosen(None)),
             asks: HashMap::new(),
@@ -341,6 +350,9 @@ impl Chat {
             }
         };
         if offered != self.offered {
+            if self.offered.is_empty() {
+                self.offers += 1;
+            }
             self.highlighted = 0;
             self.offered = offered;
         }
@@ -830,6 +842,48 @@ impl Chat {
         cx.notify();
     }
 
+    /// Sends again what the user sent in turn `at`, which failed.
+    fn retry(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(turn) = self.transcript.turns.get(at) else {
+            return;
+        };
+        let asked = turn.asked.clone();
+        self.composer
+            .update(cx, |field, cx| field.set_text(asked, cx));
+        self.take_keys(window, cx);
+        self.send(cx);
+    }
+
+    /// Starts naming a tab: an `@` at the end of what is written.
+    fn mention(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.composer.read(cx).text().to_string();
+        let spaced = if text.is_empty() || text.ends_with(char::is_whitespace) {
+            format!("{text}@")
+        } else {
+            format!("{text} @")
+        };
+        self.composer
+            .update(cx, |field, cx| field.set_text(spaced, cx));
+        self.take_keys(window, cx);
+        self.composer_changed(cx);
+    }
+
+    /// The user picks the agent the chat runs: from the next conversation
+    /// on, or this one when none has started.
+    fn choose(&mut self, kind: Option<AgentKind>, cx: &mut Context<Self>) {
+        self.browser.update(cx, |browser, cx| {
+            let mut changed = browser.settings().clone();
+            changed.chat_agent = kind.map(|kind| kind.id().to_string());
+            changed.chat_with_key = false;
+            if changed != *browser.settings() {
+                log::info!("chat: the agent is now {:?}", changed.chat_agent);
+                browser.change_settings(changed, cx);
+            }
+        });
+        self.find_agent(cx);
+        cx.notify();
+    }
+
     /// Puts a starting text in the field.
     fn suggest(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.composer
@@ -927,14 +981,6 @@ fn drawn(parts: &[Part]) -> Vec<Drawn<'_>> {
     drawn
 }
 
-/// The title of what the chat shows while empty.
-fn title(text: impl Into<SharedString>) -> gpui::Div {
-    div()
-        .text_size(px(tokens::TEXT_MD))
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(text.into())
-}
-
 /// A line that is cut short with an ellipsis rather than wrapped.
 fn one_line() -> gpui::Div {
     div()
@@ -943,6 +989,52 @@ fn one_line() -> gpui::Div {
         .overflow_hidden()
         .whitespace_nowrap()
         .text_ellipsis()
+}
+
+/// A failure's sentence parted into the alert's title, its first sentence,
+/// and its description, the rest.
+fn title_and_rest(why: &str) -> (String, Option<String>) {
+    let why = why.trim();
+    match why.find(". ") {
+        Some(at) => (
+            why[..=at].to_string(),
+            Some(why[at + 2..].trim().to_string()).filter(|rest| !rest.is_empty()),
+        ),
+        None => (why.to_string(), None),
+    }
+}
+
+/// A tab as a chip of the composer, drawn as fndn's small outlined tag is,
+/// pressed to take it out or put it back.
+fn chip(
+    id: impl Into<ElementId>,
+    label: String,
+    lead: AnyElement,
+    end: Option<IconName>,
+    faint: bool,
+    cx: &App,
+) -> gpui::Stateful<gpui::Div> {
+    let colors = cx.theme().colors();
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(5.))
+        .h(px(22.))
+        .max_w(px(180.))
+        .px(px(6.))
+        .rounded(px(tokens::RADIUS_CHIP))
+        .border_1()
+        .border_color(colors.line_strong)
+        .bg(if faint { colors.field } else { colors.surface })
+        .text_size(px(tokens::TEXT_XS))
+        .text_color(if faint { colors.ink_3 } else { colors.ink_2 })
+        .cursor_pointer()
+        .hover(move |chip| chip.bg(colors.hover))
+        .child(lead)
+        .child(one_line().child(label))
+        .children(end.map(|icon| Icon::new(icon).size(px(11.)).color(colors.ink_3)))
 }
 
 impl Chat {
@@ -963,10 +1055,10 @@ impl Chat {
                         fonts.push((range.clone(), mono.clone()));
                     }
                     Mark::Link(_) => {
-                        style.color = Some(colors.accent.into());
+                        style.color = Some(colors.accent_ink.into());
                         style.underline = Some(UnderlineStyle {
                             thickness: px(1.),
-                            color: Some(colors.accent.into()),
+                            color: Some(colors.accent_ink.into()),
                             wavy: false,
                         });
                     }
@@ -995,13 +1087,19 @@ impl Chat {
     /// Text of an answer, read as Markdown.
     fn answer_text(&self, id: &str, text: &str, cx: &Context<Self>) -> AnyElement {
         let colors = cx.theme().colors();
-        let mut column = div().flex().flex_col().gap(px(tokens::SPACE_2)).min_w_0();
+        let mut column = div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .min_w_0()
+            .line_height(px(LINE));
         for (at, block) in markdown::blocks(text).iter().enumerate() {
             let id = ElementId::Name(format!("{id}-{at}").into());
             column = column.child(match block {
                 Block::Paragraph(inline) => div().child(self.inline(id, inline, cx)),
                 Block::Heading(inline) => div()
                     .pt(px(tokens::SPACE_1))
+                    .text_size(px(tokens::TEXT_MD))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(self.inline(id, inline, cx)),
                 Block::Item { mark, depth, text } => div()
@@ -1012,44 +1110,82 @@ impl Chat {
                         div()
                             .flex_none()
                             .min_w(px(12.))
-                            .text_color(colors.ink_2)
+                            .text_color(colors.ink_3)
                             .child(mark.clone()),
                     )
                     .child(div().flex_1().min_w_0().child(self.inline(id, text, cx))),
                 Block::Quote(inline) => div()
                     .pl(px(10.))
                     .border_l_2()
-                    .border_color(colors.line)
+                    .border_color(colors.line_strong)
                     .text_color(colors.ink_2)
                     .child(self.inline(id, inline, cx)),
-                Block::Code(code) => div()
-                    .px(px(10.))
-                    .py(px(tokens::SPACE_2))
-                    .rounded(px(tokens::RADIUS_CONTROL))
-                    .bg(colors.inset)
-                    .font_family(cx.theme().mono_family())
-                    .text_size(px(tokens::TEXT_XS))
-                    .child(code.clone()),
-                Block::Rule => div().h(px(1.)).bg(colors.line),
+                Block::Code(code) => self.code_block(id, code, cx),
+                Block::Rule => div().my(px(tokens::SPACE_1)).h(px(1.)).bg(colors.line),
             });
         }
         column.into_any_element()
     }
 
-    /// A row that opens or folds what is under it, as fndn's tool chips.
-    fn fold_row(&self, id: String, cx: &Context<Self>) -> gpui::Stateful<gpui::Div> {
+    /// A block of code: on the inset grey, on a hairline, with Copy.
+    fn code_block(&self, id: ElementId, code: &str, cx: &Context<Self>) -> gpui::Div {
+        let colors = cx.theme().colors();
+        let copied = code.to_string();
+        div()
+            .relative()
+            .rounded(px(tokens::RADIUS_CONTROL))
+            .bg(colors.inset)
+            .border_1()
+            .border_color(colors.line)
+            .child(
+                div()
+                    .px(px(10.))
+                    .py(px(tokens::SPACE_2))
+                    .pr(px(32.))
+                    .font_family(cx.theme().mono_family())
+                    .text_size(px(tokens::TEXT_XS))
+                    .line_height(px(18.))
+                    .child(code.to_string()),
+            )
+            .child(
+                div().absolute().top(px(2.)).right(px(2.)).child(
+                    Button::new(ElementId::NamedChild(Arc::new(id), "copy".into()))
+                        .icon(IconName::Copy)
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Xs)
+                        .muted()
+                        .tooltip("Copy", None::<SharedString>)
+                        .on_click(move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+                        }),
+                ),
+            )
+    }
+
+    /// A row of the conversation that is not text: a step, a status, a
+    /// question answered. fndn's option row, 28px, its glyph in the third
+    /// ink and its words in the second.
+    fn quiet_row(&self, cx: &Context<Self>) -> gpui::Div {
         let colors = cx.theme().colors();
         div()
-            .id(ElementId::Name(format!("chat-{id}").into()))
             .flex()
             .items_center()
             .gap(px(tokens::SPACE_2))
             .h(px(28.))
             .px(px(6.))
+            .mx(px(-6.))
             .rounded(px(tokens::RADIUS_CHIP))
+            .text_size(px(tokens::TEXT_DENSE))
+            .text_color(colors.ink_2)
+    }
+
+    /// A row that opens or folds what is under it.
+    fn fold_row(&self, id: String, cx: &Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let colors = cx.theme().colors();
+        self.quiet_row(cx)
+            .id(ElementId::Name(format!("chat-{id}").into()))
             .cursor_pointer()
             .hover(move |row| row.bg(colors.hover))
-            .text_size(px(tokens::TEXT_XS))
             .on_click(cx.listener(move |chat, _, _, cx| {
                 if !chat.opened.remove(&id) {
                     chat.opened.insert(id.clone());
@@ -1058,7 +1194,7 @@ impl Chat {
             }))
     }
 
-    fn step_row(&self, step: &Step, cx: &Context<Self>) -> AnyElement {
+    fn step_row(&self, step: &Step, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors();
         let open = self.opened.contains(&step.id);
         let failed = matches!(step.answer, Some((true, _)));
@@ -1066,14 +1202,10 @@ impl Chat {
             .fold_row(step.id.clone(), cx)
             .child(
                 Icon::new(glyph(&step.tool))
-                    .size(px(13.))
+                    .size(px(14.))
                     .color(colors.ink_3),
             )
-            .child(
-                one_line()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(step.label.clone()),
-            )
+            .child(one_line().child(step.label.clone()))
             .map(|row| match &step.answer {
                 None => row.child(
                     Spinner::new(ElementId::Name(format!("chat-spin-{}", step.id).into()))
@@ -1091,14 +1223,27 @@ impl Chat {
                 Some((_, text)) => cut(text, ANSWER_SHOWN),
                 None => "Waiting for the browser…".into(),
             };
+            let shown = motion::follow_from(
+                ElementId::Name(format!("chat-detail-{}", step.id).into()),
+                0.,
+                1.,
+                Timing::BASE,
+                window,
+                cx,
+            );
             div()
-                .ml(px(12.))
-                .pl(px(10.))
-                .py(px(tokens::SPACE_1))
-                .border_l_1()
+                .mt(px(2.))
+                .mb(px(tokens::SPACE_1))
+                .px(px(10.))
+                .py(px(tokens::SPACE_2))
+                .rounded(px(tokens::RADIUS_CONTROL))
+                .bg(colors.inset)
+                .border_1()
                 .border_color(colors.line)
+                .opacity(shown)
                 .font_family(cx.theme().mono_family())
                 .text_size(px(tokens::TEXT_2XS))
+                .line_height(px(16.))
                 .text_color(if failed { colors.red } else { colors.ink_2 })
                 .child(answer)
         });
@@ -1110,9 +1255,8 @@ impl Chat {
             .into_any_element()
     }
 
-    fn steps(&self, steps: &[&Step], cx: &Context<Self>) -> AnyElement {
+    fn steps(&self, steps: &[&Step], window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors();
-        let mut column = div().flex().flex_col().gap(px(1.));
         let group = format!(
             "group-{}",
             steps
@@ -1120,145 +1264,253 @@ impl Chat {
                 .map(|step| step.id.as_str())
                 .unwrap_or_default()
         );
-        let grouped = steps.len() >= FOLDED_FROM;
-        let folded = grouped && !self.opened.contains(&group);
-        if grouped {
-            let busy = steps.iter().any(|step| step.answer.is_none());
-            let last = steps
-                .last()
-                .map(|step| step.label.clone())
-                .unwrap_or_default();
-            column = column.child(
-                self.fold_row(group.clone(), cx)
-                    .child(
-                        Icon::new(if folded {
-                            IconName::CaretRight
-                        } else {
-                            IconName::CaretDown
-                        })
-                        .size(px(12.))
-                        .color(colors.ink_3),
-                    )
-                    .child(one_line().font_weight(FontWeight::MEDIUM).child(if folded {
-                        last
-                    } else {
-                        "Steps".into()
-                    }))
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_color(colors.ink_3)
-                            .child(format!("{} steps", steps.len())),
-                    )
-                    .when(busy && folded, |row| {
-                        row.child(
-                            Spinner::new(ElementId::Name(format!("chat-{group}-spin").into()))
-                                .size(px(12.)),
-                        )
-                    }),
-            );
-        }
-        if !folded {
+        if steps.len() < FOLDED_FROM {
+            let mut column = div().flex().flex_col();
             for step in steps {
-                column = column.child(self.step_row(step, cx));
+                column = column.child(self.step_row(step, window, cx));
             }
+            return column.into_any_element();
         }
-        column.into_any_element()
+        // Three or more in a row fold under the last one, the count and
+        // the caret at the row's end, as fndn's collapsible has them.
+        let open = self.opened.contains(&group);
+        let busy = steps.iter().any(|step| step.answer.is_none());
+        let failed = steps
+            .iter()
+            .any(|step| matches!(step.answer, Some((true, _))));
+        let last = steps
+            .last()
+            .map(|step| step.label.clone())
+            .unwrap_or_default();
+        let head = self
+            .fold_row(group.clone(), cx)
+            .child(
+                Icon::new(IconName::ListChecks)
+                    .size(px(14.))
+                    .color(colors.ink_3),
+            )
+            .child(one_line().child(last))
+            .when(busy && !open, |row| {
+                row.child(
+                    Spinner::new(ElementId::Name(format!("chat-{group}-spin").into()))
+                        .size(px(12.)),
+                )
+            })
+            .when(failed && !open, |row| {
+                row.child(
+                    Icon::new(IconName::WarningCircle)
+                        .size(px(13.))
+                        .color(colors.red),
+                )
+            })
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(px(tokens::TEXT_XS))
+                    .text_color(colors.ink_3)
+                    .child(format!("{} steps", steps.len())),
+            )
+            .child(
+                Icon::new(if open {
+                    IconName::CaretDown
+                } else {
+                    IconName::CaretRight
+                })
+                .size(px(12.))
+                .color(colors.ink_3),
+            );
+        let body = open.then(|| {
+            let shown = motion::follow_from(
+                ElementId::Name(format!("chat-{group}-shown").into()),
+                0.,
+                1.,
+                Timing::BASE,
+                window,
+                cx,
+            );
+            let mut column = div()
+                .flex()
+                .flex_col()
+                .ml(px(7.))
+                .pl(px(10.))
+                .border_l_1()
+                .border_color(colors.line)
+                .opacity(shown);
+            for step in steps {
+                column = column.child(self.step_row(step, window, cx));
+            }
+            column
+        });
+        div()
+            .flex()
+            .flex_col()
+            .child(head)
+            .children(body)
+            .into_any_element()
     }
 
-    /// A question put to the user, as fndn's approval card.
-    fn asked(&self, asking: &Asking, cx: &Context<Self>) -> AnyElement {
+    /// A question put to the user, as a card of fndn's: its glyph, who
+    /// asks, what, and the answers. It arrives with fndn's reveal; once
+    /// answered it is one quiet row.
+    fn asked(&self, asking: &Asking, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors();
-        let (question, detail) = match &asking.ask {
-            Ask::Action(action) => (action.clone(), None),
+        let name = self.talking_to(cx);
+        let (caption, question, detail, icon) = match &asking.ask {
+            Ask::Action(action) => (
+                format!("{name} asks before it acts"),
+                action.clone(),
+                None,
+                IconName::HandPointing,
+            ),
             Ask::Permission { tool, input } => (
-                format!("{} asks to use {tool}", self.talking_to(cx)),
+                format!("{name} asks to use a tool"),
+                tool.clone(),
                 (!input.is_null()).then(|| cut(&input.to_string(), 400)),
+                IconName::Terminal,
             ),
         };
         let number = asking.number;
+        if let Some(allowed) = asking.answer {
+            return self
+                .quiet_row(cx)
+                .child(
+                    Icon::new(if allowed {
+                        IconName::CheckCircle
+                    } else {
+                        IconName::MinusCircle
+                    })
+                    .size(px(14.))
+                    .color(if allowed { colors.green } else { colors.ink_3 }),
+                )
+                .child(one_line().child(format!(
+                    "{}: {question}",
+                    if allowed { "Allowed" } else { "Denied" }
+                )))
+                .into_any_element();
+        }
         // An agent asking by its own protocol may offer to stop asking.
         let always = matches!(
             self.asks.get(&number),
             Some((_, Reply::Agent(question))) if question.offers_always()
         );
-        let footer =
-            match asking.answer {
-                None => div()
-                    .flex()
-                    .justify_end()
-                    .gap(px(6.))
-                    .child(
-                        Button::new(ElementId::Name(format!("chat-deny-{number}").into()))
-                            .label("Deny")
-                            .variant(ButtonVariant::Ghost)
-                            .size(ButtonSize::Sm)
-                            .on_click(cx.listener(move |chat, _, _, cx| {
-                                chat.answer(number, Answer::Deny, cx)
-                            })),
-                    )
-                    .when(always, |row| {
-                        row.child(
-                            Button::new(ElementId::Name(format!("chat-always-{number}").into()))
-                                .label("Always allow")
-                                .variant(ButtonVariant::Secondary)
-                                .size(ButtonSize::Sm)
-                                .on_click(cx.listener(move |chat, _, _, cx| {
-                                    chat.answer(number, Answer::AlwaysAllow, cx)
-                                })),
-                        )
-                    })
-                    .child(
-                        Button::new(ElementId::Name(format!("chat-allow-{number}").into()))
-                            .label("Allow")
-                            .variant(ButtonVariant::Accent)
-                            .size(ButtonSize::Sm)
-                            .on_click(cx.listener(move |chat, _, _, cx| {
-                                chat.answer(number, Answer::Allow, cx)
-                            })),
+        let shown = motion::follow_from(
+            ElementId::Name(format!("chat-ask-{number}").into()),
+            0.,
+            1.,
+            Timing::REVEAL,
+            window,
+            cx,
+        );
+        let rise = if cx.theme().reduced_motion() {
+            0.
+        } else {
+            8. * (1. - shown)
+        };
+        let footer = div()
+            .flex()
+            .justify_end()
+            .gap(px(6.))
+            .child(
+                Button::new(ElementId::Name(format!("chat-deny-{number}").into()))
+                    .label("Deny")
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Sm)
+                    .on_click(
+                        cx.listener(move |chat, _, _, cx| chat.answer(number, Answer::Deny, cx)),
                     ),
-                Some(allowed) => div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .text_size(px(tokens::TEXT_XS))
-                    .text_color(if allowed { colors.green } else { colors.ink_2 })
-                    .child(
-                        Icon::new(if allowed {
-                            IconName::CheckCircle
-                        } else {
-                            IconName::MinusCircle
-                        })
-                        .size(px(13.)),
-                    )
-                    .child(if allowed { "Allowed" } else { "Denied" }),
-            };
+            )
+            .when(always, |row| {
+                row.child(
+                    Button::new(ElementId::Name(format!("chat-always-{number}").into()))
+                        .label("Always allow")
+                        .size(ButtonSize::Sm)
+                        .on_click(cx.listener(move |chat, _, _, cx| {
+                            chat.answer(number, Answer::AlwaysAllow, cx)
+                        })),
+                )
+            })
+            .child(
+                Button::new(ElementId::Name(format!("chat-allow-{number}").into()))
+                    .label("Allow")
+                    .variant(ButtonVariant::Primary)
+                    .size(ButtonSize::Sm)
+                    .on_click(
+                        cx.listener(move |chat, _, _, cx| chat.answer(number, Answer::Allow, cx)),
+                    ),
+            );
         div()
+            .relative()
+            .top(px(rise))
+            .opacity(shown)
             .flex()
             .flex_col()
-            .gap(px(tokens::SPACE_2))
+            .gap(px(10.))
             .p(px(tokens::SPACE_3))
             .rounded(px(tokens::RADIUS_CARD))
-            .border_1()
-            .border_color(colors.line)
             .bg(colors.surface)
-            .child(div().font_weight(FontWeight::MEDIUM).child(question))
+            .child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .justify_center()
+                            .size(px(28.))
+                            .rounded(px(tokens::RADIUS_CONTROL))
+                            .bg(colors.hover)
+                            .border_1()
+                            .border_color(colors.line_soft)
+                            .child(Icon::new(icon).size(px(14.)).color(colors.ink_2)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .text_size(px(tokens::TEXT_XS))
+                                    .text_color(colors.ink_2)
+                                    .child(caption),
+                            )
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .line_height(px(18.))
+                                    .child(question),
+                            ),
+                    ),
+            )
             .children(detail.map(|detail| {
                 div()
                     .px(px(10.))
                     .py(px(tokens::SPACE_2))
                     .rounded(px(tokens::RADIUS_CONTROL))
                     .bg(colors.inset)
+                    .border_1()
+                    .border_color(colors.line)
                     .font_family(cx.theme().mono_family())
-                    .text_size(px(tokens::TEXT_XS))
+                    .text_size(px(tokens::TEXT_2XS))
+                    .line_height(px(16.))
+                    .text_color(colors.ink_2)
                     .child(detail)
             }))
             .child(footer)
+            .elevated(
+                px(tokens::RADIUS_CARD),
+                elevation(cx.theme().shadows().card),
+            )
             .into_any_element()
     }
 
-    /// What the user sent, in a bubble at the end, with the tabs that went
-    /// with it.
+    /// What the user sent: the field's grey, as wide as the conversation,
+    /// the tabs that went with it as tags, and Save at its end.
     fn sent(&self, at: usize, turn: &Turn, cx: &Context<Self>) -> AnyElement {
         let colors = cx.theme().colors();
         let saved = self
@@ -1287,73 +1539,77 @@ impl Chat {
                 chat.save_prompt(&text, cx);
                 chat.take_keys(window, cx);
             }));
-        let shared = {
+        let tags = (!turn.shared.is_empty()).then(|| {
             div()
                 .flex()
                 .flex_wrap()
-                .items_center()
-                .justify_end()
                 .gap(px(tokens::SPACE_1))
-                .text_size(px(tokens::TEXT_2XS))
-                .text_color(colors.ink_3)
-                .child(save)
                 .children(turn.shared.iter().map(|tab| {
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(tokens::SPACE_1))
-                        .max_w(px(220.))
-                        .h(px(20.))
-                        .px(px(6.))
-                        .rounded(px(tokens::RADIUS_CHIP))
-                        .border_1()
-                        .border_color(colors.line)
-                        .child(Icon::new(IconName::Globe).size(px(11.)))
-                        .child(one_line().child(if tab.title.trim().is_empty() {
-                            tab.url.clone()
+                    Tag::new(cut(
+                        if tab.title.trim().is_empty() {
+                            &tab.url
                         } else {
-                            tab.title.clone()
-                        }))
+                            &tab.title
+                        },
+                        CHIP_NAME,
+                    ))
+                    .variant(TagVariant::Outline)
+                    .size(TagSize::Sm)
+                    .icon(Some(IconName::Globe))
                 }))
-        };
+        });
         div()
             .flex()
             .flex_col()
-            .items_end()
-            .gap(px(tokens::SPACE_1))
-            .pl(px(48.))
+            .gap(px(tokens::SPACE_2))
+            .py(px(tokens::SPACE_2))
+            .pl(px(tokens::SPACE_3))
+            .pr(px(6.))
+            .rounded(px(tokens::RADIUS_CARD))
+            .bg(colors.field)
             .child(
                 div()
-                    .py(px(6.))
-                    .px(px(tokens::SPACE_3))
-                    .rounded(px(12.))
-                    .bg(colors.field)
-                    .child(turn.asked.clone()),
+                    .flex()
+                    .items_start()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .pt(px(2.))
+                            .line_height(px(LINE))
+                            .child(turn.asked.clone()),
+                    )
+                    .child(save),
             )
-            .child(shared)
+            .children(tags)
             .into_any_element()
     }
 
-    fn turn(&self, at: usize, turn: &Turn, cx: &Context<Self>) -> AnyElement {
+    fn turn(
+        &self,
+        at: usize,
+        turn: &Turn,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let colors = cx.theme().colors();
-        let mut answer = div().flex().flex_col().gap(px(tokens::SPACE_2)).min_w_0();
+        let mut answer = div().flex().flex_col().gap(px(tokens::SPACE_3)).min_w_0();
         for (part, drawn) in drawn(&turn.parts).into_iter().enumerate() {
             answer = answer.child(match drawn {
                 Drawn::Text(text) => self.answer_text(&format!("chat-{at}-{part}"), text, cx),
-                Drawn::Asked(asking) => self.asked(asking, cx),
-                Drawn::Steps(steps) => self.steps(&steps, cx),
+                Drawn::Asked(asking) => self.asked(asking, window, cx),
+                Drawn::Steps(steps) => self.steps(&steps, window, cx),
             });
         }
+        let last = at + 1 == self.transcript.turns.len();
         let status = match &turn.state {
             TurnState::Running => Some(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(tokens::SPACE_2))
-                    .text_color(colors.ink_2)
+                self.quiet_row(cx)
+                    .text_color(colors.ink_3)
                     .child(
                         Spinner::new(ElementId::Name(format!("chat-busy-{at}").into()))
-                            .size(px(14.)),
+                            .size(px(12.)),
                     )
                     .child(if self.sending {
                         "Reading the tabs…"
@@ -1364,29 +1620,39 @@ impl Chat {
             ),
             TurnState::Done => None,
             TurnState::Stopped => Some(
-                div()
+                self.quiet_row(cx)
                     .text_color(colors.ink_3)
-                    .child(if self.stopping {
+                    .child(
+                        Icon::new(IconName::StopCircle)
+                            .size(px(14.))
+                            .color(colors.ink_3),
+                    )
+                    .child(if self.stopping && last {
                         "Stopping…"
                     } else {
-                        "Stopped."
+                        "Stopped"
                     })
                     .into_any_element(),
             ),
-            TurnState::Failed(why) => Some(
-                div()
-                    .flex()
-                    .items_start()
-                    .gap(px(tokens::SPACE_2))
-                    .text_color(colors.red)
-                    .child(
-                        div()
-                            .pt(px(2.))
-                            .child(Icon::new(IconName::WarningCircle).size(px(14.))),
-                    )
-                    .child(div().flex_1().min_w_0().child(why.clone()))
-                    .into_any_element(),
-            ),
+            TurnState::Failed(why) => {
+                let (title, rest) = title_and_rest(why);
+                let mut alert = Alert::new(AlertTone::Red).title(title);
+                if let Some(rest) = rest {
+                    alert = alert.description(rest);
+                }
+                if last && !self.busy() {
+                    alert = alert.action(
+                        Button::new(ElementId::Name(format!("chat-retry-{at}").into()))
+                            .label("Try again")
+                            .icon(IconName::ArrowClockwise)
+                            .size(ButtonSize::Sm)
+                            .on_click(
+                                cx.listener(move |chat, _, window, cx| chat.retry(at, window, cx)),
+                            ),
+                    );
+                }
+                Some(alert.into_any_element())
+            }
         };
         let mods = (turn.state != TurnState::Running && !turn.mods_changed.is_empty()).then(|| {
             let names = turn
@@ -1395,33 +1661,17 @@ impl Chat {
                 .map(|id| format!("“{id}”"))
                 .collect::<Vec<_>>()
                 .join(", ");
-            div()
-                .flex()
-                .items_center()
-                .gap(px(tokens::SPACE_2))
-                .p(px(tokens::SPACE_2))
-                .pl(px(tokens::SPACE_3))
-                .rounded(px(tokens::RADIUS_CONTROL))
-                .bg(colors.inset)
-                .child(
-                    Icon::new(IconName::Package)
-                        .size(px(14.))
-                        .color(colors.ink_2),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(if turn.mods_changed.len() == 1 {
-                            format!("Mod {names} changed.")
-                        } else {
-                            format!("Mods {names} changed.")
-                        }),
-                )
-                .child(
+            Alert::new(AlertTone::Neutral)
+                .title(if turn.mods_changed.len() == 1 {
+                    format!("Mod {names} changed")
+                } else {
+                    format!("Mods {names} changed")
+                })
+                .description("The browser picked the change up.")
+                .action(
                     Button::new(ElementId::Name(format!("chat-mods-{at}").into()))
                         .label("Open mods")
-                        .size(ButtonSize::Xs)
+                        .size(ButtonSize::Sm)
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::ShowMods))),
                 )
         });
@@ -1437,60 +1687,74 @@ impl Chat {
     }
 
     /// What says how to set the chat up: the agent the user chose, or
-    /// Claude Code when they chose none, or an API key.
+    /// Claude Code when they chose none, or an API key. fndn's empty state.
     fn install(&self, cx: &Context<Self>) -> AnyElement {
-        let colors = cx.theme().colors();
         let with_key = self.browser.read(cx).settings().chat_with_key;
+        if with_key {
+            return EmptyState::new("Add your API key")
+                .icon(IconName::Lock)
+                .hint("You chose to chat with an Anthropic API key. Save it in Settings, under Claude and AI tools.")
+                .action(
+                    Button::new("chat-open-settings")
+                        .label("Open settings")
+                        .icon(IconName::Gear)
+                        .size(ButtonSize::Sm)
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::ShowSettings))),
+                )
+                .into_any_element();
+        }
         let kind = self
             .agent(cx)
             .map_or(AgentKind::ClaudeCode, |(kind, _)| kind);
-        let (heading, text) = if with_key {
-            (
-                "Add your API key".to_string(),
-                "You chose to chat with an Anthropic API key. Save it in Settings, under Claude and AI tools.".to_string(),
-            )
-        } else {
-            (
-                format!("Set up {}", kind.name()),
-                format!(
-                    "{} The chat uses your own plan. Or choose another agent, or add an Anthropic API key, in Settings.",
-                    kind.setup_steps()
-                ),
-            )
-        };
-        let settings = Button::new("chat-use-key")
-            .label("Open settings")
-            .icon(IconName::Gear)
-            .size(ButtonSize::Sm)
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::ShowSettings)));
-        let install = (!with_key).then(|| {
-            Button::new("chat-install")
-                .label(format!("Install {}", kind.name()))
-                .icon(IconName::ArrowSquareOut)
-                .size(ButtonSize::Sm)
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    cx.emit(ChatEvent::Open(kind.install_url().into()))
-                }))
-        });
-        div()
+        // Another agent that is installed is offered in its place, never
+        // run without the user's say.
+        let other = agents::installed()
+            .into_iter()
+            .map(|(other, _)| other)
+            .find(|other| *other != kind);
+        let actions = div()
             .flex()
-            .flex_col()
-            .gap(px(tokens::SPACE_3))
-            .pt(px(tokens::SPACE_6))
-            .child(title(heading))
-            .child(div().text_color(colors.ink_2).child(text))
+            .flex_wrap()
+            .justify_center()
+            .gap(px(6.))
             .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(6.))
-                    .children(install)
-                    .child(settings),
+                Button::new("chat-install")
+                    .label(format!("Install {}", kind.name()))
+                    .icon(IconName::ArrowSquareOut)
+                    .variant(ButtonVariant::Primary)
+                    .size(ButtonSize::Sm)
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(ChatEvent::Open(kind.install_url().into()))
+                    })),
             )
+            .child(
+                Button::new("chat-open-settings")
+                    .label("Open settings")
+                    .icon(IconName::Gear)
+                    .size(ButtonSize::Sm)
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::ShowSettings))),
+            )
+            .children(other.map(|other| {
+                div().w_full().flex().justify_center().child(
+                    Button::new("chat-use-other")
+                        .label(format!("Use {} instead", other.name()))
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Sm)
+                        .on_click(cx.listener(move |chat, _, _, cx| chat.choose(Some(other), cx))),
+                )
+            }));
+        EmptyState::new(format!("Set up {}", kind.name()))
+            .icon(IconName::DownloadSimple)
+            .hint(format!(
+                "{} The chat uses your own plan, or an Anthropic API key from Settings.",
+                kind.setup_steps()
+            ))
+            .action(actions)
             .into_any_element()
     }
 
-    /// What the chat shows before anything is asked.
+    /// What the chat shows before anything is asked: fndn's empty state,
+    /// with a start or two.
     fn starting(&self, cx: &Context<Self>) -> AnyElement {
         let colors = cx.theme().colors();
         if self.way(cx).is_none() {
@@ -1508,34 +1772,38 @@ impl Chat {
                 .size(ButtonSize::Sm)
                 .on_click(cx.listener(move |chat, _, window, cx| chat.suggest(text, window, cx)))
         };
-        let suggestions = (!private).then(|| {
-            div()
-                .flex()
-                .flex_wrap()
-                .gap(px(6.))
-                .child(suggestion(
-                    "chat-summarize",
-                    "Summarize this page",
-                    "Summarize this page",
-                ))
-                .child(suggestion(
-                    "chat-make-mod",
-                    "Make a mod…",
-                    "Make a mod that ",
-                ))
-        });
+        let mut empty = EmptyState::new(format!("Ask {} about your tabs", self.talking_to(cx)))
+            .icon(IconName::Terminal)
+            .hint("It can read and act in this window, and write mods.");
+        if !private {
+            empty = empty.action(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .justify_center()
+                    .gap(px(6.))
+                    .child(suggestion(
+                        "chat-summarize",
+                        "Summarize this page",
+                        "Summarize this page",
+                    ))
+                    .child(suggestion(
+                        "chat-make-mod",
+                        "Make a mod…",
+                        "Make a mod that ",
+                    )),
+            );
+        }
         div()
             .flex()
             .flex_col()
-            .gap(px(tokens::SPACE_3))
-            .pt(px(tokens::SPACE_6))
-            .child(title(format!(
-                "Ask about your tabs, or have {} act in them",
-                self.talking_to(cx)
-            )))
-            .children(suggestions)
+            .items_center()
+            .pt(px(96.))
+            .child(empty)
             .child(
                 div()
+                    .px(px(tokens::SPACE_4))
+                    .text_center()
                     .text_size(px(tokens::TEXT_XS))
                     .text_color(colors.ink_3)
                     .child(
@@ -1546,18 +1814,32 @@ impl Chat {
             .into_any_element()
     }
 
-    /// The tabs that go with the next message, on one line: the page in
-    /// view, and those named with `@`, past the first few counted in one
-    /// chip.
+    /// The tabs that go with the next message, on one line in the field:
+    /// the page in view, and those named with `@`, past the first few
+    /// counted in one chip.
     fn going_with(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let colors = cx.theme().colors();
+        let favicon = |url: &str| {
+            let icon = self
+                .browser
+                .read(cx)
+                .icons()
+                .get(browser_core::address::site_of(url))
+                .cloned();
+            match icon {
+                Some(icon) => crate::site_icons::mark(Some(icon), 12., cx),
+                None => Icon::new(IconName::Globe)
+                    .size(px(12.))
+                    .color(colors.ink_3)
+                    .into_any_element(),
+            }
+        };
         let mut chips: Vec<AnyElement> = Vec::new();
         if let Some(active) = &self.here.active {
             chips.push(match &active.why_not {
                 Some(why) => one_line()
                     .flex_none()
-                    .h(px(24.))
-                    .px(px(6.))
+                    .h(px(22.))
                     .flex()
                     .items_center()
                     .text_size(px(tokens::TEXT_XS))
@@ -1566,29 +1848,30 @@ impl Chat {
                     .into_any_element(),
                 None => {
                     let on = self.share_page;
-                    Button::new("chat-this-page")
-                        .label(cut(tab_name(&active.tab), CHIP_NAME))
-                        .icon(if on { IconName::Check } else { IconName::Globe })
-                        .variant(if on {
-                            ButtonVariant::Secondary
-                        } else {
-                            ButtonVariant::Ghost
-                        })
-                        .size(ButtonSize::Xs)
-                        .shrinks()
-                        .tooltip(
+                    chip(
+                        "chat-this-page",
+                        cut(tab_name(&active.tab), CHIP_NAME),
+                        favicon(&active.tab.url),
+                        (!on).then_some(IconName::Plus),
+                        !on,
+                        cx,
+                    )
+                    .tooltip(move |_, cx| {
+                        fndn::Tooltip::build(
                             if on {
                                 "This page goes with your message"
                             } else {
                                 "Send this page with your message"
                             },
-                            None::<SharedString>,
+                            None,
+                            cx,
                         )
-                        .on_click(cx.listener(|chat, _, _, cx| {
-                            chat.share_page = !chat.share_page;
-                            cx.notify();
-                        }))
-                        .into_any_element()
+                    })
+                    .on_click(cx.listener(|chat, _, _, cx| {
+                        chat.share_page = !chat.share_page;
+                        cx.notify();
+                    }))
+                    .into_any_element()
                 }
             });
         }
@@ -1597,18 +1880,20 @@ impl Chat {
         for named in shown {
             let id = named.id;
             chips.push(
-                Button::new(ElementId::Name(format!("chat-named-{id}").into()))
-                    .label(cut(tab_name(named), CHIP_NAME))
-                    .icon(IconName::X)
-                    .variant(ButtonVariant::Secondary)
-                    .size(ButtonSize::Xs)
-                    .shrinks()
-                    .tooltip("Leave this tab out", None::<SharedString>)
-                    .on_click(cx.listener(move |chat, _, _, cx| {
-                        chat.named.retain(|named| named.id != id);
-                        cx.notify();
-                    }))
-                    .into_any_element(),
+                chip(
+                    ElementId::Name(format!("chat-named-{id}").into()),
+                    cut(tab_name(named), CHIP_NAME),
+                    favicon(&named.url),
+                    Some(IconName::X),
+                    false,
+                    cx,
+                )
+                .tooltip(|_, cx| fndn::Tooltip::build("Leave this tab out", None, cx))
+                .on_click(cx.listener(move |chat, _, _, cx| {
+                    chat.named.retain(|named| named.id != id);
+                    cx.notify();
+                }))
+                .into_any_element(),
             );
         }
         if !folded.is_empty() {
@@ -1618,12 +1903,19 @@ impl Chat {
                 .collect::<Vec<_>>()
                 .join(", ");
             chips.push(
-                Button::new("chat-named-more")
-                    .label(format!("+{}", folded.len()))
-                    .variant(ButtonVariant::Secondary)
-                    .size(ButtonSize::Xs)
-                    .tooltip(format!("Also: {names}"), None::<SharedString>)
-                    .into_any_element(),
+                chip(
+                    "chat-named-more",
+                    format!("+{}", folded.len()),
+                    Icon::new(IconName::Browsers)
+                        .size(px(12.))
+                        .color(colors.ink_3)
+                        .into_any_element(),
+                    None,
+                    false,
+                    cx,
+                )
+                .tooltip(move |_, cx| fndn::Tooltip::build(format!("Also: {names}"), None, cx))
+                .into_any_element(),
             );
         }
         (!chips.is_empty()).then(|| {
@@ -1633,88 +1925,180 @@ impl Chat {
                 .min_w_0()
                 .overflow_hidden()
                 .gap(px(tokens::SPACE_1))
+                .px(px(tokens::SPACE_2))
+                .pt(px(tokens::SPACE_2))
                 .children(chips)
                 .into_any_element()
         })
     }
 
-    /// What is offered for the `@` or `/` being typed.
-    fn offered(&self, cx: &Context<Self>) -> Option<AnyElement> {
+    /// What is offered for the `@` or `/` being typed: fndn's popover,
+    /// arriving as its popups do.
+    fn offered(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.offered.is_empty() {
             return None;
         }
         let colors = cx.theme().colors();
-        let rows = self.offered.iter().enumerate().map(|(at, offered)| {
-            // A tab shows its site's icon once one is known.
-            let favicon = match offered {
-                Offered::Tab(tab) => self
-                    .browser
-                    .read(cx)
-                    .icons()
-                    .get(browser_core::address::site_of(&tab.url))
-                    .cloned(),
-                Offered::Prompt(_) => None,
-            };
-            let (icon, name, aside) = match offered {
-                Offered::Tab(tab) => (
-                    IconName::Globe,
-                    tab_name(tab).to_string(),
-                    site_shown(&tab.url).to_string(),
-                ),
-                Offered::Prompt(prompt) => {
-                    (IconName::BookmarkSimple, prompt.name.clone(), String::new())
-                }
-            };
-            div()
-                .id(ElementId::Name(format!("chat-offer-{at}").into()))
-                .flex()
-                .items_center()
-                .gap(px(tokens::SPACE_2))
-                .h(px(28.))
-                .px(px(tokens::SPACE_2))
-                .rounded(px(tokens::RADIUS_CHIP))
-                .cursor_pointer()
-                .when(at == self.highlighted, |row| row.bg(colors.hover))
-                .hover(move |row| row.bg(colors.hover))
-                .child(match favicon {
-                    Some(favicon) => crate::site_icons::mark(Some(favicon), 13., cx),
-                    None => Icon::new(icon)
-                        .size(px(13.))
-                        .color(colors.ink_3)
-                        .into_any_element(),
-                })
-                .child(one_line().child(name))
-                .when(!aside.is_empty(), |row| {
-                    row.child(
-                        div()
-                            .flex_none()
-                            .max_w(px(120.))
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_size(px(tokens::TEXT_XS))
-                            .text_color(colors.ink_3)
-                            .child(aside),
-                    )
-                })
-                .on_click(cx.listener(move |chat, _, window, cx| chat.pick(at, window, cx)))
-        });
+        let heading = match self.offered.first() {
+            Some(Offered::Prompt(_)) => "Saved prompts",
+            _ => "Tabs",
+        };
+        let rows: Vec<AnyElement> = self
+            .offered
+            .iter()
+            .enumerate()
+            .map(|(at, offered)| {
+                // A tab shows its site's icon once one is known.
+                let favicon = match offered {
+                    Offered::Tab(tab) => self
+                        .browser
+                        .read(cx)
+                        .icons()
+                        .get(browser_core::address::site_of(&tab.url))
+                        .cloned(),
+                    Offered::Prompt(_) => None,
+                };
+                let (icon, name, aside) = match offered {
+                    Offered::Tab(tab) => (
+                        IconName::Globe,
+                        tab_name(tab).to_string(),
+                        site_shown(&tab.url).to_string(),
+                    ),
+                    Offered::Prompt(prompt) => {
+                        (IconName::BookmarkSimple, prompt.name.clone(), String::new())
+                    }
+                };
+                div()
+                    .id(ElementId::Name(format!("chat-offer-{at}").into()))
+                    .flex()
+                    .items_center()
+                    .gap(px(tokens::SPACE_2))
+                    .h(px(30.))
+                    .px(px(tokens::SPACE_2))
+                    .rounded(px(tokens::RADIUS_CHIP))
+                    .cursor_pointer()
+                    .when(at == self.highlighted, |row| row.bg(colors.hover))
+                    .hover(move |row| row.bg(colors.hover))
+                    .child(match favicon {
+                        Some(favicon) => crate::site_icons::mark(Some(favicon), 14., cx),
+                        None => Icon::new(icon)
+                            .size(px(14.))
+                            .color(colors.ink_3)
+                            .into_any_element(),
+                    })
+                    .child(one_line().child(name))
+                    .when(!aside.is_empty(), |row| {
+                        row.child(
+                            div()
+                                .flex_none()
+                                .max_w(px(120.))
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_size(px(tokens::TEXT_XS))
+                                .text_color(colors.ink_3)
+                                .child(aside),
+                        )
+                    })
+                    .on_click(cx.listener(move |chat, _, window, cx| chat.pick(at, window, cx)))
+                    .into_any_element()
+            })
+            .collect();
+        let shown = motion::follow_from(
+            ElementId::Name(format!("chat-offers-{}", self.offers).into()),
+            0.,
+            1.,
+            Timing::POPUP,
+            window,
+            cx,
+        );
         Some(
             div()
+                .relative()
+                .top(motion::popup_shift(shown, cx))
+                .opacity(shown)
                 .flex()
                 .flex_col()
                 .p(px(tokens::SPACE_1))
-                .rounded(px(tokens::RADIUS_CONTROL))
-                .border_1()
-                .border_color(colors.line)
+                .rounded(px(tokens::RADIUS_CARD))
                 .bg(colors.surface)
+                .child(
+                    div()
+                        .px(px(tokens::SPACE_2))
+                        .pt(px(6.))
+                        .pb(px(tokens::SPACE_1))
+                        .text_size(px(tokens::TEXT_XS))
+                        .text_color(colors.ink_3)
+                        .child(heading),
+                )
                 .children(rows)
+                .elevated(
+                    px(tokens::RADIUS_CARD),
+                    elevation(cx.theme().shadows().overlay),
+                )
                 .into_any_element(),
         )
+    }
+
+    /// The agent the chat runs, named in the header: a menu of fndn's
+    /// that picks another, for the next conversation.
+    fn agent_menu(&self, cx: &Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors();
+        let name = self.talking_to(cx);
+        if self.browser.read(cx).settings().chat_with_key && self.way(cx) == Some(Way::ApiKey) {
+            return div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .px(px(6.))
+                .child(
+                    Icon::new(IconName::Sparkle)
+                        .size(px(15.))
+                        .color(colors.ink_2),
+                )
+                .child(div().font_weight(FontWeight::MEDIUM).child(name))
+                .into_any_element();
+        }
+        let current = self
+            .session
+            .as_ref()
+            .map(|session| session.agent.kind())
+            .or_else(|| self.agent(cx).map(|(kind, _)| kind));
+        let installed: Vec<AgentKind> = agents::installed()
+            .into_iter()
+            .map(|(kind, _)| kind)
+            .collect();
+        let mut menu = Menu::new(
+            "chat-agent-menu",
+            Button::new("chat-agent")
+                .label(name)
+                .icon(IconName::Terminal)
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Sm)
+                .shape(Shape::Rounded)
+                .tooltip("Choose the agent", None::<SharedString>),
+        );
+        for kind in AgentKind::ALL {
+            menu = menu.item(
+                MenuItem::new(kind.name())
+                    .radio(current == Some(kind))
+                    .keys((!installed.contains(&kind)).then_some("Not installed")),
+            );
+        }
+        let chat = cx.weak_entity();
+        menu.separator()
+            .item(MenuItem::new("Chat settings"))
+            .on_choose(move |action, _, cx| {
+                let _ = chat.update(cx, |chat, cx| match AgentKind::ALL.get(action) {
+                    Some(kind) => chat.choose(Some(*kind), cx),
+                    None => cx.emit(ChatEvent::ShowSettings),
+                });
+            })
+            .into_any_element()
     }
 }
 
 impl Render for Chat {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors();
         // The conversation follows what arrives while the user is at its
         // end.
@@ -1728,6 +2112,7 @@ impl Render for Chat {
         }
         let busy = self.busy();
         let empty = self.composer.read(cx).text().trim().is_empty();
+        let focused = self.composer.focus_handle(cx).is_focused(window);
         // Scrolled, the conversation passes under the header: a hairline
         // parts them.
         let ruled = scrolled > px(RULE_FROM);
@@ -1735,7 +2120,7 @@ impl Render for Chat {
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(tokens::SPACE_2))
+            .gap(px(tokens::SPACE_1))
             .h(px(44.))
             .border_b_1()
             .border_color(if ruled {
@@ -1743,22 +2128,13 @@ impl Render for Chat {
             } else {
                 gpui::transparent_black()
             })
-            .pl(px(tokens::SPACE_3))
+            .pl(px(6.))
             .pr(px(tokens::SPACE_2))
-            .child(
-                Icon::new(IconName::Sparkle)
-                    .size(px(15.))
-                    .color(colors.accent),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(self.talking_to(cx)),
-            )
+            .child(self.agent_menu(cx))
+            .child(div().flex_1())
             .child(
                 Button::new("chat-new")
-                    .icon(IconName::Plus)
+                    .icon(IconName::NotePencil)
                     .variant(ButtonVariant::Ghost)
                     .size(ButtonSize::Sm)
                     .muted()
@@ -1778,13 +2154,10 @@ impl Render for Chat {
         let conversation = if self.transcript.turns.is_empty() {
             self.starting(cx)
         } else {
-            let turns: Vec<AnyElement> = self
-                .transcript
-                .turns
-                .iter()
-                .enumerate()
-                .map(|(at, turn)| self.turn(at, turn, cx))
-                .collect();
+            let mut turns: Vec<AnyElement> = Vec::with_capacity(self.transcript.turns.len());
+            for (at, turn) in self.transcript.turns.iter().enumerate() {
+                turns.push(self.turn(at, turn, window, cx));
+            }
             // A conversation under way goes on the way it began.
             let install = (self.session.is_none()
                 && self.api.is_none()
@@ -1794,7 +2167,7 @@ impl Render for Chat {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(tokens::SPACE_6))
+                .gap(px(tokens::SPACE_5))
                 .children(turns)
                 .children(install)
                 .into_any_element()
@@ -1816,36 +2189,59 @@ impl Render for Chat {
                 .tooltip("Send", Some("Enter"))
                 .on_click(cx.listener(|chat, _, _, cx| chat.send(cx)))
         };
+        // One field, as fndn's input group grown to many lines: the tabs
+        // that go, the text, @ and Send, on the hairline ring or, with the
+        // keys, the accent's.
+        let field = div()
+            .flex()
+            .flex_col()
+            .rounded(px(tokens::RADIUS_CARD))
+            .bg(colors.field)
+            .children(self.going_with(cx))
+            .child(
+                div()
+                    .px(px(tokens::SPACE_3))
+                    .pt(px(9.))
+                    .pb(px(tokens::SPACE_1))
+                    .line_height(px(LINE))
+                    .child(self.composer.clone()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(tokens::SPACE_1))
+                    .h(px(36.))
+                    .px(px(tokens::SPACE_1))
+                    .pb(px(tokens::SPACE_1))
+                    .child(
+                        Button::new("chat-mention")
+                            .icon(IconName::At)
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::Sm)
+                            .muted()
+                            .tooltip("Add a tab", Some("@"))
+                            .on_click(cx.listener(|chat, _, window, cx| chat.mention(window, cx))),
+                    )
+                    .child(div().flex_1())
+                    .child(action),
+            )
+            .elevated(
+                px(tokens::RADIUS_CARD),
+                if focused {
+                    fndn::focus_ring(colors.accent, colors.accent_tint)
+                } else {
+                    elevation(cx.theme().shadows().hairline)
+                },
+            );
         let composer = div()
             .flex()
             .flex_col()
             .flex_none()
             .gap(px(6.))
             .p(px(tokens::SPACE_2))
-            .children(self.offered(cx))
-            .children(self.going_with(cx))
-            .child(
-                div()
-                    .flex()
-                    .items_end()
-                    .gap(px(6.))
-                    .min_h(px(40.))
-                    .py(px(6.))
-                    .pl(px(tokens::SPACE_3))
-                    .pr(px(6.))
-                    .rounded(px(tokens::RADIUS_CONTROL))
-                    .border_1()
-                    .border_color(colors.line)
-                    .bg(colors.field)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .py(px(4.))
-                            .child(self.composer.clone()),
-                    )
-                    .child(action),
-            );
+            .children(self.offered(window, cx))
+            .child(field);
         div()
             .id("chat")
             .flex()
@@ -1881,9 +2277,54 @@ impl Render for Chat {
                         cx.notify();
                     }))
                     .px(px(tokens::SPACE_3))
+                    .pt(px(tokens::SPACE_1))
                     .pb(px(tokens::SPACE_3))
                     .child(conversation),
             )
             .child(composer)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failure_is_a_title_and_what_to_do() {
+        assert_eq!(
+            title_and_rest(
+                "Claude Code isn't signed in. Run `claude` in a terminal once and sign in, then send your message again."
+            ),
+            (
+                "Claude Code isn't signed in.".to_string(),
+                Some(
+                    "Run `claude` in a terminal once and sign in, then send your message again."
+                        .to_string()
+                )
+            )
+        );
+        assert_eq!(
+            title_and_rest("Cursor declined to answer this."),
+            ("Cursor declined to answer this.".to_string(), None)
+        );
+        assert_eq!(title_and_rest(" Stopped. "), ("Stopped.".to_string(), None));
+    }
+
+    #[test]
+    fn the_way_is_the_key_when_chosen_or_when_no_agent_is_there() {
+        let claude = Some(AgentKind::ClaudeCode);
+        assert_eq!(
+            way(false, false, claude),
+            Some(Way::Agent(AgentKind::ClaudeCode))
+        );
+        assert_eq!(
+            way(false, true, claude),
+            Some(Way::Agent(AgentKind::ClaudeCode))
+        );
+        assert_eq!(way(true, true, claude), Some(Way::ApiKey));
+        assert_eq!(way(false, true, None), Some(Way::ApiKey));
+        // The key chosen but not kept: the agent isn't run in its place.
+        assert_eq!(way(true, false, claude), None);
+        assert_eq!(way(false, false, None), None);
     }
 }
