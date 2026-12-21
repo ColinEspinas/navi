@@ -15,11 +15,13 @@
 
 pub mod bitwarden;
 pub mod exchange;
+pub mod generator;
 pub mod local;
 pub mod manager;
 pub mod one_password;
 pub mod one_time;
 pub mod origin;
+pub mod password_rules;
 pub mod sign_in;
 
 pub use origin::LoginOrigin;

@@ -78,6 +78,16 @@ Reader view runs it in the page. `crates/core/src/reader.rs` ports its
 Copyright (c) 2010 Arc90 Inc, and Mozilla and the contributors to
 Readability.
 
+Password Manager Resources
+--------------------------
+`vendor/password-manager-resources/password-rules.json` is from Apple's
+Password Manager Resources
+(https://github.com/apple/password-manager-resources, commit
+c82a0d0e1cc137568ba49e79a214a936c3d5bcb3), MIT licensed, unchanged; its
+license is in `vendor/password-manager-resources/LICENSE.md`. The strong
+passwords made for a site follow the rules it lists.
+`scripts/update-password-rules.sh` takes the latest.
+
 Bergamot
 --------
 `vendor/bergamot/bergamot-translator.js` is the script that loads Mozilla's
