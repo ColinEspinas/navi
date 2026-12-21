@@ -1347,7 +1347,8 @@ macOS: see [architecture.md](architecture.md).
   running.
 - **Chat** (Ctrl+E, Cmd+E on a Mac) opens a chat in a panel on
   the right of the page, and the panel's width is remembered. It runs on
-  the user's own coding agent, picked in its header or in the settings
+  the user's own coding agent, the settings' default or another picked in
+  its header for that chat alone
   (Claude Code, Gemini CLI, Cursor, opencode or Codex, every one through
   the Agent Client Protocol), given the browser's tools, or on the user's
   Anthropic API key, kept by the system, with a choice of model. A
@@ -1361,9 +1362,10 @@ macOS: see [architecture.md](architecture.md).
   goes with a message unless its chip is turned off, and `@` adds other
   tabs. A private window has no chat. See [ai-tools.md](ai-tools.md#the-chat-in-the-browser).
 - **Helpers**, each off until its switch in **Settings → Agents →
-  Helpers** is on, run on the chat's agent (asked once through the Agent
-  Client Protocol, with no tool) or on the API key (with Claude Haiku), and
-  never for a private tab:
+  Helpers** is on, run on an agent of their own, chosen in that card apart
+  from the chat's (asked once through the Agent Client Protocol, with no
+  tool), or on the API key (with Claude Haiku), and never for a private
+  tab:
   - **Tidy tab titles**: a tab whose title is long or noisy ("(3) Inbox —
     name@example.com — Mailbox") gets a short name of up to 4 words, with a
     small sparkle beside it. Titles are sent a few at a time, after a page

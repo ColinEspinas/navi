@@ -1,12 +1,11 @@
-//! How a helper's question is answered: the chat's way, whichever the
-//! user has, behind one trait.
+//! How a helper's question is answered: the way the user chose for the
+//! helpers in the settings, apart from the chat's, behind one trait.
 //!
-//! - [`Agent`]: the coding agent the chat runs, as the user chose it,
-//!   asked once through the Agent Client Protocol in a folder of its own,
+//! - [`Agent`]: a coding agent of the user's, asked once through the Agent Client Protocol in a folder of its own,
 //!   with none of the browser's tools: any tool of its own it asks for is
 //!   refused, so it can do nothing but answer.
 //! - [`Api`]: the Messages API with the user's key, through the engine's
-//!   network stack, as the chat's way in without an agent.
+//!   network stack.
 //! - [`Canned`]: answers made up here, for trying the helpers on screen
 //!   without a model. Only a debug build has it, when `NAVI_HELPERS_FAKE`
 //!   is set.
@@ -19,6 +18,7 @@ use crate::{
     browser::Browser,
     chat::{self, AgentKind, ApiKeyStore, EngineTransport, Way},
 };
+use browser_core::settings::HELPERS_WITH_KEY;
 use engine::Engine;
 use futures::{FutureExt as _, channel::oneshot, future::LocalBoxFuture};
 use serde_json::{Value, json};
@@ -35,23 +35,55 @@ pub trait Model {
     fn ask(&self, question: Question) -> LocalBoxFuture<'static, Result<String, String>>;
 }
 
-/// The way to a model the chat would take now, for a helper: `None` when
-/// there is none, no agent installed and no key kept.
+/// The way the helpers go, by what the user chose for them (`choice`, as
+/// [`Settings::helpers_agent`] holds it), whether the key is kept, and
+/// whether an agent is installed: the agent chosen, when it is installed,
+/// never another in its place; the key, when it was chosen and is kept;
+/// without a choice, the first agent installed, or the key. `None` when
+/// none of these is there.
+///
+/// [`Settings::helpers_agent`]: browser_core::settings::Settings::helpers_agent
+pub fn way(
+    choice: Option<&str>,
+    key_kept: bool,
+    mut installed: impl FnMut(AgentKind) -> bool,
+) -> Option<Way> {
+    match choice {
+        Some(HELPERS_WITH_KEY) => key_kept.then_some(Way::ApiKey),
+        Some(id) => AgentKind::of(id)
+            .filter(|kind| installed(*kind))
+            .map(Way::Agent),
+        None => AgentKind::ALL
+            .into_iter()
+            .find(|kind| installed(*kind))
+            .map(Way::Agent)
+            .or(key_kept.then_some(Way::ApiKey)),
+    }
+}
+
+/// The way to a model the helpers take now: `None` when there is none.
 pub fn for_browser(browser: &Browser) -> Option<Rc<dyn Model>> {
     if cfg!(debug_assertions) && std::env::var_os(FAKE_VARIABLE).is_some() {
         return Some(Rc::new(Canned));
     }
     let settings = browser.settings();
     let store = ApiKeyStore::of(browser.profile());
-    let installed = chat::chosen_agent(settings.chat_agent.as_deref())
-        .and_then(|(kind, program)| Some((kind, program?)));
-    match chat::way(
-        settings.chat_with_key,
+    let mut found = Vec::new();
+    let installed = |kind: AgentKind| match kind.find() {
+        Some(program) => {
+            found.push((kind, program));
+            true
+        }
+        None => false,
+    };
+    let way = way(
+        settings.helpers_agent.as_deref(),
         store.is_kept(),
-        installed.as_ref().map(|(kind, _)| *kind),
-    )? {
-        Way::Agent(_) => {
-            let (kind, program) = installed?;
+        installed,
+    );
+    match way? {
+        Way::Agent(kind) => {
+            let (_, program) = found.into_iter().find(|(of, _)| *of == kind)?;
             Some(Rc::new(Agent {
                 kind,
                 program,
@@ -206,5 +238,35 @@ fn waited(time: Duration) -> impl std::future::Future<Output = ()> {
     });
     async move {
         let _ = take.await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_helpers_go_their_own_way_whatever_the_chat_runs() {
+        let only = |kinds: &'static [AgentKind]| move |kind| kinds.contains(&kind);
+        let both = &[AgentKind::Gemini, AgentKind::Cursor];
+        // Without a choice: the first installed, then the key.
+        assert_eq!(
+            way(None, true, only(both)),
+            Some(Way::Agent(AgentKind::Gemini))
+        );
+        assert_eq!(way(None, true, only(&[])), Some(Way::ApiKey));
+        assert_eq!(way(None, false, only(&[])), None);
+        // An agent chosen is the one, and never another in its place.
+        assert_eq!(
+            way(Some("cursor"), true, only(both)),
+            Some(Way::Agent(AgentKind::Cursor))
+        );
+        assert_eq!(way(Some("codex"), true, only(both)), None);
+        // The key, when chosen, even with agents installed; none unkept.
+        assert_eq!(
+            way(Some(HELPERS_WITH_KEY), true, only(both)),
+            Some(Way::ApiKey)
+        );
+        assert_eq!(way(Some(HELPERS_WITH_KEY), false, only(both)), None);
     }
 }

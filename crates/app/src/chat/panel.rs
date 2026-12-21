@@ -192,9 +192,12 @@ pub struct Chat {
     /// How many times something was offered: each time arrives anew.
     offers: u64,
     here: Here,
-    /// The agent the user chose, as the settings name it, and where its
-    /// program is: looked for when the choice changes, and again when a
-    /// conversation starts.
+    /// The agent the user picked for this chat in its header, in place of
+    /// the settings' default for new chats: the chat's alone.
+    picked: Option<AgentKind>,
+    /// The agent this chat runs, by its id, and where its program is:
+    /// looked for when the choice changes, and again when a conversation
+    /// starts.
     agent: (Option<String>, Option<(AgentKind, Option<PathBuf>)>),
     /// The questions put to the user, waiting for their answer, by number.
     asks: HashMap<u64, (Ask, Reply)>,
@@ -256,6 +259,7 @@ impl Chat {
             highlighted: 0,
             offers: 0,
             here: Here::default(),
+            picked: None,
             agent: (None, agents::chosen(None)),
             asks: HashMap::new(),
             asked: 0,
@@ -286,9 +290,17 @@ impl Chat {
         self.sending || self.transcript.is_running()
     }
 
+    /// The agent this chat runs by the user's choice: the one picked for
+    /// it, or the settings' default, by its id.
+    fn choice(&self, cx: &App) -> Option<String> {
+        self.picked
+            .map(|kind| kind.id().to_string())
+            .or_else(|| self.browser.read(cx).settings().chat_agent.clone())
+    }
+
     /// The agent the user chose, or the first installed, and where it is.
     fn agent(&self, cx: &App) -> Option<(AgentKind, Option<PathBuf>)> {
-        let choice = self.browser.read(cx).settings().chat_agent.clone();
+        let choice = self.choice(cx);
         if choice == self.agent.0 {
             self.agent.1.clone()
         } else {
@@ -298,7 +310,7 @@ impl Chat {
 
     /// Looks for the agent again.
     fn find_agent(&mut self, cx: &App) {
-        let choice = self.browser.read(cx).settings().chat_agent.clone();
+        let choice = self.choice(cx);
         self.agent = (choice.clone(), agents::chosen(choice.as_deref()));
     }
 
@@ -859,18 +871,12 @@ impl Chat {
         self.composer_changed(cx);
     }
 
-    /// The user picks the agent the chat runs: from the next conversation
-    /// on, or this one when none has started.
-    fn choose(&mut self, kind: Option<AgentKind>, cx: &mut Context<Self>) {
-        self.browser.update(cx, |browser, cx| {
-            let mut changed = browser.settings().clone();
-            changed.chat_agent = kind.map(|kind| kind.id().to_string());
-            changed.chat_with_key = false;
-            if changed != *browser.settings() {
-                log::info!("chat: the agent is now {:?}", changed.chat_agent);
-                browser.change_settings(changed, cx);
-            }
-        });
+    /// The user picks the agent this chat runs, for this chat alone: the
+    /// settings' default for new chats stays. It takes over at the next
+    /// conversation, or this one when none has started.
+    fn choose(&mut self, kind: AgentKind, cx: &mut Context<Self>) {
+        log::info!("chat: this chat's agent is now {}", kind.name());
+        self.picked = Some(kind);
         self.find_agent(cx);
         cx.notify();
     }
@@ -1731,7 +1737,7 @@ impl Chat {
                         .label(format!("Use {} instead", other.name()))
                         .variant(ButtonVariant::Ghost)
                         .size(ButtonSize::Sm)
-                        .on_click(cx.listener(move |chat, _, _, cx| chat.choose(Some(other), cx))),
+                        .on_click(cx.listener(move |chat, _, _, cx| chat.choose(other, cx))),
                 )
             }));
         EmptyState::new(format!("Set up {}", kind.name()))
@@ -2031,7 +2037,7 @@ impl Chat {
     }
 
     /// The agent the chat runs, named in the header: a menu of fndn's
-    /// that picks another, for the next conversation.
+    /// that picks another for this chat, from its next conversation.
     fn agent_menu(&self, cx: &Context<Self>) -> AnyElement {
         let colors = cx.theme().colors();
         let name = self.talking_to(cx);
@@ -2080,7 +2086,7 @@ impl Chat {
             .item(MenuItem::new("Chat settings"))
             .on_choose(move |action, _, cx| {
                 let _ = chat.update(cx, |chat, cx| match AgentKind::ALL.get(action) {
-                    Some(kind) => chat.choose(Some(*kind), cx),
+                    Some(kind) => chat.choose(*kind, cx),
                     None => cx.emit(ChatEvent::ShowSettings),
                 });
             })

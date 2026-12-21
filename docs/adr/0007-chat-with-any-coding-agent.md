@@ -198,9 +198,11 @@ someone can sign in.
   data goes where the user said, or nowhere. The row, and the chat's empty
   state, give that agent's setup steps (install it, then sign in once in a
   terminal) and an **Install** link to its page.
-- The chat's header names the agent ("Claude Code", "Cursor") in a menu
-  that picks another: it takes over at the next conversation, or at once
-  when none has started. Its questions name it too ("Cursor asks to use a
+- **Default agent**, in the settings, is the agent a new chat runs. The
+  chat's header names the agent ("Claude Code", "Cursor") in a menu that
+  picks another for that chat alone, not the default: it takes over at its
+  next conversation, or at once when none has started. Each window's chat
+  keeps its own, so two windows can chat with two agents. Its questions name it too ("Cursor asks to use a
   tool"). With the API key it says
   "Claude".
 - **Claude Code needs its adapter.** Someone who chats through Claude Code
@@ -212,8 +214,12 @@ someone can sign in.
   servers and settings, as every agent does, and asks before it runs one.
 - **Always allow** appears on a question from an agent that offers it.
 - The API key, its model and the saved prompts don't change.
-- **The helpers** (tab titles, download names, summaries) ask the chat's
-  agent, whichever it is, or the key: decided by the user on 2026-12-21.
+- **The helpers** (tab titles, download names, summaries) have an agent of
+  their own, apart from the chat's, which can change from chat to chat:
+  **Settings → Agents → Helpers → Agent**, Automatic (the first agent
+  installed, or the key without one), an agent, or the API key. Decided by
+  the user on 2026-12-21. A chosen agent that isn't installed is never
+  replaced by another: the card says how to set it up.
   Each question is one short ACP session (`chat::agents::ask`), in an empty
   folder of its own, with no MCP server and no token. Every tool the agent
   asks for is refused, so it can only answer. It ends after 90 seconds at
@@ -308,8 +314,10 @@ message was sent to any agent: that needs an account.
 - Should Claude Code in the chat be held to the browser's tools again,
   through the adapter's own session options (`_meta.claudeCode.options`)?
   That is an ACP extension of Claude's, so a case apart again.
-- Should the helpers ask the agent for a quicker model, once ACP's
-  session config options are stable?
+- The helpers should run on something quick (the user, 2026-12-21). The
+  card recommends it, and the API key, on Claude Haiku with no program to
+  start, as the quickest. Asking an agent for a quicker model of its own
+  waits for ACP's session config options.
 
 ## Consequences
 

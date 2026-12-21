@@ -77,16 +77,6 @@ impl SettingsPage {
             })
     }
 
-    /// The agent the chat runs, when it is installed.
-    pub(super) fn installed_chat_agent(&self) -> Option<AgentKind> {
-        self.chat_agent().filter(|kind| {
-            self.ai_tools
-                .chat_agents
-                .iter()
-                .any(|(of, installed)| of == kind && *installed)
-        })
-    }
-
     fn browser_control_card(&self, cx: &mut App) -> AnyElement {
         let on = self.settings.ai_control;
         let colors = cx.theme().colors();
@@ -333,7 +323,7 @@ impl SettingsPage {
         };
         let description = match running {
             Some(kind) if installed(kind) => format!(
-                "The chat runs {}, signed in as you. Messages and the pages you share go to its maker.",
+                "New chats run {}, signed in as you. A chat's header picks another for that chat. Messages and the pages you share go to its maker.",
                 kind.name()
             ),
             Some(kind) => kind.setup_steps().to_string(),
@@ -355,7 +345,7 @@ impl SettingsPage {
                 })
         });
         SettingRow::new(
-            "Chat agent",
+            "Default agent",
             description,
             div()
                 .flex()

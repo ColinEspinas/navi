@@ -14,9 +14,9 @@ mod panel;
 mod said;
 mod transcript;
 
-pub use agents::{AgentKind, System as Programs, ask as ask_agent, chosen as chosen_agent};
+pub use agents::{AgentKind, System as Programs, ask as ask_agent};
 pub use api::{DEFAULT_MODEL, MODELS, QUICK_MODEL, ask_once, one_shot_request};
 pub use api_http::{EngineTransport, answered, received};
 pub use api_key::{ApiKeyStore, kept_where};
 pub use mention::TabChoice;
-pub use panel::{ActiveTab, Chat, ChatEvent, Here, Way, way};
+pub use panel::{ActiveTab, Chat, ChatEvent, Here, Way};

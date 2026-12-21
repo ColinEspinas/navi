@@ -25,6 +25,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub use crate::layouts::{Frame, Side, Top};
 
+/// What [`Settings::helpers_agent`] holds for the API key.
+pub const HELPERS_WITH_KEY: &str = "api-key";
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Settings {
@@ -139,9 +142,14 @@ pub struct Settings {
     /// Whether pages in other languages offer to be translated, and what the
     /// user said about each language on each site.
     pub translation: TranslationSettings,
-    /// The coding agent the chat runs, by its id (`claude-code`, `gemini`,
-    /// `cursor`, `opencode`, `codex`): the first installed when none.
+    /// The coding agent a new chat runs, by its id (`claude-code`,
+    /// `gemini`, `cursor`, `opencode`, `codex`): the first installed when
+    /// none. A chat can be given another in its header, for itself alone.
     pub chat_agent: Option<String>,
+    /// What the helpers ask, apart from the chat: an agent by its id, or
+    /// [`HELPERS_WITH_KEY`] for the API key; when none, the first agent
+    /// installed, or the key without one.
+    pub helpers_agent: Option<String>,
     /// Whether the chat uses the user's API key, kept by the system, even
     /// where Claude Code is installed. Without Claude Code it uses the key
     /// either way.
@@ -215,6 +223,7 @@ impl Default for Settings {
             reader: ReaderLook::default(),
             translation: TranslationSettings::default(),
             chat_agent: None,
+            helpers_agent: None,
             chat_with_key: false,
             chat_model: None,
             chat_prompts: Vec::new(),

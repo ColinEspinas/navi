@@ -420,8 +420,8 @@ What is not covered, and what it costs:
   the log, and **Remove** in the settings deletes it.
 - Saved prompts are kept in the profile's settings file, as written.
 - The helpers send nothing until their switch is on, each its own, and
-  never anything from a private tab or window. They go the chat's way: the
-  coding agent the user chose, asked once in an empty folder with none of
+  never anything from a private tab or window. They go the way the user
+  chose for them, apart from the chat: a coding agent, asked once in an empty folder with none of
   the browser's tools and every tool of its own refused, so its maker gets
   what follows under the user's terms with it; or the API key, with Claude
   Haiku. They send only:

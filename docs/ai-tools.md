@@ -67,8 +67,9 @@ agent and links to the key's setting. See
 [ADR 0007](adr/0007-chat-with-any-coding-agent.md) for how it works and
 why.
 
-**Chat agent**, in **Settings → Agents → Chat**, picks the
-agent: Claude Code, Gemini CLI, Cursor, opencode or Codex. **Automatic**
+**Default agent**, in **Settings → Agents → Chat**, picks the agent a new
+chat runs, and the menu in a chat's header picks another for that chat
+alone. Each window's chat keeps its own. The agents: Claude Code, Gemini CLI, Cursor, opencode or Codex. **Automatic**
 runs the first one installed, Claude Code first. A chosen agent that isn't
 installed is never replaced by another: the row and the panel say how to
 install it and sign in. Every agent is spoken to through the Agent Client
