@@ -91,6 +91,7 @@ impl RenderOnce for Select {
             |name: &'static str| ElementId::NamedChild(Arc::new(self.id.clone()), name.into());
         let open = window.use_keyed_state(part("open"), cx, |_, _| false);
         let is_open = *open.read(cx);
+        let trigger_at = window.use_keyed_state(part("trigger-at"), cx, |_, _| None);
         // The option the highlight is on while the list is open from the
         // keyboard: the keys stay on the trigger, and move it.
         let pointed = window.use_keyed_state(part("pointed"), cx, |_, _| None::<usize>);
@@ -219,7 +220,9 @@ impl RenderOnce for Select {
             .text_color(colors.ink)
             .cursor_pointer()
             .on_hover(on_hover)
-            .when(ringed, |trigger| trigger.relative().child(focus::noted()))
+            .relative()
+            .child(super::menu::trigger_bounds(&trigger_at))
+            .when(ringed, |trigger| trigger.child(focus::noted()))
             // Pressed, a trigger darkens.
             .when(!is_open, |trigger| {
                 trigger.active(|style| style.bg(colors.hover_2))
@@ -314,8 +317,12 @@ impl RenderOnce for Select {
                             .bg(colors.surface)
                             .opacity(shown)
                             .when(is_open, |list| {
-                                let close = close.clone();
-                                list.on_mouse_down_out(move |_, window, cx| close(window, cx))
+                                let (close, trigger_at) = (close.clone(), trigger_at.clone());
+                                list.on_mouse_down_out(move |event, window, cx| {
+                                    if !super::menu::on_trigger(&trigger_at, event.position, cx) {
+                                        close(window, cx)
+                                    }
+                                })
                             })
                             .child(rows)
                             .elevated_around(px(tokens::RADIUS_CARD), elevation(shadows.raised)),

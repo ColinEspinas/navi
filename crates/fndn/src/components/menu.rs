@@ -311,6 +311,29 @@ fn sub_menu_origin(
     point(x, y)
 }
 
+/// Keeps in `at` the bounds of the element this is a child of, a trigger,
+/// as it is laid out: a press there is the trigger's own, which opens and
+/// closes what it opened, and never a press outside that closes it first
+/// and has the trigger open it again.
+pub(crate) fn trigger_bounds(at: &gpui::Entity<Option<Bounds<Pixels>>>) -> impl IntoElement {
+    let at = at.clone();
+    canvas(
+        move |bounds, _, cx| at.update(cx, |at, _| *at = Some(bounds)),
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
+}
+
+/// Whether `position` is on the trigger whose bounds `at` keeps.
+pub(crate) fn on_trigger(
+    at: &gpui::Entity<Option<Bounds<Pixels>>>,
+    position: gpui::Point<Pixels>,
+    cx: &App,
+) -> bool {
+    at.read(cx).is_some_and(|bounds| bounds.contains(&position))
+}
+
 /// Has `element` tell `place` its bounds as it is laid out, by `keep`,
 /// and draw again when they changed.
 fn measured(
@@ -569,6 +592,7 @@ impl RenderOnce for Menu {
         });
         let (button_focus, panel_focus): (FocusHandle, FocusHandle) = focus.read(cx).clone();
         let is_open = *open.read(cx);
+        let trigger_at = window.use_keyed_state(part("trigger-at"), cx, |_, _| None);
         let actions: Rc<Vec<(SharedString, bool)>> = Rc::new(
             self.items
                 .iter()
@@ -718,7 +742,12 @@ impl RenderOnce for Menu {
                             .track_focus(&panel_focus)
                             .on_key_down(panel_keys)
                             .when(is_open, |panel| {
-                                panel.on_mouse_down_out(move |_, window, cx| close(window, cx))
+                                let trigger_at = trigger_at.clone();
+                                panel.on_mouse_down_out(move |event, window, cx| {
+                                    if !on_trigger(&trigger_at, event.position, cx) {
+                                        close(window, cx)
+                                    }
+                                })
                             })
                             .child(panel),
                     ),
@@ -733,6 +762,7 @@ impl RenderOnce for Menu {
             // The button has the keys: those it makes nothing of come here.
             .on_key_down(button_keys)
             .child(trigger)
+            .child(trigger_bounds(&trigger_at))
             .when_some(panel, |menu, panel| {
                 let at = div().absolute().left_0();
                 let at = if above {
