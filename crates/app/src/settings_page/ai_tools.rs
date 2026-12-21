@@ -7,7 +7,7 @@
 
 use super::{SELECT_WIDTH, SettingsPage, card, group::Group};
 use crate::{
-    chat::{AgentKind, ApiKeyStore, DEFAULT_MODEL, MODELS, kept_where},
+    chat::{AgentKind, AgentSetup, ApiKeyStore, DEFAULT_MODEL, MODELS, kept_where},
     setting_row::SettingRow,
     shell::Intent,
 };
@@ -33,6 +33,26 @@ pub struct AiTools {
     pub chat_key: ApiKeyStore,
     /// The coding agents the chat can run, and whether each is installed.
     pub chat_agents: Vec<(AgentKind, bool)>,
+    /// How each agent stands: installed by the browser or the user,
+    /// missing, or installing.
+    pub agent_setups: Vec<(AgentKind, AgentSetup)>,
+}
+
+impl AiTools {
+    /// With which agents are installed, read from how each stands.
+    pub fn with_agents(mut self) -> Self {
+        self.chat_agents = self
+            .agent_setups
+            .iter()
+            .map(|(kind, setup)| {
+                (
+                    *kind,
+                    matches!(setup, AgentSetup::Installed(_) | AgentSetup::Found),
+                )
+            })
+            .collect();
+        self
+    }
 }
 
 /// The longest a saved prompt is shown in its row, in characters.
@@ -42,6 +62,13 @@ impl SettingsPage {
     /// The cards of the Agents section.
     pub(super) fn agents(&self, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
         vec![
+            card(
+                Group::new()
+                    .title("Agents")
+                    .description("Install one in a click, then sign in once."),
+                self.agent_rows(),
+            )
+            .into_any_element(),
             card(
                 Group::new()
                     .title("Chat")
@@ -59,6 +86,107 @@ impl SettingsPage {
             self.claude_helpers_card(),
             self.browser_control_card(cx),
         ]
+    }
+
+    /// A row for each agent: how it stands, and what can be done, from
+    /// installing it to signing in.
+    fn agent_rows(&self) -> Vec<SettingRow> {
+        self.ai_tools
+            .agent_setups
+            .iter()
+            .map(|(kind, setup)| {
+                let kind = *kind;
+                let intent =
+                    |id: &str, label: &'static str, icon: Option<IconName>, intent: Intent| {
+                        let on_intent = self.on_intent.clone();
+                        let mut button = Button::new(ElementId::Name(
+                            format!("agent-{id}-{}", kind.id()).into(),
+                        ))
+                        .label(label)
+                        .size(ButtonSize::Sm)
+                        .shape(Shape::Rounded);
+                        if let Some(icon) = icon {
+                            button = button.icon(icon);
+                        }
+                        button.on_click(move |_, window, cx| on_intent(intent.clone(), window, cx))
+                    };
+                let sign_in = kind.signs_in().then(|| {
+                    intent(
+                        "sign-in",
+                        "Sign in",
+                        Some(IconName::User),
+                        Intent::SignInAgent(kind),
+                    )
+                });
+                let (status, controls, problem): (String, Vec<Button>, Option<String>) = match setup
+                {
+                    AgentSetup::Installed(version) => (
+                        format!("Installed by the browser, version {version}."),
+                        sign_in
+                            .into_iter()
+                            .chain([intent("remove", "Remove", None, Intent::RemoveAgent(kind))
+                                .variant(ButtonVariant::Ghost)])
+                            .collect(),
+                        None,
+                    ),
+                    AgentSetup::Found => (
+                        "Installed on this computer.".to_string(),
+                        sign_in.into_iter().collect(),
+                        None,
+                    ),
+                    AgentSetup::Missing => (
+                        kind.install_note().to_string(),
+                        vec![intent(
+                            "install",
+                            "Install",
+                            Some(IconName::DownloadSimple),
+                            Intent::InstallAgent(kind),
+                        )],
+                        None,
+                    ),
+                    AgentSetup::Installing {
+                        received,
+                        unpacking,
+                    } => (
+                        if *unpacking {
+                            "Unpacking…".to_string()
+                        } else {
+                            format!("Downloading… {} MB", received / 1_000_000)
+                        },
+                        vec![
+                            intent(
+                                "installing",
+                                "Installing…",
+                                None,
+                                Intent::InstallAgent(kind),
+                            )
+                            .disabled(true),
+                        ],
+                        None,
+                    ),
+                    AgentSetup::Failed(why) => (
+                        kind.install_note().to_string(),
+                        vec![intent(
+                            "install",
+                            "Try again",
+                            Some(IconName::ArrowClockwise),
+                            Intent::InstallAgent(kind),
+                        )],
+                        Some(why.clone()),
+                    ),
+                };
+                SettingRow::new(
+                    kind.name(),
+                    format!("{} {status}", kind.maker()),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(tokens::SPACE_2))
+                        .children(controls),
+                )
+                .problem(problem)
+            })
+            .collect()
     }
 
     /// The agent the chat runs: the one the user chose, installed or not,
@@ -327,25 +455,8 @@ impl SettingsPage {
                 kind.name()
             ),
             Some(kind) => kind.setup_steps().to_string(),
-            None => {
-                "None is installed. Install one, such as Claude, Gemini CLI or Cursor.".to_string()
-            }
+            None => "None is installed. Install one above.".to_string(),
         };
-        let install = running.filter(|kind| !installed(*kind)).map(|kind| {
-            let on_intent = self.on_intent.clone();
-            Button::new("chat-agent-install")
-                .label("Install")
-                .icon(IconName::ArrowSquareOut)
-                .size(ButtonSize::Sm)
-                .shape(Shape::Rounded)
-                .on_click(move |_, window, cx| {
-                    on_intent(
-                        Intent::OpenInNewTab(kind.install_url().to_string()),
-                        window,
-                        cx,
-                    );
-                })
-        });
         SettingRow::new(
             "Default agent",
             description,
@@ -353,7 +464,6 @@ impl SettingsPage {
                 .flex()
                 .items_center()
                 .gap(px(tokens::SPACE_2))
-                .children(install)
                 .child(select),
         )
     }

@@ -410,6 +410,12 @@ pub enum Intent {
     Go(String),
     /// Open this address in a new tab.
     OpenInNewTab(String),
+    /// Install this coding agent, from the registry of ACP agents.
+    InstallAgent(crate::chat::AgentKind),
+    /// Remove this coding agent, which the browser installed.
+    RemoveAgent(crate::chat::AgentKind),
+    /// Run this coding agent's sign-in in a terminal window.
+    SignInAgent(crate::chat::AgentKind),
     /// Make these the settings.
     ChangeSettings(Settings),
     /// Something that held the keys for a moment lets go of them: they go
@@ -1883,6 +1889,19 @@ impl Shell {
             Intent::Go(url) => self.go(&url),
             Intent::OpenInNewTab(url) => {
                 self.session.open(&url, Placement::End, true);
+            }
+            Intent::InstallAgent(kind) => {
+                let installs = self.browser.read(cx).installs().clone();
+                installs.update(cx, |installs, cx| installs.install(kind, cx));
+            }
+            Intent::RemoveAgent(kind) => {
+                let installs = self.browser.read(cx).installs().clone();
+                installs.update(cx, |installs, cx| installs.remove(kind, cx));
+            }
+            Intent::SignInAgent(kind) => {
+                if let Err(why) = crate::chat::sign_in(kind) {
+                    self.tell_for(self.session.in_view_id(), why, None, None, NOTICE_TIME, cx);
+                }
             }
             Intent::ChangeSettings(settings) => self.change_settings(settings, cx),
             Intent::ReturnKeys => self.give_keyboard(window, cx),
@@ -5649,19 +5668,22 @@ impl Render for Shell {
                 .translations(crate::settings_page::TranslationReport::of(
                     shared.translations().read(cx),
                 ))
-                .ai_tools(crate::settings_page::AiTools {
-                    trying_profile: shared
-                        .profile()
-                        .is_for_trying()
-                        .then(|| shared.profile().directory().to_path_buf()),
-                    connected: shared.agent().connected(),
-                    problem: shared.agent().problem().map(str::to_string),
-                    chat_key: crate::chat::ApiKeyStore::of(shared.profile()),
-                    chat_agents: crate::chat::AgentKind::ALL
-                        .into_iter()
-                        .map(|kind| (kind, kind.find().is_some()))
-                        .collect(),
-                })
+                .ai_tools(crate::settings_page::AiTools::with_agents(
+                    crate::settings_page::AiTools {
+                        trying_profile: shared
+                            .profile()
+                            .is_for_trying()
+                            .then(|| shared.profile().directory().to_path_buf()),
+                        connected: shared.agent().connected(),
+                        problem: shared.agent().problem().map(str::to_string),
+                        chat_key: crate::chat::ApiKeyStore::of(shared.profile()),
+                        agent_setups: crate::chat::AgentKind::ALL
+                            .into_iter()
+                            .map(|kind| (kind, shared.installs().read(cx).setup(kind)))
+                            .collect(),
+                        chat_agents: Vec::new(),
+                    },
+                ))
                 .into_any_element(),
             ),
             Some((_, Some(BuiltIn::History))) => {

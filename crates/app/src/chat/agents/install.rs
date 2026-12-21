@@ -38,11 +38,6 @@
 //! far it is through a callback. The network and the programs run are
 //! behind [`Fetch`] and [`Run`], for the tests to give fakes.
 
-#![expect(
-    dead_code,
-    reason = "the chat's settings and its picker of agents call it once they are wired to it"
-)]
-
 use super::{
     AgentKind, Launch, System, process,
     registry::{self, Distribution, Registry},

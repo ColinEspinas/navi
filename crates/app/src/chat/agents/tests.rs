@@ -641,7 +641,6 @@ fn agents_are_named_in_the_settings_by_their_id() {
     for kind in AgentKind::ALL {
         assert_eq!(AgentKind::of(kind.id()), Some(kind));
         assert!(kind.signed_out().starts_with(kind.name()));
-        assert!(kind.install_url().starts_with("https://"));
     }
     assert_eq!(AgentKind::of("emacs"), None);
 }

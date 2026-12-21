@@ -19,14 +19,6 @@
 //! that leads out of its folder (by [`super::install`]) and a checksum
 //! that isn't one.
 
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the chat's settings and its picker of agents call it once they are wired to it"
-    )
-)]
-
 use super::AgentKind;
 use serde::Deserialize;
 use std::collections::BTreeMap;

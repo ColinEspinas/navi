@@ -27,6 +27,7 @@ use crate::chat::said::Said;
 use futures::channel::mpsc;
 use serde_json::Value;
 use std::{
+    ffi::OsString,
     io,
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -111,7 +112,12 @@ impl AgentKind {
     }
 
     /// Where its program is, when it is installed.
+    /// The one the browser installed comes first (see [`install`]), then
+    /// the user's own, found where its installers put it.
     pub fn find(self) -> Option<PathBuf> {
+        if let Some(installed) = self.installed_by_browser() {
+            return Some(installed.program);
+        }
         let mut also = Vec::new();
         if let Some(home) = process::home() {
             also.push(home.join(".local").join("bin"));
@@ -131,35 +137,61 @@ impl AgentKind {
         process::find_program(self.programs(), &also)
     }
 
-    /// Where the user learns to install it.
-    pub fn install_url(self) -> &'static str {
-        match self {
-            AgentKind::ClaudeCode => "https://github.com/agentclientprotocol/claude-agent-acp",
-            AgentKind::Gemini => "https://github.com/google-gemini/gemini-cli#-installation",
-            AgentKind::Cursor => "https://cursor.com/cli",
-            AgentKind::OpenCode => "https://opencode.ai/docs/",
-            AgentKind::Codex => "https://github.com/agentclientprotocol/codex-acp",
+    /// The agent as the browser installed it, when it did.
+    fn installed_by_browser(self) -> Option<install::Installed> {
+        crate::chat::installs::root().and_then(|root| install::installed(self, root))
+    }
+
+    /// The arguments and the environment its program at `program` runs
+    /// with: the registry's, for the one the browser installed.
+    fn run_with(self, program: &Path) -> (Vec<OsString>, Vec<(String, OsString)>) {
+        match self.installed_by_browser() {
+            Some(installed) if installed.program == program => (
+                installed.arguments.into_iter().map(Into::into).collect(),
+                installed
+                    .environment
+                    .into_iter()
+                    .map(|(name, value)| (name, value.into()))
+                    .collect(),
+            ),
+            _ => (
+                self.arguments().iter().map(Into::into).collect(),
+                Vec::new(),
+            ),
         }
     }
 
-    /// What the user does to set it up, in a sentence: install it, and
-    /// sign in once in a terminal.
-    pub fn setup_steps(self) -> &'static str {
+    /// Who makes it, in a few words.
+    pub fn maker(self) -> &'static str {
         match self {
-            AgentKind::ClaudeCode => {
-                "Install Claude Code and its adapter claude-agent-acp, then run claude in a terminal once to sign in."
-            }
-            AgentKind::Gemini => {
-                "Install Gemini CLI, then run gemini in a terminal once to sign in."
-            }
-            AgentKind::Cursor => {
-                "Install Cursor's command-line agent, then run cursor-agent login in a terminal."
-            }
-            AgentKind::OpenCode => "Install opencode, then run opencode auth login in a terminal.",
-            AgentKind::Codex => {
-                "Install Codex and its adapter codex-acp, then run codex login in a terminal."
-            }
+            AgentKind::ClaudeCode => "Claude Code, by Anthropic.",
+            AgentKind::Gemini => "By Google.",
+            AgentKind::Cursor => "Cursor's agent.",
+            AgentKind::OpenCode => "Open source.",
+            AgentKind::Codex => "By OpenAI.",
         }
+    }
+
+    /// What installing it takes, said before it is installed.
+    pub fn install_note(self) -> &'static str {
+        match self {
+            // The registry has them as npm packages alone.
+            AgentKind::Gemini | AgentKind::Codex => "Installs with npm, which needs Node.js.",
+            _ => "Installs in one click.",
+        }
+    }
+
+    /// What the user does to set it up, in a sentence.
+    pub fn setup_steps(self) -> String {
+        format!(
+            "{} isn't installed. Install it in Settings, under Agents, then sign in.",
+            self.name()
+        )
+    }
+
+    /// Whether the browser can run its sign-in from its program.
+    pub fn signs_in(self) -> bool {
+        self != AgentKind::Codex
     }
 
     /// What the chat says when the agent answers that no one is signed in.
@@ -179,15 +211,17 @@ impl AgentKind {
 
     /// How its program at `program` is run for a chat set up as `setup`.
     pub fn launch(self, program: &Path, setup: &Setup) -> Launch {
+        let (arguments, mut environment) = self.run_with(program);
+        // Also given to `navi mcp` inside the protocol: an agent that drops
+        // that leaves it this one, inherited.
+        environment.push((
+            crate::agent::CHAT_TOKEN.to_string(),
+            setup.token.clone().into(),
+        ));
         Launch {
             program: program.to_path_buf(),
-            arguments: self.arguments().iter().map(Into::into).collect(),
-            // Also given to `navi mcp` inside the protocol: an agent that
-            // drops that leaves it this one, inherited.
-            environment: vec![(
-                crate::agent::CHAT_TOKEN.to_string(),
-                setup.token.clone().into(),
-            )],
+            arguments,
+            environment,
             folder: setup.folder.clone(),
         }
     }
@@ -214,10 +248,11 @@ pub fn ask(
     question: &str,
     time: Duration,
 ) -> Result<String, String> {
+    let (arguments, environment) = kind.run_with(program);
     let launch = Launch {
         program: program.to_path_buf(),
-        arguments: kind.arguments().iter().map(Into::into).collect(),
-        environment: Vec::new(),
+        arguments,
+        environment,
         folder: folder.to_path_buf(),
     };
     let (mut process, mut heard) = runner

@@ -194,6 +194,8 @@ pub struct Browser {
     blocking: Entity<Blocking>,
     /// Keeps the browser up to date.
     updating: Entity<Updating>,
+    /// The coding agents being installed from the settings.
+    installs: Entity<crate::chat::Installs>,
     /// The saved logins, and the password managers the user reads.
     passwords: Entity<Passwords>,
     /// The mods added from links, checked for updates, or found in the
@@ -311,6 +313,9 @@ impl Browser {
         });
         // What the settings say of updates changes as a version comes.
         cx.observe(&updating, |_, _, cx| cx.notify()).detach();
+        let installs = cx.new(|_| crate::chat::Installs::new(engine.clone(), &profile));
+        // What the settings say of an agent changes as it installs.
+        cx.observe(&installs, |_, _, cx| cx.notify()).detach();
         let passwords = cx.new(|_| {
             Passwords::open(
                 profile.directory(),
@@ -370,6 +375,7 @@ impl Browser {
             icons,
             blocking,
             updating,
+            installs,
             passwords,
             mod_sharing,
             autofill,
@@ -556,6 +562,10 @@ impl Browser {
 
     pub fn blocking(&self) -> &Entity<Blocking> {
         &self.blocking
+    }
+
+    pub fn installs(&self) -> &Entity<crate::chat::Installs> {
+        &self.installs
     }
 
     pub fn updating(&self) -> &Entity<Updating> {
@@ -1953,6 +1963,10 @@ pub fn download_state(end: engine::DownloadEnd) -> DownloadState {
 
 /// Takes in how far a file fetched for the browser itself is.
 pub fn saving(browser: &Entity<Browser>, fetch: FetchId, saved: u64, cx: &mut App) {
+    // An agent the user installs from the settings.
+    if crate::chat::agent_saving(fetch, saved) {
+        return;
+    }
     if Resuming::asked(fetch) {
         return browser.update(cx, |browser, cx| browser.download_going(fetch, saved, cx));
     }
@@ -1971,6 +1985,9 @@ pub fn saved(
     result: Result<u64, FetchError>,
     cx: &mut App,
 ) {
+    if crate::chat::agent_saved(fetch, result) {
+        return;
+    }
     if Resuming::asked(fetch) {
         return browser.update(cx, |browser, cx| {
             browser.download_went_on(fetch, result, cx)
