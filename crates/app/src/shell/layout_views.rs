@@ -277,7 +277,10 @@ impl Shell {
                 let end = bounds.center().x > room.width / 2.;
                 div()
                     .child(
+                        // Its keys come as it opens and go back as it
+                        // closes, as the other popovers' do.
                         Popover::new("mod-popover", true)
+                            .takes_keys(true)
                             .attach(bounds)
                             .when(above, Popover::above)
                             .when(end, Popover::end)
@@ -297,6 +300,7 @@ impl Shell {
                     (false, _) => TopBar::height(frame.top),
                 };
                 let popover = Popover::new("mod-popover", true)
+                    .takes_keys(true)
                     .title(title)
                     .on_dismiss(close)
                     .child(overlay.views.clone());

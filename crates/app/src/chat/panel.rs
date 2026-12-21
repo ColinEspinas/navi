@@ -1007,10 +1007,19 @@ impl Chat {
     }
 
     /// A row that opens or folds what is under it, as fndn's tool chips.
-    fn fold_row(&self, id: String, cx: &Context<Self>) -> gpui::Stateful<gpui::Div> {
+    /// A row that folds what is under it: the pointer or, from the keyboard,
+    /// Enter or Space open and close it, and it wears the ring inside its
+    /// edge, as the rows of a list.
+    fn fold_row(
+        &self,
+        id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
         let colors = cx.theme().colors();
-        div()
-            .id(ElementId::Name(format!("chat-{id}").into()))
+        let key = ElementId::Name(format!("chat-{id}").into());
+        let row = div().id(key.clone());
+        fndn::focus::pressable(row, &key, tokens::RADIUS_CHIP, window, cx)
             .flex()
             .items_center()
             .gap(px(tokens::SPACE_2))
@@ -1028,12 +1037,12 @@ impl Chat {
             }))
     }
 
-    fn step_row(&self, step: &Step, cx: &Context<Self>) -> AnyElement {
+    fn step_row(&self, step: &Step, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors();
         let open = self.opened.contains(&step.id);
         let failed = matches!(step.answer, Some((true, _)));
         let row = self
-            .fold_row(step.id.clone(), cx)
+            .fold_row(step.id.clone(), window, cx)
             .child(
                 Icon::new(glyph(&step.tool))
                     .size(px(13.))
@@ -1080,7 +1089,7 @@ impl Chat {
             .into_any_element()
     }
 
-    fn steps(&self, steps: &[&Step], cx: &Context<Self>) -> AnyElement {
+    fn steps(&self, steps: &[&Step], window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors();
         let mut column = div().flex().flex_col().gap(px(1.));
         let group = format!(
@@ -1099,7 +1108,7 @@ impl Chat {
                 .map(|step| step.label.clone())
                 .unwrap_or_default();
             column = column.child(
-                self.fold_row(group.clone(), cx)
+                self.fold_row(group.clone(), window, cx)
                     .child(
                         Icon::new(if folded {
                             IconName::CaretRight
@@ -1130,7 +1139,7 @@ impl Chat {
         }
         if !folded {
             for step in steps {
-                column = column.child(self.step_row(step, cx));
+                column = column.child(self.step_row(step, window, cx));
             }
         }
         column.into_any_element()
@@ -1285,14 +1294,20 @@ impl Chat {
             .into_any_element()
     }
 
-    fn turn(&self, at: usize, turn: &Turn, cx: &Context<Self>) -> AnyElement {
+    fn turn(
+        &self,
+        at: usize,
+        turn: &Turn,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let colors = cx.theme().colors();
         let mut answer = div().flex().flex_col().gap(px(tokens::SPACE_2)).min_w_0();
         for (part, drawn) in drawn(&turn.parts).into_iter().enumerate() {
             answer = answer.child(match drawn {
                 Drawn::Text(text) => self.answer_text(&format!("chat-{at}-{part}"), text, cx),
                 Drawn::Asked(asking) => self.asked(asking, cx),
-                Drawn::Steps(steps) => self.steps(&steps, cx),
+                Drawn::Steps(steps) => self.steps(&steps, window, cx),
             });
         }
         let status = match &turn.state {
@@ -1662,7 +1677,7 @@ impl Chat {
 }
 
 impl Render for Chat {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors();
         // The conversation follows what arrives while the user is at its
         // end.
@@ -1731,7 +1746,7 @@ impl Render for Chat {
                 .turns
                 .iter()
                 .enumerate()
-                .map(|(at, turn)| self.turn(at, turn, cx))
+                .map(|(at, turn)| self.turn(at, turn, window, cx))
                 .collect();
             // A conversation under way goes on the way it began.
             let install = (self.session.is_none()

@@ -265,6 +265,29 @@ pub fn pressable(
     window: &mut Window,
     cx: &mut App,
 ) -> Stateful<Div> {
+    keyed(element, id, window, cx, |accent| inset_ring(radius, accent))
+}
+
+/// [`pressable`], for a control drawn by hand that stands as a button does,
+/// as a tile with a picture: it wears the ring outside its edge, rounded by
+/// `radius` and the ring's offset, as fndn's buttons do.
+pub fn control(
+    element: Stateful<Div>,
+    id: &ElementId,
+    radius: f32,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
+    keyed(element, id, window, cx, |accent| ring(radius, accent))
+}
+
+fn keyed(
+    element: Stateful<Div>,
+    id: &ElementId,
+    window: &mut Window,
+    cx: &mut App,
+    ring: impl FnOnce(Rgba) -> Div,
+) -> Stateful<Div> {
     let keys = handle(id, true, window, cx);
     let shown = shows(&keys, window);
     let accent = cx.theme().colors().accent;
@@ -272,7 +295,7 @@ pub fn pressable(
         .relative()
         .track_focus(&keys)
         .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-        .when(shown, |element| element.child(inset_ring(radius, accent)))
+        .when(shown, |element| element.child(ring(accent)))
 }
 
 /// Which way a key goes through the controls: `Some(true)` for Tab,
