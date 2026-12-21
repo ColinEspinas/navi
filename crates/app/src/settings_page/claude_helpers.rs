@@ -74,7 +74,7 @@ impl SettingsPage {
         });
         // They answer in the background, often: a quick way serves them
         // best, and the key starts no program.
-        let asks = "The agent that runs helpers. A fast one works best, such as the Claude API.";
+        let asks = "The agent that runs helpers. A fast model works best, such as Claude Haiku.";
         let rows = vec![
             SettingRow::new("Agent", asks, div().children(select)),
             SettingRow::new(
