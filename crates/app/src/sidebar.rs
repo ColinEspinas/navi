@@ -620,7 +620,7 @@ impl RenderOnce for Sidebar {
         // Each space has its own list: going to another changes all of it
         // at once, and its tabs turn in. Two fingers swiped sideways move
         // them to the space beside, and are the whole of the motion when
-        // they go there.
+        // they go there; a mark clicked moves them as a swipe let go does.
         let swipe = spaces
             .as_ref()
             .filter(|spaces| spaces.switcher)
@@ -638,9 +638,14 @@ impl RenderOnce for Sidebar {
         let turn = spaces.as_ref().map_or(space_bar::Turn::STILL, |spaces| {
             space_bar::turning("sidebar-turn", spaces, quiet, window, cx)
         });
-        let (turn, aimed, catcher) = match swipe {
-            Some(swipe) => (swipe.turn.unwrap_or(turn), swipe.aimed, Some(swipe.catcher)),
-            None => (turn, None, None),
+        let (turn, aimed, go, catcher) = match swipe {
+            Some(swipe) => (
+                swipe.turn.unwrap_or(turn),
+                swipe.aimed,
+                Some(swipe.go),
+                Some(swipe.catcher),
+            ),
+            None => (turn, None, None, None),
         };
         let keyed = |key: &'static str| match &spaces {
             Some(spaces) => space_bar::keyed(key, spaces),
@@ -995,7 +1000,8 @@ impl RenderOnce for Sidebar {
                             SpaceBar::new(spaces, new_space.clone(), on_intent.clone())
                                 .folding(fold.openness, fold.copy, TOOL_INSET)
                                 .room(inside)
-                                .aimed(aimed),
+                                .aimed(aimed)
+                                .going(go.clone()),
                         )
                         .into_any_element()
                 }),
