@@ -25,7 +25,7 @@
 //! let be, and a request the chat does not serve is answered that it
 //! isn't there: a newer agent may say more than this reads.
 
-use super::{AgentKind, Answer, ConfigOption, Event, OptionKind, Question, Reading, Setup};
+use super::{AgentKind, Answer, ConfigOption, Event, Login, OptionKind, Question, Reading, Setup};
 use crate::{agent::Ask, chat::said::Said};
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -206,8 +206,13 @@ impl Acp {
                     "cwd": self.folder,
                     "mcpServers": self.servers,
                 });
+                let logins = logins_of(result.get("authMethods"));
                 Reading {
-                    events: Vec::new(),
+                    events: if logins.is_empty() {
+                        Vec::new()
+                    } else {
+                        vec![Event::Logins(logins)]
+                    },
                     replies: vec![self.request(Asked::NewSession, "session/new", params)],
                 }
             }
@@ -322,6 +327,9 @@ impl Acp {
             "clientCapabilities": {
                 "fs": { "readTextFile": false, "writeTextFile": false },
                 "terminal": false,
+                // The browser runs a sign-in in a terminal of the system's,
+                // for the agents that say which.
+                "auth": { "terminal": true },
             },
             "clientInfo": { "name": "navi", "title": "Navi", "version": env!("CARGO_PKG_VERSION") },
         });
@@ -483,6 +491,33 @@ impl Acp {
             ],
         }
     }
+}
+
+/// The sign-ins in `value`, the agent's `authMethods`, that run in a
+/// terminal: the agent's own program, with their arguments.
+fn logins_of(value: Option<&Value>) -> Vec<Login> {
+    value
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|method| method.get("type").and_then(Value::as_str) == Some("terminal"))
+        .filter_map(|method| {
+            Some(Login {
+                id: method.get("id")?.as_str()?.to_string(),
+                name: text_of(method.get("name")),
+                arguments: method
+                    .get("args")
+                    .and_then(Value::as_array)
+                    .map(|args| {
+                        args.iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_string)
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+            })
+        })
+        .collect()
 }
 
 /// The session's options in `value`, as the protocol lists them: each a

@@ -12,7 +12,7 @@
 //! the browser (see [`super::api`]).
 
 use super::{
-    agents::{self, AgentKind, Answer, ConfigOption, Event, Heard, Question},
+    agents::{self, AgentKind, Answer, ConfigOption, Event, Heard, Login, Question},
     api::{self, Conversation},
     api_http::{self, EngineTransport},
     api_key::ApiKeyStore,
@@ -219,6 +219,8 @@ pub struct Chat {
     available: Vec<Way>,
     /// Why the agent couldn't start, before anything was asked.
     problem: Option<String>,
+    /// The sign-ins the agent last offered, and the agent.
+    logins: Option<(AgentKind, Vec<Login>)>,
     /// The questions put to the user, waiting for their answer, by number.
     asks: HashMap<u64, (Ask, Reply)>,
     asked: u64,
@@ -282,6 +284,7 @@ impl Chat {
             picked: None,
             available: Vec::new(),
             problem: None,
+            logins: None,
             asks: HashMap::new(),
             asked: 0,
             sending: false,
@@ -769,6 +772,7 @@ impl Chat {
                     return;
                 };
                 let mut failed_outside = None;
+                let kind = session.agent.kind();
                 for event in session.agent.heard(&line) {
                     let said = match event {
                         Event::Said(said) => said,
@@ -778,6 +782,10 @@ impl Chat {
                         }
                         Event::Options(options) => {
                             self.offered_options(options, cx);
+                            continue;
+                        }
+                        Event::Logins(logins) => {
+                            self.logins = Some((kind, logins));
                             continue;
                         }
                     };
@@ -958,6 +966,45 @@ impl Chat {
         self.problem = None;
         self.warm(cx);
         cx.notify();
+    }
+
+    /// **Sign in**, beside a failure that says the agent of the chat isn't
+    /// signed in: its sign-in runs in a terminal window.
+    fn sign_in_button(&self, why: &str, cx: &Context<Self>) -> Option<Button> {
+        let Some(Way::Agent(kind)) = self.way(cx) else {
+            return None;
+        };
+        (why == kind.signed_out()).then(|| {
+            Button::new("chat-sign-in")
+                .label("Sign in")
+                .icon(IconName::User)
+                .variant(ButtonVariant::Primary)
+                .size(ButtonSize::Sm)
+                .on_click(cx.listener(move |chat, _, _, cx| chat.sign_in(kind, cx)))
+        })
+    }
+
+    /// Runs `kind`'s sign-in in a terminal window of the system's.
+    fn sign_in(&mut self, kind: AgentKind, cx: &mut Context<Self>) {
+        let Some(program) = kind.find() else {
+            return;
+        };
+        let logins = self
+            .logins
+            .as_ref()
+            .filter(|(of, _)| *of == kind)
+            .map(|(_, logins)| logins.clone())
+            .unwrap_or_default();
+        let Some(command) = agents::sign_in::command(kind, &program, &logins) else {
+            self.problem = Some(kind.signed_out());
+            cx.notify();
+            return;
+        };
+        log::info!("chat: {}'s sign-in runs in a terminal", kind.name());
+        if let Err(error) = agents::sign_in::open_terminal(&command) {
+            self.problem = Some(format!("A terminal couldn't be opened: {error}."));
+            cx.notify();
+        }
     }
 
     /// The agent offers its choices: the user's earlier ones are given to
@@ -1797,12 +1844,18 @@ impl Chat {
                 }
                 if last && !self.busy() {
                     alert = alert.action(
-                        Button::new(ElementId::Name(format!("chat-retry-{at}").into()))
-                            .label("Try again")
-                            .icon(IconName::ArrowClockwise)
-                            .size(ButtonSize::Sm)
-                            .on_click(
-                                cx.listener(move |chat, _, window, cx| chat.retry(at, window, cx)),
+                        div()
+                            .flex()
+                            .gap(px(6.))
+                            .children(self.sign_in_button(why, cx))
+                            .child(
+                                Button::new(ElementId::Name(format!("chat-retry-{at}").into()))
+                                    .label("Try again")
+                                    .icon(IconName::ArrowClockwise)
+                                    .size(ButtonSize::Sm)
+                                    .on_click(cx.listener(move |chat, _, window, cx| {
+                                        chat.retry(at, window, cx)
+                                    })),
                             ),
                     );
                 }
@@ -2408,14 +2461,20 @@ impl Render for Chat {
             .children(self.problem.as_deref().map(|why| {
                 let (title, rest) = title_and_rest(why);
                 let mut alert = Alert::new(AlertTone::Red).title(title).action(
-                    Button::new("chat-start-again")
-                        .label("Try again")
-                        .icon(IconName::ArrowClockwise)
-                        .size(ButtonSize::Sm)
-                        .on_click(cx.listener(|chat, _, _, cx| {
-                            chat.problem = None;
-                            chat.refresh(cx);
-                        })),
+                    div()
+                        .flex()
+                        .gap(px(6.))
+                        .children(self.sign_in_button(why, cx))
+                        .child(
+                            Button::new("chat-start-again")
+                                .label("Try again")
+                                .icon(IconName::ArrowClockwise)
+                                .size(ButtonSize::Sm)
+                                .on_click(cx.listener(|chat, _, _, cx| {
+                                    chat.problem = None;
+                                    chat.refresh(cx);
+                                })),
+                        ),
                 );
                 if let Some(rest) = rest {
                     alert = alert.description(rest);

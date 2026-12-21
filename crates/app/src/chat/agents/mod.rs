@@ -18,6 +18,7 @@
 
 pub mod acp;
 pub mod process;
+pub mod sign_in;
 
 use crate::agent::Ask;
 use crate::chat::said::Said;
@@ -273,7 +274,7 @@ pub fn ask(
                         failed: true, text, ..
                     }) => break 'heard Err(text),
                     Event::Said(Said::Ended { .. }) => break 'heard Ok(answer),
-                    Event::Said(_) | Event::Options(_) => {}
+                    Event::Said(_) | Event::Options(_) | Event::Logins(_) => {}
                 }
             }
         }
@@ -365,6 +366,17 @@ pub enum Event {
     Asked(Question, Ask),
     /// The choices the agent offers for the session, as they stand now.
     Options(Vec<ConfigOption>),
+    /// The ways the agent says it is signed in to, in a terminal.
+    Logins(Vec<Login>),
+}
+
+/// A sign-in the agent offers, run in a terminal: its own program with
+/// these arguments.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Login {
+    pub id: String,
+    pub name: String,
+    pub arguments: Vec<String>,
 }
 
 /// What a line of the agent's comes to: what the chat shows of it, and the
