@@ -171,9 +171,25 @@ for suffix in "" " (GPU)" " (Renderer)" " (Plugin)" " (Alerts)"; do
     plist "$bundle/Contents/Info.plist" "$helper" "$identifier.helper${kind:+.$kind}" yes
 done
 
-# Signed for no one in particular: enough for the machine that built it, and
-# for another once its owner has said the download may run.
-codesign --force --deep --sign - "$app" >/dev/null 2>&1 || {
+# Signed by this Mac's own identity where it has one (see
+# scripts/make-signing-identity-macos.sh): the keychain then knows every
+# build as the same program, and does not ask for the profile's keys again
+# after each. Otherwise, as on the machines that build releases, signed for
+# no one in particular: enough for the machine that built it, and for
+# another once its owner has said the download may run.
+signing_keychain="$HOME/Library/Keychains/navi-signing.keychain-db"
+signing_secret="$HOME/.config/navi/signing-keychain-password"
+signer=-
+if [ -f "$signing_keychain" ] && [ -f "$signing_secret" ] \
+    && security unlock-keychain -p "$(cat "$signing_secret")" "$signing_keychain" 2>/dev/null \
+    && security find-certificate -c "Navi local signing" "$signing_keychain" >/dev/null 2>&1; then
+    signer="Navi local signing"
+fi
+if [ "$signer" = - ]; then
+    codesign --force --deep --sign - "$app" >/dev/null 2>&1
+else
+    codesign --force --deep --keychain "$signing_keychain" --sign "$signer" "$app" >/dev/null 2>&1
+fi || {
     echo "the application could not be signed" >&2
     exit 1
 }

@@ -267,6 +267,12 @@ open dist/Navi.app
 scripts/package-macos.sh   # the disk image, to give to someone else
 ```
 
+A bundle is signed for no one in particular, and the keychain then asks for
+the profile's keys again after every build. Run
+`scripts/make-signing-identity-macos.sh` once: it makes a certificate this
+Mac signs its builds with, in a keychain of its own, and "Always Allow"
+then holds for every build after. It means nothing to another Mac.
+
 On Windows `scripts/package-windows.ps1` gathers the program and the engine's
 files into `dist/Navi`. Only that package runs pages in Chromium's sandbox:
 its `navi.exe` is CEF's sandbox launcher, which runs the browser from
