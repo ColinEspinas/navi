@@ -17,14 +17,19 @@
 //!   that was not there before.
 //! - Under reduced motion ([`Theme::set_reduced_motion`]), travel is dropped
 //!   and fades stay.
+//! - What a gesture lets go settles on a [`Spring`], the one motion with no
+//!   curve of its own: it goes on from where the fingers left it, at their
+//!   speed, and settles within a named duration.
 //!
 //! [`Theme::set_reduced_motion`]: crate::Theme::set_reduced_motion
 
 mod follower;
 mod presence;
+mod spring;
 
 pub use follower::{Follower, follow, follow_from, hover, hover_after};
 pub use presence::{Present, presence};
+pub use spring::Spring;
 
 use crate::{ActiveTheme as _, tokens};
 use gpui::{Animation, App, Pixels, Rgba, px};
