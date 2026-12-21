@@ -341,7 +341,10 @@ What is not covered, and what it costs:
   this device they are in one file of the profile, `passwords.vault`,
   sealed with XChaCha20-Poly1305 under a key of 256 random bits the system
   keeps (Credential Manager, keychain), never sent anywhere; so are the
-  keys of their one-time codes, whose codes are made on the device. An
+  keys of their one-time codes, whose codes are made on the device, and
+  for 30 days at most the strong passwords made for a form that were never
+  saved with a login. The rules sites have for passwords are a list that
+  comes with the browser: nothing is asked of anyone to make one. An
   export writes them in the clear, to a file the user chose after being
   told so. A manager, 1Password or Bitwarden, is reached through its
   command-line tool, and each
