@@ -3981,7 +3981,9 @@ impl Shell {
             return;
         };
         let groups = system_entries(&menu.groups);
-        let Some(chosen) = system_menu::pop_up(window, menu.at, groups) else {
+        // Light or dark as the browser is, which the settings may choose.
+        let mode = cx.theme().mode();
+        let Some(chosen) = system_menu::pop_up(window, menu.at, groups, mode) else {
             return;
         };
         self.menu_with_system = true;

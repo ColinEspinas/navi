@@ -9,8 +9,12 @@
 //! The keys of an entry are the system's to show, as a key equivalent:
 //! written at the line's end as its other menus write them, and taking the
 //! entry when they are pressed while the menu is open.
+//!
+//! The menu is light or dark as the browser is, whatever the system is:
+//! the user may have chosen one or the other in the settings.
 
 use browser_core::Chord;
+use fndn::Mode;
 use futures::channel::oneshot;
 use gpui::{Pixels, Point, Window};
 
@@ -129,13 +133,22 @@ fn key_equivalent(chord: &Chord) -> Option<(String, usize)> {
     Some((key, flags))
 }
 
+/// The name of the system's look for menus of `mode`.
+#[cfg(any(target_os = "macos", test))]
+fn appearance_name(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Light => "NSAppearanceNameAqua",
+        Mode::Dark => "NSAppearanceNameDarkAqua",
+    }
+}
+
 /// Whether the system shows context menus for the shell.
 pub fn available() -> bool {
     cfg!(target_os = "macos")
 }
 
 /// Shows a menu of `groups` of entries at `at` in the window, a line
-/// between two groups. What comes back, once the menu is gone, is the entry
+/// between two groups, light or dark as `mode` says. What comes back, once the menu is gone, is the entry
 /// the user chose, or `None` when they chose none.
 ///
 /// `None` at once where the system shows no menus for the shell, and for a
@@ -144,21 +157,23 @@ pub fn pop_up(
     window: &Window,
     at: Point<Pixels>,
     groups: Vec<Vec<Entry>>,
+    mode: Mode,
 ) -> Option<oneshot::Receiver<Option<Chosen>>> {
     #[cfg(target_os = "macos")]
     {
-        mac::pop_up(window, at, groups)
+        mac::pop_up(window, at, groups, mode)
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (window, at, groups);
+        let _ = (window, at, groups, mode);
         None
     }
 }
 
 #[cfg(target_os = "macos")]
 mod mac {
-    use super::{Chosen, Entry, Group, key_equivalent};
+    use super::{Chosen, Entry, Group, appearance_name, key_equivalent};
+    use fndn::Mode;
     use futures::channel::oneshot;
     use gpui::{Pixels, Point, Window};
     use objc2::{
@@ -180,6 +195,7 @@ mod mac {
         view: *mut AnyObject,
         at: (f64, f64),
         groups: Vec<Vec<Entry>>,
+        mode: Mode,
         chosen: oneshot::Sender<Option<Chosen>>,
     }
 
@@ -194,6 +210,7 @@ mod mac {
         window: &Window,
         at: Point<Pixels>,
         groups: Vec<Vec<Entry>>,
+        mode: Mode,
     ) -> Option<oneshot::Receiver<Option<Chosen>>> {
         // The handle of the system's, not the toolkit's own of that name.
         let handle = HasWindowHandle::window_handle(window).ok()?;
@@ -205,6 +222,7 @@ mod mac {
             view: handle.ns_view.as_ptr().cast(),
             at: (f64::from(f32::from(at.x)), f64::from(f32::from(at.y))),
             groups,
+            mode,
             chosen,
         }));
         // The menu runs a loop of its own until it is gone. It is started
@@ -270,7 +288,12 @@ mod mac {
                     entries: entries.clone(),
                 })
                 .collect();
-            let menu = menu_of(this, &groups, None);
+            // The system's look of that name, or the system's own when it
+            // has none.
+            let name = NSString::from_str(appearance_name(asked.mode));
+            let appearance: Option<Retained<AnyObject>> =
+                msg_send![class!(NSAppearance), appearanceNamed: &*name];
+            let menu = menu_of(this, &groups, None, appearance.as_deref());
             // The shell counts from the top of the window; the view, as the
             // system has it, from the bottom.
             let Some(view) = asked.view.as_ref() else {
@@ -300,6 +323,7 @@ mod mac {
         target: &AnyObject,
         groups: &[Group],
         of: Option<usize>,
+        appearance: Option<&AnyObject>,
     ) -> Retained<AnyObject> {
         // SAFETY: as the caller says; every object is asked what its class
         // answers.
@@ -307,6 +331,10 @@ mod mac {
             let menu: Retained<AnyObject> = msg_send![class!(NSMenu), new];
             // The shell says what can be chosen, not the system.
             let _: () = msg_send![&*menu, setAutoenablesItems: false];
+            // A sub-menu is a menu of its own: each is given the look.
+            if let Some(appearance) = appearance {
+                let _: () = msg_send![&*menu, setAppearance: appearance];
+            }
             let no_key = NSString::new();
             let mut line = 0usize;
             for (at, group) in groups.iter().enumerate() {
@@ -361,7 +389,7 @@ mod mac {
                         None => Chosen::Line(line),
                     };
                     if opens {
-                        let sub_menu = menu_of(target, &entry.sub_menu, Some(line));
+                        let sub_menu = menu_of(target, &entry.sub_menu, Some(line), appearance);
                         let _: () = msg_send![&*item, setSubmenu: &*sub_menu];
                     } else {
                         let _: () = msg_send![&*item, setTarget: target];
@@ -453,6 +481,14 @@ mod tests {
         assert_eq!(equivalent("ctrl-tab"), Some(("\t".into(), held::CONTROL)));
         // A key the menu has no way to write is left out.
         assert_eq!(equivalent("cmd-capslock"), None);
+    }
+
+    #[test]
+    fn a_menu_is_light_or_dark_as_the_browser_is() {
+        use super::appearance_name;
+        use fndn::Mode;
+        assert_eq!(appearance_name(Mode::Light), "NSAppearanceNameAqua");
+        assert_eq!(appearance_name(Mode::Dark), "NSAppearanceNameDarkAqua");
     }
 
     #[test]
