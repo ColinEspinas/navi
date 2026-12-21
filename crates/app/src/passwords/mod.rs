@@ -23,7 +23,7 @@ use browser_core::{
         Filled, LoginOrigin, Secret,
         bitwarden::{self, Bitwarden, Status},
         exchange::Imported,
-        local::{self, Local},
+        local::{self, Local, Whole},
         manager::{
             self, Entry, Manager, ManagerId, NewLogin, Offered, Problem, Revealed, Runner, Vault,
         },
@@ -654,6 +654,16 @@ impl Passwords {
         self.filled.remember(entry, origin, username, password);
     }
 
+    /// `entry` was filled now: the page lists the logins used last first.
+    /// Known for the logins on this device alone.
+    pub fn used_now(&mut self, entry: &Entry, cx: &mut Context<Self>) {
+        if entry.manager == ManagerId::Local {
+            let entry = entry.clone();
+            self.change_local(cx, move |store| store.mark_used(&entry))
+                .detach();
+        }
+    }
+
     /// What to offer the user who signed in to a page at `origin` with
     /// `username` and `password`. A manager that has a login under that
     /// name is asked for its password, to tell whether it changed: the
@@ -774,31 +784,15 @@ impl Passwords {
         })
     }
 
-    /// Deletes `entry`, one of the logins on this device, away from the
-    /// window.
-    pub fn delete_local(&mut self, entry: &Entry, cx: &mut Context<Self>) {
-        let Some(store) = self.local_store.clone() else {
-            return;
-        };
+    /// Deletes `entry`, one of the logins on this device: it goes to the
+    /// trash.
+    pub fn delete_local(
+        &mut self,
+        entry: &Entry,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<(), Problem>> {
         let entry = entry.clone();
-        let deleting = {
-            let entry = entry.clone();
-            cx.background_executor()
-                .spawn(async move { store.delete(&entry) })
-        };
-        cx.spawn(async move |passwords, cx| {
-            let deleted = deleting.await;
-            let _ = passwords.update(cx, |passwords, cx| {
-                match deleted {
-                    Ok(()) => passwords.local.entries.retain(|kept| kept.id != entry.id),
-                    Err(problem) => {
-                        log::error!("a login on this device was not deleted: {problem}")
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        self.change_local(cx, move |store| store.delete(&entry))
     }
 
     /// The one-time code of `entry` as it is now, asked of its manager
@@ -841,40 +835,54 @@ impl Passwords {
         self.local_store.as_ref()?.one_time_key(entry)
     }
 
-    /// Changes the name, the password and the key of one-time codes of
-    /// `entry`, one of the logins on this device, away from the window.
+    /// The store of the logins on this device, or why nothing can be asked
+    /// of it.
+    fn store(&self) -> Result<Arc<Local>, Problem> {
+        self.local_store.clone().ok_or_else(|| {
+            Problem::Refused("The logins on this device can't be opened now.".into())
+        })
+    }
+
+    /// Runs `change` on the logins on this device, away from the window,
+    /// then lists them again.
+    fn change_local<T: Send + 'static>(
+        &mut self,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&Local) -> Result<T, Problem> + Send + 'static,
+    ) -> Task<Result<T, Problem>> {
+        let store = match self.store() {
+            Ok(store) => store,
+            Err(problem) => return Task::ready(Err(problem)),
+        };
+        let changing = cx.background_executor().spawn(async move {
+            let made = change(&store)?;
+            Ok((made, store.list()?))
+        });
+        cx.spawn(async move |passwords, cx| {
+            let (made, listed) = changing.await?;
+            let _ = passwords.update(cx, |passwords, cx| {
+                passwords.local.entries = listed;
+                cx.notify();
+            });
+            Ok(made)
+        })
+    }
+
+    /// Everything `entry`, one of the logins on this device, holds: its
+    /// password among it.
+    pub fn whole_local(&self, entry: &Entry) -> Result<Whole, Problem> {
+        self.store()?.whole(entry)
+    }
+
+    /// Changes all of `entry`, one of the logins on this device, together.
     pub fn edit_local(
         &mut self,
         entry: &Entry,
-        username: String,
-        password: Secret,
-        one_time: Option<Secret>,
+        to: Whole,
         cx: &mut Context<Self>,
     ) -> Task<Result<Entry, Problem>> {
-        let Some(store) = self.local_store.clone() else {
-            return Task::ready(Err(Problem::Refused(
-                "The logins on this device can't be opened now.".into(),
-            )));
-        };
         let entry = entry.clone();
-        let editing = cx
-            .background_executor()
-            .spawn(async move { store.edit(&entry, &username, &password, one_time.as_ref()) });
-        cx.spawn(async move |passwords, cx| {
-            let edited = editing.await?;
-            let _ = passwords.update(cx, |passwords, cx| {
-                if let Some(kept) = passwords
-                    .local
-                    .entries
-                    .iter_mut()
-                    .find(|kept| kept.id == edited.id)
-                {
-                    *kept = edited.clone();
-                }
-                cx.notify();
-            });
-            Ok(edited)
-        })
+        self.change_local(cx, move |store| store.edit(&entry, to))
     }
 
     /// Every login on this device, as a file other browsers and password

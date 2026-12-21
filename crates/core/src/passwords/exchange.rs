@@ -63,9 +63,13 @@ impl fmt::Display for Flavour {
 /// A login read from a file.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Row {
-    pub origin: LoginOrigin,
+    /// What it is called in the file: empty when that is only its site.
+    pub title: String,
+    /// Its addresses: one at least.
+    pub origins: Vec<LoginOrigin>,
     pub username: String,
     pub password: Secret,
+    pub note: Secret,
     /// The key of its one-time codes, as the file wrote it.
     pub one_time: Option<Secret>,
 }
@@ -135,6 +139,8 @@ struct Columns {
     email: Option<usize>,
     password: usize,
     kind: Option<usize>,
+    title: Option<usize>,
+    note: Option<usize>,
     one_time: Option<usize>,
 }
 
@@ -181,6 +187,8 @@ pub fn read(text: &str) -> Result<Rows> {
         email: find(&["email", "e-mail"]),
         password,
         kind: find(&["type"]),
+        title: find(&["name", "title", "account"]),
+        note: find(&["note", "notes", "extra", "comments"]),
         one_time: find(&["totp", "login_totp", "otpauth"]),
     };
     let flavour = flavour_of(&headers);
@@ -198,14 +206,11 @@ pub fn read(text: &str) -> Result<Rows> {
             continue;
         }
         let password = record.get(columns.password).unwrap_or("");
-        // Several addresses of one entry are written on one line by some.
-        let origin = cell(Some(columns.url))
-            .split([',', '\n'])
-            .find_map(LoginOrigin::of);
-        let (Some(origin), false) = (origin, password.is_empty()) else {
+        let origins = origins_in(cell(Some(columns.url)));
+        if origins.is_empty() || password.is_empty() {
             rows.refused += 1;
             continue;
-        };
+        }
         let username = match cell(columns.username) {
             "" => cell(columns.email),
             username => username,
@@ -214,20 +219,61 @@ pub fn read(text: &str) -> Result<Rows> {
             .filter(|key| super::one_time::OneTimeKey::parse(key).is_ok())
             .map(Secret::new);
         rows.logins.push(Row {
-            origin,
+            title: title_of(cell(columns.title), &origins[0], username),
+            origins,
             username: username.to_string(),
             password: Secret::new(password),
+            note: Secret::new(cell(columns.note)),
             one_time,
         });
     }
     Ok(rows)
 }
 
+/// The origins of the addresses in a cell: some write the several of one
+/// login there, parted by commas or lines. An address may hold a comma of
+/// its own, so what follows one counts only when it starts as an address.
+fn origins_in(cell: &str) -> Vec<LoginOrigin> {
+    let mut origins = Vec::new();
+    for (at, address) in cell.split([',', '\n']).enumerate() {
+        let address = address.trim();
+        if at > 0 && !address.starts_with("https://") && !address.starts_with("http://") {
+            continue;
+        }
+        if let Some(origin) = LoginOrigin::of(address)
+            && !origins.contains(&origin)
+        {
+            origins.push(origin);
+        }
+    }
+    origins
+}
+
+/// The name a file gives a login, or nothing when it only says its site
+/// again, as browsers write it (`example.com`, or `example.com (ada)` in
+/// Safari's).
+fn title_of(name: &str, origin: &LoginOrigin, username: &str) -> String {
+    let named = |site: &str| {
+        name.eq_ignore_ascii_case(site) || name == format!("{site} ({username})").as_str()
+    };
+    let only_its_site = [origin.host(), &origin.site(), origin.as_str()]
+        .into_iter()
+        .any(named);
+    if only_its_site {
+        String::new()
+    } else {
+        name.to_string()
+    }
+}
+
 /// A login as [`write`] writes it.
 pub struct Written<'a> {
+    /// What the user called it: empty for one known by its site.
+    pub title: &'a str,
     pub origin: &'a LoginOrigin,
     pub username: &'a str,
     pub password: &'a Secret,
+    pub note: &'a Secret,
     pub one_time: Option<&'a Secret>,
 }
 
@@ -240,12 +286,17 @@ pub fn write<'a>(logins: impl IntoIterator<Item = Written<'a>>) -> zeroize::Zero
     let written = || -> Result<()> {
         writer.write_record(["name", "url", "username", "password", "note", "totp"])?;
         for login in logins {
+            let site = login.origin.site();
             writer.write_record([
-                login.origin.site().as_str(),
+                if login.title.is_empty() {
+                    site.as_str()
+                } else {
+                    login.title
+                },
                 login.origin.as_str(),
                 login.username,
                 login.password.expose(),
-                "",
+                login.note.expose(),
                 login.one_time.map(Secret::expose).unwrap_or(""),
             ])?;
         }
@@ -304,7 +355,7 @@ mod tests {
             .iter()
             .map(|row| {
                 (
-                    row.origin.to_string(),
+                    row.origins[0].to_string(),
                     row.username.clone(),
                     row.password.expose().to_string(),
                 )
@@ -409,6 +460,34 @@ mod tests {
     }
 
     #[test]
+    fn a_login_keeps_its_name_unless_it_is_its_site() -> Result<()> {
+        let rows = read(
+            "name,url,username,password,note\n\
+             Local test,http://127.0.0.1:8933/,ada,pw,a note\n\
+             www.example.com,https://www.example.com/login,ada,pw,\n\
+             example.com (ada),https://example.com/,ada,pw,\n",
+        )?;
+        let titles: Vec<&str> = rows.logins.iter().map(|row| row.title.as_str()).collect();
+        assert_eq!(titles, ["Local test", "", ""]);
+        assert_eq!(rows.logins[0].note, Secret::new("a note"));
+        Ok(())
+    }
+
+    #[test]
+    fn the_several_addresses_of_a_login_are_read() {
+        let read = |cell: &str| -> Vec<String> {
+            origins_in(cell).iter().map(ToString::to_string).collect()
+        };
+        assert_eq!(
+            read("https://a.example.net/x,https://b.example.net\nhttps://a.example.net/y"),
+            ["https://a.example.net", "https://b.example.net"]
+        );
+        // A comma of the address itself.
+        assert_eq!(read("https://example.com/?at=1,2"), ["https://example.com"]);
+        assert!(read("").is_empty());
+    }
+
+    #[test]
     fn a_file_without_addresses_or_passwords_is_refused() {
         assert!(read("title,notes\nA,B\n").is_err());
         assert!(read("").is_err());
@@ -446,18 +525,23 @@ mod tests {
     #[test]
     fn what_is_written_is_read_again_whole() -> Result<()> {
         let origin = LoginOrigin::of("https://example.com/login").expect("an origin");
+        let note = Secret::new("two\nlines");
         let (password, key) = (Secret::new("pa,ss\"word"), Secret::new("JBSWY3DPEHPK3PXP"));
         let file = write([
             Written {
+                title: "Local test",
                 origin: &origin,
                 username: "ada",
                 password: &password,
+                note: &note,
                 one_time: Some(&key),
             },
             Written {
+                title: "",
                 origin: &origin,
                 username: "bob",
                 password: &password,
+                note: &Secret::default(),
                 one_time: None,
             },
         ]);
@@ -473,6 +557,9 @@ mod tests {
         );
         assert_eq!(rows.logins[0].one_time, Some(key));
         assert_eq!(rows.logins[1].one_time, None);
+        assert_eq!(rows.logins[0].title, "Local test");
+        assert_eq!(rows.logins[0].note, note);
+        assert_eq!(rows.logins[1].title, "");
         Ok(())
     }
 }

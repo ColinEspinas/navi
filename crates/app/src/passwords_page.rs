@@ -307,10 +307,15 @@ impl PasswordsPage {
             return;
         }
         let entry = editing.entry.clone();
-        let saving = self.passwords.update(cx, |passwords, cx| {
-            let one_time = (!one_time.is_empty()).then(|| Secret::new(one_time));
-            passwords.edit_local(&entry, username, Secret::new(password), one_time, cx)
-        });
+        let Ok(mut whole) = self.passwords.read(cx).whole_local(&entry) else {
+            return;
+        };
+        whole.username = username;
+        whole.password = Secret::new(password);
+        whole.one_time = (!one_time.is_empty()).then(|| Secret::new(one_time));
+        let saving = self
+            .passwords
+            .update(cx, |passwords, cx| passwords.edit_local(&entry, whole, cx));
         cx.spawn(async move |view, cx| {
             let saved = saving.await;
             let _ = view.update(cx, |view, cx| {
@@ -983,7 +988,8 @@ impl PasswordsPage {
                         Some(Confirm::DeleteLogin(entry)) => {
                             view.editing = None;
                             view.passwords
-                                .update(cx, |passwords, cx| passwords.delete_local(&entry, cx));
+                                .update(cx, |passwords, cx| passwords.delete_local(&entry, cx))
+                                .detach();
                         }
                         Some(Confirm::Export) => view.export(cx),
                         None => {}
