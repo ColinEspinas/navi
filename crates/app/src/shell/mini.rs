@@ -186,7 +186,6 @@ fn fate(command: Command, peeking: bool, app: bool) -> Fate {
         | Command::ShowHistory
         | Command::ShowArchive
         | Command::ShowDownloads
-        | Command::ShowAllDownloads
         | Command::ShowPasswords
         | Command::ShowAutofill
         | Command::ShowMods

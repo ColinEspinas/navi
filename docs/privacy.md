@@ -417,7 +417,9 @@ What is not covered, and what it costs:
   the browser doesn't change. The key is kept by the system, in Windows
   Credential Manager or the macOS keychain, under the user's account and
   apart for each profile; it is never written to the profile's files or to
-  the log, and **Remove** in the settings deletes it.
+  the log, and **Remove** in the settings deletes it. A profile for trying
+  (`BROWSER_PROFILE`) is the exception for every key: see "A profile for
+  trying" below.
 - Saved prompts are kept in the profile's settings file, as written.
 - The helpers send nothing until their switch is on, each its own, and
   never anything from a private tab or window. They go the way the user
@@ -437,3 +439,17 @@ What is not covered, and what it costs:
   Each request also holds a short fixed instruction, and nothing of the
   user's other tabs, history or cookies. The answers stay in memory; a
   tidied tab name is kept in the session like a name the user gave.
+
+## A profile for trying
+
+A profile named with `BROWSER_PROFILE`, for trying things without touching
+the user's own, never asks the system to keep a key. The keys the user's
+own profile has the system keep (Windows Credential Manager, the macOS
+keychain) are kept in the profile's `keys` folder, in files readable by the
+user's account only: the key of the addresses and cards and the Claude API
+key. Chromium keeps a fixed key of its own for the cookies and site data
+it seals (its mock keychain on macOS, its basic store on Linux). On macOS
+the keychain knows a program by its signature, and a build made for trying
+is a new program each time it is built: it would ask the user for every
+key, every time. Anyone who can read the profile's folder can read what it
+holds, so a profile for trying is for trying, not for anything to keep.

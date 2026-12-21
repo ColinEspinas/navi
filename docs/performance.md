@@ -50,9 +50,8 @@ do); and one space of 300 tabs for the sidebar.
 Post input to the window with `PostMessage` rather than moving the real
 pointer: hover, clicks, wheel and plain keys work. Modifier keys do not, as
 the toolkit reads their state from the system, so switch tabs by clicking
-rows. Delete the Credential Manager entries a profile for trying makes
-(`<profile path>.Navi password store (profile for trying)` and
-`... addresses and cards ...`) when done.
+rows. A profile for trying keeps its keys in its own folder, so deleting
+the folder when done leaves nothing behind.
 
 ## Results
 

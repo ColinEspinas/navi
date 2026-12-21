@@ -1,9 +1,14 @@
 //! A tab's menu: what can be done with a tab the user pointed at, in the
 //! sidebar or in the tab strip.
 //!
-//! The actions are done to that tab, which may not be the one in view: none
-//! of them shows the keys of a command, which are for the tab in view or
-//! the one under the pointer (see [`crate::aimed_tab`]), not the menu's.
+//! The actions are done to that tab, which may not be the one in view. An
+//! action shows the keys of the command that does the same to it, as the
+//! user's keymap has them ([`keyed`]): a command about one tab, asked for
+//! with its key, acts on the tab under the pointer or the row the sidebar's
+//! keys are on (see [`crate::aimed_tab`]), which is where the menu was
+//! asked for. A command that acts on the tab in view alone shows its keys
+//! in the menu of that tab only; the keys of the sidebar's rows (F2,
+//! Delete) show only when the menu was asked for with them, from the row.
 //!
 //! The menu holds what is done to a tab often, and no more. What is done
 //! now and then (reloading it, keeping its page as a picture or a QR code,
@@ -18,8 +23,12 @@
 //! On a tab picked with others, the menu is the one of all the tabs picked
 //! ([`picked_groups`]): what it offers is done to each of them.
 
-use crate::context_menu::{Action, Group, Item};
-use browser_core::{Session, SpaceId, Tab, TabId, space, windows::WindowKey};
+use crate::{
+    aimed_tab,
+    context_menu::{Action, Group, Item, each_item},
+    sidebar_keys,
+};
+use browser_core::{Command, Keymap, Session, SpaceId, Tab, TabId, space, windows::WindowKey};
 
 /// How long the title of a window's active tab is, at most, in the name
 /// the menu gives the window.
@@ -152,6 +161,103 @@ pub fn groups(
         groups.insert(1, away_from_pin());
     }
     shown_only(groups)
+}
+
+/// What the keys a tab's menu shows are worked out from.
+#[derive(Clone, Copy)]
+pub struct Keys<'a> {
+    /// The keys as the user set them.
+    pub keymap: &'a Keymap,
+    /// The menu was asked for with the keys, from the tab's row of the
+    /// sidebar, which they stay on: the row's own keys act on the tab (see
+    /// [`crate::sidebar_keys`]).
+    pub on_row: bool,
+}
+
+/// The command whose key does what `action` does to the tab of a menu, and
+/// the key of the sidebar's rows that does it there, when there is one.
+fn command_of(action: &Action) -> (Option<Command>, Option<&'static str>) {
+    let command = match action {
+        // The only thing a tab's menu copies is its address.
+        Action::Copy { .. } => Command::CopyAddress,
+        Action::DuplicateTab => Command::DuplicateTab,
+        Action::RenameTab => return (Some(Command::RenameTab), Some(sidebar_keys::RENAME)),
+        Action::PinTab | Action::UnpinTab => Command::TogglePinned,
+        Action::AddToFavorites | Action::RemoveFromFavorites => Command::ToggleFavorite,
+        Action::Unsplit => Command::UnsplitView,
+        // On the active tab alone, which it shows beside a new tab: see
+        // [`keyed`].
+        Action::SplitWith => Command::SplitView,
+        Action::GroupTab => Command::GroupTab,
+        Action::MoveToNewWindow => Command::MoveTabToNewWindow,
+        Action::ToggleMuted => Command::ToggleMuted,
+        Action::SleepTab => Command::PutTabToSleep,
+        // A pinned tab's "Unpin and close" is no key's: they put it back.
+        Action::CloseTab => return (Some(Command::CloseTab), Some(sidebar_keys::CLOSE)),
+        _ => return (None, None),
+    };
+    (Some(command), None)
+}
+
+/// Whether `command`, asked for with its key on the active tab, acts on
+/// the page in view: the peek over the tab, when one is open.
+fn about_page_in_view(command: Command) -> bool {
+    matches!(
+        command,
+        Command::CloseTab | Command::CopyAddress | Command::Reload | Command::ReloadFresh
+    )
+}
+
+/// `groups`, the menu of `tab`, its actions showing the keys that do the
+/// same to that tab, where the menu was asked for: those of a command as
+/// `keys` has them, or else the row's own. None where the key would act on
+/// another tab: the tab in view for a command about it alone, or the peek
+/// over the tab.
+pub fn keyed(
+    mut groups: Vec<Vec<Item>>,
+    session: &Session,
+    tab: &Tab,
+    keys: Keys,
+) -> Vec<Vec<Item>> {
+    let active = session.active_id() == Some(tab.id());
+    let in_view = session.in_view_id() == Some(tab.id());
+    let acts_on_tab = |command: Command| match aimed_tab::follows(command) {
+        // Pointed at, it is the tab the key acts on. The active tab it acts
+        // on anyway, but for what is about the page in view.
+        true => !active || in_view || !about_page_in_view(command),
+        false => active,
+    };
+    each_item(&mut groups, |item| {
+        let (command, row_key) = command_of(&item.action);
+        let by_command = command
+            .filter(|command| acts_on_tab(*command))
+            .and_then(|command| keys.keymap.chord_for(command).cloned());
+        let by_row = row_key.filter(|_| keys.on_row).map(sidebar_keys::row_chord);
+        item.keys = by_command.or(by_row);
+    });
+    groups
+}
+
+/// `groups`, the menu of the tabs picked with `on`, where it was asked
+/// for, its actions showing the keys of the commands that do the same to
+/// all of them (see [`aimed_tab::spreads`]). None on the active tab with a
+/// peek over it, which such a key is about first.
+pub fn picked_keyed(
+    mut groups: Vec<Vec<Item>>,
+    session: &Session,
+    on: TabId,
+    keymap: &Keymap,
+) -> Vec<Vec<Item>> {
+    let active = session.active_id();
+    let peeking = Some(on) == active && session.in_view_id() != active;
+    each_item(&mut groups, |item| {
+        // The keys of a row are about the row's tab alone.
+        let (command, _) = command_of(&item.action);
+        item.keys = command
+            .filter(|command| aimed_tab::spreads(*command) && !peeking)
+            .and_then(|command| keymap.chord_for(command).cloned());
+    });
+    groups
 }
 
 /// The actions for `tabs`, two tabs or more picked together (see
@@ -413,7 +519,7 @@ fn shown_only(groups: Vec<Vec<Item>>) -> Vec<Vec<Item>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use browser_core::{BuiltIn, Placement, SpaceIcon, TabId};
+    use browser_core::{BuiltIn, Chord, Placement, SpaceIcon, TabId};
 
     /// The menu of a tab of `session`, as it is shown: the name of each
     /// action, a sub-menu's after its own name.
@@ -747,7 +853,7 @@ mod tests {
         assert_eq!(action(&session, tabs[0], "Play"), Action::MoveToSpace(play));
         // From another space, the first is offered and not its own.
         session.move_to_space(tabs[0], work);
-        assert_eq!(moves(&session, tabs[0])[0], strings(["Home", "Play"]));
+        assert_eq!(moves(&session, tabs[0])[0], strings(["Space 1", "Play"]));
     }
 
     #[test]
@@ -995,6 +1101,194 @@ mod tests {
             moves_with(&session, private, &other_windows())[0],
             strings(["New window", "Home: Secret"])
         );
+    }
+
+    /// The keys each action of the menu of `tab` shows, by its label, a
+    /// sub-menu's actions too.
+    fn keys_of(session: &Session, tab: TabId, keys: Keys) -> Vec<(String, Option<Chord>)> {
+        let tab = session.tab(tab).expect("a tab of the session");
+        let groups = keyed(groups(session, tab, Some(false), &[]), session, tab, keys);
+        shown_keys(&groups)
+    }
+
+    fn shown_keys(groups: &[Vec<Item>]) -> Vec<(String, Option<Chord>)> {
+        let mut shown = Vec::new();
+        for item in groups.iter().flatten() {
+            shown.push((item.label.to_string(), item.keys.clone()));
+            for sub in item.sub_items() {
+                shown.push((sub.label.to_string(), sub.keys.clone()));
+            }
+        }
+        shown
+    }
+
+    fn keys_for(shown: &[(String, Option<Chord>)], label: &str) -> Option<Chord> {
+        shown
+            .iter()
+            .find(|(shown, _)| shown == label)
+            .unwrap_or_else(|| panic!("no {label} in the menu"))
+            .1
+            .clone()
+    }
+
+    fn chord(written: &str) -> Chord {
+        written.parse().expect("a chord")
+    }
+
+    #[test]
+    fn a_tab_s_menu_shows_the_keys_of_the_commands_that_do_the_same() {
+        let (session, tabs) = session_of(&["https://example.org/", "https://example.com/"]);
+        let keymap = Keymap::standard();
+        let keys = Keys {
+            keymap: &keymap,
+            on_row: false,
+        };
+        // The tab pointed at, not the one in view: its key acts on it.
+        let shown = keys_of(&session, tabs[0], keys);
+        let standard = |command| keymap.chord_for(command).cloned();
+        for (label, command) in [
+            ("Copy address", Command::CopyAddress),
+            ("Duplicate", Command::DuplicateTab),
+            ("Pin", Command::TogglePinned),
+            ("Mute", Command::ToggleMuted),
+            ("Close", Command::CloseTab),
+            ("New group", Command::GroupTab),
+        ] {
+            assert_eq!(keys_for(&shown, label), standard(command), "{label}");
+        }
+        assert!(keys_for(&shown, "Close").is_some());
+        // What no key does shows none.
+        for label in ["Close other tabs", "Move to", "Open in split view"] {
+            assert_eq!(keys_for(&shown, label), None, "{label}");
+        }
+    }
+
+    #[test]
+    fn a_key_the_user_changed_shows_in_the_menu_and_one_taken_away_does_not() {
+        let (session, tabs) = session_of(&["https://example.org/", "https://example.com/"]);
+        let mut keymap = Keymap::standard();
+        keymap.rebind(chord("alt-shift-f9"), Some(Command::CloseTab));
+        for old in keymap
+            .chords_for(Command::TogglePinned)
+            .cloned()
+            .collect::<Vec<_>>()
+        {
+            keymap.rebind(old, None);
+        }
+        keymap.rebind(chord("alt-shift-f8"), Some(Command::PutTabToSleep));
+        let keys = Keys {
+            keymap: &keymap,
+            on_row: false,
+        };
+        let shown = keys_of(&session, tabs[0], keys);
+        assert_eq!(keys_for(&shown, "Close"), Some(chord("alt-shift-f9")));
+        assert_eq!(keys_for(&shown, "Pin"), None);
+        assert_eq!(
+            keys_for(&shown, "Put to sleep"),
+            Some(chord("alt-shift-f8"))
+        );
+    }
+
+    #[test]
+    fn a_command_about_the_tab_in_view_shows_its_keys_on_that_tab_alone() {
+        let (session, tabs) = session_of(&["https://example.org/", "https://example.com/"]);
+        let mut keymap = Keymap::standard();
+        keymap.rebind(chord("alt-shift-f7"), Some(Command::MoveTabToNewWindow));
+        let keys = Keys {
+            keymap: &keymap,
+            on_row: false,
+        };
+        let split = keymap.chord_for(Command::SplitView).cloned();
+        assert!(split.is_some());
+        // The active tab is split with a new one, as the command does.
+        let active = keys_of(&session, tabs[1], keys);
+        assert_eq!(keys_for(&active, "Split with new tab"), split);
+        assert_eq!(keys_for(&active, "New window"), Some(chord("alt-shift-f7")));
+        // Another tab is not what the command moves or splits.
+        let other = keys_of(&session, tabs[0], keys);
+        assert_eq!(keys_for(&other, "Open in split view"), None);
+        assert_eq!(keys_for(&other, "New window"), None);
+    }
+
+    #[test]
+    fn with_a_peek_over_the_active_tab_its_keys_about_the_page_are_the_peek_s() {
+        let (mut session, tabs) = session_of(&["https://example.org/", "https://example.com/"]);
+        session
+            .peek(tabs[1], "https://example.net/")
+            .expect("a peek over the active tab");
+        let keymap = Keymap::standard();
+        let keys = Keys {
+            keymap: &keymap,
+            on_row: false,
+        };
+        let shown = keys_of(&session, tabs[1], keys);
+        // The peek is what they close and copy.
+        assert_eq!(keys_for(&shown, "Close"), None);
+        assert_eq!(keys_for(&shown, "Copy address"), None);
+        // The tab is what the others act on.
+        assert_eq!(
+            keys_for(&shown, "Duplicate"),
+            keymap.chord_for(Command::DuplicateTab).cloned()
+        );
+        // A tab pointed at is no peek's.
+        let other = keys_of(&session, tabs[0], keys);
+        assert_eq!(
+            keys_for(&other, "Close"),
+            keymap.chord_for(Command::CloseTab).cloned()
+        );
+    }
+
+    #[test]
+    fn the_keys_of_the_rows_show_when_the_menu_was_asked_for_from_the_row() {
+        let (session, tabs) = session_of(&["https://example.org/", "https://example.com/"]);
+        let mut keymap = Keymap::standard();
+        let from = |keymap: &Keymap, on_row| keys_of(&session, tabs[0], Keys { keymap, on_row });
+        // No command renames a tab: F2 does, on its row.
+        assert_eq!(keys_for(&from(&keymap, false), "Rename"), None);
+        assert_eq!(keys_for(&from(&keymap, true), "Rename"), Some(chord("f2")));
+        // The command's keys before the row's.
+        assert_eq!(
+            keys_for(&from(&keymap, true), "Close"),
+            keymap.chord_for(Command::CloseTab).cloned()
+        );
+        for old in keymap
+            .chords_for(Command::CloseTab)
+            .cloned()
+            .collect::<Vec<_>>()
+        {
+            keymap.rebind(old, None);
+        }
+        assert_eq!(
+            keys_for(&from(&keymap, true), "Close"),
+            Some(chord("delete"))
+        );
+        assert_eq!(keys_for(&from(&keymap, false), "Close"), None);
+    }
+
+    #[test]
+    fn tabs_picked_together_show_the_keys_that_act_on_all_of_them() {
+        let (session, tabs) = session_of(&["https://example.org/", "a", "https://example.com/"]);
+        let keymap = Keymap::standard();
+        let groups = picked_keyed(
+            picked_groups(&session, &tabs, Some(false), &[]),
+            &session,
+            tabs[0],
+            &keymap,
+        );
+        let shown = shown_keys(&groups);
+        let standard = |command| keymap.chord_for(command).cloned();
+        assert_eq!(
+            keys_for(&shown, "Close 3 tabs"),
+            standard(Command::CloseTab)
+        );
+        assert_eq!(keys_for(&shown, "Pin"), standard(Command::TogglePinned));
+        assert_eq!(
+            keys_for(&shown, "Open in split view"),
+            standard(Command::SplitView)
+        );
+        assert_eq!(keys_for(&shown, "Mute"), standard(Command::ToggleMuted));
+        // Moving to a new window is about the tab in view alone.
+        assert_eq!(keys_for(&shown, "New window"), None);
     }
 
     #[test]

@@ -16,10 +16,10 @@ use crate::{
     tokens,
 };
 use gpui::{
-    App, BoxShadow, ClickEvent, ElementId, FocusHandle, FontWeight, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement as _, RenderOnce, Rgba, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, point, prelude::FluentBuilder as _,
-    px,
+    AnyElement, App, BoxShadow, ClickEvent, ElementId, FocusHandle, FontWeight,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, RenderOnce, Rgba,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, point,
+    prelude::FluentBuilder as _, px,
 };
 use std::sync::Arc;
 
@@ -133,6 +133,7 @@ pub struct Button {
     label: Option<SharedString>,
     icon: Option<Glyph>,
     icon_color: Option<Rgba>,
+    picture: Option<AnyElement>,
     variant: ButtonVariant,
     size: ButtonSize,
     shape: Shape,
@@ -156,6 +157,7 @@ impl Button {
             label: None,
             icon: None,
             icon_color: None,
+            picture: None,
             variant: ButtonVariant::default(),
             size: ButtonSize::default(),
             shape: Shape::default(),
@@ -187,6 +189,13 @@ impl Button {
     /// have: the mark of something coloured. The label keeps the button's.
     pub fn icon_color(mut self, color: Rgba) -> Self {
         self.icon_color = Some(color);
+        self
+    }
+
+    /// A picture in place of the icon, as large as an icon would be: the
+    /// mark of something the system has no icon for, an extension's.
+    pub fn picture(mut self, picture: impl IntoElement) -> Self {
+        self.picture = Some(picture.into_any_element());
         self
     }
 
@@ -439,6 +448,17 @@ impl RenderOnce for Button {
                     Some(progress) => button.child(ProgressRing::new(ring, progress).child(icon)),
                     None => button.child(icon),
                 }
+            })
+            .when_some(self.picture.take(), |button, picture| {
+                button.child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .size(px(icon_size))
+                        .child(picture),
+                )
             })
             .when_some(self.label, |button, label| {
                 button.child(div().min_w_0().truncate().child(label))

@@ -3,16 +3,18 @@
 //! on Windows, their keychain on macOS, as the key of the password store.
 //! It is never written in the profile's files, nor in the log; the browser
 //! reads it when a message goes to Anthropic and keeps no copy.
+//!
+//! A profile for trying keeps it in its own folder instead, and never asks
+//! the system: see [`crate::kept_for_trying`].
 
-use crate::profile::Profile;
-use std::cell::Cell;
+use crate::{kept_for_trying, profile::Profile};
+use std::{cell::Cell, path::PathBuf};
 use zeroize::Zeroizing;
 
 /// The name the key is kept under.
 const SERVICE: &str = "Navi Claude API key";
-/// The name the key of a profile for trying is kept under: apart from the
-/// user's own.
-const SERVICE_FOR_TRYING: &str = "Navi Claude API key (profile for trying)";
+/// The file a profile for trying keeps the key in.
+const FILE_FOR_TRYING: &str = "Claude API key";
 
 /// Where the key of one profile is kept.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -20,6 +22,8 @@ pub struct ApiKeyStore {
     service: &'static str,
     /// The profile, by its folder: each profile has a key of its own.
     account: String,
+    /// The file it is kept in instead, for a profile for trying.
+    file_for_trying: Option<PathBuf>,
 }
 
 thread_local! {
@@ -45,12 +49,11 @@ pub fn looks_like_a_key(key: &str) -> Result<&str, &'static str> {
 impl ApiKeyStore {
     pub fn of(profile: &Profile) -> Self {
         Self {
-            service: if profile.is_for_trying() {
-                SERVICE_FOR_TRYING
-            } else {
-                SERVICE
-            },
+            service: SERVICE,
             account: profile.directory().display().to_string(),
+            file_for_trying: profile
+                .is_for_trying()
+                .then(|| kept_for_trying::file(profile.directory(), FILE_FOR_TRYING)),
         }
     }
 
@@ -61,6 +64,12 @@ impl ApiKeyStore {
 
     /// The key kept, if there is one.
     pub fn read(&self) -> Result<Option<Zeroizing<String>>, String> {
+        if let Some(file) = &self.file_for_trying {
+            return kept_for_trying::read(file).map_err(|error| {
+                log::warn!("chat: the API key couldn't be read: {error}");
+                "The API key couldn't be read.".to_string()
+            });
+        }
         match self.entry()?.get_password() {
             Ok(key) => Ok(Some(Zeroizing::new(key))),
             Err(keyring::Error::NoEntry) => Ok(None),
@@ -74,10 +83,17 @@ impl ApiKeyStore {
     /// Keeps `key`, in the place of the one kept before.
     pub fn keep(&self, key: &str) -> Result<(), String> {
         let key = looks_like_a_key(key)?;
-        self.entry()?.set_password(key).map_err(|error| {
-            log::warn!("chat: the API key couldn't be kept: {error}");
-            "The system didn't keep the API key.".to_string()
-        })?;
+        if let Some(file) = &self.file_for_trying {
+            kept_for_trying::write(file, key).map_err(|error| {
+                log::warn!("chat: the API key couldn't be kept: {error}");
+                "The API key couldn't be kept.".to_string()
+            })?;
+        } else {
+            self.entry()?.set_password(key).map_err(|error| {
+                log::warn!("chat: the API key couldn't be kept: {error}");
+                "The system didn't keep the API key.".to_string()
+            })?;
+        }
         log::info!("chat: an API key is kept");
         KEPT.set(Some(true));
         Ok(())
@@ -85,6 +101,17 @@ impl ApiKeyStore {
 
     /// Removes the key kept.
     pub fn forget(&self) -> Result<(), String> {
+        if let Some(file) = &self.file_for_trying {
+            return kept_for_trying::delete(file)
+                .map(|()| {
+                    log::info!("chat: the API key is removed");
+                    KEPT.set(Some(false));
+                })
+                .map_err(|error| {
+                    log::warn!("chat: the API key couldn't be removed: {error}");
+                    "The API key couldn't be removed.".to_string()
+                });
+        }
         match self.entry()?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => {
                 log::info!("chat: the API key is removed");

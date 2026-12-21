@@ -1,12 +1,14 @@
 //! The keys going from one part of the window to the next, and through the
 //! controls of the part they are in.
 //!
-//! F6 goes from the page to the sidebar, from the sidebar to the address
-//! and from there back to the page, as in other browsers; Shift+F6 goes the
-//! other way. A part the window does not show is passed over.
+//! F6 goes from the page to the sidebar, from the sidebar to the bar at the
+//! top, from there to the address and back to the page, as in other
+//! browsers; Shift+F6 goes the other way. A part the window does not show is
+//! passed over.
 //!
 //! In the sidebar the keys go over its rows (see [`crate::sidebar_keys`]),
-//! and Tab through its buttons. In a page the shell draws, a built-in page
+//! and Tab through its buttons. In the bar at the top, Tab goes through its
+//! tabs and its buttons, and Escape gives the keys back to the page. In a page the shell draws, a built-in page
 //! or what it says in place of a page, Tab goes through its controls.
 
 use super::{Intent, Keyboard, Shell};
@@ -19,6 +21,7 @@ use crate::{
 use browser_core::{
     Command, OutlineRow,
     layouts::{Hidden, Native, Placed},
+    settings::Top,
 };
 use gpui::{Context, KeyDownEvent, Pixels, Point, Window, point, px};
 
@@ -27,7 +30,18 @@ use gpui::{Context, KeyDownEvent, Pixels, Point, Window, point, px};
 enum Area {
     Page,
     Sidebar,
+    Controls(Controls),
     Address,
+}
+
+/// The parts of the window that are a row of controls Tab goes through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Controls {
+    /// The bar at the top: its tabs and its buttons.
+    TopBar,
+    /// The strip of the web panels beside the page: the notes' button, a
+    /// button for each panel, and the one that adds one.
+    PanelStrip,
 }
 
 /// How far into the row a menu asked for with the keys hangs from.
@@ -39,8 +53,28 @@ impl Shell {
     pub(super) fn panel_open(&self) -> bool {
         self.blocking_panel.is_some()
             || self.site_panel.is_some()
+            || self.extensions.lists()
+            // What a mod opened over the page: a popover or a dialog.
+            || self.layout_views.overlay.is_some()
             || self.downloads_open
             || self.translation_panel_open()
+    }
+
+    /// What holds the controls of `area`.
+    pub(super) fn controls_focus(&self, area: Controls) -> &gpui::FocusHandle {
+        match area {
+            Controls::TopBar => &self.top_bar_focus,
+            Controls::PanelStrip => &self.strip_focus,
+        }
+    }
+
+    /// Whether the window has a bar at the top with something of the
+    /// browser's in it: tabs, the address, its buttons. An app's window
+    /// and one that gives the screen to the page have none.
+    fn has_top_bar(&self, cx: &gpui::App) -> bool {
+        let whole = self.screen_given
+            || (self.full_screen.is_some() && self.full_screen == self.session.in_view_id());
+        !self.mini.is_on() && !whole && self.browser.read(cx).layout().frame.top != Top::Bare
     }
 
     /// Whether the window shows a sidebar the keys can go to: one beside
@@ -125,13 +159,20 @@ impl Shell {
         if self.has_sidebar(cx) {
             areas.push(Area::Sidebar);
         }
+        if self.has_top_bar(cx) {
+            areas.push(Area::Controls(Controls::TopBar));
+        }
         // An app's window has no address to edit.
         if !(self.mini.is_on() && self.mini.app().is_some()) {
             areas.push(Area::Address);
         }
+        if self.strip_drawn {
+            areas.push(Area::Controls(Controls::PanelStrip));
+        }
         let now = match self.keyboard {
             Some(Keyboard::Bar) => Area::Address,
             Some(Keyboard::Sidebar) => Area::Sidebar,
+            Some(Keyboard::Controls(area)) => Area::Controls(area),
             _ => Area::Page,
         };
         let at = areas.iter().position(|area| *area == now).unwrap_or(0);
@@ -144,27 +185,43 @@ impl Shell {
         match next {
             Area::Address => {
                 self.sidebar_keys = None;
+                self.controls_keys = None;
                 self.run(Command::EditAddress, window, cx);
             }
             Area::Sidebar => {
+                self.controls_keys = None;
                 self.focus_sidebar(window, cx);
+                self.settle(window, cx);
+            }
+            Area::Controls(area) => {
+                self.bar = None;
+                self.sidebar_keys = None;
+                self.leave_side_keys();
+                self.controls_keys = Some(area);
+                // A bar that hides comes out for them, and stays while they
+                // are in it.
+                let hides = self.browser.read(cx).layout().frame.hidden() == Some(Hidden::Top);
+                if area == Controls::TopBar && hides && !self.compact.is_shown() {
+                    self.toggle_hidden(true);
+                }
+                // They are given anew, to its first control.
+                self.keyboard = None;
                 self.settle(window, cx);
             }
             Area::Page => {
                 self.bar = None;
                 self.sidebar_keys = None;
+                self.controls_keys = None;
                 self.leave_side_keys();
                 self.settle(window, cx);
             }
         }
     }
 
-    /// The chat, the notes and the downloads let go of the keys, for the
-    /// page.
+    /// The chat and the notes let go of the keys, for the page.
     fn leave_side_keys(&mut self) {
         self.chat_ui.let_go_of_keys();
         self.notes_ui.let_go_of_keys();
-        self.downloads_ui.let_go_of_keys();
     }
 
     /// Gives the keys to the rows of the sidebar, on the row of the tab in
@@ -391,8 +448,8 @@ impl Shell {
         let scope = match self.keyboard {
             Some(Keyboard::Shell) => self.page_focus.clone(),
             Some(Keyboard::Sidebar) => self.sidebar_focus.clone(),
+            Some(Keyboard::Controls(area)) => self.controls_focus(area).clone(),
             Some(Keyboard::Notes) => self.notes_focus.clone(),
-            Some(Keyboard::Downloads) => self.downloads_focus.clone(),
             Some(Keyboard::Chat) => self.chat_focus.clone(),
             _ => return false,
         };

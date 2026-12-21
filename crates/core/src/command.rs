@@ -123,8 +123,10 @@ pub enum Command {
     /// it: its history, its cookies and site data in every storage, its
     /// permissions.
     ForgetSite,
-    /// Shows the files kept from pages beside the page, or puts them away;
-    /// on their page where a page has the whole window.
+    /// Shows every download, on a page of its own. Keys and mods that
+    /// named "All downloads", the command of that page when "Downloads"
+    /// showed them beside the page, name this one.
+    #[serde(alias = "show-all-downloads")]
     ShowDownloads,
     /// Has the blocker leave the site of the active tab alone, or stop
     /// leaving it alone.
@@ -194,8 +196,6 @@ pub enum Command {
     AddMod,
     /// Shows what the blocker kept out, on a page of its own.
     ShowPrivacyReport,
-    /// Shows every download, on a page of its own.
-    ShowAllDownloads,
     /// Opens the chat with Claude beside the page, or puts it away.
     ToggleChat,
     /// Keeps the site of the page in view as a web panel, and opens it.
@@ -361,7 +361,6 @@ impl Command {
         Command::ClearBrowsingData,
         Command::ForgetSite,
         Command::ShowDownloads,
-        Command::ShowAllDownloads,
         Command::FillPassword,
         Command::ShowPasswords,
         Command::ShowAutofill,
@@ -519,7 +518,6 @@ impl Command {
             Command::ShowExtensions => "Extensions",
             Command::AddMod => "Add mod",
             Command::ShowPrivacyReport => "Privacy report",
-            Command::ShowAllDownloads => "All downloads",
             Command::ToggleChat => "Chat",
             Command::AddWebPanel => "Add this site as a panel",
             Command::Quit => "Quit",
@@ -548,6 +546,15 @@ impl Command {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_page_of_the_downloads_answers_to_the_name_it_had() {
+        assert_eq!(
+            Command::named("show-all-downloads"),
+            Some(Command::ShowDownloads)
+        );
+        assert_eq!(Command::ShowDownloads.name(), "show-downloads");
+    }
 
     #[test]
     fn every_group_lists_some_commands_and_tools_are_the_browser_s_pages() {

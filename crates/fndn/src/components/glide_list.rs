@@ -8,7 +8,10 @@
 //! a row already highlighted when the list is first drawn is simply shown.
 //!
 //! A list given a height to stay within ([`GlideList::max_height`]) scrolls,
-//! and brings the row the caller names into view.
+//! and brings the row the caller names into view. It then clips its edges,
+//! as any area that scrolls: a row that takes the keys wears its
+//! focus ring inside its edge ([`focus::inset_ring`](crate::focus::inset_ring)),
+//! as the sidebar's rows do; see [`focus`](crate::focus).
 //!
 //! A rule can stand between two rows ([`GlideList::rule`]): the highlight
 //! passes behind it and never stands on it. It is fndn's separator, a line

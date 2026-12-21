@@ -24,8 +24,9 @@ use crate::{
 use browser_core::settings::Top;
 use fndn::tokens;
 use gpui::{
-    AnyElement, App, Div, Entity, IntoElement, ParentElement as _, Pixels, RenderOnce, Styled as _,
-    Window, div, px,
+    AnyElement, App, Div, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, RenderOnce, Styled as _, Window, div, prelude::FluentBuilder as _,
+    px,
 };
 
 /// The height of the bar that has nothing of the browser's in it.
@@ -76,6 +77,8 @@ pub struct TopBar {
     views: Option<Entity<ModViews>>,
     tabs: Option<TabStrip>,
     controls: AnyElement,
+    /// What the keys go through its controls in, as `F6` brings them.
+    keys: Option<FocusHandle>,
 }
 
 impl TopBar {
@@ -132,7 +135,15 @@ impl TopBar {
             views: None,
             tabs: None,
             controls: controls.into_any_element(),
+            keys: None,
         }
+    }
+
+    /// The bar holds the keys in `keys` when `F6` brings them: Tab goes
+    /// through its tabs and buttons.
+    pub fn keys(mut self, keys: FocusHandle) -> Self {
+        self.keys = Some(keys);
+        self
     }
 
     /// How far from its left end what the bar holds starts.
@@ -156,7 +167,7 @@ impl TopBar {
 
     /// Gives the bar the extensions to hold, after the address.
     pub fn extensions(mut self, extensions: Option<ExtensionsButton>) -> Self {
-        self.extensions = extensions.map(ExtensionsButton::end);
+        self.extensions = extensions.map(|extensions| extensions.end().gap(GAP));
         self
     }
 
@@ -210,6 +221,7 @@ impl RenderOnce for TopBar {
             views,
             tabs,
             controls,
+            keys,
         } = self;
         let views = views.map(|views| div().flex_none().child(views));
         let (navigation, field) = address.unzip();
@@ -218,7 +230,8 @@ impl RenderOnce for TopBar {
             .flex()
             .flex_col()
             .flex_none()
-            .bg(crate::material::canvas(cx));
+            .bg(crate::material::canvas(cx))
+            .when_some(keys, |bar, keys| bar.track_focus(&keys));
 
         match top {
             Top::Bare => bar.child(row(BARE).child(handle().flex_1()).child(controls)),

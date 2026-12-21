@@ -779,6 +779,10 @@ const MAC_KEYS: &[(&str, Command)] = &[
     ("cmd-alt-s", Command::FocusSidebar),
     ("cmd-alt-]", Command::FocusNextArea),
     ("cmd-alt-[", Command::FocusPreviousArea),
+    // As on the other systems: a keyboard whose layout has no bracket
+    // without Shift (French, German) cannot type the two above.
+    ("f6", Command::FocusNextArea),
+    ("shift-f6", Command::FocusPreviousArea),
     ("ctrl-cmd-f", Command::ToggleFullScreen),
     ("cmd-[", Command::Back),
     ("cmd-]", Command::Forward),
@@ -793,7 +797,7 @@ const MAC_KEYS: &[(&str, Command)] = &[
     ("cmd-shift-p", Command::ShowCommands),
     ("cmd-y", Command::ShowHistory),
     ("cmd-shift-backspace", Command::ClearBrowsingData),
-    ("cmd-alt-l", Command::ShowDownloads),
+    ("cmd-shift-j", Command::ShowDownloads),
     ("ctrl-shift-a", Command::GoToPrompt),
     ("cmd-,", Command::OpenSettings),
     ("cmd-shift-l", Command::FillPassword),
@@ -1457,8 +1461,6 @@ mod tests {
         Command::ShowExtensions,
         Command::AddMod,
         Command::ShowPrivacyReport,
-        // "Downloads" has the key browsers teach for them.
-        Command::ShowAllDownloads,
         Command::RestartInSafeMode,
         // Vivaldi and Edge have none.
         Command::AddWebPanel,

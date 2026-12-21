@@ -1524,10 +1524,18 @@ impl Chat {
     }
 
     /// A row that opens or folds what is under it.
-    fn fold_row(&self, id: String, cx: &Context<Self>) -> gpui::Stateful<gpui::Div> {
+    /// From the keyboard, Enter or Space open and close it, and it wears
+    /// the ring inside its edge, as the rows of a list.
+    fn fold_row(
+        &self,
+        id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
         let colors = cx.theme().colors();
-        self.quiet_row(cx)
-            .id(ElementId::Name(format!("chat-{id}").into()))
+        let key = ElementId::Name(format!("chat-{id}").into());
+        let row = self.quiet_row(cx).id(key.clone());
+        fndn::focus::pressable(row, &key, tokens::RADIUS_CHIP, window, cx)
             .cursor_pointer()
             .hover(move |row| row.bg(colors.hover))
             .on_click(cx.listener(move |chat, _, _, cx| {
@@ -1543,7 +1551,7 @@ impl Chat {
         let open = self.opened.contains(&step.id);
         let failed = matches!(step.answer, Some((true, _)));
         let row = self
-            .fold_row(step.id.clone(), cx)
+            .fold_row(step.id.clone(), window, cx)
             .child(
                 Icon::new(glyph(&step.tool))
                     .size(px(14.))
@@ -1627,7 +1635,7 @@ impl Chat {
             .map(|step| step.label.clone())
             .unwrap_or_default();
         let head = self
-            .fold_row(group.clone(), cx)
+            .fold_row(group.clone(), window, cx)
             .child(
                 Icon::new(IconName::ListChecks)
                     .size(px(14.))
@@ -2213,8 +2221,10 @@ impl Chat {
                 .into_any_element(),
             );
         }
+        // The row cuts the chips that do not fit, and leaves the ring of
+        // the one with the keys the room to show whole.
         (!chips.is_empty()).then(|| {
-            div()
+            fndn::focus::ring_room(div())
                 .flex()
                 .items_center()
                 .min_w_0()
@@ -2611,7 +2621,7 @@ impl Render for Chat {
             .elevated(
                 px(tokens::RADIUS_CARD),
                 if focused {
-                    fndn::focus_ring(colors.accent, colors.accent_tint)
+                    fndn::focus::field_ring(colors.accent, colors.accent_tint)
                 } else {
                     elevation(cx.theme().shadows().hairline)
                 },

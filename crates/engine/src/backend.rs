@@ -77,6 +77,14 @@ pub enum Op {
     ClosePopup(HostWindow),
     /// The extensions the user added are to be told.
     ListExtensions,
+    /// What the buttons of these extensions show on a page, or for every
+    /// tab, is to be told for a window.
+    ReadExtensionActions {
+        host: HostWindow,
+        page: Option<PageId>,
+        ids: Vec<String>,
+        scale: f32,
+    },
     /// Move a page, made already, to another window of the application.
     Move(PageId, HostWindow),
     /// The pages to make the visible ones of a window, at their places
@@ -640,6 +648,11 @@ fn send(event: Event) {
     }
 }
 
+/// What the button of an extension shows may have changed.
+pub(crate) fn send_extension_action_changed(extension_id: String) {
+    send(Event::ExtensionActionChanged(extension_id));
+}
+
 pub(crate) fn send_page(page: PageId, event: PageEvent) {
     send(Event::Page(page, event));
 }
@@ -731,6 +744,7 @@ pub fn start(config: &Config, events: UnboundedSender<Event>) -> Result<(), Star
     if let Some(scripter) = &config.scripter {
         let _ = SCRIPTER.set(scripter.clone());
     }
+    SYSTEM_SECRETS.store(config.system_secrets, std::sync::atomic::Ordering::Relaxed);
     privacy::configure(config);
     languages::configure(&config.languages.told, &config.languages.spelled);
     storages::configure(&config.profile_dir);
@@ -1229,10 +1243,23 @@ fn carry_out(op: Op) {
         Op::OpenPopup { host, url, storage } => extension_popup::open(host, &url, storage),
         Op::ClosePopup(host) => extension_popup::close(host),
         Op::ListExtensions => {
+            // What their buttons show is told from now on.
+            crate::extension_actions::follow();
             let listed = state(|state| state.storage.clone())
                 .map(|storage| extensions::list(&storage))
                 .unwrap_or_default();
             send(Event::Extensions(listed));
+        }
+        Op::ReadExtensionActions {
+            host,
+            page,
+            ids,
+            scale,
+        } => {
+            let browser = page
+                .and_then(browser_of)
+                .map(|browser| browser.identifier());
+            send(crate::extension_actions::tell(host, browser, ids, scale));
         }
         Op::SetOverlays(host, overlays) => {
             state(|state| state.arrangements.entry(host).or_default().overlays = overlays);
@@ -2533,6 +2560,26 @@ const QUIET_SWITCHES: &[&str] = &[
 /// `get_auth_credentials`, in place of Chromium's own prompt.
 const ASK_SIGN_IN_HERE: &str = "disable-chrome-login-prompt";
 
+/// Whether Chromium keeps its key in the system's keeper of secrets: see
+/// [`crate::Config::system_secrets`]. Set as the engine starts, before
+/// Chromium reads its command line.
+static SYSTEM_SECRETS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Keeps Chromium off the system's keeper of secrets: on macOS its mock
+/// keychain, which answers with a fixed key; on Linux its own store, as
+/// plain as the mock. On Windows the key is sealed for the user's account
+/// without a word to them, and there is nothing to keep it off.
+fn keep_off_system_secrets(command_line: &CommandLine) {
+    if cfg!(target_os = "macos") {
+        command_line.append_switch(Some(&CefString::from("use-mock-keychain")));
+    } else if cfg!(target_os = "linux") {
+        command_line.append_switch_with_value(
+            Some(&CefString::from("password-store")),
+            Some(&CefString::from("basic")),
+        );
+    }
+}
+
 wrap_app! {
     struct EngineApp;
 
@@ -2567,6 +2614,9 @@ wrap_app! {
                 // it to a prompt of Chromium's own interface instead, which
                 // the application neither draws nor hears of.
                 command_line.append_switch(Some(&CefString::from(ASK_SIGN_IN_HERE)));
+                if !SYSTEM_SECRETS.load(std::sync::atomic::Ordering::Relaxed) {
+                    keep_off_system_secrets(command_line);
+                }
                 privacy::add_to_command_line(command_line);
             }
         }

@@ -182,6 +182,9 @@ pub struct Settings {
     /// What is cleared each time the browser quits: nothing unless the
     /// user says.
     pub clear_on_quit: ClearOnQuit,
+    /// The extensions the user pinned beside the button of the extensions,
+    /// by id, in the order they were pinned.
+    pinned_extensions: Vec<String>,
 }
 
 /// A message of the user's, saved to be sent again from the chat: its
@@ -246,6 +249,7 @@ impl Default for Settings {
             offer_saving_addresses: true,
             offer_saving_cards: true,
             clear_on_quit: ClearOnQuit::default(),
+            pinned_extensions: Vec::new(),
         }
     }
 }
@@ -354,6 +358,20 @@ impl Settings {
 
     /// The bang of the engine a plain search goes to. The mods say which
     /// engines there are: one that is gone leaves the search to the first.
+    /// The extensions pinned beside the button of the extensions, by id,
+    /// in the order they were pinned.
+    pub fn pinned_extensions(&self) -> &[String] {
+        &self.pinned_extensions
+    }
+
+    /// Pins the extension of `id`, after those pinned before it, or unpins it.
+    pub fn set_extension_pinned(&mut self, id: &str, pinned: bool) {
+        self.pinned_extensions.retain(|other| other != id);
+        if pinned {
+            self.pinned_extensions.push(id.to_string());
+        }
+    }
+
     pub fn search(&self) -> &str {
         &self.search
     }
@@ -799,6 +817,22 @@ mod tests {
         let saved = serde_json::to_string(&settings).expect("JSON");
         let loaded: Settings = serde_json::from_str(&saved).expect("settings that load");
         assert_eq!(loaded.chat_prompts(), settings.chat_prompts());
+    }
+
+    #[test]
+    fn extensions_are_pinned_in_the_order_they_were_pinned_once_each() {
+        let mut settings = Settings::default();
+        settings.set_extension_pinned("a", true);
+        settings.set_extension_pinned("b", true);
+        settings.set_extension_pinned("a", true);
+        assert_eq!(settings.pinned_extensions(), ["b", "a"]);
+        settings.set_extension_pinned("b", false);
+        settings.set_extension_pinned("c", false);
+        assert_eq!(settings.pinned_extensions(), ["a"]);
+        // They are kept with the settings.
+        let saved = serde_json::to_string(&settings).expect("JSON");
+        let loaded: Settings = serde_json::from_str(&saved).expect("settings that load");
+        assert_eq!(loaded.pinned_extensions(), ["a"]);
     }
 
     #[test]

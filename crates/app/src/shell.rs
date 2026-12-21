@@ -133,7 +133,6 @@ mod capturing;
 mod chat;
 mod clearing;
 mod compact;
-mod downloads;
 mod favorites;
 mod folders;
 mod helping;
@@ -262,6 +261,7 @@ fn system_entries(groups: &[Vec<context_menu::Item>]) -> Vec<Vec<system_menu::En
                     label: item.label.to_string(),
                     enabled: item.enabled,
                     chosen: item.radio == Some(true),
+                    keys: item.keys.clone(),
                     sub_menu: item
                         .sub_menu
                         .iter()
@@ -481,11 +481,11 @@ pub enum Intent {
     /// Show the popup of the extension of this id, or its settings when it
     /// has none.
     OpenExtension(String),
-    /// Show the downloads beside the page, or their page where there is no
-    /// room: "See all downloads" in the card.
-    OpenDownloadsPanel,
-    /// Put the downloads beside the page away.
-    CloseDownloadsPanel,
+    /// Show what the pinned extension of this id shows, from its button.
+    OpenPinnedExtension(String),
+    /// Pin the extension of this id beside the button of the extensions,
+    /// or unpin it.
+    PinExtension(String, bool),
     /// Stop receiving this file.
     CancelDownload(browser_core::downloads::DownloadId),
     /// Pause this download.
@@ -599,14 +599,16 @@ enum Keyboard {
     Chat,
     /// The notes beside the page.
     Notes,
-    /// The downloads beside the page.
-    Downloads,
     /// A panel that comes from a button by the address, as the site's or
     /// the card of the downloads: it keeps the keys while it is open, and
     /// gives them back to what had them as it closes.
     Panel,
     /// The rows of the sidebar: see [`crate::sidebar_keys`].
     Sidebar,
+    /// The controls of the bar at the top of the window or of the strip of
+    /// the web panels, as `F6` brings them: Tab goes through them, Escape
+    /// gives the keys back to the page.
+    Controls(keyboard_areas::Controls),
 }
 
 /// A context menu, open where the user asked for it.
@@ -753,8 +755,6 @@ pub struct Shell {
     /// The chat with Claude beside the page.
     chat_ui: chat::ChatUi,
     notes_ui: notes::NotesUi,
-    /// The panel of the downloads beside the page.
-    downloads_ui: downloads::DownloadsUi,
     /// What the user is asked about the spaces, while it is up.
     spaces: spaces::SpaceQuestions,
     folders: folders::FolderQuestions,
@@ -781,10 +781,18 @@ pub struct Shell {
     page_focus: FocusHandle,
     /// What has the keys while they are among the sidebar's buttons.
     sidebar_focus: FocusHandle,
-    /// Round the notes, the downloads and the chat beside the page: Tab
-    /// goes through the controls inside the one that has the keys.
+    /// What holds the tabs and the buttons of the bar at the top.
+    top_bar_focus: FocusHandle,
+    /// What holds the buttons of the strip of the web panels.
+    strip_focus: FocusHandle,
+    /// The strip of the web panels was drawn last frame: `F6` goes to it.
+    strip_drawn: bool,
+    /// `F6` brought the keys to the controls of the bar at the top or of
+    /// the strip, and they are there.
+    controls_keys: Option<keyboard_areas::Controls>,
+    /// Round the notes and the chat beside the page: Tab goes through the
+    /// controls inside the one that has the keys.
     notes_focus: FocusHandle,
-    downloads_focus: FocusHandle,
     chat_focus: FocusHandle,
     /// The control of a page the shell draws that had the keys before a
     /// dialog, a menu or the bar took them.
@@ -1113,7 +1121,8 @@ impl Shell {
         // sidebar too.
         let page_focus = cx.focus_handle();
         cx.on_focus_in(&page_focus, window, |shell, window, cx| {
-            if shell.sidebar_keys.take().is_some() {
+            let controls = shell.controls_keys.take().is_some();
+            if shell.sidebar_keys.take().is_some() || controls {
                 shell.settle(window, cx);
             }
         })
@@ -1263,7 +1272,6 @@ impl Shell {
             agent_ui: agent::AgentUi::default(),
             chat_ui: chat::ChatUi::default(),
             notes_ui: notes::NotesUi::default(),
-            downloads_ui: downloads::DownloadsUi::default(),
             bar: None,
             split_blank: None,
             search_suggestions: SearchSuggestions::default(),
@@ -1271,8 +1279,11 @@ impl Shell {
             keyboard: None,
             page_focus,
             sidebar_focus: cx.focus_handle(),
+            top_bar_focus: cx.focus_handle(),
+            strip_focus: cx.focus_handle(),
+            strip_drawn: false,
+            controls_keys: None,
             notes_focus: cx.focus_handle(),
-            downloads_focus: cx.focus_handle(),
             chat_focus: cx.focus_handle(),
             keys_before: None,
             sidebar_keys: None,
@@ -1340,6 +1351,14 @@ impl Shell {
             translating: translation::Translating::default(),
             helping: helping::Helping::default(),
         };
+        // The pinned extensions have their buttons from the start: the
+        // window takes the extensions as the engine last told them, and
+        // asks for them again, for those added since.
+        if engine::EXTENSIONS {
+            let listed = shell.browser.read(cx).extensions().to_vec();
+            shell.extensions.set_listed(listed);
+            shell.engine.list_extensions();
+        }
         if shell.session.active().is_none()
             || matches!(kind, WindowKind::Private | WindowKind::Mini)
         {
@@ -1595,17 +1614,6 @@ impl Shell {
                 self.bar = None;
                 self.export_notes(cx);
             }
-            Command::ShowAllDownloads => {
-                if self.tab_on(BuiltIn::Downloads).is_none() {
-                    self.downloads_page.update(cx, DownloadsPage::reset);
-                }
-                // The page has the list: the panel beside it would repeat it.
-                self.put_downloads_away();
-                // The page says which files are gone since.
-                self.browser
-                    .update(cx, |browser, cx| browser.look_for_downloads(cx));
-                self.show(BuiltIn::Downloads);
-            }
             Command::RestartInSafeMode => {
                 self.bar = None;
                 return self.handle(Intent::RestartInSafeMode(true), window, cx);
@@ -1824,17 +1832,24 @@ impl Shell {
                 }
                 self.bar = None;
             }
-            // The downloads beside the page, as Chrome's key opens its
-            // list; the card under the button is the pointer's.
+            // Every download, on their page, as Chrome's key opens it; the
+            // card under the button is the pointer's glance, and goes.
             Command::ShowDownloads => {
+                if self.tab_on(BuiltIn::Downloads).is_none() {
+                    self.downloads_page.update(cx, DownloadsPage::reset);
+                }
+                // The page says which files are gone since.
+                self.browser
+                    .update(cx, |browser, cx| browser.look_for_downloads(cx));
+                self.downloads_open = false;
+                self.show(BuiltIn::Downloads);
                 self.bar = None;
-                self.toggle_downloads(window, cx);
             }
             Command::NextSpace
             | Command::PreviousSpace
             | Command::NewSpace
             | Command::RenameSpace
-            | Command::DeleteSpace => self.run_on_spaces(command, cx),
+            | Command::DeleteSpace => self.run_on_spaces(command, window, cx),
             Command::NewFolder => self.new_folder(cx),
             Command::NewLiveFolder => self.new_live_folder(cx),
             Command::ImportFromBrowser => self.open_import(window, cx),
@@ -2009,12 +2024,20 @@ impl Shell {
             }
             Intent::DismissExtensions => self.close_extensions(),
             Intent::OpenExtension(id) => self.open_extension(&id, cx),
-            Intent::OpenDownloadsPanel => {
-                self.downloads_open = false;
-                // From the card, the keys go with it, as they were there.
-                self.open_downloads(true, window, cx);
+            Intent::OpenPinnedExtension(id) => {
+                if self.extensions.opened_from(&id) {
+                    self.close_extensions();
+                } else {
+                    self.close_extensions();
+                    self.extensions.open_pinned(&id, window.bounds());
+                    self.open_extension(&id, cx);
+                }
             }
-            Intent::CloseDownloadsPanel => self.put_downloads_away(),
+            Intent::PinExtension(id, pinned) => {
+                let mut settings = self.browser.read(cx).settings().clone();
+                settings.set_extension_pinned(&id, pinned);
+                self.change_settings(settings, cx);
+            }
             // The list says it stopped when the engine does.
             Intent::CancelDownload(download) => self
                 .browser
@@ -2074,19 +2097,19 @@ impl Shell {
             Intent::AnswerPermission(request, answer) => {
                 self.answer_permission(request, answer, cx)
             }
-            Intent::OpenTabMenu(tab, at) => self.open_tab_menu(tab, at, cx),
+            Intent::OpenTabMenu(tab, at) => self.open_tab_menu(tab, at, window, cx),
             Intent::Folder(asked) => return self.on_folder(asked, window, cx),
             Intent::Live(asked) => return self.on_live(asked, window, cx),
             Intent::TabName(asked) => return self.on_tab_name(asked, window, cx),
             Intent::ToggleMuted(tab) => self.toggle_muted(tab),
             Intent::ControlMedia(tab, control) => self.control_media(tab, control),
-            Intent::OpenSidebarMenu(at) => self.open_sidebar_menu(at),
-            Intent::OpenSpaceMenu(space, at) => self.open_space_menu(space, at),
+            Intent::OpenSidebarMenu(at) => self.open_sidebar_menu(at, cx),
+            Intent::OpenSpaceMenu(space, at) => self.open_space_menu(space, at, cx),
             Intent::OpenSpacesMenu(at) => {
                 self.menu = Some(Menu {
                     about: About::Spaces,
                     at,
-                    groups: space_bar::menu(&Spaces::of(&self.session)),
+                    groups: space_bar::menu(&Spaces::of(&self.session), self.keymap(cx)),
                     highlighted: None,
                     sub: None,
                 });
@@ -2483,9 +2506,46 @@ impl Shell {
     }
 
     /// The engine told what extensions the user added.
-    pub fn extensions_listed(&mut self, listed: Vec<engine::Extension>, cx: &mut Context<Self>) {
+    pub fn extensions_listed(
+        &mut self,
+        listed: Vec<engine::Extension>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.extensions.set_listed(listed);
+        self.read_extension_actions(window);
         cx.notify();
+    }
+
+    /// What an extension's button shows may have changed.
+    pub fn extension_actions_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.extensions.actions_changed();
+        self.read_extension_actions(window);
+        cx.notify();
+    }
+
+    /// What the buttons of extensions show on the page in view, as read.
+    pub fn extension_actions(
+        &mut self,
+        actions: Vec<(String, engine::ExtensionAction)>,
+        cx: &mut Context<Self>,
+    ) {
+        self.extensions.take_actions(actions);
+        cx.notify();
+    }
+
+    /// Has what the extensions' buttons show read for the page in view,
+    /// when it is another page than they were read for, or they changed.
+    fn read_extension_actions(&mut self, window: &Window) {
+        if !engine::EXTENSIONS {
+            return;
+        }
+        let page = self.session.in_view_id().map(pages::page_of);
+        let scale = window.scale_factor();
+        if let Some(ids) = self.extensions.actions_to_read(page, scale) {
+            self.engine
+                .read_extension_actions(self.pages.host(), page, ids, scale);
+        }
     }
 
     /// Takes in what the engine tells of the popup of an extension over
@@ -2758,16 +2818,13 @@ impl Shell {
             PageEvent::TookKeyboard => {
                 self.answering = None;
                 self.typing = None;
-                // Nor in the sidebar.
+                // Nor in the sidebar, nor in the bar at the top.
                 self.sidebar_keys = None;
-                // Nor in the chat, the notes or the downloads.
-                if self.chat_ui.has_keys()
-                    || self.notes_ui.has_keys()
-                    || self.downloads_ui.has_keys()
-                {
+                self.controls_keys = None;
+                // Nor in the chat or the notes.
+                if self.chat_ui.has_keys() || self.notes_ui.has_keys() {
                     self.chat_ui.let_go_of_keys();
                     self.notes_ui.let_go_of_keys();
-                    self.downloads_ui.let_go_of_keys();
                     self.keyboard = None;
                 }
                 // The page under a peek is looked at, not used: the keys
@@ -3174,6 +3231,8 @@ impl Shell {
         });
         let closed = self.pages.sync(&self.session);
         self.pages.attach_views(window, cx);
+        // The extensions' buttons show what they show on the page in view.
+        self.read_extension_actions(window);
         for page in &closed {
             self.media_page_gone(pages::tab_of(*page));
         }
@@ -3489,6 +3548,7 @@ impl Shell {
     fn closing(&mut self, window: &Window, cx: &mut Context<Self>) {
         crate::link_drop::forget_window(window);
         crate::aimed_tab::forget_window(window);
+        crate::space_swipe::forget_drawn(window);
         self.save(cx);
         if !self.closing_ends_browser(cx) {
             for download in std::mem::take(&mut self.downloading).into_keys() {
@@ -3978,8 +4038,7 @@ impl Shell {
                 }
             }
             Some((About::Spaces, Action::ShowSpace(space))) => {
-                self.session.show_space(space);
-                self.bar = None;
+                self.go_to_space(space, window, cx);
             }
             Some((About::Spaces, Action::Run(command))) => self.run(command, window, cx),
             Some((About::Space(space), action)) => self.take_on_space(space, action, cx),
@@ -4010,7 +4069,9 @@ impl Shell {
             return;
         };
         let groups = system_entries(&menu.groups);
-        let Some(chosen) = system_menu::pop_up(window, menu.at, groups) else {
+        // Light or dark as the browser is, which the settings may choose.
+        let mode = cx.theme().mode();
+        let Some(chosen) = system_menu::pop_up(window, menu.at, groups, mode) else {
             return;
         };
         self.menu_with_system = true;
@@ -4034,19 +4095,27 @@ impl Shell {
 
     /// Opens the menu of a tab, where the user pointed at it: of all the
     /// tabs picked with it, when it is picked with others.
-    fn open_tab_menu(&mut self, tab: TabId, at: Point<Pixels>, cx: &App) {
+    fn open_tab_menu(&mut self, tab: TabId, at: Point<Pixels>, window: &Window, cx: &App) {
         if self.open_picked_menu(tab, at, cx) {
             return;
         }
+        // Asked for with the keys on the tab's row, which they stay on.
+        let on_row = matches!(
+            self.keyed_row(window),
+            Some(Spot::Tab(keyed) | Spot::Favorite(keyed)) if *keyed == tab
+        );
+        let keys = tab_menu::Keys {
+            keymap: self.keymap(cx),
+            on_row,
+        };
         // Muting goes with putting to sleep: what is done to the tab's page
         // as it runs on.
         let muted = self.pages.has_page(tab).then(|| self.is_muted(tab));
         let windows = self.other_windows(cx);
-        let Some(groups) = self
-            .session
-            .tab(tab)
-            .map(|tab| tab_menu::groups(&self.session, tab, muted, &windows))
-        else {
+        let Some(groups) = self.session.tab(tab).map(|tab| {
+            let groups = tab_menu::groups(&self.session, tab, muted, &windows);
+            tab_menu::keyed(groups, &self.session, tab, keys)
+        }) else {
             return;
         };
         self.menu = Some(Menu {
@@ -4124,10 +4193,7 @@ impl Shell {
             Action::LearnWord(word) => self.pages.learn_word(tab, &word),
             Action::Run(command) => return self.run(command, window, cx),
             // Offered by the menu of the spaces only.
-            Action::ShowSpace(space) => {
-                self.session.show_space(space);
-                self.bar = None;
-            }
+            Action::ShowSpace(space) => self.go_to_space(space, window, cx),
             Action::Inspect(at) => self.pages.inspect(tab, at),
             Action::ReloadTab => {
                 if self.pages.has_page(tab) {
@@ -4254,11 +4320,11 @@ impl Shell {
         if self.bar.is_none() && self.notes_ui.has_keys() {
             return Keyboard::Notes;
         }
-        if self.bar.is_none() && self.downloads_ui.has_keys() {
-            return Keyboard::Downloads;
-        }
         if self.bar.is_none() && self.sidebar_keys.is_some() {
             return Keyboard::Sidebar;
+        }
+        if let (None, Some(area)) = (self.bar, self.controls_keys) {
+            return Keyboard::Controls(area);
         }
         // The peek over a tab has the keys, not the page under it.
         match (self.bar, self.session.in_view()) {
@@ -4320,8 +4386,11 @@ impl Shell {
             }
             Keyboard::Find(_) => {
                 self.pages.take_keyboard();
-                let bar = self.find_bar.focus_handle(cx);
-                window.focus(&bar, cx);
+                // On a button of the bar, the keys stay there.
+                if !self.find_bar.read(cx).has_keys(window, cx) {
+                    let bar = self.find_bar.focus_handle(cx);
+                    window.focus(&bar, cx);
+                }
             }
             Keyboard::Page(tab) => {
                 window.focus(&self.focus_handle, cx);
@@ -4345,6 +4414,23 @@ impl Shell {
                     window.focus(&self.focus_handle, cx);
                 }
             }
+            // On the first of the area's controls, or the one they were on.
+            Keyboard::Controls(area) => {
+                self.pages.take_keyboard();
+                let scope = self.controls_focus(area).clone();
+                if !scope.contains_focused(window, cx)
+                    && !fndn::focus::cycle(&scope, true, window, cx)
+                {
+                    // A bar that hides is drawn from the next frame on.
+                    cx.on_next_frame(window, move |shell, window, cx| {
+                        if shell.controls_keys == Some(area) && !scope.contains_focused(window, cx)
+                        {
+                            fndn::focus::cycle(&scope, true, window, cx);
+                            cx.notify();
+                        }
+                    });
+                }
+            }
             Keyboard::Dialog => {
                 self.pages.take_keyboard();
                 self.spaces.take_keys(window, cx);
@@ -4361,10 +4447,6 @@ impl Shell {
                 self.pages.take_keyboard();
                 self.give_notes_keys(window, cx);
             }
-            Keyboard::Downloads => {
-                self.pages.take_keyboard();
-                self.give_downloads_keys(window, cx);
-            }
         }
         // The keys that went elsewhere than a menu or a question asked
         // from the sidebar leave its rows.
@@ -4373,6 +4455,13 @@ impl Shell {
             Keyboard::Sidebar | Keyboard::Menu(_) | Keyboard::Dialog | Keyboard::Panel
         ) {
             self.sidebar_keys = None;
+        }
+        // So do they the bar at the top and the strip.
+        if !matches!(
+            owner,
+            Keyboard::Controls(_) | Keyboard::Menu(_) | Keyboard::Dialog | Keyboard::Panel
+        ) {
+            self.controls_keys = None;
         }
         self.keyboard = Some(owner);
     }
@@ -5030,8 +5119,10 @@ impl Shell {
             cx.stop_propagation();
             return;
         }
-        // So does the panel of the downloads its Escape.
-        if self.downloads_key(event) {
+        // Escape in the bar at the top or the strip gives the keys back to
+        // the page.
+        if escape && matches!(self.keyboard, Some(Keyboard::Controls(_))) {
+            self.controls_keys = None;
             cx.stop_propagation();
             return self.settle(window, cx);
         }
@@ -5056,6 +5147,8 @@ impl Render for Shell {
         crate::link_drop::forget_lists(window);
         // So do the tabs, for a key to find the one under the pointer.
         crate::aimed_tab::forget_drawn(window);
+        // And the sidebar, how it goes to another space.
+        crate::space_swipe::forget_drawn(window);
         self.note_tab_in_use();
         // The window as its layout has it, with the views of mods that
         // layout and the tabs ask for running.
@@ -5416,7 +5509,7 @@ impl Render for Shell {
             let on_intent = on_intent.clone();
             self.browser.update(cx, |browser, cx| {
                 downloads_page.update(cx, |page, cx| {
-                    page.show(browser.downloads(), None, on_intent, cx);
+                    page.show(browser.downloads(), on_intent, cx);
                 });
             });
         }
@@ -5819,7 +5912,7 @@ impl Render for Shell {
         };
         let mut faces = TabFace::all(&self.session, shared.icons(), shared.site_settings());
         self.mark_sound(&mut faces);
-        let media_row = self.media_row(shared.icons());
+        let media_deck = self.media_deck(shared.icons());
         let spaces = Spaces {
             under_menu: menu_open,
             ..Spaces::of(&self.session)
@@ -5921,15 +6014,18 @@ impl Render for Shell {
         let extensions = engine::EXTENSIONS.then(|| {
             ExtensionsButton::new(
                 &self.extensions,
+                shared.settings().pinned_extensions(),
                 self.in_private_tab(),
                 on_intent.clone(),
                 self.extension_popup_bounds(cx),
             )
         });
-        let tools = usize::from(extensions.is_some())
+        let tools = extensions.as_ref().map_or(0, ExtensionsButton::tools)
             + usize::from(downloads.is_some())
             + usize::from(update.is_some());
-        let top_bar = TopBar::new(frame.top, controls).leading(lights_on_bar);
+        let top_bar = TopBar::new(frame.top, controls)
+            .leading(lights_on_bar)
+            .keys(self.top_bar_focus.clone());
         // The views of mods are drawn where they show something.
         let showing =
             |views: &Entity<ModViews>| views.read(cx).shows_anything().then(|| views.clone());
@@ -5981,7 +6077,7 @@ impl Render for Shell {
                 .favorites(favorite_faces.clone())
                 .outline(outline.clone())
                 .live_folders(live_folders.clone())
-                .media(media_row.clone())
+                .media(media_deck.clone())
                 .links_over(self.links_over.clone())
                 .spaces(spaces.clone())
                 .folded(self.sidebar_folded && docked.is_some())
@@ -6159,9 +6255,11 @@ impl Render for Shell {
         } else {
             let panel = self.web_panel_column(true, window, cx);
             let notes = self.notes_column(true, window, cx);
-            let downloads = self.downloads_column(true, on_intent.clone(), window, cx);
             let chat = self.chat_column(window, cx);
-            let strip = self.web_panel_strip(cx);
+            let ends_window = docked != Some(Side::Right);
+            let strip = self.web_panel_strip(ends_window, window, cx);
+            // The strip holds the gutter after it: see `panel_strip`.
+            let gutter_after = ends_window && strip.is_none();
             let page_row = div()
                 .flex()
                 .flex_1()
@@ -6180,10 +6278,9 @@ impl Render for Shell {
                 )
                 .children(panel)
                 .children(notes)
-                .children(downloads)
                 .children(chat)
                 .children(strip)
-                .when(docked != Some(Side::Right), |row| row.child(gutter()));
+                .when(gutter_after, |row| row.child(gutter()));
             // A bar at the top that hides leaves a strip along the top, the
             // one that brings it.
             let top_strip = (hidden == Some(Hidden::Top))

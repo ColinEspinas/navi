@@ -7,6 +7,12 @@
 //! It follows fndn's search: a raised card with the field in it, a magnifier
 //! before the text and quiet square buttons after it, at the size of the
 //! browser's other bars.
+//!
+//! The keys are in the field as it opens. Tab and Shift+Tab go through the
+//! field and the buttons, around the ends, and the button the keys are on
+//! wears the focus ring; Enter or Space press it. Enter in the field goes
+//! to the next place found, Shift+Enter to the one before, and Escape
+//! closes the bar from anywhere in it.
 
 use crate::tab_face::{TOOL, tool};
 use fndn::{
@@ -64,6 +70,8 @@ impl Found {
 
 pub struct FindBar {
     field: Entity<TextField>,
+    /// What holds the field and the buttons: Tab goes through them.
+    scope: FocusHandle,
     /// What the search for the text found. `None` until the page said, and
     /// with no text.
     found: Option<Found>,
@@ -89,6 +97,7 @@ impl FindBar {
         .detach();
         Self {
             field,
+            scope: cx.focus_handle(),
             found: None,
             on_bounds,
         }
@@ -99,6 +108,11 @@ impl FindBar {
     pub fn open(&mut self, cx: &mut Context<Self>) {
         self.field.update(cx, |field, cx| field.select_all(cx));
         cx.notify();
+    }
+
+    /// Whether the keys are in the bar: in the field or on a button.
+    pub fn has_keys(&self, window: &Window, cx: &App) -> bool {
+        self.scope.contains_focused(window, cx)
     }
 
     pub fn text(&self, cx: &App) -> String {
@@ -113,7 +127,13 @@ impl FindBar {
         }
     }
 
-    fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(forward) = fndn::focus::tabbed(event) {
+            fndn::focus::cycle(&self.scope, forward, window, cx);
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
         if modifiers.control || modifiers.alt || modifiers.platform {
@@ -144,6 +164,7 @@ impl Render for FindBar {
 
         div()
             .id("find-bar")
+            .track_focus(&self.scope)
             .relative()
             .flex()
             .items_center()

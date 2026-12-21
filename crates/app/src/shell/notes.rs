@@ -95,12 +95,10 @@ impl Shell {
         };
         // One panel at a time beside the page.
         self.hide_web_panel(cx);
-        self.put_downloads_away();
         self.notes_ui.open = true;
         if with_keys {
             self.notes_ui.has_keys = true;
             self.chat_ui.let_go_of_keys();
-            self.downloads_ui.let_go_of_keys();
             // The keys go where they now belong.
             self.keyboard = None;
         }
@@ -243,7 +241,6 @@ impl Shell {
                 if !self.notes_ui.has_keys {
                     self.notes_ui.has_keys = true;
                     self.chat_ui.let_go_of_keys();
-                    self.downloads_ui.let_go_of_keys();
                     self.keyboard = None;
                 }
             }
@@ -289,6 +286,7 @@ impl Shell {
     pub(super) fn notes_tile(
         &self,
         with_panels: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if !self.shows_notes() {
@@ -302,10 +300,18 @@ impl Shell {
         let open = self.notes_ui.open;
         let under_menu = self.menu.is_some();
         let keys = navigation::shortcut(self.keymap(cx), Command::ToggleNotes);
+        // From the keyboard, Tab reaches it in the strip, and Enter or Space
+        // press it.
+        let tile = div().id("notes-tile");
+        let tile = fndn::focus::control(
+            tile,
+            &"notes-tile".into(),
+            fndn::tokens::RADIUS_CONTROL,
+            window,
+            cx,
+        );
         Some(
-            div()
-                .id("notes-tile")
-                .flex()
+            tile.flex()
                 .flex_none()
                 .items_center()
                 .justify_center()

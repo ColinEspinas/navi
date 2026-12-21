@@ -69,6 +69,7 @@ mod background;
 mod chrome_ui;
 mod clearing;
 mod dev_tools;
+mod extension_actions;
 mod extension_popup;
 mod extensions;
 mod hiding;
@@ -270,6 +271,15 @@ pub enum Event {
     Shown { url: String, private: bool },
     /// The extensions the user added, as [`Engine::list_extensions`] asked.
     Extensions(Vec<Extension>),
+    /// What the button of the extension of this id shows may have changed,
+    /// for a tab or for every tab: its icon, badge, title, whether it is on.
+    ExtensionActionChanged(String),
+    /// What the buttons of extensions show on a page of a window, as
+    /// [`Engine::read_extension_actions`] asked: those that have one there.
+    ExtensionActions {
+        host: HostWindow,
+        actions: Vec<(String, ExtensionAction)>,
+    },
     /// Something happened to the popup of an extension over the pages of a
     /// window: see [`Engine::open_extension_popup`].
     Popup(HostWindow, PopupEvent),
@@ -323,6 +333,25 @@ pub struct Extension {
     pub overrides: Vec<String>,
 }
 
+/// What the button of an extension shows, on a page or on every page, as
+/// Chrome's toolbar draws it. The extension sets it as it goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExtensionAction {
+    /// What a tooltip on its button says.
+    pub title: String,
+    /// The few characters of its badge: empty for no badge.
+    pub badge: String,
+    /// The badge's colour, as ARGB, when the extension set one.
+    pub badge_color: Option<u32>,
+    /// The colour of the badge's text, as ARGB, when the extension set one.
+    pub badge_text_color: Option<u32>,
+    /// The extension turned it on there. Off, Chrome draws it faint.
+    pub enabled: bool,
+    /// Its icon, as PNG, at the scale asked for: none while the manifest's
+    /// is being read, which is told as a change once read.
+    pub icon: Option<std::sync::Arc<Vec<u8>>>,
+}
+
 /// What happens to an extension's popup.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PopupEvent {
@@ -374,6 +403,21 @@ impl fmt::Debug for Event {
                 .field("private", private)
                 .finish(),
             Event::Extensions(extensions) => f.debug_tuple("Extensions").field(extensions).finish(),
+            Event::ExtensionActionChanged(id) => {
+                f.debug_tuple("ExtensionActionChanged").field(id).finish()
+            }
+            // Their icons are images: the badges say enough.
+            Event::ExtensionActions { host, actions } => f
+                .debug_struct("ExtensionActions")
+                .field("host", host)
+                .field(
+                    "badges",
+                    &actions
+                        .iter()
+                        .map(|(id, action)| (id, &action.badge))
+                        .collect::<Vec<_>>(),
+                )
+                .finish(),
             Event::Popup(host, event) => f.debug_tuple("Popup").field(host).field(event).finish(),
             // A result may be megabytes, a picture of the page: its length
             // says enough.
@@ -1392,6 +1436,14 @@ pub struct Config {
     /// until the engine is started again; what spelling is checked in can
     /// be changed with [`Engine::check_spelling_in`].
     pub languages: Languages,
+    /// Whether Chromium keeps the key it seals saved passwords and cookies
+    /// with in the system's keeper of secrets, as it does for the user's
+    /// own profile: their keychain on macOS, their keyring on Linux. Without
+    /// it, Chromium keeps a fixed key of its own and never asks the system,
+    /// so a build signed by nobody in particular, made for trying, puts up
+    /// no prompt for the keychain each time it is built again. Windows asks
+    /// nothing of the user either way.
+    pub system_secrets: bool,
 }
 
 /// The languages the user reads and writes.
@@ -1572,6 +1624,26 @@ impl Engine {
     /// Has the extensions the user added told, as [`Event::Extensions`].
     pub fn list_extensions(&self) {
         backend::ask(backend::Op::ListExtensions);
+    }
+
+    /// Has what the buttons of the extensions `ids` show on `page` told for
+    /// `host`, as [`Event::ExtensionActions`], their icons at `scale`; for
+    /// every tab with no page. From the first list of the extensions on,
+    /// the engine tells when it may have changed, as
+    /// [`Event::ExtensionActionChanged`].
+    pub fn read_extension_actions(
+        &self,
+        host: HostWindow,
+        page: Option<PageId>,
+        ids: Vec<String>,
+        scale: f32,
+    ) {
+        backend::ask(backend::Op::ReadExtensionActions {
+            host,
+            page,
+            ids,
+            scale,
+        });
     }
 
     /// Opens `url`, the popup of an extension, over the pages of `host`,

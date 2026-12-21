@@ -36,7 +36,7 @@ or took away stays theirs when the defaults move.
 | Quit | `Ctrl+Shift+Q` | `⌘Q` (the menu bar) | Chrome on Linux |
 | Toggle sidebar | `Ctrl+S`, `Ctrl+Shift+B` | `⌘S`, `⇧⌘B` | Arc, Search |
 | Focus sidebar | `Alt+Shift+T` | `⌥⌘S` | Chrome |
-| Focus next, previous area | `F6`, `Shift+F6` | `⌥⌘]`, `⌥⌘[` | Chrome |
+| Focus next, previous area | `F6`, `Shift+F6` | `⌥⌘]`, `⌥⌘[`, `F6`, `⇧F6` | Chrome |
 | Full screen | `F11` | `⌃⌘F` | Chrome |
 | Back, forward | `Alt+←`, `Alt+→` | `⌘[`, `⌘]` | Arc |
 | Reload, without the cache | `Ctrl+R`, `F5`; `Ctrl+Shift+R`, `Ctrl+F5` | `⌘R`; `⇧⌘R` | Arc, Chrome |
@@ -50,13 +50,14 @@ or took away stays theirs when the defaults move.
 | Developer tools | `F12`, `Ctrl+Shift+I` | `⌥⌘I` | Chrome |
 | View page source | `Ctrl+U` | `⌥⌘U` | Chrome |
 | History | `Ctrl+H` | `⌘Y` | Arc |
-| Downloads | `Ctrl+J` | `⇧⌘J` | Chrome |
+| Downloads | `Ctrl+J` | `⇧⌘J` | Arc, Chrome |
 | Clear browsing data | `Ctrl+Shift+Delete` | `⇧⌘Backspace` | Chrome |
 | Settings | `Ctrl+,` | `⌘,` | Arc |
 | Fill password | `Ctrl+Shift+L` | `⇧⌘L` | ours |
 | Chat | `Ctrl+E` | `⌘E` | ours |
 | Notes | `Ctrl+Shift+O` | `⇧⌘O` | ours |
 | Go to page prompt | `Alt+Shift+A` | `⌃⇧A` | Chrome |
+| Open a link in a peek | `Shift+Enter` on the link | `⇧Enter` on the link | Chrome (a window) |
 | Keep peek as tab, close peek | `Ctrl+O`, `Esc` | `⌘O`, `Esc` | Arc |
 
 The other commands have no key until one is given: the rare ones (put a
@@ -99,14 +100,22 @@ space.
 
 | Keys | What they do |
 | --- | --- |
-| `F6`, `Shift+F6` (`⌘⌥]`, `⌘⌥[` on a Mac) | Keys to the next or previous area: the page, the sidebar's rows, the address |
+| `F6`, `Shift+F6` (also `⌘⌥]`, `⌘⌥[` on a Mac) | Keys to the next or previous area: the page, the sidebar's rows, the bar at the top, the address, the strip of the web panels |
 | `Alt+Shift+T` (`⌘⌥S`) | Keys to the sidebar's rows |
 | `Ctrl+L`, `Alt+D` | Edit the address |
-| `Escape` | From the sidebar's rows, back to the page |
+| `Escape` | From the sidebar's rows, the bar at the top or the strip, back to the page |
 
 The three commands are in Settings → Shortcuts, under Window, and can be
-given other keys. A sidebar that hides comes out while it has the keys. In
-an app's window, which has no address and no sidebar, `F6` does nothing.
+given other keys. On a Mac, `F6` works whatever the layout: `⌘⌥]` cannot be
+typed where the brackets need `Shift` (French, German). A sidebar or a bar
+at the top that hides comes out while it has the keys. In an app's window,
+which has no address and no sidebar, `F6` does nothing.
+
+In the bar at the top (the layouts with a tab strip, or the address at the
+top), `Tab` goes through its tabs and its buttons. A tab of the strip wears
+the ring inside its edge: `Enter` or `Space` shows it, `Delete` closes it,
+and the keys stay in the bar. The strip of the web panels is the same: the
+notes' button and a button for each panel.
 
 ## The sidebar's rows
 
@@ -212,7 +221,9 @@ the rows move at once.
 ## What was checked
 
 Checked on Windows on 2026-12-18, by posting keys to a test copy and
-looking at the window. **pass**: worked before; **fixed**: made to work in
+looking at the window; the find bar, the extensions popover, the bar at the
+top, the strip of the web panels and the history list on a Mac, with a French layout, on
+2026-12-21. **pass**: worked before; **fixed**: made to work in
 this pass; **left**: still needs the pointer or more work.
 
 | Surface | Tab reaches every control | Ring shows | Enter/Space | Escape returns | Status |
@@ -224,6 +235,7 @@ this pass; **left**: still needs the pointer or more work.
 | Settings, long sections | scrolls to the control | yes | | | fixed |
 | History: buttons, search, range | yes | yes | yes | | fixed |
 | History: row titles, recently closed | yes | yes | yes | | fixed |
+| History: rows past those in view, row menu | yes, the list scrolls | yes, the menu shows | yes | | fixed |
 | Downloads page: names | yes | yes | yes | | fixed |
 | Archived tabs: names | yes | yes | yes | | fixed |
 | Passwords: saved logins | yes | yes | yes | | fixed |
@@ -235,7 +247,6 @@ this pass; **left**: still needs the pointer or more work.
 | Blocker panel | yes | yes | yes | yes | fixed |
 | Translate panel | yes | yes | yes | yes | fixed (not seen: needs a page in another language) |
 | Downloads card (from the button) | yes | yes | yes | yes | fixed |
-| Downloads panel beside the page (`Ctrl+J`) | yes | yes | yes | Escape gives the page back | fixed (not seen) |
 | Clear browsing data dialog | yes, inside it | yes | yes | back to the button | fixed |
 | Space card | yes, its own keys | yes | yes | to the sidebar | pass |
 | Save and open session cards | yes, inside them | yes | yes | yes | fixed (not seen: needs web tabs) |
@@ -244,18 +255,17 @@ this pass; **left**: still needs the pointer or more work.
 | Notes panel: tools, rows, links, source | yes | yes | yes | `F6` or `Ctrl+Shift+O` leaves | fixed |
 | Notes panel with no notes | yes | yes | yes | | fixed (the keys went nowhere) |
 | Chat panel: tools, suggestions, field | yes | yes | yes | Escape gives the page back | fixed |
-| Chat: folded steps of an answer | no | | | | left |
-| Peek card | its commands have keys (`Ctrl+O`, `Esc`) | | | | pass |
-| Web panel strip | no: notes have `Ctrl+Shift+O` | | | | left |
+| Chat: folded steps of an answer | yes | inset ring | opens, closes | | fixed |
+| Find bar: field, previous, next, close | yes, inside it | yes | yes | closes, back to the page | fixed |
+| Extensions popover: rows, manage | yes, inside it | yes | yes | back to the button | fixed |
+| A mod's popover | yes, inside it | yes | yes | yes | fixed |
+| Bar at the top: tabs, buttons (`F6`) | yes | yes | yes | back to the page | fixed |
+| Peek card | opens with `Shift+Enter` on a link of the page, as `Shift` and a click; its commands have keys (`Ctrl+O`, `Esc`) | | | back to the link | pass (seen on a Mac) |
+| Web panel strip (`F6`) | yes | yes | yes | back to the page | fixed |
 | Sidebar rows | arrows, not Tab | inset ring | yes | yes | fixed |
 | Context menus | `Shift+F10`, menu key | highlight | yes | yes | fixed |
 | Keys whose control went away (another tab's page) | | | | given back | fixed |
 
 ## What is left
 
-- The folded steps of a chat answer open only with the pointer.
-- The web panel strip beside the page is not one of the areas `F6` goes
-  through; a panel's tile needs the pointer.
-- A peek opens from the pointer only (`Shift` and a click on a link).
-- The history list is drawn a part at a time: `Tab` goes through the rows
-  drawn, and the list does not scroll on its own to the next ones.
+Nothing.

@@ -413,13 +413,15 @@ impl RenderOnce for AddressField {
                 )
             });
         // fndn's subtle field: the inset grey at rest, the hover fill under
-        // the pointer, and a field's corners for its height.
+        // the pointer, and a field's corners for its height. It cuts what it
+        // holds while the sidebar folds it only: at rest the focus ring of a
+        // button in it reaches past it.
         let field = div()
             .flex()
             .items_center()
             .h(px(height))
             .rounded(px(radius(height)))
-            .overflow_hidden()
+            .when(copy < 1., |field| field.overflow_hidden())
             .bg(mix(colors.inset, colors.hover, hovered))
             .text_color(colors.ink_2)
             .child(address)

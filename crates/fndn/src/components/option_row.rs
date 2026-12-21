@@ -4,8 +4,14 @@
 //! A row does not light up by itself: the rows of a list share one highlight,
 //! which the list draws and glides between them. Put option rows in a
 //! [`GlideList`](crate::GlideList) with rows as tall as [`OptionRow::HEIGHT`].
+//!
+//! In a list the arrows go through (a command bar, a select), the list
+//! moves the highlight and the rows take no keys. In a list of a few rows
+//! that open something, as in a popover, each row is a control Tab reaches
+//! ([`OptionRow::tab_stop`]): it wears the focus ring inside its edge, and
+//! Enter or Space press it.
 
-use crate::{ActiveTheme as _, tokens};
+use crate::{ActiveTheme as _, focus, tokens};
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, InteractiveElement as _, IntoElement,
     ParentElement as _, RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _,
@@ -24,6 +30,7 @@ pub struct OptionRow {
     meta: Option<AnyElement>,
     disabled: bool,
     danger: bool,
+    tab_stop: bool,
     on_click: Option<ClickHandler>,
 }
 
@@ -45,6 +52,7 @@ impl OptionRow {
             meta: None,
             disabled: false,
             danger: false,
+            tab_stop: false,
             on_click: None,
         }
     }
@@ -86,6 +94,14 @@ impl OptionRow {
         self
     }
 
+    /// Tab reaches the row, which then wears the focus ring inside its edge,
+    /// and Enter or Space press it: for a row of a list the arrows do not
+    /// go through. A row that cannot be chosen is passed over.
+    pub fn tab_stop(mut self, stop: bool) -> Self {
+        self.tab_stop = stop;
+        self
+    }
+
     pub fn on_click(
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -96,11 +112,17 @@ impl OptionRow {
 }
 
 impl RenderOnce for OptionRow {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.theme().colors();
-        div()
-            .id(self.id)
-            .flex()
+        let reachable = self.tab_stop && !self.disabled && self.on_click.is_some();
+        let id = self.id;
+        let row = div().id(id.clone());
+        let row = if reachable {
+            focus::pressable(row, &id, Self::RADIUS, window, cx)
+        } else {
+            row
+        };
+        row.flex()
             .flex_none()
             .items_center()
             .gap(px(tokens::SPACE_2))

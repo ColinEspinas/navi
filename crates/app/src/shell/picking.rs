@@ -127,7 +127,12 @@ impl Shell {
         let windows = self.other_windows(cx);
         let muted = (!running.is_empty()).then(|| running.iter().all(|tab| self.is_muted(*tab)));
         self.menu = Some(Menu {
-            groups: crate::tab_menu::picked_groups(&self.session, &tabs, muted, &windows),
+            groups: crate::tab_menu::picked_keyed(
+                crate::tab_menu::picked_groups(&self.session, &tabs, muted, &windows),
+                &self.session,
+                tab,
+                self.browser.read(cx).keymap(),
+            ),
             about: About::Tabs(tabs),
             at,
             highlighted: None,

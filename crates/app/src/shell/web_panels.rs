@@ -145,7 +145,6 @@ impl Shell {
         self.hide_web_panel(cx);
         // One panel at a time beside the page.
         self.put_notes_away(cx);
-        self.put_downloads_away();
         let page = match self.web_panels.pages.get_mut(&id) {
             Some(page) => {
                 page.hidden_since = None;
@@ -860,12 +859,32 @@ impl Shell {
     /// The strip of the panels' icons, on the right of the page: the
     /// notes', one to open each panel, and one that adds the site in view.
     /// `None` with neither panels nor notes to show.
-    pub(super) fn web_panel_strip(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// `ends_window` when it is the last thing of the window on its right:
+    /// it then holds the gutter after it.
+    pub(super) fn web_panel_strip(
+        &mut self,
+        ends_window: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let strip = self.strip_of_panels(ends_window, window, cx);
+        // `F6` goes to it while it is there.
+        self.strip_drawn = strip.is_some();
+        strip
+    }
+
+    fn strip_of_panels(
+        &mut self,
+        ends_window: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let with_panels =
             !self.browser.read(cx).settings().web_panels.is_empty() && self.shows_web_panels();
-        let notes = self.notes_tile(with_panels, cx);
+        let notes = self.notes_tile(with_panels, window, cx);
         if !with_panels {
-            return notes.map(|notes| self.panel_strip(Some(notes), Vec::new(), None, cx));
+            return notes
+                .map(|notes| self.panel_strip(Some(notes), Vec::new(), None, ends_window, cx));
         }
         let shared = self.browser.read(cx);
         let panels = &shared.settings().web_panels;
@@ -873,34 +892,49 @@ impl Shell {
         let shell = cx.weak_entity();
         let under_menu = self.menu.is_some();
         let icons = shared.icons();
-        let tiles: Vec<AnyElement> = panels
+        let marks: Vec<_> = panels
             .iter()
             .map(|panel| {
-                let id = panel.id;
+                (
+                    panel.id,
+                    panel.name().to_string(),
+                    site_icons::mark(icons.get(panel.site()).cloned(), SITE_ICON, cx),
+                )
+            })
+            .collect();
+        let tiles: Vec<AnyElement> = marks
+            .into_iter()
+            .map(|(id, name, icon)| {
                 let open = self.web_panels.open == Some(id);
-                let name = panel.name().to_string();
-                let icon = site_icons::mark(icons.get(panel.site()).cloned(), SITE_ICON, cx);
-                let tile = div()
-                    .id(("web-panel-tile", id))
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .size(px(TOOL))
-                    .rounded(px(tokens::RADIUS_CONTROL))
-                    .cursor_pointer()
-                    .when(open, |tile| tile.bg(colors.hover_2))
-                    .when(!open, |tile| tile.hover(|tile| tile.bg(colors.inset)))
-                    .child(icon)
-                    .when(!under_menu, |tile| {
-                        tile.tooltip(move |_, cx| Tooltip::build(name.clone(), None, cx))
-                    })
-                    .on_click({
-                        let shell = shell.clone();
-                        move |_, _, cx| {
-                            let _ = shell.update(cx, |shell, cx| shell.toggle_web_panel(id, cx));
-                        }
-                    });
+                // From the keyboard, Tab reaches it in the strip, and Enter
+                // or Space open or close its panel.
+                let key = gpui::ElementId::from(("web-panel-tile", id as usize));
+                let tile = fndn::focus::control(
+                    div().id(key.clone()),
+                    &key,
+                    tokens::RADIUS_CONTROL,
+                    window,
+                    cx,
+                )
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(px(TOOL))
+                .rounded(px(tokens::RADIUS_CONTROL))
+                .cursor_pointer()
+                .when(open, |tile| tile.bg(colors.hover_2))
+                .when(!open, |tile| tile.hover(|tile| tile.bg(colors.inset)))
+                .child(icon)
+                .when(!under_menu, |tile| {
+                    tile.tooltip(move |_, cx| Tooltip::build(name.clone(), None, cx))
+                })
+                .on_click({
+                    let shell = shell.clone();
+                    move |_, _, cx| {
+                        let _ = shell.update(cx, |shell, cx| shell.toggle_web_panel(id, cx));
+                    }
+                });
                 let shell = shell.clone();
                 context_menu::asking(tile, under_menu, move |at, window, cx| {
                     let _ = shell.update(cx, |shell, cx| {
@@ -919,25 +953,40 @@ impl Shell {
             .on_click(move |_, window, cx| {
                 let _ = shell.update(cx, |shell, cx| shell.run(Command::AddWebPanel, window, cx));
             });
-        Some(self.panel_strip(notes, tiles, Some(add.into_any_element()), cx))
+        Some(self.panel_strip(notes, tiles, Some(add.into_any_element()), ends_window, cx))
     }
 
     /// The strip itself: the notes' button, then the panels', then the one
     /// that adds a panel.
+    ///
+    /// The focus ring of a button reaches past it, and what is drawn after
+    /// the strip with a fill of its own (the gutter at the window's edge, a
+    /// sidebar on the right) would cover it: the strip holds that room
+    /// itself, under its buttons. At the window's edge it is the gutter,
+    /// which the window then leaves out; beside a sidebar, the ring's own
+    /// room, inside the strip's width.
     fn panel_strip(
         &self,
         notes: Option<AnyElement>,
         tiles: Vec<AnyElement>,
         add: Option<AnyElement>,
+        ends_window: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let (width, after) = if ends_window {
+            (STRIP + GUTTER, GUTTER)
+        } else {
+            (STRIP, fndn::focus::RING_REACH)
+        };
         div()
+            .track_focus(&self.strip_focus)
             .flex()
             .flex_col()
             .flex_none()
             .items_end()
             .gap(px(INSET))
-            .w(px(STRIP))
+            .w(px(width))
+            .pr(px(after))
             .h_full()
             .bg(crate::material::canvas(cx))
             .children(notes)

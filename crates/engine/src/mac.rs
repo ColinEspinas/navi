@@ -74,6 +74,28 @@ unsafe extern "C" {
 
 /// `dlopen`'s mode that resolves every symbol as the library loads.
 const RTLD_NOW: std::ffi::c_int = 2;
+/// `dlopen`'s modes that find a library loaded already, and load none.
+const RTLD_LAZY: std::ffi::c_int = 1;
+const RTLD_NOLOAD: std::ffi::c_int = 0x10;
+
+/// A function of CEF's library, loaded already, by `name`: null when the
+/// library has none of that name, as a CEF of an older Navi.
+pub(crate) fn cef_function(name: &std::ffi::CStr) -> *mut c_void {
+    let Ok(framework) = frameworks(false).map(|folder| folder.join(FRAMEWORK)) else {
+        return std::ptr::null_mut();
+    };
+    let Ok(path) = CString::new(framework.as_os_str().as_bytes()) else {
+        return std::ptr::null_mut();
+    };
+    // SAFETY: a path that ends with a zero; NOLOAD only finds the library
+    // the process loaded at its start, and keeps it loaded.
+    let handle = unsafe { dlopen(path.as_ptr(), RTLD_LAZY | RTLD_NOLOAD) };
+    if handle.is_null() {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: a library loaded, and a name that ends with a zero.
+    unsafe { dlsym(handle, name.as_ptr()) }
+}
 
 /// Puts this helper process in Chromium's sandbox, for what the process is
 /// to do: a page's process, the graphics', the network's. To be called first
@@ -477,7 +499,9 @@ fn popup_of(host: HostWindow) -> Option<Retained<AnyObject>> {
         unsafe {
             // Kept here: closing it is not letting go of it.
             let _: () = msg_send![&*window, setReleasedWhenClosed: false];
-            let _: () = msg_send![&*window, setHasShadow: true];
+            // The popover the shell draws round it has the edge and the
+            // shadow: AppKit's would be a dark edge over that light one.
+            let _: () = msg_send![&*window, setHasShadow: false];
             // Clear where its rounded corners leave nothing.
             let _: () = msg_send![&*window, setOpaque: false];
             let clear: *mut AnyObject = msg_send![class!(NSColor), clearColor];
@@ -593,6 +617,13 @@ pub fn place_popup(
         .unwrap_or(0);
         let content: *mut AnyObject = msg_send![popup, contentView];
         if let Some(content) = content.as_ref() {
+            // The page fills the window, whatever size the window had when
+            // CEF put the page's view in it: the window is kept from one
+            // popup to the next, and the view, made 1 by 1 and resized
+            // with its margins kept, would keep those of the last popup's
+            // size and stand short of the top and the right edges.
+            let filled: NSRect = msg_send![content, bounds];
+            let _: () = msg_send![view, setFrame: filled];
             let layer: *mut AnyObject = msg_send![content, layer];
             if let Some(layer) = layer.as_ref() {
                 let _: () = msg_send![layer, setCornerRadius: f64::from(radius) / scale];

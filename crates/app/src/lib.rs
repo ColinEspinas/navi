@@ -44,9 +44,11 @@ mod find_bar;
 mod helpers;
 mod history_page;
 mod installed;
+mod kept_for_trying;
 mod keys;
 mod link_drop;
 mod link_status;
+mod list_popover;
 mod logging;
 mod login_list;
 mod material;
@@ -95,6 +97,7 @@ mod site_icons;
 mod site_panel;
 mod space_bar;
 mod space_popover;
+mod space_swipe;
 mod stopped_page;
 mod system;
 mod system_menu;
@@ -320,6 +323,9 @@ fn start(
             name_lookup: browser::name_lookup(&settings.secure_dns),
             keep_to_https: settings.keep_to_https,
             languages: system::languages(settings.languages),
+            // A profile for trying keeps its keys in its own folder, the
+            // engine's as the browser's: see `kept_for_trying`.
+            system_secrets: !profile.is_for_trying(),
         },
         sender,
     ) {
@@ -403,6 +409,12 @@ async fn drive_engine(
                 }
                 Some(Event::Extensions(listed)) => {
                     cx.update(|cx| browser::extensions_listed(&browser, listed, cx));
+                }
+                Some(Event::ExtensionActionChanged(_)) => {
+                    cx.update(|cx| browser::extension_actions_changed(&browser, cx));
+                }
+                Some(Event::ExtensionActions { host, actions }) => {
+                    cx.update(|cx| browser::extension_actions(&browser, host, actions, cx));
                 }
                 Some(Event::Popup(host, event)) => {
                     cx.update(|cx| browser::popup_event(&browser, host, event, cx));
