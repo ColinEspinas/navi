@@ -30,7 +30,7 @@ use crate::{
     space_swipe::Reach,
     tab_drag,
 };
-use browser_core::{Command, Session, SpaceColor, SpaceIcon, SpaceId};
+use browser_core::{Command, Invocation, Keymap, Session, SpaceColor, SpaceIcon, SpaceId};
 use fndn::{
     ActiveTheme as _, Button, ButtonSize, ButtonVariant, IconName, Shape, Theme, motion, tokens,
 };
@@ -283,14 +283,23 @@ pub fn keyed(key: &'static str, spaces: &Spaces) -> ElementId {
 
 /// The menu of the spaces of a window, where no row of marks shows them:
 /// each space to go to, as a radio option chosen for the space shown, then
-/// the commands that make and change them.
-pub fn menu(spaces: &Spaces) -> Vec<Vec<Item>> {
+/// the commands that make and change them. Each shows its keys, as
+/// `keymap` has them: a space those that go to it by its place.
+pub fn menu(spaces: &Spaces, keymap: &Keymap) -> Vec<Vec<Item>> {
     let go = spaces
         .faces
         .iter()
         .enumerate()
         .map(|(place, face)| {
-            Item::new(face.name.clone(), Action::ShowSpace(face.id)).radio(place == spaces.shown)
+            let item = Item::new(face.name.clone(), Action::ShowSpace(face.id))
+                .radio(place == spaces.shown);
+            // A private window has no other space to go to.
+            match u8::try_from(place + 1) {
+                Ok(position) if spaces.switcher => {
+                    item.shortcut(keymap, Invocation::ShowSpace(position))
+                }
+                _ => item,
+            }
         })
         .collect();
     let change = [
@@ -302,23 +311,38 @@ pub fn menu(spaces: &Spaces) -> Vec<Vec<Item>> {
     .map(|command| {
         // The last space stays.
         let can = command != Command::DeleteSpace || spaces.faces.len() > 1;
-        Item::new(command.label(), Action::Run(command)).enabled(can)
+        Item::new(command.label(), Action::Run(command))
+            .shortcut(keymap, command)
+            .enabled(can)
     })
     .collect();
     // What the space holds that the user makes from here.
     let make = [Command::NewFolder, Command::NewLiveFolder]
         .into_iter()
-        .map(|command| Item::new(command.label(), Action::Run(command)))
+        .map(|command| Item::new(command.label(), Action::Run(command)).shortcut(keymap, command))
         .collect();
     vec![go, change, make]
 }
 
 /// The menu of one space, asked for on its mark: what changes that space,
-/// whichever is shown. The last space stays.
-pub fn mark_menu(spaces: &Spaces) -> Vec<Vec<Item>> {
+/// whichever is shown. The last space stays. The commands that rename and
+/// delete a space do it to the space shown: on its mark alone do their
+/// keys show, as `keymap` has them.
+pub fn mark_menu(spaces: &Spaces, space: SpaceId, keymap: &Keymap) -> Vec<Vec<Item>> {
+    let shown = spaces.shown_id() == Some(space);
+    let keys = |item: Item, command: Command| match shown {
+        true => item.shortcut(keymap, command),
+        false => item,
+    };
     vec![
-        vec![Item::new("Edit space…", Action::EditSpace)],
-        vec![Item::new("Delete space", Action::DeleteSpace).enabled(spaces.faces.len() > 1)],
+        vec![keys(
+            Item::new("Edit space…", Action::EditSpace),
+            Command::RenameSpace,
+        )],
+        vec![keys(
+            Item::new("Delete space", Action::DeleteSpace).enabled(spaces.faces.len() > 1),
+            Command::DeleteSpace,
+        )],
     ]
 }
 
@@ -572,7 +596,7 @@ impl RenderOnce for SpaceBar {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use browser_core::{Placement, TabIds};
+    use browser_core::{Chord, Placement, TabIds};
 
     #[test]
     fn every_icon_of_a_space_has_its_own_picture_and_name() {
@@ -606,7 +630,7 @@ mod tests {
             .add_space("Work", SpaceIcon::Code, None)
             .expect("a session that is kept has spaces");
         session.show_space(work);
-        let groups = menu(&Spaces::of(&session));
+        let groups = menu(&Spaces::of(&session), &Keymap::standard());
         let go: Vec<_> = groups[0]
             .iter()
             .map(|item| (item.action.clone(), item.radio))
@@ -623,7 +647,7 @@ mod tests {
         assert!(groups[1].iter().all(|item| item.enabled));
 
         let alone = Session::new();
-        let delete = menu(&Spaces::of(&alone))[1]
+        let delete = menu(&Spaces::of(&alone), &Keymap::standard())[1]
             .iter()
             .find(|item| item.action == Action::Run(Command::DeleteSpace))
             .map(|item| item.enabled);
@@ -633,10 +657,10 @@ mod tests {
     #[test]
     fn the_menu_of_a_mark_edits_or_deletes_its_space_but_the_last() {
         let mut session = Session::new();
-        session
+        let work = session
             .add_space("Work", SpaceIcon::Code, None)
             .expect("a session that is kept has spaces");
-        let actions: Vec<_> = mark_menu(&Spaces::of(&session))
+        let actions: Vec<_> = mark_menu(&Spaces::of(&session), work, &Keymap::standard())
             .into_iter()
             .flatten()
             .map(|item| (item.label, item.action, item.enabled))
@@ -649,13 +673,69 @@ mod tests {
             ]
         );
 
-        let alone = mark_menu(&Spaces::of(&Session::new()));
+        let alone = Session::new();
+        let alone = mark_menu(
+            &Spaces::of(&alone),
+            alone.shown_space_id(),
+            &Keymap::standard(),
+        );
         let delete = alone
             .iter()
             .flatten()
             .find(|item| item.action == Action::DeleteSpace)
             .map(|item| item.enabled);
         assert_eq!(delete, Some(false), "the last space stays");
+    }
+
+    #[test]
+    fn the_menus_of_the_spaces_show_their_keys_as_the_user_set_them() {
+        let mut session = Session::new();
+        let home = session.shown_space_id();
+        let work = session
+            .add_space("Work", SpaceIcon::Code, None)
+            .expect("a session that is kept has spaces");
+        let mut keymap = Keymap::standard();
+        // Each space by the keys that go to it by its place.
+        let groups = menu(&Spaces::of(&session), &keymap);
+        for (place, item) in groups[0].iter().enumerate() {
+            let position = u8::try_from(place + 1).expect("a few spaces");
+            let keys = keymap.chord_for(Invocation::ShowSpace(position)).cloned();
+            assert!(keys.is_some());
+            assert_eq!(item.keys, keys);
+        }
+        // A command given a key shows it; one with none shows none.
+        let rename: Chord = "alt-shift-f4".parse().expect("a chord");
+        keymap.rebind(rename.clone(), Some(Command::RenameSpace));
+        let groups = menu(&Spaces::of(&session), &keymap);
+        let rename_item = groups[1]
+            .iter()
+            .find(|item| item.action == Action::Run(Command::RenameSpace))
+            .expect("rename");
+        assert_eq!(rename_item.keys, Some(rename.clone()));
+        let delete_item = groups[1]
+            .iter()
+            .find(|item| item.action == Action::Run(Command::DeleteSpace))
+            .expect("delete");
+        assert_eq!(
+            delete_item.keys,
+            keymap.chord_for(Command::DeleteSpace).cloned()
+        );
+        // The command renames the space shown: on its mark alone.
+        let shown_keys = |space| {
+            mark_menu(&Spaces::of(&session), space, &keymap)[0][0]
+                .keys
+                .clone()
+        };
+        assert_eq!(shown_keys(home), Some(rename));
+        assert_eq!(shown_keys(work), None);
+        // A private window has no space to go to by its keys.
+        let mut private = Spaces::of(&session);
+        private.switcher = false;
+        assert!(
+            menu(&private, &keymap)[0]
+                .iter()
+                .all(|item| item.keys.is_none())
+        );
     }
 
     #[test]

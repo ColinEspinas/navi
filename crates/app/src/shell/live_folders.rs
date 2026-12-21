@@ -25,10 +25,11 @@ use super::{About, Menu, Shell};
 use crate::{
     context_menu::{Action, Item},
     feed_fetch::{self, Asking},
+    sidebar_keys::{self, Spot},
     sidebar_live::{LiveAction, LiveAsk, LiveFace, LiveItemFace},
 };
 use browser_core::{
-    Command, Placement, address,
+    Command, Keymap, Placement, address,
     feeds::{self, FeedError},
     session::live_folders::{
         COUNTS, LiveFolder, LiveFolderChange, LiveFolderId, RefreshEvery, Refreshed,
@@ -723,10 +724,13 @@ impl Shell {
             }
             LiveAsk::Menu(id, at) => {
                 let unread = self.session.live_folder(id).map_or(0, LiveFolder::unread);
+                // Asked for with the keys on the folder's row, which they
+                // stay on.
+                let on_row = self.keyed_row(window) == Some(&Spot::LiveFolder(id));
                 self.menu = Some(Menu {
                     about: About::LiveFolder(id),
                     at,
-                    groups: live_folder_menu(unread),
+                    groups: live_folder_menu(unread, self.keymap(cx), on_row),
                     highlighted: None,
                     sub: None,
                 });
@@ -919,18 +923,24 @@ impl Shell {
     }
 }
 
-/// What can be done with a live folder, from its menu.
-fn live_folder_menu(unread: usize) -> Vec<Vec<Item>> {
+/// What can be done with a live folder, from its menu. Its feed is edited
+/// with the key that renames a row, on its row, when the menu was asked for
+/// `on_row`, the keys there.
+fn live_folder_menu(unread: usize, keymap: &Keymap, on_row: bool) -> Vec<Vec<Item>> {
+    let edit = on_row.then(|| sidebar_keys::row_chord(sidebar_keys::RENAME));
     vec![
         vec![
             Item::new("Mark all as read", Action::Live(LiveAction::MarkRead)).enabled(unread > 0),
             Item::new("Refresh", Action::Live(LiveAction::Refresh)),
-            Item::new("Edit feed", Action::Live(LiveAction::Edit)),
+            Item::new("Edit feed", Action::Live(LiveAction::Edit)).keys(edit),
         ],
-        vec![Item::new(
-            Command::NewLiveFolder.label(),
-            Action::Run(Command::NewLiveFolder),
-        )],
+        vec![
+            Item::new(
+                Command::NewLiveFolder.label(),
+                Action::Run(Command::NewLiveFolder),
+            )
+            .shortcut(keymap, Command::NewLiveFolder),
+        ],
         vec![Item::new("Delete", Action::Live(LiveAction::Delete))],
     ]
 }
@@ -938,6 +948,32 @@ fn live_folder_menu(unread: usize) -> Vec<Vec<Item>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use browser_core::Chord;
+
+    #[test]
+    fn a_live_folder_s_menu_shows_its_keys_where_they_act_on_it() {
+        let mut keymap = Keymap::standard();
+        let keys = |groups: &[Vec<Item>]| -> Vec<Option<Chord>> {
+            groups
+                .iter()
+                .flatten()
+                .map(|item| item.keys.clone())
+                .collect()
+        };
+        assert!(
+            keys(&live_folder_menu(1, &keymap, false))
+                .iter()
+                .all(Option::is_none)
+        );
+        // F2 edits the feed on the folder's row, while the keys are there.
+        assert_eq!(
+            keys(&live_folder_menu(1, &keymap, true))[2],
+            Some(Chord::new("f2", false, false, false))
+        );
+        let live: Chord = "alt-shift-f7".parse().expect("a chord");
+        keymap.rebind(live.clone(), Some(Command::NewLiveFolder));
+        assert_eq!(keys(&live_folder_menu(1, &keymap, false))[3], Some(live));
+    }
 
     #[test]
     fn a_typed_address_is_taken_as_a_web_address() {

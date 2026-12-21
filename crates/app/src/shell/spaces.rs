@@ -173,13 +173,18 @@ impl Shell {
     }
 
     /// The menu of a space, asked for on its mark at `at`.
-    pub(super) fn open_space_menu(&mut self, space: SpaceId, at: gpui::Point<gpui::Pixels>) {
+    pub(super) fn open_space_menu(
+        &mut self,
+        space: SpaceId,
+        at: gpui::Point<gpui::Pixels>,
+        cx: &gpui::App,
+    ) {
         // A private window's tabs are one set, with nothing to change.
         if self.session.is_private() || self.session.space(space).is_none() {
             return;
         }
         self.menu = Some(Menu {
-            groups: space_bar::mark_menu(&Spaces::of(&self.session)),
+            groups: space_bar::mark_menu(&Spaces::of(&self.session), space, self.keymap(cx)),
             about: About::Space(space),
             at,
             highlighted: None,

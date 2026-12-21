@@ -17,10 +17,11 @@ use super::{About, Menu, Shell};
 use crate::{
     context_menu::{Action, Item},
     sidebar_folders::{FolderAsk, Outline},
+    sidebar_keys::{self, Spot},
     tab_face::{TabFace, UnreadMark},
 };
 use browser_core::{
-    BuiltIn, Command, FolderId, NEW_FOLDER, NEW_GROUP, OutlineRow, Placement, Tab, TabId,
+    BuiltIn, Command, FolderId, Keymap, NEW_FOLDER, NEW_GROUP, OutlineRow, Placement, Tab, TabId,
     unread::Unread,
 };
 use fndn::{AlertDialog, TextField};
@@ -135,14 +136,19 @@ impl Shell {
 
     /// The menu of the sidebar, asked for beside its rows: what is made
     /// there.
-    pub(super) fn open_sidebar_menu(&mut self, at: gpui::Point<gpui::Pixels>) {
+    pub(super) fn open_sidebar_menu(&mut self, at: gpui::Point<gpui::Pixels>, cx: &App) {
         let private = self.session.is_private();
+        let keymap = self.keymap(cx);
         self.menu = Some(Menu {
             about: About::Sidebar,
             at,
             groups: vec![vec![
                 // A private window keeps no pinned tab, so no folder.
-                Item::new("New folder", Action::Run(Command::NewFolder)).enabled(!private),
+                Item::new("New folder", Action::Run(Command::NewFolder))
+                    .shortcut(keymap, Command::NewFolder)
+                    .enabled(!private),
+                // No command opens a tab in a new group: the one that
+                // groups puts the active tab in one.
                 Item::new("New group", Action::NewGroup),
             ]],
             highlighted: None,
@@ -215,9 +221,13 @@ impl Shell {
                 self.session.open_folder(folder, !open);
             }
             FolderAsk::Menu(folder, at) => {
+                // Asked for with the keys on the folder's row, which they
+                // stay on.
+                let on_row = self.keyed_row(window) == Some(&Spot::Folder(folder));
+                let keymap = self.keymap(cx);
                 let groups = match self.session.is_group(folder) {
-                    true => group_menu(self.session.is_private()),
-                    false => folder_menu(),
+                    true => group_menu(self.session.is_private(), on_row),
+                    false => folder_menu(keymap, on_row),
                 };
                 self.menu = Some(Menu {
                     about: About::Folder(folder),
@@ -391,27 +401,68 @@ impl Shell {
     }
 }
 
-/// What can be done with a folder, from its menu.
-fn folder_menu() -> Vec<Vec<Item>> {
+/// The action that renames a folder or a group in its row, with the key of
+/// the rows that does it when the menu was asked for `on_row`, the keys on
+/// that row: no command renames a folder.
+pub(super) fn rename_folder_item(on_row: bool) -> Item {
+    Item::new("Rename", Action::RenameFolder)
+        .keys(on_row.then(|| sidebar_keys::row_chord(sidebar_keys::RENAME)))
+}
+
+/// What can be done with a folder, from its menu, asked for `on_row` or
+/// not: see [`rename_folder_item`].
+fn folder_menu(keymap: &Keymap, on_row: bool) -> Vec<Vec<Item>> {
     vec![
-        vec![Item::new("Rename", Action::RenameFolder)],
-        vec![Item::new(
-            Command::NewLiveFolder.label(),
-            Action::Run(Command::NewLiveFolder),
-        )],
+        vec![rename_folder_item(on_row)],
+        vec![
+            Item::new(
+                Command::NewLiveFolder.label(),
+                Action::Run(Command::NewLiveFolder),
+            )
+            .shortcut(keymap, Command::NewLiveFolder),
+        ],
         vec![Item::new("Delete folder", Action::DeleteFolder)],
     ]
 }
 
-/// What can be done with a group, from its menu. A private window keeps no
-/// pinned tab, so no folder to make of it.
-fn group_menu(private: bool) -> Vec<Vec<Item>> {
+/// What can be done with a group, from its menu, asked for `on_row` or
+/// not. A private window keeps no pinned tab, so no folder to make of it.
+fn group_menu(private: bool, on_row: bool) -> Vec<Vec<Item>> {
     vec![
         vec![
-            Item::new("Rename", Action::RenameFolder),
+            rename_folder_item(on_row),
             Item::new("Pin group", Action::PinGroup).enabled(!private),
             Item::new("Ungroup", Action::Ungroup),
         ],
         vec![Item::new("Close group", Action::CloseGroup)],
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use browser_core::Chord;
+
+    #[test]
+    fn a_folder_s_menu_shows_its_keys_where_they_act_on_it() {
+        let mut keymap = Keymap::standard();
+        let keys = |groups: &[Vec<Item>]| -> Vec<Option<Chord>> {
+            groups
+                .iter()
+                .flatten()
+                .map(|item| item.keys.clone())
+                .collect()
+        };
+        // No command renames a folder: F2 does on its row, when the keys
+        // are there.
+        let f2 = Some(Chord::new("f2", false, false, false));
+        assert_eq!(keys(&folder_menu(&keymap, false)), [None, None, None]);
+        assert_eq!(keys(&folder_menu(&keymap, true)), [f2.clone(), None, None]);
+        assert_eq!(keys(&group_menu(false, true))[0], f2);
+        assert!(keys(&group_menu(false, false)).iter().all(Option::is_none));
+        // A command the user gave a key shows it.
+        let live: Chord = "alt-shift-f7".parse().expect("a chord");
+        keymap.rebind(live.clone(), Some(Command::NewLiveFolder));
+        assert_eq!(keys(&folder_menu(&keymap, false))[1], Some(live));
+    }
 }

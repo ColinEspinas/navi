@@ -261,6 +261,7 @@ fn system_entries(groups: &[Vec<context_menu::Item>]) -> Vec<Vec<system_menu::En
                     label: item.label.to_string(),
                     enabled: item.enabled,
                     chosen: item.radio == Some(true),
+                    keys: item.keys.clone(),
                     sub_menu: item
                         .sub_menu
                         .iter()
@@ -2066,19 +2067,19 @@ impl Shell {
             Intent::AnswerPermission(request, answer) => {
                 self.answer_permission(request, answer, cx)
             }
-            Intent::OpenTabMenu(tab, at) => self.open_tab_menu(tab, at, cx),
+            Intent::OpenTabMenu(tab, at) => self.open_tab_menu(tab, at, window, cx),
             Intent::Folder(asked) => return self.on_folder(asked, window, cx),
             Intent::Live(asked) => return self.on_live(asked, window, cx),
             Intent::TabName(asked) => return self.on_tab_name(asked, window, cx),
             Intent::ToggleMuted(tab) => self.toggle_muted(tab),
             Intent::ControlMedia(tab, control) => self.control_media(tab, control),
-            Intent::OpenSidebarMenu(at) => self.open_sidebar_menu(at),
-            Intent::OpenSpaceMenu(space, at) => self.open_space_menu(space, at),
+            Intent::OpenSidebarMenu(at) => self.open_sidebar_menu(at, cx),
+            Intent::OpenSpaceMenu(space, at) => self.open_space_menu(space, at, cx),
             Intent::OpenSpacesMenu(at) => {
                 self.menu = Some(Menu {
                     about: About::Spaces,
                     at,
-                    groups: space_bar::menu(&Spaces::of(&self.session)),
+                    groups: space_bar::menu(&Spaces::of(&self.session), self.keymap(cx)),
                     highlighted: None,
                     sub: None,
                 });
@@ -4038,7 +4039,9 @@ impl Shell {
             return;
         };
         let groups = system_entries(&menu.groups);
-        let Some(chosen) = system_menu::pop_up(window, menu.at, groups) else {
+        // Light or dark as the browser is, which the settings may choose.
+        let mode = cx.theme().mode();
+        let Some(chosen) = system_menu::pop_up(window, menu.at, groups, mode) else {
             return;
         };
         self.menu_with_system = true;
@@ -4062,19 +4065,27 @@ impl Shell {
 
     /// Opens the menu of a tab, where the user pointed at it: of all the
     /// tabs picked with it, when it is picked with others.
-    fn open_tab_menu(&mut self, tab: TabId, at: Point<Pixels>, cx: &App) {
+    fn open_tab_menu(&mut self, tab: TabId, at: Point<Pixels>, window: &Window, cx: &App) {
         if self.open_picked_menu(tab, at, cx) {
             return;
         }
+        // Asked for with the keys on the tab's row, which they stay on.
+        let on_row = matches!(
+            self.keyed_row(window),
+            Some(Spot::Tab(keyed) | Spot::Favorite(keyed)) if *keyed == tab
+        );
+        let keys = tab_menu::Keys {
+            keymap: self.keymap(cx),
+            on_row,
+        };
         // Muting goes with putting to sleep: what is done to the tab's page
         // as it runs on.
         let muted = self.pages.has_page(tab).then(|| self.is_muted(tab));
         let windows = self.other_windows(cx);
-        let Some(groups) = self
-            .session
-            .tab(tab)
-            .map(|tab| tab_menu::groups(&self.session, tab, muted, &windows))
-        else {
+        let Some(groups) = self.session.tab(tab).map(|tab| {
+            let groups = tab_menu::groups(&self.session, tab, muted, &windows);
+            tab_menu::keyed(groups, &self.session, tab, keys)
+        }) else {
             return;
         };
         self.menu = Some(Menu {
