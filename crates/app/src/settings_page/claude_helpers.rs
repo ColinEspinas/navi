@@ -36,8 +36,8 @@ impl SettingsPage {
         let way = model::way(choice, key_kept, installed);
         // Turned on with no way to a model, they do nothing: the card says
         // so where the switches are.
-        let problem =
-            (any_on && way.is_none()).then_some("Install an agent or add an API key above.");
+        let problem = (any_on && way.is_none())
+            .then_some("Install an agent or add an API key above to use helpers.");
         // Only what is set up is offered.
         let mut ways: Vec<Way> = AgentKind::ALL
             .into_iter()
@@ -74,21 +74,12 @@ impl SettingsPage {
         });
         // They answer in the background, often: a quick way serves them
         // best, and the key starts no program.
-        let asks = match way {
-            Some(Way::Agent(kind)) => format!(
-                "Questions go to {}, with no tools. Pick a fast one: an API key with Claude Haiku is fastest.",
-                kind.name()
-            ),
-            Some(Way::ApiKey) => {
-                "Questions go to the Claude API, on Claude Haiku: the fastest.".to_string()
-            }
-            None => "Pick a fast one: an API key with Claude Haiku is fastest.".to_string(),
-        };
+        let asks = "The agent that runs helpers. A fast one works best, such as the Claude API.";
         let rows = vec![
             SettingRow::new("Agent", asks, div().children(select)),
             SettingRow::new(
                 "Tidy tab titles",
-                "Shortens long tab titles. Sends titles and sites.",
+                "Shortens long tab titles. Sends tab titles and sites to the agent.",
                 switch(
                     "helper-tab-titles",
                     helpers.tidy_tab_titles,
@@ -100,7 +91,7 @@ impl SettingsPage {
             .problem(problem),
             SettingRow::new(
                 "Tidy download names",
-                "Suggests clear names for files like IMG_2381.pdf. Sends the file name, page title and site.",
+                "Suggests clearer names for files like IMG_2381.pdf. Sends the file name, page title and site.",
                 switch(
                     "helper-download-names",
                     helpers.name_downloads,
@@ -111,7 +102,7 @@ impl SettingsPage {
             ),
             SettingRow::new(
                 "Summarize links",
-                "Adds Summarize to peeks. Sends the page text when you press it.",
+                "Adds a Summarize button to peeks. Sends the page text when you use it.",
                 switch(
                     "helper-summaries",
                     helpers.summarize_links,
@@ -126,7 +117,7 @@ impl SettingsPage {
             // what each helper sends.
             Group::new()
                 .title("Helpers")
-                .description("Not in private tabs."),
+                .description("Small tasks the agent does for you. Never in private tabs."),
             rows,
         )
         .into_any_element()

@@ -59,21 +59,21 @@ pub fn setup_line(
         .map(|profile| json!({ "BROWSER_PROFILE": profile }));
     match kind {
         AgentKind::ClaudeCode => (
-            "Run once in a terminal. Claude Desktop takes the same command.",
+            "Run this once in a terminal. Claude Desktop uses the same command.",
             format!(
                 "claude mcp add --scope user{} navi -- \"{program}\" mcp",
                 env("--env")
             ),
         ),
         AgentKind::Gemini => (
-            "Run once in a terminal.",
+            "Run this once in a terminal.",
             format!(
                 "gemini mcp add --scope user{} navi \"{program}\" mcp",
                 env("-e")
             ),
         ),
         AgentKind::Codex => (
-            "Run once in a terminal.",
+            "Run this once in a terminal.",
             format!("codex mcp add{} navi -- \"{program}\" mcp", env("--env")),
         ),
         AgentKind::Cursor => {
@@ -82,7 +82,7 @@ pub fn setup_line(
                 server["env"] = environment;
             }
             (
-                "Add to ~/.cursor/mcp.json.",
+                "Add this to ~/.cursor/mcp.json.",
                 json!({ "mcpServers": { "navi": server } }).to_string(),
             )
         }
@@ -92,7 +92,7 @@ pub fn setup_line(
                 server["environment"] = environment;
             }
             (
-                "Add to ~/.config/opencode/opencode.json.",
+                "Add this to ~/.config/opencode/opencode.json.",
                 json!({ "mcp": { "navi": server } }).to_string(),
             )
         }

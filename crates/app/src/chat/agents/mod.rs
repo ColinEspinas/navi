@@ -177,11 +177,11 @@ impl AgentKind {
     /// Who makes it, in a few words.
     pub fn maker(self) -> &'static str {
         match self {
-            AgentKind::ClaudeCode => "By Anthropic.",
-            AgentKind::Gemini => "By Google.",
-            AgentKind::Cursor => "By Cursor.",
-            AgentKind::OpenCode => "Open source.",
-            AgentKind::Codex => "By OpenAI.",
+            AgentKind::ClaudeCode => "Anthropic's coding agent.",
+            AgentKind::Gemini => "Google's coding agent.",
+            AgentKind::Cursor => "Cursor's coding agent.",
+            AgentKind::OpenCode => "An open-source coding agent.",
+            AgentKind::Codex => "OpenAI's coding agent.",
         }
     }
 
@@ -189,7 +189,7 @@ impl AgentKind {
     pub fn install_note(self) -> &'static str {
         match self {
             // The registry has them as npm packages alone.
-            AgentKind::Gemini | AgentKind::Codex => "Needs Node.js.",
+            AgentKind::Gemini | AgentKind::Codex => "Requires Node.js.",
             _ => "",
         }
     }

@@ -62,6 +62,15 @@ impl AiTools {
     }
 }
 
+/// What an agent's row says of its sign-in, where it is known.
+fn signed_status(signed_in: Option<bool>) -> String {
+    match signed_in {
+        Some(true) => "Signed in.".to_string(),
+        Some(false) => "Not signed in.".to_string(),
+        None => String::new(),
+    }
+}
+
 /// Where Anthropic gives API keys.
 const API_KEYS: &str = "https://platform.claude.com/settings/keys";
 
@@ -75,7 +84,7 @@ impl SettingsPage {
             card(
                 Group::new()
                     .title("Agents")
-                    .description("Install one, then sign in."),
+                    .description("Install the agents you want to chat with, then sign in."),
                 {
                     let mut rows = self.agent_rows();
                     rows.push(self.api_key_row(window, cx));
@@ -87,7 +96,7 @@ impl SettingsPage {
             card(
                 Group::new()
                     .title("Saved prompts")
-                    .description("Type / in the chat to use one."),
+                    .description("Type / in a chat to reuse one."),
                 self.saved_prompts(window, cx),
             )
             .into_any_element(),
@@ -134,12 +143,8 @@ impl SettingsPage {
                 });
                 let (status, controls, problem): (String, Vec<Button>, Option<String>) = match setup
                 {
-                    AgentSetup::Installed(version) => (
-                        if signed_in == Some(true) {
-                            format!("Version {version}. Signed in.")
-                        } else {
-                            format!("Version {version}.")
-                        },
+                    AgentSetup::Installed(_) => (
+                        signed_status(signed_in),
                         sign_in
                             .into_iter()
                             .chain([intent("remove", "Remove", None, Intent::RemoveAgent(kind))
@@ -156,11 +161,7 @@ impl SettingsPage {
                         None,
                     ),
                     AgentSetup::Found => (
-                        if signed_in == Some(true) {
-                            "Installed. Signed in.".to_string()
-                        } else {
-                            "Installed.".to_string()
-                        },
+                        signed_status(signed_in),
                         sign_in.into_iter().collect(),
                         None,
                     ),
@@ -179,9 +180,9 @@ impl SettingsPage {
                         unpacking,
                     } => (
                         if *unpacking {
-                            "Unpacking…".to_string()
+                            "Installing…".to_string()
                         } else {
-                            format!("Downloading, {} MB…", received / 1_000_000)
+                            format!("Downloading… {} MB", received / 1_000_000)
                         },
                         vec![
                             intent(
@@ -260,7 +261,7 @@ impl SettingsPage {
         let mut rows = vec![
             SettingRow::new(
                 "Allow AI tools to control the browser",
-                "Agents and MCP clients can open tabs, read pages, click and type. Each asks you first. Private tabs stay out of reach.",
+                "Apps like Claude Desktop can open tabs, read pages, click and type. Each one asks you first, and private tabs stay off limits.",
                 switch,
             )
             .problem(self.ai_tools.problem.clone().filter(|_| on)),
@@ -299,7 +300,7 @@ impl SettingsPage {
                 .child(copy);
             rows.push(SettingRow::new(format!("Add to {}", kind.name()), how, setup).tall());
             rows.push(SettingRow::new(
-                "Connected now",
+                "Connected apps",
                 if self.ai_tools.connected.is_empty() {
                     "None.".to_string()
                 } else {
@@ -313,7 +314,7 @@ impl SettingsPage {
             let name = client.to_string();
             rows.push(SettingRow::new(
                 crate::agent::display_name(client),
-                "Allowed.",
+                "Allowed without asking.",
                 Button::new(gpui::ElementId::Name(format!("forget-ai-{client}").into()))
                     .label("Forget")
                     .size(ButtonSize::Sm)
@@ -328,7 +329,7 @@ impl SettingsPage {
         card(
             Group::new()
                 .title("Browser control")
-                .description("For AI tools outside the browser."),
+                .description("Let AI apps outside the browser use it."),
             rows,
         )
         .into_any_element()
@@ -359,7 +360,7 @@ impl SettingsPage {
             };
             SettingRow::new(
                 "Claude API",
-                format!("By Anthropic. Your key is stored in {}.", kept_where()),
+                format!("Your API key is stored in {}.", kept_where()),
                 Button::new("chat-api-key-remove")
                     .label("Remove")
                     .size(ButtonSize::Sm)
@@ -384,7 +385,7 @@ impl SettingsPage {
             };
             SettingRow::new(
                 "Claude API",
-                "By Anthropic. Chat with your API key, billed to your API account.",
+                "Use Claude with your own Anthropic API key. Usage is billed to your API account.",
                 div()
                     .flex()
                     .items_center()
@@ -447,7 +448,7 @@ impl SettingsPage {
         let Some(current) = way_among(None, default, &ways) else {
             return SettingRow::new(
                 "Default agent",
-                "Install an agent or add an API key above.",
+                "Install an agent or add an API key above to choose one.",
                 div(),
             );
         };
@@ -476,15 +477,7 @@ impl SettingsPage {
                     on_intent(Intent::ChangeSettings(changed), window, cx);
                 }
             });
-        let description = match current {
-            Way::ApiKey => {
-                "New chats use the Anthropic API, billed to your API account.".to_string()
-            }
-            Way::Agent(kind) => format!(
-                "New chats use {}. What you send goes to its maker.",
-                kind.name()
-            ),
-        };
+        let description = "New chats start with this agent. You can switch agents in any chat.";
         SettingRow::new("Default agent", description, select)
     }
 
@@ -498,8 +491,8 @@ impl SettingsPage {
         });
         if prompts.is_empty() {
             return vec![SettingRow::new(
-                "None yet",
-                "Save a sent message with the bookmark under it.",
+                "No saved prompts",
+                "Save a message from a chat with the bookmark below it.",
                 div(),
             )];
         }
