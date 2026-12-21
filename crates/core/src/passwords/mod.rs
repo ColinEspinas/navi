@@ -137,6 +137,13 @@ impl Filled {
             .map(|(_, entry)| entry)
     }
 
+    /// The login last filled on a page at `origin`: who signs in there with
+    /// a password alone, or changes it, is most likely that one.
+    pub fn last_on(&self, origin: &LoginOrigin) -> Option<&manager::Entry> {
+        let mut filled = self.filled.iter().rev().map(|(_, entry)| entry);
+        filled.find(|entry| entry.matching(origin) != origin::Match::None)
+    }
+
     /// Forgets the logins of `manager`: it was turned off, or locked.
     pub fn forget(&mut self, manager: manager::ManagerId) {
         self.filled.retain(|(_, entry)| entry.manager != manager);

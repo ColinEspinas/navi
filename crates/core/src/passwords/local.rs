@@ -57,6 +57,53 @@ impl Login {
     }
 }
 
+/// How many days a password made and not saved with a login is kept.
+pub const DRAFT_DAYS: u64 = 30;
+const DAY: u64 = 24 * 60 * 60;
+
+/// A password made for a form that was not sent yet, as the file keeps it.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+struct KeptDraft {
+    id: String,
+    origin: LoginOrigin,
+    #[serde(default)]
+    username: String,
+    password: Secret,
+    made: u64,
+}
+
+impl KeptDraft {
+    fn shown(&self) -> Draft {
+        Draft {
+            id: self.id.clone(),
+            origin: self.origin.clone(),
+            username: self.username.clone(),
+            made: self.made,
+        }
+    }
+}
+
+/// A password made for a form that was not sent yet, without the password:
+/// see [`Local::keep_draft`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Draft {
+    pub id: String,
+    pub origin: LoginOrigin,
+    /// The name typed in the form by then, if any.
+    pub username: String,
+    /// When it was made, in seconds since 1970.
+    pub made: u64,
+}
+
+/// Now, in seconds since 1970.
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
 /// What the file keeps.
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
@@ -65,6 +112,8 @@ struct Kept {
     /// The origins older versions were told never to offer saving on: kept
     /// as they were.
     never_saved: Vec<LoginOrigin>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    drafts: Vec<KeptDraft>,
 }
 
 /// The logins kept on this device.
@@ -186,6 +235,74 @@ impl Local {
             return Err(problem);
         }
         Ok(kept.logins[at].entry())
+    }
+
+    /// Keeps `password`, made for a form of a page at `origin` that was not
+    /// sent yet, with the name typed there by then. Made again for the same
+    /// draft (`replacing`), it takes its place. The draft goes once let go
+    /// ([`Local::forget_draft`]), or after [`DRAFT_DAYS`] days.
+    pub fn keep_draft(
+        &self,
+        replacing: Option<&str>,
+        origin: &LoginOrigin,
+        username: &str,
+        password: &Secret,
+    ) -> Result<Draft, Problem> {
+        if password.is_empty() {
+            return Err(Problem::Refused("Enter a password.".into()));
+        }
+        let draft = KeptDraft {
+            id: replacing.map_or_else(new_id, str::to_string),
+            origin: origin.clone(),
+            username: username.trim().to_string(),
+            password: password.clone(),
+            made: now(),
+        };
+        let shown = draft.shown();
+        self.change_drafts(|drafts| {
+            drafts.retain(|other| {
+                other.id != draft.id
+                    && draft.made.saturating_sub(other.made) < DRAFT_DAYS * DAY
+                    && (other.origin != draft.origin || other.password != draft.password)
+            });
+            drafts.push(draft);
+        })?;
+        Ok(shown)
+    }
+
+    /// The passwords made and not saved with a login, the latest first.
+    pub fn drafts(&self) -> Vec<Draft> {
+        let now = now();
+        let kept = self.kept();
+        kept.drafts
+            .iter()
+            .rev()
+            .filter(|draft| now.saturating_sub(draft.made) < DRAFT_DAYS * DAY)
+            .map(KeptDraft::shown)
+            .collect()
+    }
+
+    /// The password of the draft `id`.
+    pub fn draft_password(&self, id: &str) -> Option<Secret> {
+        let kept = self.kept();
+        let draft = kept.drafts.iter().find(|draft| draft.id == id)?;
+        Some(draft.password.clone())
+    }
+
+    /// Lets the draft `id` go.
+    pub fn forget_draft(&self, id: &str) -> Result<(), Problem> {
+        self.change_drafts(|drafts| drafts.retain(|draft| draft.id != id))
+    }
+
+    fn change_drafts(&self, change: impl FnOnce(&mut Vec<KeptDraft>)) -> Result<(), Problem> {
+        let mut kept = self.kept();
+        let before = kept.drafts.clone();
+        change(&mut kept.drafts);
+        if let Err(problem) = self.write(&kept) {
+            kept.drafts = before;
+            return Err(problem);
+        }
+        Ok(())
     }
 
     /// Whether `entry` has a key of one-time codes.
@@ -558,5 +675,33 @@ mod tests {
             .find(|entry| entry.username == "ada")
             .expect("ada");
         assert!(other.has_one_time(&ada));
+    }
+
+    #[test]
+    fn a_password_made_for_a_form_is_kept_until_it_is_let_go() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let path = folder.path().join(FILE);
+        let keeper = MemoryKeeper::default();
+        let origin = LoginOrigin::of("https://example.com").expect("an origin");
+        let (local, _) = Local::open(&path, &keeper);
+        let draft = local
+            .keep_draft(None, &origin, " ada ", &Secret::new("one"))
+            .expect("kept");
+        assert_eq!(draft.username, "ada");
+        let again = local
+            .keep_draft(Some(&draft.id), &origin, "ada", &Secret::new("two"))
+            .expect("kept again");
+        assert_eq!(again.id, draft.id);
+        assert!(
+            local.list().expect("a list").is_empty(),
+            "it is no login yet"
+        );
+
+        let (local, _) = Local::open(&path, &keeper);
+        assert_eq!(local.drafts(), vec![again]);
+        assert_eq!(local.draft_password(&draft.id), Some(Secret::new("two")));
+        local.forget_draft(&draft.id).expect("let go");
+        let (local, _) = Local::open(&path, &keeper);
+        assert!(local.drafts().is_empty());
     }
 }
