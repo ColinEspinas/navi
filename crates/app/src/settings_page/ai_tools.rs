@@ -55,6 +55,9 @@ impl AiTools {
     }
 }
 
+/// Where Anthropic gives API keys.
+const API_KEYS: &str = "https://platform.claude.com/settings/keys";
+
 /// The longest a saved prompt is shown in its row, in characters.
 const PROMPT_SHOWN: usize = 120;
 
@@ -65,21 +68,15 @@ impl SettingsPage {
             card(
                 Group::new()
                     .title("Agents")
-                    .description("Install one in a click, then sign in once."),
+                    .description("Install one, then sign in."),
                 self.agent_rows(),
             )
             .into_any_element(),
-            card(
-                Group::new()
-                    .title("Chat")
-                    .description("Your own coding agent, or an API key."),
-                self.chat_rows(window, cx),
-            )
-            .into_any_element(),
+            card(Group::new().title("Chat"), self.chat_rows(window, cx)).into_any_element(),
             card(
                 Group::new()
                     .title("Saved prompts")
-                    .description("Type / in the chat to send one again."),
+                    .description("Type / in the chat to use one."),
                 self.saved_prompts(window, cx),
             )
             .into_any_element(),
@@ -121,7 +118,7 @@ impl SettingsPage {
                 let (status, controls, problem): (String, Vec<Button>, Option<String>) = match setup
                 {
                     AgentSetup::Installed(version) => (
-                        format!("Installed by the browser, version {version}."),
+                        format!("Version {version}."),
                         sign_in
                             .into_iter()
                             .chain([intent("remove", "Remove", None, Intent::RemoveAgent(kind))
@@ -130,7 +127,7 @@ impl SettingsPage {
                         None,
                     ),
                     AgentSetup::Found => (
-                        "Installed on this computer.".to_string(),
+                        "Installed.".to_string(),
                         sign_in.into_iter().collect(),
                         None,
                     ),
@@ -151,7 +148,7 @@ impl SettingsPage {
                         if *unpacking {
                             "Unpacking…".to_string()
                         } else {
-                            format!("Downloading… {} MB", received / 1_000_000)
+                            format!("Downloading, {} MB…", received / 1_000_000)
                         },
                         vec![
                             intent(
@@ -177,7 +174,11 @@ impl SettingsPage {
                 };
                 SettingRow::new(
                     kind.name(),
-                    format!("{} {status}", kind.maker()),
+                    [kind.maker(), status.as_str()]
+                        .into_iter()
+                        .filter(|part| !part.is_empty())
+                        .collect::<Vec<_>>()
+                        .join(" "),
                     div()
                         .flex()
                         .items_center()
@@ -219,7 +220,7 @@ impl SettingsPage {
         let mut rows = vec![
             SettingRow::new(
                 "Allow AI tools to control the browser",
-                "Coding agents, Claude Desktop and other MCP clients can open tabs, read pages, click and type. Each asks you first. Private tabs stay out of reach.",
+                "Agents and MCP clients can open tabs, read pages, click and type. Each asks you first. Private tabs stay out of reach.",
                 switch,
             )
             .problem(self.ai_tools.problem.clone().filter(|_| on)),
@@ -272,7 +273,7 @@ impl SettingsPage {
             let name = client.to_string();
             rows.push(SettingRow::new(
                 crate::agent::display_name(client),
-                "Allowed. It doesn't ask again.",
+                "Allowed.",
                 Button::new(gpui::ElementId::Name(format!("forget-ai-{client}").into()))
                     .label("Forget")
                     .size(ButtonSize::Sm)
@@ -287,7 +288,7 @@ impl SettingsPage {
         card(
             Group::new()
                 .title("Browser control")
-                .description("For AI tools outside the browser. Off unless you turn it on."),
+                .description("For AI tools outside the browser."),
             rows,
         )
         .into_any_element()
@@ -315,7 +316,7 @@ impl SettingsPage {
         };
         rows.push(SettingRow::new(
             "Use an API key instead",
-            "The chat runs on your coding agent when one is installed. With a key, messages and the pages you share go straight to Anthropic, billed to your API account.",
+            "New chats use the Anthropic API, billed to your API account.",
             switch,
         ));
         let key_row = if kept {
@@ -332,7 +333,7 @@ impl SettingsPage {
             };
             SettingRow::new(
                 "API key",
-                format!("Saved in {}. It never goes in your profile.", kept_where()),
+                format!("Stored in {}.", kept_where()),
                 Button::new("chat-api-key-remove")
                     .label("Remove")
                     .size(ButtonSize::Sm)
@@ -357,10 +358,7 @@ impl SettingsPage {
             };
             SettingRow::new(
                 "API key",
-                format!(
-                    "From the Claude Console. Saved in {}, never in your profile.",
-                    kept_where()
-                ),
+                format!("Stored in {}.", kept_where()),
                 div()
                     .flex()
                     .items_center()
@@ -376,7 +374,19 @@ impl SettingsPage {
                             .size(ButtonSize::Sm)
                             .shape(Shape::Rounded)
                             .on_click(save),
-                    ),
+                    )
+                    .child({
+                        let on_intent = self.on_intent.clone();
+                        Button::new("chat-api-key-get")
+                            .label("Get a key")
+                            .icon(IconName::ArrowSquareOut)
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::Sm)
+                            .shape(Shape::Rounded)
+                            .on_click(move |_, window, cx| {
+                                on_intent(Intent::OpenInNewTab(API_KEYS.to_string()), window, cx);
+                            })
+                    }),
             )
             .tall()
         };
@@ -399,11 +409,7 @@ impl SettingsPage {
                         .map(|(id, _)| id.to_string());
                     on_intent(Intent::ChangeSettings(changed), window, cx);
                 });
-            rows.push(SettingRow::new(
-                "Model",
-                "The model the chat uses with your API key.",
-                select,
-            ));
+            rows.push(SettingRow::new("Model", "Used with your API key.", select));
         }
         rows
     }
@@ -451,11 +457,11 @@ impl SettingsPage {
         };
         let description = match running {
             Some(kind) if installed(kind) => format!(
-                "New chats run {}, signed in as you. A chat's header picks another for that chat. Messages and the pages you share go to its maker.",
+                "New chats use {}. What you send goes to its maker.",
                 kind.name()
             ),
             Some(kind) => kind.setup_steps().to_string(),
-            None => "None is installed. Install one above.".to_string(),
+            None => "Install an agent above.".to_string(),
         };
         SettingRow::new(
             "Default agent",
@@ -479,7 +485,7 @@ impl SettingsPage {
         if prompts.is_empty() {
             return vec![SettingRow::new(
                 "None yet",
-                "Save a message you sent in the chat with the bookmark under it.",
+                "Save a sent message with the bookmark under it.",
                 div(),
             )];
         }

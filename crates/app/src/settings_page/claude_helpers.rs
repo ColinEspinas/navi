@@ -37,12 +37,12 @@ impl SettingsPage {
         // Turned on with no way to a model, they do nothing: the card says
         // so where the switches are.
         let problem = (any_on && way.is_none()).then(|| match choice {
-            Some(HELPERS_WITH_KEY) => "Add an API key in the Chat card above.".to_string(),
+            Some(HELPERS_WITH_KEY) => "Add an API key in Chat above.".to_string(),
             Some(id) => AgentKind::of(id).map_or_else(
-                || "Install a coding agent or add an API key above.".to_string(),
+                || "Install an agent or add an API key above.".to_string(),
                 |kind| kind.setup_steps().to_string(),
             ),
-            None => "Install a coding agent or add an API key above.".to_string(),
+            None => "Install an agent or add an API key above.".to_string(),
         });
         let automatic = match model::way(None, key_kept, installed) {
             Some(Way::Agent(kind)) => format!("Automatic ({})", kind.name()),
@@ -89,19 +89,17 @@ impl SettingsPage {
         // best, and the key starts no program.
         let asks = match way {
             Some(Way::Agent(kind)) => format!(
-                "Each question goes to {}, signed in as you, with no tool. A quick one works best: the API key, on Claude Haiku, answers fastest.",
+                "Questions go to {}, with no tools. Pick a fast one: an API key with Claude Haiku is fastest.",
                 kind.name()
             ),
-            Some(Way::ApiKey) => {
-                "Each question goes to Claude Haiku with your API key, the quickest way.".to_string()
-            }
-            None => "Apart from the chat's. A quick one works best: the API key, on Claude Haiku, answers fastest.".to_string(),
+            Some(Way::ApiKey) => "Questions go to Claude Haiku, the fastest.".to_string(),
+            None => "Pick a fast one: an API key with Claude Haiku is fastest.".to_string(),
         };
         let rows = vec![
             SettingRow::new("Agent", asks, select),
             SettingRow::new(
                 "Tidy tab titles",
-                "Gives tabs with long titles a short name. Sends their titles and sites.",
+                "Shortens long tab titles. Sends titles and sites.",
                 switch(
                     "helper-tab-titles",
                     helpers.tidy_tab_titles,
@@ -113,7 +111,7 @@ impl SettingsPage {
             .problem(problem),
             SettingRow::new(
                 "Tidy download names",
-                "Offers a clear name for files like IMG_2381.pdf. Sends the file name and its page's title and site.",
+                "Suggests clear names for files like IMG_2381.pdf. Sends the file name, page title and site.",
                 switch(
                     "helper-download-names",
                     helpers.name_downloads,
@@ -124,7 +122,7 @@ impl SettingsPage {
             ),
             SettingRow::new(
                 "Summarize links",
-                "Adds Summarize to peeks. Sends the peeked page's text when you press it.",
+                "Adds Summarize to peeks. Sends the page text when you press it.",
                 switch(
                     "helper-summaries",
                     helpers.summarize_links,

@@ -430,7 +430,7 @@ fn an_agent_no_one_signed_in_to_says_how_to_sign_in() {
         said(&events),
         vec![Said::Ended {
             failed: true,
-            text: "Cursor isn't signed in. Run `cursor-agent login` in a terminal and sign in, then send your message again.".into(),
+            text: "Cursor isn't signed in. Sign in, then try again.".into(),
             cost_usd: None
         }]
     );

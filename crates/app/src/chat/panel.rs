@@ -818,6 +818,9 @@ impl Chat {
                     self.problem = Some(why);
                 }
             }
+            // The chat ended the session itself: what its program said last
+            // is let be.
+            Heard::Ended(_) if self.session.is_none() => return,
             Heard::Ended(errors) => {
                 let name = self
                     .session
@@ -1900,7 +1903,7 @@ impl Chat {
         EmptyState::new("Set up an agent")
             .size(EmptyStateSize::Block)
             .icon(IconName::DownloadSimple)
-            .hint("Install Claude, Cursor or another coding agent in Settings, or add an Anthropic API key. The chat uses your own plan.")
+            .hint("Install one in Settings, or add an API key.")
             .action(
                 Button::new("chat-open-settings")
                     .label("Open settings")

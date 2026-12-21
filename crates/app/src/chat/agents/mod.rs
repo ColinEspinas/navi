@@ -164,9 +164,9 @@ impl AgentKind {
     /// Who makes it, in a few words.
     pub fn maker(self) -> &'static str {
         match self {
-            AgentKind::ClaudeCode => "Claude Code, by Anthropic.",
+            AgentKind::ClaudeCode => "By Anthropic.",
             AgentKind::Gemini => "By Google.",
-            AgentKind::Cursor => "Cursor's agent.",
+            AgentKind::Cursor => "By Cursor.",
             AgentKind::OpenCode => "Open source.",
             AgentKind::Codex => "By OpenAI.",
         }
@@ -176,15 +176,15 @@ impl AgentKind {
     pub fn install_note(self) -> &'static str {
         match self {
             // The registry has them as npm packages alone.
-            AgentKind::Gemini | AgentKind::Codex => "Installs with npm, which needs Node.js.",
-            _ => "Installs in one click.",
+            AgentKind::Gemini | AgentKind::Codex => "Needs Node.js.",
+            _ => "",
         }
     }
 
     /// What the user does to set it up, in a sentence.
     pub fn setup_steps(self) -> String {
         format!(
-            "{} isn't installed. Install it in Settings, under Agents, then sign in.",
+            "{} isn't installed. Install it in Settings, under Agents.",
             self.name()
         )
     }
@@ -203,10 +203,14 @@ impl AgentKind {
             AgentKind::OpenCode => "opencode auth login",
             AgentKind::Codex => "codex login",
         };
-        format!(
-            "{} isn't signed in. Run `{line}` in a terminal and sign in, then send your message again.",
-            self.name()
-        )
+        if self.signs_in() {
+            format!("{} isn't signed in. Sign in, then try again.", self.name())
+        } else {
+            format!(
+                "{} isn't signed in. Run `{line}` in a terminal, then try again.",
+                self.name()
+            )
+        }
     }
 
     /// How its program at `program` is run for a chat set up as `setup`.
