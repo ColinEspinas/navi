@@ -372,6 +372,21 @@ mod mac {
                         let key = NSString::from_str(&key);
                         let _: () = msg_send![&*item, setKeyEquivalent: &*key];
                         let _: () = msg_send![&*item, setKeyEquivalentModifierMask: flags];
+                        // As the keymap has them: macOS 12 moves a key to
+                        // the one in its place on a US keyboard otherwise,
+                        // and on a French one `⌘[` would show as `⌘^`,
+                        // keys that the settings and the tooltips do not
+                        // show.
+                        let localizes: bool = msg_send![
+                            &*item,
+                            respondsToSelector: sel!(setAllowsAutomaticKeyEquivalentLocalization:)
+                        ];
+                        if localizes {
+                            let _: () = msg_send![
+                                &*item,
+                                setAllowsAutomaticKeyEquivalentLocalization: false
+                            ];
+                        }
                     }
                     // NSControlStateValueOn: the system's check mark.
                     if entry.chosen {
