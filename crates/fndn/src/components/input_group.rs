@@ -3,14 +3,14 @@
 //! and the text field inside it draws only the text.
 
 use crate::{
-    ActiveTheme as _, Elevated as _, Icon, IconName, TextField, elevation,
+    ActiveTheme as _, Elevated as _, Icon, IconName, TextField, elevation, focus,
     motion::{self, mix},
     tokens,
 };
 use gpui::{
-    AnyElement, App, BoxShadow, ElementId, Entity, Focusable as _, InteractiveElement as _,
-    IntoElement, ParentElement as _, RenderOnce, StatefulInteractiveElement as _, Styled as _,
-    Window, div, point, prelude::FluentBuilder as _, px,
+    AnyElement, App, ElementId, Entity, Focusable as _, InteractiveElement as _, IntoElement,
+    ParentElement as _, RenderOnce, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use std::sync::Arc;
 
@@ -77,7 +77,7 @@ impl RenderOnce for InputGroup {
         let (fill, shadow) = if focused {
             (
                 colors.surface,
-                focus_ring(colors.accent, colors.accent_tint),
+                focus::field_ring(colors.accent, colors.accent_tint),
             )
         } else {
             (
@@ -119,19 +119,8 @@ impl RenderOnce for InputGroup {
             .when_some(self.end, |group, button| {
                 group.child(div().flex().flex_none().items_center().child(button))
             })
+            // Reached with Tab out of sight, the area that scrolls around
+            // it brings it into view, as it does a control's ring.
+            .when(focused, |group| group.relative().child(focus::noted()))
     }
-}
-
-/// The ring of a focused or open control: a line of the accent, on top, and
-/// a tint of it 4px wide around it, as fndn's control writes it
-/// (`0 0 0 1px accent, 0 0 0 4px accent-tint`).
-pub fn focus_ring(accent: gpui::Rgba, tint: gpui::Rgba) -> Vec<BoxShadow> {
-    let ring = |color: gpui::Rgba, spread: f32| BoxShadow {
-        color: color.into(),
-        offset: point(px(0.), px(0.)),
-        blur_radius: px(0.),
-        spread_radius: px(spread),
-        inset: false,
-    };
-    vec![ring(accent, 1.), ring(tint, 4.)]
 }

@@ -28,7 +28,7 @@ use crate::space_bar::{self, Trigger, color_of, icon_label, icon_of};
 use browser_core::{SpaceColor, SpaceIcon, SpaceId};
 use fndn::{
     ActiveTheme as _, Button, ButtonSize, ButtonVariant, Field, InputGroup, Popover, Shape, Switch,
-    SwitchSize, TextField, Tooltip,
+    SwitchSize, TextField, Tooltip, focus,
     motion::{self, Timing},
     tokens,
 };
@@ -53,9 +53,6 @@ const SWATCH: f32 = 24.;
 const RING: f32 = 20.;
 const RING_LINE: f32 = 2.;
 const DOT: f32 = 12.;
-/// fndn's focus ring: a line of the accent this wide, this far out.
-const FOCUS_LINE: f32 = 2.;
-const FOCUS_OUT: f32 = 2.;
 /// What the name field keeps round the button at its start: an xs button
 /// in a 32px field.
 const LEAD_INSET: f32 = 4.;
@@ -507,7 +504,6 @@ impl SpacePopover {
                     .border(px(1.5))
                     .border_color(palette.line_strong),
             };
-            let focus_out = px(-(FOCUS_OUT + FOCUS_LINE) + (SWATCH - RING) / 2.);
             div()
                 .id(("space-popover-color", at))
                 .relative()
@@ -528,6 +524,7 @@ impl SpacePopover {
                 }))
                 .child(
                     div()
+                        .relative()
                         .flex()
                         .items_center()
                         .justify_center()
@@ -535,21 +532,12 @@ impl SpacePopover {
                         .rounded_full()
                         .border(px(RING_LINE))
                         .border_color(ring)
-                        .child(dot),
+                        .child(dot)
+                        // fndn's focus ring, round the ring of the colour.
+                        .when(chosen && stop == Stop::Colors, |ring| {
+                            ring.child(focus::bordered_ring(RING / 2., RING_LINE, palette.accent))
+                        }),
                 )
-                .when(chosen && stop == Stop::Colors, |swatch| {
-                    swatch.child(
-                        div()
-                            .absolute()
-                            .top(focus_out)
-                            .bottom(focus_out)
-                            .left(focus_out)
-                            .right(focus_out)
-                            .rounded_full()
-                            .border(px(FOCUS_LINE))
-                            .border_color(palette.accent),
-                    )
-                })
         });
         // The dots start under the icon of the name: their middles line up.
         div()
@@ -568,6 +556,7 @@ impl SpacePopover {
         let switch = Switch::new("space-popover-separate", self.separate)
             .size(SwitchSize::Sm)
             .tab_stop(false)
+            .focused(stop == Stop::Separate)
             .on_change(move |on, _, cx| {
                 card.update(cx, |card, cx| {
                     card.separate = on;
@@ -576,24 +565,7 @@ impl SpacePopover {
                 })
                 .ok();
             });
-        // The focus ring of fndn's controls, round the track.
-        let focus_out = px(-(FOCUS_OUT + FOCUS_LINE));
-        let switch = div().relative().flex().flex_none().child(switch).when(
-            stop == Stop::Separate,
-            |switch| {
-                switch.child(
-                    div()
-                        .absolute()
-                        .top(focus_out)
-                        .bottom(focus_out)
-                        .left(focus_out)
-                        .right(focus_out)
-                        .rounded_full()
-                        .border(px(FOCUS_LINE))
-                        .border_color(palette.accent),
-                )
-            },
-        );
+        let switch = div().flex().flex_none().child(switch);
         let separate = div()
             .flex()
             .items_center()
