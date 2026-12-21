@@ -477,7 +477,9 @@ fn popup_of(host: HostWindow) -> Option<Retained<AnyObject>> {
         unsafe {
             // Kept here: closing it is not letting go of it.
             let _: () = msg_send![&*window, setReleasedWhenClosed: false];
-            let _: () = msg_send![&*window, setHasShadow: true];
+            // The popover the shell draws round it has the edge and the
+            // shadow: AppKit's would be a dark edge over that light one.
+            let _: () = msg_send![&*window, setHasShadow: false];
             // Clear where its rounded corners leave nothing.
             let _: () = msg_send![&*window, setOpaque: false];
             let clear: *mut AnyObject = msg_send![class!(NSColor), clearColor];
