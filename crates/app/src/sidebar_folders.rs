@@ -6,8 +6,8 @@
 //! follow the sidebars of Arc and Ardia: a folder's row is a heading, its
 //! glyph a folder, closed or open, the one fading into the other over
 //! `duration.base`, then its name in the first ink, and at the row's end,
-//! where a pinned tab's pin stands, a small caret that turns down as it
-//! opens. What it holds stands a level, 16px,
+//! where a pinned tab's pin stands, a caret as large as the pin that turns
+//! down as it opens. What it holds stands a level, 16px,
 //! further in, with no line down it. What it holds comes and goes as one wipe
 //! through its rows ([`fndn::motion::as_one`]), each uncovered where it
 //! stays. A row that changes folder or depth travels to its place and its
@@ -61,6 +61,9 @@ pub const LEVEL: f32 = tokens::SPACE_4;
 pub enum FolderAsk {
     /// Open the folder or the group, or close it.
     Toggle(FolderId),
+    /// Open the card that names it and gives it its mark: its glyph was
+    /// clicked.
+    Edit(FolderId),
     /// Open the menu of the folder or the group, at this place of the
     /// window.
     Menu(FolderId, Point<Pixels>),
@@ -77,6 +80,9 @@ pub enum FolderAsk {
     /// Name the folder being renamed as its field says, or leave its name
     /// as it was.
     Renamed(bool),
+    /// Tab, or Shift-Tab when true, went from the name being changed into
+    /// the folder's card, which is open.
+    ToCard(bool),
 }
 
 /// A folder, or a group, as its row shows it.
@@ -100,6 +106,8 @@ pub struct FolderFace {
     pub under_menu: bool,
     /// Its row has the keys of the sidebar.
     pub keyed: bool,
+    /// Its card is open, under its glyph.
+    pub editing: bool,
     /// What the pages of the tabs it holds say is unread, all together.
     pub unread: Option<UnreadMark>,
 }
@@ -175,6 +183,8 @@ pub struct Outline {
     pub renaming: Option<(FolderId, Entity<TextField>)>,
     /// The folder or group whose row has the keys of the sidebar.
     pub keyed: Option<FolderId>,
+    /// The folder or group whose card is open.
+    pub editing: Option<FolderId>,
     /// What the pages of the tabs each folder holds say is unread.
     pub unread: HashMap<FolderId, UnreadMark>,
 }
@@ -230,6 +240,7 @@ impl Outline {
                         .map(|(_, field)| field.clone()),
                     under_menu,
                     keyed: self.keyed == Some(folder.id()),
+                    editing: self.editing == Some(folder.id()),
                     unread: self.unread.get(&folder.id()).copied(),
                 })),
             }
@@ -628,8 +639,8 @@ pub fn indent(level: f32, fold: Fold) -> f32 {
 
 /// A folder's row, or a group's: a heading. Its glyph, a folder open or
 /// closed, in the hue of a group, then its name in the first ink and a
-/// small caret right after it, which turns down as it opens; or the field
-/// that changes its name. A click opens or closes it.
+/// caret at the row's end, which turns down as it opens; or the field that
+/// changes its name. A click opens or closes it.
 pub fn folder_row(
     folder: Present<FolderFace>,
     level: f32,
@@ -668,6 +679,24 @@ pub fn folder_row(
     // see [`onto_wash`].
     let shown = onto_shown(key("folder-onto"), onto, window, cx);
     let glyph = folder_glyph(open, folder.icon, folder.color, cx);
+    // The glyph is a button of its own, which opens the folder's card: the
+    // rest of the row opens or closes the folder. In the rail the row is
+    // little more than its glyph, and stays a whole.
+    let (on_glyph, on_glyph_hover) = motion::hover(key("folder-glyph-hover"), window, cx);
+    let button = (folder.renaming.is_none() || folder.editing) && !leaving && fold.copy() == 1.;
+    let glyph = match button {
+        true => glyph_button(
+            glyph,
+            id,
+            folder.editing,
+            (on_glyph, on_glyph_hover),
+            on_intent.clone(),
+            cx,
+        ),
+        false => glyph,
+    };
+    // A press on the glyph is the button's: the row is not pressed with it.
+    let pressed_with_row = !(button && on_glyph > 0.);
     let renaming = folder.renaming.clone().filter(|_| fold.copy() > 0.);
     // Closed, it says what its tabs have unread, as a live folder does;
     // open, its tabs say it.
@@ -681,7 +710,9 @@ pub fn folder_row(
                 .child(crate::tab_face::unread_end(mark, cx))
         });
     let row = row(key("folder"), glyph, SharedString::default(), fold)
-        .active(|row| row.bg(colors.hover_2))
+        .when(pressed_with_row, |row| {
+            row.active(|row| row.bg(colors.hover_2))
+        })
         .map(|row| match &renaming {
             Some(field) => row.child(renaming_field(field.clone(), fold)),
             None => row.child(heading(folder.name.clone(), fold, cx)),
@@ -691,7 +722,8 @@ pub fn folder_row(
             row.child(crate::sidebar_keys::ring(ROW_RADIUS, cx))
         })
         .children(unread)
-        .when(renaming.is_none(), |row| {
+        // Renamed with its card open, it keeps its caret.
+        .when(renaming.is_none() || folder.editing, |row| {
             row.child(caret_end(turn, fold, cx))
         });
     let row = match renaming {
@@ -702,6 +734,7 @@ pub fn folder_row(
         Some(_) => {
             let ask = on_intent.clone();
             let away = on_intent.clone();
+            let editing = folder.editing;
             row.cursor_text()
                 .on_key_down(
                     move |event, window, cx| match event.keystroke.key.as_str() {
@@ -713,11 +746,21 @@ pub fn folder_row(
                             cx.stop_propagation();
                             ask(Intent::Folder(FolderAsk::Renamed(false)), window, cx)
                         }
+                        // With its card open, Tab goes on to it.
+                        "tab" if editing && !event.keystroke.modifiers.control => {
+                            cx.stop_propagation();
+                            let back = event.keystroke.modifiers.shift;
+                            ask(Intent::Folder(FolderAsk::ToCard(back)), window, cx)
+                        }
                         _ => {}
                     },
                 )
-                .on_mouse_down_out(move |_, window, cx| {
-                    away(Intent::Folder(FolderAsk::Renamed(true)), window, cx)
+                // With its card open, a press outside closes the card, which
+                // then keeps the name: one in the card is not outside.
+                .when(!editing, |row| {
+                    row.on_mouse_down_out(move |_, window, cx| {
+                        away(Intent::Folder(FolderAsk::Renamed(true)), window, cx)
+                    })
                 })
         }
         // Its name is on the row: no tooltip says it again.
@@ -736,10 +779,64 @@ pub fn folder_row(
             })
         }),
     };
-    // The card that edits the folder stands by its row.
+    // A press on the row is not outside the folder's card.
     crate::space_bar::noted(
         div().pl(px(indent(level, fold))).child(row),
-        crate::space_bar::Trigger::Folder(id),
+        crate::space_bar::Trigger::FolderRow(id),
+    )
+    .into_any_element()
+}
+
+/// The room round a folder's glyph that its button fills under the pointer:
+/// that of an xs control, as the caret's at the row's end.
+const GLYPH_BUTTON: f32 = crate::tab_face::UNREAD_END;
+
+/// A folder's glyph as a button of its own, which opens its card, `hovered`
+/// of the way under the pointer. It stands round the glyph, which does not
+/// move, with the corners of a row: hover-2 under the pointer, a step past
+/// the row's own hover, and the strong line pressed, as a secondary
+/// button's hover. While the card is open, `editing`, it keeps the hover-2
+/// of an open ghost button, and a click on it closes the card: a press on
+/// the row is not outside the card. The card stands under it.
+fn glyph_button(
+    glyph: AnyElement,
+    folder: FolderId,
+    editing: bool,
+    (hovered, on_hover): (f32, impl Fn(&bool, &mut Window, &mut App) + 'static),
+    on_intent: IntentHandler,
+    cx: &mut App,
+) -> AnyElement {
+    let colors = cx.theme().colors();
+    let out = (GLYPH_BUTTON - GLYPH) / 2.;
+    let button = div()
+        .id(gpui::ElementId::NamedInteger(
+            "folder-glyph".into(),
+            folder.as_u64(),
+        ))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(GLYPH_BUTTON))
+        .m(px(-out))
+        .rounded(px(ROW_RADIUS))
+        .cursor_pointer()
+        .bg(match editing {
+            true => colors.hover_2,
+            false => faded(colors.hover_2, hovered),
+        })
+        .active(|button| button.bg(colors.line_strong))
+        .on_hover(on_hover)
+        .child(glyph)
+        .on_click(move |_: &ClickEvent, window, cx| {
+            // The row under it would take the click as its own.
+            cx.stop_propagation();
+            on_intent(Intent::Folder(FolderAsk::Edit(folder)), window, cx)
+        });
+    // The card stands by the button: its bounds are noted as drawn.
+    crate::space_bar::noted(
+        div().flex_none().child(button),
+        crate::space_bar::Trigger::Folder(folder),
     )
     .into_any_element()
 }
@@ -781,8 +878,9 @@ pub fn caret_end(turn: f32, fold: Fold, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// The caret at a folder's row's end.
-const CARET: f32 = 10.;
+/// The caret at a folder's row's end: as the icons of the xs buttons at
+/// the ends of rows, a pin's or a close button's, are.
+const CARET: f32 = 14.;
 
 /// A folder's glyph, `open` from 0, closed, to 1, open: the icon the user
 /// gave it, or fndn's folder, the closed one fading into the open one; in
@@ -898,6 +996,7 @@ mod tests {
             renaming: None,
             under_menu: false,
             keyed: false,
+            editing: false,
             unread: None,
         })
     }

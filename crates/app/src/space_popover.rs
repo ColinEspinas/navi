@@ -1,8 +1,6 @@
 //! The card that names a space and gives it its mark: for a new space,
 //! before it is made, and for a space there is, to change it: the space
-//! shown, or the one whose mark's menu asked for it. A folder or a group
-//! of the sidebar has the same card, by its row, but for what a space
-//! keeps apart.
+//! shown, or the one whose mark's menu asked for it.
 //!
 //! It is fndn's popover, standing by the button that opened it: the button
 //! that makes a space, or the space's own mark. The command bar opens it
@@ -27,7 +25,7 @@
 //! room for it.
 
 use crate::space_bar::{self, Trigger, color_of, icon_label, icon_of};
-use browser_core::{FolderId, SpaceColor, SpaceIcon, SpaceId};
+use browser_core::{SpaceColor, SpaceIcon, SpaceId};
 use fndn::{
     ActiveTheme as _, Button, ButtonSize, ButtonVariant, Field, InputGroup, Popover, Shape, Switch,
     SwitchSize, TextField, Tooltip, focus,
@@ -66,9 +64,6 @@ pub enum Editing {
     New,
     /// This space, to rename and mark anew.
     Space(SpaceId),
-    /// This folder or group of the sidebar, to rename and mark anew: a
-    /// space's card without what a space keeps apart.
-    Folder(FolderId),
 }
 
 /// What a space keeps apart from the others, as the card shows it.
@@ -124,16 +119,6 @@ enum Stop {
 }
 
 impl Stop {
-    /// Where Tab goes from here, or Shift-Tab when `back`, in the card of
-    /// a folder, which has no switch nor sites: past them.
-    fn next_in(self, back: bool, folder: bool) -> Stop {
-        let mut next = self.next(back);
-        while folder && matches!(next, Stop::Separate | Stop::Sites) {
-            next = next.next(back);
-        }
-        next
-    }
-
     /// Where Tab goes from here, or Shift-Tab when `back`: through the card
     /// as it reads, from the icon and the name to the button, and round.
     fn next(self, back: bool) -> Stop {
@@ -150,7 +135,7 @@ impl Stop {
 
 /// The place of the next icon of the grid from `at`, a key having gone
 /// that way: across a row and on to the next, or up and down a column.
-fn step_in_grid(at: usize, key: &str, count: usize) -> usize {
+pub(crate) fn step_in_grid(at: usize, key: &str, count: usize) -> usize {
     let last = count.saturating_sub(1);
     match key {
         "left" => at.saturating_sub(1),
@@ -166,13 +151,13 @@ fn step_in_grid(at: usize, key: &str, count: usize) -> usize {
 }
 
 /// The colours in their row: none first, then the palette.
-fn colors() -> impl Iterator<Item = Option<SpaceColor>> {
+pub(crate) fn colors() -> impl Iterator<Item = Option<SpaceColor>> {
     std::iter::once(None).chain(SpaceColor::ALL.into_iter().map(Some))
 }
 
 /// The colour a key chooses from `color` in the row, round from one end to
 /// the other, as a group of radio buttons does.
-fn step_in_colors(color: Option<SpaceColor>, key: &str) -> Option<SpaceColor> {
+pub(crate) fn step_in_colors(color: Option<SpaceColor>, key: &str) -> Option<SpaceColor> {
     let all: Vec<_> = colors().collect();
     let at = all.iter().position(|each| *each == color).unwrap_or(0);
     let count = all.len();
@@ -184,6 +169,75 @@ fn step_in_colors(color: Option<SpaceColor>, key: &str) -> Option<SpaceColor> {
         _ => at,
     };
     all[to]
+}
+
+/// A colour of the row of colours, `color` or none, as a dot in the room of
+/// an xs control: ringed in its colour when `chosen`, and in the accent's
+/// focus ring when `keyed`. The card of a space has them, and so does that
+/// of a folder.
+pub(crate) fn swatch(
+    id: (&'static str, usize),
+    color: Option<SpaceColor>,
+    chosen: bool,
+    keyed: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> gpui::AnyElement {
+    let palette = cx.theme().colors();
+    // The hover fades, as a ghost button's does.
+    let (hovered, on_hover) = motion::hover((id.0, id.1 + 1000), window, cx);
+    let hue: Option<Rgba> = color.map(|color| color_of(color, cx.theme()));
+    let label: SharedString = color.map_or("No colour", SpaceColor::label).into();
+    let ring = if chosen {
+        hue.unwrap_or(palette.ink_2)
+    } else {
+        Rgba {
+            a: 0.,
+            ..palette.ink
+        }
+    };
+    // No colour is a dot left empty.
+    let dot = match hue {
+        Some(hue) => div().size(px(DOT)).rounded_full().bg(hue),
+        None => div()
+            .size(px(DOT))
+            .rounded_full()
+            .border(px(1.5))
+            .border_color(palette.line_strong),
+    };
+    div()
+        .id(id)
+        .relative()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(SWATCH))
+        .rounded_full()
+        .cursor_pointer()
+        .bg(motion::faded(palette.hover, hovered))
+        .on_hover(on_hover)
+        .active(|swatch| swatch.bg(palette.hover_2))
+        .tooltip(move |_, cx| Tooltip::build(label.clone(), None, cx))
+        .on_click(on_click)
+        .child(
+            div()
+                .relative()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(RING))
+                .rounded_full()
+                .border(px(RING_LINE))
+                .border_color(ring)
+                .child(dot)
+                // fndn's focus ring, round the ring of the colour.
+                .when(keyed, |ring| {
+                    ring.child(focus::bordered_ring(RING / 2., RING_LINE, palette.accent))
+                }),
+        )
+        .into_any_element()
 }
 
 pub struct SpacePopover {
@@ -395,10 +449,7 @@ impl SpacePopover {
                 cx.notify();
             }
             (_, "escape") => self.close(false, cx),
-            (_, "tab") if !modifiers.control => {
-                let folder = matches!(self.last, Editing::Folder(_));
-                self.go(stop.next_in(modifiers.shift, folder), window, cx)
-            }
+            (_, "tab") if !modifiers.control => self.go(stop.next(modifiers.shift), window, cx),
             (Stop::Icon, "enter" | "space" | "down") if plain => {
                 self.toggle_icons(true, window, cx)
             }
@@ -498,65 +549,25 @@ impl SpacePopover {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let palette = cx.theme().colors();
-        let dots = colors().enumerate().map(|(at, color)| {
-            // The hover fades, as a ghost button's does.
-            let (hovered, on_hover) = motion::hover(("space-popover-color-hover", at), window, cx);
-            let chosen = color == self.color;
-            let hue: Option<Rgba> = color.map(|color| color_of(color, cx.theme()));
-            let label: SharedString = color.map_or("No colour", SpaceColor::label).into();
-            let ring = if chosen {
-                hue.unwrap_or(palette.ink_2)
-            } else {
-                Rgba {
-                    a: 0.,
-                    ..palette.ink
-                }
-            };
-            // No colour is a dot left empty.
-            let dot = match hue {
-                Some(hue) => div().size(px(DOT)).rounded_full().bg(hue),
-                None => div()
-                    .size(px(DOT))
-                    .rounded_full()
-                    .border(px(1.5))
-                    .border_color(palette.line_strong),
-            };
-            div()
-                .id(("space-popover-color", at))
-                .relative()
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .size(px(SWATCH))
-                .rounded_full()
-                .cursor_pointer()
-                .bg(motion::faded(palette.hover, hovered))
-                .on_hover(on_hover)
-                .active(|swatch| swatch.bg(palette.hover_2))
-                .tooltip(move |_, cx| Tooltip::build(label.clone(), None, cx))
-                .on_click(cx.listener(move |card, _: &ClickEvent, _, cx| {
+        let dots: Vec<_> = colors()
+            .enumerate()
+            .map(|(at, color)| {
+                let chosen = color == self.color;
+                let pick = cx.listener(move |card, _: &ClickEvent, _, cx| {
                     card.color = color;
                     cx.notify();
-                }))
-                .child(
-                    div()
-                        .relative()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .size(px(RING))
-                        .rounded_full()
-                        .border(px(RING_LINE))
-                        .border_color(ring)
-                        .child(dot)
-                        // fndn's focus ring, round the ring of the colour.
-                        .when(chosen && stop == Stop::Colors, |ring| {
-                            ring.child(focus::bordered_ring(RING / 2., RING_LINE, palette.accent))
-                        }),
+                });
+                swatch(
+                    ("space-popover-color", at),
+                    color,
+                    chosen,
+                    chosen && stop == Stop::Colors,
+                    pick,
+                    window,
+                    cx,
                 )
-        });
+            })
+            .collect();
         // The dots start under the icon of the name: their middles line up.
         div()
             .flex()
@@ -695,7 +706,7 @@ impl Render for SpacePopover {
             .lead(self.mark_button(stop, cx));
         let action = match self.last {
             Editing::New => "Create",
-            Editing::Space(_) | Editing::Folder(_) => "Save",
+            Editing::Space(_) => "Save",
         };
         let save = Button::new("space-popover-save")
             .label(action)
@@ -734,9 +745,7 @@ impl Render for SpacePopover {
             .child(field)
             .children(after)
             .child(colors)
-            .when(!matches!(self.last, Editing::Folder(_)), |card| {
-                card.child(self.apart(stop, cx))
-            })
+            .child(self.apart(stop, cx))
             .child(footer);
         div().child(
             Popover::new("space-popover-surface", open)
@@ -782,19 +791,6 @@ mod tests {
         // Out of the grid, forward to the name, back to its button.
         assert_eq!(Stop::Icons.next(false), Stop::Name);
         assert_eq!(Stop::Icons.next(true), Stop::Icon);
-    }
-
-    #[test]
-    fn a_folder_s_card_has_no_switch_nor_sites_to_tab_to() {
-        let mut stop = Stop::Icon;
-        let mut seen = Vec::new();
-        for _ in 0..4 {
-            seen.push(stop);
-            stop = stop.next_in(false, true);
-        }
-        assert_eq!(seen, [Stop::Icon, Stop::Name, Stop::Colors, Stop::Save]);
-        assert_eq!(stop, Stop::Icon);
-        assert_eq!(Stop::Save.next_in(true, true), Stop::Colors);
     }
 
     #[test]

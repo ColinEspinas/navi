@@ -197,9 +197,12 @@ pub enum Trigger {
     /// The mark of this space: in the row, or alone at the start of the tab
     /// strip for the space shown.
     Space(SpaceId),
-    /// The row of this folder or group in the sidebar, whose card is the
-    /// same: see [`crate::space_popover`].
+    /// The glyph of this folder or group in the sidebar, which opens its
+    /// card: see [`crate::folder_card`].
     Folder(browser_core::FolderId),
+    /// The whole row of this folder or group: a press on it is not outside
+    /// its card.
+    FolderRow(browser_core::FolderId),
 }
 
 /// Where the triggers of each window are drawn: in the frame being drawn,

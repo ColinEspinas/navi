@@ -100,7 +100,7 @@ pub(crate) const GLYPH: f32 = 16.;
 /// The close button of a tab's row: the smallest of fndn's buttons.
 const CLOSE: f32 = 24.;
 /// The room between the icon, the title and the buttons of a row.
-const ITEM_GAP: f32 = 6.;
+pub(crate) const ITEM_GAP: f32 = 6.;
 /// The pin of a pinned tab's row, which stands where a close button would:
 /// as large as that button's glyph.
 const PIN: f32 = 14.;

@@ -41,6 +41,7 @@ mod failed_page;
 mod favorites_grid;
 mod feed_fetch;
 mod find_bar;
+mod folder_card;
 mod helpers;
 mod history_page;
 mod installed;

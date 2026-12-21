@@ -25,7 +25,7 @@ use crate::{
     space_swipe::{self, Landing},
 };
 use browser_core::{
-    Command, SpaceIcon, SpaceId, StorageId, TabId,
+    Command, SpaceId, StorageId, TabId,
     pages::{self, PageStorage},
 };
 use fndn::AlertDialog;
@@ -234,40 +234,6 @@ impl Shell {
         });
     }
 
-    /// Opens the card that names and marks `folder`, a folder or a group,
-    /// by its row: a space's card, without what a space keeps apart.
-    pub(super) fn edit_folder(&mut self, folder: browser_core::FolderId, cx: &mut Context<Self>) {
-        let Some((name, icon, color)) = self.session.folder(folder).map(|folder| {
-            (
-                folder.name().to_string(),
-                folder.icon().unwrap_or(SpaceIcon::Folder),
-                folder.color(),
-            )
-        }) else {
-            return;
-        };
-        // The sidebar is where the row is: a folded one opens.
-        self.sidebar_folded = false;
-        let unnamed = match self.session.is_group(folder) {
-            true => browser_core::NEW_GROUP,
-            false => browser_core::NEW_FOLDER,
-        };
-        self.spaces.naming = true;
-        let triggers = vec![Trigger::Folder(folder)];
-        self.spaces.card.update(cx, |card, cx| {
-            card.open(
-                Editing::Folder(folder),
-                &name,
-                unnamed,
-                icon,
-                color,
-                Apart::default(),
-                triggers,
-                cx,
-            )
-        });
-    }
-
     /// Deletes `space`, closing its tabs: the user is asked first when it
     /// has some, or sign-ins of its own. The last space stays.
     fn delete_space(&mut self, id: SpaceId, cx: &mut Context<Self>) {
@@ -317,14 +283,6 @@ impl Shell {
                     self.session.rename_space(space, &chosen.name);
                     self.session.mark_space(space, chosen.icon, chosen.color);
                     space
-                }
-                // A folder's own glyph is the folder, which opens and
-                // closes: chosen, it is no icon of the user's.
-                Editing::Folder(folder) => {
-                    self.session.rename_folder(folder, &chosen.name);
-                    let icon = (chosen.icon != SpaceIcon::Folder).then_some(chosen.icon);
-                    self.session.mark_folder(folder, icon, chosen.color);
-                    return self.settle(window, cx);
                 }
             };
             self.keep_apart(space, &chosen.apart, cx);

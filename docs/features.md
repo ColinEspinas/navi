@@ -95,7 +95,7 @@ version see the [README](../README.md); for how it is built, see
   in an open folder; past the last pinned row it goes out of every folder,
   last. A folder's row is a heading, as in Arc and Ardia: its glyph a
   folder, closed or open, its name in the first ink and, at the row's end
-  where a pinned tab's pin stands, a small caret. A click opens or closes a
+  where a pinned tab's pin stands, a caret as large as the pin. A click opens or closes a
   folder: its glyph opens or closes, its caret turns down or back, and its
   tabs come and go as tabs open and close. Closed, its row ends with what
   its tabs have unread. A folder stays open or closed across starts. Its
@@ -104,15 +104,24 @@ version see the [README](../README.md); for how it is built, see
   keys that go to the next tab, but the tab in view, which stays listed
   under it. In the sidebar each level is 16px further in, with no line down
   it; in the rail the levels close up. Its name is changed where it stands,
-  the field in its place. "Edit folder…" in its menu opens the card a space
-  has, by its row, but for what a space keeps apart: its name, an icon of
-  the fourteen a space can have, which stands for the folder glyph, and a
-  colour of the eight, which tints it, or none. The pointer on a folder, its
-  row or its tabs, shows it whole: they are one card in fndn's inset, a
-  shade lighter than the sidebar, with the corners of a card. In the rail,
-  each folder at the top is such a card with the tabs it lists, the only
-  mark there of what it holds; the card comes as the sidebar folds. Folders
-  cannot be dragged yet.
+  the field in its place. Its glyph is a button of its own, a 24px box round
+  it that the pointer fills a step past the row's hover, and a press
+  further, the row not pressed with it: a click on it, or "Edit folder…" in
+  its menu, opens its card 2px under it, and the button stays pressed while
+  the card is open, a second click on it closing it. A click on the rest of
+  the row opens or closes the folder at once; in the rail the glyph is the
+  row. With the card open its name is changed in its row, as Rename does,
+  and the card holds the folder glyph or one of the icons a space can have
+  in its place, and a colour of the eight, which tints it, or none, all in
+  view; Tab goes from the name to them and back, and a click on one leaves
+  the keys in the name, typing going on. Each choice shows on the row as it
+  is made: Enter or a press outside the card and the row keeps them, Escape
+  puts back what was, name and all. The pointer on a folder, its row or its
+  tabs, shows it whole: they are one card in fndn's inset, a shade lighter
+  than the sidebar, with the corners of a card. In the rail, each folder at
+  the top is such a card with the tabs it lists, the only mark there of what
+  it holds; the card comes as the sidebar folds. Folders cannot be dragged
+  yet.
 - How folders and groups move: a folder or a group opens as one wipe down
   through what it holds, each row uncovered where it stays, and closes as
   the same wipe back up (200ms, fndn's ease-out-strong); its glyph turns
@@ -141,7 +150,8 @@ version see the [README](../README.md); for how it is built, see
 - Groups: the tabs that are not pinned can be put in named groups, which are
   their folders: a group's row is a folder's heading, and opens, closes and
   is renamed as a folder is. A group has no colour of its own: as a folder,
-  "Edit group…" in its menu gives it an icon and a colour, which stay when
+  its card, from a click on its glyph or "Edit group…" in its menu,
+  gives it an icon and a colour, which stay when
   it is pinned. A group holds tabs only. It is made with "Move to" → "New
   group" in a tab's menu (and the command "New group with tab", which has no
   key), where the tab stands; with "Group 3 tabs" in the menu of tabs picked

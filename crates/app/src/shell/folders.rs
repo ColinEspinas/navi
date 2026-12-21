@@ -16,6 +16,7 @@
 use super::{About, Menu, Shell};
 use crate::{
     context_menu::{Action, Item},
+    folder_card::{FolderCard, FolderCardEvent, Stop},
     sidebar_folders::{FolderAsk, Outline},
     sidebar_keys::{self, Spot},
     tab_face::{TabFace, UnreadMark},
@@ -55,11 +56,24 @@ pub(super) struct FolderQuestions {
     /// The live folders: the card that makes or changes one, and what
     /// keeps them filled.
     pub(super) live: super::live_folders::LiveFolders,
+    /// The card that names a folder or a group and gives it its mark.
+    card: Entity<FolderCard>,
+    /// The folder that card is open for: it, or the name of the folder in
+    /// its row, has the keys.
+    editing: Option<FolderId>,
+    /// The keys are in that card, and not in the name.
+    in_card: bool,
 }
 
 impl FolderQuestions {
     pub(super) fn new(window: &mut Window, cx: &mut Context<Shell>) -> Self {
+        let card = cx.new(FolderCard::new);
+        cx.subscribe_in(&card, window, |shell, _, event, window, cx| {
+            shell.on_folder_card(event, window, cx)
+        })
+        .detach();
         Self {
+            card,
             name: cx.new(|cx| TextField::new(window, cx)),
             renaming: None,
             naming: None,
@@ -68,6 +82,8 @@ impl FolderQuestions {
             deleting: None,
             deleting_words: (String::new(), String::new()),
             live: super::live_folders::LiveFolders::new(window, cx),
+            editing: None,
+            in_card: false,
         }
     }
 
@@ -76,6 +92,7 @@ impl FolderQuestions {
     pub(super) fn is_open(&self) -> bool {
         self.renaming.is_some()
             || self.naming.is_some()
+            || self.editing.is_some()
             || self.deleting.is_some()
             || self.live.is_open()
     }
@@ -87,6 +104,13 @@ impl FolderQuestions {
 
     /// Gives the keys to the question that is up.
     pub(super) fn take_keys(&self, window: &mut Window, cx: &mut App) {
+        if self.editing.is_some() && self.in_card {
+            let focus = self.card.read(cx).keys();
+            if !focus.is_focused(window) {
+                window.focus(&focus, cx);
+            }
+            return;
+        }
         // The question of a deletion takes them itself as it opens.
         if self.renaming.is_some() || self.naming.is_some() {
             let focus = self.name.focus_handle(cx);
@@ -166,6 +190,7 @@ impl Shell {
                 .renaming
                 .map(|folder| (folder, self.folders.name.clone())),
             keyed: None,
+            editing: self.folders.editing,
             unread: HashMap::new(),
         }
     }
@@ -213,13 +238,8 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         match asked {
-            FolderAsk::Toggle(folder) => {
-                let open = self
-                    .session
-                    .folder(folder)
-                    .is_some_and(|folder| folder.is_open());
-                self.session.open_folder(folder, !open);
-            }
+            FolderAsk::Toggle(folder) => self.toggle_folder(folder),
+            FolderAsk::Edit(folder) => self.edit_folder(folder, cx),
             FolderAsk::Menu(folder, at) => {
                 // Asked for with the keys on the folder's row, which they
                 // stay on.
@@ -258,6 +278,21 @@ impl Shell {
                         self.rename_folder(folder, cx);
                     }
                 }
+            }
+            // The name was changed with the card open: the card closes
+            // with it, keeping all or putting all back.
+            FolderAsk::Renamed(keep) if self.folders.editing.is_some() => {
+                self.folders
+                    .card
+                    .update(cx, |card, cx| card.close(keep, cx));
+                return;
+            }
+            FolderAsk::ToCard(back) => {
+                self.folders.in_card = true;
+                self.folders
+                    .card
+                    .update(cx, |card, cx| card.enter(Stop::from_name(back), cx));
+                self.folders.take_keys(window, cx);
             }
             FolderAsk::Renamed(keep) => {
                 if let Some(folder) = self.folders.renaming.take()
@@ -314,6 +349,96 @@ impl Shell {
             _ => {}
         }
         self.settle(window, cx);
+    }
+
+    /// Opens `folder` if it is closed, and closes it if it is open.
+    fn toggle_folder(&mut self, folder: FolderId) {
+        let open = self
+            .session
+            .folder(folder)
+            .is_some_and(|folder| folder.is_open());
+        self.session.open_folder(folder, !open);
+    }
+
+    /// Opens the card that gives `folder`, a folder or a group, its mark,
+    /// under its row, and has its name changed in the row; or closes it,
+    /// keeping all, when it is open for it.
+    pub(super) fn edit_folder(&mut self, folder: FolderId, cx: &mut Context<Self>) {
+        if self.folders.editing == Some(folder) {
+            self.folders
+                .card
+                .update(cx, |card, cx| card.close(true, cx));
+            return;
+        }
+        // Open for another, that one keeps what the card and its row show,
+        // now: the card's word that it closed comes after this.
+        if let Some(other) = self.folders.editing.take() {
+            self.keep_name_of(other, cx);
+            self.folders
+                .card
+                .update(cx, |card, cx| card.close(true, cx));
+        }
+        let Some(mark) = self
+            .session
+            .folder(folder)
+            .map(|folder| (folder.icon(), folder.color()))
+        else {
+            return;
+        };
+        self.rename_folder(folder, cx);
+        self.folders.editing = Some(folder);
+        self.folders.in_card = false;
+        self.folders
+            .card
+            .update(cx, |card, cx| card.open(folder, mark, cx));
+    }
+
+    /// Does what the card of a folder asks: the mark it shows, as it is
+    /// chosen; the name it was given, or the mark put back, as it closes.
+    fn on_folder_card(
+        &mut self,
+        event: &FolderCardEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            FolderCardEvent::Marked(folder, icon, color) => {
+                self.session.mark_folder(*folder, *icon, *color);
+                cx.notify();
+            }
+            // Closed as it opened for another folder: that one was seen to.
+            FolderCardEvent::Closed { folder, .. } if self.folders.editing != Some(*folder) => {}
+            FolderCardEvent::Closed { folder, keep, had } => {
+                self.folders.editing = None;
+                self.folders.in_card = false;
+                // The name in the row goes with the card.
+                match keep {
+                    true => self.keep_name_of(*folder, cx),
+                    false => {
+                        self.folders.renaming = None;
+                    }
+                }
+                if !*keep {
+                    self.session.mark_folder(*folder, had.0, had.1);
+                }
+                self.settle(window, cx);
+            }
+            FolderCardEvent::ToName => {
+                self.folders.in_card = false;
+                self.folders.take_keys(window, cx);
+                cx.notify();
+            }
+        }
+    }
+
+    /// Gives `folder` the name its row's field has, if it is being renamed,
+    /// and ends the renaming.
+    fn keep_name_of(&mut self, folder: FolderId, cx: &mut Context<Self>) {
+        if self.folders.renaming == Some(folder) {
+            self.folders.renaming = None;
+            let name = self.folders.name.read(cx).text().to_string();
+            self.session.rename_folder(folder, &name);
+        }
     }
 
     /// Has the user change the name of `folder`, in its row.
@@ -385,6 +510,7 @@ impl Shell {
         div()
             .child(self.deleting_folder_dialog(cx))
             .child(self.live_folder_card(cx))
+            .child(self.folders.card.clone())
     }
 
     /// Whether the folder being renamed or asked about is gone.
