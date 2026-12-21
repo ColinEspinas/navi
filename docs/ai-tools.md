@@ -68,8 +68,13 @@ agent and links to the key's setting. See
 why.
 
 **Default agent**, in **Settings → Agents → Chat**, picks the agent a new
-chat runs, and the menu in a chat's header picks another for that chat
-alone. Each window's chat keeps its own. The agents: Claude Code, Gemini CLI, Cursor, opencode or Codex. **Automatic**
+chat runs. In the chat, the menus in the field pick the agent of that chat
+(among those set up, and the API key when one is saved), its model and its
+effort. The model and effort are remembered for each agent. The header
+lists the window's chats: **New chat** starts another and keeps the one
+before running, and the menu switches between them or closes one. When an
+agent isn't signed in, **Sign in** opens its sign-in in a terminal window.
+The agents: Claude (Claude Code), Gemini CLI, Cursor, opencode or Codex. **Automatic**
 runs the first one installed, Claude Code first. A chosen agent that isn't
 installed is never replaced by another: the row and the panel say how to
 install it and sign in. Every agent is spoken to through the Agent Client

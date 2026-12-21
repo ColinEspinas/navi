@@ -190,21 +190,40 @@ someone can sign in.
 
 - **Settings → Agents** gathers the chat, its saved prompts, the helpers
   and the browser's control by outside tools, all once in **General**.
-- **Settings → Agents → Chat → Chat agent** lists every agent known,
+- **Settings → Agents → Chat → Default agent** lists every agent known,
   marked "(not installed)" when it isn't found. **Automatic** is the
-  default: Claude Code first, then the others in the table's order.
+  default: Claude first, then the others in the table's order.
   Someone who has Claude Code sees no change.
 - A chosen agent that isn't installed is never replaced by another. Its
   data goes where the user said, or nowhere. The row, and the chat's empty
   state, give that agent's setup steps (install it, then sign in once in a
   terminal) and an **Install** link to its page.
-- **Default agent**, in the settings, is the agent a new chat runs. The
-  chat's header names the agent ("Claude Code", "Cursor") in a menu that
-  picks another for that chat alone, not the default: it takes over at its
-  next conversation, or at once when none has started. Each window's chat
-  keeps its own, so two windows can chat with two agents. Its questions name it too ("Cursor asks to use a
-  tool"). With the API key it says
-  "Claude".
+- **The chat knows only what is set up**: the agents installed, and the
+  API key when one is kept. Setting up (installing, the key) is the
+  settings' job; a chat with nothing set up says so and opens them.
+  Claude Code is called **Claude** in the chat and the settings.
+- **Default agent**, in the settings, is the way a new chat goes. A menu
+  in the chat's field picks another for that chat alone. Beside it, the
+  **model** and the **effort** the agent offers through ACP's session
+  config options (categories `model` and `thought_level`, set with
+  `session/set_config_option`), or, with the key, the models and the
+  efforts of the Messages API. What the user picks is remembered for that
+  agent (`chat_options`) and given to its next session. So that the
+  choices are there before the first message, the agent starts as the
+  chat opens; nothing is sent to it until the user writes.
+- **Several chats a window.** The header names the chat shown, in a menu
+  of the window's chats (each with its agent, and "working" while it
+  answers) that switches to another or closes it. **New chat** starts
+  another and keeps the one before running. Picking another agent in a
+  chat that has begun starts a new chat with it.
+- **Sign in** sits beside a failure that says an agent isn't signed in.
+  The chat declares ACP's `auth.terminal`, reads the terminal sign-ins the
+  agent offers in `authMethods` (Claude's adapter offers `--cli auth login
+  --claudeai`), and runs the first in a terminal window of the system's (a
+  `.command` file on macOS, which needs no permission to drive the
+  terminal). An agent that offers none gets the one its makers document
+  (`cursor-agent login`, `opencode auth login`). Its questions name the
+  agent too ("Cursor asks to use a tool").
 - **Claude Code needs its adapter.** Someone who chats through Claude Code
   today installs `claude-agent-acp` once (`npm install -g
   @agentclientprotocol/claude-agent-acp`, or the release archive). Until
