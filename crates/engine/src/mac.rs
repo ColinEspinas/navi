@@ -79,22 +79,25 @@ const RTLD_LAZY: std::ffi::c_int = 1;
 const RTLD_NOLOAD: std::ffi::c_int = 0x10;
 
 /// A function of CEF's library, loaded already, by `name`: null when the
-/// library has none of that name, as a CEF of an older Navi.
+/// library has none of that name, as a CEF of an older Navi. In the
+/// application as in its helpers.
 pub(crate) fn cef_function(name: &std::ffi::CStr) -> *mut c_void {
-    let Ok(framework) = frameworks(false).map(|folder| folder.join(FRAMEWORK)) else {
-        return std::ptr::null_mut();
-    };
-    let Ok(path) = CString::new(framework.as_os_str().as_bytes()) else {
-        return std::ptr::null_mut();
-    };
-    // SAFETY: a path that ends with a zero; NOLOAD only finds the library
-    // the process loaded at its start, and keeps it loaded.
-    let handle = unsafe { dlopen(path.as_ptr(), RTLD_LAZY | RTLD_NOLOAD) };
-    if handle.is_null() {
-        return std::ptr::null_mut();
+    for helper in [false, true] {
+        let Ok(framework) = frameworks(helper).map(|folder| folder.join(FRAMEWORK)) else {
+            continue;
+        };
+        let Ok(path) = CString::new(framework.as_os_str().as_bytes()) else {
+            continue;
+        };
+        // SAFETY: a path that ends with a zero; NOLOAD only finds the
+        // library the process loaded at its start, and keeps it loaded.
+        let handle = unsafe { dlopen(path.as_ptr(), RTLD_LAZY | RTLD_NOLOAD) };
+        if !handle.is_null() {
+            // SAFETY: a library loaded, and a name that ends with a zero.
+            return unsafe { dlsym(handle, name.as_ptr()) };
+        }
     }
-    // SAFETY: a library loaded, and a name that ends with a zero.
-    unsafe { dlsym(handle, name.as_ptr()) }
+    std::ptr::null_mut()
 }
 
 /// Puts this helper process in Chromium's sandbox, for what the process is
