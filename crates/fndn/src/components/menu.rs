@@ -39,6 +39,7 @@
 //! highlighted, and Escape closes the menu. [`menu_key`] says what a key
 //! does, for a menu whose keys its caller holds.
 
+use crate::layer::layer;
 use crate::{
     ActiveTheme as _, Button, Elevated as _, GlideList, Glyph, Icon, IconName, Kbd, KbdVariant,
     OptionRow, elevation,
@@ -48,7 +49,7 @@ use crate::{
 use gpui::{
     Anchor, AnyElement, App, Bounds, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
     KeyDownEvent, ParentElement as _, Pixels, RenderOnce, SharedString, Styled as _, Window,
-    anchored, canvas, deferred, div, point, prelude::FluentBuilder as _, px, relative,
+    anchored, canvas, div, point, prelude::FluentBuilder as _, px, relative,
 };
 use std::{rc::Rc, sync::Arc};
 
@@ -459,7 +460,7 @@ impl RenderOnce for MenuPanel {
                         .child(
                             // Over everything, where the window has room;
                             // unseen the first time, until it was measured.
-                            deferred(
+                            layer(
                                 anchored().position(origin.unwrap_or_default()).child(
                                     div()
                                         .relative()
@@ -749,7 +750,7 @@ impl RenderOnce for Menu {
             // Drawn after everything else, so over it, and kept inside the
             // window: a menu near the bottom edge opens upward.
             let shift = px(GAP) - motion::popup_shift(shown, cx);
-            deferred(
+            layer(
                 anchored()
                     .when(above, |panel| panel.anchor(Anchor::BottomLeft))
                     .snap_to_window_with_margin(px(8.))

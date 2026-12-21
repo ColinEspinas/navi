@@ -12,6 +12,7 @@ mod components;
 mod elevated;
 pub mod focus;
 mod icon;
+pub mod layer;
 pub mod motion;
 mod theme;
 

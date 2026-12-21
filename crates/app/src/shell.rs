@@ -109,6 +109,7 @@ use engine::{
     FetchError, FetchId, HostWindow, Leaving, LoadFailure, MediaControl, PageEvent, PageId,
     Permission, PermissionAnswer, PermissionRequestId, Pointed, SignInRequestId, Stoppage, Zoom,
 };
+use fndn::layer::layer;
 use fndn::{
     ActiveTheme as _, AlertDialog, TextEdit, TextField, TextFieldMenu,
     motion::{self, Timing},
@@ -118,8 +119,8 @@ use gpui::SharedString;
 use gpui::{
     AnyElement, App, AppContext as _, ClipboardItem, Context, DragMoveEvent, Entity, FocusHandle,
     Focusable as _, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels,
-    Point, Render, Styled as _, Window, WindowHandle, anchored, deferred, div,
-    prelude::FluentBuilder as _, px,
+    Point, Render, Styled as _, Window, WindowHandle, anchored, div, prelude::FluentBuilder as _,
+    px,
 };
 use sleeping::Sleeping;
 use std::{
@@ -6424,7 +6425,7 @@ impl Render for Shell {
                         .sub_menu(self.menu.as_ref().and_then(|menu| menu.sub));
                         // While it is open nothing else is under the pointer:
                         // no row lights up behind it and no tooltip comes.
-                        deferred(
+                        layer(
                             div()
                                 .absolute()
                                 .inset_0()

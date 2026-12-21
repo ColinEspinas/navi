@@ -66,11 +66,12 @@ use fndn::{
 };
 use std::{collections::HashMap, rc::Rc};
 
+use fndn::layer::layer;
 use gpui::{
     AnyElement, App, AppContext as _, Axis, ClickEvent, ElementId, EmptyView, Entity, FocusHandle,
     FontWeight, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels,
     Point, RenderOnce, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, Window, anchored, deferred, div, point, prelude::FluentBuilder as _, px,
+    Styled as _, Window, anchored, div, point, prelude::FluentBuilder as _, px,
 };
 
 /// The widths of the sidebar: open as it comes, the least and the most the
@@ -1215,7 +1216,7 @@ fn edge(
     let hint =
         (hinted > 0. && !resizing).then(|| {
             let at = window.mouse_position();
-            deferred(anchored().position(at).snap_to_window().child(
+            layer(anchored().position(at).snap_to_window().child(
                 div().opacity(hinted).child(Tooltip::build(
                     "Double-click to reset width",
                     None,

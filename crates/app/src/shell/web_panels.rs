@@ -959,12 +959,8 @@ impl Shell {
     /// The strip itself: the notes' button, then the panels', then the one
     /// that adds a panel.
     ///
-    /// The focus ring of a button reaches past it, and what is drawn after
-    /// the strip with a fill of its own (the gutter at the window's edge, a
-    /// sidebar on the right) would cover it: the strip holds that room
-    /// itself, under its buttons. At the window's edge it is the gutter,
-    /// which the window then leaves out; beside a sidebar, the ring's own
-    /// room, inside the strip's width.
+    /// At the window's edge the strip holds the gutter after it, under its
+    /// buttons, which the window then leaves out.
     fn panel_strip(
         &self,
         notes: Option<AnyElement>,
@@ -976,7 +972,7 @@ impl Shell {
         let (width, after) = if ends_window {
             (STRIP + GUTTER, GUTTER)
         } else {
-            (STRIP, fndn::focus::RING_REACH)
+            (STRIP, 0.)
         };
         div()
             .track_focus(&self.strip_focus)
