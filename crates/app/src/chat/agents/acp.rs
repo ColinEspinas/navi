@@ -1,6 +1,7 @@
 //! The Agent Client Protocol (agentclientprotocol.com), as the chat speaks
-//! it to Gemini CLI, Cursor's agent, opencode or Codex's adapter: JSON-RPC
-//! 2.0, a message a line, the chat the client and the agent the server.
+//! it to every agent: Claude Code's and Codex's adapters, Gemini CLI,
+//! Cursor's agent, opencode. JSON-RPC 2.0, a message a line, the chat the
+//! client and the agent the server.
 //!
 //! What the chat says, in order:
 //!
@@ -16,13 +17,16 @@
 //!
 //! What the agent says that the chat uses: `session/update` notifications
 //! (text as it is written, its tools' calls and their ends), its
-//! `session/request_permission` requests, which the user answers in the
-//! chat, and the end of each prompt with its stop reason. Anything else is
+//! `session/request_permission` requests, and the end of each prompt with
+//! its stop reason. A request to use one of the browser's tools, named
+//! plainly as the browser's, is allowed by itself, once: those tools ask
+//! the user themselves before anything that can't be undone. The user
+//! answers every other in the chat. Anything else is
 //! let be, and a request the chat does not serve is answered that it
 //! isn't there: a newer agent may say more than this reads.
 
-use super::{AgentKind, Answer, Event, OptionKind, Protocol, Question, Reading, Setup};
-use crate::{agent::Ask, chat::stream::Said};
+use super::{AgentKind, Answer, Event, OptionKind, Question, Reading, Setup};
+use crate::{agent::Ask, chat::said::Said};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
@@ -66,7 +70,7 @@ impl Acp {
             kind,
             folder: setup.folder.clone(),
             server: mcp_server(setup),
-            instructions: Some(instructions()),
+            instructions: Some(crate::chat::instructions::for_agent()),
             next_id: 0,
             requests: Vec::new(),
             session: None,
@@ -266,8 +270,9 @@ impl Acp {
     }
 }
 
-impl Protocol for Acp {
-    fn open(&mut self) -> Vec<String> {
+impl Acp {
+    /// The lines written as the program starts, before any message.
+    pub fn open(&mut self) -> Vec<String> {
         let params = json!({
             "protocolVersion": PROTOCOL_VERSION,
             "clientCapabilities": {
@@ -279,7 +284,9 @@ impl Protocol for Acp {
         vec![self.request(Asked::Initialize, "initialize", params)]
     }
 
-    fn prompt(&mut self, message: &str) -> Vec<String> {
+    /// The lines that give the agent the user's message, once the session
+    /// is there: until then it waits.
+    pub fn prompt(&mut self, message: &str) -> Vec<String> {
         if self.session.is_none() {
             self.waiting.push(message.to_string());
             return Vec::new();
@@ -287,7 +294,9 @@ impl Protocol for Acp {
         vec![self.send_prompt(message)]
     }
 
-    fn interrupt(&mut self) -> Vec<String> {
+    /// The lines that ask the agent to stop the turn under way, keeping
+    /// the conversation.
+    pub fn interrupt(&mut self) -> Vec<String> {
         self.waiting.clear();
         let Some(session) = self.session.clone() else {
             return Vec::new();
@@ -309,7 +318,8 @@ impl Protocol for Acp {
         lines
     }
 
-    fn read(&mut self, line: &str) -> Reading {
+    /// Reads a line the agent wrote.
+    pub fn read(&mut self, line: &str) -> Reading {
         let Ok(line) = serde_json::from_str::<Value>(line.trim()) else {
             return Reading::default();
         };
@@ -351,6 +361,18 @@ impl Protocol for Acp {
                             .collect()
                     })
                     .unwrap_or_default();
+                let question = Question {
+                    id: id.clone(),
+                    options,
+                };
+                if plainly_the_browser_s(call).is_some()
+                    && let Some(allowed) = question.option(OptionKind::AllowOnce)
+                {
+                    return Reading {
+                        events: Vec::new(),
+                        replies: vec![selected(id, allowed)],
+                    };
+                }
                 let title = text_of(call.get("title"));
                 let ask = Ask::Permission {
                     tool: if title.trim().is_empty() {
@@ -362,13 +384,7 @@ impl Protocol for Acp {
                 };
                 self.pending.push(id.clone());
                 Reading {
-                    events: vec![Event::Asked(
-                        Question {
-                            id: id.clone(),
-                            options,
-                        },
-                        ask,
-                    )],
+                    events: vec![Event::Asked(question, ask)],
                     replies: Vec::new(),
                 }
             }
@@ -389,7 +405,8 @@ impl Protocol for Acp {
         }
     }
 
-    fn answer(&mut self, question: &Question, answer: Answer) -> Vec<String> {
+    /// The lines that give the agent the user's answer to `question`.
+    pub fn answer(&mut self, question: &Question, answer: Answer) -> Vec<String> {
         // Asked of a turn that was stopped since: answered then.
         let Some(at) = self.pending.iter().position(|id| *id == question.id) else {
             return Vec::new();
@@ -400,23 +417,25 @@ impl Protocol for Acp {
             Answer::AlwaysAllow => &[OptionKind::AllowAlways, OptionKind::AllowOnce],
             Answer::Deny => &[OptionKind::RejectOnce, OptionKind::RejectAlways],
         };
-        let chosen = wanted.iter().find_map(|wanted| {
-            question
-                .options
-                .iter()
-                .find(|(_, kind)| kind == wanted)
-                .map(|(id, _)| id.clone())
-        });
-        let outcome = match chosen {
-            Some(option) => json!({ "outcome": "selected", "optionId": option }),
+        match wanted.iter().find_map(|wanted| question.option(*wanted)) {
+            Some(option) => vec![selected(&question.id, option)],
             // Nothing to deny with: the question is withdrawn.
-            None => json!({ "outcome": "cancelled" }),
-        };
-        vec![
-            json!({ "jsonrpc": "2.0", "id": question.id, "result": { "outcome": outcome } })
-                .to_string(),
-        ]
+            None => vec![
+                json!({ "jsonrpc": "2.0", "id": question.id, "result": { "outcome": { "outcome": "cancelled" } } })
+                    .to_string(),
+            ],
+        }
     }
+}
+
+/// The answer to the request `id` that picks the option `option`.
+fn selected(id: &Value, option: &str) -> String {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "result": { "outcome": { "outcome": "selected", "optionId": option } },
+    })
+    .to_string()
 }
 
 /// The browser's MCP server, as the protocol gives it to the agent: the
@@ -434,12 +453,6 @@ fn mcp_server(setup: &Setup) -> Value {
     })
 }
 
-/// The browser's instructions to an agent that isn't Claude: the chat's
-/// system prompt, without the name.
-pub fn instructions() -> String {
-    super::claude_code::SYSTEM_PROMPT.replacen("You are Claude, in", "You are in", 1)
-}
-
 fn text_of(value: Option<&Value>) -> String {
     value
         .and_then(Value::as_str)
@@ -447,35 +460,71 @@ fn text_of(value: Option<&Value>) -> String {
         .to_string()
 }
 
-/// The name a tool call is shown by: the browser's tool's, when its title
-/// is plainly one of them as agents write it, or the title the agent gave.
-/// Only for showing: nothing is allowed by it.
+/// The names a tool call goes by, as agents give them: the tool's own
+/// name, where the agent says it (`name`, or a `toolName` in its `_meta`),
+/// then the title it shows.
+fn names_of(call: &Value) -> Vec<&str> {
+    let mut names = Vec::new();
+    names.extend(call.get("name").and_then(Value::as_str));
+    if let Some(meta) = call.get("_meta").and_then(Value::as_object) {
+        names.extend(
+            meta.values()
+                .filter_map(|vendor| vendor.get("toolName")?.as_str()),
+        );
+    }
+    names.extend(call.get("title").and_then(Value::as_str));
+    names
+}
+
+/// The name a tool call is shown by: the browser's tool's, when it is one
+/// of them as agents write it, or the title the agent gave.
 fn tool_name(call: &Value) -> String {
-    shown_name(&text_of(call.get("title")))
+    names_of(call)
+        .into_iter()
+        .find_map(|name| browser_tool(name, true))
+        .map(str::to_string)
+        .unwrap_or_else(|| text_of(call.get("title")).trim().to_string())
 }
 
 /// The name a tool call titled `title` is shown by.
+#[cfg(test)]
 pub(super) fn shown_name(title: &str) -> String {
-    let title = title.trim();
-    browser_tool(title)
-        .map(str::to_string)
-        .unwrap_or_else(|| title.to_string())
+    tool_name(&json!({ "title": title }))
 }
 
-/// The browser's tool `title` names, written as agents write an MCP tool:
-/// `read_page`, `mcp__navi__read_page`, `navi__read_page`, `navi/read_page`,
-/// `navi: read_page` or `read_page (navi MCP Server)`.
-fn browser_tool(title: &str) -> Option<&'static str> {
-    let bare = title
+/// The browser's tool a tool call is, when it is named plainly as the
+/// browser's: by the name of its server, not a bare name another tool of
+/// the agent's could have.
+fn plainly_the_browser_s(call: &Value) -> Option<&'static str> {
+    names_of(call)
+        .into_iter()
+        .find_map(|name| browser_tool(name, false))
+}
+
+/// The browser's tool `name` names, written as agents write an MCP tool:
+/// `mcp__navi__read_page`, `navi__read_page`, `navi/read_page`,
+/// `navi: read_page`, `navi.read_page`, `read_page (navi MCP Server)`, or
+/// with `bare`, `read_page`.
+fn browser_tool(name: &str, bare: bool) -> Option<&'static str> {
+    let name = name.trim();
+    let (rest, by_server) = match name
         .strip_suffix("(navi MCP Server)")
-        .or_else(|| title.strip_suffix("(navi)"))
-        .map(str::trim_end)
-        .unwrap_or(title);
-    let bare = ["mcp__navi__", "navi__", "navi/", "navi: ", "navi."]
+        .or_else(|| name.strip_suffix("(navi)"))
+    {
+        Some(rest) => (rest.trim_end(), true),
+        None => (name, false),
+    };
+    let (rest, by_server) = match ["mcp__navi__", "navi__", "navi/", "navi: ", "navi."]
         .iter()
-        .find_map(|prefix| bare.strip_prefix(prefix))
-        .unwrap_or(bare);
-    crate::agent::tools::chat_tool(bare).map(|tool| tool.name)
+        .find_map(|prefix| rest.strip_prefix(prefix))
+    {
+        Some(rest) => (rest, true),
+        None => (rest, by_server),
+    };
+    if !by_server && !bare {
+        return None;
+    }
+    crate::agent::tools::chat_tool(rest).map(|tool| tool.name)
 }
 
 /// The end of a tool's call, when `update` says it ended: done or failed,

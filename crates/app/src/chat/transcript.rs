@@ -2,7 +2,7 @@
 //! tabs they shared, and what came back, as text and as steps taken in the
 //! browser, while it comes.
 
-use super::stream::Said;
+use super::said::Said;
 use crate::agent::Ask;
 use serde_json::Value;
 
@@ -119,7 +119,6 @@ impl Transcript {
             return;
         };
         match said {
-            Said::Started { .. } | Said::Retrying { .. } => {}
             Said::Text { message, text } => match turn.parts.last_mut() {
                 Some(Part::Text {
                     text: was,

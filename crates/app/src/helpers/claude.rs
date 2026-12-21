@@ -51,7 +51,7 @@ pub fn for_browser(browser: &Browser) -> Option<Rc<dyn Claude>> {
     if cfg!(debug_assertions) && std::env::var_os(FAKE_VARIABLE).is_some() {
         return Some(Rc::new(Canned));
     }
-    let program = chat::find_claude_code();
+    let program = find_claude_code();
     let store = ApiKeyStore::of(browser.profile());
     let with_key = browser.settings().chat_with_key;
     // The helpers ask Claude alone: Claude Code, whichever agent the chat
@@ -67,6 +67,28 @@ pub fn for_browser(browser: &Browser) -> Option<Rc<dyn Claude>> {
             store,
         })),
     }
+}
+
+/// Where Claude Code is, looked for on the `PATH` of the user's shell as
+/// far as it is read (see [`crate::user_path`]), then where its
+/// installers put it.
+pub fn find_claude_code() -> Option<PathBuf> {
+    let names: &[&str] = if cfg!(windows) {
+        &["claude.exe", "claude.cmd"]
+    } else {
+        &["claude"]
+    };
+    let mut also = Vec::new();
+    if let Some(home) = chat::home() {
+        also.push(home.join(".local").join("bin"));
+        also.push(home.join(".claude").join("local"));
+    }
+    if cfg!(windows)
+        && let Some(app_data) = std::env::var_os("APPDATA")
+    {
+        also.push(PathBuf::from(app_data).join("npm"));
+    }
+    chat::find_program(names, &also)
 }
 
 /// The user's Claude Code, run once for each question.

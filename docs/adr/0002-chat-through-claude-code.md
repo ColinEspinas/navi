@@ -1,8 +1,11 @@
 # The chat with Claude runs on the user's own Claude Code
 
-Since [ADR 0007](0007-chat-with-any-coding-agent.md), Claude Code is one
-of the coding agents the chat can run, the one it picks first. What
-follows still holds for it.
+Superseded in part by [ADR 0007](0007-chat-with-any-coding-agent.md):
+Claude Code is one of the coding agents the chat can run, the one it picks
+first, and like every one it is spoken to through the Agent Client
+Protocol, by its adapter `claude-agent-acp`. The headless `claude -p`
+below, its flags and its stream-JSON are no longer how the chat runs it.
+The relay, the token and `ask_user` still hold.
 
 The browser has a chat with Claude in a panel beside the page (Ctrl+E,
 Cmd+E on a Mac). It answers questions about the user's tabs, acts in them

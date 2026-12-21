@@ -1,13 +1,12 @@
 //! The seam between the chat and the coding agent the user already runs:
-//! Claude Code, Gemini CLI, Cursor's agent, opencode, Codex through its
-//! adapter. See docs/adr/0007-chat-with-any-coding-agent.md.
+//! Claude Code and Codex through their adapters, Gemini CLI, Cursor's
+//! agent, opencode. See docs/adr/0007-chat-with-any-coding-agent.md.
 //!
-//! An [`AgentKind`] says where an agent's program is found, how it is
-//! started and which [`Protocol`] it speaks: Claude Code its own
-//! stream-JSON ([`claude_code`]), every other the Agent Client Protocol
-//! ([`acp`]). A protocol is sans-IO: it says which lines to write and
-//! reads the lines the agent writes back into what the chat shows. A
-//! [`Session`] puts one together with the program, run by a
+//! Every agent is spoken to the same way, in the Agent Client Protocol
+//! ([`acp`]): an [`AgentKind`] says only where its program is found and
+//! how it is started. The protocol is sans-IO: it says which lines to
+//! write and reads the lines the agent writes back into what the chat
+//! shows. A [`Session`] puts it together with the program, run by a
 //! [`process::Runner`]: the application's runs the real program, and the
 //! tests here a fake agent that answers as the real ones do.
 //!
@@ -18,11 +17,10 @@
 //! programs of the computer can read.
 
 pub mod acp;
-pub mod claude_code;
 pub mod process;
 
 use crate::agent::Ask;
-use crate::chat::stream::Said;
+use crate::chat::said::Said;
 use futures::channel::mpsc;
 use serde_json::Value;
 use std::{
@@ -31,15 +29,6 @@ use std::{
 };
 
 pub use process::{Heard, Launch, Process, Runner, System};
-
-/// How the agent is spoken to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Speaks {
-    /// Claude Code's own stream-JSON.
-    ClaudeStream,
-    /// The Agent Client Protocol, started with these arguments.
-    Acp(&'static [&'static str]),
-}
 
 /// A coding agent the chat can run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -89,22 +78,23 @@ impl AgentKind {
         }
     }
 
-    /// How it is spoken to.
-    pub fn speaks(self) -> Speaks {
+    /// The arguments its program speaks the protocol with.
+    pub fn arguments(self) -> &'static [&'static str] {
         match self {
-            AgentKind::ClaudeCode => Speaks::ClaudeStream,
-            AgentKind::Gemini => Speaks::Acp(&["--acp"]),
-            AgentKind::Cursor | AgentKind::OpenCode => Speaks::Acp(&["acp"]),
-            // Codex speaks the protocol through its adapter, a program of
-            // its own (npm's @agentclientprotocol/codex-acp).
-            AgentKind::Codex => Speaks::Acp(&[]),
+            AgentKind::Gemini => &["--acp"],
+            AgentKind::Cursor | AgentKind::OpenCode => &["acp"],
+            // Claude Code and Codex speak it through their adapters,
+            // programs of their own (npm's @agentclientprotocol/
+            // claude-agent-acp and codex-acp) that speak nothing else.
+            AgentKind::ClaudeCode | AgentKind::Codex => &[],
         }
     }
 
     /// The names of its program, the first found taken.
     fn programs(self) -> &'static [&'static str] {
         match (self, cfg!(windows)) {
-            (AgentKind::ClaudeCode, _) => &[],
+            (AgentKind::ClaudeCode, false) => &["claude-agent-acp"],
+            (AgentKind::ClaudeCode, true) => &["claude-agent-acp.cmd", "claude-agent-acp.exe"],
             (AgentKind::Gemini, false) => &["gemini"],
             (AgentKind::Gemini, true) => &["gemini.cmd", "gemini.exe"],
             (AgentKind::Cursor, false) => &["cursor-agent"],
@@ -118,9 +108,6 @@ impl AgentKind {
 
     /// Where its program is, when it is installed.
     pub fn find(self) -> Option<PathBuf> {
-        if self == AgentKind::ClaudeCode {
-            return claude_code::find();
-        }
         let mut also = Vec::new();
         if let Some(home) = process::home() {
             also.push(home.join(".local").join("bin"));
@@ -143,7 +130,7 @@ impl AgentKind {
     /// Where the user learns to install it.
     pub fn install_url(self) -> &'static str {
         match self {
-            AgentKind::ClaudeCode => claude_code::INSTALL_URL,
+            AgentKind::ClaudeCode => "https://github.com/agentclientprotocol/claude-agent-acp",
             AgentKind::Gemini => "https://github.com/google-gemini/gemini-cli#-installation",
             AgentKind::Cursor => "https://cursor.com/cli",
             AgentKind::OpenCode => "https://opencode.ai/docs/",
@@ -156,7 +143,7 @@ impl AgentKind {
     pub fn setup_steps(self) -> &'static str {
         match self {
             AgentKind::ClaudeCode => {
-                "Install Claude Code, then run claude in a terminal once to sign in."
+                "Install Claude Code and its adapter claude-agent-acp, then run claude in a terminal once to sign in."
             }
             AgentKind::Gemini => {
                 "Install Gemini CLI, then run gemini in a terminal once to sign in."
@@ -186,30 +173,18 @@ impl AgentKind {
         )
     }
 
-    /// The protocol it is spoken to in, for a chat set up as `setup`.
-    pub fn protocol(self, setup: &Setup) -> Box<dyn Protocol> {
-        match self.speaks() {
-            Speaks::ClaudeStream => Box::<claude_code::StreamJson>::default(),
-            Speaks::Acp(_) => Box::new(acp::Acp::new(self, setup)),
-        }
-    }
-
     /// How its program at `program` is run for a chat set up as `setup`.
-    pub fn launch(self, program: &Path, setup: &Setup) -> Result<Launch, String> {
-        match self.speaks() {
-            Speaks::ClaudeStream => claude_code::launch(program, setup),
-            Speaks::Acp(arguments) => Ok(Launch {
-                program: program.to_path_buf(),
-                arguments: arguments.iter().map(Into::into).collect(),
-                // Also given to `navi mcp` inside the protocol: an agent
-                // that drops that leaves it this one, inherited.
-                environment: vec![(
-                    crate::agent::CHAT_TOKEN.to_string(),
-                    setup.token.clone().into(),
-                )],
-                folder: setup.folder.clone(),
-                made: Vec::new(),
-            }),
+    pub fn launch(self, program: &Path, setup: &Setup) -> Launch {
+        Launch {
+            program: program.to_path_buf(),
+            arguments: self.arguments().iter().map(Into::into).collect(),
+            // Also given to `navi mcp` inside the protocol: an agent that
+            // drops that leaves it this one, inherited.
+            environment: vec![(
+                crate::agent::CHAT_TOKEN.to_string(),
+                setup.token.clone().into(),
+            )],
+            folder: setup.folder.clone(),
         }
     }
 }
@@ -243,20 +218,10 @@ pub struct Setup {
     /// The profile `navi mcp` opens, when it is one for trying: the user's
     /// own is the one it opens by itself.
     pub trying_profile: Option<PathBuf>,
-    /// The profile's folder, where a file made for the run is kept.
-    pub profile_folder: PathBuf,
     /// Where the agent runs: the mods folder.
     pub folder: PathBuf,
     /// What `navi mcp` says to be known as this chat's.
     pub token: String,
-}
-
-impl Setup {
-    /// A few characters of the token, to tell this chat's files apart:
-    /// not enough to guess the rest.
-    pub fn token_tag(&self) -> &str {
-        &self.token[..self.token.len().min(8)]
-    }
 }
 
 /// What the user is asked by the agent itself, through its protocol: the
@@ -275,6 +240,14 @@ impl Question {
         self.options
             .iter()
             .any(|(_, kind)| *kind == OptionKind::AllowAlways)
+    }
+
+    /// The id of the answer of kind `kind`, when it is offered.
+    pub fn option(&self, kind: OptionKind) -> Option<&str> {
+        self.options
+            .iter()
+            .find(|(_, offered)| *offered == kind)
+            .map(|(id, _)| id.as_str())
     }
 }
 
@@ -312,29 +285,11 @@ pub struct Reading {
     pub replies: Vec<String>,
 }
 
-/// How the chat speaks to an agent, without its program: the lines to
-/// write, and what the lines it writes back say.
-pub trait Protocol {
-    /// The lines written as the program starts, before any message.
-    fn open(&mut self) -> Vec<String>;
-    /// The lines that give the agent the user's message. Written once the
-    /// agent is ready, which the protocol waits for.
-    fn prompt(&mut self, message: &str) -> Vec<String>;
-    /// The lines that ask the agent to stop the turn under way, keeping
-    /// the conversation.
-    fn interrupt(&mut self) -> Vec<String>;
-    /// Reads a line the agent wrote.
-    fn read(&mut self, line: &str) -> Reading;
-    /// The lines that give the agent the user's answer to `question`.
-    fn answer(&mut self, question: &Question, answer: Answer) -> Vec<String>;
-}
-
 /// A coding agent running for one conversation of the chat.
 pub struct Session {
     kind: AgentKind,
     process: Box<dyn Process>,
-    protocol: Box<dyn Protocol>,
-    made: Vec<PathBuf>,
+    protocol: acp::Acp,
 }
 
 impl Session {
@@ -347,18 +302,13 @@ impl Session {
         program: &Path,
         setup: &Setup,
     ) -> Result<(Self, mpsc::UnboundedReceiver<Heard>), String> {
-        let launch = kind.launch(program, setup)?;
-        let (process, heard) = runner.start(&launch).map_err(|error| {
-            for made in &launch.made {
-                let _ = std::fs::remove_file(made);
-            }
-            format!("{} couldn't be started: {error}", kind.name())
-        })?;
+        let (process, heard) = runner
+            .start(&kind.launch(program, setup))
+            .map_err(|error| format!("{} couldn't be started: {error}", kind.name()))?;
         let mut session = Self {
             kind,
             process,
-            protocol: kind.protocol(setup),
-            made: launch.made,
+            protocol: acp::Acp::new(kind, setup),
         };
         let opening = session.protocol.open();
         session
@@ -406,12 +356,9 @@ impl Session {
         self.write(&lines)
     }
 
-    /// Ends the program, and removes what was made for it.
+    /// Ends the program.
     pub fn end(&mut self) {
         self.process.end();
-        for made in self.made.drain(..) {
-            let _ = std::fs::remove_file(made);
-        }
     }
 }
 

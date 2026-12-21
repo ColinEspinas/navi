@@ -40,8 +40,6 @@ pub struct Launch {
     pub environment: Vec<(String, OsString)>,
     /// Where it runs.
     pub folder: PathBuf,
-    /// Files made for this run, removed when it ends.
-    pub made: Vec<PathBuf>,
 }
 
 /// The program, running: what it is told goes on its input.

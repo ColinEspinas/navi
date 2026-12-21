@@ -19,7 +19,7 @@
 //! - Thinking is adaptive, the model's own default, and its blocks are sent
 //!   back as they came.
 
-use super::stream::Said;
+use super::said::Said;
 use crate::agent::{
     ToolCall,
     tools::{CHAT_TOOLS, Content, TOOLS, ToolResult},
@@ -49,11 +49,22 @@ const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
 /// The most of an answer's body kept to say why it failed, in bytes.
 const ERROR_KEPT: usize = 64 * 1024;
 
+/// Names the model the chat asks for, for trying it on a cheaper one.
+const MODEL_VARIABLE: &str = "NAVI_CHAT_MODEL";
+
+/// The model named in [`MODEL_VARIABLE`], when one is.
+fn named_model() -> Option<String> {
+    std::env::var(MODEL_VARIABLE)
+        .ok()
+        .map(|model| model.trim().to_string())
+        .filter(|model| !model.is_empty())
+}
+
 /// The model the chat asks for: the one the user chose in the settings,
 /// one of the [`MODELS`]; or, for trying, one named in `NAVI_CHAT_MODEL`
 /// as an id or as `sonnet`, `opus` or `haiku`.
 pub fn model(chosen: Option<&str>) -> String {
-    let named = super::agents::claude_code::model().map(|named| match named.as_str() {
+    let named = named_model().map(|named| match named.as_str() {
         "sonnet" => "claude-sonnet-5-5".to_string(),
         "opus" => "claude-opus-5-5".to_string(),
         "haiku" => "claude-haiku-5-5".to_string(),
@@ -512,7 +523,7 @@ impl Conversation {
             "cache_control": { "type": "ephemeral" },
             "system": [{
                 "type": "text",
-                "text": super::agents::claude_code::SYSTEM_PROMPT,
+                "text": super::instructions::SYSTEM_PROMPT,
                 "cache_control": { "type": "ephemeral" },
             }],
             "tools": tools(),
@@ -1094,7 +1105,7 @@ mod tests {
 
     #[test]
     fn the_model_is_the_chosen_one_or_the_default() {
-        if super::super::agents::claude_code::model().is_some() {
+        if named_model().is_some() {
             return;
         }
         assert_eq!(model(None), DEFAULT_MODEL);

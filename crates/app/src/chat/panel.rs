@@ -2,9 +2,10 @@
 //! the user writes in, with the tabs that go with what they write.
 //!
 //! It reaches a model one of two ways. With the user's coding agent
-//! (Claude Code, or another the user chose: see [`super::agents`]), it
-//! keeps the program running while the conversation goes on: each message
-//! is written to it, and what it says is drawn as it comes; it acts in its
+//! (Claude Code, or another the user chose, each through the Agent Client
+//! Protocol: see [`super::agents`]), it keeps the program running while the
+//! conversation goes on: each message is written to it, and what it says
+//! is drawn as it comes; it acts in its
 //! own window through the browser's tools, by the `navi mcp` it starts,
 //! which the browser knows by the token given to it. With the user's API
 //! key, it sends the conversation to Anthropic itself and runs the tools in
@@ -17,7 +18,7 @@ use super::{
     api_key::ApiKeyStore,
     markdown::{self, Block, Inline, Mark},
     mention::{self, TabChoice},
-    stream::Said,
+    said::Said,
     transcript::{Asking, Part, SharedTab, Step, Transcript, Turn, TurnState},
 };
 use crate::{
@@ -625,8 +626,9 @@ impl Chat {
             .map_err(|error| format!("The mods folder couldn't be made: {error}"))?
             .to_path_buf();
         let profile = browser.profile();
-        let directory = profile.directory().to_path_buf();
-        let for_trying = profile.is_for_trying();
+        let trying_profile = profile
+            .is_for_trying()
+            .then(|| profile.directory().to_path_buf());
         let navi = std::env::current_exe()
             .map_err(|error| format!("The browser couldn't find itself: {error}"))?;
         let mut bytes = [0u8; 32];
@@ -634,8 +636,7 @@ impl Chat {
         let token: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
         let setup = agents::Setup {
             navi,
-            trying_profile: for_trying.then(|| directory.clone()),
-            profile_folder: directory,
+            trying_profile,
             folder,
             token: token.clone(),
         };
@@ -705,26 +706,16 @@ impl Chat {
                             continue;
                         }
                     };
-                    match &said {
-                        Said::Started {
-                            model,
-                            tools_connected,
-                        } => {
-                            log::info!(
-                                "chat: {model}, the browser's tools connected: {tools_connected}"
-                            );
-                        }
-                        Said::Ended {
-                            cost_usd, failed, ..
-                        } => {
-                            log::info!(
-                                "chat: a turn ended{}, costing about {} USD",
-                                if *failed { " badly" } else { "" },
-                                cost_usd.map_or("?".into(), |cost| format!("{cost:.4}"))
-                            );
-                            self.stopping = false;
-                        }
-                        _ => {}
+                    if let Said::Ended {
+                        cost_usd, failed, ..
+                    } = &said
+                    {
+                        log::info!(
+                            "chat: a turn ended{}, costing about {} USD",
+                            if *failed { " badly" } else { "" },
+                            cost_usd.map_or("?".into(), |cost| format!("{cost:.4}"))
+                        );
+                        self.stopping = false;
                     }
                     self.transcript.hear(said);
                 }

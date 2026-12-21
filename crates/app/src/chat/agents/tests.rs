@@ -97,7 +97,6 @@ fn setup(folder: &Path) -> Setup {
     Setup {
         navi: PathBuf::from("/apps/Navi.app/Contents/MacOS/Navi"),
         trying_profile: Some(folder.join("profile")),
-        profile_folder: folder.to_path_buf(),
         folder: folder.join("mods"),
         token: "0123456789abcdef-secret-token".into(),
     }
@@ -111,9 +110,9 @@ fn answer(id: &Value, result: Value) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "result": result })
 }
 
-/// An agent as Cursor's answers: it reads the page with the browser's tool,
-/// once the user allowed it, and says what it found.
-fn reading_agent() -> impl FnMut(&Value) -> Vec<Value> {
+/// An agent as Cursor's answers: it calls the tool titled `tool`, once it
+/// is allowed, and says what it found.
+fn reading_agent(tool: &'static str) -> impl FnMut(&Value) -> Vec<Value> {
     let mut prompt: Option<Value> = None;
     move |line| {
         let id = line.get("id").cloned().unwrap_or(Value::Null);
@@ -133,11 +132,11 @@ fn reading_agent() -> impl FnMut(&Value) -> Vec<Value> {
                         json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "read it." } }),
                     ),
                     update(
-                        json!({ "sessionUpdate": "tool_call", "toolCallId": "c1", "title": "read_page (navi MCP Server)", "kind": "other", "status": "pending", "rawInput": {} }),
+                        json!({ "sessionUpdate": "tool_call", "toolCallId": "c1", "title": tool, "kind": "other", "status": "pending", "rawInput": {} }),
                     ),
                     json!({ "jsonrpc": "2.0", "id": 7, "method": "session/request_permission", "params": {
                         "sessionId": "s1",
-                        "toolCall": { "toolCallId": "c1", "title": "read_page (navi MCP Server)", "rawInput": {} },
+                        "toolCall": { "toolCallId": "c1", "title": tool, "rawInput": {} },
                         "options": [
                             { "optionId": "once", "name": "Allow", "kind": "allow_once" },
                             { "optionId": "always", "name": "Always allow", "kind": "allow_always" },
@@ -206,7 +205,7 @@ fn question(events: &[Event]) -> (Question, Ask) {
 #[test]
 fn a_turn_with_an_acp_agent_reads_as_the_chat_shows_it() {
     let folder = tempfile::tempdir().expect("a folder");
-    let runner = FakeRunner::new(reading_agent());
+    let runner = FakeRunner::new(reading_agent("read_page (navi MCP Server)"));
     let program = Path::new("/usr/local/bin/cursor-agent");
     let (mut session, mut hearing) =
         Session::start(&runner, AgentKind::Cursor, program, &setup(folder.path()))
@@ -256,6 +255,13 @@ fn a_turn_with_an_acp_agent_reads_as_the_chat_shows_it() {
     );
     assert_eq!(prompt["prompt"][1]["text"], "What is this page?");
 
+    // The browser's own tool, named as the browser's, is allowed once
+    // without asking the user, as each of its calls is.
+    assert!(!events.iter().any(|event| matches!(event, Event::Asked(..))));
+    assert_eq!(
+        runner.written()[3],
+        json!({ "jsonrpc": "2.0", "id": 7, "result": { "outcome": { "outcome": "selected", "optionId": "once" } } })
+    );
     assert_eq!(
         said(&events),
         vec![
@@ -272,27 +278,6 @@ fn a_turn_with_an_acp_agent_reads_as_the_chat_shows_it() {
                 name: "read_page".into(),
                 input: json!({})
             },
-        ]
-    );
-    let (asked, ask) = question(&events);
-    assert!(asked.offers_always());
-    assert_eq!(
-        ask,
-        Ask::Permission {
-            tool: "read_page (navi MCP Server)".into(),
-            input: json!({})
-        }
-    );
-
-    session.answer(&asked, Answer::Allow).expect("answered");
-    let events = hear_all(&mut session, &mut hearing);
-    assert_eq!(
-        runner.written().last().expect("the answer")["result"],
-        json!({ "outcome": { "outcome": "selected", "optionId": "once" } })
-    );
-    assert_eq!(
-        said(&events),
-        vec![
             Said::ToolAnswered {
                 id: "c1".into(),
                 failed: false,
@@ -323,7 +308,7 @@ fn a_turn_with_an_acp_agent_reads_as_the_chat_shows_it() {
 #[test]
 fn the_answers_the_user_gives_are_the_agent_s_options() {
     let folder = tempfile::tempdir().expect("a folder");
-    let runner = FakeRunner::new(reading_agent());
+    let runner = FakeRunner::new(reading_agent("Write notes.md"));
     let (mut session, mut hearing) = Session::start(
         &runner,
         AgentKind::Gemini,
@@ -336,7 +321,16 @@ fn the_answers_the_user_gives_are_the_agent_s_options() {
         vec![OsString::from("--acp")]
     );
     session.send("Read it").expect("sent");
-    let (asked, _) = question(&hear_all(&mut session, &mut hearing));
+    // A tool of the agent's own is the user's to allow.
+    let (asked, ask) = question(&hear_all(&mut session, &mut hearing));
+    assert!(asked.offers_always());
+    assert_eq!(
+        ask,
+        Ask::Permission {
+            tool: "Write notes.md".into(),
+            input: json!({})
+        }
+    );
     session.answer(&asked, Answer::Deny).expect("answered");
     assert_eq!(
         runner.written().last().expect("the answer")["result"]["outcome"]["optionId"],
@@ -378,7 +372,7 @@ fn the_answers_the_user_gives_are_the_agent_s_options() {
 #[test]
 fn stopping_cancels_the_turn_and_its_questions() {
     let folder = tempfile::tempdir().expect("a folder");
-    let runner = FakeRunner::new(reading_agent());
+    let runner = FakeRunner::new(reading_agent("Write notes.md"));
     let (mut session, mut hearing) = Session::start(
         &runner,
         AgentKind::OpenCode,
@@ -510,39 +504,54 @@ fn a_stop_reason_that_isn_t_the_end_says_why() {
 }
 
 #[test]
-fn claude_code_goes_through_the_seam_as_it_ran_before() {
+fn claude_code_goes_through_its_adapter_as_every_agent_does() {
     let folder = tempfile::tempdir().expect("a folder");
-    let runner = FakeRunner::new(|line| match line["type"].as_str() {
-        Some("user") => vec![
-            json!({"type":"system","subtype":"init","mcp_servers":[{"name":"navi","status":"connected"}],"model":"claude-haiku-4-5"}),
-            json!({"type":"assistant","message":{"id":"msg_01","content":[{"type":"text","text":"Hello."}]},"parent_tool_use_id":null}),
-            json!({"type":"result","subtype":"success","is_error":false,"result":"Hello.","total_cost_usd":0.01}),
-        ],
-        Some("control_request") => vec![
-            json!({"type":"result","subtype":"error_during_execution","is_error":true,"result":"Invalid API key · Please run /login"}),
-        ],
-        _ => vec![],
+    // As claude-agent-acp answers: the tool's own name in its `_meta`, a
+    // title for people.
+    let runner = FakeRunner::new(move |line| {
+        let id = line.get("id").cloned().unwrap_or(Value::Null);
+        let asks = |id: u64, name: &str, title: &str| {
+            json!({ "jsonrpc": "2.0", "id": id, "method": "session/request_permission", "params": {
+                "sessionId": "s1",
+                "toolCall": { "toolCallId": format!("t{id}"), "title": title, "rawInput": {},
+                    "_meta": { "claudeCode": { "toolName": name } } },
+                "options": [
+                    { "optionId": "allow", "name": "Allow", "kind": "allow_once" },
+                    { "optionId": "reject", "name": "Reject", "kind": "reject_once" },
+                ],
+            } })
+        };
+        match line.get("method").and_then(Value::as_str) {
+            Some("initialize") => vec![answer(&id, json!({ "protocolVersion": 1 }))],
+            Some("session/new") => vec![answer(&id, json!({ "sessionId": "s1" }))],
+            Some("session/prompt") => vec![
+                update(
+                    json!({ "sessionUpdate": "tool_call", "toolCallId": "t1", "name": "mcp__navi__read_page", "title": "Read page", "status": "pending" }),
+                ),
+                asks(1, "mcp__navi__read_page", "Read page"),
+            ],
+            None if id == json!(1) => vec![
+                update(
+                    json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed", "rawOutput": "# Example Domain" }),
+                ),
+                asks(2, "Bash", "Run ls"),
+                // A bare name could be a tool of its own: it is asked.
+                asks(3, "read_page", "read_page"),
+            ],
+            _ => vec![],
+        }
     });
+    let program = Path::new("/usr/local/bin/claude-agent-acp");
     let (mut session, mut hearing) = Session::start(
         &runner,
         AgentKind::ClaudeCode,
-        Path::new("/bin/claude"),
+        program,
         &setup(folder.path()),
     )
     .expect("started");
     let launched = runner.launched.borrow()[0].clone();
-    // Its MCP settings are a file of the profile's, removed when it ends.
-    let config = folder.path().join("chat-mcp-01234567.json");
-    let at = launched
-        .arguments
-        .iter()
-        .position(|argument| argument == "--mcp-config")
-        .expect("--mcp-config");
-    assert_eq!(launched.arguments[at + 1], config.as_os_str());
-    let written: Value =
-        serde_json::from_str(&std::fs::read_to_string(&config).expect("written")).expect("JSON");
-    assert_eq!(written["mcpServers"]["navi"]["args"], json!(["mcp"]));
-    assert!(!written.to_string().contains("secret-token"));
+    assert_eq!(launched.program, program);
+    assert!(launched.arguments.is_empty());
     assert_eq!(
         launched.environment,
         vec![(
@@ -550,44 +559,57 @@ fn claude_code_goes_through_the_seam_as_it_ran_before() {
             OsString::from("0123456789abcdef-secret-token")
         )]
     );
-    // Nothing is written before the first message.
-    assert!(runner.written().is_empty());
 
-    session.send("hi").expect("sent");
-    assert_eq!(runner.written()[0]["type"], "user");
-    assert_eq!(runner.written()[0]["message"]["content"][0]["text"], "hi");
+    session.send("What is this page?").expect("sent");
     let events = hear_all(&mut session, &mut hearing);
+    let written = runner.written();
+    assert_eq!(written[1]["params"]["mcpServers"][0]["name"], "navi");
+    assert!(
+        written[2]["params"]["prompt"][0]["text"]
+            .as_str()
+            .expect("instructions")
+            .starts_with("You are in a chat panel inside Navi")
+    );
     assert_eq!(
-        said(&events),
-        vec![
-            Said::Started {
-                model: "claude-haiku-4-5".into(),
-                tools_connected: true
+        written[3],
+        json!({ "jsonrpc": "2.0", "id": 1, "result": { "outcome": { "outcome": "selected", "optionId": "allow" } } })
+    );
+    assert_eq!(
+        said(&events)[..2],
+        [
+            Said::ToolCalled {
+                id: "t1".into(),
+                name: "read_page".into(),
+                input: json!({})
             },
-            Said::TextDone {
-                message: "msg_01".into(),
-                text: "Hello.".into()
-            },
-            Said::Ended {
+            Said::ToolAnswered {
+                id: "t1".into(),
                 failed: false,
-                text: "Hello.".into(),
-                cost_usd: Some(0.01)
+                text: "# Example Domain".into()
             },
         ]
     );
-    session.interrupt().expect("stopped");
+    let asked: Vec<Ask> = events
+        .iter()
+        .filter_map(|event| match event {
+            Event::Asked(_, ask) => Some(ask.clone()),
+            Event::Said(_) => None,
+        })
+        .collect();
     assert_eq!(
-        runner.written()[1]["request"]["subtype"],
-        json!("interrupt")
+        asked,
+        [
+            Ask::Permission {
+                tool: "Run ls".into(),
+                input: json!({})
+            },
+            Ask::Permission {
+                tool: "read_page".into(),
+                input: json!({})
+            },
+        ]
     );
-    // Said for a developer, it reads for the user.
-    let events = hear_all(&mut session, &mut hearing);
-    assert!(matches!(
-        &said(&events)[0],
-        Said::Ended { failed: true, text, .. } if text.starts_with("Claude Code isn't signed in.")
-    ));
     drop(session);
-    assert!(!config.exists());
     assert!(runner.wire.borrow().ended);
 }
 
@@ -596,9 +618,7 @@ fn no_agent_is_given_the_token_among_its_arguments() {
     let folder = tempfile::tempdir().expect("a folder");
     let setup = setup(folder.path());
     for kind in AgentKind::ALL {
-        let launch = kind
-            .launch(Path::new("/bin/agent"), &setup)
-            .expect("a launch");
+        let launch = kind.launch(Path::new("/bin/agent"), &setup);
         assert!(
             launch
                 .arguments
@@ -613,9 +633,6 @@ fn no_agent_is_given_the_token_among_its_arguments() {
                 .any(|(name, value)| name == "NAVI_CHAT_TOKEN" && *value == *setup.token),
             "{kind:?}"
         );
-        for made in launch.made {
-            let _ = std::fs::remove_file(made);
-        }
     }
 }
 

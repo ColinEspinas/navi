@@ -904,7 +904,7 @@ one: nothing goes through a terminal. The settings change only once the
 user is signed in. The dialog closes with Escape, Cancel or its close
 button, which stop the tool, and not with a click outside it.
 
-The tools, and Claude Code for the chat, are found where the user's
+The tools, and the agents for the chat, are found where the user's
 terminal finds them. On macOS an application opened from the Dock or the
 Finder is given only the system's folders, so Navi asks the user's login
 shell (`$SHELL -ilc`) for its `PATH` once as it starts, away from the
@@ -1343,7 +1343,7 @@ macOS: see [architecture.md](architecture.md).
 - **Chat** (Ctrl+E, Cmd+E on a Mac) opens a chat in a panel on
   the right of the page, and the panel's width is remembered. It runs on
   the user's own coding agent, picked in its header or in the settings
-  (Claude Code, Gemini CLI, Cursor, opencode or Codex; the others through
+  (Claude Code, Gemini CLI, Cursor, opencode or Codex, every one through
   the Agent Client Protocol), given the browser's tools, or on the user's
   Anthropic API key, kept by the system, with a choice of model. A
   question an agent's own tool asks has **Always allow** too, a failed

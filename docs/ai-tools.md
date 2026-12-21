@@ -60,13 +60,16 @@ agent and links to the key's setting. See
 why.
 
 **Chat agent**, in **Settings → General → Claude and AI tools**, picks the
-agent: Claude Code, Gemini CLI, Cursor, opencode or Codex (through its
-adapter `codex-acp`). **Automatic** runs the first one installed, Claude
-Code first. A chosen agent that isn't installed is never replaced by
-another: the row and the panel say how to install it and sign in. Agents
-other than Claude Code are spoken to through the Agent Client Protocol.
-They keep their own tools (shell, file edits), which ask in the chat
-before they run, with **Allow**, **Always allow** and **Deny**.
+agent: Claude Code, Gemini CLI, Cursor, opencode or Codex. **Automatic**
+runs the first one installed, Claude Code first. A chosen agent that isn't
+installed is never replaced by another: the row and the panel say how to
+install it and sign in. Every agent is spoken to through the Agent Client
+Protocol. Claude Code and Codex speak it through their adapters, programs
+of their own: install `claude-agent-acp` (`npm install -g
+@agentclientprotocol/claude-agent-acp`, or the archive of its GitHub
+release) or `codex-acp` beside them. Agents keep their own tools (shell,
+file edits), which ask in the chat before they run, with **Allow**,
+**Always allow** and **Deny**. The browser's tools run without asking.
 
 - **Enter** sends, **Shift+Enter** starts a new line, and **Escape** gives
   the keys back to the page. The field grows to eight lines, then scrolls.
@@ -93,16 +96,14 @@ before they run, with **Allow**, **Always allow** and **Deny**.
 
 The chat doesn't need **Allow AI tools to control the browser**: that
 setting is for programs outside the browser. Every agent is given the
-browser's tools as the MCP server `navi mcp`. Claude Code is started with
-the browser's tools only, through a temporary MCP config. None of its own
-file or shell tools are given, and none of your other MCP servers are
-loaded. Nothing is added to your Claude Code config, and Claude Code saves
-no transcript of the chat. The chat acts in its own window, and a private
-window has no chat.
+browser's tools as the MCP server `navi mcp`, in the agent's session: no
+file is written for it, and nothing is added to the agent's config. The
+agent also loads your own MCP servers, rules and settings, as it does in a
+terminal. The chat acts in its own window, and a private window has no
+chat.
 
-To try it on a cheaper model, start the browser with `NAVI_CHAT_MODEL`
-set, for example `NAVI_CHAT_MODEL=haiku`. It names the model on both
-paths.
+To try the API key on a cheaper model, start the browser with
+`NAVI_CHAT_MODEL` set, for example `NAVI_CHAT_MODEL=haiku`.
 
 ### With an API key
 

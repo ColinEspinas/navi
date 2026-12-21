@@ -8,10 +8,14 @@ browser still keeps no credential and bills no one. The user picks the
 agent in **Settings → General → Claude and AI tools → Chat agent**.
 
 **Decision.** The chat speaks the **Agent Client Protocol** (ACP) to every
-agent except Claude Code. Claude Code stays on its own stream-JSON, as in
-ADR 0002, behind the same seam. The browser's tools reach every agent the
-same way: as the stdio MCP server `navi mcp`, known to the browser by the
-chat's token.
+agent, with no exception: Claude Code goes through its ACP adapter,
+`claude-agent-acp`, as Codex goes through `codex-acp`. The stream-JSON
+path of ADR 0002 is gone from the chat. The browser's tools reach every
+agent the same way: as the stdio MCP server `navi mcp`, known to the
+browser by the chat's token.
+
+A first draft kept Claude Code on its own stream-JSON. On 2026-12-21 the
+user decided that every agent goes the same way, Claude Code included.
 
 ## The Agent Client Protocol
 
@@ -42,9 +46,11 @@ What the chat uses:
   (text as it is written), `tool_call` and `tool_call_update` (its steps,
   their ends and their output). It reads `agent_thought_chunk`, `plan`,
   commands, modes, usage and anything newer, and shows none of them yet.
-- `session/request_permission`, sent by the agent before a tool runs. It
-  is shown as the chat's Allow and Deny card, plus **Always allow** when
-  the agent offers `allow_always`. The answer is the option the agent
+- `session/request_permission`, sent by the agent before a tool runs. A
+  call of one of the browser's own tools, named as the browser's, is
+  allowed once by itself (see below). Any other is shown as the chat's
+  Allow and Deny card, plus **Always allow** when the agent offers
+  `allow_always`. The answer is the option the agent
   offered (`{"outcome":"selected","optionId":…}`). The agent keeps any
   "always" decision; the browser keeps none.
 - `session/cancel` for **Stop**. Questions still open are answered
@@ -53,7 +59,7 @@ What the chat uses:
 - An error `-32000` (authentication required), or a message about signing
   in, becomes "Cursor isn't signed in. Run `cursor-agent login` in a
   terminal…". The chat never calls `authenticate`: signing in stays in the
-  agent's own terminal flow, as it was for Claude Code.
+  agent's own terminal flow (`claude` for Claude Code, as before).
 - Every other request from the agent (`fs/*`, `terminal/*`, elicitation,
   anything newer) is answered `-32601`.
 
@@ -61,7 +67,7 @@ The agents the first slice knows, with the line that runs each:
 
 | Agent | Run as | Needs | Sign in |
 |---|---|---|---|
-| Claude Code | `claude -p --input-format stream-json …` (ADR 0002) | its installer | `claude` |
+| Claude Code | `claude-agent-acp`, from npm's `@agentclientprotocol/claude-agent-acp` or its release archive | Node ≥ 22, or none with the archive | `claude` |
 | Gemini CLI | `gemini --acp` | Node (npm) or Homebrew | `gemini` |
 | Cursor | `cursor-agent acp` | Cursor's installer | `cursor-agent login` |
 | opencode | `opencode acp` | its installer | `opencode auth login` |
@@ -79,34 +85,39 @@ prompts, `session/list`, and one auth method ("Run 'agent login' first").
 That line is the recorded handshake in the tests. No other agent could be
 tried without signing in.
 
+`claude-agent-acp` 0.118.1 was read, not run (it isn't installed here).
+It speaks version 1 unless asked for 2, and runs the Claude CLI of its own
+package, or the one `CLAUDE_CODE_EXECUTABLE` names (2.1.327 or newer). The
+chat names none: the adapter's own CLI shares the user's sign-in with
+their `claude`. It gives an MCP tool's call its name (`mcp__navi__…`) as
+`name` on `tool_call`, and in `_meta.claudeCode.toolName` on a permission
+request.
+
 ## Options considered
 
 - **One integration per agent, each on its own headless CLI** (what ADR
-  0002 does for Claude Code: `claude -p --output-format stream-json`,
+  0002 did for Claude Code: `claude -p --output-format stream-json`,
   `gemini -p --output-format stream-json`, `cursor-agent -p
   --output-format stream-json`, `codex exec --json`). Every one has its own
   event format, its own way to give MCP servers (a config file, flags, the
   user's global config), its own permission model, and often no way at all
   to ask the client before a tool runs. That means N readers to keep up
   with N release cycles, and no answer for an agent the browser doesn't
-  know. Kept for Claude Code alone, for the reasons below.
-- **ACP for every agent, Claude Code included**, through the adapter
-  `@agentclientprotocol/claude-agent-acp`. That adapter is a Node program
-  (≥ 22) wrapping the Claude Agent SDK, or a bundle that ships its own
-  `claude`. It would add a Node runtime, or a second copy of Claude Code,
-  to what works today with the user's `claude` alone. Its source also
-  carries a `--hide-claude-auth` switch whose comment says the integration
-  "must never bill a claude.ai subscription, except a Claude Enterprise
-  plan". Whether a third-party client may run a user's Pro or Max plan
-  through it is a question about Anthropic's terms, not about code. ADR
-  0002's direct `claude -p` is the user running their own CLI, as in a
-  terminal. Not chosen now. If the user wants one protocol for all, it is
-  a small change behind the seam (`Speaks::Acp` for Claude Code).
-- **ACP for every agent but Claude Code (chosen).** One reader for all the
-  others, written once against a stable, versioned protocol that the agent
-  makers keep up. Any new ACP agent is a row in a table. Claude Code loses
-  nothing it has today: `--tools=`, `--strict-mcp-config`,
-  `--no-session-persistence` and the permission prompt tool stay.
+  know.
+- **ACP for every agent but Claude Code** (the first draft). Claude Code
+  would have kept `--tools=` (none of its own tools), `--strict-mcp-config`
+  and `--no-session-persistence`, with no Node and no second copy of its
+  CLI. It also kept two code paths, and Claude Code a case apart in every
+  feature to come. Not chosen.
+- **ACP for every agent, Claude Code included (chosen)**, through the
+  adapter `@agentclientprotocol/claude-agent-acp`. One reader, written once
+  against a stable, versioned protocol that the agent makers keep up, and
+  any new ACP agent is a row in a table. The adapter is a Node program
+  (≥ 22) wrapping the Claude Agent SDK, or a release archive that holds its
+  own `claude` and needs no Node. Its `--hide-claude-auth` switch refuses a
+  claude.ai subscription, except a Claude Enterprise plan; the chat doesn't
+  pass it, so the adapter runs on whatever the user signed in with, as
+  `claude` does in a terminal.
 - **The ACP Rust SDK** (`agent-client-protocol` 5.9, Apache-2.0, needs no
   Tokio). It went 1.0 in June 2026 and has had several breaking majors
   since. It pins its schema crate exactly, wants `Send` handlers, and
@@ -131,14 +142,10 @@ tried without signing in.
 
 ## How the browser's tools reach the agent
 
-As before, the tools reach the agent only as MCP:
-
-- **Claude Code:** `--mcp-config <profile>/chat-mcp-<id>.json` names
-  `navi mcp`, and the token is in Claude Code's environment, which the
-  server inherits.
-- **ACP agents:** the same server goes in `session/new`'s `mcpServers`,
-  and the token goes in its `env` on the agent's stdin. It is also in the
-  agent's own environment, for an agent that drops the `env` it is given.
+As before, the tools reach the agent only as MCP. The server goes in
+`session/new`'s `mcpServers`, and the token goes in its `env` on the
+agent's stdin. It is also in the agent's own environment, for an agent
+that drops the `env` it is given. No file is written for it.
 
 The relay, its hello with the token, `ask_user`, the chat's own window and
 "no Claude is using the browser bar" (ADR 0002) are unchanged, and work the
@@ -146,33 +153,38 @@ same for every agent. The token is never among the arguments. The seam's
 test `no_agent_is_given_the_token_among_its_arguments` checks this for
 every agent.
 
-## What an ACP agent can do that the chat's Claude Code can't
+## What an agent can do in the chat
 
-Claude Code is started with no tool of its own and none of the user's MCP
-servers. ACP has no such switches. The other agents come with their own
-tools: shell, file edits in the mods folder, web fetch. They also load the
-MCP servers in the user's own config. What keeps that in check:
+ADR 0002 started Claude Code with no tool of its own and none of the
+user's MCP servers. ACP has no such switches, so that is gone for Claude
+Code too. Every agent comes with its own tools: shell, file edits in the
+mods folder, web fetch. It also loads the MCP servers, rules and settings
+in the user's own config. What keeps that in check:
 
 - Their tools ask through `session/request_permission`, so the user sees
   each one in the chat with Allow and Deny. An agent the user set to run
-  everything without asking (`--yolo` in its own config) will not ask.
+  everything without asking (`--yolo`, or Claude Code's allow rules in its
+  settings) will not ask.
 - The agent runs in the mods folder, not in a project.
 - The chat gives it no file system or terminal of the browser's.
 - Only `navi mcp`, with the token, acts in the browser. The browser's
   rules on private tabs, its own pages, passwords and cookies hold for
   every agent.
 
-The browser's own tools also ask through `request_permission`, where Claude
-Code ran them with `--allowedTools mcp__navi__*`. The answer is **Always
-allow**, offered on the card. The browser doesn't allow them by itself: it
-can only tell an MCP call from a shell command by the title the agent
-gives, and that is not reliable enough to decide on. It uses the title
-only to label the step (`read_page (navi MCP Server)` reads "Read the
-page"). A shell command whose title merely contains a tool's name is
-labelled as it was written. Cursor's ACP once ignored `mcpServers` from
-`session/new`. Cursor's staff say it was fixed in 2026. If an agent still
-ignores it, the chat answers without the browser's tools, which needs
-checking with each agent once someone can sign in.
+The browser's own tools run without asking, as they did for Claude Code
+with `--allowedTools mcp__navi__*`, now for every agent: a permission
+request for a call the agent names by the browser's server
+(`mcp__navi__read_page`, `navi__read_page`, `navi/read_page`, `navi:
+read_page`, `navi.read_page`, `read_page (navi MCP Server)`, in `name`, a
+`_meta` `toolName` or the title) is answered with the agent's `allow_once`.
+The tools that act ask the user themselves, through `ask_user`, before a
+payment, a post, a message or a deletion. A bare name (`read_page`) could
+be a tool of the agent's own, so it is asked. A shell command whose title
+merely contains a tool's name is neither allowed nor labelled as the tool.
+Cursor's ACP once ignored `mcpServers` from `session/new`. Cursor's staff
+say it was fixed in 2026. If an agent still ignores it, the chat answers
+without the browser's tools, which needs checking with each agent once
+someone can sign in.
 
 ## What changes for users
 
@@ -189,7 +201,14 @@ checking with each agent once someone can sign in.
   when none has started. Its questions name it too ("Cursor asks to use a
   tool"). With the API key it says
   "Claude".
-- **Always allow** appears on a question from an ACP agent that offers it.
+- **Claude Code needs its adapter.** Someone who chats through Claude Code
+  today installs `claude-agent-acp` once (`npm install -g
+  @agentclientprotocol/claude-agent-acp`, or the release archive). Until
+  then the chat shows the setup steps in place of the conversation. Their
+  sign-in carries over.
+- In the chat, Claude Code now has its own tools and the user's MCP
+  servers and settings, as every agent does, and asks before it runs one.
+- **Always allow** appears on a question from an agent that offers it.
 - The API key, its model and the saved prompts don't change. The helpers
   (tab titles, download names, summaries) still ask Claude alone: through
   Claude Code when it is installed, whichever agent the chat runs, or
@@ -201,16 +220,17 @@ There is nothing to migrate in a profile. `chat_agent` is new and absent,
 which means Automatic, which means Claude Code where it is installed, as
 before. In the code:
 
-- `chat::claude_code` moved to `chat::agents::claude_code`. Its process
-  became `agents::process` (`Runner`, `Process`, `Launch`), and its reading
-  became `StreamJson`, a `Protocol`. `chat::stream` (Claude Code's lines)
-  is unchanged.
+- `chat::claude_code` is gone. Its process became `agents::process`
+  (`Runner`, `Process`, `Launch`). Finding `claude` for the helpers moved
+  to `helpers::claude`, and the instructions to `chat::instructions`.
+  `chat::stream` (Claude Code's stream-JSON) is gone, but for `Said`, now
+  `chat::said`.
 - `chat::agents` is the seam:
   - `AgentKind`: the table above, with finding, launching, setup steps and
     the sign-in sentence.
-  - `Protocol`: sans-IO. It says which lines to write and reads lines into
+  - `acp::Acp`: sans-IO. It says which lines to write and reads lines into
     `Said` and questions.
-  - `Session`: a protocol and a process, started by a `Runner`. The
+  - `Session`: the protocol and a process, started by a `Runner`. The
     application's `System` runner runs the real program; the tests' runner
     is a fake agent.
 - The panel keeps one `agents::Session` instead of Claude Code's
@@ -224,23 +244,22 @@ message was sent to any agent: that needs an account.
 
 1. **History.** A conversation is gone after **New chat**, after closing
    the window, or after a restart. There is no list of past chats.
-   Claude Code runs with `--no-session-persistence`, and ACP's
-   `session/list`, `session/load` and `session/resume` (Cursor offers
-   `list`) are unused.
+   ACP's `session/list`, `session/load` and `session/resume` (Cursor
+   offers `list`) are unused.
 2. **Retry and edit.** A failed or stopped turn offers nothing: the user
    types the message again. A sent message can't be edited and sent
    again, and an answer can't be asked for again.
 3. **Errors.** "Claude Code stopped" hides why, because what the program
-   wrote on stderr goes to the log only. A retry under way
-   (`Said::Retrying`) is not shown, so a turn looks stuck. Nothing tells
+   wrote on stderr goes to the log only. A retry under way is not shown,
+   so a turn looks stuck. Nothing tells
    the user they are offline. Failures have no **Show details**.
 4. **Onboarding.** Sign-in is found out on the first message, by a failed
-   turn. ACP's `auth/status`, or a `claude auth status`, could check it
-   when the panel opens. There is no "check the connection" in Settings.
-5. **Permissions.** Only Allow and Deny (and Always for ACP). There is no
+   turn. ACP's `auth/status` could check it when the panel opens. There is no "check the connection" in Settings.
+5. **Permissions.** Only Allow and Deny, and Always where the agent
+   offers it. There is no
    "for this site" or "for this conversation" on `ask_user`. The card
-   shows a tool's input as raw JSON, cut at 400 characters. An ACP
-   agent's own tools can't be turned off, only refused one by one.
+   shows a tool's input as raw JSON, cut at 400 characters. An agent's
+   own tools can't be turned off, only refused one by one.
 6. **What goes with a message.** Only the text of whole pages (read as the
    tools read them, cut at 30,000 characters). There is no screenshot of
    the page, no selection only, no file or picture dropped in, and no
@@ -249,7 +268,8 @@ message was sent to any agent: that needs an account.
 7. **What the agent shows.** Its thinking, its plan (`plan`), its usage
    and cost (logged only), its slash commands
    (`available_commands_update`) and its modes and models (ACP config
-   options; `NAVI_CHAT_MODEL` for Claude Code) are not shown or offered. A
+   options) are not shown or offered. `NAVI_CHAT_MODEL` names a model for
+   the API key alone. A
    picture a tool gave reads "[a picture]".
 8. **Reading answers.** There is no copy button on a message or a code
    block, no syntax colours, and no tables in the Markdown reader. Links
@@ -269,23 +289,25 @@ message was sent to any agent: that needs an account.
 
 ## Questions for the user
 
-- Should Claude Code move to ACP too (`claude-agent-acp`), for one code
-  path, at the cost of Node or a bundled CLI, and with the billing
-  question above open?
-- Should the chat install agents itself from the ACP registry, or keep
-  linking to their pages?
-- Should the browser's own tools be allowed without asking for ACP agents,
-  as they are for Claude Code? That needs a way to know a call is
-  `navi`'s that doesn't rest on the agent's title, such as MCP-over-ACP,
-  where the browser itself serves the call.
+- Should the chat install agents itself from the ACP registry (and Claude
+  Code's adapter with it), or keep linking to their pages?
+- The browser's own tools run without asking when the agent names them by
+  the browser's server, as Claude Code's did. Keep that, or ask for each
+  until **Always allow**?
+- Should Claude Code in the chat be held to the browser's tools again,
+  through the adapter's own session options (`_meta.claudeCode.options`)?
+  That is an ACP extension of Claude's, so a case apart again.
 - Should the helpers follow the chat's agent (a one-shot ACP session per
   question), or stay on Claude?
 
 ## Consequences
 
 - Each agent loads its user's own memory files, rules and MCP servers into
-  the chat, as Claude Code's `CLAUDE.md` did. That is more than Claude
-  Code's `--strict-mcp-config` lets in.
+  the chat, Claude Code included, whose `--strict-mcp-config` is gone.
+- Whether a third-party client may run a user's Pro or Max plan through
+  Claude Code's adapter is a question about Anthropic's terms, not about
+  code. The chat runs the user's own program on their own sign-in, and
+  keeps no credential.
 - An agent that is the user's own sends what they write, and the pages
   they share, to that agent's maker, under the user's terms with them. The
   Settings row says so.
@@ -293,4 +315,5 @@ message was sent to any agent: that needs an account.
   another version is refused with a sentence. Version 2 will be a new
   reader behind the same seam.
 - Every agent is one process per open conversation, as in ADR 0002, plus
-  Node for those installed through npm.
+  Node for those installed through npm, Claude Code's adapter among them.
+  Claude Code's adapter brings its own copy of the Claude CLI.
