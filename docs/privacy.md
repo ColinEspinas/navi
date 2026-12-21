@@ -168,6 +168,34 @@ reader. The folders, their feeds, the posts listed and which were read are
 kept in the profile's `session.json`, with the space; a private window has
 no live folder and fetches nothing for one.
 
+## Passwords found in breaches
+
+The passwords kept on this device, and only those, are looked for in the
+breaches [Have I Been Pwned](https://haveibeenpwned.com/Passwords) knows,
+through its range API. 1Password and Bitwarden check their own.
+
+- **What is sent.** The first 5 of the 40 characters of the password's
+  SHA-1, to `https://api.pwnedpasswords.com/range/`, with
+  `Add-Padding: true`, which keeps the size of the answer from telling
+  which was asked. The service answers with every hash it knows that starts
+  so (several hundred), and the comparison is made here. The password, its
+  whole hash, the site and the username are never sent. The request is one
+  of the browser's own: no cookie, no page's address.
+- **When.** As the Passwords page opens, and after an import there. Each
+  password is asked about at most once a week. Nothing is asked at other
+  times, nor as one signs in.
+- **What is kept.** In `passwords.vault`, with the login: whether it was
+  found, and when it was asked. A password that changes is asked about
+  again.
+- **Turning it off.** "Check for breached passwords", under Password health
+  on the Passwords page. It is on until turned off. Reused and weak
+  passwords are found on the device either way.
+
+"Change password" there asks the site itself, once pressed, for
+`/.well-known/change-password`, and for an address that no site has, to
+tell those that answer everything with a page. Sites on Apple's list of
+such pages are opened at the page listed.
+
 ## Notes
 
 The notes are kept in the profile, in `notes.json`, on this computer only:

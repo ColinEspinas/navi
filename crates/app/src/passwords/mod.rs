@@ -16,6 +16,8 @@
 //!
 //! Mods never reach any of it: nothing here is given to them.
 
+mod asking;
+mod presence;
 pub mod runner;
 
 use browser_core::{
@@ -23,7 +25,8 @@ use browser_core::{
         Filled, LoginOrigin, Secret,
         bitwarden::{self, Bitwarden, Status},
         exchange::Imported,
-        local::{self, Local, Whole},
+        health::{Finding, Flaw},
+        local::{self, Deleted, Draft, Earlier, Local, Whole},
         manager::{
             self, Entry, Manager, ManagerId, NewLogin, Offered, Problem, Revealed, Runner, Vault,
         },
@@ -32,10 +35,12 @@ use browser_core::{
     settings::PasswordManagers,
 };
 use gpui::{AsyncApp, Context, EventEmitter, Task, WeakEntity};
+use presence::Presence;
 use runner::SystemRunner;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
+    rc::Rc,
     sync::Arc,
     time::Duration,
 };
@@ -132,6 +137,17 @@ pub struct Passwords {
     /// The copies of the file of the logins on this device set aside, as
     /// it could not be read.
     set_aside: Vec<PathBuf>,
+    /// Whether the user confirmed lately that it is them.
+    presence: Presence,
+    /// What is wrong with the passwords on this device, once looked at:
+    /// `None` until the passwords page was opened.
+    findings: Option<Vec<Finding>>,
+    /// Counts the times they were looked at: an older look is let go.
+    looks: u64,
+    /// The service of breaches is being asked.
+    asking_breaches: bool,
+    /// It did not answer about every password the last time.
+    breaches_unknown: bool,
     /// Fetches Bitwarden again now and then, while it is unlocked.
     syncing: Option<Task<()>>,
 }
@@ -158,8 +174,173 @@ impl Passwords {
             bitwarden_account: None,
             filled: Filled::new(),
             set_aside: local::copies_set_aside(profile),
+            presence: Presence::default(),
+            findings: None,
+            looks: 0,
+            asking_breaches: false,
+            breaches_unknown: false,
             syncing: None,
         }
+    }
+
+    /// The system confirmed that it is the user: passwords are shown and
+    /// copied without asking again for a while.
+    pub fn confirm_presence(&mut self) {
+        self.presence.confirm();
+    }
+
+    /// Asks again the next time.
+    pub fn forget_presence(&mut self) {
+        self.presence.forget();
+    }
+
+    /// Whether the user confirmed lately that it is them.
+    pub fn is_present(&self) -> bool {
+        self.presence.holds()
+    }
+
+    /// What is wrong with the passwords on this device: `None` until looked
+    /// at.
+    pub fn findings(&self) -> Option<&[Finding]> {
+        self.findings.as_deref()
+    }
+
+    /// Whether the service of breaches is being asked.
+    pub fn is_asking_breaches(&self) -> bool {
+        self.asking_breaches
+    }
+
+    /// Whether the service of breaches could not be asked about every
+    /// password.
+    pub fn breaches_unknown(&self) -> bool {
+        self.breaches_unknown
+    }
+
+    /// Looks at the passwords on this device, away from the window: nothing
+    /// is asked of the web.
+    pub fn look_at_health(&mut self, cx: &mut Context<Self>) {
+        let Some(store) = self.local_store.clone() else {
+            return;
+        };
+        self.looks += 1;
+        let look = self.looks;
+        let looking = cx
+            .background_executor()
+            .spawn(async move { store.health() });
+        cx.spawn(async move |passwords, cx| {
+            let findings = looking.await;
+            let _ = passwords.update(cx, |passwords, cx| {
+                if passwords.looks == look {
+                    passwords.findings = Some(findings);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Asks the service of breaches about the passwords on this device it
+    /// was not asked about lately, then looks at them.
+    pub fn ask_breaches(&mut self, engine: Rc<engine::Engine>, cx: &mut Context<Self>) {
+        let Some(store) = self.local_store.clone() else {
+            return;
+        };
+        if self.asking_breaches {
+            return;
+        }
+        self.asking_breaches = true;
+        self.breaches_unknown = false;
+        cx.notify();
+        let executor = cx.background_executor().clone();
+        cx.spawn(async move |passwords, cx| {
+            // Hashed away from the window.
+            let questions = executor
+                .spawn({
+                    let store = store.clone();
+                    async move { store.breach_questions() }
+                })
+                .await;
+            let asked = questions.len();
+            let answers = asking::breaches(engine, executor.clone(), questions).await;
+            let unknown = answers.len() < asked;
+            let kept = executor
+                .spawn(async move { store.answer_breaches(&answers) })
+                .await;
+            if let Err(problem) = kept {
+                log::warn!("what is known of breaches was not kept: {problem}");
+            }
+            let _ = passwords.update(cx, |passwords, cx| {
+                passwords.asking_breaches = false;
+                passwords.breaches_unknown = unknown;
+                passwords.look_at_health(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Leaves `flaw` of `entry` as it is, or not any more.
+    pub fn dismiss_flaw(
+        &mut self,
+        entry: &Entry,
+        flaw: Flaw,
+        dismissed: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let entry = entry.clone();
+        self.change_local(cx, move |store| store.dismiss(&entry, flaw, dismissed))
+            .detach();
+    }
+
+    /// The page to open for the user to change their password on `origin`.
+    pub fn change_page(
+        &self,
+        engine: Rc<engine::Engine>,
+        origin: LoginOrigin,
+        cx: &mut Context<Self>,
+    ) -> Task<String> {
+        let executor = cx.background_executor().clone();
+        cx.spawn(async move |_, _| asking::change_page(engine, executor, origin).await)
+    }
+
+    /// The managers a login on this device can be moved to now.
+    pub fn movable_to(&self) -> Vec<ManagerId> {
+        ManagerId::TOOLS
+            .into_iter()
+            .filter(|id| self.side(*id).state == State::Ready)
+            .collect()
+    }
+
+    /// Saves all of `entry`, one of the logins on this device, in `to`,
+    /// then deletes it here: it stays in the trash. Nothing is deleted when
+    /// it could not be saved there.
+    pub fn move_local(
+        &mut self,
+        entry: &Entry,
+        to: ManagerId,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<(), Problem>> {
+        let (whole, manager) = match (self.whole_local(entry), self.manager(to)) {
+            (Ok(whole), Some(manager)) => (whole, manager),
+            (Err(problem), _) => return Task::ready(Err(problem)),
+            (_, None) => return Task::ready(Err(Problem::NotSetUp)),
+        };
+        let task = cx
+            .background_executor()
+            .spawn(async move { manager.take_in(&whole) });
+        let saved = self.heard(to, task, cx);
+        let entry = entry.clone();
+        cx.spawn(async move |passwords, cx| {
+            let made = saved.await?;
+            let deleting = passwords.update(cx, |passwords, cx| {
+                passwords.side_mut(to).entries.push(made);
+                passwords.delete_local(&entry, cx)
+            });
+            match deleting {
+                Ok(deleting) => deleting.await,
+                Err(_) => Ok(()),
+            }
+        })
     }
 
     pub fn side(&self, id: ManagerId) -> &Side {
@@ -657,9 +838,14 @@ impl Passwords {
     /// `entry` was filled now: the page lists the logins used last first.
     /// Known for the logins on this device alone.
     pub fn used_now(&mut self, entry: &Entry, cx: &mut Context<Self>) {
-        if entry.manager == ManagerId::Local {
+        if let (ManagerId::Local, Some(store)) = (entry.manager, self.local_store.clone()) {
             let entry = entry.clone();
-            self.change_local(cx, move |store| store.mark_used(&entry))
+            cx.background_executor()
+                .spawn(async move {
+                    if let Err(problem) = store.mark_used(&entry) {
+                        log::warn!("when a login was used was not kept: {problem}");
+                    }
+                })
                 .detach();
         }
     }
@@ -778,6 +964,9 @@ impl Passwords {
                 if let Ok(listed) = listed {
                     passwords.local.entries = listed;
                 }
+                if passwords.findings.is_some() {
+                    passwords.look_at_health(cx);
+                }
                 cx.notify();
             })?;
             Ok(imported)
@@ -829,12 +1018,6 @@ impl Passwords {
         }
     }
 
-    /// The key of the one-time codes of `entry`, one of the logins on this
-    /// device, as it was given.
-    pub fn one_time_key(&self, entry: &Entry) -> Option<Secret> {
-        self.local_store.as_ref()?.one_time_key(entry)
-    }
-
     /// The store of the logins on this device, or why nothing can be asked
     /// of it.
     fn store(&self) -> Result<Arc<Local>, Problem> {
@@ -862,6 +1045,9 @@ impl Passwords {
             let (made, listed) = changing.await?;
             let _ = passwords.update(cx, |passwords, cx| {
                 passwords.local.entries = listed;
+                if passwords.findings.is_some() {
+                    passwords.look_at_health(cx);
+                }
                 cx.notify();
             });
             Ok(made)
@@ -883,6 +1069,81 @@ impl Passwords {
     ) -> Task<Result<Entry, Problem>> {
         let entry = entry.clone();
         self.change_local(cx, move |store| store.edit(&entry, to))
+    }
+
+    /// Saves a login the user typed whole on this device.
+    pub fn add_local(
+        &mut self,
+        login: Whole,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<Entry, Problem>> {
+        self.change_local(cx, move |store| store.add(login))
+    }
+
+    /// The passwords `entry` had before, the latest first: known for the
+    /// logins on this device alone.
+    pub fn history(&self, entry: &Entry) -> Vec<Earlier> {
+        match (&self.local_store, entry.manager) {
+            (Some(store), ManagerId::Local) => store.history(entry),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The passwords made and not saved with a login, the latest first.
+    pub fn drafts(&self) -> Vec<Draft> {
+        self.local_store
+            .as_ref()
+            .map(|store| store.drafts())
+            .unwrap_or_default()
+    }
+
+    /// The password of the draft `id`.
+    pub fn draft_password(&self, id: &str) -> Option<Secret> {
+        self.local_store.as_ref()?.draft_password(id)
+    }
+
+    /// Lets the draft `id` go.
+    pub fn forget_draft(
+        &mut self,
+        id: String,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<(), Problem>> {
+        self.change_local(cx, move |store| store.forget_draft(&id))
+    }
+
+    /// The logins on this device deleted lately, the last first.
+    pub fn trash(&self) -> Vec<Deleted> {
+        self.local_store
+            .as_ref()
+            .map(|store| store.trash())
+            .unwrap_or_default()
+    }
+
+    /// Brings `entry` back from the trash.
+    pub fn restore_local(
+        &mut self,
+        entry: &Entry,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<Entry, Problem>> {
+        let entry = entry.clone();
+        self.change_local(cx, move |store| store.restore(&entry))
+    }
+
+    /// Deletes `entries`, in the trash, for good.
+    pub fn delete_for_good(
+        &mut self,
+        entries: Vec<Entry>,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<(), Problem>> {
+        self.change_local(cx, move |store| store.delete_for_good(&entries))
+    }
+
+    /// When each login on this device was last filled, by id.
+    pub fn used_local(&self) -> HashMap<String, u64> {
+        self.local_store
+            .as_ref()
+            .map(|store| store.used())
+            .unwrap_or_default()
     }
 
     /// Every login on this device, as a file other browsers and password

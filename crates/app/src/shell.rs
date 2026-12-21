@@ -5547,6 +5547,8 @@ impl Render for Shell {
             let settings = self.browser.read(cx).settings().clone();
             self.passwords_page
                 .update(cx, |page, _| page.follow(&settings, on_intent.clone()));
+        } else {
+            self.passwords_page.update(cx, |page, _| page.left());
         }
         // So does the page of the addresses and cards.
         let autofill_shown = shown.iter().any(|(tab, _)| {

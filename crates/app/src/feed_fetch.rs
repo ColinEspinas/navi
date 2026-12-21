@@ -101,6 +101,7 @@ pub async fn get(
         if let Some(modified) = &asking.modified {
             headers.push(("If-Modified-Since".into(), modified.clone()));
         }
+        log::debug!("a live folder fetches {url}");
         let answer = send(
             engine,
             executor,
@@ -154,8 +155,9 @@ fn refused(status: u16) -> String {
     }
 }
 
-/// Sends `request` and waits for its answer, or gives it up.
-async fn send(
+/// Sends `request` and waits for its answer, or gives it up. The passwords
+/// ask theirs this way too.
+pub(crate) async fn send(
     engine: &Engine,
     executor: &BackgroundExecutor,
     request: Request,
@@ -167,7 +169,6 @@ async fn send(
         waiting.insert(id, give);
         id
     });
-    log::debug!("a live folder fetches {}", request.url);
     engine.request(id, request);
     let late = executor.timer(PATIENCE).fuse();
     let mut take = take.fuse();
