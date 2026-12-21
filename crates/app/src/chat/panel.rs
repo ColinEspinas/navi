@@ -971,6 +971,53 @@ impl Chat {
         cx.notify();
     }
 
+    /// Why the agent couldn't start, on one line above the field: what is
+    /// wrong, **Sign in** when that is it, and try again.
+    fn problem_line(&self, why: &str, cx: &Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors();
+        let (title, _) = title_and_rest(why);
+        div()
+            .flex()
+            .items_center()
+            .gap(px(tokens::SPACE_2))
+            .py(px(tokens::SPACE_1))
+            .pl(px(tokens::SPACE_3))
+            .pr(px(tokens::SPACE_1))
+            .min_h(px(36.))
+            .rounded(px(tokens::RADIUS_CARD))
+            .bg(colors.red_tint)
+            .child(
+                Icon::new(IconName::WarningCircle)
+                    .size(px(15.))
+                    .color(colors.red),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(tokens::TEXT_DENSE))
+                    .text_color(colors.ink)
+                    .child(title),
+            )
+            .children(
+                self.sign_in_button(why, cx)
+                    .map(|button| button.size(ButtonSize::Xs)),
+            )
+            .child(
+                Button::new("chat-start-again")
+                    .icon(IconName::ArrowClockwise)
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Xs)
+                    .muted()
+                    .tooltip("Try again", None::<SharedString>)
+                    .on_click(cx.listener(|chat, _, _, cx| {
+                        chat.problem = None;
+                        chat.refresh(cx);
+                    })),
+            )
+            .into_any_element()
+    }
+
     /// **Sign in**, beside a failure that says the agent of the chat isn't
     /// signed in: its sign-in runs in a terminal window.
     fn sign_in_button(&self, why: &str, cx: &Context<Self>) -> Option<Button> {
@@ -1918,7 +1965,6 @@ impl Chat {
     /// What the chat shows before anything is asked: fndn's empty state,
     /// with a start or two.
     fn starting(&self, cx: &Context<Self>) -> AnyElement {
-        let colors = cx.theme().colors();
         if self.way(cx).is_none() {
             return self.set_up(cx);
         }
@@ -1937,7 +1983,7 @@ impl Chat {
         let mut empty = EmptyState::new(format!("Ask {} about your tabs", self.talking_to(cx)))
             .size(EmptyStateSize::Block)
             .icon(IconName::Terminal)
-            .hint("It can read and act in this window, and write mods.");
+            .hint("It reads and acts in this window, and writes mods.");
         if !private {
             empty = empty.action(
                 div()
@@ -1961,19 +2007,10 @@ impl Chat {
             .flex()
             .flex_col()
             .items_center()
-            .pt(px(96.))
+            .justify_center()
+            .size_full()
+            .pb(px(40.))
             .child(empty)
-            .child(
-                div()
-                    .px(px(tokens::SPACE_4))
-                    .text_center()
-                    .text_size(px(tokens::TEXT_XS))
-                    .text_color(colors.ink_3)
-                    .child(
-                        "Nothing is sent until you send a message. \
-                         Private tabs are never shared.",
-                    ),
-            )
             .into_any_element()
     }
 
@@ -2216,9 +2253,9 @@ impl Chat {
             "chat-way",
             Button::new("chat-way-button")
                 .label(current.name())
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::Sm)
+                .size(ButtonSize::Xs)
                 .shape(Shape::Rounded)
+                .caret(true)
                 .shrinks()
                 .tooltip(
                     if self.transcript.turns.is_empty() {
@@ -2229,13 +2266,18 @@ impl Chat {
                     None::<SharedString>,
                 ),
         );
+        menu = menu.above().label("Agent");
         for way in &ways {
-            menu = menu.item(MenuItem::new(way.name()).radio(*way == current));
+            menu = menu.item(
+                MenuItem::new(way.name())
+                    .radio(*way == current)
+                    .keys((*way == Way::ApiKey).then_some("Key")),
+            );
         }
         let chat = cx.weak_entity();
         Some(
             menu.separator()
-                .item(MenuItem::new("Agent settings"))
+                .item(MenuItem::new("Agent settings").icon(Some(IconName::Gear)))
                 .on_choose(move |action, _, cx| {
                     let _ = chat.update(cx, |chat, cx| match ways.get(action) {
                         Some(way) => chat.choose(*way, cx),
@@ -2311,6 +2353,24 @@ impl Chat {
     }
 }
 
+/// `names` without the beginning they all share up to a " / ", as an agent
+/// names its models by their provider ("OpenCode / Big Pickle"): what tells
+/// them apart, or the names as they are.
+fn without_shared_prefix<'a>(names: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let names: Vec<&str> = names.collect();
+    let prefix = names
+        .first()
+        .and_then(|first| first.find(" / ").map(|at| &first[..at + 3]))
+        .filter(|prefix| names.len() > 1 && names.iter().all(|name| name.starts_with(prefix)));
+    names
+        .iter()
+        .map(|name| match prefix {
+            Some(prefix) if name.len() > prefix.len() => name[prefix.len()..].to_string(),
+            _ => name.to_string(),
+        })
+        .collect()
+}
+
 /// A menu of `choices`, by value and name, on a quiet button that names
 /// the one chosen, `current`: `on_choose` is given the value picked.
 fn choice_menu(
@@ -2321,23 +2381,26 @@ fn choice_menu(
     on_choose: impl Fn(String, &mut App) + 'static,
 ) -> AnyElement {
     let id = id.into();
+    let names = without_shared_prefix(choices.iter().map(|(_, name)| name.as_str()));
     let shown = choices
         .iter()
-        .find(|(value, _)| value == current)
-        .map_or(current.to_string(), |(_, name)| name.clone());
+        .position(|(value, _)| value == current)
+        .map_or(current.to_string(), |at| names[at].clone());
     let mut menu = Menu::new(
         id.clone(),
         Button::new(ElementId::Name(format!("{id}-button").into()))
             .label(shown)
-            .variant(ButtonVariant::Ghost)
-            .size(ButtonSize::Sm)
+            .size(ButtonSize::Xs)
             .shape(Shape::Rounded)
             .muted()
+            .caret(true)
             .shrinks()
             .tooltip(what.to_string(), None::<SharedString>),
-    );
-    for (value, name) in &choices {
-        menu = menu.item(MenuItem::new(name.clone()).radio(value == current));
+    )
+    .above()
+    .label(what.to_string());
+    for ((value, _), name) in choices.iter().zip(names) {
+        menu = menu.item(MenuItem::new(name).radio(value == current));
     }
     menu.on_choose(move |action, _, cx| {
         if let Some((value, _)) = choices.get(action) {
@@ -2463,29 +2526,11 @@ impl Render for Chat {
             .gap(px(6.))
             .p(px(tokens::SPACE_2))
             .children(self.offered(window, cx))
-            .children(self.problem.as_deref().map(|why| {
-                let (title, rest) = title_and_rest(why);
-                let mut alert = Alert::new(AlertTone::Red).title(title).action(
-                    div()
-                        .flex()
-                        .gap(px(6.))
-                        .children(self.sign_in_button(why, cx))
-                        .child(
-                            Button::new("chat-start-again")
-                                .label("Try again")
-                                .icon(IconName::ArrowClockwise)
-                                .size(ButtonSize::Sm)
-                                .on_click(cx.listener(|chat, _, _, cx| {
-                                    chat.problem = None;
-                                    chat.refresh(cx);
-                                })),
-                        ),
-                );
-                if let Some(rest) = rest {
-                    alert = alert.description(rest);
-                }
-                alert
-            }))
+            .children(
+                self.problem
+                    .as_deref()
+                    .map(|why| self.problem_line(why, cx)),
+            )
             .child(field);
         div()
             .id("chat")
@@ -2552,6 +2597,26 @@ mod tests {
             ("Cursor declined to answer this.".to_string(), None)
         );
         assert_eq!(title_and_rest(" Stopped. "), ("Stopped.".to_string(), None));
+    }
+
+    #[test]
+    fn a_prefix_every_choice_shares_is_left_out() {
+        let names = ["OpenCode / Big Pickle", "OpenCode / Flint 1.1"];
+        assert_eq!(
+            without_shared_prefix(names.into_iter()),
+            ["Big Pickle", "Flint 1.1"]
+        );
+        // Not shared by all, or a single one: as they are.
+        let names = ["OpenCode / Big Pickle", "Anthropic / Haiku"];
+        assert_eq!(without_shared_prefix(names.into_iter()), names);
+        assert_eq!(
+            without_shared_prefix(["OpenCode / Big Pickle"].into_iter()),
+            ["OpenCode / Big Pickle"]
+        );
+        assert_eq!(
+            without_shared_prefix(["Low", "High"].into_iter()),
+            ["Low", "High"]
+        );
     }
 
     #[test]

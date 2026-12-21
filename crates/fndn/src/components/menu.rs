@@ -46,7 +46,7 @@ use crate::{
     tokens,
 };
 use gpui::{
-    AnyElement, App, Bounds, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
+    Anchor, AnyElement, App, Bounds, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
     KeyDownEvent, ParentElement as _, Pixels, RenderOnce, SharedString, Styled as _, Window,
     anchored, canvas, deferred, div, point, prelude::FluentBuilder as _, px, relative,
 };
@@ -510,6 +510,7 @@ pub struct Menu {
     trigger: Button,
     items: Vec<Entry>,
     on_choose: Option<ChooseHandler>,
+    above: bool,
 }
 
 impl Menu {
@@ -521,7 +522,15 @@ impl Menu {
             trigger,
             items: Vec::new(),
             on_choose: None,
+            above: false,
         }
+    }
+
+    /// Opens the panel above the button, for a button at the bottom of
+    /// what it is in, such as a field's row: the panel never covers it.
+    pub fn above(mut self) -> Self {
+        self.above = true;
+        self
     }
 
     pub fn item(mut self, item: MenuItem) -> Self {
@@ -604,6 +613,7 @@ impl RenderOnce for Menu {
             cx,
         );
 
+        let above = self.above;
         // The button wears the focus ring when the keys came to it from
         // the keyboard, as the panel closed.
         let ring = !is_open && button_focus.is_focused(window) && window.last_input_was_keyboard();
@@ -695,10 +705,12 @@ impl RenderOnce for Menu {
             panel.entries = self.items;
             // Drawn after everything else, so over it, and kept inside the
             // window: a menu near the bottom edge opens upward.
+            let shift = px(GAP) - motion::popup_shift(shown, cx);
             deferred(
                 anchored()
+                    .when(above, |panel| panel.anchor(Anchor::BottomLeft))
                     .snap_to_window_with_margin(px(8.))
-                    .offset(point(px(0.), px(GAP) - motion::popup_shift(shown, cx)))
+                    .offset(point(px(0.), if above { -shift } else { shift }))
                     .child(
                         div()
                             .id(part("keys"))
@@ -722,7 +734,13 @@ impl RenderOnce for Menu {
             .on_key_down(button_keys)
             .child(trigger)
             .when_some(panel, |menu, panel| {
-                menu.child(div().absolute().left_0().top(relative(1.)).child(panel))
+                let at = div().absolute().left_0();
+                let at = if above {
+                    at.top_0()
+                } else {
+                    at.top(relative(1.))
+                };
+                menu.child(at.child(panel))
             })
     }
 }

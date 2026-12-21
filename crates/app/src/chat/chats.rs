@@ -146,9 +146,11 @@ impl Chats {
                 .variant(ButtonVariant::Ghost)
                 .size(ButtonSize::Sm)
                 .shape(Shape::Rounded)
+                .caret(true)
                 .shrinks()
                 .tooltip("Chats", None::<SharedString>),
-        );
+        )
+        .label("Chats");
         for (at, chat) in self.chats.iter().enumerate() {
             let chat = chat.read(cx);
             let with = if chat.is_busy() {
@@ -165,7 +167,7 @@ impl Chats {
         let count = self.chats.len();
         let chats = cx.weak_entity();
         menu.separator()
-            .item(MenuItem::new("Close this chat"))
+            .item(MenuItem::new("Close this chat").icon(Some(IconName::X)))
             .on_choose(move |action, window, cx| {
                 let _ = chats.update(cx, |chats, cx| {
                     if action < count {
