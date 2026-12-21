@@ -1,4 +1,4 @@
-//! What each helper asks Claude, and how its answer is read.
+//! What each helper asks, and how its answer is read.
 //!
 //! Every prompt is short and asks for JSON alone. What a page or a file
 //! says goes in as JSON data, which the prompt says never to follow. An
@@ -92,7 +92,7 @@ pub fn download_name(file: &str, page_title: &str, site: &str) -> Question {
 }
 
 /// The name an answer to [`download_name`] offers for the file `file`,
-/// with its extension: none when Claude had none, or gave what can't name
+/// with its extension: none when the model had none, or gave what can't name
 /// a file, or the name it has.
 pub fn read_download_name(answer: &str, file: &str) -> Option<String> {
     let answer = object_in(answer)?;
@@ -112,7 +112,7 @@ pub fn read_download_name(answer: &str, file: &str) -> Option<String> {
         })
         .collect();
     stem = stem.split_whitespace().collect::<Vec<_>>().join(" ");
-    // The extension, if Claude wrote it, is put back once.
+    // The extension, if the model wrote it, is put back once.
     if let Some(extension) = extension {
         let dotted = format!(".{extension}");
         if stem.to_lowercase().ends_with(&dotted.to_lowercase()) {
@@ -181,7 +181,7 @@ fn point(text: &str) -> Option<String> {
     Some(kept)
 }
 
-/// A tab name as Claude gave it, if it is one: a short line of a few
+/// A tab name as the model gave it, if it is one: a short line of a few
 /// words, its quotes and its full stop taken off.
 fn short_name(name: &str) -> Option<String> {
     let name = name

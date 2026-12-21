@@ -10,8 +10,8 @@
 //! never the colour of the hover, which would hide it.
 
 use crate::{
-    ActiveTheme as _, Elevated as _, Icon, IconName, ProgressRing, Tooltip, css_shadow, elevation,
-    focus,
+    ActiveTheme as _, Elevated as _, Glyph, Icon, IconName, ProgressRing, Tooltip, css_shadow,
+    elevation, focus,
     motion::{self, faded, mix},
     tokens,
 };
@@ -131,7 +131,7 @@ fn beyond(from: Rgba, to: Rgba) -> Rgba {
 pub struct Button {
     id: ElementId,
     label: Option<SharedString>,
-    icon: Option<IconName>,
+    icon: Option<Glyph>,
     icon_color: Option<Rgba>,
     picture: Option<AnyElement>,
     variant: ButtonVariant,
@@ -144,6 +144,7 @@ pub struct Button {
     tab_stop: bool,
     keys: Option<FocusHandle>,
     open: bool,
+    caret: bool,
     progress: Option<f32>,
     tooltip: Option<(SharedString, Option<SharedString>)>,
     on_click: Option<ClickHandler>,
@@ -167,6 +168,7 @@ impl Button {
             tab_stop: true,
             keys: None,
             open: false,
+            caret: false,
             progress: None,
             tooltip: None,
             on_click: None,
@@ -178,8 +180,8 @@ impl Button {
         self
     }
 
-    pub fn icon(mut self, icon: IconName) -> Self {
-        self.icon = Some(icon);
+    pub fn icon(mut self, icon: impl Into<Glyph>) -> Self {
+        self.icon = Some(icon.into());
         self
     }
 
@@ -260,6 +262,13 @@ impl Button {
     /// the pointer is on it or not.
     pub fn open(mut self, open: bool) -> Self {
         self.open = open;
+        self
+    }
+
+    /// Ends the label with a caret: the button opens a menu of choices,
+    /// the one chosen its label.
+    pub fn caret(mut self, caret: bool) -> Self {
+        self.caret = caret;
         self
     }
 
@@ -454,14 +463,26 @@ impl RenderOnce for Button {
             .when_some(self.label, |button, label| {
                 button.child(div().min_w_0().truncate().child(label))
             })
+            .when(self.caret, |button| {
+                button.child(
+                    Icon::new(IconName::CaretDown)
+                        .size(px(10.))
+                        .color(colors.ink_3),
+                )
+            })
             // The ring follows the button's corners, and is neither faded
             // nor part of the button's shape.
             .when(focused && !self.disabled, |button| {
                 button.child(focus::ring(radius, colors.accent))
             })
-            .when_some(self.tooltip, |button, (label, shortcut)| {
-                button.tooltip(move |_, cx| Tooltip::build(label.clone(), shortcut.clone(), cx))
-            })
+            // Open, what it opened says more than its tooltip, which would
+            // cover it.
+            .when_some(
+                self.tooltip.filter(|_| !self.open),
+                |button, (label, shortcut)| {
+                    button.tooltip(move |_, cx| Tooltip::build(label.clone(), shortcut.clone(), cx))
+                },
+            )
             .when_some(
                 self.on_click.filter(|_| !self.disabled),
                 |button, handler| button.on_click(handler),

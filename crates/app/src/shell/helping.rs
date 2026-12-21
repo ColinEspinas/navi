@@ -1,4 +1,4 @@
-//! The Claude helpers in a window: the tabs whose long titles are tidied,
+//! The helpers in a window: the tabs whose long titles are tidied,
 //! the downloads offered a better name, the peeks summed up. Each does
 //! nothing, and sends nothing, while its switch in the settings is off;
 //! none looks at a private tab. See [`crate::helpers`].
@@ -6,7 +6,7 @@
 use super::{Shell, pages};
 use crate::{
     helpers::{
-        DownloadNames, HelperAsk, Source, claude,
+        DownloadNames, HelperAsk, Source, model,
         prompts::{self, PAGE_TEXT_AT_MOST},
         says_nothing,
         tab_titles::{Change, Seen, TabTitles},
@@ -98,7 +98,7 @@ impl Shell {
         .detach();
     }
 
-    /// Asks Claude for short names of the titles due, all in one question.
+    /// Asks the model for short names of the titles due, all in one question.
     fn ask_titles(&mut self, cx: &mut Context<Self>) {
         // Turned off meanwhile: nothing goes.
         if !self.helpers_on(cx).tidy_tab_titles {
@@ -108,13 +108,13 @@ impl Shell {
         let Some(batch) = self.helping.titles.due(now) else {
             return self.check_titles(cx);
         };
-        let Some(claude) = claude::for_browser(self.browser.read(cx)) else {
+        let Some(model) = model::for_browser(self.browser.read(cx)) else {
             self.helping
                 .titles
-                .answered(Err("neither Claude Code nor an API key".into()), now);
+                .answered(Err("neither an agent nor an API key".into()), now);
             return;
         };
-        let asked = claude.ask(prompts::tab_titles(&batch));
+        let asked = model.ask(prompts::tab_titles(&batch));
         cx.spawn(async move |shell, cx| {
             let answer = asked.await;
             let _ = shell.update(cx, |shell, cx| {
@@ -184,10 +184,10 @@ impl Shell {
         else {
             return;
         };
-        let Some(claude) = claude::for_browser(self.browser.read(cx)) else {
+        let Some(model) = model::for_browser(self.browser.read(cx)) else {
             return;
         };
-        let asked = claude.ask(prompts::download_name(&name, &source.title, &source.site));
+        let asked = model.ask(prompts::download_name(&name, &source.title, &source.site));
         cx.spawn(async move |shell, cx| {
             let offered = match asked.await {
                 Ok(answer) => prompts::read_download_name(&answer, &name),
@@ -233,7 +233,7 @@ impl Shell {
         self.helping.summaries.get(&peek).cloned()
     }
 
-    /// Has Claude sum up the page of the peek in view in three points, at
+    /// Has the model sum up the page of the peek in view in three points, at
     /// the top of its card: when the user turned that on, and never for a
     /// private page.
     pub(super) fn summarize_peek(&mut self, cx: &mut Context<Self>) {
@@ -262,10 +262,12 @@ impl Shell {
         let peeks: Vec<TabId> = self.session.peeks().map(|tab| tab.id()).collect();
         self.helping.summaries.retain(|tab, _| peeks.contains(tab));
         let site = address::site_of(found.url()).to_string();
-        let Some(claude) = claude::for_browser(self.browser.read(cx)) else {
+        let Some(model) = model::for_browser(self.browser.read(cx)) else {
             self.helping.summaries.insert(
                 peek,
-                PeekSummary::Failed("Install Claude Code or add an API key in Settings.".into()),
+                PeekSummary::Failed(
+                    "Install a coding agent or add an API key in Settings, under Agents.".into(),
+                ),
             );
             cx.notify();
             return;
@@ -281,12 +283,12 @@ impl Shell {
             let summary = match read.await.ok().as_ref().and_then(reader::article) {
                 None => PeekSummary::Failed("This page has no text to summarize.".into()),
                 Some((title, text)) => {
-                    match claude.ask(prompts::summary(&title, &site, &text)).await {
+                    match model.ask(prompts::summary(&title, &site, &text)).await {
                         Ok(answer) => match prompts::read_summary(&answer) {
                             Some(points) => {
                                 PeekSummary::Points(points.into_iter().map(Into::into).collect())
                             }
-                            None => PeekSummary::Failed("Claude's answer couldn't be read.".into()),
+                            None => PeekSummary::Failed("The answer couldn't be read.".into()),
                         },
                         Err(why) => PeekSummary::Failed(why.into()),
                     }

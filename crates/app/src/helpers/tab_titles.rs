@@ -2,7 +2,7 @@
 //! user@x.com — Gmail") is given a short name of it as its tab name, as
 //! the user asked in the settings.
 //!
-//! This is what decides, apart from the window and from Claude: which
+//! This is what decides, apart from the window and from the model: which
 //! titles are asked about, gathered a moment so that several go in one
 //! question, the answers kept for each site and title while the browser
 //! runs, and what each tab's name becomes as its page changes. A tab the
@@ -59,7 +59,7 @@ pub enum Change {
 
 #[derive(Default)]
 pub struct TabTitles {
-    /// What Claude answered for each site and title: `None` when it had no
+    /// What the model answered for each site and title: `None` when it had no
     /// short name, or failed.
     answers: HashMap<TitleAsked, Option<String>>,
     /// The titles to ask about, in the order they came.
@@ -227,7 +227,7 @@ impl TabTitles {
         Some(batch)
     }
 
-    /// Takes in Claude's answer to the question about the titles asked,
+    /// Takes in the model's answer to the question about the titles asked,
     /// or why there is none: the tabs whose name may change with it.
     pub fn answered(&mut self, answer: Result<String, String>, now: Instant) -> Vec<TabId> {
         let asked = std::mem::take(&mut self.asking);
@@ -261,7 +261,7 @@ impl TabTitles {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::helpers::{Kind, test_claude::Scripted};
+    use crate::helpers::{Kind, test_model::Scripted};
 
     const GMAIL: &str = "https://mail.google.com/mail/u/0/#inbox";
     const NOISY: &str = "(3) Inbox — user@x.com — Gmail";

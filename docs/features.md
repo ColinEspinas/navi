@@ -570,7 +570,7 @@ version see the [README](../README.md); for how it is built, see
 - The command bar and the palette find the sections of the settings by
   name, and the settings people look for by theirs or by a few words
   ("keyboard", "theme", "dark mode", "clear on quit", "default browser",
-  "Claude helpers", "dns"): the row opens the settings on that section,
+  "claude helpers", "api key", "dns"): the row opens the settings on that section,
   scrolled to the card the setting is in. A mini window has the main
   window in front show them. The words are kept in one table,
   `crates/core/src/settings_sections.rs`.
@@ -908,7 +908,7 @@ one: nothing goes through a terminal. The settings change only once the
 user is signed in. The dialog closes with Escape, Cancel or its close
 button, which stop the tool, and not with a click outside it.
 
-The tools, and Claude Code for the chat, are found where the user's
+The tools, and the agents for the chat, are found where the user's
 terminal finds them. On macOS an application opened from the Dock or the
 Finder is given only the system's folders, so Navi asks the user's login
 shell (`$SHELL -ilc`) for its `PATH` once as it starts, away from the
@@ -1121,7 +1121,7 @@ and Navi's own is used.
   and clearing it, the list of downloads and forgetting it; the keyboard
   shortcuts. They are kept in `settings.json` in the profile.
 - Each section of the settings has an address: `about:settings` (General),
-  `about:settings/appearance`, `about:settings/privacy`,
+  `about:settings/appearance`, `about:settings/privacy`, `about:settings/agents`,
   `about:settings/shortcuts` (`about:settings/general` too, whatever the
   case, with or without a slash at the end). Picking a section in the list
   sends the tab to its address, which the address field shows ("Settings ·
@@ -1319,17 +1319,22 @@ macOS: see [architecture.md](architecture.md).
   switch to Chrome. An extension's own items in the page's menu were not
   checked.
 
-## Claude and AI tools
+## Agents and AI tools
 
-- Claude Code, Claude Desktop and other MCP clients can control the browser
+- **Settings → Agents** holds all of it: the chat's agent, its API key and
+  model, the saved prompts, the helpers, and the control of the browser by
+  AI tools outside it.
+- Coding agents, Claude Desktop and other MCP clients can control the browser
   through `navi mcp`: list, open, close and switch tabs, read a page as text
   with its elements numbered, click, type, choose, press keys, scroll, wait,
   take a screenshot, run the command bar's commands, switch spaces, and
   read, write and check the user's mods. [ai-tools.md](ai-tools.md) says
   how to set it up and lists the tools.
-- Off until **Settings → General → Claude and AI tools** turns it on. The
-  card shows the line that adds Navi to Claude Code, with a Copy button, the
-  clients connected, and those allowed, each with **Forget**.
+- Off until **Settings → Agents → Browser control** turns it on. The card
+  shows what adds Navi to the chat's agent, with a Copy button: the line to
+  run for Claude Code, Gemini CLI and Codex, the settings to add for
+  opencode. It also lists the clients connected, and those allowed,
+  each with **Forget**.
 - A client's first call waits for the user: **"Claude Code wants to control
   the browser"**, **Allow** or **Don't allow**. While one acts, a bar at the
   bottom of the window says **"Claude is using the browser"**, and **Stop**
@@ -1340,21 +1345,27 @@ macOS: see [architecture.md](architecture.md).
   cookies, passwords or the history, or changes the settings.
 - `navi mcp` starts the browser when a tool is first called and it isn't
   running.
-- **Chat with Claude** (Ctrl+E, Cmd+E on a Mac) opens a chat in a panel on
+- **Chat** (Ctrl+E, Cmd+E on a Mac) opens a chat in a panel on
   the right of the page, and the panel's width is remembered. It runs on
-  the user's own Claude Code, started with the browser's tools only, or on
-  the user's Anthropic API key, kept by the system, with a choice of
-  model. The field grows to eight lines: Enter sends, Shift+Enter starts a
+  the user's own coding agent, the settings' default or another picked in
+  its header for that chat alone
+  (Claude Code, Gemini CLI, opencode or Codex, every one through
+  the Agent Client Protocol), given the browser's tools, or on the user's
+  Anthropic API key, kept by the system, with a choice of model. A
+  question an agent's own tool asks has **Always allow** too, a failed
+  turn **Try again**, and a block of code **Copy**. The field grows to eight lines: Enter sends, Shift+Enter starts a
   new line. A sent message can be saved as a prompt, and `/` offers the
   saved prompts again; the settings rename and delete them.
   Answers stream as Markdown and tool calls show as steps you can unfold.
-  Claude asks with **Allow** and **Deny** before it pays, posts, sends or
-  deletes. A mod Claude writes is linked to the Mods page. The page in view
+  The agent asks with **Allow** and **Deny** before it pays, posts, sends or
+  deletes. A mod it writes is linked to the Mods page. The page in view
   goes with a message unless its chip is turned off, and `@` adds other
   tabs. A private window has no chat. See [ai-tools.md](ai-tools.md#the-chat-in-the-browser).
-- **Claude helpers**, each off until its switch in **Settings → General →
-  Claude helpers** is on, run on the chat's Claude (Claude Code, or the API
-  key), with Claude Haiku, and never for a private tab:
+- **Helpers**, each off until its switch in **Settings → Agents →
+  Helpers** is on, run on an agent of their own, chosen in that card apart
+  from the chat's (asked once through the Agent Client Protocol, with no
+  tool), or on the API key (with Claude Haiku), and never for a private
+  tab:
   - **Tidy tab titles**: a tab whose title is long or noisy ("(3) Inbox —
     name@example.com — Mailbox") gets a short name of up to 4 words, with a
     small sparkle beside it. Titles are sent a few at a time, after a page

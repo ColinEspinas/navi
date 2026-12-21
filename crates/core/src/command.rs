@@ -518,7 +518,7 @@ impl Command {
             Command::ShowExtensions => "Extensions",
             Command::AddMod => "Add mod",
             Command::ShowPrivacyReport => "Privacy report",
-            Command::ToggleChat => "Chat with Claude",
+            Command::ToggleChat => "Chat",
             Command::AddWebPanel => "Add this site as a panel",
             Command::Quit => "Quit",
             Command::RestartInSafeMode => "Restart in safe mode",

@@ -1,7 +1,12 @@
-# Claude and other AI tools
+# Agents and other AI tools
 
-Claude Code, Claude Desktop and any other client of the Model Context
-Protocol (MCP) can control Navi: open tabs, read pages, click, type, run
+Everything below is in **Settings → Agents**: the chat, its agent and API
+key, the saved prompts, the helpers, and the control of the browser by
+tools outside it.
+
+Coding agents (Claude Code, Gemini CLI, opencode, Codex), Claude
+Desktop and any other client of the Model Context Protocol (MCP) can
+control Navi: open tabs, read pages, click, type, run
 commands and write mods. They do it in the user's own window and profile,
 signed in where the user is, and the user sees it happen.
 
@@ -10,18 +15,21 @@ acts.
 
 ## Setting it up
 
-1. Open **Settings → General → Claude and AI tools** and turn on **Allow AI
+1. Open **Settings → Agents → Browser control** and turn on **Allow AI
    tools to control the browser**.
-2. The card then shows the line that adds Navi to Claude Code, with the path
-   of the Navi that runs. **Copy** it and run it once in a terminal:
+2. The card then shows what adds Navi to the chat's agent, with the path of
+   the Navi that runs. **Copy** it. For Claude Code, Gemini CLI and Codex
+   it is a line to run once in a terminal:
 
    ```sh
-   claude mcp add navi -- "C:\Users\you\AppData\Local\Programs\Navi\navi.exe" mcp
+   claude mcp add --scope user navi -- "C:\Users\you\AppData\Local\Programs\Navi\navi.exe" mcp
+   gemini mcp add --scope user navi "…/navi.exe" mcp
+   codex mcp add navi -- "…/navi.exe" mcp
    ```
 
-   Add `--scope user` after `add` to have it in every project. A profile
-   for trying (`BROWSER_PROFILE`) is named in the line as `--env
-   BROWSER_PROFILE=...`.
+   For opencode it is the server to add to
+   `~/.config/opencode/opencode.json`. A profile for trying
+   (`BROWSER_PROFILE`) is named in it too.
 3. For Claude Desktop, add the same program and argument to the MCP servers
    of `claude_desktop_config.json` (Settings → Developer → Edit Config):
 
@@ -49,13 +57,38 @@ when a tool is first called, if control is on.
 
 ## The chat in the browser
 
-**Chat with Claude** (Ctrl+E, Cmd+E on a Mac, or the command bar) opens a
+**Chat** (Ctrl+E, Cmd+E on a Mac, or the command bar) opens a
 panel on the right of the page. You can drag its edge to make it wider or
 narrower, and double-click the edge to reset the width. The chat runs on
-your own Claude Code when `claude` is installed and signed in, or on an
-Anthropic API key of yours (see below). With neither, the panel links to
-the install guide and to the key's setting. See
-[ADR 0002](adr/0002-chat-through-claude-code.md) for how it works and why.
+your own coding agent, installed and signed in, or on an Anthropic API key
+of yours (see below). With neither, the panel says how to set up the
+agent and links to the key's setting. See
+[ADR 0002](adr/0002-chat-through-claude-code.md) and
+[ADR 0007](adr/0007-chat-with-any-coding-agent.md) for how it works and
+why.
+
+**Default agent**, in **Settings → Agents → Chat**, picks the agent a new
+chat runs. In the chat, the menus in the field pick the agent of that chat
+(among those set up, and the API key when one is saved), its model and its
+effort. The model and effort are remembered for each agent. The header
+lists the window's chats: **New chat** starts another and keeps the one
+before running, and the menu switches between them or closes one. When an
+agent isn't signed in, **Sign in** opens its sign-in page in your browser
+(opencode and Gemini CLI ask a question first, in a terminal window), and the
+chat starts the agent again once you're signed in.
+The agents: Claude (Claude Code), Gemini CLI, opencode or Codex.
+**Default agent** lists only those set up, and the Claude API once its key
+is saved. Without a choice, or when the one chosen is removed, new chats use
+the first set up, in that order. Every agent is spoken to through the Agent Client
+Protocol. Claude Code and Codex speak it through their adapters, programs
+of their own. **Settings → Agents → Agents** installs any of them in one
+click, from the registry of ACP agents, into the browser's own folder:
+Claude (its adapter, with Claude Code) and opencode as downloads,
+Gemini CLI and Codex with npm, which needs Node.js. Each row says how the
+agent stands, and has **Sign in** and **Remove** for what the browser installed. Agents you
+installed yourself are found too. Agents keep their own tools (shell,
+file edits), which ask in the chat before they run, with **Allow**,
+**Always allow** and **Deny**. The browser's tools run without asking.
 
 - **Enter** sends, **Shift+Enter** starts a new line, and **Escape** gives
   the keys back to the page. The field grows to eight lines, then scrolls.
@@ -68,7 +101,7 @@ the install guide and to the key's setting. See
 - **Saved prompts**: the bookmark under a message you sent saves it as a
   prompt, named from its first words. Type `/` at the start of the field to
   pick one; it fills the field. Rename or delete them in **Settings →
-  General → Claude and AI tools**. They are kept with the profile's
+  Agents → Saved prompts**. They are kept with the profile's
   settings.
 - Tool calls show as short steps, such as "Read the page" or "Clicked
   “Send”". Click a step to see what the browser answered. When there are
@@ -81,25 +114,24 @@ the install guide and to the key's setting. See
   conversation.
 
 The chat doesn't need **Allow AI tools to control the browser**: that
-setting is for programs outside the browser. Claude Code is started with
-the browser's tools only, through a temporary MCP config. None of its own
-file or shell tools are given, and none of your other MCP servers are
-loaded. Nothing is added to your Claude Code config, and Claude Code saves
-no transcript of the chat. The chat acts in its own window, and a private
-window has no chat.
+setting is for programs outside the browser. Every agent is given the
+browser's tools as the MCP server `navi mcp`, in the agent's session: no
+file is written for it, and nothing is added to the agent's config. The
+agent also loads your own MCP servers, rules and settings, as it does in a
+terminal. The chat acts in its own window, and a private window has no
+chat.
 
-To try it on a cheaper model, start the browser with `NAVI_CHAT_MODEL`
-set, for example `NAVI_CHAT_MODEL=haiku`. It names the model on both
-paths.
+To try the API key on a cheaper model, start the browser with
+`NAVI_CHAT_MODEL` set, for example `NAVI_CHAT_MODEL=haiku`.
 
 ### With an API key
 
 Without Claude Code, or if you'd rather be billed on an API account, open
-**Settings → General → Claude and AI tools**, paste a key from the
-[Claude Console](https://platform.claude.com/) under **API key** and
-select **Save**. Turn on **Use an API key instead** to use it even where
-Claude Code is installed. **Model** picks Claude Sonnet 5.5 (the default),
-Opus 5.5 or Haiku 5.5.
+**Settings → Agents**, paste a key in the **Claude API** row (**Get a key**
+opens the Claude Console) and select **Save**. The Claude API then shows in
+**Default agent** and in the chat's agent menu, like an agent. The chat's
+model menu picks Claude Sonnet 5.5 (the default), Opus 5.5 or Haiku 5.5,
+and its effort menu low, medium or high.
 
 - The key is kept by the system: Windows Credential Manager (entry
   "Navi Claude API key"), or the keychain on macOS. It is never written to

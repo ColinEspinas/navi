@@ -94,7 +94,7 @@ pub use components::{
     tooltip::{Tooltip, tooltip_chip},
 };
 pub use elevated::Elevated;
-pub use icon::{Icon, IconName};
+pub use icon::{Glyph, Icon, IconName};
 pub use theme::{ActiveTheme, Mode, Theme, css_shadow, elevation};
 
 /// Whether the keys of `window` are in a text field or a text area of the

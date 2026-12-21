@@ -25,6 +25,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub use crate::layouts::{Frame, Side, Top};
 
+/// What [`Settings::helpers_agent`] holds for the API key.
+pub const HELPERS_WITH_KEY: &str = "api-key";
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Settings {
@@ -139,10 +142,30 @@ pub struct Settings {
     /// Whether pages in other languages offer to be translated, and what the
     /// user said about each language on each site.
     pub translation: TranslationSettings,
+    /// The coding agent a new chat runs, by its id (`claude-code`,
+    /// `gemini`, `cursor`, `opencode`, `codex`): the first installed when
+    /// none. A chat can be given another in its header, for itself alone.
+    pub chat_agent: Option<String>,
+    /// What the helpers ask, apart from the chat: an agent by its id, or
+    /// [`HELPERS_WITH_KEY`] for the API key; when none, the first agent
+    /// installed, or the key without one.
+    pub helpers_agent: Option<String>,
+    /// The model the helpers ask for, by the agent's id (or
+    /// [`HELPERS_WITH_KEY`]), then the model's value: the quickest the
+    /// agent offers when there is none.
+    pub helpers_models: std::collections::BTreeMap<String, String>,
     /// Whether the chat uses the user's API key, kept by the system, even
     /// where Claude Code is installed. Without Claude Code it uses the key
     /// either way.
     pub chat_with_key: bool,
+    /// What the user chose of each agent's options in the chat, such as
+    /// its model and effort: by the agent's id, then the option's id, the
+    /// value. Applied when the agent offers that value again.
+    pub chat_options:
+        std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+    /// How hard Claude thinks with the key: `low`, `medium` or `high`;
+    /// medium when none.
+    pub chat_effort: Option<String>,
     /// The model the chat asks for with the key, by id: the chat's own
     /// choice when none.
     pub chat_model: Option<String>,
@@ -214,6 +237,11 @@ impl Default for Settings {
             ai_clients: BTreeSet::new(),
             reader: ReaderLook::default(),
             translation: TranslationSettings::default(),
+            chat_agent: None,
+            helpers_agent: None,
+            helpers_models: std::collections::BTreeMap::new(),
+            chat_options: std::collections::BTreeMap::new(),
+            chat_effort: None,
             chat_with_key: false,
             chat_model: None,
             chat_prompts: Vec::new(),

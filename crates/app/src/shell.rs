@@ -411,6 +411,16 @@ pub enum Intent {
     Go(String),
     /// Open this address in a new tab.
     OpenInNewTab(String),
+    /// Install this coding agent, from the registry of ACP agents.
+    InstallAgent(crate::chat::AgentKind),
+    /// Remove this coding agent, which the browser installed.
+    RemoveAgent(crate::chat::AgentKind),
+    /// Sign in to this coding agent.
+    SignInAgent(crate::chat::AgentKind),
+    /// Stop signing in to this coding agent.
+    StopSigningIn(crate::chat::AgentKind),
+    /// Find out again the models this coding agent offers.
+    FindModels(crate::chat::AgentKind),
     /// Make these the settings.
     ChangeSettings(Settings),
     /// Something that held the keys for a moment lets go of them: they go
@@ -930,7 +940,7 @@ pub struct Shell {
     reading: reader::Reading,
     /// The languages of the pages, and those translated.
     translating: translation::Translating,
-    /// What the Claude helpers wait on and offer in this window.
+    /// What the helpers wait on and offer in this window.
     helping: helping::Helping,
     /// The views mods add to the sidebar.
     mod_views: Entity<ModViews>,
@@ -1899,6 +1909,26 @@ impl Shell {
             Intent::Go(url) => self.go(&url),
             Intent::OpenInNewTab(url) => {
                 self.session.open(&url, Placement::End, true);
+            }
+            Intent::InstallAgent(kind) => {
+                let installs = self.browser.read(cx).installs().clone();
+                installs.update(cx, |installs, cx| installs.install(kind, cx));
+            }
+            Intent::RemoveAgent(kind) => {
+                let installs = self.browser.read(cx).installs().clone();
+                installs.update(cx, |installs, cx| installs.remove(kind, cx));
+            }
+            Intent::SignInAgent(kind) => {
+                let installs = self.browser.read(cx).installs().clone();
+                installs.update(cx, |installs, cx| installs.sign_in(kind, &[], cx));
+            }
+            Intent::FindModels(kind) => {
+                let installs = self.browser.read(cx).installs().clone();
+                installs.update(cx, |installs, cx| installs.retry_models(kind, cx));
+            }
+            Intent::StopSigningIn(kind) => {
+                let installs = self.browser.read(cx).installs().clone();
+                installs.update(cx, |installs, cx| installs.stop_signing_in(kind, cx));
             }
             Intent::ChangeSettings(settings) => self.change_settings(settings, cx),
             Intent::ReturnKeys => self.give_keyboard(window, cx),
@@ -5559,6 +5589,27 @@ impl Render for Shell {
             _ => lights,
         };
         let controls = window_controls(window, cx);
+        // Whether the agents are signed in is found out as the settings
+        // show them.
+        if self
+            .session
+            .active()
+            .is_some_and(|tab| tab.built_in() == Some(BuiltIn::Settings))
+        {
+            let installs = self.browser.read(cx).installs().clone();
+            installs.update(cx, |installs, cx| installs.check_signed_in(cx));
+            // The models the helpers' agent offers, for their select.
+            let browser = self.browser.read(cx);
+            let key_kept = crate::chat::ApiKeyStore::of(browser.profile()).is_kept();
+            let helpers = crate::helpers::model::way(
+                browser.settings().helpers_agent.as_deref(),
+                key_kept,
+                |kind| kind.find().is_some(),
+            );
+            if let Some(crate::chat::Way::Agent(kind)) = helpers {
+                installs.update(cx, |installs, cx| installs.find_models(kind, cx));
+            }
+        }
         // What all the windows share, read for what is drawn of it.
         let browser = self.browser.clone();
         let shared = browser.read(cx);
@@ -5743,17 +5794,45 @@ impl Render for Shell {
                 .translations(crate::settings_page::TranslationReport::of(
                     shared.translations().read(cx),
                 ))
-                .ai_tools(crate::settings_page::AiTools {
-                    setup: crate::agent::setup_line(
-                        shared
+                .ai_tools(crate::settings_page::AiTools::with_agents(
+                    crate::settings_page::AiTools {
+                        trying_profile: shared
                             .profile()
                             .is_for_trying()
-                            .then(|| shared.profile().directory()),
-                    ),
-                    connected: shared.agent().connected(),
-                    problem: shared.agent().problem().map(str::to_string),
-                    chat_key: crate::chat::ApiKeyStore::of(shared.profile()),
-                })
+                            .then(|| shared.profile().directory().to_path_buf()),
+                        connected: shared.agent().connected(),
+                        problem: shared.agent().problem().map(str::to_string),
+                        chat_key: crate::chat::ApiKeyStore::of(shared.profile()),
+                        agent_setups: crate::chat::AgentKind::ALL
+                            .into_iter()
+                            .map(|kind| (kind, shared.installs().read(cx).setup(kind)))
+                            .collect(),
+                        agent_models: crate::chat::AgentKind::ALL
+                            .into_iter()
+                            .filter_map(|kind| {
+                                Some((kind, shared.installs().read(cx).models(kind)?.clone()))
+                            })
+                            .collect(),
+                        finding_models: crate::chat::AgentKind::ALL
+                            .into_iter()
+                            .filter(|kind| shared.installs().read(cx).is_finding_models(*kind))
+                            .collect(),
+                        agent_signed_in: crate::chat::AgentKind::ALL
+                            .into_iter()
+                            .filter_map(|kind| {
+                                Some((kind, shared.installs().read(cx).is_signed_in(kind)?))
+                            })
+                            .collect(),
+                        agent_problems: crate::chat::AgentKind::ALL
+                            .into_iter()
+                            .filter_map(|kind| {
+                                let problem = shared.installs().read(cx).sign_in_problem(kind)?;
+                                Some((kind, problem.to_string()))
+                            })
+                            .collect(),
+                        chat_agents: Vec::new(),
+                    },
+                ))
                 .into_any_element(),
             ),
             Some((_, Some(BuiltIn::History))) => {
