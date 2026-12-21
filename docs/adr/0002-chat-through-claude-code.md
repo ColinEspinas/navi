@@ -114,7 +114,8 @@ it.
 
 If `claude` is not found, the panel says how to install it, and offers the
 second way in: the user's own Anthropic API key. The user can also choose
-the key where Claude Code is installed (**Use an API key instead**). A
+the key where Claude Code is installed (**Claude API** in **Default
+agent**, since ADR 0007). A
 conversation keeps the way it began with until **New chat**.
 
 - **Key storage.** The key is pasted in **Settings → General → Claude and

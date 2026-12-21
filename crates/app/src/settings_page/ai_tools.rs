@@ -341,20 +341,7 @@ impl SettingsPage {
                 .masked(true)
         });
         let problem = window.use_keyed_state("chat-api-key-problem", cx, |_, _| None::<String>);
-        let mut rows = vec![self.chat_agent_row()];
-        let switch = {
-            let (settings, on_intent) = (self.settings.clone(), self.on_intent.clone());
-            Switch::new("chat-with-key", with_key).on_change(move |on, window, cx| {
-                let mut changed = settings.clone();
-                changed.chat_with_key = on;
-                on_intent(Intent::ChangeSettings(changed), window, cx);
-            })
-        };
-        rows.push(SettingRow::new(
-            "Use an API key instead",
-            "New chats use the Anthropic API, billed to your API account.",
-            switch,
-        ));
+        let mut rows = vec![self.chat_agent_row(kept)];
         let key_row = if kept {
             let remove = {
                 let (store, problem) = (store.clone(), problem.clone());
@@ -452,15 +439,24 @@ impl SettingsPage {
 
     /// The coding agent the chat runs: the first installed, or the one the
     /// user chose, with what to do when it isn't installed.
-    fn chat_agent_row(&self) -> SettingRow {
+    /// What new chats go to: Automatic, an agent, or the Claude API with
+    /// the key, one choice for all of them.
+    fn chat_agent_row(&self, key_kept: bool) -> SettingRow {
         let agents = &self.ai_tools.chat_agents;
+        let with_key = self.settings.chat_with_key;
         let chosen = self.settings.chat_agent.as_deref().and_then(AgentKind::of);
-        let selected = chosen
-            .and_then(|chosen| agents.iter().position(|(kind, _)| *kind == chosen))
-            .map_or(0, |at| at + 1);
+        let api = agents.len() + 1;
+        let selected = if with_key {
+            api
+        } else {
+            chosen
+                .and_then(|chosen| agents.iter().position(|(kind, _)| *kind == chosen))
+                .map_or(0, |at| at + 1)
+        };
         let first = agents.iter().find(|(_, installed)| *installed);
         let automatic = match first {
             Some((kind, _)) => format!("Automatic ({})", kind.name()),
+            None if key_kept => "Automatic (Claude API)".to_string(),
             None => "Automatic".to_string(),
         };
         let (settings, on_intent) = (self.settings.clone(), self.on_intent.clone());
@@ -477,8 +473,14 @@ impl SettingsPage {
                     })
                 },
             )
+            .option(if key_kept {
+                "Claude API".to_string()
+            } else {
+                "Claude API (no key)".to_string()
+            })
             .on_change(move |choice, window, cx| {
                 let mut changed = settings.clone();
+                changed.chat_with_key = choice == api;
                 changed.chat_agent = choice
                     .checked_sub(1)
                     .and_then(|at| ids.get(at))
@@ -492,12 +494,21 @@ impl SettingsPage {
                 .any(|(of, installed)| *of == kind && *installed)
         };
         let description = match running {
+            _ if with_key && key_kept => {
+                "New chats use the Anthropic API with your key, billed to your API account."
+                    .to_string()
+            }
+            _ if with_key => "Save an API key below.".to_string(),
             Some(kind) if installed(kind) => format!(
                 "New chats use {}. What you send goes to its maker.",
                 kind.name()
             ),
             Some(kind) => kind.setup_steps().to_string(),
-            None => "Install an agent above.".to_string(),
+            None if key_kept => {
+                "New chats use the Anthropic API with your key, billed to your API account."
+                    .to_string()
+            }
+            None => "Install an agent above, or add an API key below.".to_string(),
         };
         SettingRow::new(
             "Default agent",

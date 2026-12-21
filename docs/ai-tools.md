@@ -129,8 +129,9 @@ To try the API key on a cheaper model, start the browser with
 Without Claude Code, or if you'd rather be billed on an API account, open
 **Settings → Agents → Chat**, paste a key from the
 [Claude Console](https://platform.claude.com/) under **API key** and
-select **Save**. Turn on **Use an API key instead** to use it even where
-Claude Code is installed. **Model** picks Claude Sonnet 5.5 (the default),
+select **Save**. Pick **Claude API** in **Default agent** to use it even
+where an agent is installed; **Automatic** uses it only when none is.
+**Model** picks Claude Sonnet 5.5 (the default),
 Opus 5.5 or Haiku 5.5.
 
 - The key is kept by the system: Windows Credential Manager (entry
