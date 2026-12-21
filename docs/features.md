@@ -1044,22 +1044,18 @@ and Navi's own is used.
 - Downloads: a file a page gives is saved in the Downloads folder, under a
   name that takes no other file's place. A tab opened for a file alone
   closes by itself.
-- The list of downloads is one list, shown three ways: in a card that drops
-  from the button beside the address, which shows how far the files have
-  come; in a panel beside the page, as wide as a web panel and resized the
-  same way ("Downloads", `Ctrl+J`, `⌥⌘L` on a Mac, as in Chrome and Safari;
-  "See all downloads" in the card); and on a page of its own
-  (`about:downloads`, "All downloads", or the panel's button). Each row
-  says the size and the time left, or how it ended, and the site it came
-  from; its name opens the file with the program the system has for it, and
-  its buttons pause, resume or stop it, show the file in its folder, fetch
-  it again or take it out of the list. "Clear list" takes out every one that
-  ended; the files stay. With six downloads or more, a field narrows the
-  list by name or site. The panel takes the place of a web panel or the
-  notes, and has the keys when a key opened it: `Tab` goes through it,
-  Escape gives the keys back to the page and the panel stays; `Ctrl+J`
-  again puts it away. Where a page has the whole window, `Ctrl+J` opens the
-  page instead. The list is kept between runs, in
+- The list of downloads is one list, shown two ways, with the same rows:
+  in a card that drops from the button beside the address, which shows how
+  far the files have come; and on a page of its own (`about:downloads`,
+  "Downloads", `Ctrl+J`, `⌥⌘L` on a Mac, as in Chrome and Safari; "See all
+  downloads" in the card). Each row has the file's kind on a tile, its
+  name, a bar while it comes, and the size and the time left, or how it
+  ended, and the site it came from; the row opens the file with the
+  program the system has for it, and its buttons pause, resume or stop it,
+  show the file in its folder, fetch it again or take it out of the list.
+  "Clear list" takes out every one that ended; the files stay. With six
+  downloads or more, a field on the page narrows the list by name or site.
+  The list is kept between runs, in
   `downloads.json` in the profile: the last hundred downloads, with where
   their files are and how they ended. Where one came from is kept only while
   it is needed: for one that ended without its file, and never for a private

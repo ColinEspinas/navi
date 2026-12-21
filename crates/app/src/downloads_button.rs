@@ -5,9 +5,8 @@
 //! The card is a glance, as fndn's browser has it: the popover of
 //! [`crate::list_popover`], as the extensions' is, with how many files
 //! are under way in its header, the list, and in its footer the button
-//! that shows the downloads beside the page, with room to look through
-//! them (see [`Command::ShowDownloads`]), and the one that clears what has
-//! ended.
+//! that opens their page, with room to look through them (see
+//! [`Command::ShowDownloads`]), and the one that clears what has ended.
 
 use crate::{
     downloads_list::{self, Fit},
@@ -33,7 +32,7 @@ pub struct DownloadsButton {
     /// How far what is being received has come, while something is.
     progress: Option<f32>,
     any_ended: bool,
-    /// The keys of the panel beside the page, which "See all downloads"
+    /// The keys of the page of the downloads, which "See all downloads"
     /// opens.
     shortcut: Option<SharedString>,
     on_intent: IntentHandler,
@@ -126,13 +125,14 @@ impl RenderOnce for DownloadsButton {
             );
             list_popover::list(list).into_any_element()
         };
-        // The panel beside the page lists them all, with room to look
-        // through them; the page when there is no room beside it.
+        // Their page lists them all, with room to look through them.
         let see_all = {
             let on_intent = on_intent.clone();
             list_popover::action("see-all-downloads", "See all downloads", false)
                 .tooltip("See all downloads", shortcut)
-                .on_click(move |_, window, cx| on_intent(Intent::OpenDownloadsPanel, window, cx))
+                .on_click(move |_, window, cx| {
+                    on_intent(Intent::Run(Command::ShowDownloads), window, cx)
+                })
         };
         let clear = any_ended.then(|| {
             let on_intent = on_intent.clone();

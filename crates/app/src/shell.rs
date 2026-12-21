@@ -133,7 +133,6 @@ mod capturing;
 mod chat;
 mod clearing;
 mod compact;
-mod downloads;
 mod favorites;
 mod folders;
 mod helping;
@@ -476,11 +475,6 @@ pub enum Intent {
     /// Pin the extension of this id beside the button of the extensions,
     /// or unpin it.
     PinExtension(String, bool),
-    /// Show the downloads beside the page, or their page where there is no
-    /// room: "See all downloads" in the card.
-    OpenDownloadsPanel,
-    /// Put the downloads beside the page away.
-    CloseDownloadsPanel,
     /// Stop receiving this file.
     CancelDownload(browser_core::downloads::DownloadId),
     /// Pause this download.
@@ -594,8 +588,6 @@ enum Keyboard {
     Chat,
     /// The notes beside the page.
     Notes,
-    /// The downloads beside the page.
-    Downloads,
     /// A panel that comes from a button by the address, as the site's or
     /// the card of the downloads: it keeps the keys while it is open, and
     /// gives them back to what had them as it closes.
@@ -748,8 +740,6 @@ pub struct Shell {
     /// The chat with Claude beside the page.
     chat_ui: chat::ChatUi,
     notes_ui: notes::NotesUi,
-    /// The panel of the downloads beside the page.
-    downloads_ui: downloads::DownloadsUi,
     /// What the user is asked about the spaces, while it is up.
     spaces: spaces::SpaceQuestions,
     folders: folders::FolderQuestions,
@@ -776,10 +766,9 @@ pub struct Shell {
     page_focus: FocusHandle,
     /// What has the keys while they are among the sidebar's buttons.
     sidebar_focus: FocusHandle,
-    /// Round the notes, the downloads and the chat beside the page: Tab
-    /// goes through the controls inside the one that has the keys.
+    /// Round the notes and the chat beside the page: Tab goes through the
+    /// controls inside the one that has the keys.
     notes_focus: FocusHandle,
-    downloads_focus: FocusHandle,
     chat_focus: FocusHandle,
     /// The control of a page the shell draws that had the keys before a
     /// dialog, a menu or the bar took them.
@@ -1258,7 +1247,6 @@ impl Shell {
             agent_ui: agent::AgentUi::default(),
             chat_ui: chat::ChatUi::default(),
             notes_ui: notes::NotesUi::default(),
-            downloads_ui: downloads::DownloadsUi::default(),
             bar: None,
             split_blank: None,
             search_suggestions: SearchSuggestions::default(),
@@ -1267,7 +1255,6 @@ impl Shell {
             page_focus,
             sidebar_focus: cx.focus_handle(),
             notes_focus: cx.focus_handle(),
-            downloads_focus: cx.focus_handle(),
             chat_focus: cx.focus_handle(),
             keys_before: None,
             sidebar_keys: None,
@@ -1598,17 +1585,6 @@ impl Shell {
                 self.bar = None;
                 self.export_notes(cx);
             }
-            Command::ShowAllDownloads => {
-                if self.tab_on(BuiltIn::Downloads).is_none() {
-                    self.downloads_page.update(cx, DownloadsPage::reset);
-                }
-                // The page has the list: the panel beside it would repeat it.
-                self.put_downloads_away();
-                // The page says which files are gone since.
-                self.browser
-                    .update(cx, |browser, cx| browser.look_for_downloads(cx));
-                self.show(BuiltIn::Downloads);
-            }
             Command::RestartInSafeMode => {
                 self.bar = None;
                 return self.handle(Intent::RestartInSafeMode(true), window, cx);
@@ -1827,11 +1803,18 @@ impl Shell {
                 }
                 self.bar = None;
             }
-            // The downloads beside the page, as Chrome's key opens its
-            // list; the card under the button is the pointer's.
+            // Every download, on their page, as Chrome's key opens it; the
+            // card under the button is the pointer's glance, and goes.
             Command::ShowDownloads => {
+                if self.tab_on(BuiltIn::Downloads).is_none() {
+                    self.downloads_page.update(cx, DownloadsPage::reset);
+                }
+                // The page says which files are gone since.
+                self.browser
+                    .update(cx, |browser, cx| browser.look_for_downloads(cx));
+                self.downloads_open = false;
+                self.show(BuiltIn::Downloads);
                 self.bar = None;
-                self.toggle_downloads(window, cx);
             }
             Command::NextSpace
             | Command::PreviousSpace
@@ -2006,12 +1989,6 @@ impl Shell {
                 settings.set_extension_pinned(&id, pinned);
                 self.change_settings(settings, cx);
             }
-            Intent::OpenDownloadsPanel => {
-                self.downloads_open = false;
-                // From the card, the keys go with it, as they were there.
-                self.open_downloads(true, window, cx);
-            }
-            Intent::CloseDownloadsPanel => self.put_downloads_away(),
             // The list says it stopped when the engine does.
             Intent::CancelDownload(download) => self
                 .browser
@@ -2757,14 +2734,10 @@ impl Shell {
                 self.typing = None;
                 // Nor in the sidebar.
                 self.sidebar_keys = None;
-                // Nor in the chat, the notes or the downloads.
-                if self.chat_ui.has_keys()
-                    || self.notes_ui.has_keys()
-                    || self.downloads_ui.has_keys()
-                {
+                // Nor in the chat or the notes.
+                if self.chat_ui.has_keys() || self.notes_ui.has_keys() {
                     self.chat_ui.let_go_of_keys();
                     self.notes_ui.let_go_of_keys();
-                    self.downloads_ui.let_go_of_keys();
                     self.keyboard = None;
                 }
                 // The page under a peek is looked at, not used: the keys
@@ -4251,9 +4224,6 @@ impl Shell {
         if self.bar.is_none() && self.notes_ui.has_keys() {
             return Keyboard::Notes;
         }
-        if self.bar.is_none() && self.downloads_ui.has_keys() {
-            return Keyboard::Downloads;
-        }
         if self.bar.is_none() && self.sidebar_keys.is_some() {
             return Keyboard::Sidebar;
         }
@@ -4357,10 +4327,6 @@ impl Shell {
             Keyboard::Notes => {
                 self.pages.take_keyboard();
                 self.give_notes_keys(window, cx);
-            }
-            Keyboard::Downloads => {
-                self.pages.take_keyboard();
-                self.give_downloads_keys(window, cx);
             }
         }
         // The keys that went elsewhere than a menu or a question asked
@@ -5027,11 +4993,6 @@ impl Shell {
             cx.stop_propagation();
             return;
         }
-        // So does the panel of the downloads its Escape.
-        if self.downloads_key(event) {
-            cx.stop_propagation();
-            return self.settle(window, cx);
-        }
         let contexts = self.key_contexts(false);
         let command = keys::chord_of_keystroke(&event.keystroke, cx)
             .filter(|chord| !(keys::edits_text(chord) && self.edits_text_here(window)))
@@ -5413,7 +5374,7 @@ impl Render for Shell {
             let on_intent = on_intent.clone();
             self.browser.update(cx, |browser, cx| {
                 downloads_page.update(cx, |page, cx| {
-                    page.show(browser.downloads(), None, on_intent, cx);
+                    page.show(browser.downloads(), on_intent, cx);
                 });
             });
         }
@@ -6108,7 +6069,6 @@ impl Render for Shell {
         } else {
             let panel = self.web_panel_column(true, window, cx);
             let notes = self.notes_column(true, window, cx);
-            let downloads = self.downloads_column(true, on_intent.clone(), window, cx);
             let chat = self.chat_column(window, cx);
             let strip = self.web_panel_strip(cx);
             let page_row = div()
@@ -6129,7 +6089,6 @@ impl Render for Shell {
                 )
                 .children(panel)
                 .children(notes)
-                .children(downloads)
                 .children(chat)
                 .children(strip)
                 .when(docked != Some(Side::Right), |row| row.child(gutter()));

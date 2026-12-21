@@ -1457,8 +1457,6 @@ mod tests {
         Command::ShowExtensions,
         Command::AddMod,
         Command::ShowPrivacyReport,
-        // "Downloads" has the key browsers teach for them.
-        Command::ShowAllDownloads,
         Command::RestartInSafeMode,
         // Vivaldi and Edge have none.
         Command::AddWebPanel,

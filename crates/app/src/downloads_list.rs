@@ -1,6 +1,5 @@
 //! The list of downloads, the one every view of them draws: the card that
-//! drops from the downloads button, the panel beside the page and the page
-//! at `about:downloads`. Each row is drawn here with what can be done with
+//! drops from the downloads button and the page at `about:downloads`. Each row is drawn here with what can be done with
 //! its file, and so is what the list says with nothing in it. A view holds
 //! the rest: where the list is, how much room it has, the field that
 //! narrows it.
@@ -59,8 +58,6 @@ const SEARCH_FROM: usize = 6;
 pub enum Fit {
     /// The card that drops from the downloads button.
     Card,
-    /// The panel beside the page.
-    Panel,
     /// The page at `about:downloads`.
     Page,
 }
@@ -69,7 +66,6 @@ impl Fit {
     fn name(self) -> &'static str {
         match self {
             Fit::Card => "card",
-            Fit::Panel => "panel",
             Fit::Page => "page",
         }
     }
