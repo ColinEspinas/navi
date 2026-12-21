@@ -46,6 +46,7 @@ mod installed;
 mod keys;
 mod link_drop;
 mod link_status;
+mod list_popover;
 mod logging;
 mod login_list;
 mod material;

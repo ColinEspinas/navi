@@ -139,7 +139,7 @@ impl DownloadsPage {
         let (shown, searchable) = self.shown(cx);
         let list = if shown.is_empty() {
             Card::new()
-                .child(CardBody::new().child(downloads_list::empty(!empty, Fit::Page)))
+                .child(CardBody::new().child(downloads_list::empty(!empty)))
                 .into_any_element()
         } else {
             let last = shown.len() - 1;
@@ -222,7 +222,7 @@ impl DownloadsPage {
                 .justify_center()
                 .px(px(tokens::SPACE_4))
                 .pb(px(HEAD))
-                .child(downloads_list::empty(!self.rows.is_empty(), Fit::Panel))
+                .child(downloads_list::empty(!self.rows.is_empty()))
                 .into_any_element()
         } else {
             div()

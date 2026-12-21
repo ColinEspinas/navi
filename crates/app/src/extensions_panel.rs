@@ -2,41 +2,41 @@
 //! that go back and forward, and the panel that drops from it with the
 //! extensions the user added.
 //!
-//! The panel is fndn's popover over a glide list of option rows, as a menu
-//! is: each extension's icon and name, and a few words when it is off or
-//! may change the privacy settings. Choosing one shows what it shows when
-//! its button is pressed, its popup, in the same popover; one with no
-//! popup opens its settings in a tab. Under the list, Chrome's page of the
-//! extensions, where they are added, turned off and removed.
+//! The panel is the popover of [`crate::list_popover`], as the downloads'
+//! is: a header, a glide list of option rows, and the footer. Each row has
+//! an extension's icon and name, and a few words when it is off or may
+//! change the privacy settings; the icon of one that is off is faint.
+//! Choosing one shows what it shows when its button is pressed, its popup,
+//! in the same popover, edge to edge; one with no popup opens its settings
+//! in a tab. In the footer, Chrome's page of the extensions, where they are
+//! added, turned off and removed.
 //!
 //! In a private window only the extensions allowed in private windows are
 //! listed: the others do not run there.
 
 use crate::{
+    list_popover,
     shell::{Intent, IntentHandler},
-    tab_face::{TOOL, tool},
+    tab_face::tool,
 };
 use browser_core::Command;
 use engine::Extension;
-use fndn::{
-    Button, ButtonSize, ButtonVariant, EmptyState, GlideList, Icon, IconName, OptionRow, Popover,
-    tokens,
-};
+use fndn::{Icon, IconName, OptionRow, Popover, tokens};
 use gpui::{
-    App, Bounds, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement as _, Pixels, RenderOnce, SharedString, Styled as _, Window, canvas, div, img,
-    point, prelude::FluentBuilder as _, px,
+    AnyElement, App, Bounds, ElementId, InteractiveElement as _, IntoElement, MouseButton,
+    MouseDownEvent, ParentElement as _, Pixels, RenderOnce, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, img,
+    prelude::FluentBuilder as _, px,
 };
 use std::rc::Rc;
 
-/// The width of the list, and the popover's padding round it.
-const LIST: f32 = 260.;
-/// How tall the list grows before it scrolls.
-const LIST_HEIGHT: f32 = 320.;
-/// What separates the panel from the button, as every popover.
-const PANEL_GAP: f32 = 6.;
+/// The popover's id, for the list and for a popup alike.
+const PANEL: &str = "extensions-panel";
 /// An extension's icon, in the row's leading cell.
 const ICON: f32 = 16.;
+/// How much of its icon an extension that is off shows: as much as fndn's
+/// controls that cannot be used.
+const OFF: f32 = 0.5;
 /// The corners of a popup: the popover's own.
 pub const POPUP_RADIUS: f32 = tokens::RADIUS_CARD;
 
@@ -181,71 +181,75 @@ impl ExtensionsButton {
     }
 }
 
-/// The popover of a popup: edge to edge, as large as its document asked,
-/// with the place where the engine puts the popup's page.
-fn popup(size: Option<(f32, f32)>, on_bounds: PopupBoundsHandler) -> Popover {
+/// The popover's look while it shows a popup: edge to edge, as large as
+/// its document asked, with the place where the engine puts the popup's
+/// page.
+fn popup(panel: Popover, size: Option<(f32, f32)>, on_bounds: PopupBoundsHandler) -> Popover {
     // Until its document says how large it is, the popover keeps the size
     // of the smallest popup, out of sight under the page.
     let (width, height) = size.unwrap_or((25., 25.));
-    Popover::new("extension-popup", true)
-        .flush()
-        .width(px(width))
-        .child(
-            div().w(px(width)).h(px(height)).child(
-                canvas(
-                    |_, _, _| (),
-                    move |bounds, (), window, cx| on_bounds(bounds, window, cx),
-                )
-                .size_full(),
-            ),
-        )
+    panel.width(px(width)).child(
+        div().w(px(width)).h(px(height)).child(
+            canvas(
+                |_, _, _| (),
+                move |bounds, (), window, cx| on_bounds(bounds, window, cx),
+            )
+            .size_full(),
+        ),
+    )
 }
 
-/// The list of the extensions, and under it the way to Chrome's page of
-/// them.
-fn list(rows: Vec<Extension>, on_intent: IntentHandler) -> impl IntoElement {
-    let empty = rows.is_empty().then(|| {
-        div()
-            .mx(px(-tokens::SPACE_2))
-            .child(EmptyState::new("No extensions").hint("Add them from the Chrome Web Store."))
-    });
-    let list = (!rows.is_empty()).then(|| {
-        let mut list = GlideList::new("extensions-list", px(OptionRow::HEIGHT))
-            .radius(px(OptionRow::RADIUS))
-            .max_height(px(LIST_HEIGHT));
-        for (at, extension) in rows.into_iter().enumerate() {
-            let on_intent = on_intent.clone();
-            let id = extension.id.clone();
-            let leading = match &extension.icon {
-                Some(icon) => img(icon.clone()).size(px(ICON)).into_any_element(),
-                None => Icon::new(IconName::PuzzlePiece)
-                    .size(px(ICON))
-                    .into_any_element(),
-            };
-            let row = OptionRow::new(("extension", at), extension.name.clone())
-                .leading(leading)
-                .when_some(described(&extension), OptionRow::description)
-                .on_click(move |_, window, cx| {
-                    on_intent(Intent::OpenExtension(id.clone()), window, cx)
-                });
-            list = list.row(("extension-slot", at), row);
-        }
-        // The list stands as far into the popover as its title.
-        div().mx(px(-tokens::SPACE_2)).child(list)
-    });
-    let manage = Button::new("manage-extensions")
-        .label("Manage extensions")
-        .variant(ButtonVariant::Ghost)
-        .size(ButtonSize::Sm)
-        .on_click(move |_, window, cx| on_intent(Intent::Run(Command::ShowExtensions), window, cx));
+/// An extension's icon, faint while it is off.
+fn icon_of(extension: &Extension) -> AnyElement {
+    let icon = match &extension.icon {
+        Some(icon) => img(icon.clone()).size(px(ICON)).into_any_element(),
+        None => Icon::new(IconName::PuzzlePiece)
+            .size(px(ICON))
+            .into_any_element(),
+    };
     div()
         .flex()
-        .flex_col()
-        .gap(px(tokens::SPACE_3))
-        .pt(px(tokens::SPACE_1))
-        .children(empty)
-        .children(list)
-        .child(div().flex().child(manage))
+        .when(!extension.enabled, |icon| icon.opacity(OFF))
+        .child(icon)
+        .into_any_element()
+}
+
+/// The list of the extensions, a row for each, or what the popover says
+/// with none.
+fn list(
+    rows: Vec<Extension>,
+    on_intent: &IntentHandler,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    if rows.is_empty() {
+        return list_popover::empty(
+            IconName::PuzzlePiece,
+            "No extensions",
+            "Add them from the Chrome Web Store.",
+        )
+        .into_any_element();
+    }
+    let mut list = list_popover::rows("extensions-list", OptionRow::HEIGHT);
+    for (at, extension) in rows.into_iter().enumerate() {
+        let on_intent = on_intent.clone();
+        let id = extension.id.clone();
+        // The row is the press: the keys reach it with Tab, and Enter
+        // presses it as the pointer does.
+        let slot: ElementId = ("extension", at).into();
+        let row = OptionRow::new(("extension-row", at), extension.name.clone())
+            .leading(icon_of(&extension))
+            .when_some(described(&extension), OptionRow::description);
+        let row =
+            fndn::focus::pressable(div().id(slot.clone()), &slot, OptionRow::RADIUS, window, cx)
+                .rounded(px(OptionRow::RADIUS))
+                .on_click(move |_, window, cx| {
+                    on_intent(Intent::OpenExtension(id.clone()), window, cx)
+                })
+                .child(row);
+        list = list.row(("extension-slot", at), row);
+    }
+    list_popover::list(list).into_any_element()
 }
 
 impl RenderOnce for ExtensionsButton {
@@ -281,16 +285,31 @@ impl RenderOnce for ExtensionsButton {
                 on_intent(Intent::DismissExtensions, window, cx)
             }
         };
+        // One popover for the list and for the popup it opens: choosing an
+        // extension changes what the popover holds, not the popover.
         let panel = match self.popup {
-            Some(size) => popup(size, self.on_popup_bounds.clone()),
-            None => Popover::new("extensions-panel", open)
-                .title("Extensions")
-                .width(px(LIST + 2. * tokens::SPACE_3))
-                .child(list(self.rows, self.on_intent.clone())),
+            Some(size) => popup(
+                list_popover::bare(PANEL, open),
+                size,
+                self.on_popup_bounds.clone(),
+            ),
+            None => {
+                let on_intent = self.on_intent.clone();
+                let manage = list_popover::action("manage-extensions", "Manage extensions", false)
+                    .on_click(move |_, window, cx| {
+                        on_intent(Intent::Run(Command::ShowExtensions), window, cx)
+                    });
+                list_popover::popover(
+                    PANEL,
+                    open,
+                    "Extensions",
+                    None,
+                    list(self.rows, &self.on_intent, window, cx),
+                    [manage.into_any_element()],
+                )
+            }
         };
-        let panel = panel
-            .offset(point(px(0.), px(TOOL + PANEL_GAP)))
-            .on_dismiss(dismiss);
+        let panel = panel.on_dismiss(dismiss);
         div()
             .relative()
             .flex_none()

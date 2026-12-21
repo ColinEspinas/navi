@@ -2,30 +2,24 @@
 //! being received have come, and the card that drops from it with the list
 //! of [`crate::downloads_list`].
 //!
-//! The card is a glance, as fndn's browser has it: the list, and under it
-//! the button that clears what has ended and the one that shows the
-//! downloads beside the page, with room to look through them (see
-//! [`Command::ShowDownloads`]).
+//! The card is a glance, as fndn's browser has it: the popover of
+//! [`crate::list_popover`], as the extensions' is, with how many files
+//! are under way in its header, the list, and in its footer the button
+//! that shows the downloads beside the page, with room to look through
+//! them (see [`Command::ShowDownloads`]), and the one that clears what has
+//! ended.
 
 use crate::{
-    downloads_list::{self, Fit},
+    downloads_list, list_popover,
     shell::{Intent, IntentHandler},
-    tab_face::{TOOL, tool},
+    tab_face::tool,
 };
 use browser_core::{Command, Downloads, Keymap};
-use fndn::{Button, ButtonSize, ButtonVariant, IconName, Popover, tokens};
+use fndn::IconName;
 use gpui::{
     App, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement as _,
-    RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, point,
-    prelude::FluentBuilder as _, px,
+    RenderOnce, SharedString, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
-
-/// The width of the list, as fndn's has it, and the popover's padding round it.
-const LIST: f32 = 300.;
-/// What separates the card from its button, as every popover.
-const CARD_GAP: f32 = 6.;
-/// How tall the list grows before it scrolls: about five files.
-const LIST_HEIGHT: f32 = 320.;
 
 #[derive(IntoElement)]
 pub struct DownloadsButton {
@@ -116,63 +110,48 @@ impl RenderOnce for DownloadsButton {
                 button.tooltip("Downloads", None::<SharedString>)
             });
 
-        // The list scrolls past a few files; the buttons under it stay put.
-        let list = div()
-            .id("downloads-list")
-            .flex()
-            .flex_col()
-            .gap(px(tokens::SPACE_3))
-            .max_h(px(LIST_HEIGHT))
-            .overflow_y_scroll()
-            .when(rows.is_empty(), |list| {
-                list.child(downloads_list::empty(false, Fit::Card))
-            })
-            .children(
-                rows.iter()
-                    .map(|row| downloads_list::row(row, Fit::Card, &on_intent, window, cx)),
-            );
-        let clear = any_ended.then(|| {
-            let on_intent = on_intent.clone();
-            Button::new("clear-downloads")
-                .label("Clear list")
-                .variant(ButtonVariant::Outline)
-                .size(ButtonSize::Sm)
-                .tooltip("Your files stay on your computer", None::<SharedString>)
-                .on_click(move |_, window, cx| on_intent(Intent::ClearDownloads, window, cx))
-        });
+        // The list scrolls past a few files; the header and the footer
+        // stay put.
+        let body = if rows.is_empty() {
+            downloads_list::empty(false)
+        } else {
+            let mut list = list_popover::rows("downloads-list", downloads_list::CARD_ROW);
+            for row in &rows {
+                list = list.row(
+                    ("download-slot", row.id() as usize),
+                    downloads_list::card_row(row, &on_intent, window, cx),
+                );
+                if let Some(offer) = downloads_list::card_offer(row, &on_intent, cx) {
+                    list = list.row_unpointed(("download-offer", row.id() as usize), offer);
+                }
+            }
+            list_popover::list(list).into_any_element()
+        };
         // The panel beside the page lists them all, with room to look
         // through them; the page when there is no room beside it.
         let see_all = {
             let on_intent = on_intent.clone();
-            Button::new("see-all-downloads")
-                .label("See all downloads")
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::Sm)
+            list_popover::action("see-all-downloads", "See all downloads", false)
                 .tooltip("See all downloads", shortcut)
                 .on_click(move |_, window, cx| on_intent(Intent::OpenDownloadsPanel, window, cx))
         };
-        let actions = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(tokens::SPACE_2))
-            .children(clear)
-            .child(see_all);
-        let content = div()
-            .flex()
-            .flex_col()
-            .gap(px(tokens::SPACE_3))
-            .pt(px(tokens::SPACE_2))
-            .child(list)
-            .child(actions);
-
-        let card = Popover::new("downloads-card", open)
-            .takes_keys(true)
-            .title("Downloads")
-            .width(px(LIST + 2. * tokens::SPACE_3))
-            .offset(point(px(0.), px(TOOL + CARD_GAP)))
-            .on_dismiss(move |window, cx| on_intent(Intent::DismissDownloads, window, cx))
-            .child(content);
+        let clear = any_ended.then(|| {
+            let on_intent = on_intent.clone();
+            list_popover::action("clear-downloads", "Clear list", true)
+                .tooltip("Your files stay on your computer", None::<SharedString>)
+                .on_click(move |_, window, cx| on_intent(Intent::ClearDownloads, window, cx))
+        });
+        let card = list_popover::popover(
+            "downloads-card",
+            open,
+            "Downloads",
+            downloads_list::under_way(&rows),
+            body,
+            [see_all.into_any_element()]
+                .into_iter()
+                .chain(clear.map(IntoElement::into_any_element)),
+        )
+        .on_dismiss(move |window, cx| on_intent(Intent::DismissDownloads, window, cx));
         div()
             .relative()
             .flex_none()
