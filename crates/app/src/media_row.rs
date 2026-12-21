@@ -3,21 +3,31 @@
 //! its site, when the page names nothing), a button that plays or pauses
 //! it, and one that mutes the tab. The rest of the row goes to the tab.
 //!
-//! It is drawn as the sidebar's rows are, flat, with a hairline around it
-//! that sets it apart from the tabs. It opens its room as it comes and
-//! gives it back as it goes (see [`motion::presence`]), and fades with the
-//! sidebar's texts as the sidebar folds: a rail has no room for it.
+//! It is a card, as macOS shows what plays: a surface on a hairline ring
+//! that stands off the sidebar's canvas, the site's icon on a tile of its
+//! own, the title over who plays it. The tabs' rows are flat, on the
+//! canvas; this one is a thing apart from them, and shows it in light as
+//! in dark, where a ring alone is lost.
+//!
+//! What plays is told by the title: in ink while it plays, a step back
+//! while it is paused, fading from one to the other as the button changes.
+//! A muted tab's button is in ink, as a switch that is on.
+//!
+//! It opens its room as it comes and gives it back as it goes (see
+//! [`motion::presence`]), rising from the spaces under it as its room
+//! opens, and fades with the sidebar's texts as the sidebar folds: a rail
+//! has no room for it.
 
 use crate::{
     shell::{Intent, IntentHandler},
-    sidebar::{GLYPH, ROW_INSET},
+    sidebar::GLYPH,
     tab_face::TabFace,
 };
 use browser_core::TabId;
 use engine::MediaControl;
 use fndn::{
-    ActiveTheme as _, Button, ButtonSize, ButtonVariant, IconName, Shape,
-    motion::{self, Timing, faded},
+    ActiveTheme as _, Button, ButtonSize, ButtonVariant, Elevated as _, IconName, Shape, elevation,
+    motion::{self, Timing, mix},
     tokens,
 };
 use gpui::{
@@ -26,10 +36,17 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 
-/// The height of the row: two lines of text and the room around them.
+/// The height of the row: the tile and the room around it, which holds
+/// two lines of text.
 const HEIGHT: f32 = 44.;
-/// The box the tab's icon sits in, as in the rows of the tabs.
-const GLYPH_BOX: f32 = 20.;
+/// The tile the tab's icon sits on, as an album's cover would.
+const TILE: f32 = 28.;
+/// The room between the card's edge and the tile, and between the tile
+/// and the text: the tile stands as far from the edge on every side.
+const INSET: f32 = (HEIGHT - TILE) / 2.;
+/// The gap the sidebar leaves between what it holds, which the row opens
+/// and closes with its own room.
+const SIDEBAR_GAP: f32 = tokens::SPACE_2;
 
 /// What the row shows.
 #[derive(Clone)]
@@ -45,6 +62,14 @@ pub struct MediaRow {
     /// A page heard only through Web Audio has none to offer.
     pub can_play: bool,
     pub muted: bool,
+}
+
+impl MediaRow {
+    /// Whether what the row is for goes on: it plays, or it is heard and
+    /// cannot be paused from here.
+    fn live(&self) -> bool {
+        self.playing || !self.can_play
+    }
 }
 
 /// The row, as it comes, stays and goes; `copy` is how much of the
@@ -66,9 +91,19 @@ pub fn foot(
     if copy <= 0. || present.is_empty() {
         return None;
     }
+    // The sidebar puts its gap over the row as soon as there is one: the
+    // row takes it back while it has less than its room, so that the gap
+    // opens with it and nothing over it jumps as it comes or once it is
+    // gone.
+    let room: f32 = present.iter().map(|present| present.presence).sum();
     let rows = present.into_iter().map(|present| {
         let leaving = present.leaving;
+        // The card is drawn whole and pinned to the bottom of its room: it
+        // rises from the spaces as the room opens.
         div()
+            .flex()
+            .flex_col()
+            .justify_end()
             .flex_none()
             .h(px(HEIGHT * present.presence))
             .overflow_hidden()
@@ -80,6 +115,7 @@ pub fn foot(
             .flex()
             .flex_col()
             .flex_none()
+            .mt(px(-SIDEBAR_GAP * (1. - room.min(1.))))
             .children(rows)
             .into_any_element(),
     )
@@ -95,6 +131,13 @@ fn draw(
     let colors = cx.theme().colors();
     let tab: TabId = row.face.id;
     let (hovered, on_hover) = motion::hover(row.face.key("media-row-hover"), window, cx);
+    let live = motion::follow(
+        row.face.key("media-row-live"),
+        if row.live() { 1. } else { 0. },
+        Timing::BASE,
+        window,
+        cx,
+    );
     let button = |name: &'static str, icon: IconName, label: &'static str, intent: Intent| {
         let on_intent = on_intent.clone();
         Button::new(row.face.key(name))
@@ -102,7 +145,6 @@ fn draw(
             .variant(ButtonVariant::Ghost)
             .size(ButtonSize::Xs)
             .shape(Shape::Rounded)
-            .muted()
             .tooltip(label, None::<SharedString>)
             .on_click(move |_, window, cx| {
                 // The row under the button would take the click as its own.
@@ -124,6 +166,8 @@ fn draw(
             Intent::ControlMedia(tab, MediaControl::Play),
         ),
     });
+    let play = play.map(Button::muted);
+    // Muted, the button is in ink: a switch that is on.
     let mute = match row.muted {
         true => button(
             "media-row-unmute",
@@ -136,21 +180,21 @@ fn draw(
             IconName::SpeakerHigh,
             "Mute tab",
             Intent::ToggleMuted(tab),
-        ),
+        )
+        .muted(),
     };
     let icon = row.face.icon(GLYPH, window, cx);
     div()
         .id(row.face.key("media-row"))
         .flex()
+        .flex_none()
         .items_center()
-        .gap(px(6.))
+        .gap(px(INSET))
         .h(px(HEIGHT))
-        .pl(px(ROW_INSET))
+        .pl(px(INSET))
         .pr(px(tokens::SPACE_1))
         .rounded(px(tokens::RADIUS_CONTROL))
-        .border_1()
-        .border_color(colors.line_soft)
-        .bg(faded(colors.hover, hovered))
+        .bg(mix(colors.surface, colors.hover, hovered))
         .cursor_pointer()
         .active(|row| row.bg(colors.hover_2))
         .on_hover(on_hover)
@@ -160,7 +204,9 @@ fn draw(
                 .flex_none()
                 .items_center()
                 .justify_center()
-                .size(px(GLYPH_BOX))
+                .size(px(TILE))
+                .rounded(px(tokens::RADIUS_CHIP))
+                .bg(mix(colors.hover, colors.hover_2, hovered))
                 .child(icon),
         )
         .child(
@@ -169,26 +215,37 @@ fn draw(
                 .flex_col()
                 .flex_1()
                 .min_w_0()
-                .gap(px(2.))
+                .gap(px(1.))
                 .child(
                     div()
                         .truncate()
                         .text_size(px(tokens::TEXT_SM))
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(colors.ink)
+                        .text_color(mix(colors.ink_2, colors.ink, live))
                         .child(row.title),
                 )
                 .child(
                     div()
                         .truncate()
                         .text_size(px(tokens::TEXT_XS))
-                        .text_color(colors.ink_3)
+                        .text_color(colors.ink_2)
                         .child(row.detail),
                 ),
         )
-        .children(play)
-        .child(mute)
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .children(play)
+                .child(mute),
+        )
         .when(!leaving, |element| {
             element.on_click(move |_, window, cx| on_intent(Intent::Activate(tab), window, cx))
         })
+        // The ring is the card's edge, over what it holds.
+        .elevated(
+            px(tokens::RADIUS_CONTROL),
+            elevation(cx.theme().shadows().hairline),
+        )
 }
