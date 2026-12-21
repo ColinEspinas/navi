@@ -11,7 +11,9 @@
 //!
 //! What plays is told by the title: in ink while it plays, a step back
 //! while it is paused, fading from one to the other as the button changes.
-//! A muted tab's button is in ink, as a switch that is on.
+//! The button that plays or pauses is the row's one control at rest; the
+//! one that mutes comes with the pointer, and stays, in ink, while the tab
+//! is muted.
 //!
 //! It opens its room as it comes and gives it back as it goes (see
 //! [`motion::presence`]), rising from the spaces under it as its room
@@ -26,7 +28,8 @@ use crate::{
 use browser_core::TabId;
 use engine::MediaControl;
 use fndn::{
-    ActiveTheme as _, Button, ButtonSize, ButtonVariant, Elevated as _, IconName, Shape, elevation,
+    ActiveTheme as _, Button, ButtonSize, ButtonVariant, Elevated as _, IconName, Shape,
+    css_shadow, focus,
     motion::{self, Timing, mix},
     tokens,
 };
@@ -47,6 +50,9 @@ const INSET: f32 = (HEIGHT - TILE) / 2.;
 /// The gap the sidebar leaves between what it holds, which the row opens
 /// and closes with its own room.
 const SIDEBAR_GAP: f32 = tokens::SPACE_2;
+/// The width of a button of the row: an icon button of fndn's smallest
+/// size, square.
+const BUTTON: f32 = 24.;
 
 /// What the row shows.
 #[derive(Clone)]
@@ -131,13 +137,17 @@ fn draw(
     let colors = cx.theme().colors();
     let tab: TabId = row.face.id;
     let (hovered, on_hover) = motion::hover(row.face.key("media-row-hover"), window, cx);
+    // A change the keys made is there at once.
+    let at_once = window.last_input_was_keyboard();
     let live = motion::follow(
         row.face.key("media-row-live"),
         if row.live() { 1. } else { 0. },
-        Timing::BASE,
+        Timing::BASE.unless(at_once),
         window,
         cx,
     );
+    // Each button keeps one name whatever it shows, so that the keys stay
+    // on it as it turns from one to the other.
     let button = |name: &'static str, icon: IconName, label: &'static str, intent: Intent| {
         let on_intent = on_intent.clone();
         Button::new(row.face.key(name))
@@ -152,9 +162,10 @@ fn draw(
                 on_intent(intent.clone(), window, cx);
             })
     };
+    // Playing and pausing is what the row is for: its button is in ink.
     let play = row.can_play.then(|| match row.playing {
         true => button(
-            "media-row-pause",
+            "media-row-play",
             IconName::Pause,
             "Pause",
             Intent::ControlMedia(tab, MediaControl::Pause),
@@ -166,11 +177,26 @@ fn draw(
             Intent::ControlMedia(tab, MediaControl::Play),
         ),
     });
-    let play = play.map(Button::muted);
-    // Muted, the button is in ink: a switch that is on.
+    // Muting is done now and then: the mute button keeps out of the way
+    // until the pointer comes over the card or the keys come to it, and
+    // leaves its room to the title meanwhile. A muted tab keeps it, in ink:
+    // a switch that is on, which says so without the pointer.
+    let mute_id = row.face.key("media-row-mute");
+    let mute_keys = focus::handle(&mute_id, true, window, cx);
+    let kept = motion::follow(
+        row.face.key("media-row-mute-kept"),
+        if row.muted { 1. } else { 0. },
+        Timing::FAST.unless(at_once),
+        window,
+        cx,
+    );
+    let shown = match focus::shows(&mute_keys, window) {
+        true => 1.,
+        false => hovered.max(kept),
+    };
     let mute = match row.muted {
         true => button(
-            "media-row-unmute",
+            "media-row-mute",
             IconName::SpeakerSlash,
             "Unmute tab",
             Intent::ToggleMuted(tab),
@@ -182,7 +208,16 @@ fn draw(
             Intent::ToggleMuted(tab),
         )
         .muted(),
-    };
+    }
+    .keys(&mute_keys);
+    // Its room opens as it fades in. The room clips it only on the way: the
+    // ring the keys put around it reaches past it.
+    let mute = div()
+        .flex_none()
+        .w(px(BUTTON * shown))
+        .opacity(shown)
+        .when(shown < 1., |room| room.overflow_hidden())
+        .child(div().flex_none().w(px(BUTTON)).child(mute));
     let icon = row.face.icon(GLYPH, window, cx);
     div()
         .id(row.face.key("media-row"))
@@ -194,9 +229,12 @@ fn draw(
         .pl(px(INSET))
         .pr(px(tokens::SPACE_1))
         .rounded(px(tokens::RADIUS_CONTROL))
-        .bg(mix(colors.surface, colors.hover, hovered))
+        // The fill holds under the pointer: the hover grey is the canvas's
+        // own in light, and the card would sink into it. Its ring firms and
+        // its tile darkens instead; pressed, it sinks to the inset fill.
+        .bg(colors.surface)
         .cursor_pointer()
-        .active(|row| row.bg(colors.hover_2))
+        .active(|row| row.bg(colors.inset))
         .on_hover(on_hover)
         .child(
             div()
@@ -246,6 +284,12 @@ fn draw(
         // The ring is the card's edge, over what it holds.
         .elevated(
             px(tokens::RADIUS_CONTROL),
-            elevation(cx.theme().shadows().hairline),
+            vec![css_shadow(
+                mix(colors.line, colors.line_strong, hovered),
+                0.,
+                0.,
+                0.,
+                1.,
+            )],
         )
 }
