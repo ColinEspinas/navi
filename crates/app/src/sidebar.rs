@@ -28,7 +28,9 @@
 //! With more tabs than fit, the list scrolls. When the user goes to another
 //! tab, the active tab is moved, or the room changes, it scrolls by the least
 //! that shows that tab whole. In between, the user scrolls it where they like,
-//! and it scrolls under a tab that is carried near an end of it.
+//! and it scrolls under a tab that is carried near an end of it. When they
+//! have scrolled the active tab out of view, a pill over the edge it went
+//! past brings the list back to it.
 
 use crate::{
     address_field::AddressField,
@@ -205,6 +207,22 @@ struct Kept {
     /// The list is on its way to showing the active tab, or keeps it in
     /// sight while tabs open and close around it.
     revealing: bool,
+    /// The user asked, by the pill over the list, to go back to the active
+    /// tab: the next frame starts the list gliding there, as it does when
+    /// they choose a tab.
+    returning: bool,
+    /// The edge the pill last stood at. It stays there while it fades away,
+    /// once the tab is back in view and is above or below nothing.
+    pill_edge: Edge,
+}
+
+/// An edge of the list of tabs: where the active tab went when it was
+/// scrolled out of view, and where the pill that brings it back stands.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Edge {
+    #[default]
+    Top,
+    Bottom,
 }
 
 /// How far the sidebar is between rail and open, as its parts follow it.
@@ -644,15 +662,19 @@ impl RenderOnce for Sidebar {
         // the tab, and while tabs open or close it stays on the tab frame by
         // frame.
         let kept = window.use_keyed_state(keyed("sidebar-kept"), cx, |_, _| Kept::default());
-        let (chosen, revealing, scroll) = {
+        // The user asking to go back to it by the pill over the list is
+        // as if they chose it again.
+        let (chosen, returning, revealing, scroll, pill_edge) = {
             let kept = kept.read(cx);
             let another = kept.active != active;
             let moved = active.is_some_and(|tab| moved(&kept.order, &order, tab));
             let room = f32::from(kept.scroll.bounds().size.height);
             (
                 another && kept.active.is_some(),
-                kept.revealing || another || moved || kept.room != room,
+                kept.returning,
+                kept.revealing || kept.returning || another || moved || kept.room != room,
                 kept.scroll.clone(),
+                kept.pill_edge,
             )
         };
 
@@ -724,17 +746,17 @@ impl RenderOnce for Sidebar {
             .zip(drawn.last())
             .map_or(0., |(top, (_, presence))| top + PITCH * presence);
         let last = tabs.len().saturating_sub(1);
-        let place = tabs
+        let active_row = tabs
             .iter()
             .zip(&tops)
             .enumerate()
-            .find(|(_, (row, _))| row.item.tab().is_some_and(|tab| tab.active) && !row.leaving)
-            .map(|(row, (tab, top))| {
-                // The last tab brings the row under it along: the list is
-                // then at its end, where it reads as whole.
-                let under = if row == last { PITCH } else { 0. };
-                (*top, ROW_HEIGHT * tab.presence + under)
-            });
+            .find(|(_, (row, _))| row.item.tab().is_some_and(|tab| tab.active) && !row.leaving);
+        let place = active_row.map(|(row, (tab, top))| {
+            // The last tab brings the row under it along: the list is
+            // then at its end, where it reads as whole.
+            let under = if row == last { PITCH } else { 0. };
+            (*top, ROW_HEIGHT * tab.presence + under)
+        });
         // The room is known once the list was drawn: until then the tab
         // waits to be shown.
         let room = f32::from(scroll.bounds().size.height);
@@ -745,7 +767,7 @@ impl RenderOnce for Sidebar {
             }
             _ => scrolled,
         };
-        let glide = if chosen && settled {
+        let glide = if (chosen || returning) && settled {
             Timing::GLIDE
         } else {
             Timing::NONE
@@ -757,6 +779,69 @@ impl RenderOnce for Sidebar {
             kept.order = order;
             kept.room = room;
             kept.revealing = revealing && (room <= 0. || scrolled != showing || !settled);
+            kept.returning = false;
+        });
+
+        // When the user has scrolled the active tab out of view, a pill
+        // stands over the edge of the list it went past, with the tab's icon
+        // and an arrow that way: a click on it glides the list back to the
+        // tab, as choosing the tab would. It is not there while the list
+        // shows the tab by itself, which it is about to, nor while a tab or
+        // a link is carried over the list, when the edges scroll it. It
+        // comes as a popover does, and goes back the way it came, faster:
+        // it travels on the curve of what enters and leaves, while it fades
+        // on that of opacity, which the other leaves nearly whole in its
+        // first frames.
+        let away = active_row
+            .filter(|_| {
+                room > 0.
+                    && !revealing
+                    && scrolled == showing
+                    && !drag.is_on()
+                    && links_over.is_none()
+            })
+            .and_then(|(_, (row, top))| {
+                out_of_view(*top, ROW_HEIGHT * row.presence, scrolled, room)
+            });
+        let pill_edge = away.unwrap_or(pill_edge);
+        kept.update(cx, |kept, _| kept.pill_edge = pill_edge);
+        let pill_target = if away.is_some() { 1. } else { 0. };
+        let pill_shown = motion::follow_from(
+            keyed("active-tab-pill-shown"),
+            0.,
+            pill_target,
+            if away.is_some() {
+                Timing::POPUP
+            } else {
+                Timing::BASE_OUT
+            },
+            window,
+            cx,
+        );
+        let pill_fade = motion::follow_from(
+            keyed("active-tab-pill-fade"),
+            0.,
+            pill_target,
+            Timing::BASE,
+            window,
+            cx,
+        );
+        let pill = (pill_shown > 0. || pill_fade > 0.).then(|| {
+            // The tab's icon is drawn under an id of its own: the same tab's
+            // row draws it too, and each keeps how far its loading shows.
+            let icon = active_row
+                .and_then(|(_, (row, _))| row.item.tab())
+                .filter(|_| fold.copy > 0.)
+                .map(|tab| {
+                    window
+                        .with_id("active-tab-pill", |window| tab.icon(GLYPH, window, cx))
+                        .into_any_element()
+                });
+            let shown = PillShown {
+                along: pill_shown,
+                fade: pill_fade,
+            };
+            back_pill(icon, pill_edge, shown, fold, kept.clone(), window, cx)
         });
 
         // While the list is still, a row far out of view takes its room with
@@ -906,6 +991,19 @@ impl RenderOnce for Sidebar {
                 pinned_tabs,
             ),
         );
+        // The pill stands over the list, which scrolls what it holds: the
+        // two share a frame that takes the list's place among the blocks.
+        let list = div()
+            .relative()
+            .flex()
+            .flex_col()
+            .map(|frame| match spaced {
+                true => frame.flex_initial(),
+                false => frame.flex_1(),
+            })
+            .min_h_0()
+            .child(list)
+            .children(pill);
 
         let mut favorites = favorites_grid::grid(
             favorites,
@@ -1122,6 +1220,138 @@ impl View {
         self.room <= 0.
             || (top + PITCH >= self.scrolled - self.room && top <= self.scrolled + 2. * self.room)
     }
+}
+
+/// The edge of the list past which the row that starts `top` down it and is
+/// `height` high has gone, when less than half of it shows: the list is
+/// scrolled `scrolled` down, in a room `room` high. None while half of it or
+/// more is in view, and for a row that has no room yet.
+fn out_of_view(top: f32, height: f32, scrolled: f32, room: f32) -> Option<Edge> {
+    let shows = (top + height).min(scrolled + room) - top.max(scrolled);
+    if height <= 0. || 2. * shows >= height {
+        None
+    } else if top < scrolled {
+        Some(Edge::Top)
+    } else {
+        Some(Edge::Bottom)
+    }
+}
+
+/// How far from the edge of the list the pill that brings the active tab
+/// back stands, and its arrow's size.
+const PILL_INSET: f32 = 6.;
+const PILL_ARROW: f32 = 14.;
+/// How far out towards its edge the pill is, and how small, as it starts to
+/// come and once it has gone.
+const PILL_TRAVEL: f32 = 8.;
+const PILL_SCALE: f32 = 0.9;
+
+/// How far the pill is shown, from 0 to 1: how far it has come out of its
+/// edge, and how far it has faded in.
+#[derive(Clone, Copy)]
+struct PillShown {
+    along: f32,
+    fade: f32,
+}
+
+/// The pill that brings the list back to the active tab, at `edge`, shown by
+/// `shown`: the tab's `icon` with an arrow towards the tab. It is a row's
+/// height, round at its ends. On the rail there is room for its arrow alone:
+/// the icon narrows away with the texts, and the pill closes to a circle.
+fn back_pill(
+    icon: Option<AnyElement>,
+    edge: Edge,
+    shown: PillShown,
+    fold: Fold,
+    kept: Entity<Kept>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let colors = cx.theme().colors();
+    let shadows = cx.theme().shadows();
+    let (hovered, on_hover) = motion::hover("active-tab-pill-hover", window, cx);
+    // It comes out of the edge the tab went past, growing from that edge as
+    // a popover grows from what opened it, and goes back into it. GPUI
+    // cannot scale what it draws: the pill's own box grows, from 90% of its
+    // height and its ends, around the icons. Under reduced motion it only
+    // fades.
+    let still = cx.theme().reduced_motion();
+    let (travel, scale) = match still {
+        true => (0., 1.),
+        false => (
+            PILL_TRAVEL * (1. - shown.along),
+            PILL_SCALE + (1. - PILL_SCALE) * shown.along,
+        ),
+    };
+    let height = ROW_HEIGHT * scale;
+    let radius = px(height / 2.);
+    let inset = px(PILL_INSET - travel);
+    let arrow = match edge {
+        Edge::Top => IconName::ArrowUp,
+        Edge::Bottom => IconName::ArrowDown,
+    };
+    let pill = div()
+        .id("active-tab-pill")
+        .relative()
+        .flex()
+        .items_center()
+        .h(px(height))
+        // Round with the arrow alone, and as far from the icon at its start
+        // as from the arrow at its end once open.
+        .px(px((height - PILL_ARROW) / 2. + 3. * fold.copy * scale))
+        .rounded(radius)
+        .bg(colors.surface)
+        .opacity(shown.fade)
+        .cursor_pointer()
+        // The rows under it take no click and no hover from it, while the
+        // wheel still scrolls the list.
+        .block_mouse_except_scroll()
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(radius)
+                .bg(faded(colors.hover, hovered)),
+        )
+        .children(icon.map(|icon| {
+            div()
+                .relative()
+                .flex()
+                .flex_none()
+                .items_center()
+                .w(px(GLYPH * fold.copy))
+                .h(px(GLYPH))
+                .mr(px(ITEM_GAP * fold.copy))
+                .overflow_hidden()
+                .opacity(fold.copy)
+                .child(div().flex_none().size(px(GLYPH)).child(icon))
+        }))
+        .child(
+            div()
+                .relative()
+                .child(Icon::new(arrow).size(px(PILL_ARROW)).color(colors.ink_2)),
+        )
+        .elevated(radius, elevation(shadows.raised))
+        .on_hover(on_hover)
+        .tooltip(|_, cx| Tooltip::build("Back to the current tab", None, cx))
+        .on_click(move |_, _, cx| {
+            kept.update(cx, |kept, cx| {
+                kept.returning = true;
+                cx.notify();
+            });
+        });
+    div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .map(|strip| match edge {
+            Edge::Top => strip.top(inset),
+            Edge::Bottom => strip.bottom(inset),
+        })
+        .flex()
+        .justify_center()
+        .child(pill)
+        .into_any_element()
 }
 
 /// Where the rows of the tabs are in the list.
@@ -1811,5 +2041,30 @@ mod tests {
         );
         // A split whose first row is not listed is no split to land in.
         assert_eq!(split_rows([(Some(Middle), true), (Some(Last), true)]), []);
+    }
+
+    #[test]
+    fn the_pill_stands_at_the_edge_the_active_tab_went_past() {
+        // A room 300 high, scrolled 1000 down: it shows 1000 to 1300.
+        let away = |top: f32| out_of_view(top, ROW_HEIGHT, 1000., 300.);
+        assert_eq!(away(900.), Some(Edge::Top));
+        assert_eq!(away(1400.), Some(Edge::Bottom));
+        assert_eq!(away(1100.), None);
+    }
+
+    #[test]
+    fn the_pill_stands_once_less_than_half_of_the_tab_shows() {
+        let away = |top: f32| out_of_view(top, ROW_HEIGHT, 1000., 300.);
+        // Half of it shows, at either edge: it is still in view.
+        assert_eq!(away(1000. - ROW_HEIGHT / 2.), None);
+        assert_eq!(away(1300. - ROW_HEIGHT / 2.), None);
+        // Less than half.
+        assert_eq!(away(1000. - ROW_HEIGHT / 2. - 1.), Some(Edge::Top));
+        assert_eq!(away(1300. - ROW_HEIGHT / 2. + 1.), Some(Edge::Bottom));
+    }
+
+    #[test]
+    fn a_tab_with_no_room_yet_has_no_pill() {
+        assert_eq!(out_of_view(2000., 0., 1000., 300.), None);
     }
 }

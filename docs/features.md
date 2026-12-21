@@ -57,6 +57,10 @@ version see the [README](../README.md); for how it is built, see
   faster the nearer.
   `Ctrl+Shift+Page Up` and `Ctrl+Shift+Page Down` move the active tab one
   place from the keyboard.
+- When the sidebar's list of tabs is scrolled so the active tab is out of
+  view, a small pill stands over the edge it went past, with the tab's icon
+  and an arrow towards it. A click on it glides the list back to the tab.
+  It does not show while a tab or a link is carried over the list.
 - A link dragged from a page or from another program, or a file, and let go
   on the tabs opens in a new tab where it was let go, and comes into view. A
   line shows where it would open while it is carried over them. On Windows
