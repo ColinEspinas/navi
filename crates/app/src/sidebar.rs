@@ -29,6 +29,9 @@
 //! tab, the active tab is moved, or the room changes, it scrolls by the least
 //! that shows that tab whole. In between, the user scrolls it where they like,
 //! and it scrolls under a tab that is carried near an end of it.
+//!
+//! Two fingers swiped sideways go to the space before or after, open or
+//! folded to a rail: see [`space_swipe`].
 
 use crate::{
     address_field::AddressField,
@@ -44,6 +47,7 @@ use crate::{
     sidebar_folders::{self, Item, Onto, Outline},
     sidebar_live::{self, LiveFace},
     space_bar::{self, SpaceBar, Spaces},
+    space_swipe,
     tab_drag::{self, Group, Row, Slots, SplitRows, TabDrag},
     tab_face::{SplitEnd, TOOL, TabFace, pick_of, tool},
     tab_name::{self, TabNameAsk},
@@ -614,10 +618,30 @@ impl RenderOnce for Sidebar {
                 .map_or((None, false), |face| (face.split, face.split_room))
         }));
         // Each space has its own list: going to another changes all of it
-        // at once, and its tabs turn in.
+        // at once, and its tabs turn in. Two fingers swiped sideways move
+        // them to the space beside, and are the whole of the motion when
+        // they go there.
+        let swipe = spaces
+            .as_ref()
+            .filter(|spaces| spaces.switcher)
+            .map(|spaces| {
+                space_swipe::swiping(
+                    "sidebar-swipe",
+                    spaces,
+                    fold.width() - 2. * PADDING,
+                    on_intent.clone(),
+                    window,
+                    cx,
+                )
+            });
+        let quiet = swipe.as_ref().is_some_and(|swipe| swipe.quiet);
         let turn = spaces.as_ref().map_or(space_bar::Turn::STILL, |spaces| {
-            space_bar::turning("sidebar-turn", spaces, window, cx)
+            space_bar::turning("sidebar-turn", spaces, quiet, window, cx)
         });
+        let (turn, aimed, catcher) = match swipe {
+            Some(swipe) => (swipe.turn.unwrap_or(turn), swipe.aimed, Some(swipe.catcher)),
+            None => (turn, None, None),
+        };
         let keyed = |key: &'static str| match &spaces {
             Some(spaces) => space_bar::keyed(key, spaces),
             None => key.into(),
@@ -682,7 +706,8 @@ impl RenderOnce for Sidebar {
         link_drop::keep_list(&slots);
         let link_line = links_over.as_ref().and_then(|links| {
             let landing = slots.link_landing(links.pointer)?;
-            let breadth = f32::from(scroll.bounds().size.width);
+            // The list reaches into the sidebar's padding: the rows do not.
+            let breadth = f32::from(scroll.bounds().size.width) - 2. * PADDING;
             Some(tab_drag::link_line(
                 Axis::Vertical,
                 landing.along,
@@ -886,6 +911,12 @@ impl RenderOnce for Sidebar {
                     false => list.flex_1(),
                 })
                 .min_h_0()
+                // A list that scrolls down is clipped at its sides as well:
+                // it reaches to the sidebar's edges, its rows where they
+                // were, for tabs a swipe moves sideways to go out of sight
+                // under the edges rather than at a line within.
+                .mx(px(-PADDING))
+                .px(px(PADDING))
                 .overflow_y_scroll()
                 .track_scroll(&scroll)
                 .relative()
@@ -895,9 +926,9 @@ impl RenderOnce for Sidebar {
                         .relative()
                         .left(px(turn.shift))
                         .opacity(turn.fade)
-                        .child(list),
+                        .child(list)
+                        .children(link_line),
                 )
-                .children(link_line)
                 // The row the keys go to is brought into view.
                 .child(fndn::focus::keep_in_view(&scroll)),
             on_intent.clone(),
@@ -963,7 +994,8 @@ impl RenderOnce for Sidebar {
                         .child(
                             SpaceBar::new(spaces, new_space.clone(), on_intent.clone())
                                 .folding(fold.openness, fold.copy, TOOL_INSET)
-                                .room(inside),
+                                .room(inside)
+                                .aimed(aimed),
                         )
                         .into_any_element()
                 }),
@@ -1036,6 +1068,9 @@ impl RenderOnce for Sidebar {
                 window,
                 cx,
             ))
+            // Over all of it, what takes a swipe's scrolls before the list
+            // scrolls with them.
+            .children(catcher)
     }
 }
 

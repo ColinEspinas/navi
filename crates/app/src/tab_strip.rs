@@ -270,7 +270,7 @@ impl RenderOnce for TabStrip {
         // Each space has its own strip: going to another changes all of it
         // at once, and its tabs turn in.
         let turn = spaces.as_ref().map_or(space_bar::Turn::STILL, |spaces| {
-            space_bar::turning("strip-turn", spaces, window, cx)
+            space_bar::turning("strip-turn", spaces, false, window, cx)
         });
         let keyed = |key: &'static str| match &spaces {
             Some(spaces) => space_bar::keyed(key, spaces),
