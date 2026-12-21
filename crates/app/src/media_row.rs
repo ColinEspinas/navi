@@ -41,9 +41,9 @@ use fndn::{
     tokens,
 };
 use gpui::{
-    Anchor, AnyElement, App, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, anchored, deferred, div,
-    point, prelude::FluentBuilder as _, px,
+    AnyElement, App, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 
 /// The height of the row: the tile and the room around it, which holds
@@ -67,15 +67,6 @@ const BUTTON_INSET: f32 = (HEIGHT - BUTTON) / 2.;
 /// one block, centred in the card with room over and under it.
 const TITLE_LINE: f32 = 16.;
 const DETAIL_LINE: f32 = 15.;
-/// How long the pointer rests on the title before it is told whole: as
-/// long as GPUI's tooltips wait.
-const TELL_REST: std::time::Duration = std::time::Duration::from_millis(500);
-/// The room between the lines of what is told whole; three times it
-/// between the tooltip and the card.
-const TELL_GAP: f32 = 2.;
-/// The width of what is told whole, and the line its title wraps on.
-const TELL_WIDTH: f32 = 240.;
-const TELL_TITLE_LINE: f32 = 18.;
 /// How far the card rises into its place as it comes, and sinks as it goes.
 const RISE: f32 = tokens::SPACE_2;
 /// How much of the way out is left when the card is gone.
@@ -412,108 +403,6 @@ fn draw(
         .opacity(shown)
         .when(shown < 1., |room| room.overflow_hidden())
         .child(div().flex_none().w(px(BUTTON)).child(mute));
-    // Resting on the title tells all of what plays, as resting on a tab's
-    // row tells its whole title: the card cuts both lines short. Only the
-    // text tells it, so that the buttons' own tooltips never meet it, and
-    // it shows over the card, its lines whole, and not at the pointer,
-    // where it would cover the card and its buttons.
-    let (told, on_tell) =
-        motion::hover_after(row.face.key("media-row-tell"), TELL_REST, window, cx);
-    let tell = (told > 0. && !leaving && reachable).then(|| {
-        // A card of its own, as the deck's are: the site's icon on its
-        // tile, the title whole, who plays it, and the tab it plays in when
-        // that says more.
-        let page = row.face.title.clone();
-        let page = (page != row.title && page != row.detail && !page.is_empty()).then_some(page);
-        let chip = div()
-            .flex()
-            .items_start()
-            .gap(px(INSET))
-            .w(px(TELL_WIDTH))
-            .p(px(INSET))
-            .pr(px(tokens::SPACE_3))
-            .rounded(px(tokens::RADIUS_CARD))
-            .bg(colors.surface)
-            .font_family(cx.theme().font_family())
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .size(px(TILE))
-                    .rounded(px(tokens::RADIUS_CHIP))
-                    .bg(colors.hover)
-                    .child(row.face.icon(GLYPH, window, cx)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(1.))
-                    .child(
-                        div()
-                            .text_size(px(tokens::TEXT_SM))
-                            .line_height(px(TELL_TITLE_LINE))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(colors.ink)
-                            .child(row.title.clone()),
-                    )
-                    .when(!row.detail.is_empty(), |text| {
-                        text.child(
-                            div()
-                                .text_size(px(tokens::TEXT_XS))
-                                .line_height(px(DETAIL_LINE))
-                                .text_color(colors.ink_2)
-                                .child(row.detail.clone()),
-                        )
-                    })
-                    .when_some(page, |text, page| {
-                        text.child(
-                            div()
-                                .pt(px(TELL_GAP * 2.))
-                                .truncate()
-                                .text_size(px(tokens::TEXT_XS))
-                                .line_height(px(DETAIL_LINE))
-                                .text_color(colors.ink_3)
-                                .child(page),
-                        )
-                    }),
-            )
-            .elevated(
-                px(tokens::RADIUS_CARD),
-                elevation(cx.theme().shadows().overlay),
-            );
-        // Alone, over the card; in a deck, where another card is over it,
-        // beside it.
-        let (at, anchor, offset) = match place.in_deck {
-            false => (
-                div().absolute().top_0().left_0(),
-                Anchor::BottomLeft,
-                point(px(0.), px(-TELL_GAP * 3.)),
-            ),
-            true => (
-                div().absolute().top_0().right_0(),
-                Anchor::TopLeft,
-                point(px(TELL_GAP * 3.), px(0.)),
-            ),
-        };
-        at.child(
-            deferred(
-                anchored()
-                    .anchor(anchor)
-                    .offset(offset)
-                    .snap_to_window()
-                    .child(div().opacity(told).child(chip)),
-            )
-            .with_priority(1),
-        )
-    });
-    // The ring firms under the pointer, and on a card behind the front,
-    // whose edge is all that shows of it. Lifted over the tabs, the card
-    // takes the raised elevation's shadow under its ring.
     // In a deck the cards stand out more, as layers: their ring firms,
     // and each casts the small shadow of fndn's buttons on the one behind
     // it. Lifted over the tabs, a card casts the raised elevation's shadow
@@ -565,7 +454,6 @@ fn draw(
                 cx.stop_propagation();
             }
         })
-        .children(tell)
         .child(
             div()
                 .flex()
@@ -581,11 +469,9 @@ fn draw(
             div()
                 .flex()
                 .flex_col()
-                .id(row.face.key("media-row-text"))
                 .flex_1()
                 .min_w_0()
                 .gap(px(1.))
-                .on_hover(move |hovering, window, cx| on_tell(hovering, window, cx))
                 .child(
                     div()
                         .truncate()
