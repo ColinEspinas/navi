@@ -30,8 +30,8 @@ use browser_core::{address::site_shown, settings::SavedPrompt};
 use engine::FetchId;
 use fndn::{
     ActiveTheme as _, Alert, AlertTone, Button, ButtonSize, ButtonVariant, Elevated as _,
-    EmptyState, Icon, IconName, Menu, MenuItem, Shape, Spinner, Tag, TagSize, TagVariant, TextArea,
-    TextAreaEvent, elevation,
+    EmptyState, EmptyStateSize, Icon, IconName, Menu, MenuItem, Shape, Spinner, Tag, TagSize,
+    TagVariant, TextArea, TextAreaEvent, elevation,
     motion::{self, Timing},
     tokens,
 };
@@ -1898,6 +1898,7 @@ impl Chat {
     /// in the settings, and the chat knows only those that are.
     fn set_up(&self, cx: &Context<Self>) -> AnyElement {
         EmptyState::new("Set up an agent")
+            .size(EmptyStateSize::Block)
             .icon(IconName::DownloadSimple)
             .hint("Install Claude, Cursor or another coding agent in Settings, or add an Anthropic API key. The chat uses your own plan.")
             .action(
@@ -1931,6 +1932,7 @@ impl Chat {
                 .on_click(cx.listener(move |chat, _, window, cx| chat.suggest(text, window, cx)))
         };
         let mut empty = EmptyState::new(format!("Ask {} about your tabs", self.talking_to(cx)))
+            .size(EmptyStateSize::Block)
             .icon(IconName::Terminal)
             .hint("It can read and act in this window, and write mods.");
         if !private {
