@@ -1392,6 +1392,14 @@ pub struct Config {
     /// until the engine is started again; what spelling is checked in can
     /// be changed with [`Engine::check_spelling_in`].
     pub languages: Languages,
+    /// Whether Chromium keeps the key it seals saved passwords and cookies
+    /// with in the system's keeper of secrets, as it does for the user's
+    /// own profile: their keychain on macOS, their keyring on Linux. Without
+    /// it, Chromium keeps a fixed key of its own and never asks the system,
+    /// so a build signed by nobody in particular, made for trying, puts up
+    /// no prompt for the keychain each time it is built again. Windows asks
+    /// nothing of the user either way.
+    pub system_secrets: bool,
 }
 
 /// The languages the user reads and writes.

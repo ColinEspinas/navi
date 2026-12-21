@@ -281,7 +281,10 @@ mise exec -- cargo clippy --workspace --all-targets
 Two environment variables help while developing:
 
 - `BROWSER_PROFILE=<directory>` uses another profile, leaving your own tabs
-  and history alone.
+  and history alone. Such a profile for trying keeps its keys in its own
+  `keys` folder, readable by your account only, and Chromium keeps a fixed
+  key of its own, so a build made for trying never asks for the keychain
+  however often it is built again.
 - `BROWSER_LOG=info|debug|trace` says more on the terminal.
 - `BROWSER_SLEEP_AFTER=<seconds>` has tabs go to sleep after that many
   seconds unseen in place of what the settings say, unless they say never,

@@ -43,6 +43,7 @@ mod find_bar;
 mod helpers;
 mod history_page;
 mod installed;
+mod kept_for_trying;
 mod keys;
 mod link_drop;
 mod link_status;
@@ -320,6 +321,9 @@ fn start(
             name_lookup: browser::name_lookup(&settings.secure_dns),
             keep_to_https: settings.keep_to_https,
             languages: system::languages(settings.languages),
+            // A profile for trying keeps its keys in its own folder, the
+            // engine's as the browser's: see `kept_for_trying`.
+            system_secrets: !profile.is_for_trying(),
         },
         sender,
     ) {
