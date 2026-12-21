@@ -29,15 +29,15 @@ use crate::{
 use browser_core::TabId;
 use engine::MediaControl;
 use fndn::{
-    ActiveTheme as _, Button, ButtonSize, ButtonVariant, Elevated as _, IconName, Shape, Tooltip,
+    ActiveTheme as _, Button, ButtonSize, ButtonVariant, Elevated as _, IconName, Shape,
     css_shadow, focus,
     motion::{self, Timing, mix},
-    tokens,
+    tokens, tooltip_chip,
 };
 use gpui::{
-    AnyElement, App, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    Anchor, AnyElement, App, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, anchored, deferred, div,
+    point, prelude::FluentBuilder as _, px,
 };
 
 /// The height of the row: the tile and the room around it, which holds
@@ -61,6 +61,12 @@ const BUTTON_INSET: f32 = (HEIGHT - BUTTON) / 2.;
 /// one block, centred in the card with room over and under it.
 const TITLE_LINE: f32 = 16.;
 const DETAIL_LINE: f32 = 15.;
+/// How long the pointer rests on the title before it is told whole: as
+/// long as GPUI's tooltips wait.
+const TELL_REST: std::time::Duration = std::time::Duration::from_millis(500);
+/// The room between the lines of what is told whole; three times it
+/// between the tooltip and the card.
+const TELL_GAP: f32 = 2.;
 /// How far the card rises into its place as it comes, and sinks as it goes.
 const RISE: f32 = tokens::SPACE_2;
 /// Of the way in, the share over which the room opens...
@@ -258,12 +264,36 @@ fn draw(
         .opacity(shown)
         .when(shown < 1., |room| room.overflow_hidden())
         .child(div().flex_none().w(px(BUTTON)).child(mute));
-    // Resting on the card tells all of what plays, as resting on a tab's
-    // row tells its whole title: the card cuts both lines short.
-    let told: SharedString = match row.detail.is_empty() {
-        true => row.title.clone(),
-        false => format!("{} · {}", row.title, row.detail).into(),
-    };
+    // Resting on the title tells all of what plays, as resting on a tab's
+    // row tells its whole title: the card cuts both lines short. Only the
+    // text tells it, so that the buttons' own tooltips never meet it, and
+    // it shows over the card, its lines whole, and not at the pointer,
+    // where it would cover the card and its buttons.
+    let (told, on_tell) =
+        motion::hover_after(row.face.key("media-row-tell"), TELL_REST, window, cx);
+    let tell = (told > 0. && !leaving).then(|| {
+        let chip = tooltip_chip(row.title.clone(), None, cx)
+            .flex_col()
+            .items_start()
+            .gap(px(TELL_GAP))
+            .when(!row.detail.is_empty(), |chip| {
+                chip.child(
+                    div()
+                        .text_color(colors.tooltip_muted)
+                        .child(row.detail.clone()),
+                )
+            });
+        div().absolute().top_0().left_0().child(
+            deferred(
+                anchored()
+                    .anchor(Anchor::BottomLeft)
+                    .offset(point(px(0.), px(-TELL_GAP * 3.)))
+                    .snap_to_window()
+                    .child(div().opacity(told).child(chip)),
+            )
+            .with_priority(1),
+        )
+    });
     let icon = row.face.icon(GLYPH, window, cx);
     div()
         .id(row.face.key("media-row"))
@@ -282,6 +312,7 @@ fn draw(
         .cursor_pointer()
         .active(|row| row.bg(colors.inset))
         .on_hover(on_hover)
+        .children(tell)
         .child(
             div()
                 .flex()
@@ -297,9 +328,11 @@ fn draw(
             div()
                 .flex()
                 .flex_col()
+                .id(row.face.key("media-row-text"))
                 .flex_1()
                 .min_w_0()
                 .gap(px(1.))
+                .on_hover(move |hovering, window, cx| on_tell(hovering, window, cx))
                 .child(
                     div()
                         .truncate()
@@ -330,9 +363,7 @@ fn draw(
                 .children(play),
         )
         .when(!leaving, |element| {
-            element
-                .tooltip(move |_, cx| Tooltip::build(told.clone(), None, cx))
-                .on_click(move |_, window, cx| on_intent(Intent::Activate(tab), window, cx))
+            element.on_click(move |_, window, cx| on_intent(Intent::Activate(tab), window, cx))
         })
         // The ring is the card's edge, over what it holds.
         .elevated(
