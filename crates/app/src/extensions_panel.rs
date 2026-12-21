@@ -66,6 +66,12 @@ impl Extensions {
         self.open
     }
 
+    /// Whether the panel is open on the list, which has the keys. A popup
+    /// in it is a page of the extension's, which takes them itself.
+    pub fn lists(&self) -> bool {
+        self.open && self.popup.is_none()
+    }
+
     /// Opens the panel on the list, in a window that is at `window_at`.
     pub fn open(&mut self, window_at: Bounds<Pixels>) {
         self.open = true;
@@ -225,6 +231,7 @@ fn list(rows: Vec<Extension>, on_intent: IntentHandler) -> impl IntoElement {
             let row = OptionRow::new(("extension", at), extension.name.clone())
                 .leading(leading)
                 .when_some(described(&extension), OptionRow::description)
+                .tab_stop(true)
                 .on_click(move |_, window, cx| {
                     on_intent(Intent::OpenExtension(id.clone()), window, cx)
                 });
@@ -283,7 +290,10 @@ impl RenderOnce for ExtensionsButton {
         };
         let panel = match self.popup {
             Some(size) => popup(size, self.on_popup_bounds.clone()),
+            // The list has the keys while it is open: Tab goes through the
+            // extensions and the button under them, Escape closes it.
             None => Popover::new("extensions-panel", open)
+                .takes_keys(true)
                 .title("Extensions")
                 .width(px(LIST + 2. * tokens::SPACE_3))
                 .child(list(self.rows, self.on_intent.clone())),

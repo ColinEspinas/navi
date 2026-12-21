@@ -4287,8 +4287,11 @@ impl Shell {
             }
             Keyboard::Find(_) => {
                 self.pages.take_keyboard();
-                let bar = self.find_bar.focus_handle(cx);
-                window.focus(&bar, cx);
+                // On a button of the bar, the keys stay there.
+                if !self.find_bar.read(cx).has_keys(window, cx) {
+                    let bar = self.find_bar.focus_handle(cx);
+                    window.focus(&bar, cx);
+                }
             }
             Keyboard::Page(tab) => {
                 window.focus(&self.focus_handle, cx);

@@ -39,6 +39,7 @@ impl Shell {
     pub(super) fn panel_open(&self) -> bool {
         self.blocking_panel.is_some()
             || self.site_panel.is_some()
+            || self.extensions.lists()
             || self.downloads_open
             || self.translation_panel_open()
     }
