@@ -10,7 +10,7 @@ use crate::{
     shell::Intent,
 };
 use browser_core::settings::{ClaudeHelpers, HELPERS_WITH_KEY};
-use fndn::{Select, Spinner, Switch};
+use fndn::{Button, ButtonSize, IconName, Select, Shape, Spinner, Switch};
 use gpui::{AnyElement, IntoElement as _, ParentElement as _, div, px};
 
 impl SettingsPage {
@@ -150,17 +150,38 @@ impl SettingsPage {
                     return self.ai_tools.finding_models.contains(&kind).then(|| {
                         SettingRow::new(
                             "Model",
-                            format!("Finding the models {} offers…", kind.name()),
+                            format!("Loading {}'s models…", kind.name()),
                             Spinner::new("helpers-model-finding"),
                         )
                     });
                 };
-                let Some(models) = models else {
-                    return Some(SettingRow::new(
-                        "Model",
-                        format!("{} picks its own model.", kind.name()),
-                        div(),
-                    ));
+                let models = match models {
+                    chat::Models::Offered(models) => models,
+                    chat::Models::NoChoice => {
+                        return Some(SettingRow::new(
+                            "Model",
+                            format!(
+                                "{} doesn't offer a choice of model. Helpers use its default.",
+                                kind.name()
+                            ),
+                            div(),
+                        ));
+                    }
+                    chat::Models::Failed => {
+                        let on_intent = self.on_intent.clone();
+                        return Some(SettingRow::new(
+                            "Model",
+                            format!("Couldn't load {}'s models.", kind.name()),
+                            Button::new("helpers-model-retry")
+                                .label("Try again")
+                                .icon(IconName::ArrowClockwise)
+                                .size(ButtonSize::Sm)
+                                .shape(Shape::Rounded)
+                                .on_click(move |_, window, cx| {
+                                    on_intent(Intent::FindModels(kind), window, cx)
+                                }),
+                        ));
+                    }
                 };
                 (
                     kind.id().to_string(),

@@ -1,6 +1,6 @@
 //! The Agent Client Protocol (agentclientprotocol.com), as the chat speaks
 //! it to every agent: Claude Code's and Codex's adapters, Gemini CLI,
-//! Cursor's agent, opencode. JSON-RPC 2.0, a message a line, the chat the
+//! opencode. JSON-RPC 2.0, a message a line, the chat the
 //! client and the agent the server.
 //!
 //! What the chat says, in order:

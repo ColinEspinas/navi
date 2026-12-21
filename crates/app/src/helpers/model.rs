@@ -281,7 +281,7 @@ mod tests {
     #[test]
     fn the_helpers_go_their_own_way_whatever_the_chat_runs() {
         let only = |kinds: &'static [AgentKind]| move |kind| kinds.contains(&kind);
-        let both = &[AgentKind::Gemini, AgentKind::Cursor];
+        let both = &[AgentKind::Gemini, AgentKind::OpenCode];
         // Without a choice: the first installed, then the key.
         assert_eq!(
             way(None, true, only(both)),
@@ -291,8 +291,8 @@ mod tests {
         assert_eq!(way(None, false, only(&[])), None);
         // The one chosen while it is set up; else the first that is.
         assert_eq!(
-            way(Some("cursor"), true, only(both)),
-            Some(Way::Agent(AgentKind::Cursor))
+            way(Some("opencode"), true, only(both)),
+            Some(Way::Agent(AgentKind::OpenCode))
         );
         assert_eq!(
             way(Some("codex"), true, only(both)),

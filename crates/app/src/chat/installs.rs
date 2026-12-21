@@ -26,6 +26,17 @@ const STATUS_TIME: Duration = Duration::from_secs(20);
 /// needed a terminal: it is run in one.
 const NEEDED_A_TERMINAL: Duration = Duration::from_secs(3);
 
+/// What is known of the models an agent offers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Models {
+    /// Its models, with the one it runs.
+    Offered(super::agents::ConfigOption),
+    /// It offers no choice: it runs its own.
+    NoChoice,
+    /// They couldn't be found out.
+    Failed,
+}
+
 /// What happens to an agent's sign-in, for those who wait on it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InstallsEvent {
@@ -82,9 +93,8 @@ pub struct Installs {
     signed_in: HashMap<AgentKind, bool>,
     /// The agents whose status is being checked.
     checking: std::collections::HashSet<AgentKind>,
-    /// The models each agent offers, as last seen, with the one it runs:
-    /// `None` for an agent found to offer no choice.
-    models: HashMap<AgentKind, Option<super::agents::ConfigOption>>,
+    /// The models each agent offers, as last found.
+    models: HashMap<AgentKind, Models>,
     /// The agents whose models are being found out.
     finding_models: std::collections::HashSet<AgentKind>,
 }
@@ -227,10 +237,17 @@ impl Installs {
         self.sign_in_problems.get(&kind).map(String::as_str)
     }
 
-    /// The models `kind` offers, as last seen: `None` when not known, and
-    /// `Some(None)` when it offers no choice.
-    pub fn models(&self, kind: AgentKind) -> Option<Option<&super::agents::ConfigOption>> {
-        self.models.get(&kind).map(Option::as_ref)
+    /// What is known of the models `kind` offers: `None` when nothing.
+    pub fn models(&self, kind: AgentKind) -> Option<&Models> {
+        self.models.get(&kind)
+    }
+
+    /// Finds out `kind`'s models again, after they couldn't be.
+    pub fn retry_models(&mut self, kind: AgentKind, cx: &mut Context<Self>) {
+        if self.models.get(&kind) == Some(&Models::Failed) {
+            self.models.remove(&kind);
+        }
+        self.find_models(kind, cx);
     }
 
     /// Whether `kind`'s models are being found out.
@@ -248,7 +265,8 @@ impl Installs {
         let models = options
             .iter()
             .find(|option| option.category.as_deref() == Some("model"))
-            .cloned();
+            .cloned()
+            .map_or(Models::NoChoice, Models::Offered);
         if self.models.get(&kind) != Some(&models) {
             self.models.insert(kind, models);
             cx.notify();
@@ -300,10 +318,10 @@ impl Installs {
                     // Not asked again in this run: it would spin forever.
                     Ok(Err(why)) => {
                         log::info!("agents: {}'s models aren't known: {why}", kind.name());
-                        installs.models.insert(kind, None);
+                        installs.models.insert(kind, Models::Failed);
                     }
                     Err(_) => {
-                        installs.models.insert(kind, None);
+                        installs.models.insert(kind, Models::Failed);
                     }
                 }
                 cx.notify();

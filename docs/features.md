@@ -1332,8 +1332,8 @@ macOS: see [architecture.md](architecture.md).
   how to set it up and lists the tools.
 - Off until **Settings → Agents → Browser control** turns it on. The card
   shows what adds Navi to the chat's agent, with a Copy button: the line to
-  run for Claude Code, Gemini CLI and Codex, the settings to add for Cursor
-  and opencode. It also lists the clients connected, and those allowed,
+  run for Claude Code, Gemini CLI and Codex, the settings to add for
+  opencode. It also lists the clients connected, and those allowed,
   each with **Forget**.
 - A client's first call waits for the user: **"Claude Code wants to control
   the browser"**, **Allow** or **Don't allow**. While one acts, a bar at the
@@ -1349,7 +1349,7 @@ macOS: see [architecture.md](architecture.md).
   the right of the page, and the panel's width is remembered. It runs on
   the user's own coding agent, the settings' default or another picked in
   its header for that chat alone
-  (Claude Code, Gemini CLI, Cursor, opencode or Codex, every one through
+  (Claude Code, Gemini CLI, opencode or Codex, every one through
   the Agent Client Protocol), given the browser's tools, or on the user's
   Anthropic API key, kept by the system, with a choice of model. A
   question an agent's own tool asks has **Always allow** too, a failed

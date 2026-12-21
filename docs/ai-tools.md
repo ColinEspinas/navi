@@ -4,7 +4,7 @@ Everything below is in **Settings → Agents**: the chat, its agent and API
 key, the saved prompts, the helpers, and the control of the browser by
 tools outside it.
 
-Coding agents (Claude Code, Gemini CLI, Cursor, opencode, Codex), Claude
+Coding agents (Claude Code, Gemini CLI, opencode, Codex), Claude
 Desktop and any other client of the Model Context Protocol (MCP) can
 control Navi: open tabs, read pages, click, type, run
 commands and write mods. They do it in the user's own window and profile,
@@ -27,8 +27,8 @@ acts.
    codex mcp add navi -- "…/navi.exe" mcp
    ```
 
-   For Cursor it is the server to add to `~/.cursor/mcp.json`, and for
-   opencode to `~/.config/opencode/opencode.json`. A profile for trying
+   For opencode it is the server to add to
+   `~/.config/opencode/opencode.json`. A profile for trying
    (`BROWSER_PROFILE`) is named in it too.
 3. For Claude Desktop, add the same program and argument to the MCP servers
    of `claude_desktop_config.json` (Settings → Developer → Edit Config):
@@ -76,14 +76,14 @@ before running, and the menu switches between them or closes one. When an
 agent isn't signed in, **Sign in** opens its sign-in page in your browser
 (opencode and Gemini CLI ask a question first, in a terminal window), and the
 chat starts the agent again once you're signed in.
-The agents: Claude (Claude Code), Gemini CLI, Cursor, opencode or Codex.
+The agents: Claude (Claude Code), Gemini CLI, opencode or Codex.
 **Default agent** lists only those set up, and the Claude API once its key
 is saved. Without a choice, or when the one chosen is removed, new chats use
 the first set up, in that order. Every agent is spoken to through the Agent Client
 Protocol. Claude Code and Codex speak it through their adapters, programs
 of their own. **Settings → Agents → Agents** installs any of them in one
 click, from the registry of ACP agents, into the browser's own folder:
-Claude (its adapter, with Claude Code), Cursor and opencode as downloads,
+Claude (its adapter, with Claude Code) and opencode as downloads,
 Gemini CLI and Codex with npm, which needs Node.js. Each row says how the
 agent stands, and has **Sign in** and **Remove** for what the browser installed. Agents you
 installed yourself are found too. Agents keep their own tools (shell,

@@ -145,7 +145,6 @@ pub fn registry_id(kind: AgentKind) -> &'static str {
         // the Claude CLI.
         AgentKind::ClaudeCode => "claude-acp",
         AgentKind::Gemini => "gemini",
-        AgentKind::Cursor => "cursor",
         AgentKind::OpenCode => "opencode",
         AgentKind::Codex => "codex-acp",
     }
@@ -187,19 +186,27 @@ impl Registry {
     /// built for it, or else its package. Why it can't be, in a sentence
     /// for the user.
     pub fn distribution(&self, kind: AgentKind, platform: &str) -> Result<Distribution, String> {
+        self.distribution_of(registry_id(kind), kind.name(), platform)
+    }
+
+    /// The program of the agent the registry calls `id`, named `name` to
+    /// the user, for this computer's `platform`.
+    fn distribution_of(
+        &self,
+        id: &str,
+        name: &str,
+        platform: &str,
+    ) -> Result<Distribution, String> {
         let entry = self
-            .entry(registry_id(kind))
-            .ok_or_else(|| format!("{} isn't in the list of agents.", kind.name()))?;
+            .entry(id)
+            .ok_or_else(|| format!("{name} isn't in the list of agents."))?;
         let unusable = || {
             log::warn!(
                 "agents: the registry's {} {} can't be installed",
                 entry.id,
                 entry.version
             );
-            format!(
-                "{} can't be installed from the list of agents.",
-                kind.name()
-            )
+            format!("{} can't be installed from the list of agents.", name)
         };
         if !is_version(&entry.version) {
             return Err(unusable());
@@ -240,7 +247,7 @@ impl Registry {
         }
         Err(format!(
             "{} can't be installed on this computer from the list of agents.",
-            kind.name()
+            name
         ))
     }
 }
@@ -461,11 +468,11 @@ mod tests {
     }
 
     #[test]
-    fn cursors_program_has_no_checksum_and_a_path_written_for_windows() {
+    fn a_program_may_have_no_checksum_and_a_path_written_for_windows() {
         let registry = recorded();
         let Ok(Distribution::Binary {
             cmd, args, sha256, ..
-        }) = registry.distribution(AgentKind::Cursor, "darwin-aarch64")
+        }) = registry.distribution_of("cursor", "Cursor", "darwin-aarch64")
         else {
             panic!("Cursor is a program");
         };
@@ -473,7 +480,7 @@ mod tests {
         assert_eq!(args, ["acp"]);
         assert_eq!(sha256, None);
         let Ok(Distribution::Binary { cmd, .. }) =
-            registry.distribution(AgentKind::Cursor, "windows-x86_64")
+            registry.distribution_of("cursor", "Cursor", "windows-x86_64")
         else {
             panic!("Cursor is a program");
         };

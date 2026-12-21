@@ -1,7 +1,7 @@
 //! Signing in to an agent with one click. Where its sign-in only waits
 //! for the web page it opens, it runs with no window ([`run_quietly`]):
-//! Claude's opens the user's browser itself, Cursor's prints its page,
-//! which the browser opens in a tab. Where it asks questions first
+//! Claude's opens the user's browser itself; one that prints its page
+//! instead has the browser open it in a tab. Where it asks questions first
 //! (opencode's provider, Gemini CLI's way in), it runs in a terminal
 //! window of the system's, where the user answers them.
 //!
@@ -48,12 +48,6 @@ pub fn how(kind: AgentKind, program: &Path, logins: &[Login]) -> Option<How> {
             environment: Vec::new(),
             opens_page: false,
         },
-        // Its `login` prints the page, and opens none with this set.
-        AgentKind::Cursor => How::Quietly {
-            command,
-            environment: vec![("NO_OPEN_BROWSER".into(), "1".into())],
-            opens_page: true,
-        },
         AgentKind::OpenCode | AgentKind::Gemini | AgentKind::Codex => How::InTerminal(command),
     })
 }
@@ -65,7 +59,6 @@ pub fn status_command(kind: AgentKind, program: &Path) -> Option<Vec<OsString>> 
     let arguments: &[&str] = match kind {
         // The adapter runs the Claude CLI it comes with.
         AgentKind::ClaudeCode => &["--cli", "auth", "status", "--json"],
-        AgentKind::Cursor => &["status"],
         _ => return None,
     };
     Some(
@@ -83,16 +76,6 @@ pub fn read_status(kind: AgentKind, printed: &str) -> Option<bool> {
             let start = printed.find('{')?;
             let status: serde_json::Value = serde_json::from_str(printed[start..].trim()).ok()?;
             status.get("loggedIn")?.as_bool()
-        }
-        AgentKind::Cursor => {
-            let printed = printed.to_lowercase();
-            if printed.contains("not logged in") || printed.contains("not authenticated") {
-                Some(false)
-            } else if printed.contains("logged in") {
-                Some(true)
-            } else {
-                None
-            }
         }
         _ => None,
     }
@@ -279,7 +262,6 @@ pub fn command(kind: AgentKind, program: &Path, logins: &[Login]) -> Option<Vec<
         None => match kind {
             // The adapter runs the Claude CLI it comes with.
             AgentKind::ClaudeCode => vec!["--cli".into(), "auth".into(), "login".into()],
-            AgentKind::Cursor => vec!["login".into()],
             AgentKind::OpenCode => vec!["auth".into(), "login".into()],
             // Its first run signs in.
             AgentKind::Gemini => Vec::new(),
@@ -402,11 +384,11 @@ mod tests {
         );
         assert_eq!(
             words(command(
-                AgentKind::Cursor,
-                Path::new("/bin/cursor-agent"),
+                AgentKind::OpenCode,
+                Path::new("/bin/opencode"),
                 &[]
             )),
-            ["/bin/cursor-agent", "login"]
+            ["/bin/opencode", "auth", "login"]
         );
         assert_eq!(
             words(command(AgentKind::Gemini, Path::new("/bin/gemini"), &[])),
@@ -416,7 +398,7 @@ mod tests {
     }
 
     #[test]
-    fn claude_and_cursor_sign_in_quietly_the_others_in_a_terminal() {
+    fn claude_signs_in_quietly_the_others_in_a_terminal() {
         let program = Path::new("/bin/agent");
         assert!(matches!(
             how(AgentKind::ClaudeCode, program, &[]),
@@ -425,18 +407,6 @@ mod tests {
                 ..
             })
         ));
-        let Some(How::Quietly {
-            environment,
-            opens_page: true,
-            ..
-        }) = how(AgentKind::Cursor, program, &[])
-        else {
-            panic!("Cursor signs in quietly");
-        };
-        assert_eq!(
-            environment,
-            [("NO_OPEN_BROWSER".to_string(), OsString::from("1"))]
-        );
         assert!(matches!(
             how(AgentKind::OpenCode, program, &[]),
             Some(How::InTerminal(_))
@@ -458,14 +428,6 @@ mod tests {
             Some(false)
         );
         assert_eq!(read_status(AgentKind::ClaudeCode, "Not JSON"), None);
-        assert_eq!(
-            read_status(
-                AgentKind::Cursor,
-                "Logged in (unable to fetch user details)"
-            ),
-            Some(true)
-        );
-        assert_eq!(read_status(AgentKind::Cursor, "Not logged in"), Some(false));
         assert_eq!(read_status(AgentKind::Gemini, "anything"), None);
         assert!(status_command(AgentKind::OpenCode, Path::new("/bin/opencode")).is_none());
     }

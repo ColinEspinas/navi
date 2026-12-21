@@ -110,7 +110,7 @@ fn answer(id: &Value, result: Value) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "result": result })
 }
 
-/// An agent as Cursor's answers: it calls the tool titled `tool`, once it
+/// An agent as Cursor's ACP server answered: it calls the tool titled `tool`, once it
 /// is allowed, and says what it found.
 fn reading_agent(tool: &'static str) -> impl FnMut(&Value) -> Vec<Value> {
     let mut prompt: Option<Value> = None;
@@ -206,9 +206,9 @@ fn question(events: &[Event]) -> (Question, Ask) {
 fn a_turn_with_an_acp_agent_reads_as_the_chat_shows_it() {
     let folder = tempfile::tempdir().expect("a folder");
     let runner = FakeRunner::new(reading_agent("read_page (navi MCP Server)"));
-    let program = Path::new("/usr/local/bin/cursor-agent");
+    let program = Path::new("/usr/local/bin/opencode");
     let (mut session, mut hearing) =
-        Session::start(&runner, AgentKind::Cursor, program, &setup(folder.path()))
+        Session::start(&runner, AgentKind::OpenCode, program, &setup(folder.path()))
             .expect("started");
     // Sent at once: the message waits for the session.
     session.send("What is this page?").expect("sent");
@@ -419,8 +419,8 @@ fn an_agent_no_one_signed_in_to_says_how_to_sign_in() {
     });
     let (mut session, mut hearing) = Session::start(
         &runner,
-        AgentKind::Cursor,
-        Path::new("/bin/cursor-agent"),
+        AgentKind::OpenCode,
+        Path::new("/bin/opencode"),
         &setup(folder.path()),
     )
     .expect("started");
@@ -430,7 +430,7 @@ fn an_agent_no_one_signed_in_to_says_how_to_sign_in() {
         said(&events),
         vec![Said::Ended {
             failed: true,
-            text: "Cursor isn't signed in. Sign in, then try again.".into(),
+            text: "opencode isn't signed in. Sign in, then try again.".into(),
             cost_usd: None
         }]
     );
@@ -698,8 +698,8 @@ fn a_helper_s_question_is_answered_with_no_tool() {
     });
     let answered = ask(
         &runner,
-        AgentKind::Cursor,
-        Path::new("/bin/cursor-agent"),
+        AgentKind::OpenCode,
+        Path::new("/bin/opencode"),
         folder.path(),
         &Brief {
             instructions: "Name the file.",
@@ -926,7 +926,7 @@ fn the_quickest_model_is_found_by_its_name() {
 #[test]
 fn models_listed_the_older_way_are_read_and_set() {
     let folder = tempfile::tempdir().expect("a folder");
-    let mut acp = acp::Acp::new(AgentKind::Cursor, &setup(folder.path()));
+    let mut acp = acp::Acp::new(AgentKind::OpenCode, &setup(folder.path()));
     acp.open();
     acp.read(r#"{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":1}}"#);
     let reading = acp.read(
@@ -955,7 +955,7 @@ fn models_listed_the_older_way_are_read_and_set() {
         matches!(&reading.events[0], Event::Options(options) if options[0].current == "fast-1")
     );
     // An agent that lists none offers no choice.
-    let mut acp = acp::Acp::new(AgentKind::Cursor, &setup(folder.path()));
+    let mut acp = acp::Acp::new(AgentKind::OpenCode, &setup(folder.path()));
     acp.open();
     acp.read(r#"{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":1}}"#);
     let reading = acp.read(r#"{"jsonrpc":"2.0","id":1,"result":{"sessionId":"s1"}}"#);

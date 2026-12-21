@@ -76,16 +76,6 @@ pub fn setup_line(
             "Run this once in a terminal.",
             format!("codex mcp add{} navi -- \"{program}\" mcp", env("--env")),
         ),
-        AgentKind::Cursor => {
-            let mut server = json!({ "command": program, "args": ["mcp"] });
-            if let Some(environment) = environment {
-                server["env"] = environment;
-            }
-            (
-                "Add this to ~/.cursor/mcp.json.",
-                json!({ "mcpServers": { "navi": server } }).to_string(),
-            )
-        }
         AgentKind::OpenCode => {
             let mut server = json!({ "type": "local", "command": [program, "mcp"] });
             if let Some(environment) = environment {
@@ -126,15 +116,6 @@ mod setup_tests {
         );
         let (_, codex) = setup_line(AgentKind::Codex, None);
         assert_eq!(codex, format!("codex mcp add navi -- \"{program}\" mcp"));
-        let (how, cursor) = setup_line(AgentKind::Cursor, profile);
-        assert!(how.contains("~/.cursor/mcp.json"));
-        let cursor: serde_json::Value = serde_json::from_str(&cursor).expect("JSON");
-        assert_eq!(cursor["mcpServers"]["navi"]["command"], program);
-        assert_eq!(cursor["mcpServers"]["navi"]["args"][0], "mcp");
-        assert_eq!(
-            cursor["mcpServers"]["navi"]["env"]["BROWSER_PROFILE"],
-            "/tmp/try"
-        );
         let (how, opencode) = setup_line(AgentKind::OpenCode, None);
         assert!(how.contains("opencode.json"));
         let opencode: serde_json::Value = serde_json::from_str(&opencode).expect("JSON");

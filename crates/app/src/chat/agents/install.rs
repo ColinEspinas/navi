@@ -20,8 +20,8 @@
 //! network stack (see [`EngineFetch`]) into a file beside the folders,
 //! not into memory, as an archive can be larger than a hundred megabytes.
 //! Its SHA-256 is checked against the registry's when the registry has one,
-//! and the archive refused when it differs. Cursor's has none: its archive
-//! comes from Cursor's own server over HTTPS, as it would from its
+//! and the archive refused when it differs. One without a checksum comes
+//! over HTTPS from where the registry names, as it would from its maker's
 //! installer. The archive, a .zip or a .tar.gz, is unpacked into a folder
 //! that isn't the version's yet, refused whole when a name in it would
 //! lead out of that folder, its programs kept runnable. Nothing marks it

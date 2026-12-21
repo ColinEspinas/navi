@@ -69,7 +69,7 @@ The agents the first slice knows, with the line that runs each:
 |---|---|---|---|
 | Claude Code | `claude-agent-acp`, from npm's `@agentclientprotocol/claude-agent-acp` or its release archive | Node ≥ 22, or none with the archive | `claude` |
 | Gemini CLI | `gemini --acp` | Node (npm) or Homebrew | `gemini` |
-| Cursor | `cursor-agent acp` | Cursor's installer | `cursor-agent login` |
+| ~~Cursor~~ | `cursor-agent acp`: removed on 2026-12-21, see below | | |
 | opencode | `opencode acp` | its installer | `opencode auth login` |
 | Codex | `codex-acp`, from npm's `@agentclientprotocol/codex-acp` | Node | `codex login` |
 
@@ -135,15 +135,15 @@ request.
   has **Install** for each (`chat::agents::registry`,
   `chat::agents::install`):
   - Claude (`claude-acp`, its adapter with its own Claude CLI, about
-    180 MB), Cursor (`cursor`) and opencode (`opencode`) are archives:
+    180 MB) and opencode (`opencode`) are archives:
     downloaded through the engine's network stack, so the system's proxy
     and certificates apply, checked against the registry's SHA-256, and
     unpacked into the browser's own `agents` folder (the profile's, for a
     profile for trying), never into the system's. A name that leads out
     of the folder, or a link that does, refuses the whole archive. Files
     written by the browser carry no quarantine attribute on macOS.
-  - Cursor's entry has no checksum. Its archive is taken on HTTPS from
-    `downloads.cursor.com` alone, as Cursor's own installer does.
+  - An entry without a checksum (Cursor's was one) is taken on HTTPS from
+    where the registry names alone, as its maker's installer does.
   - Gemini CLI and Codex's adapter are npm packages only: installed with
     the user's `npm` (`npm install --prefix …`, no shell), which needs
     Node.js; without it the row says so.
@@ -236,19 +236,23 @@ someone can sign in.
 - **Sign in** sits beside a failure that says an agent isn't signed in.
   The chat declares ACP's `auth.terminal`, reads the terminal sign-ins the
   agent offers in `authMethods` (Claude's adapter offers `--cli auth login
-  --claudeai`), or takes the one its makers document (`cursor-agent
-  login`, `opencode auth login`). A sign-in that only waits on a web page
-  runs with no window: Claude's opens the user's browser itself, Cursor's
-  prints its page (with `NO_OPEN_BROWSER` set), which the browser opens in
-  a tab. The chat says "Finish signing in in your browser" with Cancel,
+  --claudeai`), or takes the one its makers document (`opencode auth
+  login`). A sign-in that only waits on a web page runs with no window:
+  Claude's opens the user's browser itself; one that prints its page has
+  the browser open it in a tab. The chat says "Finish signing in in your browser" with Cancel,
   and starts the agent again once it is signed in. A sign-in that asks
   questions first (opencode's provider, Gemini CLI's way in), or one that
   fails at once without a page, runs in a terminal window of the system's
-  (a `.command` file on macOS). Its questions name the agent too ("Cursor
-  asks to use a tool").
+  (a `.command` file on macOS). Its questions name the agent too ("Gemini
+  CLI asks to use a tool").
 - **Logos.** Each agent shows its maker's mark, from the ACP registry's
-  icons: Claude's and Gemini's in their colours, Cursor's, opencode's and
-  OpenAI's, of one colour, in the theme's ink (fndn's `Glyph`).
+  icons: Claude's and Gemini's in their colours, opencode's and OpenAI's,
+  of one colour, in the theme's ink (fndn's `Glyph`).
+- **Cursor is removed** (the user, 2026-12-21). Its ACP server offers no
+  choice of model, so neither the chat's model menu nor the helpers' could
+  pick one, and its command line's `--model` would have made it a case
+  apart. Its handshake, recorded above, stays in the tests as a real
+  agent's answer.
 - **Claude Code needs its adapter.** Someone who chats through Claude Code
   today installs `claude-agent-acp` once (`npm install -g
   @agentclientprotocol/claude-agent-acp`, or the release archive). Until
@@ -275,7 +279,7 @@ someone can sign in.
   its question (`chat::agents::Brief`).
 - **Browser control** shows what adds the browser to the chat's agent: the
   `mcp add` line of Claude Code, Gemini CLI or Codex, or the server to add
-  to Cursor's `~/.cursor/mcp.json` or opencode's `opencode.json`.
+  to opencode's `opencode.json`.
 
 ## Migration
 

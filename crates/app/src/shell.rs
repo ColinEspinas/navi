@@ -418,6 +418,8 @@ pub enum Intent {
     SignInAgent(crate::chat::AgentKind),
     /// Stop signing in to this coding agent.
     StopSigningIn(crate::chat::AgentKind),
+    /// Find out again the models this coding agent offers.
+    FindModels(crate::chat::AgentKind),
     /// Make these the settings.
     ChangeSettings(Settings),
     /// Something that held the keys for a moment lets go of them: they go
@@ -1903,6 +1905,10 @@ impl Shell {
             Intent::SignInAgent(kind) => {
                 let installs = self.browser.read(cx).installs().clone();
                 installs.update(cx, |installs, cx| installs.sign_in(kind, &[], cx));
+            }
+            Intent::FindModels(kind) => {
+                let installs = self.browser.read(cx).installs().clone();
+                installs.update(cx, |installs, cx| installs.retry_models(kind, cx));
             }
             Intent::StopSigningIn(kind) => {
                 let installs = self.browser.read(cx).installs().clone();
@@ -5710,7 +5716,7 @@ impl Render for Shell {
                         agent_models: crate::chat::AgentKind::ALL
                             .into_iter()
                             .filter_map(|kind| {
-                                Some((kind, shared.installs().read(cx).models(kind)?.cloned()))
+                                Some((kind, shared.installs().read(cx).models(kind)?.clone()))
                             })
                             .collect(),
                         finding_models: crate::chat::AgentKind::ALL

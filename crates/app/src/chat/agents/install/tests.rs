@@ -289,12 +289,18 @@ fn a_program_in_a_tar_gz_without_a_checksum_is_installed() {
         env: BTreeMap::new(),
         sha256: None,
     };
-    let installed = install_from(AgentKind::Cursor, &cursor, root.path(), &tools, &mut |_| {})
-        .expect("it installs");
+    let installed = install_from(
+        AgentKind::OpenCode,
+        &cursor,
+        root.path(),
+        &tools,
+        &mut |_| {},
+    )
+    .expect("it installs");
     assert_eq!(
         installed.program,
         root.path()
-            .join("cursor")
+            .join("opencode")
             .join("2026.12.15")
             .join("dist-package")
             .join("cursor-agent")

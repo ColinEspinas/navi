@@ -1,5 +1,5 @@
 //! The seam between the chat and the coding agent the user already runs:
-//! Claude Code and Codex through their adapters, Gemini CLI, Cursor's
+//! Claude Code and Codex through their adapters, Gemini CLI,
 //! agent, opencode. See docs/adr/0007-chat-with-any-coding-agent.md.
 //!
 //! Every agent is spoken to the same way, in the Agent Client Protocol
@@ -40,7 +40,6 @@ pub use process::{Heard, Launch, Process, Runner, System};
 pub enum AgentKind {
     ClaudeCode,
     Gemini,
-    Cursor,
     OpenCode,
     Codex,
 }
@@ -48,10 +47,9 @@ pub enum AgentKind {
 impl AgentKind {
     /// Every agent, in the order the chat picks one when the user chose
     /// none: Claude Code first, as before there was a choice.
-    pub const ALL: [AgentKind; 5] = [
+    pub const ALL: [AgentKind; 4] = [
         AgentKind::ClaudeCode,
         AgentKind::Gemini,
-        AgentKind::Cursor,
         AgentKind::OpenCode,
         AgentKind::Codex,
     ];
@@ -61,7 +59,6 @@ impl AgentKind {
         match self {
             AgentKind::ClaudeCode => "claude-code",
             AgentKind::Gemini => "gemini",
-            AgentKind::Cursor => "cursor",
             AgentKind::OpenCode => "opencode",
             AgentKind::Codex => "codex",
         }
@@ -77,7 +74,6 @@ impl AgentKind {
         match self {
             AgentKind::ClaudeCode => "Claude",
             AgentKind::Gemini => "Gemini CLI",
-            AgentKind::Cursor => "Cursor",
             AgentKind::OpenCode => "opencode",
             AgentKind::Codex => "Codex",
         }
@@ -87,7 +83,7 @@ impl AgentKind {
     pub fn arguments(self) -> &'static [&'static str] {
         match self {
             AgentKind::Gemini => &["--acp"],
-            AgentKind::Cursor | AgentKind::OpenCode => &["acp"],
+            AgentKind::OpenCode => &["acp"],
             // Claude Code and Codex speak it through their adapters,
             // programs of their own (npm's @agentclientprotocol/
             // claude-agent-acp and codex-acp) that speak nothing else.
@@ -102,8 +98,6 @@ impl AgentKind {
             (AgentKind::ClaudeCode, true) => &["claude-agent-acp.cmd", "claude-agent-acp.exe"],
             (AgentKind::Gemini, false) => &["gemini"],
             (AgentKind::Gemini, true) => &["gemini.cmd", "gemini.exe"],
-            (AgentKind::Cursor, false) => &["cursor-agent"],
-            (AgentKind::Cursor, true) => &["cursor-agent.exe", "cursor-agent.cmd"],
             (AgentKind::OpenCode, false) => &["opencode"],
             (AgentKind::OpenCode, true) => &["opencode.exe", "opencode.cmd"],
             (AgentKind::Codex, false) => &["codex-acp"],
@@ -168,7 +162,6 @@ impl AgentKind {
         match self {
             AgentKind::ClaudeCode => Glyph::Picture("agents/claude.svg".into()),
             AgentKind::Gemini => Glyph::Picture("agents/gemini.svg".into()),
-            AgentKind::Cursor => Glyph::Path("agents/cursor.svg".into()),
             AgentKind::OpenCode => Glyph::Path("agents/opencode.svg".into()),
             AgentKind::Codex => Glyph::Path("agents/openai.svg".into()),
         }
@@ -193,7 +186,6 @@ impl AgentKind {
         let line = match self {
             AgentKind::ClaudeCode => "claude",
             AgentKind::Gemini => "gemini",
-            AgentKind::Cursor => "cursor-agent login",
             AgentKind::OpenCode => "opencode auth login",
             AgentKind::Codex => "codex login",
         };

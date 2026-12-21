@@ -15,10 +15,6 @@ const AGENTS: &[(&str, &[u8])] = &[
         include_bytes!("../assets/agents/gemini.svg"),
     ),
     (
-        "agents/cursor.svg",
-        include_bytes!("../assets/agents/cursor.svg"),
-    ),
-    (
         "agents/opencode.svg",
         include_bytes!("../assets/agents/opencode.svg"),
     ),

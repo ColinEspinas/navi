@@ -2690,8 +2690,8 @@ mod tests {
             )
         );
         assert_eq!(
-            title_and_rest("Cursor declined to answer this."),
-            ("Cursor declined to answer this.".to_string(), None)
+            title_and_rest("Gemini CLI declined to answer this."),
+            ("Gemini CLI declined to answer this.".to_string(), None)
         );
         assert_eq!(title_and_rest(" Stopped. "), ("Stopped.".to_string(), None));
     }
@@ -2718,22 +2718,22 @@ mod tests {
 
     #[test]
     fn a_chat_goes_its_own_way_among_those_set_up() {
-        let cursor = Way::Agent(AgentKind::Cursor);
+        let opencode = Way::Agent(AgentKind::OpenCode);
         let claude = Way::Agent(AgentKind::ClaudeCode);
-        let both = [claude, cursor, Way::ApiKey];
+        let both = [claude, opencode, Way::ApiKey];
         // Picked for the chat, then the default, then the first set up.
         assert_eq!(
-            way_among(Some(cursor), Some(Way::ApiKey), &both),
-            Some(cursor)
+            way_among(Some(opencode), Some(Way::ApiKey), &both),
+            Some(opencode)
         );
         assert_eq!(way_among(None, Some(Way::ApiKey), &both), Some(Way::ApiKey));
         assert_eq!(way_among(None, None, &both), Some(claude));
         // What isn't set up is never the chat's.
         assert_eq!(
-            way_among(Some(cursor), None, &[Way::ApiKey]),
+            way_among(Some(opencode), None, &[Way::ApiKey]),
             Some(Way::ApiKey)
         );
-        assert_eq!(way_among(Some(cursor), Some(claude), &[]), None);
+        assert_eq!(way_among(Some(opencode), Some(claude), &[]), None);
         assert_eq!(Way::ApiKey.name(), "Claude API");
         assert_eq!(claude.name(), "Claude");
     }
