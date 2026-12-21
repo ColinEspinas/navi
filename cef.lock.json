@@ -4,6 +4,10 @@
     "macos-arm64": {
       "url": "https://github.com/ColinEspinas/cef/releases/download/navi-158.0.7-3/navi-cef-158.0.7-macos-arm64.tar.bz2",
       "sha256": "2ed379fbbd91b107829d27fe73e96caee0191c8849328d6c48afc081ab8e5bb3"
+    },
+    "windows-x64": {
+      "url": "https://github.com/ColinEspinas/cef/releases/download/navi-158.0.7-3/navi-cef-158.0.7-windows-x64.tar.bz2",
+      "sha256": "06f129ec9f2322560436d133f6dc575c422e5d0a91c39c4b4df77d4fd2672fbb"
     }
   }
 }
