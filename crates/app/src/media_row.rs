@@ -54,6 +54,13 @@ const SIDEBAR_GAP: f32 = tokens::SPACE_2;
 /// The width of a button of the row: an icon button of fndn's smallest
 /// size, square.
 const BUTTON: f32 = 24.;
+/// The room between the card's edge and the last button: it stands as far
+/// from the edge on every side, as the tile does on the other end.
+const BUTTON_INSET: f32 = (HEIGHT - BUTTON) / 2.;
+/// The lines of the title and of who plays it, set close: the two read as
+/// one block, centred in the card with room over and under it.
+const TITLE_LINE: f32 = 16.;
+const DETAIL_LINE: f32 = 15.;
 /// How far the card rises into its place as it comes, and sinks as it goes.
 const RISE: f32 = tokens::SPACE_2;
 /// Of the way in, the share over which the room opens...
@@ -260,7 +267,7 @@ fn draw(
         .gap(px(INSET))
         .h(px(HEIGHT))
         .pl(px(INSET))
-        .pr(px(tokens::SPACE_1))
+        .pr(px(BUTTON_INSET))
         .rounded(px(tokens::RADIUS_CONTROL))
         // The fill holds under the pointer: the hover grey is the canvas's
         // own in light, and the card would sink into it. Its ring firms and
@@ -291,6 +298,7 @@ fn draw(
                     div()
                         .truncate()
                         .text_size(px(tokens::TEXT_SM))
+                        .line_height(px(TITLE_LINE))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(mix(colors.ink_2, colors.ink, live))
                         .child(row.title),
@@ -299,6 +307,7 @@ fn draw(
                     div()
                         .truncate()
                         .text_size(px(tokens::TEXT_XS))
+                        .line_height(px(DETAIL_LINE))
                         .text_color(colors.ink_2)
                         .child(row.detail),
                 ),
