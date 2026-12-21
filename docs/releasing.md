@@ -25,8 +25,8 @@ Navi on Windows and macOS, refuses a tag that is not the version in
 ## Our CEF
 
 Navi is built with a CEF we build ourselves (see
-[ADR 0006](adr/0006-own-cef-build-for-extensions-on-macos.md)): on a Mac
-today, and on Windows once its archive is made. `cef.lock.json`, at the top
+[ADR 0006](adr/0006-own-cef-build-for-extensions-on-macos.md)), on a Mac
+and on Windows. `cef.lock.json`, at the top
 of the repository, names the CEF version the `cef` crate is for and, for
 each system, the archive of a release of our fork of CEF and its SHA-256.
 `scripts/fetch-cef.py` puts the archive of the system it runs on where the
