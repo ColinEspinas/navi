@@ -6,7 +6,9 @@
 //! origin, and, as a second group the user chooses from and that is never
 //! filled by itself, on the other hosts of the same site: those that share
 //! the registrable domain the public suffix list gives, as
-//! `www.example.com` and `accounts.example.com` share `example.com`.
+//! `www.example.com` and `accounts.example.com` share `example.com`. So are
+//! the sites of one account under two names, both encrypted: see
+//! [`super::linked`].
 
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -105,7 +107,12 @@ impl LoginOrigin {
         // not: what is typed there travels where others can read it. The
         // other way round is offered, as for a site that moved to `https`.
         let scheme_fits = self.is_plain_http() == page.is_plain_http() || self.is_plain_http();
-        if same_domain && scheme_fits {
+        let linked = || {
+            !self.is_plain_http()
+                && !page.is_plain_http()
+                && super::linked::offered_on(self.host(), page.host())
+        };
+        if (same_domain && scheme_fits) || linked() {
             Match::SameSite
         } else {
             Match::None
@@ -119,7 +126,8 @@ pub enum Match {
     /// It was kept for the origin of the page: it is offered first, and
     /// filled when chosen.
     Exact,
-    /// It was kept for another host of the same site: it is offered apart,
+    /// It was kept for another host of the same site, or for a site of the
+    /// same account: it is offered apart,
     /// as such, and only ever filled when the user chooses it.
     SameSite,
     /// It is not offered.
@@ -241,6 +249,16 @@ mod tests {
             origin("http://www.example.com").matching(&encrypted),
             Match::SameSite
         );
+    }
+
+    #[test]
+    fn a_linked_site_matches_as_the_same_site_when_both_are_encrypted() {
+        let page = origin("https://account.envato.com/");
+        assert_eq!(
+            origin("https://codecanyon.net").matching(&page),
+            Match::SameSite
+        );
+        assert_eq!(origin("http://codecanyon.net").matching(&page), Match::None);
     }
 
     #[test]

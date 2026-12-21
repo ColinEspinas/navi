@@ -1,28 +1,36 @@
-//! Logins in the files other browsers and password managers export: a table of comma-separated values, one login a row, under a row
-//! that names the columns.
+//! Logins in the files other browsers and password managers export: a table
+//! of comma-separated values, one login a row, under a row that names the
+//! columns.
 //!
 //! Each of them names its columns its own way. What is read here:
 //!
 //! | From | Address | Name | Password |
 //! | --- | --- | --- | --- |
-//! | Chrome, Edge, Brave, Helium, Opera, Vivaldi | `url` | `username` | `password` |
+//! | Chrome, Edge, Arc, Brave, Helium, Opera, Vivaldi | `url` | `username` | `password` |
 //! | Firefox | `url` | `username` | `password` |
 //! | Safari | `URL` | `Username` | `Password` |
 //! | Bitwarden | `login_uri` | `login_username` | `login_password` |
 //! | 1Password | `url` or `website` | `username` | `password` |
 //! | Proton Pass | `url` | `username`, or `email` without one | `password` |
+//! | LastPass | `url` | `username` | `password` |
+//! | Dashlane | `url` | `username`, or the next ones without one | `password` |
+//! | Keeper | the fifth | the third | the fourth |
 //! | Navi | `url` | `username` | `password` |
+//!
+//! Keeper writes no row of names: its columns are known by their place
+//! (folder, title, login, password, address, notes, shared folder, then a
+//! name and a value for each field of the user's own).
 //!
 //! The key of a login's one-time codes is read too, where the file has it:
 //! `login_totp` (Bitwarden), `otpauth` (1Password, Safari), `totp` (Proton
-//! Pass, Navi). One that is not a key of codes Navi can make is left out,
+//! Pass, LastPass, Navi), `otpUrl` or `otpSecret` (Dashlane), the field
+//! `TFC:Keeper` (Keeper). One that is not a key of codes Navi can make is left out,
 //! and the login kept without it. [`write`] writes the logins kept on this
 //! device in the columns of Chrome's file, with `totp` after them.
 //!
 //! A row of another kind than a login (a note, a card, an alias), as
 //! Bitwarden and Proton Pass say in their `type` column, is passed over, and
-//! so is one without an address of the web or without a password. What is
-//!
+//! so is one without an address of the web or without a password.
 
 use super::{LoginOrigin, Secret};
 use anyhow::{Result, bail};
@@ -38,6 +46,9 @@ pub enum Flavour {
     Bitwarden,
     OnePassword,
     ProtonPass,
+    LastPass,
+    Dashlane,
+    Keeper,
     /// What [`write`] writes.
     Navi,
     /// Columns of the usual names, in no order known.
@@ -54,6 +65,9 @@ impl fmt::Display for Flavour {
             Flavour::Bitwarden => "Bitwarden",
             Flavour::OnePassword => "1Password",
             Flavour::ProtonPass => "Proton Pass",
+            Flavour::LastPass => "LastPass",
+            Flavour::Dashlane => "Dashlane",
+            Flavour::Keeper => "Keeper",
             Flavour::Navi => "Navi",
             Flavour::Other => "another password manager",
         })
@@ -102,13 +116,19 @@ pub struct Imported {
 impl Imported {
     /// What the import did, in a sentence or two.
     pub fn says(&self) -> String {
+        self.says_from(&self.flavour.to_string())
+    }
+
+    /// The same, for a file the user said is from `source`: Edge's and
+    /// Arc's are Chrome's to the letter.
+    pub fn says_from(&self, source: &str) -> String {
         let logins = |count: usize| match count {
             1 => "1 login".to_string(),
             count => format!("{count} logins"),
         };
-        let mut said = format!("Imported {} from {}.", logins(self.added), self.flavour);
+        let mut said = format!("Imported {} from {}.", logins(self.added), source);
         if self.added == 0 {
-            said = format!("No new logins from {}.", self.flavour);
+            said = format!("No new logins from {source}.");
         }
         if self.already_saved > 0 {
             said.push_str(&format!(" {} already saved.", logins(self.already_saved)));
@@ -135,25 +155,44 @@ impl Imported {
 /// The columns a file is read by, where it has them.
 struct Columns {
     url: usize,
-    username: Option<usize>,
-    email: Option<usize>,
+    /// The first of these with something in it is the name.
+    names: Vec<usize>,
     password: usize,
     kind: Option<usize>,
     title: Option<usize>,
     note: Option<usize>,
     one_time: Option<usize>,
+    /// Where the fields of the user's own start, a name then its value
+    /// each: Keeper keeps the key of codes in one.
+    own_fields: Option<usize>,
 }
+
+/// The place of Keeper's columns.
+const KEEPER: Columns = Columns {
+    url: 4,
+    names: Vec::new(),
+    password: 3,
+    kind: None,
+    title: Some(1),
+    note: Some(5),
+    one_time: None,
+    own_fields: Some(7),
+};
+const KEEPER_LOGIN: usize = 2;
 
 /// Reads the logins of an exported file.
 pub fn read(text: &str) -> Result<Rows> {
     // A file saved by some programs starts with the mark of its encoding.
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let mut reader = csv::ReaderBuilder::new()
-        .flexible(true)
-        .has_headers(true)
-        .from_reader(text.as_bytes());
-    let headers: Vec<String> = reader
-        .headers()?
+    let reading = |has_headers| {
+        csv::ReaderBuilder::new()
+            .flexible(true)
+            .has_headers(has_headers)
+            .from_reader(text.as_bytes())
+    };
+    let mut reader = reading(true);
+    let first = reader.headers()?.clone();
+    let headers: Vec<String> = first
         .iter()
         .map(|name| name.trim().to_lowercase())
         .collect();
@@ -162,7 +201,7 @@ pub fn read(text: &str) -> Result<Rows> {
             .iter()
             .position(|name| names.contains(&name.as_str()))
     };
-    let (Some(url), Some(password)) = (
+    let named = match (
         find(&[
             "url",
             "login_uri",
@@ -170,64 +209,120 @@ pub fn read(text: &str) -> Result<Rows> {
             "web site",
             "uri",
             "login url",
+            "website address",
         ]),
         find(&["password", "login_password"]),
-    ) else {
+    ) {
+        (Some(url), Some(password)) => Some((url, password)),
+        _ => None,
+    };
+    // A first row that names nothing, with a login where Keeper has it.
+    let keepers = named.is_none()
+        && first
+            .get(KEEPER.url)
+            .is_some_and(|cell| cell.trim().is_empty() || !origins_in(cell).is_empty())
+        && reading(false).records().flatten().any(|record| {
+            let cell = |at: usize| record.get(at).unwrap_or("");
+            cell(KEEPER.url).contains("://") && !cell(KEEPER.password).is_empty()
+        });
+    if keepers {
+        let columns = Columns {
+            names: vec![KEEPER_LOGIN],
+            ..KEEPER
+        };
+        return rows_of(reading(false), &columns, Flavour::Keeper);
+    }
+    let Some((url, password)) = named else {
         bail!("this file has no address and password columns, so it is not a list of logins");
     };
-    let columns = Columns {
-        url,
-        username: find(&[
+    let names = [
+        &[
             "username",
             "login_username",
             "user name",
             "login name",
             "login",
-        ]),
-        email: find(&["email", "e-mail"]),
+        ][..],
+        &["email", "e-mail"],
+        &["username2"],
+        &["username3"],
+    ];
+    let columns = Columns {
+        url,
+        names: names.into_iter().filter_map(find).collect(),
         password,
         kind: find(&["type"]),
         title: find(&["name", "title", "account"]),
         note: find(&["note", "notes", "extra", "comments"]),
-        one_time: find(&["totp", "login_totp", "otpauth"]),
+        one_time: find(&["totp", "login_totp", "otpauth", "otpurl", "otpsecret"]),
+        own_fields: None,
     };
-    let flavour = flavour_of(&headers);
+    rows_of(reader, &columns, flavour_of(&headers))
+}
+
+/// Reads the rows of a file by its `columns`.
+fn rows_of(mut reader: csv::Reader<&[u8]>, columns: &Columns, flavour: Flavour) -> Result<Rows> {
     let mut rows = Rows {
         flavour,
         ..Rows::default()
     };
     for record in reader.records() {
         let record = record?;
-        let cell = |at: Option<usize>| at.and_then(|at| record.get(at)).unwrap_or("").trim();
+        // LastPass writes some characters as a page of the web would.
+        let plain = |text: &str| match flavour {
+            Flavour::LastPass => unescaped(text),
+            _ => text.to_string(),
+        };
+        let cell = |at: Option<usize>| plain(at.and_then(|at| record.get(at)).unwrap_or("").trim());
         // Bitwarden and Proton Pass say what kind of entry a row is.
         let kind = cell(columns.kind).to_lowercase();
         if !kind.is_empty() && kind != "login" && kind != "1" {
             rows.refused += 1;
             continue;
         }
-        let password = record.get(columns.password).unwrap_or("");
-        let origins = origins_in(cell(Some(columns.url)));
-        if origins.is_empty() || password.is_empty() {
+        let password = plain(record.get(columns.password).unwrap_or(""));
+        // What LastPass gives a note for an address.
+        let address = cell(Some(columns.url));
+        let is_note = flavour == Flavour::LastPass && address == "http://sn";
+        let origins = origins_in(&address);
+        if is_note || origins.is_empty() || password.is_empty() {
             rows.refused += 1;
             continue;
         }
-        let username = match cell(columns.username) {
-            "" => cell(columns.email),
-            username => username,
-        };
-        let one_time = Some(cell(columns.one_time))
+        let username = columns
+            .names
+            .iter()
+            .map(|at| cell(Some(*at)))
+            .find(|name| !name.is_empty())
+            .unwrap_or_default();
+        let own_key = columns.own_fields.and_then(|start| {
+            let at = (start..record.len())
+                .step_by(2)
+                .find(|at| record.get(*at) == Some("TFC:Keeper"))?;
+            Some(at + 1)
+        });
+        let one_time = Some(cell(columns.one_time.or(own_key)))
             .filter(|key| super::one_time::OneTimeKey::parse(key).is_ok())
             .map(Secret::new);
         rows.logins.push(Row {
-            title: title_of(cell(columns.title), &origins[0], username),
+            title: title_of(&cell(columns.title), &origins[0], &username),
             origins,
-            username: username.to_string(),
+            username,
             password: Secret::new(password),
             note: Secret::new(cell(columns.note)),
             one_time,
         });
     }
     Ok(rows)
+}
+
+/// `text` with the characters LastPass writes as in a page of the web.
+fn unescaped(text: &str) -> String {
+    text.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&amp;", "&")
 }
 
 /// The origins of the addresses in a cell: some write the several of one
@@ -333,11 +428,17 @@ fn flavour_of(headers: &[String]) -> Flavour {
         Flavour::Bitwarden
     } else if has("httprealm") || has("formactionorigin") {
         Flavour::Firefox
+    } else if has("grouping") && has("extra") {
+        Flavour::LastPass
+    } else if has("username2") && has("username3") {
+        Flavour::Dashlane
     } else if has("vault") && has("email") && has("createtime") {
         Flavour::ProtonPass
     } else if has("otpauth") && (has("archived") || has("tags")) {
         Flavour::OnePassword
-    } else if has("otpauth") && has("title") {
+    } else if headers == ["title", "url", "username", "password"]
+        || (has("otpauth") && has("title"))
+    {
         Flavour::Safari
     } else if has("name") && has("url") && has("username") && has("password") {
         Flavour::Chrome
@@ -485,6 +586,114 @@ mod tests {
         // A comma of the address itself.
         assert_eq!(read("https://example.com/?at=1,2"), ["https://example.com"]);
         assert!(read("").is_empty());
+    }
+
+    /// What each of `rows` is called, and whether it has a key of codes.
+    fn named(rows: &Rows) -> Vec<(&str, bool)> {
+        rows.logins
+            .iter()
+            .map(|row| (row.title.as_str(), row.one_time.is_some()))
+            .collect()
+    }
+
+    #[test]
+    fn edge_s_and_arc_s_files_are_read_with_or_without_notes() -> Result<()> {
+        for file in [
+            "name,url,username,password,note\nexample.com,https://example.com/,ada,pw,\n",
+            "name,url,username,password\nexample.com,https://example.com/,ada,pw\n",
+        ] {
+            let rows = read(file)?;
+            assert_eq!(rows.flavour, Flavour::Chrome);
+            assert_eq!(logins(&rows), [one("https://example.com", "ada", "pw")]);
+        }
+        let imported = Imported {
+            added: 2,
+            ..Imported::default()
+        };
+        assert_eq!(imported.says_from("Arc"), "Imported 2 logins from Arc.");
+        Ok(())
+    }
+
+    #[test]
+    fn the_file_of_an_older_safari_is_read() -> Result<()> {
+        let rows = read(
+            "Title,Url,Username,Password\n\
+             example.com (ada),https://example.com/,ada,pw\n",
+        )?;
+        assert_eq!(rows.flavour, Flavour::Safari);
+        assert_eq!(logins(&rows), [one("https://example.com", "ada", "pw")]);
+        Ok(())
+    }
+
+    #[test]
+    fn proton_pass_s_newer_file_is_read_with_all_its_addresses() -> Result<()> {
+        let rows = read(
+            "type,name,url,autofillUrls,email,username,password,note,totp,createTime,modifyTime,vault\n\
+             login,Work,\"https://example.com/, https://example.net/\",,ada@example.com,ada,pw,n,JBSWY3DPEHPK3PXP,1,2,Personal\n",
+        )?;
+        assert_eq!(rows.flavour, Flavour::ProtonPass);
+        assert_eq!(logins(&rows), [one("https://example.com", "ada", "pw")]);
+        assert_eq!(rows.logins[0].origins.len(), 2);
+        assert_eq!(named(&rows), [("Work", true)]);
+        Ok(())
+    }
+
+    #[test]
+    fn lastpass_s_file_is_read_and_its_notes_passed_over() -> Result<()> {
+        let rows = read(
+            "url,username,password,totp,extra,name,grouping,fav\n\
+             https://example.com/login,ada,a&amp;b&lt;c,JBSWY3DPEHPK3PXP,a note,Work,Folder,0\n\
+             http://sn,,secret,,text,A note,,0\n",
+        )?;
+        assert_eq!(rows.flavour, Flavour::LastPass);
+        assert_eq!(logins(&rows), [one("https://example.com", "ada", "a&b<c")]);
+        assert_eq!(named(&rows), [("Work", true)]);
+        assert_eq!(rows.logins[0].note, Secret::new("a note"));
+        assert_eq!(rows.refused, 1);
+
+        let older = read(
+            "url,username,password,extra,name,grouping,fav\n\
+             https://example.com,ada,pw,,Work,,1\n",
+        )?;
+        assert_eq!(older.flavour, Flavour::LastPass);
+        assert_eq!(older.logins.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn dashlane_s_file_is_read_with_the_first_name_there_is() -> Result<()> {
+        for key in ["otpUrl", "otpSecret"] {
+            let rows = read(&format!(
+                "username,username2,username3,title,password,note,url,category,{key}\n\
+                 ada,,,Work,pw,a note,https://example.com,Dev,JBSWY3DPEHPK3PXP\n\
+                 ,bob,,example.org,pw2,,https://example.org,,\n"
+            ))?;
+            assert_eq!(rows.flavour, Flavour::Dashlane);
+            assert_eq!(
+                logins(&rows),
+                [
+                    one("https://example.com", "ada", "pw"),
+                    one("https://example.org", "bob", "pw2")
+                ]
+            );
+            assert_eq!(named(&rows), [("Work", true), ("", false)]);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn keeper_s_file_is_read_by_the_place_of_its_columns() -> Result<()> {
+        let rows = read(
+            "Personal,Work,ada,pw,https://example.com/login,a note,,Pin,1234,TFC:Keeper,\
+             otpauth://totp/Work:ada?secret=JBSWY3DPEHPK3PXP\n\
+             ,No address,bob,pw2,,,\n",
+        )?;
+        assert_eq!(rows.flavour, Flavour::Keeper);
+        assert_eq!(logins(&rows), [one("https://example.com", "ada", "pw")]);
+        assert_eq!(named(&rows), [("Work", true)]);
+        assert_eq!(rows.logins[0].note, Secret::new("a note"));
+        assert_eq!(rows.refused, 1);
+        Ok(())
     }
 
     #[test]

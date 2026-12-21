@@ -20,6 +20,7 @@
 use super::{
     LoginOrigin, Secret,
     exchange::{self, Imported},
+    health::{self, Finding, Flaw, Question},
     manager::{Entry, Manager, ManagerId, NewLogin, Problem, Revealed},
     one_time::OneTimeKey,
 };
@@ -77,6 +78,13 @@ struct Login {
     /// When it was last filled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     used: Option<u64>,
+    /// What was last answered about its password, for the password it has
+    /// now: a new one is asked about anew.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    breach: Option<Breach>,
+    /// What the user said to leave as it is, for the password it has now.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    dismissed: Vec<Flaw>,
     /// When it was deleted, for one that can still be restored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     deleted: Option<u64>,
@@ -96,6 +104,8 @@ impl Login {
             history: Vec::new(),
             created: Some(now),
             used: None,
+            breach: None,
+            dismissed: Vec::new(),
             deleted: None,
         }
     }
@@ -135,11 +145,21 @@ impl Login {
             },
         );
         self.history.truncate(HISTORY_KEPT);
+        self.breach = None;
+        self.dismissed.clear();
     }
 
     fn is_for(&self, origin: &LoginOrigin) -> bool {
         self.origin == *origin || self.other_origins.contains(origin)
     }
+}
+
+/// What the service of breaches answered about a password.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+struct Breach {
+    found: bool,
+    /// When it answered, in seconds since 1970.
+    asked: u64,
 }
 
 /// A password a login had before.
@@ -199,6 +219,18 @@ pub struct Whole {
 }
 
 impl Whole {
+    /// What it is shown as: its name, or its site without one.
+    pub fn shown_title(&self) -> String {
+        if self.title.is_empty() {
+            self.origins
+                .first()
+                .map(LoginOrigin::site)
+                .unwrap_or_default()
+        } else {
+            self.title.clone()
+        }
+    }
+
     /// Takes the room off the ends of what was typed, and refuses what
     /// cannot be kept, saying why.
     fn checked(mut self) -> Result<Self, Problem> {
@@ -577,6 +609,102 @@ impl Local {
         })
     }
 
+    /// What is wrong with the passwords kept here, by kind, then by site
+    /// and name. Takes a while for many logins: called away from the window.
+    pub fn health(&self) -> Vec<Finding> {
+        let logins: Vec<Login> = self.kept().live().cloned().collect();
+        let mut by_password: HashMap<&str, Vec<&Login>> = HashMap::new();
+        for login in &logins {
+            by_password
+                .entry(login.password.expose())
+                .or_default()
+                .push(login);
+        }
+        let mut findings = Vec::new();
+        for login in &logins {
+            let origins = login.origins();
+            let others = by_password[login.password.expose()]
+                .iter()
+                .filter(|other| {
+                    other.id != login.id && !health::one_account(&origins, &other.origins())
+                })
+                .count();
+            let has = |flaw| match flaw {
+                Flaw::Breached => login.breach.is_some_and(|breach| breach.found),
+                Flaw::Reused => others > 0,
+                Flaw::Weak => health::is_weak(&login.password, &login.username, &login.origin),
+            };
+            for flaw in Flaw::ALL.into_iter().filter(|flaw| has(*flaw)) {
+                findings.push(Finding {
+                    entry: login.entry(),
+                    flaw,
+                    others: if flaw == Flaw::Reused { others } else { 0 },
+                    dismissed: login.dismissed.contains(&flaw),
+                });
+            }
+        }
+        findings.sort_by_cached_key(|finding| {
+            let entry = &finding.entry;
+            (
+                finding.flaw,
+                entry.title.to_lowercase(),
+                entry.username.to_lowercase(),
+            )
+        });
+        findings
+    }
+
+    /// Leaves `flaw` of `entry` as it is, or not any more, until its
+    /// password changes.
+    pub fn dismiss(&self, entry: &Entry, flaw: Flaw, dismissed: bool) -> Result<(), Problem> {
+        self.change(|kept, _| {
+            let login = kept.find_mut(entry)?;
+            login.dismissed.retain(|other| *other != flaw);
+            if dismissed {
+                login.dismissed.push(flaw);
+            }
+            Ok(())
+        })
+    }
+
+    /// What to ask the service of breaches: about the passwords it was not
+    /// asked about for [`health::ASKED_EVERY`].
+    pub fn breach_questions(&self) -> Vec<Question> {
+        let now = now();
+        self.kept()
+            .live()
+            .filter(|login| {
+                login
+                    .breach
+                    .is_none_or(|breach| now.saturating_sub(breach.asked) >= health::ASKED_EVERY)
+            })
+            .map(|login| Question::of(&login.id, &login.password))
+            .collect()
+    }
+
+    /// Keeps what was answered to `questions`: whether each password was
+    /// found. One that changed since is let be.
+    pub fn answer_breaches(&self, answers: &[(Question, bool)]) -> Result<(), Problem> {
+        if answers.is_empty() {
+            return Ok(());
+        }
+        self.change(|kept, now| {
+            for (question, found) in answers {
+                let about = kept
+                    .logins
+                    .iter_mut()
+                    .find(|login| login.id == question.id && question.is_about(&login.password));
+                if let Some(login) = about {
+                    login.breach = Some(Breach {
+                        found: *found,
+                        asked: now,
+                    });
+                }
+            }
+            Ok(())
+        })
+    }
+
     /// `entry` was filled now.
     pub fn mark_used(&self, entry: &Entry) -> Result<(), Problem> {
         self.change(|kept, now| {
@@ -924,6 +1052,89 @@ mod tests {
         };
         let entry = again.add(named).expect("added");
         assert_eq!(again.whole(&entry).expect("kept").title, "");
+    }
+
+    #[test]
+    fn the_flaws_of_the_passwords_are_found_and_dismissed_until_they_change() {
+        let (folder, keeper, local) = opened();
+        let strong = "xifbeg-4unrid-Kovwaq";
+        let save = |address: &str, password: &str| {
+            local
+                .create(&NewLogin {
+                    origin: LoginOrigin::of(address).expect("an origin"),
+                    username: "ada".into(),
+                    password: Secret::new(password),
+                    tags: Vec::new(),
+                })
+                .expect("saved")
+        };
+        let one = save("https://one.example.com", strong);
+        // Another host of the site, and a site of the same account: one login.
+        save("https://two.example.com", strong);
+        save("https://envato.com", "tezqim-9oxhul-Bavrod");
+        save("https://codecanyon.net", "tezqim-9oxhul-Bavrod");
+        assert!(local.health().is_empty());
+
+        let org = save("https://example.org", strong);
+        let weak = save("https://example.net", "azerty123");
+        let shown = |local: &Local| -> Vec<(Flaw, String, usize, bool)> {
+            local
+                .health()
+                .into_iter()
+                .map(|found| (found.flaw, found.entry.title, found.others, found.dismissed))
+                .collect()
+        };
+        assert_eq!(
+            shown(&local),
+            [
+                (Flaw::Reused, "example.org".into(), 2, false),
+                (Flaw::Reused, "one.example.com".into(), 1, false),
+                (Flaw::Reused, "two.example.com".into(), 1, false),
+                (Flaw::Weak, "example.net".into(), 0, false),
+            ]
+        );
+
+        let questions = local.breach_questions();
+        assert_eq!(questions.len(), 6);
+        let answers: Vec<_> = questions
+            .into_iter()
+            .map(|question| {
+                let found = question.id == weak.id;
+                (question, found)
+            })
+            .collect();
+        // Changed while it was asked about: the answer is not its own.
+        local
+            .set_password(&org, &Secret::new("another of its own 4729"))
+            .expect("changed");
+        local.answer_breaches(&answers).expect("answered");
+        let left: Vec<String> = local
+            .breach_questions()
+            .into_iter()
+            .map(|question| question.id)
+            .collect();
+        assert_eq!(left, [org.id]);
+        local.dismiss(&weak, Flaw::Weak, true).expect("dismissed");
+
+        let (again, _) = Local::open(&folder.path().join(FILE), &keeper);
+        assert_eq!(
+            shown(&again),
+            [
+                (Flaw::Breached, "example.net".into(), 0, false),
+                (Flaw::Weak, "example.net".into(), 0, true),
+            ]
+        );
+        again.dismiss(&weak, Flaw::Weak, false).expect("restored");
+        assert!(!again.health()[1].dismissed);
+        again.dismiss(&weak, Flaw::Weak, true).expect("dismissed");
+        again
+            .set_password(&weak, &Secret::new("azerty1234"))
+            .expect("changed");
+        assert_eq!(
+            shown(&again),
+            [(Flaw::Weak, "example.net".into(), 0, false)]
+        );
+        assert_eq!(again.reveal(&one).expect("revealed").username, "ada");
     }
 
     #[test]

@@ -27,6 +27,7 @@
 
 use super::{
     LoginOrigin, Secret,
+    local::Whole as WholeLogin,
     manager::{
         self, Command, Entry, Manager, ManagerId, NewLogin, Problem, Revealed, Runner, Whole,
         first_line,
@@ -184,6 +185,57 @@ impl Bitwarden {
     }
 }
 
+impl Bitwarden {
+    /// Creates an item of all `login` holds.
+    fn save(&self, login: &WholeLogin) -> Result<Entry, Problem> {
+        #[derive(Deserialize)]
+        struct Created {
+            id: String,
+        }
+        let title = login.shown_title();
+        let uris: Vec<Value> = login
+            .origins
+            .iter()
+            .map(|origin| json!({ "match": null, "uri": origin.as_str() }))
+            .collect();
+        let note = Some(login.note.expose()).filter(|note| !note.is_empty());
+        let item = Whole(json!({
+            "organizationId": null,
+            "collectionIds": null,
+            "folderId": null,
+            "type": LOGIN,
+            "name": title,
+            "notes": note,
+            "favorite": false,
+            "fields": [],
+            "login": {
+                "uris": uris,
+                "username": login.username,
+                "password": login.password.expose(),
+                "totp": login.one_time.as_ref().map(Secret::expose),
+            },
+            "secureNote": null,
+            "card": null,
+            "identity": null,
+            "reprompt": 0,
+        }));
+        let input = base64(&manager::json(&item.0)?);
+        let answer = self.run(self.command(["create", "item"]).input(input))?;
+        let created: Created = manager::read(&answer, "bw create item")?;
+        if !is_id(&created.id) {
+            return Err(Problem::Failed("bw create item gave no id".into()));
+        }
+        Ok(Entry {
+            manager: ID,
+            id: created.id,
+            vault: None,
+            title,
+            username: login.username.clone(),
+            origins: login.origins.clone(),
+        })
+    }
+}
+
 impl Manager for Bitwarden {
     fn id(&self) -> ManagerId {
         ID
@@ -235,46 +287,17 @@ impl Manager for Bitwarden {
     }
 
     fn create(&self, login: &NewLogin) -> Result<Entry, Problem> {
-        #[derive(Deserialize)]
-        struct Created {
-            id: String,
-        }
-        let title = login.origin.site();
         // Bitwarden has no tags: the tags are left out.
-        let item = Whole(json!({
-            "organizationId": null,
-            "collectionIds": null,
-            "folderId": null,
-            "type": LOGIN,
-            "name": title,
-            "notes": null,
-            "favorite": false,
-            "fields": [],
-            "login": {
-                "uris": [{ "match": null, "uri": login.origin.as_str() }],
-                "username": login.username,
-                "password": login.password.expose(),
-                "totp": null,
-            },
-            "secureNote": null,
-            "card": null,
-            "identity": null,
-            "reprompt": 0,
-        }));
-        let input = base64(&manager::json(&item.0)?);
-        let answer = self.run(self.command(["create", "item"]).input(input))?;
-        let created: Created = manager::read(&answer, "bw create item")?;
-        if !is_id(&created.id) {
-            return Err(Problem::Failed("bw create item gave no id".into()));
-        }
-        Ok(Entry {
-            manager: ID,
-            id: created.id,
-            vault: None,
-            title,
+        self.save(&WholeLogin {
             username: login.username.clone(),
+            password: login.password.clone(),
             origins: vec![login.origin.clone()],
+            ..WholeLogin::default()
         })
+    }
+
+    fn take_in(&self, login: &WholeLogin) -> Result<Entry, Problem> {
+        self.save(login)
     }
 
     fn set_password(&self, entry: &Entry, password: &Secret) -> Result<(), Problem> {
@@ -802,6 +825,37 @@ mod tests {
         assert_eq!(item["type"], 1);
         assert_eq!(item["login"]["password"], "s3cret pass");
         assert_eq!(item["login"]["uris"][0]["uri"], "https://example.com");
+    }
+
+    #[test]
+    fn a_login_moved_takes_all_it_holds() {
+        let (bw, fake) = bitwarden(
+            Fake::default().answer(&["create", "item"], r#"{"id":"new-id"}"#),
+            Some("KEY"),
+        );
+        let moved = bw.take_in(&moved()).expect("moved");
+        assert_eq!(moved.title, "Work");
+        assert_eq!(moved.origins.len(), 2);
+        assert!(!fake.all_arguments().contains("s3cret"));
+        let item = decoded(&fake.asked()[0]);
+        assert_eq!(item["name"], "Work");
+        assert_eq!(item["notes"], "a note");
+        assert_eq!(item["login"]["uris"][1]["uri"], "https://example.net");
+        assert_eq!(item["login"]["totp"], "JBSWY3DPEHPK3PXP");
+    }
+
+    fn moved() -> WholeLogin {
+        WholeLogin {
+            title: "Work".into(),
+            username: "ada".into(),
+            password: "s3cret pass".into(),
+            origins: ["https://example.com", "https://example.net"]
+                .into_iter()
+                .filter_map(LoginOrigin::of)
+                .collect(),
+            one_time: Some("JBSWY3DPEHPK3PXP".into()),
+            note: "a note".into(),
+        }
     }
 
     #[test]
