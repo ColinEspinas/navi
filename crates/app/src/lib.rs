@@ -471,5 +471,13 @@ async fn drive_engine(
         }
         None => engine.shut_down(),
     }
+    // On macOS the process ends here, as CEF expects of one it has shut
+    // down. Quitting the toolkit's way has AppKit run the system's loop
+    // again first, to save the windows' state, and a timer the engine left
+    // on it then fires into what the engine has freed: the browser crashed
+    // on its way out. All the browser keeps is written by now.
+    #[cfg(target_os = "macos")]
+    std::process::exit(0);
+    #[cfg(not(target_os = "macos"))]
     cx.update(|cx| cx.quit());
 }
