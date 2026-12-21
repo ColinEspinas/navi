@@ -17,6 +17,8 @@ pub struct SettingRow {
     hint: Option<SharedString>,
     /// What is wrong with what the row is about, said under what it does.
     problem: Option<SharedString>,
+    /// How what the row is about stands, under its name: marks and words.
+    detail: Option<AnyElement>,
     control: AnyElement,
     /// A line parts the row from the next.
     divided: bool,
@@ -47,6 +49,7 @@ impl SettingRow {
             glyph: None,
             hint: None,
             problem: None,
+            detail: None,
             control: control.into_any_element(),
             divided: false,
             tall: false,
@@ -56,6 +59,12 @@ impl SettingRow {
 
     /// Says what is wrong with what the row is about, as a field says its
     /// error: under the words that say what it does, in red.
+    /// Says how what the row is about stands, under its name.
+    pub fn detail(mut self, detail: impl IntoElement) -> Self {
+        self.detail = Some(detail.into_any_element());
+        self
+    }
+
     /// Puts `glyph` before the name.
     pub fn glyph(mut self, glyph: fndn::Glyph) -> Self {
         self.glyph = Some(glyph);
@@ -133,6 +142,7 @@ impl RenderOnce for SettingRow {
                                 .child(hint),
                         )
                     })
+                    .when_some(self.detail, |name, detail| name.child(detail))
                     .when_some(self.problem, |name, problem| {
                         name.child(
                             div()

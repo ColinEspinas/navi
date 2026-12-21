@@ -174,17 +174,6 @@ impl AgentKind {
         }
     }
 
-    /// Who makes it, in a few words.
-    pub fn maker(self) -> &'static str {
-        match self {
-            AgentKind::ClaudeCode => "Anthropic's coding agent.",
-            AgentKind::Gemini => "Google's coding agent.",
-            AgentKind::Cursor => "Cursor's coding agent.",
-            AgentKind::OpenCode => "An open-source coding agent.",
-            AgentKind::Codex => "OpenAI's coding agent.",
-        }
-    }
-
     /// What installing it takes, said before it is installed.
     pub fn install_note(self) -> &'static str {
         match self {

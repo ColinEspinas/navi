@@ -12,8 +12,8 @@ use crate::{
     shell::Intent,
 };
 use fndn::{
-    ActiveTheme as _, Button, ButtonSize, ButtonVariant, IconName, InputGroup, PasswordInput,
-    Select, Shape, Switch, TextField, tokens,
+    ActiveTheme as _, Button, ButtonSize, ButtonVariant, Icon, IconName, InputGroup, PasswordInput,
+    Select, Shape, Spinner, Switch, TextField, tokens,
 };
 use gpui::{
     AnyElement, App, ClipboardItem, ElementId, Entity, Focusable as _, IntoElement,
@@ -62,13 +62,67 @@ impl AiTools {
     }
 }
 
-/// What an agent's row says of its sign-in, where it is known.
-fn signed_status(signed_in: Option<bool>) -> String {
-    match signed_in {
-        Some(true) => "Signed in.".to_string(),
-        Some(false) => "Not signed in.".to_string(),
-        None => String::new(),
-    }
+/// How one thing of an agent stands, in its status line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mark {
+    /// Done: a green check.
+    Done,
+    /// Needs the user: an orange mark.
+    Warn,
+    /// Not there: quiet words alone.
+    Missing,
+    /// Under way: a spinner.
+    Busy,
+}
+
+/// A status line: each thing with its mark, side by side.
+fn marks_line(id: &str, marks: Vec<(Mark, String)>, cx: &App) -> AnyElement {
+    let colors = cx.theme().colors();
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_x(px(tokens::SPACE_3))
+        .gap_y(px(2.))
+        .text_size(px(tokens::TEXT_SM))
+        .children(marks.into_iter().enumerate().map(|(at, (mark, words))| {
+            let (icon, ink): (Option<AnyElement>, _) = match mark {
+                Mark::Done => (
+                    Some(
+                        Icon::new(IconName::CheckCircle)
+                            .size(px(14.))
+                            .color(colors.green)
+                            .into_any_element(),
+                    ),
+                    colors.ink_2,
+                ),
+                Mark::Warn => (
+                    Some(
+                        Icon::new(IconName::WarningCircle)
+                            .size(px(14.))
+                            .color(colors.orange)
+                            .into_any_element(),
+                    ),
+                    colors.ink_2,
+                ),
+                Mark::Busy => (
+                    Some(
+                        Spinner::new(ElementId::Name(format!("{id}-busy-{at}").into()))
+                            .into_any_element(),
+                    ),
+                    colors.ink_2,
+                ),
+                Mark::Missing => (None, colors.ink_3),
+            };
+            div()
+                .flex()
+                .items_center()
+                .gap(px(tokens::SPACE_1))
+                .text_color(ink)
+                .children(icon)
+                .child(words)
+        }))
+        .into_any_element()
 }
 
 /// Where Anthropic gives API keys.
@@ -86,7 +140,7 @@ impl SettingsPage {
                     .title("Agents")
                     .description("Install the agents you want to chat with, then sign in."),
                 {
-                    let mut rows = self.agent_rows();
+                    let mut rows = self.agent_rows(cx);
                     rows.push(self.api_key_row(window, cx));
                     rows
                 },
@@ -105,9 +159,9 @@ impl SettingsPage {
         ]
     }
 
-    /// A row for each agent: how it stands, and what can be done, from
-    /// installing it to signing in.
-    fn agent_rows(&self) -> Vec<SettingRow> {
+    /// A row for each agent: how it stands, in marks (installed, signed
+    /// in), and what can be done now, from installing it to signing in.
+    fn agent_rows(&self, cx: &App) -> Vec<SettingRow> {
         self.ai_tools
             .agent_setups
             .iter()
@@ -141,78 +195,82 @@ impl SettingsPage {
                         Intent::SignInAgent(kind),
                     )
                 });
-                let (status, controls, problem): (String, Vec<Button>, Option<String>) = match setup
-                {
-                    AgentSetup::Installed(_) => (
-                        signed_status(signed_in),
-                        sign_in
-                            .into_iter()
-                            .chain([intent("remove", "Remove", None, Intent::RemoveAgent(kind))
-                                .variant(ButtonVariant::Ghost)])
-                            .collect(),
-                        None,
-                    ),
-                    AgentSetup::SigningIn => (
-                        "Finish signing in in your browser.".to_string(),
-                        vec![
-                            intent("stop-sign-in", "Cancel", None, Intent::StopSigningIn(kind))
-                                .variant(ButtonVariant::Ghost),
-                        ],
-                        None,
-                    ),
-                    AgentSetup::Found => (
-                        signed_status(signed_in),
-                        sign_in.into_iter().collect(),
-                        None,
-                    ),
-                    AgentSetup::Missing => (
-                        kind.install_note().to_string(),
-                        vec![intent(
-                            "install",
-                            "Install",
-                            Some(IconName::DownloadSimple),
-                            Intent::InstallAgent(kind),
-                        )],
-                        None,
-                    ),
-                    AgentSetup::Installing {
-                        received,
-                        unpacking,
-                    } => (
-                        if *unpacking {
-                            "Installing…".to_string()
-                        } else {
-                            format!("Downloading… {} MB", received / 1_000_000)
-                        },
-                        vec![
-                            intent(
-                                "installing",
-                                "Installing…",
-                                None,
-                                Intent::InstallAgent(kind),
-                            )
-                            .disabled(true),
-                        ],
-                        None,
-                    ),
-                    AgentSetup::Failed(why) => (
-                        kind.install_note().to_string(),
-                        vec![intent(
-                            "install",
-                            "Try again",
-                            Some(IconName::ArrowClockwise),
-                            Intent::InstallAgent(kind),
-                        )],
-                        Some(why.clone()),
-                    ),
+                let remove = || {
+                    intent("remove", "Remove", None, Intent::RemoveAgent(kind))
+                        .variant(ButtonVariant::Ghost)
                 };
-                SettingRow::new(
+                let signed_mark = match signed_in {
+                    Some(true) => Some((Mark::Done, "Signed in".to_string())),
+                    Some(false) => Some((Mark::Warn, "Not signed in".to_string())),
+                    None => None,
+                };
+                let installed = (Mark::Done, "Installed".to_string());
+                let (marks, controls, problem): (Vec<(Mark, String)>, Vec<Button>, Option<String>) =
+                    match setup {
+                        AgentSetup::Installed(_) => (
+                            std::iter::once(installed).chain(signed_mark).collect(),
+                            sign_in.into_iter().chain([remove()]).collect(),
+                            None,
+                        ),
+                        AgentSetup::Found => (
+                            std::iter::once(installed).chain(signed_mark).collect(),
+                            sign_in.into_iter().collect(),
+                            None,
+                        ),
+                        AgentSetup::SigningIn => (
+                            vec![
+                                installed,
+                                (Mark::Busy, "Finish signing in in your browser".to_string()),
+                            ],
+                            vec![
+                                intent("stop-sign-in", "Cancel", None, Intent::StopSigningIn(kind))
+                                    .variant(ButtonVariant::Ghost),
+                            ],
+                            None,
+                        ),
+                        AgentSetup::Missing => (
+                            std::iter::once((Mark::Missing, "Not installed".to_string()))
+                                .chain(
+                                    (!kind.install_note().is_empty())
+                                        .then(|| (Mark::Missing, kind.install_note().to_string())),
+                                )
+                                .collect(),
+                            vec![intent(
+                                "install",
+                                "Install",
+                                Some(IconName::DownloadSimple),
+                                Intent::InstallAgent(kind),
+                            )],
+                            None,
+                        ),
+                        AgentSetup::Installing {
+                            received,
+                            unpacking,
+                        } => (
+                            vec![(
+                                Mark::Busy,
+                                if *unpacking {
+                                    "Installing".to_string()
+                                } else {
+                                    format!("Downloading, {} MB", received / 1_000_000)
+                                },
+                            )],
+                            Vec::new(),
+                            None,
+                        ),
+                        AgentSetup::Failed(why) => (
+                            vec![(Mark::Missing, "Not installed".to_string())],
+                            vec![intent(
+                                "install",
+                                "Try again",
+                                Some(IconName::ArrowClockwise),
+                                Intent::InstallAgent(kind),
+                            )],
+                            Some(why.clone()),
+                        ),
+                    };
+                SettingRow::named(
                     kind.name(),
-                    [kind.maker(), status.as_str()]
-                        .into_iter()
-                        .filter(|part| !part.is_empty())
-                        .collect::<Vec<_>>()
-                        .join(" "),
                     div()
                         .flex()
                         .items_center()
@@ -220,6 +278,7 @@ impl SettingsPage {
                         .children(controls),
                 )
                 .glyph(kind.logo())
+                .detail(marks_line(&format!("agent-{}", kind.id()), marks, cx))
                 .problem(problem.or_else(|| {
                     self.ai_tools
                         .agent_problems
@@ -358,9 +417,8 @@ impl SettingsPage {
                     window.refresh();
                 }
             };
-            SettingRow::new(
+            SettingRow::named(
                 "Claude API",
-                format!("Your API key is stored in {}.", kept_where()),
                 Button::new("chat-api-key-remove")
                     .label("Remove")
                     .size(ButtonSize::Sm)
@@ -385,7 +443,7 @@ impl SettingsPage {
             };
             SettingRow::new(
                 "Claude API",
-                "Use Claude with your own Anthropic API key. Usage is billed to your API account.",
+                "Billed to your Anthropic API account.",
                 div()
                     .flex()
                     .items_center()
@@ -417,7 +475,13 @@ impl SettingsPage {
             )
             .tall()
         };
+        let marks = if kept {
+            vec![(Mark::Done, format!("Key saved in {}", kept_where()))]
+        } else {
+            vec![(Mark::Missing, "Not set up".to_string())]
+        };
         key_row
+            .detail(marks_line("claude-api", marks, cx))
             .glyph(AgentKind::ClaudeCode.logo())
             .problem(problem.read(cx).clone())
     }
