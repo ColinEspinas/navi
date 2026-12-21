@@ -69,8 +69,9 @@ pub use window::{WindowSnapshot, WindowSpaceSnapshot};
 
 /// How many closed tabs can be reopened.
 const CLOSED_TABS_KEPT: usize = 25;
-/// What the space a session starts with is called.
-const FIRST_SPACE: &str = "Home";
+/// What the space a session starts with is called: numbered as every new
+/// space is (see `name_for_new_space`), as Arc names a space with no name.
+const FIRST_SPACE: &str = "Space 1";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TabId(u64);
@@ -671,7 +672,7 @@ impl SpaceSnapshot {
     pub fn first(tabs: Vec<TabSnapshot>, active: Option<usize>) -> Self {
         Self {
             name: FIRST_SPACE.to_string(),
-            icon: SpaceIcon::House,
+            icon: SpaceIcon::ALL[0],
             color: None,
             tabs,
             active,
@@ -804,7 +805,7 @@ impl Session {
             spaces: vec![Space::new(
                 first,
                 FIRST_SPACE.to_string(),
-                SpaceIcon::House,
+                SpaceIcon::ALL[0],
                 None,
             )],
             shown: first,
@@ -3866,8 +3867,8 @@ mod tests {
     #[test]
     fn a_session_starts_with_one_space_and_no_tab() {
         let session = Session::new();
-        assert_eq!(space_names(&session), ["Home"]);
-        assert_eq!(session.shown_space().icon(), SpaceIcon::House);
+        assert_eq!(space_names(&session), ["Space 1"]);
+        assert_eq!(session.shown_space().icon(), SpaceIcon::Globe);
         assert_eq!(session.shown_space().color(), None);
         assert!(session.tabs().is_empty());
         assert_eq!(session.space_of(TabId(1)), None);
@@ -3879,7 +3880,7 @@ mod tests {
         let work = session
             .add_space("Work", SpaceIcon::Code, Some(SpaceColor::Blue))
             .expect("a session that is kept has spaces");
-        assert_eq!(space_names(&session), ["Home", "Work"]);
+        assert_eq!(space_names(&session), ["Space 1", "Work"]);
         // It is not shown until it is asked to be.
         assert_eq!(urls(&session), ["a", "b"]);
         session.show_space(work);
@@ -3902,7 +3903,7 @@ mod tests {
         assert_eq!(session.name_for_new_space(), "Space 2");
         assert_eq!(session.icon_for_new_space(), SpaceIcon::Folder);
         let space = session.add_space("  ", SpaceIcon::Folder, None);
-        assert_eq!(space_names(&session), ["Home", "Space 2"]);
+        assert_eq!(space_names(&session), ["Space 1", "Space 2"]);
         // A name taken already is not given again.
         if let Some(space) = space {
             session.rename_space(space, "Space 3");
@@ -3940,7 +3941,7 @@ mod tests {
             (work.name(), work.icon(), work.color()),
             ("Work", SpaceIcon::Code, Some(SpaceColor::Blue))
         );
-        assert_eq!(session.shown_space().name(), "Home");
+        assert_eq!(session.shown_space().name(), "Space 1");
     }
 
     #[test]
@@ -4047,7 +4048,7 @@ mod tests {
         let (mut session, spaces, _) = session_of_spaces(&[&["a"], &["b", "c"], &["d"]]);
         session.show_space(spaces[1]);
         assert!(session.delete_space(spaces[1]));
-        assert_eq!(space_names(&session), ["Home", "Space 3"]);
+        assert_eq!(space_names(&session), ["Space 1", "Space 3"]);
         assert_eq!(session.shown_space_id(), spaces[2]);
         assert_eq!(urls(&session), ["d"]);
         // Its tabs can be reopened, in the space shown.
@@ -4081,7 +4082,7 @@ mod tests {
             .add_space("", SpaceIcon::Star, None)
             .expect("a session that is kept has spaces");
         assert!(session.delete_space(empty));
-        assert_eq!(space_names(&session), ["Home"]);
+        assert_eq!(space_names(&session), ["Space 1"]);
         assert!(!session.can_reopen());
     }
 
@@ -4090,7 +4091,7 @@ mod tests {
         let (mut session, _) = session_of(&["a"]);
         let home = session.shown_space_id();
         assert!(!session.delete_space(home));
-        assert_eq!(space_names(&session), ["Home"]);
+        assert_eq!(space_names(&session), ["Space 1"]);
         assert_eq!(urls(&session), ["a"]);
         assert!(!session.can_reopen());
     }
@@ -4134,7 +4135,7 @@ mod tests {
         session.show_space(spaces[1]);
 
         let restored = Session::restore(session.snapshot());
-        assert_eq!(space_names(&restored), ["Home", "Work"]);
+        assert_eq!(space_names(&restored), ["Space 1", "Work"]);
         let work = restored.shown_space();
         assert_eq!(work.name(), "Work");
         assert_eq!(
@@ -4167,8 +4168,8 @@ mod tests {
             serde_json::json!({
                 "spaces": [
                     {
-                        "name": "Home",
-                        "icon": "house",
+                        "name": "Space 1",
+                        "icon": "globe",
                         "tabs": [{ "url": "a", "title": "", "pinned": false }],
                         "active": 0
                     },
@@ -4198,8 +4199,8 @@ mod tests {
         let snapshot: SessionSnapshot =
             serde_json::from_str(saved).expect("the file of an older version");
         let restored = Session::restore(snapshot);
-        assert_eq!(space_names(&restored), ["Home"]);
-        assert_eq!(restored.shown_space().icon(), SpaceIcon::House);
+        assert_eq!(space_names(&restored), ["Space 1"]);
+        assert_eq!(restored.shown_space().icon(), SpaceIcon::Globe);
         assert_eq!(urls(&restored), ["a", "b", "c"]);
         assert_eq!(pinned_urls(&restored), ["a"]);
         assert_eq!(restored.tabs()[0].title(), "Ay");
@@ -4230,7 +4231,7 @@ mod tests {
         let spaces = restored.spaces();
         assert_eq!(
             (spaces[0].icon(), spaces[0].color()),
-            (SpaceIcon::House, None)
+            (SpaceIcon::Globe, None)
         );
         assert_eq!(
             (spaces[1].icon(), spaces[1].color()),
@@ -4246,7 +4247,7 @@ mod tests {
         session.pin(tabs[1][0]);
         session.show_space(spaces[1]);
         let restored = Session::restore_pinned(session.snapshot());
-        assert_eq!(space_names(&restored), ["Home", "Space 2"]);
+        assert_eq!(space_names(&restored), ["Space 1", "Space 2"]);
         assert!(restored.spaces()[0].tabs().is_empty());
         assert_eq!(urls(&restored), ["c"]);
         // The space that was shown is, with no tab in view.

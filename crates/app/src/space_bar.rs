@@ -81,6 +81,7 @@ fn row_of(count: usize, shown: usize, slots: usize) -> Row {
 /// The picture of a space's icon among fndn's.
 pub fn icon_of(icon: SpaceIcon) -> IconName {
     match icon {
+        SpaceIcon::Globe => IconName::Globe,
         SpaceIcon::House => IconName::House,
         SpaceIcon::Folder => IconName::Folder,
         SpaceIcon::Users => IconName::Users,
@@ -100,6 +101,7 @@ pub fn icon_of(icon: SpaceIcon) -> IconName {
 /// What an icon is called where it is offered.
 pub fn icon_label(icon: SpaceIcon) -> &'static str {
     match icon {
+        SpaceIcon::Globe => "Globe",
         SpaceIcon::House => "House",
         SpaceIcon::Folder => "Folder",
         SpaceIcon::Users => "People",

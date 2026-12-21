@@ -14,6 +14,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer, de::IgnoredAny};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum SpaceIcon {
     #[default]
+    Globe,
     House,
     Folder,
     Users,
@@ -31,8 +32,11 @@ pub enum SpaceIcon {
 
 impl SpaceIcon {
     /// Every icon a space can have, in the order they are offered.
-    pub const ALL: [SpaceIcon; 13] = [
-        SpaceIcon::House,
+    /// The first is the first space's, and the one a new space is given
+    /// while no space has it: the web, which says nothing of what the space
+    /// is for.
+    pub const ALL: [SpaceIcon; 14] = [
+        SpaceIcon::Globe,
         SpaceIcon::Folder,
         SpaceIcon::Users,
         SpaceIcon::Code,
@@ -43,6 +47,7 @@ impl SpaceIcon {
         SpaceIcon::RocketLaunch,
         SpaceIcon::Star,
         SpaceIcon::Heart,
+        SpaceIcon::House,
         SpaceIcon::Sun,
         SpaceIcon::Moon,
     ];
@@ -51,6 +56,7 @@ impl SpaceIcon {
     /// icons.
     pub fn name(self) -> &'static str {
         match self {
+            SpaceIcon::Globe => "globe",
             SpaceIcon::House => "house",
             SpaceIcon::Folder => "folder",
             SpaceIcon::Users => "users",
@@ -404,8 +410,8 @@ mod tests {
     fn an_icon_this_version_does_not_know_is_the_first_one() {
         let read = |text: &str| serde_json::from_str::<SpaceIcon>(text).expect("an icon is read");
         assert_eq!(read("\"rocket-launch\""), SpaceIcon::RocketLaunch);
-        assert_eq!(read("\"anchor\""), SpaceIcon::House);
-        assert_eq!(read("7"), SpaceIcon::House);
+        assert_eq!(read("\"anchor\""), SpaceIcon::Globe);
+        assert_eq!(read("7"), SpaceIcon::Globe);
         assert_eq!(
             serde_json::to_string(&SpaceIcon::ChatCircle).expect("an icon is written"),
             "\"chat-circle\""
