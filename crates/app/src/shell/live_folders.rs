@@ -576,6 +576,7 @@ impl Shell {
             etag: etag.map(str::to_string),
             modified: modified.map(str::to_string),
             icon: false,
+            largest: None,
         };
         let url = folder.feed().to_string();
         live.refreshing = Some(id);

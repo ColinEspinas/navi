@@ -75,6 +75,8 @@ pub struct Asking {
     pub modified: Option<String>,
     /// The content looked for is an icon, not a feed.
     pub icon: bool,
+    /// The most of the answer taken, when it is not a feed's or an icon's.
+    pub largest: Option<usize>,
 }
 
 /// Fetches `url`, following its redirects. An answer other than a success,
@@ -109,7 +111,7 @@ pub async fn get(
                 url: url.clone(),
                 headers,
                 body: None,
-                limit: LARGEST,
+                limit: asking.largest.unwrap_or(LARGEST),
             },
         )
         .await?;

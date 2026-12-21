@@ -7,8 +7,9 @@
 //! choice is made here, by [`groups`], and tested without a window.
 
 use crate::context_menu::{Action, Item};
-use browser_core::{Chord, Command, Keyboard, Keymap};
+use browser_core::{Chord, Command, Keyboard, Keymap, address::SearchEngine};
 use engine::{Edit, Editable, Misspelling, Pointed};
+use std::sync::Arc;
 
 /// The most of a selected text that the menu repeats.
 const QUOTED: usize = 24;
@@ -17,13 +18,45 @@ const QUOTED: usize = 24;
 const CORRECTIONS: usize = 5;
 
 /// What the page in the tab can do now.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Here {
     pub can_go_back: bool,
     pub can_go_forward: bool,
     /// The page is a peek's: a link in it is followed in it, and there is
     /// no peek over a peek to offer.
     pub in_peek: bool,
+    /// Where the image pointed at can be searched, when one was.
+    pub image_engines: ImageEngines,
+}
+
+/// The engines an image can be searched on.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ImageEngines {
+    /// The one images are searched on, when it takes this one.
+    pub settled: Option<Arc<SearchEngine>>,
+    /// All that take it.
+    pub taking: Vec<Arc<SearchEngine>>,
+}
+
+impl ImageEngines {
+    /// What the menu offers for the image at `image`: a search on the engine
+    /// the user has them searched on, or the choice of one, when theirs
+    /// takes none. Nothing where no engine does.
+    fn item(&self, image: &str) -> Option<Item> {
+        let on = |engine: &Arc<SearchEngine>, label: String| {
+            let action = Action::SearchImage {
+                engine: engine.clone(),
+                image: image.to_string(),
+            };
+            Item::new(label, action)
+        };
+        if let Some(engine) = &self.settled {
+            return Some(on(engine, format!("Search image with {}", engine.name)));
+        }
+        let taking = self.taking.iter();
+        let items: Vec<Item> = taking.map(|one| on(one, one.name.clone())).collect();
+        (!items.is_empty()).then(|| Item::sub_menu("Search image with", [items]))
+    }
 }
 
 /// The actions for what was pointed at, in the groups the menu rules off.
@@ -51,17 +84,23 @@ pub fn groups(pointed: &Pointed, here: Here, keymap: &Keymap) -> Vec<Vec<Item>> 
         groups.push(items);
     }
     if let Some(image) = &pointed.image {
-        groups.push(vec![
-            Item::new("Open image in new tab", Action::Open(image.clone())),
-            Item::new("Save image", Action::Download(image.clone())),
-            Item::new(
-                "Copy image address",
-                Action::Copy {
-                    text: image.clone(),
-                    told: "Address copied",
-                },
-            ),
-        ]);
+        let search = here.image_engines.item(image);
+        groups.push(
+            search
+                .into_iter()
+                .chain([
+                    Item::new("Open image in new tab", Action::Open(image.clone())),
+                    Item::new("Save image", Action::Download(image.clone())),
+                    Item::new(
+                        "Copy image address",
+                        Action::Copy {
+                            text: image.clone(),
+                            told: "Address copied",
+                        },
+                    ),
+                ])
+                .collect(),
+        );
     }
     if let Some(misspelling) = &pointed.misspelling {
         groups.push(corrections(misspelling));
@@ -258,6 +297,7 @@ mod tests {
             can_go_back: true,
             can_go_forward: false,
             in_peek: false,
+            ..Here::default()
         };
         let groups = groups(&pointed(), here, &Keymap::standard());
         assert_eq!(
@@ -345,7 +385,7 @@ mod tests {
             in_peek: true,
             ..Here::default()
         };
-        let groups = groups(&pointed, here, &Keymap::standard());
+        let groups = groups(&pointed, here.clone(), &Keymap::standard());
         assert_eq!(
             labels(&groups)[0],
             ["Open link in new tab", "Download link", "Copy link address"]
@@ -391,7 +431,7 @@ mod tests {
             ..pointed()
         };
         for pointed in [pointed(), selected] {
-            let groups = groups(&pointed, here, &Keymap::standard());
+            let groups = groups(&pointed, here.clone(), &Keymap::standard());
             assert!(
                 groups
                     .iter()
@@ -421,5 +461,38 @@ mod tests {
         );
         let enabled: Vec<bool> = groups[0].iter().map(|item| item.enabled).collect();
         assert_eq!(enabled, [false, false, true, true]);
+    }
+
+    #[test]
+    fn an_image_is_searched_on_the_engine_for_images_or_on_one_picked() {
+        let search = browser_core::mods::Mods::shipped().search("ddg");
+        let google = search.with_bang("g").expect("Google").clone();
+        let image = Pointed {
+            image: Some("https://a.com/b.png".into()),
+            ..pointed()
+        };
+        let offered = |settled: Option<Arc<SearchEngine>>, taking| {
+            let here = Here {
+                image_engines: ImageEngines { settled, taking },
+                ..Here::default()
+            };
+            groups(&image, here, &Keymap::standard())[0][0].clone()
+        };
+        let item = offered(Some(google.clone()), search.taking_image(true));
+        assert_eq!(item.label, "Search image with Google");
+        assert_eq!(
+            item.action,
+            Action::SearchImage {
+                engine: google,
+                image: "https://a.com/b.png".into()
+            }
+        );
+        let item = offered(None, search.taking_image(true));
+        assert_eq!(item.label, "Search image with");
+        let engines = &item.sub_menu.expect("a sub-menu")[0].items;
+        let named: Vec<_> = engines.iter().map(|item| item.label.as_ref()).collect();
+        assert_eq!(named, ["Google", "Bing"]);
+        // With no engine that takes it, it is not offered.
+        assert_eq!(offered(None, Vec::new()).label, "Open image in new tab");
     }
 }

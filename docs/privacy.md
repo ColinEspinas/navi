@@ -337,6 +337,18 @@ What is not covered, and what it costs:
   the system is set to. **Settings → General → Updates** turns it off; a
   build made by hand, or one whose installer sets `NAVI_NO_UPDATE`, never
   asks.
+- Searching with an image: an image pasted, dropped or pointed at leaves the
+  computer only when the user takes a search with it, and goes to the engine
+  on the row they took and to no other. Showing it in the command bar sends
+  nothing to an engine. The image is sent made smaller and written anew, so
+  without what the file says beside the picture: the place, the time, the
+  camera. The name of its file is sent with it, where the engine takes a
+  file (Google does, Bing does not). The search is a page load like any
+  other: the engine sees its own cookies. Navi keeps no copy of the image.
+  Private windows can search with one too; the engine is not told the
+  address the image was found at. An image dragged from another program that
+  gives its address only is fetched from there when it is dropped, without
+  cookies.
 - Passwords: Navi keeps none. They are the user's password manager's,
   1Password or Bitwarden, reached through its command-line tool, and each
   is asked only for what the user does: listing the logins of the web,

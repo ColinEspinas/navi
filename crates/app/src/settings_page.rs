@@ -19,6 +19,7 @@ mod claude_helpers;
 mod finding;
 mod group;
 mod saved;
+mod search;
 mod shortcuts;
 mod translation;
 
@@ -59,6 +60,7 @@ use gpui::{
 use group::Group;
 
 pub use ai_tools::AiTools;
+pub use search::EngineIcons;
 use std::{rc::Rc, sync::Arc};
 pub use translation::TranslationReport;
 
@@ -140,6 +142,8 @@ pub struct SettingsPage {
     settings: Settings,
     /// The sites the mods have the command bar search.
     search: Search,
+    /// The icons known of those sites.
+    engine_icons: EngineIcons,
     /// Why the views of mods stopped.
     stopped_views: StoppedViews,
     /// The names of the themes the mods give.
@@ -255,7 +259,8 @@ impl SettingsPage {
             section,
             scroll: PageScroll::default(),
             settings: settings.clone(),
-            search: mods.search(settings.search()),
+            search: mods.search_of(settings),
+            engine_icons: EngineIcons::new(),
             layout: layouts
                 .iter()
                 .position(|(layout, _)| layout.id() == chosen.id())
@@ -353,36 +358,8 @@ impl SettingsPage {
 
     fn general(&self) -> Vec<AnyElement> {
         let reopen = self.change(|settings, on| settings.restore_tabs = on == 1);
-        let suggest = self.change(|settings, on| settings.search_suggestions = on == 1);
         let update = self.change(|settings, on| settings.update_by_itself = on == 1);
         let picture = self.change(|settings, on| settings.picture_in_picture_on_leave = on == 1);
-        let engine = self.search.chosen().clone();
-        let offered = self.search.engines().to_vec();
-        let (settings, on_intent) = (self.settings.clone(), self.on_intent.clone());
-        let engines = offered
-            .iter()
-            .fold(
-                Select::new(
-                    "search-engine",
-                    offered
-                        .iter()
-                        .position(|candidate| *candidate == engine)
-                        .unwrap_or(0),
-                    px(SELECT_WIDTH),
-                ),
-                |select, engine| select.option(engine.name.clone()),
-            )
-            .on_change({
-                let offered = offered.clone();
-                move |choice, window, cx| {
-                    let Some(chosen) = offered.get(choice) else {
-                        return;
-                    };
-                    let mut changed = settings.clone();
-                    changed.set_search_engine(chosen);
-                    on_intent(Intent::ChangeSettings(changed), window, cx);
-                }
-            });
         let languages = Languages::ALL
             .iter()
             .fold(
@@ -497,25 +474,6 @@ impl SettingsPage {
                         "Close tabs you haven't used for this long. Find them in Archived \
                          tabs. Pinned tabs and favorites stay.",
                         archive,
-                    ),
-                ],
-            ),
-            card(
-                Group::new().title("Search"),
-                vec![
-                    SettingRow::new(
-                        "Search engine",
-                        format!(
-                            "Bangs search another site once, like !{} for {}.",
-                            engine.bang, engine.name
-                        ),
-                        engines,
-                    ),
-                    SettingRow::new(
-                        "Search suggestions",
-                        suggestions_hint(&engine),
-                        Switch::new("search-suggestions", self.settings.search_suggestions)
-                            .on_change(move |on, window, cx| suggest(usize::from(on), window, cx)),
                     ),
                 ],
             ),
@@ -1348,6 +1306,7 @@ impl RenderOnce for SettingsPage {
                 cards.push(self.apps_card());
                 cards
             }
+            Section::Search => self.searching(cx),
             Section::Appearance => self.appearance(cx),
             Section::Privacy => self.privacy(window, cx),
             Section::Agents => self.agents(window, cx),

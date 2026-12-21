@@ -215,6 +215,10 @@ arrows choose in it. `Escape` closes a popover or a dialog and gives the
 keys back to the control that opened it. A control out of sight is
 scrolled into view.
 
+In the command bar, an image pasted and the engine a bang names stand before
+the text as chips: `Backspace` at the start of the text takes away the one
+next to it.
+
 Nothing the keyboard does is animated into place: the ring, the scroll and
 the rows move at once.
 
