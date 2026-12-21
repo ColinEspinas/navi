@@ -1,11 +1,11 @@
 //! The card of the settings about AI tools: whether they may control the
 //! browser, the line that adds it to Claude Code, the clients connected or
-//! allowed; and the chat's: the API key it may use instead of Claude Code,
-//! its model, and the prompts the user saved.
+//! allowed; and the chat's: the coding agent it runs, the API key it may
+//! use instead, its model, and the prompts the user saved.
 
 use super::{SELECT_WIDTH, SettingsPage, card, group::Group};
 use crate::{
-    chat::{ApiKeyStore, DEFAULT_MODEL, MODELS, kept_where},
+    chat::{AgentKind, ApiKeyStore, DEFAULT_MODEL, MODELS, kept_where},
     setting_row::SettingRow,
     shell::Intent,
 };
@@ -29,6 +29,8 @@ pub struct AiTools {
     pub problem: Option<String>,
     /// Where the chat's API key is kept.
     pub chat_key: ApiKeyStore,
+    /// The coding agents the chat can run, and whether each is installed.
+    pub chat_agents: Vec<(AgentKind, bool)>,
 }
 
 /// The longest a saved prompt is shown in its row, in characters.
@@ -139,7 +141,7 @@ impl SettingsPage {
                 .masked(true)
         });
         let problem = window.use_keyed_state("chat-api-key-problem", cx, |_, _| None::<String>);
-        let mut rows = Vec::new();
+        let mut rows = vec![self.chat_agent_row()];
         let switch = {
             let (settings, on_intent) = (self.settings.clone(), self.on_intent.clone());
             Switch::new("chat-with-key", with_key).on_change(move |on, window, cx| {
@@ -150,7 +152,7 @@ impl SettingsPage {
         };
         rows.push(SettingRow::new(
             "Use an API key instead",
-            "The chat runs on Claude Code when it's installed. With a key, messages and the pages you share go straight to Anthropic, billed to your API account.",
+            "The chat runs on your coding agent when one is installed. With a key, messages and the pages you share go straight to Anthropic, billed to your API account.",
             switch,
         ));
         let key_row = if kept {
@@ -242,6 +244,82 @@ impl SettingsPage {
         }
         rows.extend(self.saved_prompts(window, cx));
         rows
+    }
+
+    /// The coding agent the chat runs: the first installed, or the one the
+    /// user chose, with what to do when it isn't installed.
+    fn chat_agent_row(&self) -> SettingRow {
+        let agents = &self.ai_tools.chat_agents;
+        let chosen = self.settings.chat_agent.as_deref().and_then(AgentKind::of);
+        let selected = chosen
+            .and_then(|chosen| agents.iter().position(|(kind, _)| *kind == chosen))
+            .map_or(0, |at| at + 1);
+        let first = agents.iter().find(|(_, installed)| *installed);
+        let automatic = match first {
+            Some((kind, _)) => format!("Automatic ({})", kind.name()),
+            None => "Automatic".to_string(),
+        };
+        let (settings, on_intent) = (self.settings.clone(), self.on_intent.clone());
+        let ids: Vec<AgentKind> = agents.iter().map(|(kind, _)| *kind).collect();
+        let select = agents
+            .iter()
+            .fold(
+                Select::new("chat-agent", selected, px(SELECT_WIDTH)).option(automatic),
+                |select, (kind, installed)| {
+                    select.option(if *installed {
+                        kind.name().to_string()
+                    } else {
+                        format!("{} (not installed)", kind.name())
+                    })
+                },
+            )
+            .on_change(move |choice, window, cx| {
+                let mut changed = settings.clone();
+                changed.chat_agent = choice
+                    .checked_sub(1)
+                    .and_then(|at| ids.get(at))
+                    .map(|kind| kind.id().to_string());
+                on_intent(Intent::ChangeSettings(changed), window, cx);
+            });
+        let running = chosen.or(first.map(|(kind, _)| *kind));
+        let installed = |kind: AgentKind| {
+            agents
+                .iter()
+                .any(|(of, installed)| *of == kind && *installed)
+        };
+        let description = match running {
+            Some(kind) if installed(kind) => format!(
+                "The chat runs {}, signed in as you. Messages and the pages you share go to its maker.",
+                kind.name()
+            ),
+            Some(kind) => kind.setup_steps().to_string(),
+            None => "None is installed. Install one, such as Claude Code, Gemini CLI or Cursor, and sign in once in a terminal.".to_string(),
+        };
+        let install = running.filter(|kind| !installed(*kind)).map(|kind| {
+            let on_intent = self.on_intent.clone();
+            Button::new("chat-agent-install")
+                .label("Install")
+                .icon(IconName::ArrowSquareOut)
+                .size(ButtonSize::Sm)
+                .shape(Shape::Rounded)
+                .on_click(move |_, window, cx| {
+                    on_intent(
+                        Intent::OpenInNewTab(kind.install_url().to_string()),
+                        window,
+                        cx,
+                    );
+                })
+        });
+        SettingRow::new(
+            "Chat agent",
+            description,
+            div()
+                .flex()
+                .items_center()
+                .gap(px(tokens::SPACE_2))
+                .children(install)
+                .child(select),
+        )
     }
 
     /// The prompts saved from the chat, each named anew or deleted here.

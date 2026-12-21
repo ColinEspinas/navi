@@ -5659,6 +5659,10 @@ impl Render for Shell {
                     connected: shared.agent().connected(),
                     problem: shared.agent().problem().map(str::to_string),
                     chat_key: crate::chat::ApiKeyStore::of(shared.profile()),
+                    chat_agents: crate::chat::AgentKind::ALL
+                        .into_iter()
+                        .map(|kind| (kind, kind.find().is_some()))
+                        .collect(),
                 })
                 .into_any_element(),
             ),

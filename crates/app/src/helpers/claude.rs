@@ -54,8 +54,11 @@ pub fn for_browser(browser: &Browser) -> Option<Rc<dyn Claude>> {
     let program = chat::find_claude_code();
     let store = ApiKeyStore::of(browser.profile());
     let with_key = browser.settings().chat_with_key;
-    match chat::way(with_key, store.is_kept(), program.is_some())? {
-        Way::ClaudeCode => Some(Rc::new(ClaudeCode {
+    // The helpers ask Claude alone: Claude Code, whichever agent the chat
+    // runs, or the key.
+    let claude_code = program.is_some().then_some(chat::AgentKind::ClaudeCode);
+    match chat::way(with_key, store.is_kept(), claude_code)? {
+        Way::Agent(_) => Some(Rc::new(ClaudeCode {
             program: program?,
             folder: std::env::temp_dir().join("navi-claude-helpers"),
         })),

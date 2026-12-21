@@ -25,7 +25,7 @@ impl SettingsPage {
             && chat::way(
                 self.settings.chat_with_key,
                 self.ai_tools.chat_key.is_kept(),
-                chat::find_claude_code().is_some(),
+                chat::find_claude_code().map(|_| chat::AgentKind::ClaudeCode),
             )
             .is_none();
         let rows = vec![

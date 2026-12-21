@@ -53,7 +53,7 @@ const ERROR_KEPT: usize = 64 * 1024;
 /// one of the [`MODELS`]; or, for trying, one named in `NAVI_CHAT_MODEL`
 /// as an id or as `sonnet`, `opus` or `haiku`.
 pub fn model(chosen: Option<&str>) -> String {
-    let named = super::claude_code::model().map(|named| match named.as_str() {
+    let named = super::agents::claude_code::model().map(|named| match named.as_str() {
         "sonnet" => "claude-sonnet-5-5".to_string(),
         "opus" => "claude-opus-5-5".to_string(),
         "haiku" => "claude-haiku-5-5".to_string(),
@@ -512,7 +512,7 @@ impl Conversation {
             "cache_control": { "type": "ephemeral" },
             "system": [{
                 "type": "text",
-                "text": super::claude_code::SYSTEM_PROMPT,
+                "text": super::agents::claude_code::SYSTEM_PROMPT,
                 "cache_control": { "type": "ephemeral" },
             }],
             "tools": tools(),
@@ -1094,7 +1094,7 @@ mod tests {
 
     #[test]
     fn the_model_is_the_chosen_one_or_the_default() {
-        if super::super::claude_code::model().is_some() {
+        if super::super::agents::claude_code::model().is_some() {
             return;
         }
         assert_eq!(model(None), DEFAULT_MODEL);

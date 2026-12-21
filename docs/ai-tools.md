@@ -52,10 +52,21 @@ when a tool is first called, if control is on.
 **Chat with Claude** (Ctrl+E, Cmd+E on a Mac, or the command bar) opens a
 panel on the right of the page. You can drag its edge to make it wider or
 narrower, and double-click the edge to reset the width. The chat runs on
-your own Claude Code when `claude` is installed and signed in, or on an
-Anthropic API key of yours (see below). With neither, the panel links to
-the install guide and to the key's setting. See
-[ADR 0002](adr/0002-chat-through-claude-code.md) for how it works and why.
+your own coding agent, installed and signed in, or on an Anthropic API key
+of yours (see below). With neither, the panel says how to set up the
+agent and links to the key's setting. See
+[ADR 0002](adr/0002-chat-through-claude-code.md) and
+[ADR 0007](adr/0007-chat-with-any-coding-agent.md) for how it works and
+why.
+
+**Chat agent**, in **Settings → General → Claude and AI tools**, picks the
+agent: Claude Code, Gemini CLI, Cursor, opencode or Codex (through its
+adapter `codex-acp`). **Automatic** runs the first one installed, Claude
+Code first. A chosen agent that isn't installed is never replaced by
+another: the row and the panel say how to install it and sign in. Agents
+other than Claude Code are spoken to through the Agent Client Protocol.
+They keep their own tools (shell, file edits), which ask in the chat
+before they run, with **Allow**, **Always allow** and **Deny**.
 
 - **Enter** sends, **Shift+Enter** starts a new line, and **Escape** gives
   the keys back to the page. The field grows to eight lines, then scrolls.
@@ -81,7 +92,8 @@ the install guide and to the key's setting. See
   conversation.
 
 The chat doesn't need **Allow AI tools to control the browser**: that
-setting is for programs outside the browser. Claude Code is started with
+setting is for programs outside the browser. Every agent is given the
+browser's tools as the MCP server `navi mcp`. Claude Code is started with
 the browser's tools only, through a temporary MCP config. None of its own
 file or shell tools are given, and none of your other MCP servers are
 loaded. Nothing is added to your Claude Code config, and Claude Code saves

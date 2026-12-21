@@ -1,0 +1,526 @@
+//! The Agent Client Protocol (agentclientprotocol.com), as the chat speaks
+//! it to Gemini CLI, Cursor's agent, opencode or Codex's adapter: JSON-RPC
+//! 2.0, a message a line, the chat the client and the agent the server.
+//!
+//! What the chat says, in order:
+//!
+//! - `initialize`, with protocol version 1, and no file system or terminal
+//!   of the client's: the agent uses its own;
+//! - `session/new`, in the mods folder, with the browser's MCP server:
+//!   `navi mcp` of the program that runs, the chat's token in its
+//!   environment, which goes on the agent's input and never among the
+//!   arguments;
+//! - `session/prompt` for each message, the first with the browser's
+//!   instructions before it, as the protocol has no system prompt;
+//! - `session/cancel` when the user stops the turn.
+//!
+//! What the agent says that the chat uses: `session/update` notifications
+//! (text as it is written, its tools' calls and their ends), its
+//! `session/request_permission` requests, which the user answers in the
+//! chat, and the end of each prompt with its stop reason. Anything else is
+//! let be, and a request the chat does not serve is answered that it
+//! isn't there: a newer agent may say more than this reads.
+
+use super::{AgentKind, Answer, Event, OptionKind, Protocol, Question, Reading, Setup};
+use crate::{agent::Ask, chat::stream::Said};
+use serde_json::{Value, json};
+use std::path::PathBuf;
+
+/// The version of the protocol the chat speaks.
+pub const PROTOCOL_VERSION: u64 = 1;
+/// JSON-RPC's code for a method that isn't there.
+const NO_SUCH_METHOD: i64 = -32601;
+/// The protocol's code for a request refused until the user signs in.
+const AUTH_REQUIRED: i64 = -32000;
+
+/// What the chat's requests to the agent were, by their id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Asked {
+    Initialize,
+    NewSession,
+    Prompt,
+}
+
+/// The agent spoken to in the Agent Client Protocol.
+pub struct Acp {
+    kind: AgentKind,
+    folder: PathBuf,
+    server: Value,
+    /// The browser's instructions, sent before the first message.
+    instructions: Option<String>,
+    next_id: u64,
+    requests: Vec<(u64, Asked)>,
+    /// The session, once the agent made it.
+    session: Option<String>,
+    /// The messages written before the session was made.
+    waiting: Vec<String>,
+    /// The number of the prompt under way, to tell its text apart.
+    turn: u64,
+    /// The questions the agent asked that the user hasn't answered.
+    pending: Vec<Value>,
+}
+
+impl Acp {
+    pub fn new(kind: AgentKind, setup: &Setup) -> Self {
+        Self {
+            kind,
+            folder: setup.folder.clone(),
+            server: mcp_server(setup),
+            instructions: Some(instructions()),
+            next_id: 0,
+            requests: Vec::new(),
+            session: None,
+            waiting: Vec::new(),
+            turn: 0,
+            pending: Vec::new(),
+        }
+    }
+
+    fn request(&mut self, asked: Asked, method: &str, params: Value) -> String {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.requests.push((id, asked));
+        json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }).to_string()
+    }
+
+    fn send_prompt(&mut self, message: &str) -> String {
+        let Some(session) = self.session.clone() else {
+            return String::new();
+        };
+        self.turn += 1;
+        let mut prompt = Vec::new();
+        if let Some(instructions) = self.instructions.take() {
+            prompt.push(json!({ "type": "text", "text": instructions }));
+        }
+        prompt.push(json!({ "type": "text", "text": message }));
+        self.request(
+            Asked::Prompt,
+            "session/prompt",
+            json!({ "sessionId": session, "prompt": prompt }),
+        )
+    }
+
+    /// The turn ends badly, for `why`.
+    fn failed(why: String) -> Event {
+        Event::Said(Said::Ended {
+            failed: true,
+            text: why,
+            cost_usd: None,
+        })
+    }
+
+    /// Why a request failed, as the user reads it: a sign-in to make, or
+    /// what the agent said.
+    fn why(&self, error: &Value) -> String {
+        let code = error.get("code").and_then(Value::as_i64);
+        let message = error
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let lower = message.to_lowercase();
+        if code == Some(AUTH_REQUIRED)
+            || lower.contains("auth")
+            || lower.contains("login")
+            || lower.contains("log in")
+            || lower.contains("sign in")
+        {
+            self.kind.signed_out()
+        } else if message.trim().is_empty() {
+            format!("{} couldn't answer.", self.kind.name())
+        } else {
+            format!("{} couldn't answer: {}", self.kind.name(), message.trim())
+        }
+    }
+
+    /// What an answer to one of the chat's requests says.
+    fn answered(&mut self, id: u64, line: &Value) -> Reading {
+        let Some(at) = self.requests.iter().position(|(of, _)| *of == id) else {
+            return Reading::default();
+        };
+        let (_, asked) = self.requests.remove(at);
+        if let Some(error) = line.get("error") {
+            let why = match asked {
+                Asked::Initialize => format!(
+                    "{} couldn't start: {}",
+                    self.kind.name(),
+                    error
+                        .get("message")
+                        .and_then(Value::as_str)
+                        .unwrap_or("it gave no reason.")
+                ),
+                Asked::NewSession | Asked::Prompt => self.why(error),
+            };
+            self.waiting.clear();
+            return Reading {
+                events: vec![Self::failed(why)],
+                replies: Vec::new(),
+            };
+        }
+        let result = line.get("result").unwrap_or(&Value::Null);
+        match asked {
+            Asked::Initialize => {
+                let version = result.get("protocolVersion").and_then(Value::as_u64);
+                if version != Some(PROTOCOL_VERSION) {
+                    self.waiting.clear();
+                    return Reading {
+                        events: vec![Self::failed(format!(
+                            "{} speaks another version of the Agent Client Protocol. Update it, or the browser.",
+                            self.kind.name()
+                        ))],
+                        replies: Vec::new(),
+                    };
+                }
+                let params = json!({
+                    "cwd": self.folder,
+                    "mcpServers": [self.server],
+                });
+                Reading {
+                    events: Vec::new(),
+                    replies: vec![self.request(Asked::NewSession, "session/new", params)],
+                }
+            }
+            Asked::NewSession => {
+                let Some(session) = result.get("sessionId").and_then(Value::as_str) else {
+                    self.waiting.clear();
+                    return Reading {
+                        events: vec![Self::failed(format!(
+                            "{} didn't start a conversation.",
+                            self.kind.name()
+                        ))],
+                        replies: Vec::new(),
+                    };
+                };
+                self.session = Some(session.to_string());
+                let waiting = std::mem::take(&mut self.waiting);
+                Reading {
+                    events: Vec::new(),
+                    replies: waiting
+                        .iter()
+                        .map(|message| self.send_prompt(message))
+                        .collect(),
+                }
+            }
+            Asked::Prompt => {
+                self.pending.clear();
+                let reason = result
+                    .get("stopReason")
+                    .and_then(Value::as_str)
+                    .unwrap_or("end_turn");
+                let name = self.kind.name();
+                let (failed, text) = match reason {
+                    "max_tokens" => (true, format!("{name} reached its limit and stopped.")),
+                    "max_turn_requests" => {
+                        (true, format!("{name} took too many steps and stopped."))
+                    }
+                    "refusal" => (true, format!("{name} declined to answer this.")),
+                    // The end of a turn, or of one the user stopped.
+                    _ => (false, String::new()),
+                };
+                Reading {
+                    events: vec![Event::Said(Said::Ended {
+                        failed,
+                        text,
+                        cost_usd: None,
+                    })],
+                    replies: Vec::new(),
+                }
+            }
+        }
+    }
+
+    /// What a `session/update` says.
+    fn update(&mut self, update: &Value) -> Vec<Event> {
+        let kind = update.get("sessionUpdate").and_then(Value::as_str);
+        let said = match kind {
+            Some("agent_message_chunk") => {
+                let content = update.get("content").unwrap_or(&Value::Null);
+                let text = match content.get("type").and_then(Value::as_str) {
+                    Some("text") => text_of(content.get("text")),
+                    _ => String::new(),
+                };
+                if text.is_empty() {
+                    return Vec::new();
+                }
+                vec![Said::Text {
+                    message: format!("acp-{}", self.turn),
+                    text,
+                }]
+            }
+            Some("tool_call") => {
+                let id = text_of(update.get("toolCallId"));
+                let mut said = vec![Said::ToolCalled {
+                    id: id.clone(),
+                    name: tool_name(update),
+                    input: update.get("rawInput").cloned().unwrap_or_else(|| json!({})),
+                }];
+                said.extend(tool_ended(&id, update));
+                said
+            }
+            Some("tool_call_update") => tool_ended(&text_of(update.get("toolCallId")), update)
+                .into_iter()
+                .collect(),
+            // Its thinking, its plan, its commands and modes: not shown yet.
+            _ => Vec::new(),
+        };
+        said.into_iter().map(Event::Said).collect()
+    }
+}
+
+impl Protocol for Acp {
+    fn open(&mut self) -> Vec<String> {
+        let params = json!({
+            "protocolVersion": PROTOCOL_VERSION,
+            "clientCapabilities": {
+                "fs": { "readTextFile": false, "writeTextFile": false },
+                "terminal": false,
+            },
+            "clientInfo": { "name": "navi", "title": "Navi", "version": env!("CARGO_PKG_VERSION") },
+        });
+        vec![self.request(Asked::Initialize, "initialize", params)]
+    }
+
+    fn prompt(&mut self, message: &str) -> Vec<String> {
+        if self.session.is_none() {
+            self.waiting.push(message.to_string());
+            return Vec::new();
+        }
+        vec![self.send_prompt(message)]
+    }
+
+    fn interrupt(&mut self) -> Vec<String> {
+        self.waiting.clear();
+        let Some(session) = self.session.clone() else {
+            return Vec::new();
+        };
+        // The questions left unanswered are cancelled with the turn, as the
+        // protocol asks.
+        let mut lines: Vec<String> = self
+            .pending
+            .drain(..)
+            .map(|id| {
+                json!({ "jsonrpc": "2.0", "id": id, "result": { "outcome": { "outcome": "cancelled" } } })
+                    .to_string()
+            })
+            .collect();
+        lines.push(
+            json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": session } })
+                .to_string(),
+        );
+        lines
+    }
+
+    fn read(&mut self, line: &str) -> Reading {
+        let Ok(line) = serde_json::from_str::<Value>(line.trim()) else {
+            return Reading::default();
+        };
+        let method = line.get("method").and_then(Value::as_str);
+        let id = line.get("id").filter(|id| !id.is_null());
+        match (method, id) {
+            // An answer to one of the chat's requests.
+            (None, Some(id)) => match id.as_u64() {
+                Some(id) => self.answered(id, &line),
+                None => Reading::default(),
+            },
+            (Some("session/update"), None) => Reading {
+                events: line
+                    .pointer("/params/update")
+                    .map(|update| self.update(update))
+                    .unwrap_or_default(),
+                replies: Vec::new(),
+            },
+            (Some("session/request_permission"), Some(id)) => {
+                let params = line.get("params").unwrap_or(&Value::Null);
+                let call = params.get("toolCall").unwrap_or(&Value::Null);
+                let options = params
+                    .get("options")
+                    .and_then(Value::as_array)
+                    .map(|options| {
+                        options
+                            .iter()
+                            .filter_map(|option| {
+                                let id = option.get("optionId")?.as_str()?.to_string();
+                                let kind = match option.get("kind")?.as_str()? {
+                                    "allow_once" => OptionKind::AllowOnce,
+                                    "allow_always" => OptionKind::AllowAlways,
+                                    "reject_once" => OptionKind::RejectOnce,
+                                    "reject_always" => OptionKind::RejectAlways,
+                                    _ => return None,
+                                };
+                                Some((id, kind))
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let title = text_of(call.get("title"));
+                let ask = Ask::Permission {
+                    tool: if title.trim().is_empty() {
+                        "a tool".to_string()
+                    } else {
+                        title.trim().chars().take(200).collect()
+                    },
+                    input: call.get("rawInput").cloned().unwrap_or(Value::Null),
+                };
+                self.pending.push(id.clone());
+                Reading {
+                    events: vec![Event::Asked(
+                        Question {
+                            id: id.clone(),
+                            options,
+                        },
+                        ask,
+                    )],
+                    replies: Vec::new(),
+                }
+            }
+            // A request the chat doesn't serve: the file system and the
+            // terminal it said it hasn't, and what a newer agent asks.
+            (Some(_), Some(id)) => Reading {
+                events: Vec::new(),
+                replies: vec![
+                    json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "error": { "code": NO_SUCH_METHOD, "message": "The browser doesn't offer this." },
+                    })
+                    .to_string(),
+                ],
+            },
+            _ => Reading::default(),
+        }
+    }
+
+    fn answer(&mut self, question: &Question, answer: Answer) -> Vec<String> {
+        // Asked of a turn that was stopped since: answered then.
+        let Some(at) = self.pending.iter().position(|id| *id == question.id) else {
+            return Vec::new();
+        };
+        self.pending.remove(at);
+        let wanted: &[OptionKind] = match answer {
+            Answer::Allow => &[OptionKind::AllowOnce, OptionKind::AllowAlways],
+            Answer::AlwaysAllow => &[OptionKind::AllowAlways, OptionKind::AllowOnce],
+            Answer::Deny => &[OptionKind::RejectOnce, OptionKind::RejectAlways],
+        };
+        let chosen = wanted.iter().find_map(|wanted| {
+            question
+                .options
+                .iter()
+                .find(|(_, kind)| kind == wanted)
+                .map(|(id, _)| id.clone())
+        });
+        let outcome = match chosen {
+            Some(option) => json!({ "outcome": "selected", "optionId": option }),
+            // Nothing to deny with: the question is withdrawn.
+            None => json!({ "outcome": "cancelled" }),
+        };
+        vec![
+            json!({ "jsonrpc": "2.0", "id": question.id, "result": { "outcome": outcome } })
+                .to_string(),
+        ]
+    }
+}
+
+/// The browser's MCP server, as the protocol gives it to the agent: the
+/// token and the profile in its environment.
+fn mcp_server(setup: &Setup) -> Value {
+    let mut environment = vec![json!({ "name": crate::agent::CHAT_TOKEN, "value": setup.token })];
+    if let Some(profile) = &setup.trying_profile {
+        environment.push(json!({ "name": "BROWSER_PROFILE", "value": profile }));
+    }
+    json!({
+        "name": "navi",
+        "command": setup.navi,
+        "args": ["mcp"],
+        "env": environment,
+    })
+}
+
+/// The browser's instructions to an agent that isn't Claude: the chat's
+/// system prompt, without the name.
+pub fn instructions() -> String {
+    super::claude_code::SYSTEM_PROMPT.replacen("You are Claude, in", "You are in", 1)
+}
+
+fn text_of(value: Option<&Value>) -> String {
+    value
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// The name a tool call is shown by: the browser's tool's, when its title
+/// is plainly one of them as agents write it, or the title the agent gave.
+/// Only for showing: nothing is allowed by it.
+fn tool_name(call: &Value) -> String {
+    shown_name(&text_of(call.get("title")))
+}
+
+/// The name a tool call titled `title` is shown by.
+pub(super) fn shown_name(title: &str) -> String {
+    let title = title.trim();
+    browser_tool(title)
+        .map(str::to_string)
+        .unwrap_or_else(|| title.to_string())
+}
+
+/// The browser's tool `title` names, written as agents write an MCP tool:
+/// `read_page`, `mcp__navi__read_page`, `navi__read_page`, `navi/read_page`,
+/// `navi: read_page` or `read_page (navi MCP Server)`.
+fn browser_tool(title: &str) -> Option<&'static str> {
+    let bare = title
+        .strip_suffix("(navi MCP Server)")
+        .or_else(|| title.strip_suffix("(navi)"))
+        .map(str::trim_end)
+        .unwrap_or(title);
+    let bare = ["mcp__navi__", "navi__", "navi/", "navi: ", "navi."]
+        .iter()
+        .find_map(|prefix| bare.strip_prefix(prefix))
+        .unwrap_or(bare);
+    crate::agent::tools::chat_tool(bare).map(|tool| tool.name)
+}
+
+/// The end of a tool's call, when `update` says it ended: done or failed,
+/// with the text of what it gave.
+fn tool_ended(id: &str, update: &Value) -> Option<Said> {
+    let failed = match update.get("status").and_then(Value::as_str)? {
+        "completed" => false,
+        "failed" => true,
+        _ => return None,
+    };
+    let mut text: Vec<String> = update
+        .get("content")
+        .and_then(Value::as_array)
+        .map(|content| {
+            content
+                .iter()
+                .filter_map(|item| match item.get("type")?.as_str()? {
+                    "content" => {
+                        let block = item.get("content")?;
+                        match block.get("type")?.as_str()? {
+                            "text" => block.get("text")?.as_str().map(str::to_string),
+                            "image" => Some("[a picture]".to_string()),
+                            _ => None,
+                        }
+                    }
+                    "diff" => item
+                        .get("path")
+                        .and_then(Value::as_str)
+                        .map(|path| format!("Changed {path}")),
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if text.is_empty()
+        && let Some(output) = update.get("rawOutput").filter(|output| !output.is_null())
+    {
+        text.push(match output.as_str() {
+            Some(output) => output.to_string(),
+            None => output.to_string(),
+        });
+    }
+    Some(Said::ToolAnswered {
+        id: id.to_string(),
+        failed,
+        text: text.join("\n"),
+    })
+}

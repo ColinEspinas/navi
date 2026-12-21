@@ -1,22 +1,23 @@
 //! The chat with Claude, beside the page: the conversation, and the field
 //! the user writes in, with the tabs that go with what they write.
 //!
-//! It reaches Claude one of two ways. With Claude Code, it keeps the
-//! program running while the conversation goes on: each message is written
-//! to it, and what it says is drawn as it comes; it acts in its own window
-//! through the browser's tools, by the `navi mcp` it starts, which the
-//! browser knows by the token given to it. With the user's API key, it
-//! sends the conversation to Anthropic itself and runs the tools in the
-//! browser (see [`super::api`]).
+//! It reaches a model one of two ways. With the user's coding agent
+//! (Claude Code, or another the user chose: see [`super::agents`]), it
+//! keeps the program running while the conversation goes on: each message
+//! is written to it, and what it says is drawn as it comes; it acts in its
+//! own window through the browser's tools, by the `navi mcp` it starts,
+//! which the browser knows by the token given to it. With the user's API
+//! key, it sends the conversation to Anthropic itself and runs the tools in
+//! the browser (see [`super::api`]).
 
 use super::{
+    agents::{self, AgentKind, Answer, Event, Heard, Question},
     api::{self, Conversation},
     api_http::{self, EngineTransport},
     api_key::ApiKeyStore,
-    claude_code::{self, Heard, Running},
     markdown::{self, Block, Inline, Mark},
     mention::{self, TabChoice},
-    stream::{self, Reader, Said},
+    stream::Said,
     transcript::{Asking, Part, SharedTab, Step, Transcript, Turn, TurnState},
 };
 use crate::{
@@ -48,7 +49,7 @@ use std::{
     time::Duration,
 };
 
-/// How long a turn the user stopped is waited for before Claude Code is
+/// How long a turn the user stopped is waited for before the agent is
 /// ended with it.
 const STOPPING_AT_MOST: Duration = Duration::from_secs(5);
 /// The most of a tool's answer shown under its step.
@@ -105,40 +106,48 @@ enum Offered {
     Prompt(SavedPrompt),
 }
 
-/// How the chat reaches Claude, and the helpers beside it.
+/// How the chat reaches a model, and the helpers beside it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Way {
-    ClaudeCode,
+    /// The user's coding agent.
+    Agent(AgentKind),
     ApiKey,
 }
 
-/// How Claude is reached: with the API key when the user chose it, or when
-/// there is no Claude Code; none when neither is there.
-pub fn way(with_key: bool, key_kept: bool, claude_code: bool) -> Option<Way> {
-    match (with_key, key_kept, claude_code) {
-        (true, true, _) | (false, true, false) => Some(Way::ApiKey),
-        (false, _, true) => Some(Way::ClaudeCode),
+/// How a model is reached: with the API key when the user chose it, or
+/// when no agent is installed; with `agent`, the installed one the user
+/// chose; none when neither is there.
+pub fn way(with_key: bool, key_kept: bool, agent: Option<AgentKind>) -> Option<Way> {
+    match (with_key, key_kept, agent) {
+        (true, true, _) | (false, true, None) => Some(Way::ApiKey),
+        (false, _, Some(agent)) => Some(Way::Agent(agent)),
         _ => None,
     }
 }
 
-/// Where the user's answer to a question goes: back to Claude Code by the
-/// browser's tools, or to the turn the chat runs itself.
+/// Where the user's answer to a question goes: back to the agent by the
+/// browser's tools, or by the agent's own protocol, or to the turn the chat
+/// runs itself.
 enum Reply {
-    ClaudeCode(sync_mpsc::Sender<Value>),
+    Tools(sync_mpsc::Sender<Value>),
+    Agent(Question),
     Api(oneshot::Sender<bool>),
 }
 
 impl Reply {
-    fn give(self, ask: &Ask, allowed: bool) {
+    /// Gives the answer where it goes by itself: an answer to the agent's
+    /// protocol is written by its session instead, which is given back.
+    fn give(self, ask: &Ask, allowed: bool) -> Option<Question> {
         match self {
-            Reply::ClaudeCode(reply) => {
+            Reply::Tools(reply) => {
                 let _ = reply.send(agent::answered(&ask.answer(allowed)));
             }
             Reply::Api(reply) => {
                 let _ = reply.send(allowed);
             }
+            Reply::Agent(question) => return Some(question),
         }
+        None
     }
 }
 
@@ -151,14 +160,10 @@ struct ApiSession {
     turn: Option<Task<()>>,
 }
 
-/// Claude Code, running for this chat.
+/// The user's coding agent, running for this chat.
 struct Session {
-    running: Running,
+    agent: agents::Session,
     token: String,
-    /// The MCP settings it was started with, removed when it ends.
-    config: PathBuf,
-    reader: Reader,
-    interrupts: u64,
     _hearing: Task<()>,
 }
 
@@ -178,9 +183,10 @@ pub struct Chat {
     offered: Vec<Offered>,
     highlighted: usize,
     here: Here,
-    /// Where Claude Code is, looked for when the chat opens and again
-    /// when it starts over.
-    claude_code: Option<PathBuf>,
+    /// The agent the user chose, as the settings name it, and where its
+    /// program is: looked for when the choice changes, and again when a
+    /// conversation starts.
+    agent: (Option<String>, Option<(AgentKind, Option<PathBuf>)>),
     /// The questions put to the user, waiting for their answer, by number.
     asks: HashMap<u64, (Ask, Reply)>,
     asked: u64,
@@ -217,7 +223,7 @@ impl Chat {
     ) -> Self {
         let composer = cx.new(|cx| {
             TextArea::new(window, cx)
-                .placeholder("Ask Claude. Type @ to add a tab.")
+                .placeholder("Ask anything. Type @ to add a tab.")
                 .most_lines(COMPOSER_LINES)
                 .submit_on_enter(true)
         });
@@ -240,7 +246,7 @@ impl Chat {
             offered: Vec::new(),
             highlighted: 0,
             here: Here::default(),
-            claude_code: claude_code::find(),
+            agent: (None, agents::chosen(None)),
             asks: HashMap::new(),
             asked: 0,
             sending: false,
@@ -270,13 +276,44 @@ impl Chat {
         self.sending || self.transcript.is_running()
     }
 
-    /// How the chat reaches Claude now: with the API key when the user
-    /// chose it, or when there is no Claude Code; none when neither is
+    /// The agent the user chose, or the first installed, and where it is.
+    fn agent(&self, cx: &App) -> Option<(AgentKind, Option<PathBuf>)> {
+        let choice = self.browser.read(cx).settings().chat_agent.clone();
+        if choice == self.agent.0 {
+            self.agent.1.clone()
+        } else {
+            agents::chosen(choice.as_deref())
+        }
+    }
+
+    /// Looks for the agent again.
+    fn find_agent(&mut self, cx: &App) {
+        let choice = self.browser.read(cx).settings().chat_agent.clone();
+        self.agent = (choice.clone(), agents::chosen(choice.as_deref()));
+    }
+
+    /// How the chat reaches a model now: with the API key when the user
+    /// chose it, or when no agent is installed; none when neither is
     /// there.
     fn way(&self, cx: &App) -> Option<Way> {
         let with_key = self.browser.read(cx).settings().chat_with_key;
         let kept = self.key_store(cx).is_kept();
-        way(with_key, kept, self.claude_code.is_some())
+        let installed = self
+            .agent(cx)
+            .and_then(|(kind, program)| program.map(|_| kind));
+        way(with_key, kept, installed)
+    }
+
+    /// What the header calls the one the user talks to.
+    fn talking_to(&self, cx: &App) -> &'static str {
+        if let Some(session) = &self.session {
+            return session.agent.kind().name();
+        }
+        match self.way(cx) {
+            Some(Way::Agent(kind)) => kind.name(),
+            Some(Way::ApiKey) => "Claude",
+            None => "Chat",
+        }
     }
 
     fn key_store(&self, cx: &App) -> ApiKeyStore {
@@ -447,33 +484,36 @@ impl Chat {
         if !self.transcript.is_running() {
             return;
         }
-        if self.claude_code.is_none() {
-            self.claude_code = claude_code::find();
+        if self.session.is_none() {
+            self.find_agent(cx);
         }
-        let way = if self.session.is_some() {
-            Some(Way::ClaudeCode)
+        let way = if let Some(session) = &self.session {
+            Some(Way::Agent(session.agent.kind()))
         } else if self.api.is_some() {
             Some(Way::ApiKey)
         } else {
             self.way(cx)
         };
         match way {
-            Some(Way::ClaudeCode) => self.deliver_to_claude_code(message, cx),
+            Some(Way::Agent(kind)) => self.deliver_to_agent(kind, message, cx),
             Some(Way::ApiKey) => self.deliver_to_api(message, cx),
             None => {
-                self.transcript.end(TurnState::Failed(
-                    "Install Claude Code or add an API key to start.".into(),
-                ));
+                let name = self
+                    .agent(cx)
+                    .map_or("a coding agent", |(kind, _)| kind.name());
+                self.transcript.end(TurnState::Failed(format!(
+                    "Install {name} or add an API key to start."
+                )));
                 cx.notify();
             }
         }
     }
 
-    /// Writes a message to Claude Code, starting it first if it isn't
+    /// Writes a message to the agent, starting it first if it isn't
     /// running.
-    fn deliver_to_claude_code(&mut self, message: &str, cx: &mut Context<Self>) {
+    fn deliver_to_agent(&mut self, kind: AgentKind, message: &str, cx: &mut Context<Self>) {
         if self.session.is_none()
-            && let Err(why) = self.start_session(cx)
+            && let Err(why) = self.start_session(kind, cx)
         {
             self.transcript.end(TurnState::Failed(why));
             cx.notify();
@@ -482,12 +522,13 @@ impl Chat {
         let Some(session) = self.session.as_mut() else {
             return;
         };
-        if let Err(error) = session.running.send(&stream::user_message(message)) {
-            log::error!("chat: Claude Code couldn't be written to: {error}");
+        if let Err(error) = session.agent.send(message) {
+            let name = session.agent.kind().name();
+            log::error!("chat: {name} couldn't be written to: {error}");
             self.end_session(cx);
-            self.transcript.end(TurnState::Failed(
-                "Claude Code stopped. Send your message again to start over.".into(),
-            ));
+            self.transcript.end(TurnState::Failed(format!(
+                "{name} stopped. Send your message again to start over."
+            )));
         }
         cx.notify();
     }
@@ -559,12 +600,11 @@ impl Chat {
         cx.notify();
     }
 
-    /// Starts Claude Code for this chat, its `navi mcp` known to the
+    /// Starts the agent for this chat, its `navi mcp` known to the
     /// browser.
-    fn start_session(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
-        self.claude_code = claude_code::find();
-        let Some(program) = self.claude_code.clone() else {
-            return Err("Claude Code isn't installed on this computer.".into());
+    fn start_session(&mut self, kind: AgentKind, cx: &mut Context<Self>) -> Result<(), String> {
+        let Some(program) = kind.find() else {
+            return Err(format!("{} isn't installed on this computer.", kind.name()));
         };
         let browser = self.browser.read(cx);
         let folder = browser
@@ -580,27 +620,21 @@ impl Chat {
         let mut bytes = [0u8; 32];
         getrandom::fill(&mut bytes).map_err(|error| error.to_string())?;
         let token: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-        // Each chat has its own, which holds no secret: the token goes to
-        // Claude Code by its environment.
-        let config_file = directory.join(format!("chat-mcp-{}.json", &token[..8]));
-        let config = claude_code::mcp_config(&navi, for_trying.then_some(directory.as_path()));
-        std::fs::write(&config_file, config.to_string())
-            .map_err(|error| format!("The chat's settings couldn't be written: {error}"))?;
-        let arguments = claude_code::arguments(&config_file, claude_code::model().as_deref());
-        let (running, mut heard) = match Running::start(&program, &folder, &arguments, &token) {
-            Ok(started) => started,
-            Err(error) => {
-                let _ = std::fs::remove_file(&config_file);
-                return Err(format!("Claude Code couldn't be started: {error}"));
-            }
+        let setup = agents::Setup {
+            navi,
+            trying_profile: for_trying.then(|| directory.clone()),
+            profile_folder: directory,
+            folder,
+            token: token.clone(),
         };
-        log::info!("chat: Claude Code started from {}", program.display());
+        let (running, mut heard) = agents::Session::start(&agents::System, kind, &program, &setup)?;
+        log::info!("chat: {} started from {}", kind.name(), program.display());
         let chat = cx.weak_entity();
         let asks: agent::Asks = Rc::new(move |ask, reply, cx: &mut App| {
             let chat = chat.clone();
             // Not while the browser is busy with the call that asks.
             cx.defer(move |cx| {
-                let _ = chat.update(cx, |chat, cx| chat.ask(ask, Reply::ClaudeCode(reply), cx));
+                let _ = chat.update(cx, |chat, cx| chat.ask(ask, Reply::Tools(reply), cx));
             });
         });
         let link = ChatLink {
@@ -618,22 +652,18 @@ impl Chat {
             }
         });
         self.session = Some(Session {
-            running,
+            agent: running,
             token,
-            config: config_file,
-            reader: Reader::default(),
-            interrupts: 0,
             _hearing: hearing,
         });
         Ok(())
     }
 
-    /// Ends Claude Code, and the browser's hold on its tools, or the
+    /// Ends the agent, and the browser's hold on its tools, or the
     /// conversation with the API.
     fn end_session(&mut self, cx: &mut App) {
         if let Some(mut session) = self.session.take() {
-            session.running.end();
-            let _ = std::fs::remove_file(&session.config);
+            session.agent.end();
             let token = session.token;
             self.browser
                 .update(cx, |browser, cx| browser.chat_ended(&token, cx));
@@ -641,7 +671,8 @@ impl Chat {
         if let Some(api) = self.api.take() {
             api_http::give_up(self.browser.read(cx).engine(), &api.current);
         }
-        // What waits on the user's answer is let go: refused.
+        // What waits on the user's answer is let go: refused. The agent
+        // asking by its protocol has ended.
         for (_, (ask, reply)) in self.asks.drain() {
             reply.give(&ask, false);
         }
@@ -654,7 +685,14 @@ impl Chat {
                 let Some(session) = self.session.as_mut() else {
                     return;
                 };
-                for said in session.reader.read(&line) {
+                for event in session.agent.heard(&line) {
+                    let said = match event {
+                        Event::Said(said) => said,
+                        Event::Asked(question, ask) => {
+                            self.ask(ask, Reply::Agent(question), cx);
+                            continue;
+                        }
+                    };
                     match &said {
                         Said::Started {
                             model,
@@ -676,26 +714,31 @@ impl Chat {
                         }
                         _ => {}
                     }
-                    self.transcript.hear(friendlier(said));
+                    self.transcript.hear(said);
                 }
             }
             Heard::Ended(errors) => {
+                let name = self
+                    .session
+                    .as_ref()
+                    .map_or("The agent", |session| session.agent.kind().name());
                 if !errors.is_empty() {
-                    log::warn!("chat: Claude Code ended: {errors}");
+                    log::warn!("chat: {name} ended: {errors}");
                 }
                 self.end_session(cx);
-                self.transcript.end(TurnState::Failed(
-                    "Claude Code stopped. Send a message to start a new conversation.".into(),
-                ));
+                self.transcript.end(TurnState::Failed(format!(
+                    "{name} stopped. Send a message to start a new conversation."
+                )));
             }
         }
         cx.notify();
     }
 
-    /// The user stops the turn under way: Claude Code is asked to stop it,
+    /// The user stops the turn under way: the agent is asked to stop it,
     /// and ended if it doesn't in a moment; the turn with the API is let
     /// go at once.
     fn stop(&mut self, cx: &mut Context<Self>) {
+        // The agent's own questions are cancelled with the turn.
         for (_, (ask, reply)) in self.asks.drain() {
             reply.give(&ask, false);
         }
@@ -711,15 +754,13 @@ impl Chat {
                 .borrow_mut()
                 .interrupted("The user stopped this before it ran.");
         } else if let Some(session) = self.session.as_mut() {
-            session.interrupts += 1;
-            let sent = session.running.send(&stream::interrupt(session.interrupts));
-            if sent.is_ok() {
+            if session.agent.interrupt().is_ok() {
                 self.stopping = true;
                 cx.spawn(async move |chat, cx| {
                     cx.background_executor().timer(STOPPING_AT_MOST).await;
                     let _ = chat.update(cx, |chat, cx| {
                         if chat.stopping {
-                            log::warn!("chat: Claude Code didn't stop the turn: ended");
+                            log::warn!("chat: the agent didn't stop the turn: ended");
                             chat.end_session(cx);
                             cx.notify();
                         }
@@ -733,7 +774,7 @@ impl Chat {
         cx.notify();
     }
 
-    /// Starts over: the conversation is let go, and Claude Code with it.
+    /// Starts over: the conversation is let go, and the agent with it.
     fn new_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.end_session(cx);
         self.transcript = Transcript::default();
@@ -759,13 +800,19 @@ impl Chat {
         cx.notify();
     }
 
-    fn answer(&mut self, number: u64, allowed: bool, cx: &mut Context<Self>) {
+    fn answer(&mut self, number: u64, answer: Answer, cx: &mut Context<Self>) {
         if let Some((ask, reply)) = self.asks.remove(&number) {
+            let allowed = answer != Answer::Deny;
             log::info!(
                 "chat: the user {} a question",
                 if allowed { "allowed" } else { "refused" }
             );
-            reply.give(&ask, allowed);
+            if let Some(question) = reply.give(&ask, allowed)
+                && let Some(session) = self.session.as_mut()
+                && let Err(error) = session.agent.answer(&question, answer)
+            {
+                log::warn!("chat: the answer couldn't be given: {error}");
+            }
             self.transcript.answer(number, allowed);
             cx.notify();
         }
@@ -817,23 +864,6 @@ impl api::Tools for InBrowser {
                     .await
             }
         }
-    }
-}
-
-/// What Claude Code said, in words for the user where it said them for a
-/// developer.
-fn friendlier(said: Said) -> Said {
-    match said {
-        Said::Ended {
-            failed: true,
-            text,
-            cost_usd,
-        } if text.contains("/login") || text.contains("API key") => Said::Ended {
-            failed: true,
-            text: "Claude Code isn't signed in. Run `claude` in a terminal once and sign in, then send your message again.".into(),
-            cost_usd,
-        },
-        said => said,
     }
 }
 
@@ -898,11 +928,11 @@ fn drawn(parts: &[Part]) -> Vec<Drawn<'_>> {
 }
 
 /// The title of what the chat shows while empty.
-fn title(text: &'static str) -> gpui::Div {
+fn title(text: impl Into<SharedString>) -> gpui::Div {
     div()
         .text_size(px(tokens::TEXT_MD))
         .font_weight(FontWeight::SEMIBOLD)
-        .child(text)
+        .child(text.into())
 }
 
 /// A line that is cut short with an ellipsis rather than wrapped.
@@ -1142,48 +1172,67 @@ impl Chat {
         let (question, detail) = match &asking.ask {
             Ask::Action(action) => (action.clone(), None),
             Ask::Permission { tool, input } => (
-                format!("Claude asks to use {tool}"),
-                Some(cut(&input.to_string(), 400)),
+                format!("{} asks to use {tool}", self.talking_to(cx)),
+                (!input.is_null()).then(|| cut(&input.to_string(), 400)),
             ),
         };
         let number = asking.number;
-        let footer = match asking.answer {
-            None => div()
-                .flex()
-                .justify_end()
-                .gap(px(6.))
-                .child(
-                    Button::new(ElementId::Name(format!("chat-deny-{number}").into()))
-                        .label("Deny")
-                        .variant(ButtonVariant::Ghost)
-                        .size(ButtonSize::Sm)
-                        .on_click(
-                            cx.listener(move |chat, _, _, cx| chat.answer(number, false, cx)),
-                        ),
-                )
-                .child(
-                    Button::new(ElementId::Name(format!("chat-allow-{number}").into()))
-                        .label("Allow")
-                        .variant(ButtonVariant::Accent)
-                        .size(ButtonSize::Sm)
-                        .on_click(cx.listener(move |chat, _, _, cx| chat.answer(number, true, cx))),
-                ),
-            Some(allowed) => div()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .text_size(px(tokens::TEXT_XS))
-                .text_color(if allowed { colors.green } else { colors.ink_2 })
-                .child(
-                    Icon::new(if allowed {
-                        IconName::CheckCircle
-                    } else {
-                        IconName::MinusCircle
+        // An agent asking by its own protocol may offer to stop asking.
+        let always = matches!(
+            self.asks.get(&number),
+            Some((_, Reply::Agent(question))) if question.offers_always()
+        );
+        let footer =
+            match asking.answer {
+                None => div()
+                    .flex()
+                    .justify_end()
+                    .gap(px(6.))
+                    .child(
+                        Button::new(ElementId::Name(format!("chat-deny-{number}").into()))
+                            .label("Deny")
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::Sm)
+                            .on_click(cx.listener(move |chat, _, _, cx| {
+                                chat.answer(number, Answer::Deny, cx)
+                            })),
+                    )
+                    .when(always, |row| {
+                        row.child(
+                            Button::new(ElementId::Name(format!("chat-always-{number}").into()))
+                                .label("Always allow")
+                                .variant(ButtonVariant::Secondary)
+                                .size(ButtonSize::Sm)
+                                .on_click(cx.listener(move |chat, _, _, cx| {
+                                    chat.answer(number, Answer::AlwaysAllow, cx)
+                                })),
+                        )
                     })
-                    .size(px(13.)),
-                )
-                .child(if allowed { "Allowed" } else { "Denied" }),
-        };
+                    .child(
+                        Button::new(ElementId::Name(format!("chat-allow-{number}").into()))
+                            .label("Allow")
+                            .variant(ButtonVariant::Accent)
+                            .size(ButtonSize::Sm)
+                            .on_click(cx.listener(move |chat, _, _, cx| {
+                                chat.answer(number, Answer::Allow, cx)
+                            })),
+                    ),
+                Some(allowed) => div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .text_size(px(tokens::TEXT_XS))
+                    .text_color(if allowed { colors.green } else { colors.ink_2 })
+                    .child(
+                        Icon::new(if allowed {
+                            IconName::CheckCircle
+                        } else {
+                            IconName::MinusCircle
+                        })
+                        .size(px(13.)),
+                    )
+                    .child(if allowed { "Allowed" } else { "Denied" }),
+            };
         div()
             .flex()
             .flex_col()
@@ -1387,38 +1436,40 @@ impl Chat {
             .into_any_element()
     }
 
-    /// What says how to set the chat up: Claude Code, or an API key.
+    /// What says how to set the chat up: the agent the user chose, or
+    /// Claude Code when they chose none, or an API key.
     fn install(&self, cx: &Context<Self>) -> AnyElement {
         let colors = cx.theme().colors();
         let with_key = self.browser.read(cx).settings().chat_with_key;
+        let kind = self
+            .agent(cx)
+            .map_or(AgentKind::ClaudeCode, |(kind, _)| kind);
         let (heading, text) = if with_key {
             (
-                "Add your API key",
-                "You chose to chat with an Anthropic API key. Save it in Settings, under Claude and AI tools.",
+                "Add your API key".to_string(),
+                "You chose to chat with an Anthropic API key. Save it in Settings, under Claude and AI tools.".to_string(),
             )
         } else {
             (
-                "Set up the chat",
-                "Install Claude Code and run claude in a terminal once to sign in: the chat uses your Claude plan. \
-                 Or add an Anthropic API key in Settings.",
+                format!("Set up {}", kind.name()),
+                format!(
+                    "{} The chat uses your own plan. Or choose another agent, or add an Anthropic API key, in Settings.",
+                    kind.setup_steps()
+                ),
             )
         };
         let settings = Button::new("chat-use-key")
-            .label(if with_key {
-                "Open settings"
-            } else {
-                "Use an API key"
-            })
-            .icon(IconName::Lock)
+            .label("Open settings")
+            .icon(IconName::Gear)
             .size(ButtonSize::Sm)
             .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::ShowSettings)));
         let install = (!with_key).then(|| {
             Button::new("chat-install")
-                .label("Install Claude Code")
+                .label(format!("Install {}", kind.name()))
                 .icon(IconName::ArrowSquareOut)
                 .size(ButtonSize::Sm)
-                .on_click(cx.listener(|_, _, _, cx| {
-                    cx.emit(ChatEvent::Open(claude_code::INSTALL_URL.into()))
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.emit(ChatEvent::Open(kind.install_url().into()))
                 }))
         });
         div()
@@ -1478,7 +1529,10 @@ impl Chat {
             .flex_col()
             .gap(px(tokens::SPACE_3))
             .pt(px(tokens::SPACE_6))
-            .child(title("Ask about your tabs, or have Claude act in them"))
+            .child(title(format!(
+                "Ask about your tabs, or have {} act in them",
+                self.talking_to(cx)
+            )))
             .children(suggestions)
             .child(
                 div()
@@ -1700,7 +1754,7 @@ impl Render for Chat {
                 div()
                     .flex_1()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("Claude"),
+                    .child(self.talking_to(cx)),
             )
             .child(
                 Button::new("chat-new")

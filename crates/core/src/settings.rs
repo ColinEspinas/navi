@@ -139,6 +139,9 @@ pub struct Settings {
     /// Whether pages in other languages offer to be translated, and what the
     /// user said about each language on each site.
     pub translation: TranslationSettings,
+    /// The coding agent the chat runs, by its id (`claude-code`, `gemini`,
+    /// `cursor`, `opencode`, `codex`): the first installed when none.
+    pub chat_agent: Option<String>,
     /// Whether the chat uses the user's API key, kept by the system, even
     /// where Claude Code is installed. Without Claude Code it uses the key
     /// either way.
@@ -211,6 +214,7 @@ impl Default for Settings {
             ai_clients: BTreeSet::new(),
             reader: ReaderLook::default(),
             translation: TranslationSettings::default(),
+            chat_agent: None,
             chat_with_key: false,
             chat_model: None,
             chat_prompts: Vec::new(),

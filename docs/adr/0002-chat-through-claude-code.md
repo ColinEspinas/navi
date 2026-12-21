@@ -1,5 +1,9 @@
 # The chat with Claude runs on the user's own Claude Code
 
+Since [ADR 0007](0007-chat-with-any-coding-agent.md), Claude Code is one
+of the coding agents the chat can run, the one it picks first. What
+follows still holds for it.
+
 The browser has a chat with Claude in a panel beside the page (Ctrl+E,
 Cmd+E on a Mac). It answers questions about the user's tabs, acts in them
 and writes mods. The browser does not talk to a model itself. It starts the

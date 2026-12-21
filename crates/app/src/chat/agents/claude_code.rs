@@ -1,21 +1,21 @@
 //! Claude Code, the user's own program, run headless for the chat: found
 //! where its installers put it, started with the browser's tools and no
 //! others, spoken to on its standard input and heard on its output, a line
-//! of JSON each way (see [`super::stream`]).
+//! of JSON each way in its own stream-JSON (see [`stream`]). It is the one
+//! agent the chat does not reach through the Agent Client Protocol: see
+//! docs/adr/0007-chat-with-any-coding-agent.md.
 //!
 //! It runs under the user's own sign-in, so the chat uses their Claude
 //! plan and no key is kept here. It keeps nothing of the conversation on
 //! disk (`--no-session-persistence`): a follow-up goes to the same running
 //! program, and a new chat starts another.
 
-use futures::channel::mpsc;
+use super::{Answer, Event, Launch, Protocol, Question, Reading, Setup};
+use crate::chat::stream::{self, Reader, Said};
 use serde_json::{Value, json};
 use std::{
     ffi::OsString,
-    io::{self, BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
-    process::{Child, ChildStdin, Command, Stdio},
-    sync::{Arc, Mutex},
 };
 
 /// Where the user learns to install Claude Code.
@@ -28,10 +28,6 @@ const MODEL_VARIABLE: &str = "NAVI_CHAT_MODEL";
 /// The name of the browser's MCP server for Claude Code: its tools are
 /// `mcp__navi__…`.
 const SERVER: &str = "navi";
-
-/// The most of what Claude Code wrote on its error output that is kept,
-/// in bytes, to say why it ended.
-const ERRORS_KEPT: usize = 4096;
 
 /// What the chat tells Claude of itself and of the browser.
 pub const SYSTEM_PROMPT: &str = "You are Claude, in a chat panel inside Navi, the user's web browser. \
@@ -58,24 +54,17 @@ pub fn find() -> Option<PathBuf> {
     } else {
         &["claude"]
     };
-    let home =
-        std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
-    // Not waited for: the chat looks from the window. Before the shell
-    // answered, the PATH has the folders of Homebrew already.
-    let mut folders: Vec<PathBuf> = std::env::split_paths(&crate::user_path::path_now()).collect();
-    if let Some(home) = &home {
-        folders.push(home.join(".local").join("bin"));
-        folders.push(home.join(".claude").join("local"));
+    let mut also = Vec::new();
+    if let Some(home) = super::process::home() {
+        also.push(home.join(".local").join("bin"));
+        also.push(home.join(".claude").join("local"));
     }
     if cfg!(windows)
         && let Some(app_data) = std::env::var_os("APPDATA")
     {
-        folders.push(PathBuf::from(app_data).join("npm"));
+        also.push(PathBuf::from(app_data).join("npm"));
     }
-    folders
-        .iter()
-        .flat_map(|folder| names.iter().map(move |name| folder.join(name)))
-        .find(|program| program.is_file())
+    super::process::find_program(names, &also)
 }
 
 /// The model the chat asks for, when one is named for it.
@@ -142,108 +131,86 @@ pub fn arguments(config: &Path, model: Option<&str>) -> Vec<OsString> {
     arguments
 }
 
-/// What the program running the chat says, heard on its own threads.
-#[derive(Debug)]
-pub enum Heard {
-    /// A line of its standard output.
-    Line(String),
-    /// It ended, and wrote this on its error output.
-    Ended(String),
+/// Claude Code spoken to in its own stream-JSON (see [`stream`]): the
+/// user's message is a line, Stop is its `interrupt` control request, and
+/// the questions it asks come through the browser's MCP tools, not this
+/// way.
+#[derive(Default)]
+pub struct StreamJson {
+    reader: Reader,
+    interrupts: u64,
 }
 
-/// Claude Code, running the chat.
-pub struct Running {
-    child: Child,
-    input: ChildStdin,
-}
+impl Protocol for StreamJson {
+    fn open(&mut self) -> Vec<String> {
+        Vec::new()
+    }
 
-impl Running {
-    /// Starts `program` in `folder` with `arguments`, its `navi mcp` known
-    /// to the browser by `token`: what it says is heard on the receiver.
-    pub fn start(
-        program: &Path,
-        folder: &Path,
-        arguments: &[OsString],
-        token: &str,
-    ) -> io::Result<(Self, mpsc::UnboundedReceiver<Heard>)> {
-        let mut command = Command::new(program);
-        command
-            .args(arguments)
-            .current_dir(folder)
-            // Given to the `navi mcp` it starts, which says it in its hello.
-            .env(crate::agent::CHAT_TOKEN, token)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        // Claude Code installed through npm is a script that `node` runs.
-        crate::user_path::give(&mut command, &crate::user_path::path_now());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt as _;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            command.creation_flags(CREATE_NO_WINDOW);
+    fn prompt(&mut self, message: &str) -> Vec<String> {
+        vec![stream::user_message(message)]
+    }
+
+    fn interrupt(&mut self) -> Vec<String> {
+        self.interrupts += 1;
+        vec![stream::interrupt(self.interrupts)]
+    }
+
+    fn read(&mut self, line: &str) -> Reading {
+        Reading {
+            events: self
+                .reader
+                .read(line)
+                .into_iter()
+                .map(|said| Event::Said(friendlier(said)))
+                .collect(),
+            replies: Vec::new(),
         }
-        let mut child = command.spawn()?;
-        let input = child.stdin.take().ok_or(io::ErrorKind::BrokenPipe)?;
-        let output = child.stdout.take().ok_or(io::ErrorKind::BrokenPipe)?;
-        let errors = child.stderr.take().ok_or(io::ErrorKind::BrokenPipe)?;
-        let (heard, hearing) = mpsc::unbounded();
-        let written = Arc::new(Mutex::new(Vec::new()));
-        let errors = {
-            let written = written.clone();
-            std::thread::Builder::new()
-                .name("chat-errors".into())
-                .spawn(move || {
-                    let mut errors = errors;
-                    let mut chunk = [0u8; 1024];
-                    while let Ok(read) = errors.read(&mut chunk) {
-                        if read == 0 {
-                            break;
-                        }
-                        let mut written = written.lock().unwrap_or_else(|e| e.into_inner());
-                        written.extend_from_slice(&chunk[..read]);
-                        let over = written.len().saturating_sub(ERRORS_KEPT);
-                        written.drain(..over);
-                    }
-                })?
-        };
-        std::thread::Builder::new()
-            .name("chat-output".into())
-            .spawn(move || {
-                for line in BufReader::new(output).lines() {
-                    let Ok(line) = line else { break };
-                    if heard.unbounded_send(Heard::Line(line)).is_err() {
-                        return;
-                    }
-                }
-                let _ = errors.join();
-                let written = written.lock().unwrap_or_else(|e| e.into_inner());
-                let _ = heard.unbounded_send(Heard::Ended(
-                    String::from_utf8_lossy(&written).trim().to_string(),
-                ));
-            })?;
-        Ok((Self { child, input }, hearing))
     }
 
-    /// Writes a line to the program.
-    pub fn send(&mut self, line: &str) -> io::Result<()> {
-        self.input.write_all(line.as_bytes())?;
-        self.input.write_all(b"\n")?;
-        self.input.flush()
-    }
-
-    /// Ends the program, and with it the `navi mcp` it started, which reads
-    /// nothing more.
-    pub fn end(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+    fn answer(&mut self, _: &Question, _: Answer) -> Vec<String> {
+        Vec::new()
     }
 }
 
-impl Drop for Running {
-    fn drop(&mut self) {
-        self.end();
+/// What Claude Code said, in words for the user where it said them for a
+/// developer.
+fn friendlier(said: Said) -> Said {
+    match said {
+        Said::Ended {
+            failed: true,
+            text,
+            cost_usd,
+        } if text.contains("/login") || text.contains("API key") => Said::Ended {
+            failed: true,
+            text: "Claude Code isn't signed in. Run `claude` in a terminal once and sign in, then send your message again.".into(),
+            cost_usd,
+        },
+        said => said,
     }
+}
+
+/// How Claude Code is run for a chat: its MCP settings written to a file
+/// of the profile's, which holds no secret, removed when it ends; the
+/// token in its environment.
+pub fn launch(program: &Path, setup: &Setup) -> Result<Launch, String> {
+    // Each chat has its own: the token goes to Claude Code by its
+    // environment.
+    let config_file = setup
+        .profile_folder
+        .join(format!("chat-mcp-{}.json", setup.token_tag()));
+    let config = mcp_config(&setup.navi, setup.trying_profile.as_deref());
+    std::fs::write(&config_file, config.to_string())
+        .map_err(|error| format!("The chat's settings couldn't be written: {error}"))?;
+    Ok(Launch {
+        program: program.to_path_buf(),
+        arguments: arguments(&config_file, model().as_deref()),
+        environment: vec![(
+            crate::agent::CHAT_TOKEN.to_string(),
+            setup.token.clone().into(),
+        )],
+        folder: setup.folder.clone(),
+        made: vec![config_file],
+    })
 }
 
 #[cfg(test)]
