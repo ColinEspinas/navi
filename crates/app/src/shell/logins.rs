@@ -16,26 +16,62 @@
 //! that may have one (those on this device without a key of codes are left
 //! out), and is filled with the code of the one chosen, asked of its
 //! manager as it is filled.
+//!
+//! A field for a new password is offered a strong one, made for what the
+//! site asks. It is kept on this device before it is written in the page,
+//! and as the user changes it there: a sign-up that fails does not lose
+//! it. Once the site took it, the prompt offers to save it with its name,
+//! and it is let go from where it was kept. It is not offered where nothing
+//! may be kept: in a private tab, or on a site never saved on.
+//!
+//! A site may ask the name first and the password on another page. The name
+//! given is remembered for a few minutes, for the password sent to the same
+//! site without one, as Chrome does.
 
 use super::{Shell, pages};
 use crate::{
     login_list::{self, LoginList, Row},
     password_prompt::{self, Answer},
     passwords::{self, Offer},
+    sign_in_prompt::SignInPrompt,
 };
 use browser_core::{
     BuiltIn, TabId,
-    passwords::{LoginOrigin, Secret, manager::ManagerId},
+    passwords::{
+        LoginOrigin, Secret,
+        generator::strong_password,
+        manager::{Entry, ManagerId},
+        origin::Match,
+        password_rules::PasswordRules,
+    },
 };
-use engine::{Credentials, KeyPress, LoginField, LoginFrame, PageEvent, Rect};
+use engine::{Credentials, KeyPress, LoginField, LoginFrame, NewPasswordAsks, PageEvent, Rect};
+use fndn::TextField;
 use fndn::layer::layer;
 use fndn::motion::{self, Timing};
-use gpui::{AnyElement, App, Context, IntoElement as _, ParentElement as _, Window, anchored, px};
-use std::{rc::Rc, time::Duration};
+use gpui::{
+    AnyElement, App, AppContext as _, Context, Entity, Focusable as _, IntoElement as _,
+    ParentElement as _, Window, anchored, px,
+};
+use std::{
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 /// How long the list waits, once the page said its field was left, before
 /// it goes: a press in the list leaves the field too, and comes first.
 const LEAVE_DELAY: Duration = Duration::from_millis(250);
+
+/// How long the strong password in a field stays unchanged before it is kept
+/// again, as the user edits it.
+const EDIT_DELAY: Duration = Duration::from_millis(300);
+
+/// A strong password edited to fewer characters than this is being erased.
+const SHORTEST_KEPT: usize = 6;
+
+/// How long the name given on a first page is the one of a password sent
+/// without a name after it: Chrome's own figure.
+const NAME_KEPT: Duration = Duration::from_secs(5 * 60);
 
 /// What the window knows of logins.
 #[derive(Default)]
@@ -58,10 +94,50 @@ pub(super) struct Logins {
     /// The password prompt last shown and the tab it was over, kept while
     /// it leaves.
     prompt_last: Option<(TabId, password_prompt::Offered)>,
+    /// Its fields.
+    fields_last: Option<password_prompt::Fields>,
     /// The prompt is in its place: the page leaves the pointer to it.
     prompt_settled: bool,
     /// The keys the open list takes from the page, as last asked.
     keys_held: Vec<KeyPress>,
+    /// The keys are in the password prompt in view, not in the page.
+    prompt_keys: bool,
+    /// The strong passwords written in the forms of pages, those of a form
+    /// that failed too, until one is saved.
+    strong: Vec<Strong>,
+    /// The names given on a first page, the last of each tab.
+    names: Vec<GivenName>,
+    /// What the user gave servers that asked them to sign in, until it is
+    /// known to be taken.
+    given: Vec<Given>,
+}
+
+/// A strong password written in a form.
+struct Strong {
+    tab: TabId,
+    origin: LoginOrigin,
+    /// The draft it is kept as.
+    draft: String,
+    /// Its document is still there, and holds it. Once another came, it was
+    /// sent, and may be the one the site took: it is offered again as a
+    /// draft, and the next one made does not take its place.
+    in_page: bool,
+    /// Counts its changes: only the last is kept again.
+    changes: u64,
+}
+
+struct GivenName {
+    tab: TabId,
+    origin: LoginOrigin,
+    name: String,
+    at: Instant,
+}
+
+/// The name and password given to a server that asked for them.
+struct Given {
+    tab: TabId,
+    origin: LoginOrigin,
+    login: Credentials,
 }
 
 struct SaveOffer {
@@ -73,6 +149,9 @@ struct SaveOffer {
     /// To save in one of the managers, or to update the login one has
     /// under the same name.
     offer: Offer,
+    /// The draft the password was kept as, when the browser made it.
+    draft: Option<String>,
+    fields: password_prompt::Fields,
 }
 
 #[derive(Clone)]
@@ -80,10 +159,38 @@ struct Field {
     tab: TabId,
     at: LoginFrame,
     origin: LoginOrigin,
-    /// What it asks for: a one-time code, or a name or password.
-    kind: LoginField,
+    kind: Asked,
     /// Where it is in its page, in the units of the page's place.
     bounds: Rect,
+}
+
+/// What the field the user is in asks for.
+#[derive(Clone)]
+enum Asked {
+    /// A name or a password the user has, or a one-time code.
+    Kept(LoginField),
+    /// A new password.
+    New {
+        /// What the site takes.
+        rules: PasswordRules,
+        /// The name in the form.
+        username: String,
+        /// The strong one offered, or the one the field holds.
+        password: Secret,
+        held: bool,
+    },
+}
+
+impl Asked {
+    fn is_code(&self) -> bool {
+        matches!(self, Asked::Kept(LoginField::OneTimeCode))
+    }
+}
+
+/// Whether `one` and `other` are of one site: a name given to the first may
+/// be who signs in to the second.
+fn same_site(one: &LoginOrigin, other: &LoginOrigin) -> bool {
+    one.matching(other) != Match::None
 }
 
 impl Shell {
@@ -99,10 +206,44 @@ impl Shell {
     ) -> bool {
         match event {
             PageEvent::LoginFieldEntered { at, field, bounds } => {
-                self.login_field_entered(tab, at, *field, *bounds, cx);
+                self.login_field_entered(tab, at, Asked::Kept(*field), *bounds, cx);
+            }
+            PageEvent::NewPasswordFieldEntered { at, asks, bounds } => {
+                self.new_password_asked(tab, private, at, asks, *bounds, cx);
+            }
+            PageEvent::StrongPasswordHeld { at, login, bounds } => {
+                self.strong_password_held(tab, at, login, *bounds, window, cx);
+            }
+            PageEvent::UsernameGiven { at, name } => {
+                if let Some(origin) = LoginOrigin::of(&at.origin) {
+                    self.name_given(tab, origin, name.clone());
+                }
             }
             PageEvent::LoginFieldLeft => self.login_field_left(tab, window, cx),
-            PageEvent::SignedIn { at, login } => self.signed_in(tab, private, at, login, cx),
+            PageEvent::SignedIn { at, login, current } => {
+                if let Some(origin) = LoginOrigin::of(&at.origin)
+                    && self.may_keep(private, &origin, cx)
+                {
+                    self.signed_in(tab, origin, login, current.as_ref(), window, cx);
+                }
+            }
+            // The page is there, and the server did not ask again: it took
+            // what it was given.
+            PageEvent::Load { loading: false, .. } => {
+                self.given_was_taken(tab, private, window, cx);
+                return false;
+            }
+            PageEvent::NewDocument => {
+                let of_tab = |strong: &&mut Strong| strong.tab == tab;
+                for strong in self.logins.strong.iter_mut().filter(of_tab) {
+                    strong.in_page = false;
+                }
+                return false;
+            }
+            PageEvent::LoadFailed { .. } => {
+                self.logins.given.retain(|given| given.tab != tab);
+                return false;
+            }
             // The page went to another document: its fields went with it.
             PageEvent::Url(_) => {
                 if self
@@ -125,7 +266,7 @@ impl Shell {
         &mut self,
         tab: TabId,
         at: &LoginFrame,
-        field: LoginField,
+        kind: Asked,
         bounds: Rect,
         cx: &mut Context<Self>,
     ) {
@@ -136,19 +277,165 @@ impl Shell {
         // as they come.
         let passwords = self.browser.read(cx).passwords().clone();
         passwords.update(cx, |passwords, cx| passwords.wake(cx));
-        log::debug!("the user went into a {field:?} field of {origin}");
         self.logins.list_open = true;
         self.logins.field = Some(Field {
             tab,
             at: at.clone(),
             origin,
-            kind: field,
+            kind,
             bounds,
         });
         self.logins.highlighted = None;
         self.logins.list_pressed = false;
         self.logins.leaves += 1;
         cx.notify();
+    }
+
+    /// Whether a password of a page at `origin` may be kept.
+    fn may_keep(&self, private: bool, origin: &LoginOrigin, cx: &App) -> bool {
+        let settings = self.browser.read(cx).settings();
+        !private && settings.offer_saving_passwords && !settings.never_saves_on(origin)
+    }
+
+    /// The user went into an empty field for a new password: a strong one is
+    /// made for it. The one offered there before is offered again.
+    fn new_password_asked(
+        &mut self,
+        tab: TabId,
+        private: bool,
+        at: &LoginFrame,
+        asks: &NewPasswordAsks,
+        bounds: Rect,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(origin) = LoginOrigin::of(&at.origin) else {
+            return;
+        };
+        if !self.may_keep(private, &origin, cx) {
+            return;
+        }
+        let rules = PasswordRules::of_field(
+            origin.host(),
+            &asks.rules,
+            &asks.pattern,
+            asks.min_length,
+            asks.max_length,
+        );
+        let before = match &self.logins.field {
+            Some(field) if field.tab == tab && field.at == *at => match &field.kind {
+                Asked::New {
+                    rules: had,
+                    password,
+                    held: false,
+                    ..
+                } if *had == rules => Some(password.clone()),
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some(password) = before.or_else(|| strong_password(&rules)) else {
+            return;
+        };
+        let username = match asks.username.trim() {
+            "" => self.name_for(tab, &origin).unwrap_or_default(),
+            name => name.to_string(),
+        };
+        let kind = Asked::New {
+            rules,
+            username,
+            password,
+            held: false,
+        };
+        self.login_field_entered(tab, at, kind, bounds, cx);
+    }
+
+    /// The user is in the field that holds the strong password, or changed
+    /// it there: the list shows what it is now, and it is kept so.
+    fn strong_password_held(
+        &mut self,
+        tab: TabId,
+        at: &LoginFrame,
+        login: &Credentials,
+        bounds: Rect,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(origin) = LoginOrigin::of(&at.origin) else {
+            return;
+        };
+        let rules = match &self.logins.field {
+            Some(Field {
+                tab: of,
+                kind: Asked::New { rules, .. },
+                ..
+            }) if *of == tab => rules.clone(),
+            _ => PasswordRules::default(),
+        };
+        let password = Secret::new(login.password.as_str());
+        let kind = Asked::New {
+            rules,
+            username: login.name.clone(),
+            password: password.clone(),
+            held: true,
+        };
+        self.login_field_entered(tab, at, kind, bounds, cx);
+        let strong = self
+            .logins
+            .strong
+            .iter_mut()
+            .find(|strong| strong.tab == tab && strong.origin == origin && strong.in_page);
+        let Some(strong) = strong else {
+            return;
+        };
+        strong.changes += 1;
+        // The user is erasing it: what is left on the way is no password,
+        // and the last that was one stays kept.
+        if login.password.len() < SHORTEST_KEPT {
+            return;
+        }
+        let (draft, change) = (strong.draft.clone(), strong.changes);
+        let username = login.name.clone();
+        let passwords = self.browser.read(cx).passwords().clone();
+        cx.spawn_in(window, async move |shell, cx| {
+            cx.background_executor().timer(EDIT_DELAY).await;
+            let is_last = shell.update(cx, |shell, _| {
+                let mut strong = shell.logins.strong.iter();
+                strong.any(|strong| strong.draft == draft && strong.changes == change)
+            });
+            if !matches!(is_last, Ok(true)) {
+                return;
+            }
+            let keeping = passwords.update(cx, |passwords, cx| {
+                passwords.keep_draft(Some(draft), &origin, &username, password, cx)
+            });
+            if let Err(problem) = keeping.await {
+                log::warn!("a changed strong password was not kept: {problem}");
+            }
+        })
+        .detach();
+    }
+
+    fn name_given(&mut self, tab: TabId, origin: LoginOrigin, name: String) {
+        self.logins.names.retain(|given| given.tab != tab);
+        self.logins.names.push(GivenName {
+            tab,
+            origin,
+            name,
+            at: Instant::now(),
+        });
+    }
+
+    /// The name given a step before a form of `origin` that has none.
+    fn name_for(&self, tab: TabId, origin: &LoginOrigin) -> Option<String> {
+        self.logins
+            .names
+            .iter()
+            .find(|given| {
+                given.tab == tab
+                    && given.at.elapsed() < NAME_KEPT
+                    && same_site(&given.origin, origin)
+            })
+            .map(|given| given.name.clone())
     }
 
     fn login_field_left(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
@@ -183,37 +470,49 @@ impl Shell {
         }
     }
 
+    /// A site at `origin`, whose logins may be kept, took `login`, in place
+    /// of `current` when the user changed their password.
     fn signed_in(
         &mut self,
         tab: TabId,
-        private: bool,
-        at: &LoginFrame,
+        origin: LoginOrigin,
         login: &Credentials,
+        current: Option<&Credentials>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Nothing of a private tab is kept.
-        let settings = self.browser.read(cx).settings();
-        if private || !settings.offer_saving_passwords {
-            return;
-        }
-        let Some(origin) = LoginOrigin::of(&at.origin) else {
-            return;
-        };
-        if settings.never_saves_on(&origin) {
-            return;
-        }
         let password = Secret::new(login.password.as_str());
         let passwords = self.browser.read(cx).passwords().clone();
+        let username = match login.name.as_str() {
+            "" => self.name_for(tab, &origin).unwrap_or_default(),
+            name => name.to_string(),
+        };
+        let current = current.map(|login| Secret::new(login.password.as_str()));
         let offer = passwords.update(cx, |passwords, cx| {
-            passwords.offer(&origin, &login.name, password.clone(), cx)
+            passwords.offer(&origin, &username, password.clone(), current, cx)
         });
-        let username = login.name.clone();
-        cx.spawn(async move |shell, cx| {
+        let draft = passwords.read(cx).draft_with(&origin, &password);
+        cx.spawn_in(window, async move |shell, cx| {
             let offer = offer.await;
+            // The site took it, for this name: it is kept so, in case the
+            // user does not save it now, or a manager could not be asked.
+            let name = match &offer {
+                Offer::Update(entry) => &entry.username,
+                _ => &username,
+            };
+            if let (Some(draft), false) = (draft.clone(), name.is_empty()) {
+                let keeping = passwords.update(cx, |passwords, cx| {
+                    passwords.keep_draft(Some(draft), &origin, name, password.clone(), cx)
+                });
+                if let Err(problem) = keeping.await {
+                    log::warn!("the name of a strong password was not kept: {problem}");
+                }
+            }
             if offer == Offer::Nothing {
                 return;
             }
-            let _ = shell.update(cx, |shell, cx| {
+            let _ = shell.update_in(cx, |shell, window, cx| {
+                let fields = prompt_fields(&username, &password, window, cx);
                 shell.logins.offers_made += 1;
                 shell.logins.offers.retain(|offer| offer.tab != tab);
                 shell.logins.offers.push(SaveOffer {
@@ -223,7 +522,10 @@ impl Shell {
                     username,
                     password,
                     offer,
+                    draft,
+                    fields,
                 });
+                shell.logins.prompt_keys = false;
                 cx.notify();
             });
         })
@@ -252,10 +554,14 @@ impl Shell {
         Some(password_prompt::Offered {
             number: offer.number,
             site: offer.origin.site().into(),
-            username: offer.username.clone().into(),
+            username: match &offer.offer {
+                Offer::Update(entry) => entry.username.clone().into(),
+                _ => offer.username.clone().into(),
+            },
             to,
             chosen,
             update,
+            strong: offer.draft.is_some(),
         })
     }
 
@@ -275,6 +581,13 @@ impl Shell {
             return;
         };
         let offer = self.logins.offers.remove(at);
+        self.logins.prompt_keys = false;
+        // As the user left them in the prompt.
+        let username = offer.fields.username.read(cx).text().trim().to_string();
+        let password = match offer.fields.password.read(cx).text() {
+            "" => offer.password.clone(),
+            password => Secret::new(password),
+        };
         self.pages
             .set_overlay(pages::Over::PasswordPrompt, None, 1.);
         let to = match answer {
@@ -297,19 +610,41 @@ impl Shell {
         }
         let passwords = self.browser.read(cx).passwords().clone();
         let saving = passwords.update(cx, |passwords, cx| match &offer.offer {
-            Offer::Update(entry) => passwords.update(entry, offer.password.clone(), cx),
-            _ => passwords.save(
-                to,
-                &offer.origin,
-                &offer.username,
-                offer.password.clone(),
-                cx,
-            ),
+            Offer::Update(entry) => passwords.update(entry, password, cx),
+            _ => passwords.save(to, &offer.origin, &username, password, cx),
         });
         let tab = offer.tab;
+        // Those tried in the same tab before the one the site took are over
+        // with it, when they were for the same name, or for none: one that
+        // was taken has its name.
+        let mut drafts: Vec<String> = offer.draft.iter().cloned().collect();
+        if offer.draft.is_some() {
+            let name = match &offer.offer {
+                Offer::Update(entry) => &entry.username,
+                _ => &username,
+            };
+            let kept = passwords.read(cx).drafts(&offer.origin);
+            let tried = |strong: &&Strong| strong.tab == tab && strong.origin == offer.origin;
+            for strong in self.logins.strong.iter().filter(tried) {
+                let same_name = kept.iter().any(|draft| {
+                    draft.id == strong.draft
+                        && (draft.username.is_empty() || draft.username == *name)
+                });
+                if same_name && !drafts.contains(&strong.draft) {
+                    drafts.push(strong.draft.clone());
+                }
+            }
+            let strong = &mut self.logins.strong;
+            strong.retain(|strong| !drafts.contains(&strong.draft));
+        }
         cx.spawn(async move |shell, cx| {
             let said = match saving.await {
                 Ok(()) => {
+                    passwords.update(cx, |passwords, cx| {
+                        for draft in drafts {
+                            passwords.forget_draft(draft, cx);
+                        }
+                    });
                     log::info!("a login was saved in {} for {}", to.name(), offer.origin);
                     match to {
                         ManagerId::Local => "Saved on this device".to_string(),
@@ -333,6 +668,10 @@ impl Shell {
         self.logins
             .offers
             .retain(|offer| session.tab(offer.tab).is_some_and(|tab| tab.has_page()));
+        let is_there = |tab: TabId| session.tab(tab).is_some_and(|tab| tab.has_page());
+        self.logins.strong.retain(|strong| is_there(strong.tab));
+        self.logins.names.retain(|given| is_there(given.tab));
+        self.logins.given.retain(|given| is_there(given.tab));
         if self
             .logins
             .field
@@ -353,20 +692,55 @@ impl Shell {
 
     /// The rows of the list under the field the user was last in: the
     /// logins the managers have for its origin, then the rest of its site,
-    /// then a row for each manager that is locked.
+    /// then a row for each manager that is locked. Under a field for a new
+    /// password, a strong one, and those made there before and never saved.
     fn rows(&self, cx: &App) -> Vec<Row> {
         let Some(field) = &self.logins.field else {
             return Vec::new();
         };
         let passwords = self.browser.read(cx).passwords().read(cx);
+        // The one in the page is no other than the one in the field.
+        let in_page = self
+            .logins
+            .strong
+            .iter()
+            .find(|strong| {
+                strong.tab == field.tab && strong.origin == field.origin && strong.in_page
+            })
+            .map(|strong| strong.draft.as_str());
+        let drafts = passwords
+            .drafts(&field.origin)
+            .into_iter()
+            .filter(|draft| Some(draft.id.as_str()) != in_page)
+            .map(Row::Draft);
+        if let Asked::New { password, held, .. } = &field.kind {
+            // Not before it can be kept: the logins on this device are
+            // being opened.
+            if !passwords.keeps_drafts() {
+                return Vec::new();
+            }
+            let strong = Row::Strong {
+                password: password.clone(),
+                held: *held,
+            };
+            return [strong, Row::Another].into_iter().chain(drafts).collect();
+        }
         let (mut offered, locked) = passwords.offered(&field.origin);
-        if field.kind == LoginField::OneTimeCode {
+        let locked = locked.into_iter().map(Row::Unlock);
+        if field.kind.is_code() {
             offered.retain(|login| passwords.has_one_time(&login.entry) != Some(false));
+            return offered.into_iter().map(Row::Code).chain(locked).collect();
+        }
+        // On the second page of two, the login of the name given on the
+        // first comes first.
+        if let Some(name) = self.name_for(field.tab, &field.origin) {
+            offered.sort_by_key(|login| (login.same_site, login.entry.username != name));
         }
         offered
             .into_iter()
             .map(Row::Login)
-            .chain(locked.into_iter().map(Row::Unlock))
+            .chain(drafts)
+            .chain(locked)
             .collect()
     }
 
@@ -387,9 +761,9 @@ impl Shell {
         let rows = self.rows(cx);
         let exact = rows
             .iter()
-            .filter(|row| matches!(row, Row::Login(login) if !login.same_site))
+            .filter(|row| matches!(row, Row::Login(login) | Row::Code(login) if !login.same_site))
             .count();
-        if rows.is_empty() && field.kind == LoginField::OneTimeCode {
+        if rows.is_empty() && field.kind.is_code() {
             self.tell(tab, format!("No saved one-time code for {site}"), cx);
         } else if rows.is_empty() {
             self.tell(tab, format!("No saved password for {site}"), cx);
@@ -411,9 +785,32 @@ impl Shell {
         let Some(row) = self.rows(cx).into_iter().nth(row) else {
             return;
         };
+        if let Row::Another = row {
+            return self.suggest_another(window, cx);
+        }
         self.close_login_list(cx);
         let passwords = self.browser.read(cx).passwords().clone();
-        let login = match row {
+        let (login, code) = match row {
+            // It is in the field already.
+            Row::Strong { held: true, .. } | Row::Another => return,
+            Row::Strong { password, .. } => {
+                return self.fill_strong(field, password, None, cx);
+            }
+            Row::Draft(draft) => {
+                let Some(password) = passwords.read(cx).draft_password(&draft.id) else {
+                    return;
+                };
+                if let Asked::New { .. } = field.kind {
+                    return self.fill_strong(field, password, Some(draft.id), cx);
+                }
+                let login = Credentials {
+                    name: draft.username,
+                    password: password.expose().to_string(),
+                };
+                self.engine
+                    .fill_login(pages::page_of(field.tab), &field.at, login);
+                return;
+            }
             Row::Unlock(id @ (ManagerId::OnePassword | ManagerId::Local)) => {
                 passwords.update(cx, |passwords, cx| passwords.ask(id, cx));
                 return;
@@ -424,9 +821,10 @@ impl Shell {
                 self.settle(window, cx);
                 return;
             }
-            Row::Login(login) => login,
+            Row::Login(login) => (login, false),
+            Row::Code(login) => (login, true),
         };
-        if field.kind == LoginField::OneTimeCode {
+        if code {
             let code = passwords.update(cx, |passwords, cx| {
                 passwords.one_time_code(&login.entry, cx)
             });
@@ -445,6 +843,11 @@ impl Shell {
             })
             .detach();
             return;
+        }
+        // The next page may ask for the password alone.
+        if !login.entry.username.is_empty() {
+            let name = login.entry.username.clone();
+            self.name_given(field.tab, field.origin.clone(), name);
         }
         let revealed = passwords.update(cx, |passwords, cx| passwords.reveal(&login.entry, cx));
         let engine = self.engine.clone();
@@ -472,6 +875,88 @@ impl Shell {
                 let said = passwords::told(login.entry.manager, &problem);
                 let _ = shell.update(cx, |shell, cx| shell.tell(field.tab, said, cx));
             }
+        })
+        .detach();
+    }
+
+    /// Offers another strong password in place of the one shown. The list
+    /// stays, and what the field holds too: it is the user's to choose.
+    fn suggest_another(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(field) = &mut self.logins.field else {
+            return;
+        };
+        if let Asked::New {
+            rules,
+            password,
+            held,
+            ..
+        } = &mut field.kind
+            && let Some(another) = strong_password(rules)
+        {
+            *password = another;
+            *held = false;
+        }
+        cx.notify();
+        // The press that asked for it is over once the page had the time to
+        // say its field was left: from then on, leaving it closes the list.
+        cx.spawn_in(window, async move |shell, cx| {
+            cx.background_executor().timer(LEAVE_DELAY * 2).await;
+            let _ = shell.update(cx, |shell, _| shell.logins.list_pressed = false);
+        })
+        .detach();
+    }
+
+    /// Keeps `password` on this device, then writes it in the field for a
+    /// new one: it is never in the page alone. `draft` is the one it is
+    /// already kept as.
+    fn fill_strong(
+        &mut self,
+        field: Field,
+        password: Secret,
+        draft: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let username = match &field.kind {
+            Asked::New { username, .. } => username.clone(),
+            Asked::Kept(_) => String::new(),
+        };
+        // One tried in the same form before gives way to this one.
+        let of_form = |strong: &&Strong| {
+            strong.tab == field.tab && strong.origin == field.origin && strong.in_page
+        };
+        let replacing =
+            draft.or_else(|| Some(self.logins.strong.iter().find(of_form)?.draft.clone()));
+        let passwords = self.browser.read(cx).passwords().clone();
+        let keeping = passwords.update(cx, |passwords, cx| {
+            passwords.keep_draft(replacing, &field.origin, &username, password.clone(), cx)
+        });
+        let engine = self.engine.clone();
+        cx.spawn(async move |shell, cx| {
+            let kept = keeping.await;
+            let _ = shell.update(cx, |shell, cx| match kept {
+                Ok(draft) => {
+                    shell.logins.strong.retain(|strong| {
+                        strong.draft != draft.id && !(strong.tab == field.tab && strong.in_page)
+                    });
+                    shell.logins.strong.push(Strong {
+                        tab: field.tab,
+                        origin: field.origin,
+                        draft: draft.id,
+                        in_page: true,
+                        changes: 0,
+                    });
+                    engine.fill_strong_password(
+                        pages::page_of(field.tab),
+                        &field.at,
+                        password.expose().to_string(),
+                    );
+                }
+                Err(problem) => {
+                    log::warn!("a strong password was not kept, and not filled: {problem}");
+                    let said = passwords::told(ManagerId::Local, &problem);
+                    shell.tell(field.tab, said, cx);
+                }
+            });
         })
         .detach();
     }
@@ -574,6 +1059,13 @@ impl Shell {
             self.pages.set_overlay(pages::Over::LoginList, None, 1.);
             return None;
         };
+        let note = match &field.kind {
+            Asked::New { held: false, .. } => Some("Kept on this device as soon as you use it."),
+            Asked::New { held: true, .. } => {
+                Some("Edit it in the field. It is kept on this device as you type.")
+            }
+            Asked::Kept(_) => None,
+        };
         let bounds = field.bounds;
         let below = (bounds.x, bounds.y + bounds.height);
         let at = self.pages.in_window(field.tab, below) + gpui::point(px(0.), px(login_list::GAP));
@@ -617,6 +1109,7 @@ impl Shell {
             on_press,
             on_bounds,
         )
+        .note(note)
         .highlighted(highlighted);
         Some(
             layer(anchored().position(at).snap_to_window().child(list))
@@ -626,7 +1119,200 @@ impl Shell {
     }
 }
 
+/// The fields of the prompt that offers to save `username` and `password`.
+fn prompt_fields(
+    username: &str,
+    password: &Secret,
+    window: &mut Window,
+    cx: &mut Context<Shell>,
+) -> password_prompt::Fields {
+    let field = |text: String, masked: bool, window: &mut Window, cx: &mut Context<Shell>| {
+        cx.new(|cx| {
+            let mut field = TextField::new(window, cx)
+                .masked(masked)
+                .placeholder(if masked { "" } else { "Add a username" });
+            field.set_text(text, cx);
+            // A long name is read from its start.
+            field.show_start(cx);
+            field
+        })
+    };
+    let username = field(username.to_string(), false, window, cx);
+    let password = field(password.expose().to_string(), true, window, cx);
+    // The main button follows what is in the password.
+    cx.observe(&password, |_, _, cx| cx.notify()).detach();
+    let scope = cx.focus_handle();
+    cx.on_focus_out(&scope, window, |shell, _, window, cx| {
+        // The window going behind another takes nothing from the prompt.
+        if window.is_window_active() && shell.logins.prompt_keys {
+            shell.logins.prompt_keys = false;
+            shell.settle(window, cx);
+        }
+    })
+    .detach();
+    password_prompt::Fields {
+        username,
+        password,
+        scope,
+    }
+}
+
+/// The dialog of a server that asks the user to sign in.
 impl Shell {
+    /// The origin of the server at `asked`, whose logins are offered in the
+    /// dialog. None for a proxy: it is on the way to every site, and is none.
+    pub(super) fn origin_asking(asked: &crate::sign_in_prompt::Asked) -> Option<LoginOrigin> {
+        LoginOrigin::of(&asked.address()?)
+    }
+
+    /// A server asks the page of `tab` to sign in. Asking again, it did not
+    /// take what it was given.
+    pub(super) fn sign_in_asks_again(&mut self, tab: TabId, origin: &LoginOrigin) {
+        self.logins
+            .given
+            .retain(|given| given.tab != tab || given.origin != *origin);
+    }
+
+    /// The user answered the dialog with `login`.
+    pub(super) fn sign_in_given(&mut self, tab: TabId, origin: &LoginOrigin, login: &Credentials) {
+        self.sign_in_asks_again(tab, origin);
+        if login.password.is_empty() {
+            return;
+        }
+        self.logins.given.push(Given {
+            tab,
+            origin: origin.clone(),
+            login: login.clone(),
+        });
+    }
+
+    fn given_was_taken(
+        &mut self,
+        tab: TabId,
+        private: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // It waits for an answer still, for this or for another part of it.
+        let asking = |waiting: &super::Waiting| {
+            waiting.tab == tab && matches!(waiting.request, super::Waited::SignIn(_))
+        };
+        if self.waiting.iter().any(asking) {
+            return;
+        }
+        let taken = self.logins.given.iter().position(|given| given.tab == tab);
+        if let Some(at) = taken {
+            let given = self.logins.given.remove(at);
+            self.logins.given.retain(|given| given.tab != tab);
+            if self.may_keep(private, &given.origin, cx) {
+                self.signed_in(tab, given.origin, &given.login, None, window, cx);
+            }
+        }
+    }
+
+    /// The user chose `entry` in the dialog of a server at `origin`: its name
+    /// and password are asked of its manager, and written in the fields.
+    pub(super) fn fill_sign_in_prompt(
+        &mut self,
+        tab: TabId,
+        origin: LoginOrigin,
+        entry: Entry,
+        prompt: &Entity<SignInPrompt>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let passwords = self.browser.read(cx).passwords().clone();
+        let revealed = passwords.update(cx, |passwords, cx| passwords.reveal(&entry, cx));
+        let prompt = prompt.downgrade();
+        cx.spawn_in(window, async move |shell, cx| match revealed.await {
+            Ok(revealed) => {
+                passwords.update(cx, |passwords, _| {
+                    let password = &revealed.password;
+                    passwords.remember_filled(&entry, &origin, &revealed.username, password);
+                });
+                let _ = prompt.update_in(cx, |prompt, window, cx| {
+                    prompt.fill(&revealed.username, revealed.password.expose(), window, cx);
+                });
+            }
+            Err(problem) => {
+                log::warn!("a login could not be filled: {problem}");
+                let said = passwords::told(entry.manager, &problem);
+                let _ = shell.update(cx, |shell, cx| shell.tell(tab, said, cx));
+            }
+        })
+        .detach();
+    }
+}
+
+/// The keys in the password prompt.
+impl Shell {
+    /// The user pressed in a field of the password prompt, or asked for the
+    /// keys to go to it; or gives them back to the page.
+    pub(super) fn type_in_password_offer(
+        &mut self,
+        typing: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.logins.prompt_keys = typing;
+        self.keyboard = None;
+        self.settle(window, cx);
+    }
+
+    /// A command takes the keys from the password prompt. Says whether they
+    /// were there.
+    pub(super) fn leave_password_offer(&mut self) -> bool {
+        std::mem::take(&mut self.logins.prompt_keys)
+    }
+
+    /// The tab whose password prompt has the keys.
+    pub(super) fn password_offer_with_keys(&self) -> Option<TabId> {
+        let tab = self.site_in_view().filter(|_| self.logins.prompt_keys)?;
+        self.has_password_offer(tab).then_some(tab)
+    }
+
+    pub(super) fn has_password_offer(&self, tab: TabId) -> bool {
+        self.logins.offers.iter().any(|offer| offer.tab == tab)
+    }
+
+    /// Whether the page in view has a password prompt over it.
+    pub(super) fn password_offer_in_view(&self) -> bool {
+        self.site_in_view()
+            .is_some_and(|tab| self.has_password_offer(tab))
+    }
+
+    /// Gives the keys to the password prompt over `tab`: to its first
+    /// field, unless they are in it already.
+    pub(super) fn give_password_offer_keys(
+        &self,
+        tab: TabId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(offer) = self.logins.offers.iter().find(|offer| offer.tab == tab) else {
+            return;
+        };
+        if offer.fields.scope.contains_focused(window, cx) {
+            return;
+        }
+        let first = match offer.offer {
+            Offer::Update(_) => &offer.fields.password,
+            _ => &offer.fields.username,
+        };
+        let focus = first.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+    }
+
+    /// The fields of the offer numbered `number`: those last shown while
+    /// the prompt leaves.
+    pub(super) fn password_offer_fields(&self, number: u64) -> Option<password_prompt::Fields> {
+        let mut offers = self.logins.offers.iter();
+        let there = offers.find(|offer| offer.number == number);
+        there
+            .map(|offer| offer.fields.clone())
+            .or_else(|| self.logins.fields_last.clone())
+    }
+
     /// The offer to save over the page in view, as the prompt shows it,
     /// and how far it has come: it comes as the permission prompt does and
     /// leaves faster, showing what it offered while it goes. It waits while
@@ -642,7 +1328,8 @@ impl Shell {
             .filter(|tab| asked_over != Some(*tab))
             .and_then(|tab| Some((tab, self.password_offer_over(tab, cx)?)));
         let showing = offered.is_some();
-        if showing {
+        if let Some((_, showing)) = &offered {
+            self.logins.fields_last = self.password_offer_fields(showing.number);
             self.logins.prompt_last = offered;
         }
         let shown = motion::follow_from(
@@ -665,6 +1352,7 @@ impl Shell {
         }
         if !showing && shown <= 0. {
             self.logins.prompt_last = None;
+            self.logins.fields_last = None;
         }
         let (tab, offered) = self.logins.prompt_last.clone().filter(|_| shown > 0.)?;
         Some((tab, offered, shown))
