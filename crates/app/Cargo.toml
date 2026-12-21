@@ -39,6 +39,9 @@ gpui_platform.workspace = true
 # fetches as PNGs: the toolkit's own reader of pictures, with the formats
 # it reads already.
 image = { version = "0.25", default-features = false, features = ["png", "ico", "jpeg", "gif", "webp"] }
+# Reads the clips of the "What's new" page a frame at a time: what the reader
+# of pictures reads WebP with.
+image-webp = "0.2"
 # Keeps the keys of the chat and of the addresses and cards: the
 # Credential Manager on Windows, the keychain on macOS.
 keyring = { version = "3.6", default-features = false, features = ["windows-native", "apple-native"] }
@@ -63,6 +66,10 @@ url = "2"
 zeroize = "1"
 # Unpacks a mod given as a .zip link, and an agent's .zip.
 zip = { version = "9", default-features = false, features = ["deflate"] }
+
+[build-dependencies]
+# Reads which pictures the notes of the next release name: see build.rs.
+serde_json.workspace = true
 
 [dev-dependencies]
 # Reads a QR code back, as a phone would.

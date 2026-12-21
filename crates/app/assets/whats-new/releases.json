@@ -1,6 +1,80 @@
 {
   "releases": [
     {
+      "version": "0.4.0",
+      "draft": true,
+      "headline": "A sidebar that keeps up with you",
+      "text": "Folders with a mark of their own, spaces under two fingers, and a chat with the coding agent you already use.",
+      "features": [
+        {
+          "title": "Folders and groups with a mark of their own",
+          "text": "Click a folder’s icon to give it another one and a colour, and to rename it in place. To make a folder, hold a tab over another: the sidebar shows what you’ll get before you let go. Groups work the same way.",
+          "image": "folders.webp",
+          "layout": "hero",
+          "ground": "dusk"
+        },
+        {
+          "title": "Swipe between spaces",
+          "text": "On a Mac, swipe the sidebar with two fingers to go to the next space or the one before. The tabs follow your fingers, and go back if you let go early.",
+          "image": "swipe.webp",
+          "layout": "beside",
+          "ground": "sea",
+          "bleed": true
+        },
+        {
+          "title": "Chat with the agent you use",
+          "text": "The chat runs on Claude Code, Codex, Gemini CLI or opencode, or on your Claude API key. Install one and sign in from Settings › Agents. Keep several chats open, each with its own agent, model and effort.",
+          "image": "agents.webp",
+          "layout": "beside",
+          "ground": "dawn",
+          "bleed": true
+        },
+        {
+          "title": "Now playing",
+          "text": "Music or a video playing in another tab gets a card at the foot of the sidebar, to pause it, mute it or go to its tab. With several playing, the cards stack.",
+          "image": "playing.webp",
+          "ground": "meadow",
+          "bleed": true
+        },
+        {
+          "title": "Downloads, redesigned",
+          "text": "The button beside the address opens a card with your latest files. Pause, resume or open them there, or see them all on their own page.",
+          "image": "downloads.webp",
+          "ground": "plain",
+          "bleed": true
+        },
+        {
+          "title": "Passwords kept on your computer",
+          "text": "Keep your logins without another app.",
+          "layout": "wide",
+          "waits_for": "the local password manager"
+        },
+        {
+          "title": "Pinned extensions",
+          "text": "Pin the extensions you use most beside the puzzle button. Their icons and badges change as they do in Chrome."
+        },
+        {
+          "title": "Back to the active tab",
+          "text": "Scroll far down the sidebar and a small pill shows where your tab went. Click it to go back."
+        },
+        {
+          "title": "Shortcuts in every menu",
+          "text": "Menus show the keys of each action, as you set them in the settings."
+        }
+      ],
+      "changes": [
+        "On a Mac, videos in H.264 and sound in AAC now play.",
+        "On a Mac, pages run faster.",
+        "F6 goes from one part of the window to the next on a Mac too, whatever the keyboard.",
+        "The find bar, the extensions list and the bar at the top can be used with the keyboard alone.",
+        "Shift+Enter on a link opens it in a peek.",
+        "On a Mac, ⇧⌘J opens the downloads.",
+        "Right-click menus are light or dark as the browser is.",
+        "Claude helpers can run on an agent and a model of their own.",
+        "The first space of a new profile is called Space 1."
+      ]
+    },
+    {
       "version": "0.3.0",
       "date": "2026-12-20",
       "features": [

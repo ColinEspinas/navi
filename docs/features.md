@@ -1511,11 +1511,15 @@ macOS: see [architecture.md](architecture.md).
 
 ## What's new
 
-- `about:whats-new` tells what each version changed, the newest first: a
-  card with the version and its date, and for each change a title, one
-  plain line and, when there is one, a picture with rounded corners. The
-  versions before it are folded under **Earlier versions**, each opened by
-  its row.
+- `about:whats-new` tells what each version changed, the newest first: the
+  version and its date, what it is about in a line, then its features as
+  cards and the smaller changes as a list, **Also new**. A card has a
+  title, a few plain lines and, when there is one, a picture, across the
+  page, beside its words, or two to a row. The versions before it are
+  folded under **Earlier versions**, each opened by its row.
+- A picture can be a clip. It plays while at least half of it is in view
+  and the window is in use, and has a button to pause it. With less motion
+  asked of the system it shows its first frame, and plays when asked to.
 - The first start after an update tells "Updated to 0.2.0" over the page
   in view for ten seconds, with a **What's new** button that opens the
   page. It is told once, in the window in front, a second and a half after it
@@ -1526,7 +1530,8 @@ macOS: see [architecture.md](architecture.md).
 - "What's new" in the command palette shows the page, and so does **What's
   new** beside the version in **Settings → General → Updates**.
 - The notes are `crates/app/assets/whats-new/releases.json`, the pictures
-  beside it, built into the browser: see [releasing.md](releasing.md).
+  beside it, built into the browser: see [releasing.md](releasing.md), and
+  [whats-new-media.md](whats-new-media.md) for making them.
 
 ## Importing from another browser
 
