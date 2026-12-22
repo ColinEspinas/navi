@@ -133,8 +133,8 @@ not 0.3.
 
 ### `search`: sites to search
 
-Each entry adds a site to the command bar and to **Settings → General →
-Search engine**.
+Each entry adds a site to the command bar and to **Settings → Search**, which
+says that the mod gives it.
 
 | Field         | What it is                                                                 |
 | ------------- | -------------------------------------------------------------------------- |
@@ -142,6 +142,7 @@ Search engine**.
 | `bang`        | Typed as `!bang` anywhere in the text to search this site. Letters, digits, `-`, `_`, `.`; up to 20. |
 | `url`         | The search address, `https://` or `http://`, with `%s` once where the query goes. |
 | `suggestions` | Optional. Where the site is asked what it suggests, `https://`, with `%s` once. |
+| `images`      | Optional. How the site is searched with an image: see below.                |
 
 The answer at `suggestions` has to be written as OpenSearch suggestions are:
 `["query", ["one", "two"]]`.
@@ -153,7 +154,71 @@ change that. Suggestions are also only ever asked when the user turned
 
 A bang that two mods give is the later mod's: the shipped mods come first,
 then yours in the order of their ids. So a mod of yours can give `!g`
-another meaning.
+another meaning. An engine the user added in the settings keeps its bang
+whatever a mod gives.
+
+#### `images`: searching with an image
+
+A site takes an image as a file sent to it, by the address the image has on
+the web, or both. One that says neither is not offered for images.
+
+```json
+"images": {
+  "upload": {
+    "url": "https://images.example.com/search?from=browser",
+    "field": "image",
+    "fields": { "size": "{width},{height}" }
+  },
+  "address": "https://example.com/images?url=%s",
+  "words": "q"
+}
+```
+
+| Field           | What it is                                                               |
+| --------------- | ------------------------------------------------------------------------ |
+| `upload.url`    | Where the image is posted, as a form (`multipart/form-data`).            |
+| `upload.field`  | The field of the form the image goes in, with its name and its type.     |
+| `upload.base64` | Optional. `true` where the field takes the image written in base64, as text, and not a file. |
+| `upload.fields` | Optional. What else the form has. `{width}` and `{height}` are those of the image sent, `{original-width}` and `{original-height}` those it had before it was made smaller. |
+| `address`       | The search address for an image on the web, with `%s` once where the image's address goes. |
+| `words`         | Optional. The parameter that words typed beside the image go in, for a site that takes both. Without it, the command bar says that the words are left out. |
+
+Both addresses must be `https://` and at the site that `url` searches, or at
+another host of the same domain (`lens.google.com` for `www.google.com`): an
+image goes to the site searched and to no other. `http://` is taken for this
+computer only (`localhost`, `127.0.0.1`).
+
+With both, an image that has a public address is searched by it and nothing
+is uploaded; from a private tab the image itself is sent, and the site is
+not told where it was found.
+
+An image is made smaller before it is sent when it has more than a million
+points and a side longer than 1000, and always written anew, as a JPEG, or
+as a PNG when it can be seen through. What a photo says beside its picture
+(where, when, by whom) is not in what is sent.
+
+Yandex is not among the engines Navi comes with. It takes images both ways,
+and is a good example:
+
+```json
+{
+  "name": "Yandex",
+  "bang": "ya",
+  "url": "https://yandex.com/search/?text=%s",
+  "images": {
+    "upload": {
+      "url": "https://yandex.com/images/search?rpt=imageview",
+      "field": "upfile",
+      "fields": {
+        "original_width": "{original-width}",
+        "original_height": "{original-height}",
+        "prg": "1"
+      }
+    },
+    "address": "https://yandex.com/images/search?rpt=imageview&url=%s"
+  }
+}
+```
 
 ### `tracking`: parameters taken out of links
 
@@ -1001,7 +1066,13 @@ not have is passed over. `material` is `solid` (the default) or `blur`:
 with `blur`, what is behind the window shows through around the pages,
 blurred, under the theme's `canvas` colour, while the pages stay opaque.
 Windows 11 (22H2 and later) draws it with its Mica material and macOS
-blurs it; elsewhere the window stays solid.
+blurs it; elsewhere the window stays solid. It is what the window has until
+the user turns **Translucent window** on or off in Settings → Appearance:
+their choice then goes over the layout's, whichever layout they take. How
+much of the `canvas` colour covers it is theirs too (**Tint**, there). The
+frame's fills, lines and dimmer inks are made from the theme's `ink`,
+`canvas` and `surface` while it is translucent, so that they read over any
+wallpaper.
 
 A layout that cannot be followed refuses its whole mod, which says why as
 any other mistake does.
@@ -1277,7 +1348,8 @@ written to or deleted: the panel says it is in the way.
 
 A mod is a file you put there, and the browser follows it. What these
 manifests can do is bounded all the same: a search engine receives the
-searches you send it and no others, suggestions are asked at the searched
+searches you send it and no others, an image you search with goes to the
+site of its engine only, suggestions are asked at the searched
 site only and only when you turned them on, and a tracking entry can only
 take parameters out of links. The settings say under each mod what it adds.
 

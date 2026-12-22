@@ -15,6 +15,7 @@ mod icon;
 pub mod layer;
 pub mod motion;
 mod theme;
+mod toned;
 
 /// The design tokens, generated from `spec/tokens.json`.
 pub mod tokens {
@@ -96,6 +97,7 @@ pub use components::{
 pub use elevated::Elevated;
 pub use icon::{Glyph, Icon, IconName};
 pub use theme::{ActiveTheme, Mode, Theme, css_shadow, elevation};
+pub use toned::{Toned, toned};
 
 /// Whether the keys of `window` are in a text field or a text area of the
 /// design system: what edits text there (copy, paste, undo) is the

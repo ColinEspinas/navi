@@ -19,7 +19,7 @@ use crate::{
     window_controls::{self, window_controls},
 };
 use browser_core::{BuiltIn, Command, Placement, Tab, TabId, address};
-use fndn::{ActiveTheme as _, Button, ButtonSize, ButtonVariant, IconName, Shape, tokens};
+use fndn::{Button, ButtonSize, ButtonVariant, IconName, Shape, tokens};
 use gpui::{
     AnyElement, Context, FontWeight, IntoElement, ParentElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
@@ -431,16 +431,18 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let bar = match &self.mini.app {
+            Some(app) => self.app_bar(app, window, cx),
+            None => self.mini_bar(window, cx),
+        };
+        let bar = crate::material::frame(bar, cx);
         let canvas = crate::material::canvas(cx);
         let gutter = || div().flex_none().w(px(GUTTER)).h_full().bg(canvas);
         div()
             .flex()
             .flex_col()
             .size_full()
-            .child(match &self.mini.app {
-                Some(app) => self.app_bar(app, window, cx),
-                None => self.mini_bar(window, cx),
-            })
+            .child(bar)
             .child(
                 div()
                     .flex()
@@ -458,7 +460,7 @@ impl Shell {
     /// move the window as a title bar does, the button that opens the page
     /// in the window in front, and the window's own buttons.
     fn mini_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let colors = cx.theme().colors();
+        let colors = crate::material::frame_colors(cx);
         let shared = self.browser.read(cx);
         let in_view = self.session.active();
         let face = in_view.map(|tab| TabFace::of(tab, None, shared.icons()));

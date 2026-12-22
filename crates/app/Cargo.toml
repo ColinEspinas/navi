@@ -44,8 +44,8 @@ sys-locale = "0.3"
 gpui_platform.workspace = true
 # Makes the thumbnail of a capture, and keeps the icons a live folder
 # fetches as PNGs: the toolkit's own reader of pictures, with the formats
-# it reads already.
-image = { version = "0.25", default-features = false, features = ["png", "ico", "jpeg", "gif", "webp"] }
+# it reads already. It also makes the images searched with ready to be sent.
+image = { version = "0.25", default-features = false, features = ["png", "ico", "jpeg", "gif", "webp", "bmp", "tiff"] }
 # Reads the clips of the "What's new" page a frame at a time: what the reader
 # of pictures reads WebP with.
 image-webp = "0.2"
@@ -92,6 +92,8 @@ windows = { version = "0.62", features = [
     "Foundation",
     "Security_Credentials_UI",
     "UI_Notifications",
+    # Whether the user wants transparency.
+    "UI_ViewManagement",
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",

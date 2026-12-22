@@ -100,6 +100,11 @@ pub enum Op {
     FocusPage(PageId),
     FocusHost(HostWindow),
     Navigate(PageId, String),
+    ImageOfPage {
+        id: FetchId,
+        page: PageId,
+        url: String,
+    },
     GoBack(PageId),
     GoForward(PageId),
     Stop(PageId),
@@ -837,7 +842,7 @@ pub fn stop(clearing: Option<crate::Clearing>) -> bool {
     refuse_permissions(|_| true);
     cancel_sign_ins(|_| true);
     end_dialogs(|_| true);
-    for browser in browsers {
+    for browser in &browsers {
         if let Some(host) = browser.host() {
             // Its developer tools are a browser too, in a window of their
             // own: left open, they keep the process alive.
@@ -855,11 +860,23 @@ pub fn stop(clearing: Option<crate::Clearing>) -> bool {
         None => Instant::now() + CLOSING_WAIT,
     };
     // CEF must see its browsers closed before it shuts down.
+    let mut ask_again = Instant::now() + CLOSING_ASKED_AGAIN;
     let cleared = loop {
         destroy_doomed_windows();
         do_message_loop_work();
         clearing::pump();
         let now = Instant::now();
+        // A page that was being asked whether the user would rather stay,
+        // and hangs, makes nothing of being closed meanwhile. Chromium gives
+        // up on its answer after a while, but only looks when asked again.
+        if now >= ask_again {
+            ask_again = now + CLOSING_ASKED_AGAIN;
+            for browser in browsers.iter().filter(|browser| browser.is_valid() != 0) {
+                if let Some(host) = browser.host() {
+                    host.close_browser(1);
+                }
+            }
+        }
         let under_way = clearing.is_some_and(clearing::is_under_way);
         if under_way && now < clearing_until {
             std::thread::sleep(Duration::from_millis(10));
@@ -878,6 +895,15 @@ pub fn stop(clearing: Option<crate::Clearing>) -> bool {
     } else if clearing.is_some() {
         log::debug!("cleared at quit in {:?}", started.elapsed());
     }
+    drop(browsers);
+    let left = state(|state| state.live_browsers);
+    if left > 0 {
+        // Chromium takes its profile down with it, and crashes on a browser
+        // that still uses it. The process is about to end: the system takes
+        // back what is left.
+        log::warn!("{left} browser(s) did not close in time: the engine is left as it is");
+        return cleared;
+    }
     shutdown();
     if let Some(storage) = state(|state| state.storage.take())
         && let Some(storages) = storage.parent()
@@ -887,8 +913,14 @@ pub fn stop(clearing: Option<crate::Clearing>) -> bool {
     cleared
 }
 
-/// How long the browsers are waited for to close as the engine stops.
-const CLOSING_WAIT: Duration = Duration::from_secs(2);
+/// How long the browsers are waited for to close as the engine stops: well
+/// past the second and more that Chromium gives a page that no longer
+/// answers. The application's windows are to be gone by then.
+const CLOSING_WAIT: Duration = Duration::from_secs(6);
+
+/// How often the browsers still open are asked again to close as the engine
+/// stops: past the half second Chromium waits for a page's answer.
+const CLOSING_ASKED_AGAIN: Duration = Duration::from_millis(600);
 
 /// How long what is cleared as the browser quits is waited for.
 const CLEARING_AT_QUIT_WAIT: Duration = Duration::from_secs(15);
@@ -1288,6 +1320,24 @@ fn carry_out(op: Op) {
             if platform::in_front(host) {
                 state(|state| state.keyboard = None);
                 platform::focus(host);
+            }
+        }
+        Op::ImageOfPage { id, page, url } => {
+            let host = state(|state| state.pages.get(&page)?.browser.clone())
+                .and_then(|browser| browser.host());
+            // CEF says nothing of an address it cannot read.
+            match host.filter(|_| url::Url::parse(&url).is_ok()) {
+                Some(host) => {
+                    let mut read = ImageOfPageRead::new(id);
+                    host.download_image(
+                        Some(&CefString::from(url.as_str())),
+                        0,
+                        0,
+                        0,
+                        Some(&mut read),
+                    );
+                }
+                None => send(Event::ImageOfPage(id, None)),
             }
         }
         Op::Navigate(page, url) => {
@@ -3423,6 +3473,48 @@ wrap_download_image_callback! {
     }
 }
 
+wrap_download_image_callback! {
+    struct ImageOfPageRead {
+        id: FetchId,
+    }
+
+    impl DownloadImageCallback {
+        fn on_download_image_finished(
+            &self,
+            _image_url: Option<&CefString>,
+            http_status_code: c_int,
+            image: Option<&mut Image>,
+        ) {
+            let bitmap = image.and_then(|image| bitmap_of(image));
+            if bitmap.is_none() {
+                log::debug!("an image of a page was not read: status {http_status_code}");
+            }
+            send(Event::ImageOfPage(self.id, bitmap));
+        }
+    }
+}
+
+/// The points of an image CEF read, as they are drawn at its own size.
+fn bitmap_of(image: &Image) -> Option<crate::Bitmap> {
+    let (mut width, mut height) = (0, 0);
+    let points = image.as_bitmap(
+        1.,
+        ColorType::RGBA_8888,
+        AlphaType::POSTMULTIPLIED,
+        Some(&mut width),
+        Some(&mut height),
+    )?;
+    let mut rgba = vec![0u8; points.size()];
+    let read = points.data(Some(&mut rgba), 0);
+    let (width, height) = (u32::try_from(width).ok()?, u32::try_from(height).ok()?);
+    let whole = read == rgba.len() && read as u64 == u64::from(width) * u64::from(height) * 4;
+    (whole && read > 0).then_some(crate::Bitmap {
+        width,
+        height,
+        rgba,
+    })
+}
+
 wrap_load_handler! {
     struct PageLoad {
         page: PageId,
@@ -4903,6 +4995,10 @@ wrap_request_handler! {
                 local_files::handler_for(self.page, &CefString::from(&request.url()).to_string())
             {
                 return Some(local);
+            }
+            // The search with an image the user sent the page off with.
+            if let Some(form) = crate::forms::handler_for(self.page, request) {
+                return Some(form);
             }
             // A page that could not be had over HTTPS is not had over HTTP
             // either, while pages are kept to HTTPS.

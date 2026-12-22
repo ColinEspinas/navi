@@ -1,5 +1,7 @@
 //! What the text typed in the command bar means: an address to load, or a search.
 
+use crate::image_search::ImageSearch;
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 /// Where typed text leads.
@@ -37,6 +39,149 @@ pub struct SearchEngine {
     /// suggestions written, and at an address of its own: what is typed
     /// goes to no other site than the one searched.
     suggestions: Option<String>,
+    /// How the site is searched with an image, for one that can be. The
+    /// image goes to that site and to no other, as what is typed does.
+    images: Option<ImageSearch>,
+}
+
+/// An engine as a manifest and the settings write it: what
+/// [`SearchEngine::of`] reads, and refuses when it cannot be followed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EngineEntry {
+    pub name: String,
+    pub bang: String,
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggestions: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub images: Option<ImageSearch>,
+}
+
+/// Who gives an engine: what the settings say beside it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EngineFrom {
+    /// The browser came with it.
+    Browser,
+    /// A mod the user added, of this name.
+    Mod(String),
+    /// The user added it in the settings.
+    User,
+}
+
+/// What a problem with an engine the user is adding is about: the field it
+/// is said under.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EnginePart {
+    Name,
+    Bang,
+    Url,
+    Suggestions,
+    Images,
+}
+
+impl EngineEntry {
+    /// The entry the user means by what they typed: without the `!` of a
+    /// bang nor the blanks around, and with the `https://` nobody types.
+    /// Refused with what is wrong, in words for them, and the field it is
+    /// wrong in. `search` has the engines there are, whose bangs are taken,
+    /// but for the one of `editing`, the engine being changed.
+    pub fn typed(
+        self,
+        search: &Search,
+        editing: Option<&str>,
+    ) -> Result<EngineEntry, (EnginePart, String)> {
+        use EnginePart::{Bang, Images, Name, Suggestions, Url};
+        let refuse = |part, said: &str| Err((part, said.to_string()));
+        let address = |typed: &str| match typed.trim() {
+            typed if typed.is_empty() || typed.contains("://") => typed.to_string(),
+            typed => format!("https://{typed}"),
+        };
+        let given = |typed: Option<String>| {
+            typed
+                .map(|typed| address(&typed))
+                .filter(|typed| !typed.is_empty())
+        };
+        let entry = EngineEntry {
+            name: self.name.trim().to_string(),
+            bang: self.bang.trim().trim_start_matches('!').to_lowercase(),
+            url: address(&self.url),
+            suggestions: given(self.suggestions),
+            images: self.images.and_then(|images| {
+                let images = ImageSearch {
+                    address: given(images.address),
+                    ..images
+                };
+                (images != ImageSearch::default()).then_some(images)
+            }),
+        };
+        if entry.name.is_empty() {
+            return refuse(Name, "Give it a name.");
+        }
+        if entry.bang.is_empty() {
+            return refuse(Bang, "Give it a bang.");
+        }
+        let alone = |url: &str, images| {
+            SearchEngine::of(&EngineEntry {
+                url: url.to_string(),
+                suggestions: None,
+                images,
+                ..entry.clone()
+            })
+        };
+        // Each field is tried with the others known to be right.
+        const RIGHT: &str = "https://a.example/%s";
+        let named = |name: &str, bang: &str| SearchEngine::new(name, bang, RIGHT, None);
+        if named(&entry.name, "x").is_err() {
+            return refuse(Name, "This name is too long.");
+        }
+        if named("x", &entry.bang).is_err() {
+            return refuse(Bang, "Use letters and digits, without spaces.");
+        }
+        if let Some(taken) = search
+            .with_bang(&entry.bang)
+            .filter(|engine| editing.is_none_or(|editing| engine.bang != editing))
+        {
+            return Err((Bang, format!("{} has !{}.", taken.name, taken.bang)));
+        }
+        let placed = |url: &str| url.matches("%s").count() == 1;
+        if !placed(&entry.url) {
+            return refuse(Url, "Put %s where the words go.");
+        }
+        if alone(&entry.url, None).is_err()
+            || url::Url::parse(&entry.url.replace("%s", "x")).is_err()
+        {
+            return refuse(Url, "This is not a web address.");
+        }
+        if let Some(suggestions) = &entry.suggestions {
+            if !placed(suggestions) {
+                return refuse(Suggestions, "Put %s where the words go.");
+            }
+            if !suggestions.starts_with("https://") {
+                return refuse(Suggestions, "It must start with https://.");
+            }
+            if site_of(suggestions) != site_of(&entry.url) {
+                return refuse(Suggestions, "It must be on the same site as the search.");
+            }
+            if let Err(problem) = SearchEngine::new("x", "x", &entry.url, Some(suggestions)) {
+                log::debug!("suggestions refused: {problem}");
+                return refuse(Suggestions, "This is not a web address.");
+            }
+        }
+        if let Some(images) = &entry.images {
+            if images.address.as_deref().is_some_and(|url| !placed(url)) {
+                return refuse(Images, "Put %s where the image address goes.");
+            }
+            if let Err(problem) = alone(&entry.url, Some(images.clone())) {
+                log::debug!("image search refused: {problem}");
+                return refuse(
+                    Images,
+                    "It must be an https:// address on the same site as the search.",
+                );
+            }
+        }
+        Ok(entry)
+    }
 }
 
 /// The longest name and the longest bang an engine has.
@@ -96,7 +241,50 @@ impl SearchEngine {
             bang,
             template: url.to_string(),
             suggestions: suggestions.map(str::to_string),
+            images: None,
         })
+    }
+
+    /// An engine as `entry` has it, refused as [`SearchEngine::new`] does,
+    /// or when an image would go anywhere else than to the site searched.
+    pub fn of(entry: &EngineEntry) -> Result<Self, String> {
+        let mut engine = Self::new(
+            &entry.name,
+            &entry.bang,
+            &entry.url,
+            entry.suggestions.as_deref(),
+        )?;
+        if let Some(images) = &entry.images {
+            images.check(&entry.url)?;
+            engine.images = Some(images.clone());
+        }
+        Ok(engine)
+    }
+
+    /// The address the site is searched at, with `%s` where the query goes.
+    pub fn template(&self) -> &str {
+        &self.template
+    }
+
+    /// How the site is searched with an image: `None` for one that cannot
+    /// be.
+    pub fn images(&self) -> Option<&ImageSearch> {
+        self.images.as_ref()
+    }
+
+    /// Whether the site can be searched with an image: see
+    /// [`ImageSearch::takes`].
+    pub fn takes_image(&self, on_the_web: bool) -> bool {
+        self.images
+            .as_ref()
+            .is_some_and(|images| images.takes(on_the_web))
+    }
+
+    /// Whether words can go with an image.
+    pub fn takes_words_with_image(&self) -> bool {
+        self.images
+            .as_ref()
+            .is_some_and(|images| images.words.is_some())
     }
 
     pub fn url_for(&self, query: &str) -> String {
@@ -127,6 +315,11 @@ pub struct Search {
     /// Never empty.
     engines: Vec<Arc<SearchEngine>>,
     chosen: Arc<SearchEngine>,
+    /// Who gives each engine, in their order.
+    from: Vec<EngineFrom>,
+    /// The bang of the engine the user has images searched on, when they
+    /// chose one.
+    for_images: Option<String>,
 }
 
 impl Search {
@@ -140,6 +333,7 @@ impl Search {
                 bang: "ddg".into(),
                 template: "https://duckduckgo.com/?q=%s".into(),
                 suggestions: None,
+                images: None,
             }));
         }
         let chosen = engines
@@ -147,7 +341,64 @@ impl Search {
             .find(|engine| engine.bang.eq_ignore_ascii_case(chosen))
             .unwrap_or(&engines[0])
             .clone();
-        Self { engines, chosen }
+        Self {
+            from: vec![EngineFrom::Browser; engines.len()],
+            engines,
+            chosen,
+            for_images: None,
+        }
+    }
+
+    /// As [`Search::new`], with who gives each engine, and the engine the
+    /// user has images searched on.
+    pub fn given(
+        engines: Vec<(Arc<SearchEngine>, EngineFrom)>,
+        chosen: &str,
+        for_images: Option<&str>,
+    ) -> Self {
+        let (engines, from): (Vec<_>, Vec<_>) = engines.into_iter().unzip();
+        let mut search = Self::new(engines, chosen);
+        if !from.is_empty() {
+            search.from = from;
+        }
+        search.for_images = for_images.map(str::to_lowercase);
+        search
+    }
+
+    /// Every engine with who gives it, in the order they are offered.
+    pub fn listed(&self) -> impl Iterator<Item = (&Arc<SearchEngine>, &EngineFrom)> {
+        self.engines.iter().zip(&self.from)
+    }
+
+    /// The engine an image is searched on: the one the user chose for
+    /// images, or the one plain searches go to. `None` when that one does
+    /// not take the image: which other to ask is for the user to say.
+    pub fn for_images(&self, on_the_web: bool) -> Option<&Arc<SearchEngine>> {
+        self.for_images
+            .as_deref()
+            .and_then(|bang| self.with_bang(bang))
+            .filter(|engine| engine.images.is_some())
+            .or(Some(&self.chosen))
+            .filter(|engine| engine.takes_image(on_the_web))
+    }
+
+    /// The engine the user chose for images, if they chose one that there
+    /// still is.
+    pub fn chosen_for_images(&self) -> Option<&Arc<SearchEngine>> {
+        self.with_bang(self.for_images.as_deref()?)
+            .filter(|engine| engine.images.is_some())
+    }
+
+    /// The engines that take an image, the one images are searched on
+    /// first.
+    pub fn taking_image(&self, on_the_web: bool) -> Vec<Arc<SearchEngine>> {
+        let first = self.for_images(on_the_web);
+        first
+            .into_iter()
+            .chain(self.engines.iter().filter(|engine| Some(*engine) != first))
+            .filter(|engine| engine.takes_image(on_the_web))
+            .cloned()
+            .collect()
     }
 
     /// Every engine, in the order they are offered.
@@ -191,19 +442,37 @@ pub fn resolve(input: &str, search: &Search) -> Option<Destination> {
 
 /// A `!bang` word names the site to search; the rest of the text is the query.
 fn bang_search(input: &str, search: &Search) -> Option<Destination> {
-    let (engine, bang_word) = input.split_whitespace().find_map(|word| {
+    let (engine, query) = without_bang(input, search);
+    let engine = engine.filter(|_| !query.is_empty())?;
+    Some(Destination::Search { query, engine })
+}
+
+/// The site a `!bang` word in `input` names, if one does, and the words
+/// around it.
+pub fn without_bang(input: &str, search: &Search) -> (Option<Arc<SearchEngine>>, String) {
+    let named = input.split_whitespace().find_map(|word| {
         let engine = search.with_bang(word.strip_prefix('!')?)?;
         Some((engine.clone(), word))
-    })?;
-    let query = input
+    });
+    let words = input
         .split_whitespace()
-        .filter(|word| !std::ptr::eq(*word, bang_word))
+        .filter(|word| {
+            named
+                .as_ref()
+                .is_none_or(|(_, bang)| !std::ptr::eq(*word, *bang))
+        })
         .collect::<Vec<_>>()
         .join(" ");
-    if query.is_empty() {
-        return None;
-    }
-    Some(Destination::Search { query, engine })
+    (named.map(|(engine, _)| engine), words)
+}
+
+/// The engine that `typed` names with a bang at its start, once a space
+/// says that the bang is whole, and what is typed after it: the command
+/// bar then shows the engine in place of the bang.
+pub fn leading_bang<'a>(typed: &'a str, search: &Search) -> Option<(Arc<SearchEngine>, &'a str)> {
+    let (word, rest) = typed.trim_start().split_once(' ')?;
+    let engine = search.with_bang(word.strip_prefix('!')?)?;
+    Some((engine.clone(), rest))
 }
 
 /// What the browser was started with, read as the address to open: the URL
@@ -867,7 +1136,7 @@ mod tests {
             .filter(|engine| engine.suggests())
             .map(|engine| engine.bang.as_str())
             .collect();
-        assert_eq!(suggesting, ["ddg", "g", "w"]);
+        assert_eq!(suggesting, ["ddg", "g", "b", "w"]);
         // What is typed goes to the site searched and to no other.
         for engine in search.engines() {
             if let Some(asked) = engine.suggestions_url_for("rust") {
@@ -956,5 +1225,117 @@ mod tests {
         assert_eq!(display("https://www.example.com/"), "example.com");
         assert_eq!(display("https://example.com/a/b?c"), "example.com/a/b?c");
         assert_eq!(display("file:///C:/notes.html"), "file:///C:/notes.html");
+    }
+
+    #[test]
+    fn a_bang_at_the_start_names_its_engine_once_a_space_follows() {
+        let search = crate::mods::Mods::shipped().search("ddg");
+        let led =
+            |typed| leading_bang(typed, &search).map(|(engine, rest)| (engine.name.clone(), rest));
+        assert_eq!(led("!gh gpui"), Some(("GitHub".into(), "gpui")));
+        assert_eq!(led("!GH "), Some(("GitHub".into(), "")));
+        // It may still become another one, or is none.
+        assert_eq!(led("!g"), None);
+        assert_eq!(led("!nothing here"), None);
+        assert_eq!(led("gpui !gh "), None);
+    }
+
+    #[test]
+    fn images_are_searched_where_the_user_said_or_where_the_engine_takes_them() {
+        let mods = crate::mods::Mods::shipped();
+        let mut settings = crate::Settings::default();
+        // DuckDuckGo takes none: nothing is chosen in its place.
+        let search = mods.search_of(&settings);
+        assert_eq!(search.for_images(true), None);
+        let names = |search: &Search| -> Vec<String> {
+            let taking = search.taking_image(false);
+            taking.iter().map(|engine| engine.name.clone()).collect()
+        };
+        assert_eq!(names(&search), ["Google", "Bing"]);
+        let bing = search.with_bang("b").expect("Bing").clone();
+        settings.set_image_search_engine(Some(&bing));
+        let search = mods.search_of(&settings);
+        assert_eq!(search.for_images(false), Some(&bing));
+        assert_eq!(search.chosen().name, "DuckDuckGo");
+        assert_eq!(names(&search), ["Bing", "Google"]);
+        // And with none chosen, an engine that takes them has its own.
+        let google = search.with_bang("g").expect("Google").clone();
+        settings.set_image_search_engine(None);
+        settings.set_search_engine(&google);
+        assert_eq!(mods.search_of(&settings).for_images(false), Some(&google));
+    }
+
+    #[test]
+    fn an_engine_typed_is_read_as_it_is_meant() {
+        let search = crate::mods::Mods::shipped().search("ddg");
+        let typed = EngineEntry {
+            name: " Wikipedia FR ".into(),
+            bang: "!WF".into(),
+            url: "fr.wikipedia.org/w/?search=%s".into(),
+            suggestions: Some("  ".into()),
+            images: Some(ImageSearch {
+                address: Some(String::new()),
+                ..ImageSearch::default()
+            }),
+        };
+        let entry = typed.typed(&search, None).expect("an engine");
+        assert_eq!(entry.name, "Wikipedia FR");
+        assert_eq!(entry.bang, "wf");
+        assert_eq!(entry.url, "https://fr.wikipedia.org/w/?search=%s");
+        assert_eq!((&entry.suggestions, &entry.images), (&None, &None));
+        assert!(SearchEngine::of(&entry).is_ok());
+    }
+
+    #[test]
+    fn what_is_wrong_with_an_engine_is_said_under_its_field() {
+        let search = crate::mods::Mods::shipped().search("ddg");
+        let good = EngineEntry {
+            name: "Site".into(),
+            bang: "s".into(),
+            url: "https://site.example/?q=%s".into(),
+            suggestions: None,
+            images: None,
+        };
+        let wrong = |change: &dyn Fn(&mut EngineEntry)| {
+            let mut entry = good.clone();
+            change(&mut entry);
+            entry.typed(&search, None).expect_err("refused")
+        };
+        assert_eq!(wrong(&|entry| entry.name.clear()).0, EnginePart::Name);
+        assert_eq!(wrong(&|entry| entry.bang.clear()).0, EnginePart::Bang);
+        assert_eq!(
+            wrong(&|entry| entry.bang = "a b".into()).0,
+            EnginePart::Bang
+        );
+        assert_eq!(
+            wrong(&|entry| entry.bang = "G".into()),
+            (EnginePart::Bang, "Google has !g.".to_string())
+        );
+        assert_eq!(
+            wrong(&|entry| entry.url = "https://site.example".into()),
+            (EnginePart::Url, "Put %s where the words go.".to_string())
+        );
+        assert_eq!(
+            wrong(&|entry| entry.url = "ftp://site.example/%s".into()).0,
+            EnginePart::Url
+        );
+        assert_eq!(
+            wrong(&|entry| entry.suggestions = Some("https://other.example/%s".into())).0,
+            EnginePart::Suggestions
+        );
+        assert_eq!(
+            wrong(&|entry| {
+                entry.images = Some(ImageSearch {
+                    address: Some("https://other.example/%s".into()),
+                    ..ImageSearch::default()
+                });
+            })
+            .0,
+            EnginePart::Images
+        );
+        // An engine being changed keeps its own bang.
+        let mut google = good.clone();
+        google.bang = "g".into();
+        assert!(google.typed(&search, Some("g")).is_ok());
     }
 }

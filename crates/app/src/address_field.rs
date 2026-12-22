@@ -13,6 +13,8 @@
 use crate::{
     blocking_figures::grouped,
     blocking_panel::BlockingPanel,
+    command_bar,
+    link_drop::{self, ImageZone},
     navigation::shortcut,
     shell::{Intent, IntentHandler},
     site_panel::SitePanel,
@@ -48,6 +50,7 @@ fn settings_shown(url: &str) -> &'static str {
     use browser_core::settings_sections::Section;
     match Section::of_url(url).unwrap_or_default() {
         Section::General => BuiltIn::Settings.title(),
+        Section::Search => "Settings · Search",
         Section::Appearance => "Settings · Appearance",
         Section::Privacy => "Settings · Privacy",
         Section::Agents => "Settings · Agents",
@@ -107,6 +110,8 @@ pub struct AddressField {
     /// towards its start: the sidebar folds over it.
     copy: f32,
     drift: f32,
+    /// An image is carried over the field.
+    image_over: bool,
     on_intent: IntentHandler,
 }
 
@@ -175,6 +180,7 @@ impl AddressField {
             height,
             copy: 1.,
             drift: 0.,
+            image_over: false,
             on_intent,
         }
     }
@@ -211,6 +217,12 @@ impl AddressField {
         self
     }
 
+    /// Says that an image is carried over the field, which would take it.
+    pub fn image_over(mut self, over: bool) -> Self {
+        self.image_over = over;
+        self
+    }
+
     /// Fades what is written in the field to `copy` and moves it `drift`
     /// towards its start, as the sidebar that holds it folds.
     pub fn folding(mut self, copy: f32, drift: f32) -> Self {
@@ -237,6 +249,7 @@ impl RenderOnce for AddressField {
             height,
             copy,
             drift,
+            image_over,
             on_intent,
         } = self;
         let (hovered, on_hover) = motion::hover("address-hover", window, cx);
@@ -416,18 +429,31 @@ impl RenderOnce for AddressField {
         // the pointer, and a field's corners for its height. It cuts what it
         // holds while the sidebar folds it only: at rest the focus ring of a
         // button in it reaches past it.
-        let field = div()
-            .flex()
-            .items_center()
-            .h(px(height))
-            .rounded(px(radius(height)))
-            .when(copy < 1., |field| field.overflow_hidden())
-            .bg(mix(colors.inset, colors.hover, hovered))
-            .text_color(colors.ink_2)
-            .child(address)
-            .children(translate)
-            .children(reader)
-            .children(button);
+        let field =
+            div()
+                .flex()
+                .items_center()
+                .h(px(height))
+                .rounded(px(radius(height)))
+                .when(copy < 1., |field| field.overflow_hidden())
+                .bg(mix(colors.inset, colors.hover, hovered))
+                .text_color(colors.ink_2)
+                .relative()
+                .child(link_drop::image_zone(ImageZone::Address))
+                .map(|field| match image_over {
+                    true => {
+                        field
+                            .child(div().flex().flex_1().min_w_0().px(px(INSET)).child(
+                                command_bar::drop_prompt(command_bar::DROP_PROMPT_SHORT, cx),
+                            ))
+                            .child(command_bar::drop_ring(radius(height), cx))
+                    }
+                    false => field
+                        .child(address)
+                        .children(translate)
+                        .children(reader)
+                        .children(button),
+                });
 
         // The panel drops from under the field, whatever the field's width.
         div()

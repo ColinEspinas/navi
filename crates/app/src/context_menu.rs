@@ -56,8 +56,16 @@ pub enum Action {
         text: String,
         told: &'static str,
     },
+    /// Puts the image at this address of the page on the clipboard.
+    CopyImage(String),
     /// Searches the web for a text, in a new tab.
     Search(String),
+    /// Searches this engine for the image at this address of the page, in a
+    /// new tab.
+    SearchImage {
+        engine: std::sync::Arc<browser_core::address::SearchEngine>,
+        image: String,
+    },
     /// Edits the text the user is in, in the page.
     Edit(Edit),
     /// Writes this word in place of the misspelled one the menu was asked

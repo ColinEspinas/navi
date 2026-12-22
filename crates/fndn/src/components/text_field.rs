@@ -228,8 +228,18 @@ pub enum TextFieldEvent {
     Changed,
 }
 
+/// Whether what is on the clipboard is taken by who has the field, and not
+/// written in it.
+type TakesPasted = fn(&ClipboardItem) -> bool;
+type OnPasted = Rc<dyn Fn(ClipboardItem, &mut Window, &mut App)>;
+type OnBackspaceAtStart = Rc<dyn Fn(&mut Window, &mut App)>;
+
 pub struct TextField {
     focus_handle: FocusHandle,
+    /// Who takes some of what is pasted: see [`TextField::on_pasted`].
+    pasted: Option<(TakesPasted, OnPasted)>,
+    /// See [`TextField::on_backspace_at_start`].
+    backspace_at_start: Option<OnBackspaceAtStart>,
     content: SharedString,
     placeholder: SharedString,
     /// The text is hidden: bullets are drawn in its place.
@@ -282,6 +292,8 @@ impl TextField {
         Self {
             // Tab reaches it among the controls around it.
             focus_handle: cx.focus_handle().tab_stop(true),
+            pasted: None,
+            backspace_at_start: None,
             content: SharedString::default(),
             placeholder: SharedString::default(),
             masked: false,
@@ -296,6 +308,45 @@ impl TextField {
             caret_held_until: Instant::now(),
             _blink: blink,
         }
+    }
+
+    /// Has `handler` given what is pasted when `takes` says it is for it:
+    /// an image, in a field that holds more than text. All else is pasted
+    /// as text.
+    pub fn on_pasted(
+        mut self,
+        takes: TakesPasted,
+        handler: impl Fn(ClipboardItem, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.pasted = Some((takes, Rc::new(handler)));
+        self
+    }
+
+    /// Called when Backspace is pressed with the caret at the start and
+    /// nothing selected: it takes away what stands before the text, in a
+    /// field that has something there.
+    pub fn on_backspace_at_start(
+        mut self,
+        handler: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.backspace_at_start = Some(Rc::new(handler));
+        self
+    }
+
+    /// Takes the first `length` bytes off the text, which stand for
+    /// something shown another way now. The caret stays where it is among
+    /// the rest. Nothing is told: who asks knows.
+    pub fn take_start(&mut self, length: usize, cx: &mut Context<Self>) {
+        let Some(rest) = self.content.get(length..) else {
+            return;
+        };
+        self.content = rest.to_string().into();
+        self.selected_range = self.selected_range.start.saturating_sub(length)
+            ..self.selected_range.end.saturating_sub(length);
+        self.marked_range = None;
+        self.scroll = px(0.);
+        self.hold_caret();
+        cx.notify();
     }
 
     /// What the empty field shows.
@@ -393,9 +444,9 @@ impl TextField {
             TextEdit::Cut | TextEdit::Copy => {
                 copied(&self.content, &self.selected_range, self.masked).is_some()
             }
-            TextEdit::Paste => cx
-                .read_from_clipboard()
-                .is_some_and(|item| item.text().is_some()),
+            TextEdit::Paste => cx.read_from_clipboard().is_some_and(|item| {
+                item.text().is_some() || self.pasted.as_ref().is_some_and(|(takes, _)| takes(&item))
+            }),
             TextEdit::SelectAll => !self.content.is_empty(),
         }
     }
@@ -559,6 +610,14 @@ impl TextField {
     }
 
     fn backspace(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selected_range == (0..0)
+            && let Some(at_start) = self.backspace_at_start.clone()
+        {
+            // Once the field is no longer being changed: the handler may
+            // read it.
+            window.defer(cx, move |window, cx| at_start(window, cx));
+            return;
+        }
         if self.selected_range.is_empty() {
             self.select_to(self.previous_boundary(self.cursor_offset()), window, cx);
         }
@@ -667,7 +726,19 @@ impl TextField {
     }
 
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+        if let Some(item) = cx.read_from_clipboard() {
+            self.paste_item(item, window, cx);
+        }
+    }
+
+    /// Pastes `item`, as if it had been on the clipboard.
+    pub fn paste_item(&mut self, item: ClipboardItem, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((_, handler)) = self.pasted.as_ref().filter(|(takes, _)| takes(&item)) {
+            let handler = handler.clone();
+            window.defer(cx, move |window, cx| handler(item, window, cx));
+            return;
+        }
+        if let Some(text) = item.text() {
             // One line: what was copied over several lines is joined.
             let line = text
                 .split(['\r', '\n'])

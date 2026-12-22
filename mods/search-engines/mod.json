@@ -14,7 +14,28 @@
       "name": "Google",
       "bang": "g",
       "url": "https://www.google.com/search?q=%s",
-      "suggestions": "https://www.google.com/complete/search?client=firefox&ie=utf-8&oe=utf-8&q=%s"
+      "suggestions": "https://www.google.com/complete/search?client=firefox&ie=utf-8&oe=utf-8&q=%s",
+      "images": {
+        "upload": {
+          "url": "https://lens.google.com/v3/upload",
+          "field": "encoded_image",
+          "fields": { "processed_image_dimensions": "{width},{height}" }
+        },
+        "words": "q"
+      }
+    },
+    {
+      "name": "Bing",
+      "bang": "b",
+      "url": "https://www.bing.com/search?q=%s",
+      "suggestions": "https://www.bing.com/osjson.aspx?query=%s",
+      "images": {
+        "upload": {
+          "url": "https://www.bing.com/images/detail/search?iss=sbiupload&FORM=CHROMI",
+          "field": "imageBin",
+          "base64": true
+        }
+      }
     },
     {
       "name": "Wikipedia",

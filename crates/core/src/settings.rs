@@ -6,7 +6,7 @@
 use crate::archive::ArchiveAfter;
 use crate::clearing::ClearOnQuit;
 use crate::dns::SecureDns;
-use crate::layouts::{self, Arranged, OptionValue, OptionValues, WindowLayout};
+use crate::layouts::{self, Arranged, Material, OptionValue, OptionValues, WindowLayout};
 use crate::links_from_apps::LinksFromApps;
 use crate::mods::{Mods, Switched};
 use crate::passwords::LoginOrigin;
@@ -17,7 +17,7 @@ use crate::translation::TranslationSettings;
 use crate::web_panels::WebPanels;
 use crate::{
     KeyChanges,
-    address::{self, SearchEngine},
+    address::{self, EngineEntry, SearchEngine},
     blocking::{Categories, Category, Region, SiteRule},
 };
 use serde::{Deserialize, Serialize};
@@ -36,6 +36,12 @@ pub struct Settings {
     /// none for its own. A theme no mod gives any more leaves the browser
     /// with its own colours, and is taken again if a mod gives it again.
     pub theme: Option<String>,
+    /// Whether what is behind the window shows through its frame, blurred:
+    /// as the window's layout asks until the user says.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub translucent: Option<bool>,
+    /// How much of the theme's colour covers it then.
+    pub tint: Tint,
     pub motion: Motion,
     /// How long an awake tab may go unseen before it is put to sleep.
     pub sleep_tabs_after: SleepAfter,
@@ -53,6 +59,15 @@ pub struct Settings {
     pub archive_tabs_after: ArchiveAfter,
     /// The bang of the engine a plain search goes to.
     search: String,
+    /// The bang of the engine images are searched on, when it is not the
+    /// one plain searches go to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    image_search: Option<String>,
+    /// The engines the user added, in the order they added them. One that
+    /// cannot be followed, as another version or a hand wrote it, is kept
+    /// and left out.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    engines: Vec<EngineEntry>,
     /// Whether that engine is asked what it suggests for what is typed in
     /// the command bar. It is then sent what is typed while it is typed,
     /// before the user chose to search for it: off unless they say so.
@@ -200,12 +215,16 @@ impl Default for Settings {
         Self {
             appearance: Appearance::default(),
             theme: None,
+            translucent: None,
+            tint: Tint::default(),
             motion: Motion::default(),
             sleep_tabs_after: SleepAfter::default(),
             picture_in_picture_on_leave: false,
             ctrl_tab: CtrlTab::default(),
             archive_tabs_after: ArchiveAfter::default(),
             search: "ddg".to_string(),
+            image_search: None,
+            engines: Vec::new(),
             mods_off: BTreeSet::new(),
             mods_on: BTreeSet::new(),
             mods: BTreeMap::new(),
@@ -322,6 +341,12 @@ fn one_password_place<'de, D: serde::Deserializer<'de>>(
 }
 
 impl Settings {
+    /// Whether the window is translucent, in a layout that asks for
+    /// `material`: the user's word goes over the layout's.
+    pub fn is_translucent(&self, material: Option<Material>) -> bool {
+        self.translucent.unwrap_or(material == Some(Material::Blur))
+    }
+
     /// The values the user gave the options of `layout`. One they never
     /// set is missing, and takes its default.
     pub fn layout_values(&self, layout: &WindowLayout) -> OptionValues {
@@ -378,6 +403,72 @@ impl Settings {
 
     pub fn set_search_engine(&mut self, engine: &SearchEngine) {
         self.search = engine.bang.clone();
+    }
+
+    /// The bang of the engine images are searched on, when the user chose
+    /// one for them.
+    pub fn image_search(&self) -> Option<&str> {
+        self.image_search.as_deref()
+    }
+
+    pub fn set_image_search_engine(&mut self, engine: Option<&SearchEngine>) {
+        self.image_search = engine.map(|engine| engine.bang.clone());
+    }
+
+    /// The engines the user added, as they were written.
+    pub fn engine_entries(&self) -> &[EngineEntry] {
+        &self.engines
+    }
+
+    /// The engines the user added that can be searched.
+    pub fn engines_added(&self) -> impl Iterator<Item = SearchEngine> {
+        self.engines
+            .iter()
+            .filter_map(|entry| match SearchEngine::of(entry) {
+                Ok(engine) => Some(engine),
+                Err(problem) => {
+                    log::warn!("the engine {:?} is left out: {problem}", entry.name);
+                    None
+                }
+            })
+    }
+
+    /// Adds an engine of the user's, or puts it in the place of the one
+    /// whose bang is `instead`, which searches that went to that one follow.
+    pub fn add_engine(&mut self, entry: EngineEntry, instead: Option<&str>) {
+        let entry = EngineEntry {
+            bang: entry.bang.trim().to_lowercase(),
+            ..entry
+        };
+        let place = instead.and_then(|bang| self.engine_place(bang));
+        match place {
+            Some(place) => {
+                let had = std::mem::replace(&mut self.engines[place], entry.clone()).bang;
+                if self.search.eq_ignore_ascii_case(&had) {
+                    self.search.clone_from(&entry.bang);
+                }
+                if self.image_search.as_deref() == Some(had.as_str()) {
+                    self.image_search = entry.images.is_some().then_some(entry.bang);
+                }
+            }
+            None => self.engines.push(entry),
+        }
+    }
+
+    /// Takes away the engine of the user's with this bang. Searches that
+    /// went to it go to the first engine there is, and images are asked
+    /// about again.
+    pub fn remove_engine(&mut self, bang: &str) {
+        if let Some(place) = self.engine_place(bang) {
+            self.engines.remove(place);
+            self.image_search.take_if(|chosen| chosen == bang);
+        }
+    }
+
+    fn engine_place(&self, bang: &str) -> Option<usize> {
+        self.engines
+            .iter()
+            .position(|entry| entry.bang.eq_ignore_ascii_case(bang))
     }
 
     /// The AI tools the user allowed to control the browser, by name.
@@ -743,6 +834,31 @@ impl Languages {
     }
 }
 
+/// How much of the theme's colour covers what shows through a translucent
+/// window. None goes without: text is to read over any wallpaper.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Tint {
+    /// The most of what is behind.
+    Clear,
+    #[default]
+    Balanced,
+    /// A hint of it.
+    Subtle,
+}
+
+impl Tint {
+    pub const ALL: [Tint; 3] = [Tint::Clear, Tint::Balanced, Tint::Subtle];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Tint::Clear => "Clear",
+            Tint::Balanced => "Balanced",
+            Tint::Subtle => "Subtle",
+        }
+    }
+}
+
 /// How much the shell moves.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -968,8 +1084,24 @@ mod tests {
     }
 
     #[test]
+    fn the_window_is_as_its_layout_asks_until_the_user_says() {
+        let (plain, blurred) = (None, Some(Material::Blur));
+        let mut settings = Settings::default();
+        assert!(!settings.is_translucent(plain), "off by default");
+        assert!(!settings.is_translucent(Some(Material::Solid)));
+        assert!(settings.is_translucent(blurred));
+        settings.translucent = Some(true);
+        assert!(settings.is_translucent(plain));
+        assert!(settings.is_translucent(Some(Material::Solid)));
+        settings.translucent = Some(false);
+        assert!(!settings.is_translucent(blurred));
+    }
+
+    #[test]
     fn settings_come_back_as_they_were_saved() {
         let mut settings = Settings {
+            translucent: Some(true),
+            tint: Tint::Clear,
             motion: Motion::Reduced,
             layout: "layouts/sidebar-right".into(),
             sidebar_width: Some(300),
@@ -1190,5 +1322,38 @@ mod tests {
         settings.set_mod_option("focus-timer", "warnAt", None);
         assert!(settings.mods_switched().options.is_empty());
         assert_eq!(settings, Settings::default());
+    }
+
+    #[test]
+    fn an_engine_of_the_user_is_kept_changed_and_taken_away() {
+        let entry = |name: &str, bang: &str| EngineEntry {
+            name: name.into(),
+            bang: bang.into(),
+            url: "https://kagi.com/search?q=%s".into(),
+            suggestions: None,
+            images: None,
+        };
+        let mut settings = Settings::default();
+        settings.add_engine(entry("Kagi", "K"), None);
+        settings.search = "k".into();
+        // Given another bang, it stays the one searched.
+        settings.add_engine(entry("Kagi", "kagi"), Some("k"));
+        assert_eq!(settings.search(), "kagi");
+        assert_eq!(settings.engine_entries().len(), 1);
+        let written = serde_json::to_string(&settings).expect("settings that write");
+        let read: Settings = serde_json::from_str(&written).expect("settings that load");
+        assert_eq!(read, settings);
+        settings.remove_engine("kagi");
+        assert!(settings.engine_entries().is_empty());
+        // One that cannot be followed is left out.
+        settings.add_engine(
+            EngineEntry {
+                url: "ftp://nowhere".into(),
+                ..entry("Broken", "x")
+            },
+            None,
+        );
+        assert_eq!(settings.engines_added().count(), 0);
+        assert_eq!(settings.engine_entries().len(), 1);
     }
 }

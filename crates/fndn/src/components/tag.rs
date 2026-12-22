@@ -151,7 +151,9 @@ impl RenderOnce for Tag {
             .border_color(border)
             .when_some(fill, |tag, fill| tag.bg(fill))
             .text_size(px(text))
-            .line_height(gpui::relative(1.))
+            // Room for the letters that go under the line: the label is cut
+            // to its box.
+            .line_height(gpui::relative(1.4))
             .whitespace_nowrap()
             .text_color(ink)
             .when(dot, |tag| {

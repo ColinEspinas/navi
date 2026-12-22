@@ -26,8 +26,7 @@ use crate::{
 };
 use browser_core::TabId;
 use fndn::{
-    ActiveTheme as _, Count, CountSize, CountVariant, Elevated as _, Icon, IconName, Tooltip,
-    elevation,
+    ActiveTheme as _, Elevated as _, Icon, IconName, Tooltip, elevation,
     motion::{self, Timing, mix},
     tokens,
 };
@@ -59,7 +58,7 @@ const MOST_IN_ROW: usize = 8;
 const GAP: f32 = tokens::SPACE_2;
 const RADIUS: f32 = tokens::RADIUS_CONTROL;
 /// How far in from the tile's top right corner its unread count is.
-const UNREAD_INSET: f32 = 3.;
+const UNREAD_INSET: f32 = 2.;
 /// How far in from the tile's top right corner its unread dot is: as far
 /// as the middle of a count would be.
 const DOT_INSET: f32 = 6.;
@@ -84,7 +83,7 @@ pub fn grid(
     window: &mut Window,
     cx: &mut App,
 ) -> Option<AnyElement> {
-    let carrying = tab_drag::in_progress(window, cx);
+    let carrying = tab_drag::carrying_tab(window, cx);
     let empty = favorites.is_empty();
     // With no favorite, a place to let a tab go shows while one is carried.
     let offered = motion::follow(
@@ -212,11 +211,11 @@ fn tile(
     );
     let (hovered, on_hover) = motion::hover(face.key("favorite-hover"), window, cx);
     let fill = mix(
-        mix(colors.surface, colors.inset, hovered),
-        colors.hover_2,
+        crate::material::tile(hovered, cx),
+        crate::material::chosen(cx),
         active,
     );
-    let title = face.title.clone();
+    let title = face.told();
     let hinted = !face.under_menu && !carrying;
     let under_menu = face.under_menu;
     let lit = colors.hover_2;
@@ -285,25 +284,14 @@ fn tile(
 }
 
 /// What the favorite's page says is unread, in the top right corner of its
-/// tile `width` wide: fndn's boxed count, or in a tile too narrow for one
+/// tile `width` wide: the count, or in a tile too narrow for one
 /// (the rail, the strip), and for something new with no number, the dot.
-/// Faded while the favorite sleeps, as its icon is.
 fn unread(face: &TabFace, width: f32, cx: &App) -> Option<AnyElement> {
-    let mark = face.unread_mark()?;
-    let corner = |inset: f32| {
-        div()
-            .absolute()
-            .top(px(inset))
-            .right(px(inset))
-            .opacity(crate::tab_face::resting(mark.asleep))
-    };
-    Some(match mark.unread.badge().filter(|_| width >= LEAST_TILE) {
-        Some(count) => corner(UNREAD_INSET)
-            .child(
-                Count::new(count)
-                    .variant(CountVariant::Boxed)
-                    .size(CountSize::Sm),
-            )
+    let unread = face.unread?;
+    let corner = |inset: f32| div().absolute().top(px(inset)).right(px(inset));
+    Some(match unread.badge().filter(|_| width >= LEAST_TILE) {
+        Some(_) => corner(UNREAD_INSET)
+            .child(crate::tab_face::unread_mark(unread, cx))
             .into_any_element(),
         None => corner(DOT_INSET)
             .child(crate::tab_face::unread_dot(cx))

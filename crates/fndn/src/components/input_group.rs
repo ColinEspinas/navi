@@ -27,6 +27,7 @@ pub struct InputGroup {
     start: Option<IconName>,
     lead: Option<AnyElement>,
     end: Option<AnyElement>,
+    invalid: bool,
 }
 
 impl InputGroup {
@@ -37,12 +38,19 @@ impl InputGroup {
             start: None,
             lead: None,
             end: None,
+            invalid: false,
         }
     }
 
     /// An icon before the text.
     pub fn start(mut self, icon: IconName) -> Self {
         self.start = Some(icon);
+        self
+    }
+
+    /// What the field has cannot be taken: its ring is red.
+    pub fn invalid(mut self, invalid: bool) -> Self {
+        self.invalid = invalid;
         self
     }
 
@@ -74,7 +82,16 @@ impl RenderOnce for InputGroup {
         );
         // Focused, the field takes the surface and the accent ring; the
         // hover fill is for a field at rest.
-        let (fill, shadow) = if focused {
+        let (fill, shadow) = if self.invalid {
+            (
+                if focused {
+                    colors.surface
+                } else {
+                    colors.field
+                },
+                focus::field_ring(colors.red, colors.red_tint),
+            )
+        } else if focused {
             (
                 colors.surface,
                 focus::field_ring(colors.accent, colors.accent_tint),

@@ -223,7 +223,6 @@ pub fn moved(before: &[TabId], after: &[TabId], tab: TabId) -> bool {
 
 impl RenderOnce for TabStrip {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let colors = cx.theme().colors();
         let Self {
             tabs,
             favorites,
@@ -322,6 +321,7 @@ impl RenderOnce for TabStrip {
             onto: Vec::new(),
             // The tabs of a split move together here.
             splits: Vec::new(),
+            closed_to_folders: Vec::new(),
         };
         let drag = TabDrag::of("strip-drag", &rows, &slots, window, cx);
         link_drop::keep_list(&slots);
@@ -412,7 +412,7 @@ impl RenderOnce for TabStrip {
                     // The strip lies on the window's chrome, where a field's
                     // fill does not show: the pill takes the fill of the
                     // current item, as the sidebar's active tab does.
-                    .bg(colors.hover_2)
+                    .bg(crate::material::chosen(cx))
             }))
             .children(placed.into_iter().map(|(mut tab, width, offset)| {
                 // A tab picked with others, carried, takes them along.
@@ -637,7 +637,7 @@ fn strip_tab(
                 close_hovered,
             )))
     };
-    let title = tab.title.clone();
+    let title = tab.told();
     // While a tab is carried nothing tells a title.
     let under_menu = tab.under_menu;
     let hinted = !under_menu && !drag.is_on();

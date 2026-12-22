@@ -13,6 +13,7 @@ use crate::built_in::{self, BuiltIn};
 pub enum Section {
     #[default]
     General,
+    Search,
     Appearance,
     Privacy,
     Agents,
@@ -21,8 +22,9 @@ pub enum Section {
 
 impl Section {
     /// In the order they are listed.
-    pub const ALL: [Section; 5] = [
+    pub const ALL: [Section; 6] = [
         Section::General,
+        Section::Search,
         Section::Appearance,
         Section::Privacy,
         Section::Agents,
@@ -32,6 +34,7 @@ impl Section {
     pub fn label(self) -> &'static str {
         match self {
             Section::General => "General",
+            Section::Search => "Search",
             Section::Appearance => "Appearance",
             Section::Privacy => "Privacy",
             Section::Agents => "Agents",
@@ -43,6 +46,7 @@ impl Section {
     fn name(self) -> &'static str {
         match self {
             Section::General => "general",
+            Section::Search => "search",
             Section::Appearance => "appearance",
             Section::Privacy => "privacy",
             Section::Agents => "agents",
@@ -192,18 +196,6 @@ pub const PLACES: &[Place] = &[
     },
     Place {
         section: Section::General,
-        card: Some("Search"),
-        name: "Search engine",
-        words: &["google", "duckduckgo", "bing", "bangs"],
-    },
-    Place {
-        section: Section::General,
-        card: Some("Search"),
-        name: "Search suggestions",
-        words: &[],
-    },
-    Place {
-        section: Section::General,
         card: Some("Updates"),
         name: "Updates",
         words: &["version", "automatic updates", "upgrade"],
@@ -219,6 +211,48 @@ pub const PLACES: &[Place] = &[
         card: Some("Translation"),
         name: "Translation",
         words: &["translate"],
+    },
+    Place {
+        section: Section::Search,
+        card: None,
+        name: "Search",
+        words: &[],
+    },
+    Place {
+        section: Section::Search,
+        card: Some("Search"),
+        name: "Default search engine",
+        words: &["google", "duckduckgo", "bing"],
+    },
+    Place {
+        section: Section::Search,
+        card: Some("Search"),
+        name: "Default engine for images",
+        words: &[
+            "search by image",
+            "google lens",
+            "reverse",
+            "picture",
+            "photo",
+        ],
+    },
+    Place {
+        section: Section::Search,
+        card: Some("Search"),
+        name: "Search suggestions",
+        words: &[],
+    },
+    Place {
+        section: Section::Search,
+        card: Some("Engines"),
+        name: "Add a search engine",
+        words: &["custom", "site search", "kagi"],
+    },
+    Place {
+        section: Section::Search,
+        card: Some("Engines"),
+        name: "Bangs",
+        words: &["keywords"],
     },
     Place {
         section: Section::Appearance,
@@ -237,6 +271,18 @@ pub const PLACES: &[Place] = &[
         card: Some("Appearance"),
         name: "Motion",
         words: &["animations", "reduce motion"],
+    },
+    Place {
+        section: Section::Appearance,
+        card: Some("Appearance"),
+        name: "Translucent window",
+        words: &[
+            "transparency",
+            "transparent",
+            "blur",
+            "frosted glass",
+            "tint",
+        ],
     },
     Place {
         section: Section::Appearance,
@@ -420,6 +466,8 @@ mod tests {
         );
         assert_eq!(first("claude helpers"), (Section::Agents, Some("Helpers")));
         assert_eq!(first("api key"), (Section::Agents, Some("Chat")));
+        assert_eq!(first("search"), (Section::Search, None));
+        assert_eq!(first("bangs"), (Section::Search, Some("Engines")));
         assert_eq!(first("mcp"), (Section::Agents, Some("Browser control")));
         assert_eq!(first("agents"), (Section::Agents, None));
         assert_eq!(first("dns"), (Section::Privacy, Some("Connections")));
