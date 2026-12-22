@@ -21,6 +21,9 @@
 //! its rule when it has one: fndn's group label, which names the rows after
 //! it and is passed over by the highlight as a rule is.
 //!
+//! Lists that stand one after the other can share the highlight
+//! ([`GlideList::joined`]): it glides from one to the next as well.
+//!
 //! Rows are all as tall as each other, which is what lets the list place the
 //! highlight before it has been laid out. Once it has, the highlight stands
 //! where the rows were laid out: each length is rounded to the screen's
@@ -35,39 +38,12 @@ use crate::{
     tokens,
 };
 use gpui::{
-    AnyElement, App, ElementId, FontWeight, InteractiveElement as _, IntoElement,
+    AnyElement, App, Context, ElementId, FontWeight, Global, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, RenderOnce, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled as _, Task, WeakEntity, Window, WindowId, div,
+    prelude::FluentBuilder as _, px,
 };
-use std::rc::Rc;
-
-/// A card some rows of a list are shown on, behind them, from `top` to
-/// `bottom` of the list, `shown` of the way in, from 0 to 1. The rows reach
-/// its sides.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct RowsCard {
-    pub top: f32,
-    pub bottom: f32,
-    pub shown: f32,
-}
-
-/// The corners, at the top and at the bottom, of a fill from `top` to
-/// `bottom` that has corners of `radius` by itself. On a card, it is square
-/// but where it reaches the card's own corners: rounded against the card's
-/// sides, it would leave a notch at each.
-fn corners_on(cards: &[RowsCard], top: f32, bottom: f32, radius: f32) -> (f32, f32) {
-    let on = |card: &&RowsCard| card.shown > 0. && card.top < bottom && top < card.bottom;
-    let corner = |from_end: f32, shown: f32| radius - from_end.clamp(0., radius) * shown;
-    cards
-        .iter()
-        .filter(on)
-        .fold((radius, radius), |(above, below), card| {
-            (
-                above.min(corner(top - card.top, card.shown)),
-                below.min(corner(card.bottom - bottom, card.shown)),
-            )
-        })
-}
+use std::{collections::HashMap, rc::Rc, time::Duration};
 
 type PointHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
@@ -79,9 +55,10 @@ pub struct GlideList {
     gap: Pixels,
     radius: Pixels,
     max_height: Option<Pixels>,
-    cards: Vec<RowsCard>,
     follows: Follows,
     on_point: Option<PointHandler>,
+    /// The lists it hands its highlight to and takes it from.
+    joined: Option<&'static str>,
     /// The next row added has a rule before it, which takes this share of
     /// its room, or that of the row when it has none of its own.
     rule_due: Option<Option<f32>>,
@@ -121,6 +98,16 @@ enum Follows {
     Row(Option<usize>),
 }
 
+/// How long the highlight of a joined list waits once the pointer has left
+/// it: the pointer crosses the room between two lists in less.
+const HANDOVER: Duration = Duration::from_millis(80);
+
+/// The list of each group of joined ones that last showed a highlight.
+#[derive(Default)]
+struct Joined(HashMap<(WindowId, &'static str), WeakEntity<Glide>>);
+
+impl Global for Joined {}
+
 /// What the list keeps from one frame to the next.
 struct Glide {
     /// The row the pointer is on.
@@ -139,6 +126,13 @@ struct Glide {
     revealed: Option<usize>,
     /// Where each row was laid out, from the list's top, as last drawn.
     laid_out: Vec<f32>,
+    /// Where the list's top is in the window, as last drawn.
+    origin: f32,
+    /// Its highlight is on its way to a row of a joined list, which draws it
+    /// too: each list shows the part that is over it.
+    passing: bool,
+    /// The pointer left it, and may be on its way to a joined list.
+    leaving: Option<Task<()>>,
 }
 
 impl GlideList {
@@ -150,9 +144,9 @@ impl GlideList {
             gap: px(0.),
             radius: px(tokens::RADIUS_CHIP),
             max_height: None,
-            cards: Vec::new(),
             follows: Follows::Pointer,
             on_point: None,
+            joined: None,
             rule_due: None,
             label_due: None,
             rule_bleed: px(0.),
@@ -219,13 +213,6 @@ impl GlideList {
         self
     }
 
-    /// The cards behind the rows, which the caller draws: the highlight is
-    /// square on them but at their corners.
-    pub fn cards(mut self, cards: Vec<RowsCard>) -> Self {
-        self.cards = cards;
-        self
-    }
-
     /// Adds a row, under a key that stays its own as rows come and go.
     pub fn row(self, key: impl Into<ElementId>, row: impl IntoElement) -> Self {
         self.row_present(key, row, 1.)
@@ -266,6 +253,15 @@ impl GlideList {
         self
     }
 
+    /// Joins the list to the others of the window under the same name: the
+    /// highlight glides from one to the other as the pointer does, as it
+    /// does from row to row. What clips each list ends where what clips the
+    /// next starts, for the highlight to be whole on its way.
+    pub fn joined(mut self, name: &'static str) -> Self {
+        self.joined = Some(name);
+        self
+    }
+
     /// Called with a row's position when the pointer comes onto it.
     pub fn on_point(mut self, handler: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
         self.on_point = Some(Rc::new(handler));
@@ -293,6 +289,9 @@ impl RenderOnce for GlideList {
             scroll: ScrollHandle::new(),
             revealed: None,
             laid_out: Vec::new(),
+            origin: 0.,
+            passing: false,
+            leaving: None,
         });
 
         // Where each row starts: every row before it takes its share of a row
@@ -326,6 +325,43 @@ impl RenderOnce for GlideList {
         };
 
         let travel = Timing::MOVE.in_effect(cx);
+        // The highlight of a joined list, when it is this one's to take:
+        // where it is, and how much it shows.
+        let points = matches!(self.follows, Follows::Pointer)
+            .then(|| glide.read(cx).pointed.as_ref())
+            .flatten()
+            .and_then(|key| self.rows.iter().position(|row| row.key == *key));
+        let appears = glide.read(cx).shown.target() == 0. || glide.read(cx).passing;
+        let mut taken = None;
+        if let (Some(name), Some(row)) = (self.joined, points) {
+            let other = cx
+                .default_global::<Joined>()
+                .0
+                .insert(
+                    (window.window_handle().window_id(), name),
+                    glide.downgrade(),
+                )
+                .and_then(|other| other.upgrade())
+                .filter(|other| appears && *other != glide);
+            if let Some(other) = other {
+                let origin = glide.read(cx).origin;
+                let to = origin + f32::from(tops[row]);
+                taken = other.update(cx, |other, cx| {
+                    let shown = other.shown.value();
+                    if shown == 0. {
+                        return None;
+                    }
+                    let from = other.origin + other.top.value() - origin;
+                    other.top.send(to - other.origin, travel);
+                    other.shown.send(1., Timing::BASE);
+                    other.passing = true;
+                    other.pointed = None;
+                    other.leaving = None;
+                    cx.notify();
+                    Some((from, shown))
+                });
+            }
+        }
         let (layer_top, layer_height, shown, moving) = glide.update(cx, |glide, _| {
             let target = match &self.follows {
                 Follows::Pointer => glide
@@ -357,7 +393,13 @@ impl RenderOnce for GlideList {
                 Some(row) => {
                     let key = &self.rows[row].key;
                     let top = f32::from(tops[row]);
-                    if glide.shown.target() == 0. {
+                    glide.passing = false;
+                    if let Some((from, shown)) = taken {
+                        // It comes from a joined list.
+                        glide.top.jump(from);
+                        glide.top.send(top, travel);
+                        glide.shown.jump(shown);
+                    } else if glide.shown.target() == 0. {
                         // It appears: on its row, not from where it last was.
                         glide.top.jump(top);
                     } else if glide.on.as_ref() == Some(key) {
@@ -374,6 +416,12 @@ impl RenderOnce for GlideList {
                     } else {
                         glide.shown.send(1., Timing::BASE);
                     }
+                }
+                // On its way to another list, it is there until it arrives.
+                None if glide.passing && glide.top.is_moving() => glide.on = None,
+                None if glide.passing => {
+                    glide.passing = false;
+                    glide.shown.jump(0.);
                 }
                 None => {
                     glide.on = None;
@@ -392,6 +440,7 @@ impl RenderOnce for GlideList {
         }
 
         let leave = glide.clone();
+        let joins = self.joined.is_some();
         let scroll = glide.read(cx).scroll.clone();
         // What the list holds, in order: the highlight when it shows, then
         // each row, after its rule when it has one.
@@ -423,6 +472,7 @@ impl RenderOnce for GlideList {
                     })
                     .collect();
                 measure.update(cx, |glide, _| {
+                    glide.origin = f32::from(origin);
                     let moved = glide.laid_out.len() != laid_out.len()
                         || glide
                             .laid_out
@@ -443,31 +493,33 @@ impl RenderOnce for GlideList {
                 list.max_h(height).overflow_y_scroll().track_scroll(&scroll)
             })
             .on_hover(move |hovered, _, cx| {
-                if !*hovered {
-                    leave.update(cx, |glide, cx| {
-                        if glide.pointed.take().is_some() {
-                            cx.notify();
-                        }
-                    });
+                if *hovered {
+                    return;
                 }
+                let left = |glide: &mut Glide, cx: &mut Context<Glide>| {
+                    if glide.pointed.take().is_some() {
+                        cx.notify();
+                    }
+                };
+                leave.update(cx, |glide, cx| {
+                    if !joins {
+                        return left(glide, cx);
+                    }
+                    glide.leaving = Some(cx.spawn(async move |glide, cx| {
+                        cx.background_executor().timer(HANDOVER).await;
+                        let _ = glide.update(cx, left);
+                    }));
+                });
             })
             .when(shown > 0., |list| {
-                let height = f32::from(self.row_height) * layer_height;
-                let (above, below) = corners_on(
-                    &self.cards,
-                    layer_top,
-                    layer_top + height,
-                    f32::from(self.radius),
-                );
                 list.child(
                     div()
                         .absolute()
                         .left_0()
                         .right_0()
                         .top(px(layer_top))
-                        .h(px(height))
-                        .rounded_t(px(above))
-                        .rounded_b(px(below))
+                        .h(self.row_height * layer_height)
+                        .rounded(self.radius)
                         .bg(faded(color, shown)),
                 )
             })
@@ -515,6 +567,7 @@ impl RenderOnce for GlideList {
                                 return;
                             }
                             glide.update(cx, |glide, cx| {
+                                glide.leaving = None;
                                 if glide.pointed.as_ref() != Some(&key) {
                                     glide.pointed = Some(key.clone());
                                     cx.notify();
@@ -535,26 +588,6 @@ impl RenderOnce for GlideList {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_fill_on_a_card_is_round_only_at_the_card_s_corners() {
-        let card = |shown| RowsCard {
-            top: 29.,
-            bottom: 29. + 86.,
-            shown,
-        };
-        let corners = |top: f32, shown| corners_on(&[card(shown)], top, top + 28., 6.);
-        // Its first row, one in its middle, its last.
-        assert_eq!(corners(29., 1.), (6., 0.));
-        assert_eq!(corners(58., 1.), (0., 0.));
-        assert_eq!(corners(87., 1.), (0., 6.));
-        // Off the card, before it and after it.
-        assert_eq!(corners(0., 1.), (6., 6.));
-        assert_eq!(corners(116., 1.), (6., 6.));
-        // The corners go as the card comes.
-        assert_eq!(corners(58., 0.5), (3., 3.));
-        assert_eq!(corners(58., 0.), (6., 6.));
-    }
 
     #[test]
     fn a_rule_keeps_the_same_space_on_each_side() {
