@@ -1546,6 +1546,9 @@ impl RenderOnce for SettingsPage {
         div()
             .relative()
             .size_full()
+            // In the page's shape: over a see-through frame a square corner
+            // shows.
+            .rounded(px(crate::page_area::RADIUS))
             .bg(colors.page)
             .text_size(px(tokens::TEXT_MD))
             .child(measure)

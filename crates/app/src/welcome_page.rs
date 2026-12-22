@@ -604,6 +604,9 @@ impl RenderOnce for WelcomePage {
             .size_full()
             .overflow_y_scroll()
             // The darker ground the settings' cards stand on.
+            // In the page's shape: over a see-through frame a square corner
+            // shows.
+            .rounded(px(crate::page_area::RADIUS))
             .bg(colors.page)
             .text_size(px(tokens::TEXT_MD))
             .child(
