@@ -99,6 +99,7 @@
         "Settings, history, welcome and the browser’s other pages share one look, and a thin line shows where a page ends.",
         "Right-click menus are light or dark as the browser is.",
         "The find bar, the extensions list and the bar at the top can be used with the keyboard alone, and F6 goes from one part of the window to the next on a Mac too.",
+        "Printing opens the system’s own dialog at once, and the rest of the browser keeps working while it is open.",
         "Shift+Enter on a link opens it in a peek.",
         "Claude helpers can run on an agent and a model of their own.",
         "The first space of a new profile is called Space 1.",
