@@ -19,6 +19,7 @@ mod claude_helpers;
 mod finding;
 mod group;
 mod saved;
+mod search;
 mod shortcuts;
 mod translation;
 
@@ -49,7 +50,8 @@ use browser_core::{
 use choices::{Choices, window_picture};
 use fndn::{
     ActiveTheme as _, Button, ButtonSize, ButtonVariant, Collapsible, GlideList, Icon, IconName,
-    InputGroup, Mode, ScrollArea, SegmentedControl, Select, Shape, Switch, Tabs, TextField, tokens,
+    InputGroup, Mode, PageHeader, ScrollArea, SegmentedControl, Select, Shape, Switch, Tabs,
+    TextField, tokens,
 };
 use gpui::{
     AnyElement, App, ClickEvent, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
@@ -59,6 +61,7 @@ use gpui::{
 use group::Group;
 
 pub use ai_tools::AiTools;
+pub use search::EngineIcons;
 use std::{rc::Rc, sync::Arc};
 pub use translation::TranslationReport;
 
@@ -69,11 +72,12 @@ const SECTIONS_WIDTH: f32 = 184.;
 /// browser's own, the list of sections beside it.
 const COLUMN_WIDTH: f32 = built_in_page::CONTENT_WIDTH;
 /// The room above the page's title.
-const TOP: f32 = 32.;
+const TOP: f32 = built_in_page::COLUMN_TOP;
+/// The height of the title, a page header's on one line.
 const TITLE_HEIGHT: f32 = 28.;
 /// How far under the top of the page the first card stands: level with
 /// the first section of the list, under the title.
-const FIRST_CARD: f32 = TOP + TITLE_HEIGHT + tokens::SPACE_4;
+const FIRST_CARD: f32 = TOP + TITLE_HEIGHT + built_in_page::COLUMN_GAP;
 /// Between the list of sections and the cards.
 const GUTTER: f32 = 2. * tokens::SPACE_4;
 /// The narrowest the cards read well at: a page narrower than the section
@@ -140,6 +144,8 @@ pub struct SettingsPage {
     settings: Settings,
     /// The sites the mods have the command bar search.
     search: Search,
+    /// The icons known of those sites.
+    engine_icons: EngineIcons,
     /// Why the views of mods stopped.
     stopped_views: StoppedViews,
     /// The names of the themes the mods give.
@@ -255,7 +261,8 @@ impl SettingsPage {
             section,
             scroll: PageScroll::default(),
             settings: settings.clone(),
-            search: mods.search(settings.search()),
+            search: mods.search_of(settings),
+            engine_icons: EngineIcons::new(),
             layout: layouts
                 .iter()
                 .position(|(layout, _)| layout.id() == chosen.id())
@@ -353,36 +360,8 @@ impl SettingsPage {
 
     fn general(&self) -> Vec<AnyElement> {
         let reopen = self.change(|settings, on| settings.restore_tabs = on == 1);
-        let suggest = self.change(|settings, on| settings.search_suggestions = on == 1);
         let update = self.change(|settings, on| settings.update_by_itself = on == 1);
         let picture = self.change(|settings, on| settings.picture_in_picture_on_leave = on == 1);
-        let engine = self.search.chosen().clone();
-        let offered = self.search.engines().to_vec();
-        let (settings, on_intent) = (self.settings.clone(), self.on_intent.clone());
-        let engines = offered
-            .iter()
-            .fold(
-                Select::new(
-                    "search-engine",
-                    offered
-                        .iter()
-                        .position(|candidate| *candidate == engine)
-                        .unwrap_or(0),
-                    px(SELECT_WIDTH),
-                ),
-                |select, engine| select.option(engine.name.clone()),
-            )
-            .on_change({
-                let offered = offered.clone();
-                move |choice, window, cx| {
-                    let Some(chosen) = offered.get(choice) else {
-                        return;
-                    };
-                    let mut changed = settings.clone();
-                    changed.set_search_engine(chosen);
-                    on_intent(Intent::ChangeSettings(changed), window, cx);
-                }
-            });
         let languages = Languages::ALL
             .iter()
             .fold(
@@ -497,25 +476,6 @@ impl SettingsPage {
                         "Close tabs you haven't used for this long. Find them in Archived \
                          tabs. Pinned tabs and favorites stay.",
                         archive,
-                    ),
-                ],
-            ),
-            card(
-                Group::new().title("Search"),
-                vec![
-                    SettingRow::new(
-                        "Search engine",
-                        format!(
-                            "Bangs search another site once, like !{} for {}.",
-                            engine.bang, engine.name
-                        ),
-                        engines,
-                    ),
-                    SettingRow::new(
-                        "Search suggestions",
-                        suggestions_hint(&engine),
-                        Switch::new("search-suggestions", self.settings.search_suggestions)
-                            .on_change(move |on, window, cx| suggest(usize::from(on), window, cx)),
                     ),
                 ],
             ),
@@ -1348,6 +1308,7 @@ impl RenderOnce for SettingsPage {
                 cards.push(self.apps_card());
                 cards
             }
+            Section::Search => self.searching(cx),
             Section::Appearance => self.appearance(cx),
             Section::Privacy => self.privacy(window, cx),
             Section::Agents => self.agents(window, cx),
@@ -1417,13 +1378,7 @@ impl RenderOnce for SettingsPage {
             .flex()
             .flex_col()
             .gap(px(tokens::SPACE_4))
-            .child(
-                div()
-                    .h(px(TITLE_HEIGHT))
-                    .text_size(px(tokens::TEXT_XL))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Settings"),
-            )
+            .child(PageHeader::new("Settings"))
             .child(
                 div()
                     .on_key_down(move |event, window, cx| {
@@ -1487,7 +1442,7 @@ impl RenderOnce for SettingsPage {
             .flex_1()
             .min_w_0()
             .gap(px(tokens::SPACE_4))
-            .pb(px(48.))
+            .pb(px(TOP))
             .children(cards);
         let (content, side) = if narrow {
             // Above the cards, the sections are fndn's tabs, in a row: a
@@ -1514,13 +1469,7 @@ impl RenderOnce for SettingsPage {
                 .px(px(built_in_page::COLUMN_MARGIN))
                 .pt(px(TOP))
                 .gap(px(tokens::SPACE_4))
-                .child(
-                    div()
-                        .h(px(TITLE_HEIGHT))
-                        .text_size(px(tokens::TEXT_XL))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child("Settings"),
-                )
+                .child(PageHeader::new("Settings"))
                 .child(tabs)
                 .child(column);
             (content, None)
@@ -1542,7 +1491,6 @@ impl RenderOnce for SettingsPage {
         div()
             .relative()
             .size_full()
-            .bg(colors.page)
             .text_size(px(tokens::TEXT_MD))
             .child(measure)
             .child(
@@ -1566,8 +1514,7 @@ fn suggestions_hint(engine: &SearchEngine) -> String {
     let name = &engine.name;
     if engine.suggests() {
         format!(
-            "Sends what you type to {name}, or to a bang's site. Addresses and private tabs \
-             are never sent."
+            "Sends what you type to {name}, or to a bang's site. Never addresses or private tabs."
         )
     } else {
         format!("{name} doesn't offer suggestions.")

@@ -72,6 +72,7 @@ mod dev_tools;
 mod extension_actions;
 mod extension_popup;
 mod extensions;
+mod forms;
 mod hiding;
 mod keys;
 mod languages;
@@ -248,6 +249,9 @@ pub enum Event {
     Page(PageId, PageEvent),
     /// What [`Engine::fetch`] was asked for arrived, or did not.
     Fetched(FetchId, Result<Vec<u8>, FetchError>),
+    /// The image [`Engine::image_of_page`] was asked for, or nothing when it
+    /// could not be had or read.
+    ImageOfPage(FetchId, Option<Bitmap>),
     /// What answered a request sent with [`Engine::request`], whatever its
     /// status, or why nothing did.
     Answered(FetchId, Result<Answer, FetchError>),
@@ -378,6 +382,11 @@ impl fmt::Debug for Event {
                 .field(id)
                 .field(&result.as_ref().map(Vec::len))
                 .finish(),
+            Event::ImageOfPage(id, image) => f
+                .debug_tuple("ImageOfPage")
+                .field(id)
+                .field(&image.as_ref().map(|image| (image.width, image.height)))
+                .finish(),
             Event::Answered(id, result) => f
                 .debug_tuple("Answered")
                 .field(id)
@@ -489,6 +498,15 @@ pub enum DownloadEnd {
     /// It cannot go on: the server refused it, or the file could not be
     /// written. No file is left.
     Failed,
+}
+
+/// An image as it is drawn: four bytes for each point, its red, green,
+/// blue and opacity, line by line from the top.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Bitmap {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
 }
 
 /// A request the application sends for itself with [`Engine::request`]:
@@ -1778,6 +1796,7 @@ impl Engine {
 
     pub fn close_page(&self, page: PageId) {
         local_files::forget(page);
+        forms::forget(page);
         backend::ask(backend::Op::Close(page));
     }
 
@@ -1980,7 +1999,32 @@ impl Engine {
         backend::ask(backend::Op::FocusHost(host));
     }
 
+    /// Has the next load of `url` in `page` send this form, as a page of the
+    /// site would: to be called before the page is sent there, or opened
+    /// there. The form is sent once, and not at all when the page goes
+    /// elsewhere first.
+    pub fn send_form(&self, page: PageId, url: &str, content_type: &str, body: Vec<u8>) {
+        let form = forms::Form {
+            content_type: content_type.to_string(),
+            body,
+        };
+        forms::hold(page, url, form);
+    }
+
+    /// Reads the image at `url` as `page` has it, with what the site knows
+    /// of the user, and from what the page has loaded already where it can:
+    /// told as [`Event::ImageOfPage`]. An address only the page knows, as a
+    /// `data:` or `blob:` one, is read too.
+    pub fn image_of_page(&self, id: FetchId, page: PageId, url: &str) {
+        backend::ask(backend::Op::ImageOfPage {
+            id,
+            page,
+            url: url.to_string(),
+        });
+    }
+
     pub fn navigate(&self, page: PageId, url: &str) {
+        forms::sent_to(page, url);
         backend::ask(backend::Op::Navigate(page, url.to_string()));
     }
 

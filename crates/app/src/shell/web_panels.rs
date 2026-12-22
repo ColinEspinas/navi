@@ -484,7 +484,7 @@ impl Shell {
             Some(Invocation::Command(Command::ReloadFresh)) => self.pages.reload(page, true),
             Some(Invocation::Command(Command::Stop)) => self.pages.stop(page),
             Some(invocation) => self.invoke_key(&invocation, window, cx),
-            None => {}
+            None => crate::app_menu::key_taken(&keys::chord_of_press(press), cx),
         }
         true
     }

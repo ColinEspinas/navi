@@ -75,6 +75,7 @@ mod passwords;
 mod passwords_page;
 mod peek_card;
 mod permission_prompt;
+mod pictures;
 mod privacy_report_page;
 mod profile;
 mod profile_mods;
@@ -103,6 +104,7 @@ mod stopped_page;
 mod system;
 mod system_menu;
 mod system_notifications;
+mod system_quit;
 mod tab_drag;
 mod tab_face;
 mod tab_menu;
@@ -143,6 +145,10 @@ use updater::{Install, Lock, NotUpdatable, QUIT_WAIT, Updates, Version};
 /// The engine is given the chance to work at least this often, whether or not
 /// it asked: it does not ask for everything it needs.
 const ENGINE_HEARTBEAT: Duration = Duration::from_millis(33);
+
+/// How long the toolkit is given to take the last window off the screen
+/// before the engine stops.
+const WINDOWS_GONE_WITHIN: Duration = Duration::from_millis(20);
 
 /// Runs the browser, or the helper process this process was started as,
 /// and says how it ended. Where Chromium's sandbox launcher started the
@@ -370,6 +376,13 @@ fn start(
         }
     })
     .detach();
+    let mut asked_to_quit = system_quit::take();
+    cx.spawn(async move |cx| {
+        while asked_to_quit.next().await.is_some() {
+            cx.update(browser::quit_from_menu);
+        }
+    })
+    .detach();
     cx.spawn(async move |cx| drive_engine(engine, events, browser, cx).await)
         .detach();
     Ok(())
@@ -429,6 +442,7 @@ async fn drive_engine(
                 Some(Event::Fetched(fetch, result)) => {
                     cx.update(|cx| browser::fetched(&browser, fetch, result, cx));
                 }
+                Some(Event::ImageOfPage(read, image)) => pictures::answered(read, image),
                 // The views of mods and the chat send requests of their own.
                 Some(Event::Answered(fetch, result)) => {
                     if !chat::answered(fetch, &result) && !feed_fetch::answered(fetch, &result) {
@@ -461,6 +475,11 @@ async fn drive_engine(
             break;
         }
     }
+    // The toolkit takes a window off the screen from a task of its own. The
+    // engine keeps this thread to itself as it stops, which can take seconds
+    // with a page that hangs: the last window goes first, and is not left
+    // there frozen.
+    executor.timer(WINDOWS_GONE_WITHIN).await;
     // What the settings have cleared as the browser quits is, before the
     // engine goes.
     let clearing = cx.update(|cx| browser.update(cx, |browser, _| browser.clear_at_quit()));

@@ -60,7 +60,7 @@ use crate::{
     find_bar::{self, FindBar, FindBarEvent, Found},
     history_page::{self, HistoryPage, HistoryPageEvent},
     keys,
-    link_drop::{LinkDrag, LinksOver},
+    link_drop::{ImageZone, LinkDrag, LinksOver},
     mod_view::{self, ModViews, ModViewsEvent},
     mods_page::ModsPage,
     navigation::NavButtons,
@@ -126,7 +126,7 @@ use sleeping::Sleeping;
 use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 mod agent;
@@ -138,6 +138,7 @@ mod favorites;
 mod folders;
 mod helping;
 mod hovering;
+mod image_search;
 mod importing;
 mod installed_app;
 mod invoking;
@@ -149,6 +150,7 @@ mod picking;
 mod put_aside;
 mod reader;
 mod restyle;
+mod search_engines;
 mod settings_places;
 mod side_band;
 mod spaces;
@@ -286,6 +288,10 @@ fn system_entries(groups: &[Vec<context_menu::Item>]) -> Vec<Vec<system_menu::En
 /// on its way across to the sub-menu.
 const SUB_MENU_GRACE: Duration = Duration::from_millis(250);
 
+/// How often a window that waits on its pages to close looks whether they
+/// had long enough.
+const CLOSING_LOOKED_AT: Duration = Duration::from_millis(250);
+
 const UPDATE_TOLD_AFTER: Duration = Duration::from_millis(1500);
 /// The version that runs, as the profile notes it.
 const RUNNING_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -319,6 +325,13 @@ enum NoticeDoes {
     Mod(gpui::WeakEntity<ModViews>, String),
     /// Runs a command of the browser's.
     Run(Command),
+    /// Puts back a search engine of the user's just taken away, and what it
+    /// was chosen for.
+    PutEngineBack {
+        entry: Box<browser_core::address::EngineEntry>,
+        searched: bool,
+        for_images: bool,
+    },
 }
 
 impl PageNotice {
@@ -423,6 +436,10 @@ pub enum Intent {
     FindModels(crate::chat::AgentKind),
     /// Make these the settings.
     ChangeSettings(Settings),
+    /// Change the search engine of the user's with this bang, or add one.
+    EditEngine(Option<String>),
+    /// Take away the search engine of the user's with this bang.
+    RemoveEngine(String),
     /// Something that held the keys for a moment lets go of them: they go
     /// back to whoever has them now, the shell or the page.
     ReturnKeys,
@@ -745,6 +762,8 @@ pub struct Shell {
     archive_page: Entity<ArchivePage>,
     /// Links dragged over the window, while they are.
     links_over: Option<LinksOver>,
+    /// The field an image dragged over the window is over.
+    image_over: Option<ImageZone>,
     /// How many drags of links there were: tells one from the next.
     link_drags: u64,
     /// A tab of the window carried past its edge, while it is.
@@ -766,6 +785,8 @@ pub struct Shell {
     importing: importing::Importing,
     /// The dialogs that clear browsing data and forget a site.
     clearing: clearing::Clearing,
+    /// The dialog that adds a search engine of the user's or changes one.
+    engine_card: search_engines::EngineCard,
     /// The welcome a new profile opens on.
     welcoming: welcoming::Welcoming,
     /// The card that installs a site as an app, and the question before
@@ -899,6 +920,8 @@ pub struct Shell {
     app_links: AppLinks,
     /// The pages asked to close because the window was asked to.
     quitting: Quitting,
+    /// Looks that a page asked to close does not keep the window open.
+    watching_closing: Option<gpui::Task<()>>,
     /// The number of the last app link put to the user.
     last_app_link: u64,
     /// What the prompt the keys are in is for.
@@ -1065,6 +1088,7 @@ impl Shell {
         })
         .detach();
 
+        let engine_card = search_engines::EngineCard::new(window, cx);
         let command_bar = cx.new(|cx| CommandBar::new(browser.downgrade(), shortcuts, window, cx));
         cx.subscribe_in(&command_bar, window, Self::bar_event)
             .detach();
@@ -1270,6 +1294,8 @@ impl Shell {
             downloads_page,
             archive_page,
             links_over: None,
+            image_over: None,
+            engine_card,
             link_drags: 0,
             carried_out: None,
             downloads_at_quit: DownloadsAtQuit::NotAsked,
@@ -1330,6 +1356,7 @@ impl Shell {
             patience: dialog_prompt::Patience::default(),
             app_links: AppLinks::default(),
             quitting: Quitting::default(),
+            watching_closing: None,
             last_app_link: 0,
             typing: None,
             peek_settled: false,
@@ -1943,6 +1970,8 @@ impl Shell {
                 installs.update(cx, |installs, cx| installs.stop_signing_in(kind, cx));
             }
             Intent::ChangeSettings(settings) => self.change_settings(settings, cx),
+            Intent::EditEngine(bang) => self.open_engine_card(bang, cx),
+            Intent::RemoveEngine(bang) => self.remove_engine(&bang, cx),
             Intent::ReturnKeys => self.give_keyboard(window, cx),
             Intent::ChangeBlockingHere(settings) => {
                 self.change_settings(settings, cx);
@@ -2484,7 +2513,15 @@ impl Shell {
     /// the tabs where they were let go, the first of them in view.
     pub fn link_drag(&mut self, drag: LinkDrag, window: &mut Window, cx: &mut Context<Self>) {
         match drag {
-            LinkDrag::Over(pointer) => {
+            LinkDrag::Over {
+                pointer,
+                links,
+                image,
+            } => {
+                self.set_image_over(image, cx);
+                if !links {
+                    return;
+                }
                 if self.links_over.is_none() {
                     self.link_drags += 1;
                 }
@@ -2495,6 +2532,10 @@ impl Shell {
                 cx.notify();
             }
             LinkDrag::Left => self.links_gone(cx),
+            LinkDrag::ImageDropped { image, ours } => {
+                self.links_gone(cx);
+                self.image_dropped(image, ours, window, cx);
+            }
             LinkDrag::Dropped { links, position } => {
                 self.links_gone(cx);
                 let urls = links.iter().filter_map(|link| address::of_launch(link));
@@ -2511,6 +2552,7 @@ impl Shell {
 
     fn links_gone(&mut self, cx: &mut Context<Self>) {
         self.links_over = None;
+        self.set_image_over(None, cx);
         cx.notify();
     }
 
@@ -2938,6 +2980,11 @@ impl Shell {
                 // view to ask whether the user would rather stay.
                 if closing {
                     self.session.activate(tab);
+                    // So does its window: quitting asks them all, and from
+                    // the Dock with another program in front.
+                    if self.quitting.waits_on(tab) {
+                        window.activate_window();
+                    }
                 }
                 self.dialog_asked(tab, request, asked, window, cx);
             }
@@ -3057,8 +3104,9 @@ impl Shell {
                     .keymap(cx)
                     .action_for(&keys::chord_of_press(&press), &contexts)
                     .cloned();
-                if let Some(command) = command {
-                    return self.invoke_key(&command, window, cx);
+                match command {
+                    Some(command) => return self.invoke_key(&command, window, cx),
+                    None => crate::app_menu::key_taken(&keys::chord_of_press(&press), cx),
                 }
             }
             PageEvent::OpenRequested { url, background } => {
@@ -3408,6 +3456,7 @@ impl Shell {
                 || self.folders.is_open()
                 || self.importing.is_open()
                 || self.clearing.is_open()
+                || self.engine_card.is_open()
                 || self.installing.is_open()
                 || self.put_aside.is_open()
                 || self.layout_views.overlay.is_some()
@@ -3514,10 +3563,8 @@ impl Shell {
         if self.quitting.is_waiting() {
             // Asked again while a page has the user asked whether to stay:
             // the question stands, and is theirs to answer.
-            let asked = self.waiting.iter().any(|waiting| {
-                matches!(waiting.request, Waited::Dialog(_)) && self.quitting.waits_on(waiting.tab)
-            });
-            if asked {
+            if self.asked_whether_to_stay() {
+                window.activate_window();
                 return Closing::WaitingOnPages;
             }
             // Asked again with nothing to answer: a page is slow to close,
@@ -3551,12 +3598,47 @@ impl Shell {
             if !asked.is_empty() {
                 log::info!("the browser closes once {} page(s) agreed", asked.len());
                 self.quitting.ask(asked);
+                self.watch_closing(window, cx);
                 self.settle(window, cx);
                 return Closing::WaitingOnPages;
             }
         }
         self.closing(window, cx);
         Closing::Closed
+    }
+
+    /// Whether a page the window waits on to close has the user asked
+    /// something.
+    fn asked_whether_to_stay(&self) -> bool {
+        self.waiting.iter().any(|waiting| {
+            matches!(waiting.request, Waited::Dialog(_)) && self.quitting.waits_on(waiting.tab)
+        })
+    }
+
+    /// Looks, while the window waits on its pages to close, that it does not
+    /// wait forever on one that says nothing: see
+    /// [`Quitting::waited_enough`].
+    fn watch_closing(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.watching_closing = Some(cx.spawn_in(window, async move |shell, cx| {
+            loop {
+                let goes_on = shell.update_in(cx, |shell, window, cx| {
+                    if !shell.quitting.is_waiting() {
+                        return false;
+                    }
+                    let asked = shell.asked_whether_to_stay();
+                    if !shell.quitting.waited_enough(Instant::now(), asked) {
+                        return true;
+                    }
+                    log::warn!("a page did not close in time: the window closes without it");
+                    shell.quit(window, cx);
+                    false
+                });
+                if !goes_on.unwrap_or(false) {
+                    break;
+                }
+                cx.background_executor().timer(CLOSING_LOOKED_AT).await;
+            }
+        }));
     }
 
     /// The window closes: what it has is kept, the session of the main
@@ -4032,6 +4114,11 @@ impl Shell {
             can_go_back: shown.can_go_back(),
             can_go_forward: shown.can_go_forward(),
             in_peek: self.session.peeked_from(tab).is_some(),
+            image_engines: pointed
+                .image
+                .as_deref()
+                .map(|image| self.image_engines(image, cx))
+                .unwrap_or_default(),
         };
         let groups = page_menu::groups(&pointed, here, self.keymap(cx));
         let highlighted = with_keys.then(|| context_menu::first(&groups)).flatten();
@@ -4219,9 +4306,13 @@ impl Shell {
                 // menu it was, would have it told over nothing.
                 self.tell_in_view(told, cx);
             }
+            Action::CopyImage(url) => self.copy_page_image(tab, url, cx),
             Action::Search(text) => {
                 let url = self.browser.read(cx).search().chosen().url_for(&text);
                 self.session.open(url, Placement::OpenedBy(tab), true);
+            }
+            Action::SearchImage { engine, image } => {
+                self.search_page_image(tab, engine, image, window, cx)
             }
             Action::Edit(edit) => self.pages.edit(tab, edit),
             Action::Correct(word) => self.pages.correct_spelling(tab, &word),
@@ -4330,6 +4421,7 @@ impl Shell {
             || self.installing.is_open()
             || self.put_aside.is_open()
             || self.clearing.is_open()
+            || self.engine_card.is_open()
         {
             return Keyboard::Dialog;
         }
@@ -4481,6 +4573,7 @@ impl Shell {
                 self.put_aside.take_keys(window, cx);
                 self.importing.take_keys(window, cx);
                 self.installing.take_keys(window, cx);
+                self.engine_card.take_keys(window, cx);
             }
             Keyboard::Chat => {
                 self.pages.take_keyboard();
@@ -4698,6 +4791,17 @@ impl Shell {
             return;
         };
         let text = self.command_bar.read(cx).text(cx);
+        if self.command_bar.read(cx).has_image() {
+            return self.offer_image_searches(&text, cx);
+        }
+        // An engine named, and nothing to search on it yet.
+        if self.command_bar.read(cx).awaits_words(cx) {
+            self.search_suggestions.forget();
+            return self.command_bar.update(cx, |bar, cx| {
+                bar.set_note(None, cx);
+                bar.offer(Vec::new(), cx);
+            });
+        }
         let mut suggested = Vec::new();
         // The rows the mods add, and which of them cannot run here now.
         let palette = self.browser.read(cx).mods().mods().palette();
@@ -4745,6 +4849,7 @@ impl Shell {
         };
         self.command_bar.update(cx, |bar, cx| {
             bar.set_idle(idle);
+            bar.set_note(None, cx);
             bar.offer(rows, cx);
             bar.offer_after(suggested, cx);
         });
@@ -5039,6 +5144,9 @@ impl Shell {
             }
             CommandBarEvent::Chosen(Suggestion::Go(destination)) => self.go(&destination.url()),
             CommandBarEvent::Chosen(Suggestion::Visited { url, .. }) => self.go(url),
+            CommandBarEvent::Chosen(Suggestion::SearchImage { engine, words }) => {
+                self.search_with_image(engine, words, cx)
+            }
             CommandBarEvent::Chosen(Suggestion::Run(command)) => {
                 // The command may open the bar again, for something else.
                 self.bar = None;
@@ -5188,6 +5296,8 @@ impl Render for Shell {
         let colors = cx.theme().colors();
         // The lists of tabs say where they are as they are drawn.
         crate::link_drop::forget_lists(window);
+        // An image dropped on the command bar is not the page's under it.
+        crate::link_drop::cover_pages(window, self.bar.is_some());
         // So do the tabs, for a key to find the one under the pointer.
         crate::aimed_tab::forget_drawn(window);
         // And the sidebar, how it goes to another space.
@@ -5489,6 +5599,22 @@ impl Render for Shell {
                                 let _ = views.update(cx, |views, cx| views.toast_action(&id, cx));
                                 let _ =
                                     shell.update(cx, |shell, cx| shell.put_notice_away(turn, cx));
+                            })
+                        }
+                        NoticeDoes::PutEngineBack {
+                            entry,
+                            searched,
+                            for_images,
+                        } => {
+                            let entry = entry.clone();
+                            let (searched, for_images) = (*searched, *for_images);
+                            let shell = shell.clone();
+                            Rc::new(move |_, cx| {
+                                let _ = shell.update(cx, |shell, cx| {
+                                    shell.put_notice_away(turn, cx);
+                                    let entry = (*entry).clone();
+                                    shell.put_engine_back(entry, searched, for_images, cx);
+                                });
                             })
                         }
                         NoticeDoes::Run(command) => {
@@ -5834,6 +5960,17 @@ impl Render for Shell {
                 )
                 .scroll(self.settings_scroll.of(tab))
                 .base_keymap(shared.base_keymap())
+                .engine_icons(
+                    shared
+                        .search()
+                        .engines()
+                        .iter()
+                        .filter_map(|engine| {
+                            let site = address::site_of(engine.template());
+                            Some((site.to_string(), shared.icons().get(site)?.clone()))
+                        })
+                        .collect(),
+                )
                 .site_settings(shared.site_settings())
                 .pages_remembered(shared.history().len())
                 .stopped_views(shared.mods().stopped_views().clone())
@@ -5938,17 +6075,19 @@ impl Render for Shell {
             ),
             // With no tab open, the window shows where a new one would start:
             // a private window, a private one.
-            Some((tab, Some(BuiltIn::NewTab))) if tab.is_private() => Content::BuiltIn(
+            Some((tab, Some(BuiltIn::NewTab))) if tab.is_private() => Content::NewTab(
                 NewTabPage::private(keymap, on_intent.clone())
                     .views(new_tab_views.clone())
+                    .image_over(self.image_is_over(ImageZone::NewTab))
                     .into_any_element(),
             ),
-            None if self.session.is_private() => Content::BuiltIn(
+            None if self.session.is_private() => Content::NewTab(
                 NewTabPage::private(keymap, on_intent.clone())
                     .views(new_tab_views.clone())
+                    .image_over(self.image_is_over(ImageZone::NewTab))
                     .into_any_element(),
             ),
-            Some((_, Some(BuiltIn::NewTab))) | None => Content::BuiltIn(
+            Some((_, Some(BuiltIn::NewTab))) | None => Content::NewTab(
                 NewTabPage::new(
                     shared.history(),
                     shared.icons(),
@@ -5957,6 +6096,7 @@ impl Render for Shell {
                     on_intent.clone(),
                 )
                 .views(new_tab_views.clone())
+                .image_over(self.image_is_over(ImageZone::NewTab))
                 .into_any_element(),
             ),
         };
@@ -6027,6 +6167,7 @@ impl Render for Shell {
             keymap,
             on_intent.clone(),
         )
+        .image_over(self.image_is_over(ImageZone::Address))
         .trusted_anyway(in_view.is_some_and(|tab| shared.is_trusted_anyway(tab.url())))
         .reader(in_view.and_then(|tab| self.reader_offered(tab.id())))
         .site_panel(in_view.filter(|tab| tab.has_page()).map(|tab| {
@@ -6445,6 +6586,7 @@ impl Render for Shell {
             .child(self.tab_name_card(cx))
             .child(self.import_dialog(cx))
             .child(self.clearing_dialogs(cx))
+            .child(self.engine_dialog(cx))
             .children(self.install_dialogs(cx))
             .children(self.put_aside_dialogs(cx))
             // What AI tools do: the bar while one acts, the question before.

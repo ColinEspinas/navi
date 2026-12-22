@@ -17,7 +17,7 @@ use browser_core::{
 };
 use fndn::{
     ActiveTheme as _, Button, ButtonSize, ButtonVariant, Card, CardBody, CardFooter, Elevated as _,
-    EmptyState, EmptyStateSize, Icon, IconName, PageHeader, Shape, TextField, tokens,
+    EmptyState, Icon, IconName, PageHeader, Shape, TextField, tokens,
 };
 use gpui::{
     AnyElement, App, Entity, FontWeight, Image, InteractiveElement as _, IntoElement, ObjectFit,
@@ -298,18 +298,11 @@ impl RenderOnce for SessionsPage {
             );
         let mut children = vec![header.into_any_element()];
         if self.sessions.is_empty() {
-            children.push(
-                Card::new()
-                    .child(
-                        CardBody::new().child(
-                            EmptyState::new("No saved sessions")
-                                .hint("Save the tabs of a space to open them again later.")
-                                .icon(IconName::BookmarkSimple)
-                                .size(EmptyStateSize::Block),
-                        ),
-                    )
-                    .into_any_element(),
-            );
+            children.push(built_in_page::empty(
+                EmptyState::new("No saved sessions")
+                    .hint("Save the tabs of a space to open them again later.")
+                    .icon(IconName::BookmarkSimple),
+            ));
         }
         for face in &self.sessions {
             children.push(self.card(face, cx));

@@ -120,6 +120,7 @@ impl Chord {
             Keyboard::Pc => ["alt-f4", "ctrl-alt-delete", "alt-tab"].as_slice(),
             Keyboard::Mac => [
                 "cmd-q",
+                "shift-cmd-w",
                 "cmd-tab",
                 "cmd-h",
                 "alt-cmd-h",

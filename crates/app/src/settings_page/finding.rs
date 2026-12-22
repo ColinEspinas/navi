@@ -28,6 +28,7 @@ const ABOVE_CARD: f32 = super::FIRST_CARD;
 pub fn section_icon(section: Section) -> IconName {
     match section {
         Section::General => IconName::SlidersHorizontal,
+        Section::Search => IconName::MagnifyingGlass,
         Section::Appearance => IconName::Palette,
         Section::Privacy => IconName::EyeSlash,
         Section::Agents => IconName::Sparkle,
@@ -159,12 +160,13 @@ mod tests {
     use browser_core::settings_sections::PLACES;
 
     /// The settings page as it is written: where its cards are titled.
-    const SOURCES: [&str; 6] = [
+    const SOURCES: [&str; 7] = [
         include_str!("../settings_page.rs"),
         include_str!("ai_tools.rs"),
         include_str!("claude_helpers.rs"),
         include_str!("saved.rs"),
         include_str!("translation.rs"),
+        include_str!("search.rs"),
         include_str!("shortcuts.rs"),
     ];
 

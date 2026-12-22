@@ -365,26 +365,36 @@ What is not covered, and what it costs:
   the system is set to. **Settings → General → Updates** turns it off; a
   build made by hand, or one whose installer sets `NAVI_NO_UPDATE`, never
   asks.
-- Passwords: kept on this device, or in the user's password manager. On
-  this device they are in one file of the profile, `passwords.vault`,
-  sealed with XChaCha20-Poly1305 under a key of 256 random bits the system
-  keeps (Credential Manager, keychain), never sent anywhere; so are the
-  keys of their one-time codes, whose codes are made on the device, and
-  for 30 days at most the strong passwords made for a form that were never
-  saved with a login. The rules sites have for passwords are a list that
-  comes with the browser: nothing is asked of anyone to make one. An
-  export writes them in the clear, to a file the user chose after being
-  told so. A manager, 1Password or Bitwarden, is reached through its
-  command-line tool, and each
+- Searching with an image: an image pasted, dropped or pointed at leaves the
+  computer only when the user takes a search with it, and goes to the engine
+  on the row they took and to no other. Showing it in the command bar sends
+  nothing to an engine. The image is sent made smaller and written anew, so
+  without what the file says beside the picture: the place, the time, the
+  camera. Nor is the name of its file sent: the engine gets `image.jpg` or
+  `image.png`. The search is a page load like any other: the engine sees its
+  own cookies. Navi keeps no copy of the image. Private windows can search
+  with one too; the engine is not told the address the image was found at.
+  An image dragged from another program that gives its address only is
+  fetched from there when it is dropped, without cookies.
+- Passwords: kept on this device, or in the user's password manager. On this
+  device they are in one file of the profile, `passwords.vault`, sealed with
+  XChaCha20-Poly1305 under a key of 256 random bits the system keeps
+  (Credential Manager, keychain), never sent anywhere; so are the keys of
+  their one-time codes, whose codes are made on the device, and for 30 days
+  at most the strong passwords made for a form that were never saved with a
+  login. The rules sites have for passwords are a list that comes with the
+  browser: nothing is asked of anyone to make one. An export writes them in
+  the clear, to a file the user chose after being told so. A manager,
+  1Password or Bitwarden, is reached through its command-line tool, and each
   is asked only for what the user does: listing the logins of the web,
   without passwords; the one password or one-time code filled; a login
-  saved. Secrets go to
-  the tool on its input or in its environment, never among its arguments,
-  which other programs of the computer can read. Bitwarden's session key is
-  kept in memory until the user locks it or quits; 1Password's app decides
-  how long its approval lasts. What the tools send to their servers is
-  theirs. The text fields of the Passwords page are not wiped from memory
-  once read, as the buffers Navi holds passwords in are.
+  saved. Secrets go to the tool on its input or in its environment, never
+  among its arguments, which other programs of the computer can read.
+  Bitwarden's session key is kept in memory until the user locks it or
+  quits; 1Password's app decides how long its approval lasts. What the tools
+  send to their servers is theirs. The text fields of the Passwords page are
+  not wiped from memory once read, as the buffers Navi holds passwords in
+  are.
 - Mods: opening the **Gallery** tab of the Mods page contacts GitHub: it
   searches GitHub's API for repositories with the topic `navi-mod`, then
   fetches each one's `preview.png` from raw.githubusercontent.com. It asks

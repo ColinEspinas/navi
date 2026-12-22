@@ -18,6 +18,7 @@ pub mod dns;
 pub mod downloads;
 pub mod feeds;
 pub mod history;
+pub mod image_search;
 pub mod import;
 pub mod invocation;
 pub mod key_context;

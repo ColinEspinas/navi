@@ -290,9 +290,14 @@ impl Browser {
         } = opened;
         let base_keymap = mods.mods().keymap(browser_core::Keyboard::here());
         let keymap = keys_in_force(&settings, &mods, base_keymap.clone());
-        engine.reserve_keys(keymap.reserved().map(keys::press_of_chord));
+        engine.reserve_keys(
+            keymap
+                .reserved()
+                .map(keys::press_of_chord)
+                .chain(menu_keys()),
+        );
         engine.take_unused_keys(keymap.page_first().map(keys::press_of_chord));
-        let search = mods.mods().search(settings.search());
+        let search = mods.mods().search_of(&settings);
         let layout = Arc::new(settings.arranged(mods.mods()));
         let blocking = cx.new(|cx| {
             Blocking::new(
@@ -676,7 +681,7 @@ impl Browser {
         let keys_changed = self.settings.keys != settings.keys;
         self.settings = settings;
         self.profile.save_settings(&self.settings);
-        self.search = self.mods.mods().search(self.settings.search());
+        self.search = self.mods.mods().search_of(&self.settings);
         if mods_changed {
             self.reload_mods(cx);
         } else if keys_changed {
@@ -722,7 +727,7 @@ impl Browser {
             // styles are taken by the pages already shown.
             self.engine.restyle_pages();
         }
-        self.search = self.mods.mods().search(self.settings.search());
+        self.search = self.mods.mods().search_of(&self.settings);
         self.follow_keys(cx);
         cx.emit(BrowserEvent::ModsChanged);
         self.follow_layout(cx);
@@ -808,8 +813,8 @@ impl Browser {
         }
     }
 
-    /// Tells the engine the keys it takes from pages: the keymap's, and
-    /// those the windows hold.
+    /// Tells the engine the keys it takes from pages: the keymap's, the menu
+    /// bar's, and those the windows hold.
     fn reserve_keys(&self) {
         let held = self
             .held_keys
@@ -817,8 +822,13 @@ impl Browser {
             .chain(self.held_form_keys.values())
             .flatten()
             .cloned();
-        self.engine
-            .reserve_keys(self.keymap.reserved().map(keys::press_of_chord).chain(held));
+        self.engine.reserve_keys(
+            self.keymap
+                .reserved()
+                .map(keys::press_of_chord)
+                .chain(menu_keys())
+                .chain(held),
+        );
     }
 
     /// Says which pages of a window are those of private tabs: what the
@@ -1800,8 +1810,10 @@ fn open_window_with(
             crate::timing::reached(crate::timing::Step::WindowOpened);
         }
         // Links dragged onto the window from a page or another program,
-        // which open among its tabs: a mini window has none to show.
-        let drags = matches!(kind, WindowKind::Normal | WindowKind::Private)
+        // which open among its tabs, and images dragged onto its fields. A
+        // mini window has no tabs to show, and has the command bar all the
+        // same; the window of an app has neither.
+        let drags = (!matches!(kind, WindowKind::App(_)))
             .then(|| crate::link_drop::listen(window))
             .flatten();
         if let Some(mut drags) = drags {
@@ -2219,7 +2231,25 @@ pub fn run_from_menu(command: Command, cx: &mut App) {
     }
 }
 
-/// The user asked the browser to quit, from the menu bar of a Mac.
+/// The keys of a Mac's menu bar no page receives.
+fn menu_keys() -> impl Iterator<Item = engine::KeyPress> {
+    crate::app_menu::reserved_keys().map(|chord| keys::press_of_chord(&chord))
+}
+
+/// The user asked for the window they are in to be closed, from the menu bar
+/// of a Mac: it closes as when its own button is pressed. In a window that is
+/// not the browser's own, as the developer tools', nothing closes.
+pub fn close_window_from_menu(cx: &mut App) {
+    let window = cx
+        .active_window()
+        .and_then(|window| window.downcast::<Shell>());
+    if let Some(handle) = window {
+        let _ = handle.update(cx, |shell, window, cx| shell.quit_asked(window, cx));
+    }
+}
+
+/// The user asked the browser to quit, from the menu bar of a Mac, from its
+/// icon in the Dock, or by logging out.
 pub fn quit_from_menu(cx: &mut App) {
     match cx.try_global::<Running>().map(|running| running.0.clone()) {
         Some(browser) => quit(&browser, cx),
@@ -2239,9 +2269,11 @@ pub fn quit(browser: &Entity<Browser>, cx: &mut App) {
     }
     for handle in windows {
         let asked = handle.update(cx, |shell, window, cx| shell.quit_asked(window, cx));
-        // The user is asked about their downloads first.
-        if matches!(asked, Ok(Closing::AskingAboutDownloads)) {
-            break;
+        match asked {
+            // The user is asked about their downloads first.
+            Ok(Closing::AskingAboutDownloads) => break,
+            Ok(Closing::Closed | Closing::WaitingOnPages) => {}
+            Err(error) => log::error!("a window could not be asked to close: {error:#}"),
         }
     }
 }

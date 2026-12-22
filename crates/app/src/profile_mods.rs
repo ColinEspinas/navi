@@ -491,7 +491,7 @@ mod tests {
         let mut mods = ProfileMods::open(folder.path().to_path_buf(), &none_off(), true);
         assert!(mods.is_safe_mode());
         assert_eq!(mods.mods(), &Mods::shipped());
-        assert_eq!(mods.mods().search("ddg").engines().len(), 8);
+        assert_eq!(mods.mods().search("ddg").engines().len(), 9);
         assert!(!folder.path().join("broken").join(PROBLEM).exists());
         // Read again, it stays so.
         write(folder.path(), "kagi", &KAGI.replace("Kagi", "Kagi search"));
@@ -550,7 +550,7 @@ mod tests {
         assert_eq!(copied.id(), "search-engines");
         assert_eq!(copied.origin(), Origin::User);
         assert_eq!(copied.problem(), None);
-        assert_eq!(mods.mods().search("ddg").engines().len(), 8);
+        assert_eq!(mods.mods().search("ddg").engines().len(), 9);
 
         // Copied again, what the user changed stays.
         fs::write(copy.join(MANIFEST), r#"{ "name": "Mine" }"#).expect("a manifest written");
