@@ -98,6 +98,15 @@ FORMS = {
 <button style="top:276px">Sign in</button>"""),
 }
 
+# What a page under `/ads` asks for, for the blocker to refuse. These are real
+# addresses, and one the lists do not name is asked for in earnest.
+ADS = "".join(f'<script async src="https://{address}"></script>' for address in (
+    "www.google-analytics.com/analytics.js", "www.googletagmanager.com/gtm.js?id=GTM-0",
+    "securepubads.g.doubleclick.net/tag/js/gpt.js", "static.criteo.net/js/ld/ld.js",
+    "cdn.taboola.com/libtrc/loader.js", "widgets.outbrain.com/outbrain.js",
+    "static.hotjar.com/c/hotjar-0.js", "sb.scorecardresearch.com/beacon.js",
+    "connect.facebook.net/en_US/fbevents.js"))
+
 ICON = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
 <rect width="32" height="32" rx="8" fill="hsl({hue} 60% 45%)"/><text x="16" y="23"
  font-family="system-ui, sans-serif" font-size="20" font-weight="700" text-anchor="middle"
@@ -117,6 +126,8 @@ class Sites(BaseHTTPRequestHandler):
         body = (ICON if icon else PAGE).format(
             titled=titled, name=name, hue=hue, next=(hue + 50) % 360, letter=letter, heading=heading, words=words
         ).encode()
+        if unread == "ads":
+            body = body.replace(b"</main>", ADS.encode() + b"</main>")
         form, _, state = self.path.partition("?")[0].strip("/").partition("/")
         if form in FORMS:
             heading, words, fields = FORMS[form]
