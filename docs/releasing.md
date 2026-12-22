@@ -53,51 +53,87 @@ In short, on the machine that builds:
 
 The first start after an update offers the "What's new" page
 (`about:whats-new`), which shows the notes in
-`crates/app/assets/whats-new/releases.json`. Before a release, add its
-notes at the top of `releases`, newest first:
+`crates/app/assets/whats-new/releases.json`. The next release's notes are
+written as the work is done, in a **draft**, the first of `releases`:
 
 ```json
 {
-  "version": "0.3.0",
-  "date": "2027-01-15",
+  "version": "0.4.0",
+  "draft": true,
+  "headline": "A sidebar that keeps up with you",
+  "text": "Folders with a mark of their own, and spaces under two fingers.",
   "features": [
     {
-      "title": "Split view",
-      "text": "Two or more pages side by side in one tab. Drag a tab onto the page, or pick tabs and choose Split.",
-      "image": "split.png",
-      "wide": true
+      "title": "Swipe between spaces",
+      "text": "Swipe the sidebar with two fingers to go to the next space.",
+      "image": "swipe.webp",
+      "layout": "beside",
+      "ground": "sea",
+      "bleed": true
     }
   ],
-  "changes": ["Ctrl+Shift+T reopens the last closed tab."]
+  "changes": ["Shift+Enter on a link opens it in a peek."]
 }
 ```
 
+A draft shows at the top of the page in debug builds alone, with its
+pictures, which release builds leave out. To release it, take `draft` out,
+set `date`, and put its `version` in `Cargo.toml`, in one commit.
+
+Of a release:
+
 - `version` is the one set in `Cargo.toml`, written as it is there,
   without a `v`. `date` is the day of the release, as `2027-01-15`.
-- `features` are the big things, each shown as a card: a `title` of a
-  few words and a `text` of two or three plain sentences that say what it
-  does and how to reach it. Never make Navi the subject: "Tabs open
+- `headline` says what the release is about in a few words, and `text` in a
+  sentence. Leave both out for a release of fixes.
+- `features` are the big things, each shown as a card, and `changes` the
+  smaller ones, one line each, listed under "Also new". Leave out fixes no
+  one would look for. A release needs at least one feature or one change.
+
+Of a feature:
+
+- `title`, a few words, and `text`, two or three plain sentences that say
+  what it does and how to reach it. Never make Navi the subject: "Tabs open
   faster", not "Navi now opens tabs faster".
-- `changes` are the smaller ones, one line each, listed under "Also
-  new". Leave out fixes no one would look for. A release needs at least
-  one feature or one change.
-- A feature's `image` names a picture in the same folder; leave it out
-  when the feature has nothing worth showing (an empty list, a bare
-  panel). A PNG or a JPEG, of 1 MB at most: it is in every download.
-  Capture the window at 100% scale on a test profile, crop it to what the
-  feature is about, and keep it at most 1200 pixels wide. Every file in
-  the folder is built into the browser, so one no feature names is refused.
-- Features with a picture share a row two by two, in their order; one with
-  `"wide": true` has a row of its own, across the page. A picture in a
-  shared row shows about 570 pixels wide: crop it to one part of the
-  window, at full size, so its words can be read. A wide one shows about
-  1200. Alternate the two for a page that does not read as one long
-  stack. Features without a picture come after, three a row.
+- `image` names a picture in the same folder; leave it out when there is
+  nothing worth showing. A PNG, a JPEG or a WebP, of 1 MB at most: it is in
+  every download. An **animated WebP is a clip**, and plays while it is in
+  view. A clip shows a motion; what holds still is better shown by a still
+  picture. Every file in the folder is built into the browser, so one no
+  feature names is refused.
+- `layout` is the room it takes:
+
+  | Layout | On the page | Make the picture |
+  | --- | --- | --- |
+  | `hero` | Across the page, first, with a larger title. One a release: what it is about. | 1700 pixels wide |
+  | `wide` | Across the page, alone in its row. | 1700 wide |
+  | `beside` | Across the page, the words beside the picture. The picture changes sides from one to the next. | 1000 wide |
+  | none | Half of a row, two by two, in their order. | 800 wide |
+  | `small` | A third of a row, after the others. What a feature without a picture is. | 500 wide |
+
+  The widths are those the picture is shown at on a retina display, on a
+  ground. Two pictures sharing a row need the same shape for their words to
+  line up. Alternate the layouts for a page that does not read as one long
+  stack.
+- `ground` is what the picture is set on, drawn by the page in light and in
+  dark: `dusk` (blue to purple), `dawn` (orange to pink), `sea` (cyan to
+  blue), `meadow` (green to cyan), or `plain`, for a picture with colours of
+  its own. The page rounds the picture's corners and gives it a shadow, so
+  the picture is the bare part of the window. Without a ground it fills its
+  place as it is, as those of 0.2.0 do, whose ground is in the file.
+- `bleed` has the picture run off the ground's right and bottom edges: for
+  a part of a window that goes on past what is shown.
+- `caption`, a few words under the picture, for what the text does not say.
+- `waits_for`, in a draft alone, says what the feature waits for, such as a
+  branch to be merged. Notes that still have one are refused once they are
+  no draft.
+
+[Making the pictures](whats-new-media.md) has the tools that make them.
 
 `cargo test -p browser whats_new` checks the file: that it reads, that the
-versions are newest first and the newest is the one in `Cargo.toml`, and
-that each picture named is there. The release's build runs it too, so a
-release without its notes does not go out.
+versions are newest first and the newest that is out is the one in
+`Cargo.toml`, and that each picture named is there. The release's build runs
+it too, so a release without its notes does not go out.
 
 To see the notice on a test profile, set the version it last ran in its
 `last-version.json` to an older one, as `{ "version": "0.0.1" }`, or

@@ -1,0 +1,24 @@
+# The deck of what plays opens under the pointer.
+size 1000 620
+wait 1200
+nobar
+open http://tides.localhost:8950/
+open http://harbour.localhost:8950/
+open http://boats.localhost:8950/
+open http://radio.localhost:8950/
+activate 0
+wait 2000
+plays 1 Bells of the north quay | Harbour map
+plays 2 The tide comes in | Boat notes
+plays 3 An hour by the sea | Slow radio
+move 330 400
+wait 900
+screen playing-page
+wait 300
+record playing 4200
+wait 600
+move 110 552 550
+wait 1100
+move 330 440 500
+wait 1200
+quit

@@ -1,0 +1,36 @@
+# Scrolled away, the active tab is a click from being back.
+size 1000 460
+wait 1200
+nobar
+open http://tides.localhost:8950/
+open http://harbour.localhost:8950/
+open http://boats.localhost:8950/
+open http://sky.localhost:8950/
+open http://birds.localhost:8950/
+open http://bread.localhost:8950/
+open http://seeds.localhost:8950/
+open http://market.localhost:8950/
+open http://ferry.localhost:8950/
+open http://radio.localhost:8950/
+open http://kites.localhost:8950/
+open http://wool.localhost:8950/
+open http://clouds.localhost:8950/
+open http://walks.localhost:8950/
+activate 0
+wait 2500
+move 420 330
+wait 500
+screen active-page
+record active 5000
+wait 500
+move 120 300 450
+scroll 330 800
+wait 600
+move 113 122 500
+wait 200
+down
+up
+wait 500
+move 330 330 500
+wait 900
+quit

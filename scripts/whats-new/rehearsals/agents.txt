@@ -1,0 +1,16 @@
+# The settings of the agents, and the chat.
+size 1000 620
+wait 1200
+nobar
+open http://tides.localhost:8950/
+activate 0
+wait 1500
+run toggle-chat
+wait 3000
+screen chat
+run toggle-chat
+open about:settings/agents
+activate 1
+wait 4500
+shot agents
+quit

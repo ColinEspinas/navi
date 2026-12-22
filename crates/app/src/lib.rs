@@ -29,6 +29,7 @@ mod capture;
 mod capture_card;
 mod chat;
 mod cli;
+mod clip;
 mod command_bar;
 mod context_menu;
 mod default_browser;

@@ -149,6 +149,8 @@ mod notes;
 mod picking;
 mod put_aside;
 mod reader;
+#[cfg(feature = "rehearsal")]
+mod rehearsal;
 mod restyle;
 mod search_engines;
 mod settings_places;
@@ -5293,6 +5295,8 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let began = std::time::Instant::now();
+        #[cfg(feature = "rehearsal")]
+        rehearsal::frame(window, cx);
         let colors = cx.theme().colors();
         // The lists of tabs say where they are as they are drawn.
         crate::link_drop::forget_lists(window);

@@ -1,0 +1,31 @@
+# An image is let go on the command bar, and searched with.
+size 1000 620
+wait 1200
+nobar
+open http://harbour.localhost:8950/
+open http://boats.localhost:8950/
+open http://tides.localhost:8950/
+activate 0
+engine g
+wait 2200
+screen search-page
+wait 300
+search
+wait 900
+record search 5200
+wait 700
+carried
+wait 900
+image boat.png
+wait 1300
+key s
+wait 90
+key a
+wait 90
+key i
+wait 90
+key l
+wait 90
+key s
+wait 1500
+quit

@@ -1,0 +1,30 @@
+# What is wrong with the passwords kept on this device. The sites are gone to
+# first, for their icons.
+size 1000 720
+wait 1200
+nobar
+logins logins.csv
+open http://harbour.localhost:8950/
+activate 0
+wait 900
+open http://market.localhost:8950/
+activate 1
+wait 900
+open http://boats.localhost:8950/
+activate 2
+wait 900
+open http://bread.localhost:8950/
+activate 3
+wait 900
+run show-passwords
+wait 5000
+screen list
+wait 300
+move 905 172
+down
+up
+move 990 700
+wait 900
+screen health
+wait 300
+quit

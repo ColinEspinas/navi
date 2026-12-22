@@ -1,0 +1,15 @@
+# The card of the downloads.
+size 1000 620
+wait 1200
+nobar
+open http://market.localhost:8950/
+activate 0
+wait 1800
+download seeds.example 2140 100 Planting calendar.pdf
+download harbour.example 18800 100 Harbour photos.zip
+download radio.example 61400 62 An hour by the sea.mp3
+downloads
+wait 1500
+screen downloads
+wait 300
+quit
