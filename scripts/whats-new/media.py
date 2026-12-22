@@ -358,19 +358,28 @@ def set_on_ground(args):
     size = frames[0][0].size
     pad, scale = args.padding, args.scale
     canvas = (size[0] + 2 * pad, size[1] + 2 * pad)
+    # A shape for the whole, as wide over high: the ground grows on the
+    # short side, so pictures of other shapes line up side by side.
+    if args.aspect:
+        wide, high = (float(part) for part in args.aspect.split(":"))
+        if canvas[0] * high < canvas[1] * wide:
+            canvas = (round(canvas[1] * wide / high), canvas[1])
+        else:
+            canvas = (canvas[0], round(canvas[0] * high / wide))
+    at = ((canvas[0] - size[0]) // 2, (canvas[1] - size[1]) // 2)
     base = ground(args.ground, args.mode, canvas).convert("RGBA")
     mask = rounded(size, args.radius * scale)
     # Two shadows, as fndn's elevations: one close, one far and soft.
     for down, blur, strength in ((4, 8, 0.16), (24, 48, 0.28)):
         shade = Image.new("L", canvas, 0)
         shade.paste(mask.point(lambda value, by=strength: int(value * by)),
-                    (pad, pad + down * scale // 2))
+                    (at[0], at[1] + down * scale // 2))
         shade = shade.filter(ImageFilter.GaussianBlur(blur * scale / 4))
         base = Image.composite(Image.new("RGBA", canvas, (0, 0, 0, 255)), base, shade)
     made = []
     for image, last in frames:
         whole = base.copy()
-        whole.paste(image, (pad, pad), mask)
+        whole.paste(image, at, mask)
         made.append((whole.convert("RGB"), last))
     if len(made) > 1:
         save_clip(made, args.out, args.quality)
@@ -492,6 +501,7 @@ def main():
     one.add_argument("--padding", type=int, default=96, help="pixels on each side")
     one.add_argument("--radius", type=int, default=10, help="of the corners, before --scale")
     one.add_argument("--scale", type=int, default=2, help="pixels a point: 2 for retina")
+    one.add_argument("--aspect", help="of the whole, as 3:2: the ground grows to it")
     one.add_argument("--quality", type=int, default=85)
 
     one = command("convert", convert, "a clip to a GIF or an MP4")

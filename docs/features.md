@@ -1468,8 +1468,9 @@ and Navi's own is used.
 
 ## Extensions
 
-On Windows, Chrome's extensions run in the pages, as in Chrome. Not on
-macOS: see [architecture.md](architecture.md).
+Chrome's extensions run in the pages, as in Chrome, on Windows and on
+macOS, where our own CEF lets a page in Chrome's style sit in the window
+(see [ADR 0006](adr/0006-own-cef-build-for-extensions-on-macos.md)).
 
 - Added from the Chrome Web Store: its **Add to Chrome** button works,
   though the store says to switch to Chrome, and Chrome's own dialog asks
@@ -1726,8 +1727,7 @@ macOS: see [architecture.md](architecture.md).
 
 ## Not built yet
 
-Not built yet: extensions on macOS; asking macOS that it is the user before a
-password or a card number is shown; Linux.
+Not built yet: Linux.
 On macOS the menus are the system's own, as its users expect of every
 application; on Windows and Linux they are the browser's, as they are in
 the browsers of those systems.

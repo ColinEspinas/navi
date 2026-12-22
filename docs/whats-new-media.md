@@ -110,6 +110,24 @@ A clip over 1 MB is refused: `--quality 90` takes a quarter off the folders'.
 Keep a clip at ten seconds at most and one idea, and hold its end (`--hold`) so
 that it can be read before it starts again.
 
+## The README's pictures
+
+The README's pictures are in `docs/images/readme/`: the first in light and
+in dark, as GitHub is, and six on grounds of their own. Play the `readme`
+scenes, then make the files:
+
+```sh
+for scene in readme readme-blocker readme-logins; do
+    scripts/whats-new/rehearse.sh \
+        scripts/whats-new/rehearsals/$scene.txt /tmp/rehearsals/$scene
+done
+scripts/whats-new/make-readme.sh /tmp/rehearsals docs/images/readme
+```
+
+A page under `/ads` asks for the files of real trackers, for the
+blocker to refuse; what its lists do not name is fetched. `mods.webp` is not made here. `set --aspect` grows the ground on the short side, so that
+pictures of other shapes line up in the README's table.
+
 ## Ready-made tools
 
 None is needed. As read on their sites in December 2026:
