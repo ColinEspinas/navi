@@ -50,7 +50,8 @@ use browser_core::{
 use choices::{Choices, window_picture};
 use fndn::{
     ActiveTheme as _, Button, ButtonSize, ButtonVariant, Collapsible, GlideList, Icon, IconName,
-    InputGroup, Mode, ScrollArea, SegmentedControl, Select, Shape, Switch, Tabs, TextField, tokens,
+    InputGroup, Mode, PageHeader, ScrollArea, SegmentedControl, Select, Shape, Switch, Tabs,
+    TextField, tokens,
 };
 use gpui::{
     AnyElement, App, ClickEvent, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
@@ -71,11 +72,12 @@ const SECTIONS_WIDTH: f32 = 184.;
 /// browser's own, the list of sections beside it.
 const COLUMN_WIDTH: f32 = built_in_page::CONTENT_WIDTH;
 /// The room above the page's title.
-const TOP: f32 = 32.;
+const TOP: f32 = built_in_page::COLUMN_TOP;
+/// The height of the title, a page header's on one line.
 const TITLE_HEIGHT: f32 = 28.;
 /// How far under the top of the page the first card stands: level with
 /// the first section of the list, under the title.
-const FIRST_CARD: f32 = TOP + TITLE_HEIGHT + tokens::SPACE_4;
+const FIRST_CARD: f32 = TOP + TITLE_HEIGHT + built_in_page::COLUMN_GAP;
 /// Between the list of sections and the cards.
 const GUTTER: f32 = 2. * tokens::SPACE_4;
 /// The narrowest the cards read well at: a page narrower than the section
@@ -1376,13 +1378,7 @@ impl RenderOnce for SettingsPage {
             .flex()
             .flex_col()
             .gap(px(tokens::SPACE_4))
-            .child(
-                div()
-                    .h(px(TITLE_HEIGHT))
-                    .text_size(px(tokens::TEXT_XL))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Settings"),
-            )
+            .child(PageHeader::new("Settings"))
             .child(
                 div()
                     .on_key_down(move |event, window, cx| {
@@ -1446,7 +1442,7 @@ impl RenderOnce for SettingsPage {
             .flex_1()
             .min_w_0()
             .gap(px(tokens::SPACE_4))
-            .pb(px(48.))
+            .pb(px(TOP))
             .children(cards);
         let (content, side) = if narrow {
             // Above the cards, the sections are fndn's tabs, in a row: a
@@ -1473,13 +1469,7 @@ impl RenderOnce for SettingsPage {
                 .px(px(built_in_page::COLUMN_MARGIN))
                 .pt(px(TOP))
                 .gap(px(tokens::SPACE_4))
-                .child(
-                    div()
-                        .h(px(TITLE_HEIGHT))
-                        .text_size(px(tokens::TEXT_XL))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child("Settings"),
-                )
+                .child(PageHeader::new("Settings"))
                 .child(tabs)
                 .child(column);
             (content, None)
@@ -1501,7 +1491,6 @@ impl RenderOnce for SettingsPage {
         div()
             .relative()
             .size_full()
-            .bg(colors.page)
             .text_size(px(tokens::TEXT_MD))
             .child(measure)
             .child(
