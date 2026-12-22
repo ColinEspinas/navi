@@ -259,6 +259,7 @@ impl Shell {
             FolderAsk::PlaceUnpinned(tab, place) => {
                 self.land_carried(tab, |session| session.place_unpinned(tab, place));
             }
+            FolderAsk::PlaceFolder(folder, place) => self.session.place_folder(folder, place),
             FolderAsk::FoldTogether(tab, onto) => {
                 let picked = self.picked_with(tab);
                 // Let go onto a tab of a group, it joins that group: only

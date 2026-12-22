@@ -575,6 +575,32 @@ mod tests {
     }
 
     #[test]
+    fn a_group_moves_among_the_others_and_into_no_group() {
+        let (mut session, ids) = session_of(&["a", "b", "c", "d"]);
+        let first = session.group_tabs(&ids[..1]).expect("a group");
+        let second = session.group_tabs(&ids[2..3]).expect("a group");
+        let left: Vec<OutlineRow> = session
+            .group_rows()
+            .into_iter()
+            .filter(|row| match row {
+                OutlineRow::Folder { folder, .. } => folder.id() != second,
+                OutlineRow::Tab { id, .. } => *id != ids[2],
+            })
+            .collect();
+        // Before the first group, then among its rows: after it.
+        session.place_folder(second, super::super::place_at_top(&left, 0));
+        assert_eq!(urls(&session), ["c", "a", "b", "d"]);
+        session.place_folder(second, super::super::place_at_top(&left, 1));
+        assert_eq!(urls(&session), ["a", "c", "b", "d"]);
+        let into = OutlinePlace {
+            folder: Some(first),
+            index: 0,
+        };
+        session.place_folder(second, into);
+        assert_eq!(urls(&session), ["a", "c", "b", "d"]);
+    }
+
+    #[test]
     fn a_group_with_one_tab_left_stays_until_emptied() {
         let (mut session, ids) = session_of(&["a", "b", "c"]);
         let group = session.group_tabs(&[ids[0], ids[1]]).expect("a group");

@@ -32,7 +32,7 @@ use crate::{
     context_menu, row_end,
     shell::{Intent, IntentHandler},
     sidebar::{Fold, GLYPH, ROW_RADIUS, indented, row, row_fill, row_on, row_ring},
-    tab_drag::Row,
+    tab_drag::{Row, TabDrag},
     tab_face::TabFace,
 };
 use browser_core::{
@@ -74,6 +74,9 @@ pub enum FolderAsk {
     /// Put this tab at this place of the outline of the other tabs,
     /// unpinning it if it is pinned.
     PlaceUnpinned(TabId, OutlinePlace),
+    /// Put this folder, with what it holds, at this place of the outline of
+    /// the pinned tabs, or this group at this one of the others'.
+    PlaceFolder(FolderId, OutlinePlace),
     /// Make a folder of these two pinned tabs, or a group of these two
     /// others, where the second is; or put the first in the group of the
     /// second.
@@ -197,6 +200,14 @@ impl Outline {
         self.groups
             .iter()
             .any(|row| matches!(row, OutlineRow::Folder { .. }))
+    }
+
+    /// The outline as it is while `folder` is carried: closed, its row
+    /// stands for all it holds.
+    pub fn carrying(mut self, folder: FolderId) -> Self {
+        self.pinned = browser_core::rows_carrying(&self.pinned, folder);
+        self.groups = browser_core::rows_carrying(&self.groups, folder);
+        self
     }
 
     /// The items of `rows`, of the pinned tabs or the others, the tabs by
@@ -514,7 +525,17 @@ fn without(rows: &[OutlineRow], tab: TabId) -> Vec<OutlineRow> {
         .collect()
 }
 
-/// What a tab let go among the rows asks for. `items` are the rows as they
+/// The rows of `rows` but that of `folder`, which is closed.
+fn without_folder(rows: &[OutlineRow], folder: FolderId) -> Vec<OutlineRow> {
+    rows.iter()
+        .filter(
+            |row| !matches!(row, OutlineRow::Folder { folder: each, .. } if each.id() == folder),
+        )
+        .cloned()
+        .collect()
+}
+
+/// What a tab or a folder let go among the rows asks for. `items` are the rows as they
 /// were drawn before it was taken, `outline` their outlines, and
 /// `pinned_tabs` how many tabs of the space are pinned, those a closed
 /// folder holds too.
@@ -524,6 +545,22 @@ pub fn landed(items: &[Row], outline: &Outline, pinned_tabs: usize) -> crate::ta
     let pinned_rows = pinned.len();
     // Without a group, the others are each at the top, in the list's order.
     let groups = outline.has_groups().then(|| outline.groups.clone());
+    // A folder goes after the row above, as a tab does: in an open folder,
+    // it is in it. A group goes among the others, in no other.
+    let folder_moved = {
+        let (pinned, groups) = (pinned.clone(), groups.clone().unwrap_or_default());
+        move |folder: FolderId, to: usize, items: &[Row]| {
+            let from = items.iter().position(|row| *row == Row::Folder(folder))?;
+            let place = match to.checked_sub(pinned.len()) {
+                _ if from < pinned.len() => {
+                    browser_core::place_between(&without_folder(&pinned, folder), to)
+                }
+                Some(to) => browser_core::place_at_top(&without_folder(&groups, folder), to),
+                None => return None,
+            };
+            Some(Intent::Folder(FolderAsk::PlaceFolder(folder, place)))
+        }
+    };
     // What a tab let go at the position `to` among the rows asks for: it
     // goes after the row above where it was let go.
     let moved = move |tab: TabId, to: usize, items: &[Row]| {
@@ -554,6 +591,18 @@ pub fn landed(items: &[Row], outline: &Outline, pinned_tabs: usize) -> crate::ta
             )),
             Landed::Moved { tab, to } => moved(tab, to, &items),
             Landed::Clicked(tab) => Some(Intent::Activate(tab)),
+            Landed::FolderMoved { folder, to } => folder_moved(folder, to, &items),
+            Landed::FolderOnto { folder, row } => match items.get(row)? {
+                Row::Folder(into) => Some(Intent::Folder(FolderAsk::PlaceFolder(
+                    folder,
+                    OutlinePlace {
+                        folder: Some(*into),
+                        index: usize::MAX,
+                    },
+                ))),
+                Row::Tab(_) => None,
+            },
+            Landed::FolderClicked(folder) => Some(Intent::Folder(FolderAsk::Toggle(folder))),
             Landed::Onto { tab, row } => match items.get(row)? {
                 // Into the folder or the group, at its end.
                 Row::Folder(folder) => {
@@ -655,19 +704,29 @@ pub fn indent(level: f32, fold: Fold) -> f32 {
     LEVEL * level * fold.openness()
 }
 
+/// What is around a folder's row in the list, as it is drawn.
+pub struct Around<'a> {
+    /// How deep in its outline it is, on its way to another level too.
+    pub level: f32,
+    /// What a carried tab let go onto it would do.
+    pub onto: Onto,
+    /// The drag of the list, which can carry it.
+    pub drag: &'a TabDrag,
+}
+
 /// A folder's row, or a group's: a heading. Its glyph, a folder open or
 /// closed, in the hue of a group, then its name in the first ink and a
 /// caret at the row's end, which turns down as it opens; or the field that
 /// changes its name. A click opens or closes it.
 pub fn folder_row(
     folder: Present<FolderFace>,
-    level: f32,
+    around: Around,
     fold: Fold,
-    onto: Onto,
     on_intent: IntentHandler,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
+    let Around { level, onto, drag } = around;
     let colors = cx.theme().colors();
     let Present {
         item: folder,
@@ -813,6 +872,11 @@ pub fn folder_row(
                 .filter(|_| !folder.open && !under_menu)
                 .map(crate::tab_face::unread_words)
                 .map(|unread| SharedString::from(format!("{} · {unread}", folder.name)));
+            let grip = drag.folder_grip(key("folder-grip"), id, {
+                let folder = folder.clone();
+                move |window, cx| carried_folder(&folder, fold, window, cx)
+            });
+            let told = told.filter(|_| !drag.is_on());
             row.when_some(told, |row, told| {
                 row.tooltip(move |_, cx| Tooltip::build(told.clone(), None, cx))
             })
@@ -822,6 +886,7 @@ pub fn folder_row(
                     on_intent(Intent::Folder(FolderAsk::Menu(id, at)), window, cx)
                 })
             })
+            .child(grip)
         }),
     };
     // A press on the row is not outside the folder's card.
@@ -830,6 +895,22 @@ pub fn folder_row(
         crate::space_bar::Trigger::FolderRow(id),
     )
     .into_any_element()
+}
+
+/// A folder as it is carried under the pointer: its row, closed.
+fn carried_folder(
+    folder: &FolderFace,
+    fold: Fold,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let glyph = folder_glyph(0., folder.icon, folder.color, cx);
+    let row = row("folder-carried", glyph, SharedString::default(), fold).child(heading(
+        folder.name.clone(),
+        fold,
+        cx,
+    ));
+    crate::sidebar::lifted(vec![row.into_any_element()], fold, window, cx)
 }
 
 /// The room round a folder's glyph that its button fills under the pointer:

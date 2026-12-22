@@ -661,6 +661,13 @@ impl RenderOnce for Sidebar {
         // Every pinned tab of the space, those a closed folder holds too.
         let pinned_tabs = tabs.iter().filter(|tab| tab.pinned).count();
         let under_menu = tabs.iter().any(|tab| tab.under_menu);
+        // Carried, a folder is a row alone: what it holds goes with it, and
+        // is back in it once it is let go.
+        let carried_folder = tab_drag::carried_folder(window, cx);
+        let outline = match carried_folder {
+            Some(folder) => outline.map(|outline| outline.carrying(folder)),
+            None => outline,
+        };
         let items = sidebar_folders::items(tabs, outline.as_ref(), under_menu);
         // The order the rows are in, which a drag changes only when its tab
         // is let go, and that of the tabs among them.
@@ -681,6 +688,18 @@ impl RenderOnce for Sidebar {
             item.tab()
                 .map_or((None, false), |face| (face.split, face.split_room))
         }));
+        let closed_to_folders = {
+            let rows: Vec<Row> = rows_in_order[pinned_rows..].to_vec();
+            let depths: Vec<usize> = items[pinned_rows..].iter().map(Item::depth).collect();
+            sidebar_folders::regions(&rows, &depths)
+                .into_iter()
+                .map(|(first, last, _)| SplitRows {
+                    first: pinned_rows + first,
+                    count: last - first + 1,
+                    room: false,
+                })
+                .collect()
+        };
         // Each space has its own list: going to another changes all of it.
         // Two fingers swiped sideways move it to the space beside, and
         // whatever else goes to a space, a mark clicked, a key or a menu,
@@ -715,9 +734,11 @@ impl RenderOnce for Sidebar {
         // A tab let go onto another lands where the rows showed it would:
         // what that makes is there at once, in the place of what showed it.
         let carrying_now = tab_drag::in_progress(window, cx);
-        let carrying = window.use_keyed_state(keyed("sidebar-carrying"), cx, |_, _| false);
-        let let_go = *carrying.read(cx) && !carrying_now;
-        carrying.update(cx, |carrying, _| *carrying = carrying_now);
+        let carrying = window.use_keyed_state(keyed("sidebar-carrying"), cx, |_, _| (false, None));
+        // What a folder let go holds comes back as when it opens.
+        let (was_carrying, was_folder) = *carrying.read(cx);
+        let let_go = was_carrying && !carrying_now && was_folder.is_none();
+        carrying.update(cx, |carrying, _| *carrying = (carrying_now, carried_folder));
         let arriving = Timing::REVEAL.unless(let_go);
         // A folder that opens reveals what it holds, and one that closes
         // folds it away, as tabs that open and close come and go.
@@ -749,8 +770,11 @@ impl RenderOnce for Sidebar {
         // as if they chose it again.
         let (chosen, returning, revealing, scroll, pill_edge) = {
             let kept = kept.read(cx);
-            let another = kept.active != active;
-            let moved = active.is_some_and(|tab| moved(&kept.order, &order, tab));
+            // The active tab may be out of the list with a folder carried:
+            // the list stays where it is, then and once it is back.
+            let another = carried_folder.is_none() && kept.active != active;
+            let moved = carried_folder.is_none()
+                && active.is_some_and(|tab| moved(&kept.order, &order, tab));
             let room = f32::from(kept.scroll.bounds().size.height);
             (
                 another && kept.active.is_some(),
@@ -781,6 +805,7 @@ impl RenderOnce for Sidebar {
             // A tab let go among the rows of a split goes in it, and one
             // of a split let go out of them leaves it.
             splits,
+            closed_to_folders,
         };
         let drag = TabDrag::of("sidebar-drag", &rows_in_order, &slots, window, cx);
         link_drop::keep_list(&slots);
@@ -821,9 +846,13 @@ impl RenderOnce for Sidebar {
         // after it; or the folder it joins, its place at its end. The words
         // that said so stood under the carried tab, where they could not be
         // read.
-        let carried_at = tabs
-            .iter()
-            .position(|row| !row.leaving && row.item.tab().is_some_and(|tab| drag.carries(tab.id)));
+        let carried_at = tabs.iter().position(|row| {
+            !row.leaving
+                && match row.item.row() {
+                    Row::Tab(tab) => drag.carries(tab),
+                    Row::Folder(folder) => drag.carries_folder(folder),
+                }
+        });
         // Passing over rows, only the row a tab would be let go onto is
         // washed, and nothing moves: the preview opens once the pointer has
         // rested on that row's middle for a moment.
@@ -854,8 +883,9 @@ impl RenderOnce for Sidebar {
         cx.set_global(Previewing(preview.is_some()));
         if let (Some(plan), Some(carried_at)) = (preview, carried_at) {
             let mut carried = tabs.remove(carried_at);
-            if let Item::Tab { depth, .. } = &mut carried.item {
-                *depth = plan.depth;
+            match &mut carried.item {
+                Item::Tab { depth, .. } | Item::Ghost { depth, .. } => *depth = plan.depth,
+                Item::Folder(folder) => folder.depth = plan.depth,
             }
             for row in &mut tabs {
                 if Some(row.item.row()) == plan.deeper
@@ -1050,8 +1080,10 @@ impl RenderOnce for Sidebar {
         let scrolled = motion::follow("sidebar-scroll", showing, glide, window, cx);
         scroll.set_offset(point(px(0.), px(-scrolled)));
         kept.update(cx, |kept, _| {
-            kept.active = active;
-            kept.order = order;
+            if carried_folder.is_none() {
+                kept.active = active;
+                kept.order = order;
+            }
             kept.room = room;
             kept.revealing = revealing && (room <= 0. || scrolled != showing || !settled);
             kept.returning = false;
@@ -1209,6 +1241,7 @@ impl RenderOnce for Sidebar {
                 }
             };
             let zone = key("tab-card-zone");
+            let landing = key("tab-landing");
             let Present {
                 item,
                 presence: shown,
@@ -1223,6 +1256,9 @@ impl RenderOnce for Sidebar {
                     let end = drag.split_end(Row::Tab(face.id), None);
                     let place = landing_place(face.key("tab-landing"), end, fold, cx);
                     in_split(place, end, fold, cx).into_any_element()
+                }
+                Item::Folder(folder) if drag.carries_folder(folder.id) && preview.is_none() => {
+                    landing_place(landing, None, fold, cx).into_any_element()
                 }
                 Item::Ghost { pinned, .. } => sidebar_folders::ghost_row(pinned, level, fold, cx),
                 Item::Tab { mut face, .. } => {
@@ -1253,9 +1289,12 @@ impl RenderOnce for Sidebar {
                     };
                     sidebar_folders::folder_row(
                         folder,
-                        level,
+                        sidebar_folders::Around {
+                            level,
+                            onto: is_onto,
+                            drag: &drag,
+                        },
                         fold,
-                        is_onto,
                         on_intent.clone(),
                         window,
                         cx,
@@ -2045,18 +2084,6 @@ fn carried(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let colors = cx.theme().colors();
-    let shadows = cx.theme().shadows();
-    // While the rows show it in what letting it go makes, it fades: its row
-    // there is where it is.
-    let previewing = cx.try_global::<Previewing>().is_some_and(|shown| shown.0);
-    let shown = motion::follow(
-        "tab-carried-shown",
-        if previewing { 0. } else { 1. },
-        Timing::FAST,
-        window,
-        cx,
-    );
     let whole = mates.filter(|mates| mates.len() > 1 && window.modifiers().alt);
     let rows: Vec<AnyElement> = match whole {
         Some(mates) => mates
@@ -2083,6 +2110,29 @@ fn carried(
             .into_any_element(),
         ],
     };
+    lifted(rows, fold, window, cx)
+}
+
+/// `rows` as they are carried under the pointer: lifted off the sidebar, as
+/// wide as the rows of the list.
+pub(crate) fn lifted(
+    rows: Vec<AnyElement>,
+    fold: Fold,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let colors = cx.theme().colors();
+    let shadows = cx.theme().shadows();
+    // While the rows show it in what letting it go makes, it fades: its row
+    // there is where it is.
+    let previewing = cx.try_global::<Previewing>().is_some_and(|shown| shown.0);
+    let shown = motion::follow(
+        "tab-carried-shown",
+        if previewing { 0. } else { 1. },
+        Timing::FAST,
+        window,
+        cx,
+    );
     div()
         .opacity(shown)
         // As wide as the rows of the list.

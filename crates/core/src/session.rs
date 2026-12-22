@@ -50,7 +50,7 @@ use crate::{
 };
 pub use folders::{
     EntrySnapshot, Folder, FolderId, NEW_FOLDER, OutlinePlace, OutlineRow, PinnedTree,
-    place_between,
+    place_at_top, place_between, rows_carrying,
 };
 pub use groups::NEW_GROUP;
 pub use saved::{Brought, ClosedTabView};

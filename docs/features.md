@@ -122,7 +122,15 @@ version see the [README](../README.md); for how it is built, see
   the top is such a card with the tabs it lists, the only mark there of what
   it holds; the card comes as the sidebar folds. The rows stay where they are
   then, as close to each other: only the cards are smaller, at the top and
-  bottom, so that no two touch. Folders cannot be dragged yet.
+  bottom, so that no two touch. A folder is dragged
+  by its row, with all it holds: it closes as it is taken, so that a row
+  alone is carried, and opens again where it is let go. It goes between two
+  rows as a tab does, into an open folder too, or over the middle of a
+  folder, at its end; over a tab's middle it only goes past, and it never
+  goes among the rows of a split. Escape, or letting it go beside the
+  sidebar, leaves it where it was. A group is dragged the same way among the
+  tabs that are not pinned, never into another group. A folder is not taken
+  to another space, window or the favorites by dragging.
 - How folders and groups move: a folder or a group opens as one wipe down
   through what it holds, each row uncovered where it stays, and closes as
   the same wipe back up (200ms, fndn's ease-out-strong); its glyph turns

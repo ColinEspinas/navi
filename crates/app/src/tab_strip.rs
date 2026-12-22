@@ -321,6 +321,7 @@ impl RenderOnce for TabStrip {
             onto: Vec::new(),
             // The tabs of a split move together here.
             splits: Vec::new(),
+            closed_to_folders: Vec::new(),
         };
         let drag = TabDrag::of("strip-drag", &rows, &slots, window, cx);
         link_drop::keep_list(&slots);

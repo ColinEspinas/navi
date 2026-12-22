@@ -179,6 +179,39 @@ pub fn place_between(rows: &[OutlineRow], at: usize) -> OutlinePlace {
     }
 }
 
+/// Where a group let go before the row at `at` of `rows`, its own left out,
+/// goes in their outline: always at the top, for a group is in no other.
+/// Among the rows of another, it goes after that one.
+pub fn place_at_top(rows: &[OutlineRow], at: usize) -> OutlinePlace {
+    let above = &rows[..at.min(rows.len())];
+    OutlinePlace {
+        folder: None,
+        index: above.iter().filter(|row| row.depth() == 0).count(),
+    }
+}
+
+/// `rows` as they are while the folder or the group `id` is carried: closed,
+/// a row alone, whatever it holds.
+pub fn rows_carrying(rows: &[OutlineRow], id: FolderId) -> Vec<OutlineRow> {
+    let mut within: Option<usize> = None;
+    let mut carried = Vec::with_capacity(rows.len());
+    for row in rows {
+        if within.is_some_and(|depth| row.depth() > depth) {
+            continue;
+        }
+        within = None;
+        let mut row = row.clone();
+        if let OutlineRow::Folder { folder, depth, .. } = &mut row
+            && folder.id == id
+        {
+            folder.open = false;
+            within = Some(*depth);
+        }
+        carried.push(row);
+    }
+    carried
+}
+
 /// Pinned tabs and folders to add to a space, as an import brings them.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PinnedTree {
@@ -678,15 +711,27 @@ impl Session {
 
     /// Moves a folder, with what it holds, to `place` of the outline of its
     /// space. A folder is not put in itself, nor in a folder it holds. A
-    /// group stays where it is.
+    /// group goes among the others of its space, at the top: it is in no
+    /// other.
     pub fn place_folder(&mut self, id: FolderId, place: OutlinePlace) {
         let Some(space) = self
             .spaces
             .iter()
-            .position(|space| find_folder(&space.outline, id).is_some())
+            .position(|space| space.folder(id).is_some())
         else {
             return;
         };
+        let is_it = |entry: &Entry| matches!(entry, Entry::Folder(folder, _) if folder.id == id);
+        if self.spaces[space].has_group(id) {
+            let grouped = &mut self.spaces[space].grouped;
+            if place.folder.is_none()
+                && let Some((entry, _)) = take(grouped, None, &is_it)
+            {
+                put(grouped, place.index, entry);
+                self.tidy_outlines(space);
+            }
+            return;
+        }
         let outline = &mut self.spaces[space].outline;
         if let Some(into) = place.folder {
             let within = into == id
@@ -696,11 +741,7 @@ impl Session {
                 return;
             }
         }
-        let Some((entry, _)) = take(
-            outline,
-            None,
-            &|entry| matches!(entry, Entry::Folder(folder, _) if folder.id == id),
-        ) else {
+        let Some((entry, _)) = take(outline, None, &is_it) else {
             return;
         };
         put(entries_at(outline, place.folder), place.index, entry);
@@ -1257,6 +1298,34 @@ mod tests {
         session.reopen_closed();
         session.reopen_closed();
         assert_eq!(rows(&session), ["c", "b", "a"]);
+    }
+
+    #[test]
+    fn a_carried_folder_is_one_closed_row_and_goes_where_it_is_let_go() {
+        let (mut session, ids) = pinned_session(&["a", "b", "c"]);
+        let first = session.add_folder("First").expect("a folder");
+        let second = session.add_folder("Second").expect("a folder");
+        session.place_pinned(ids[0], inside(first, 0));
+        session.place_pinned(ids[1], inside(second, 0));
+        assert_eq!(urls(&session), ["c", "a", "b"]);
+        let carrying = rows_carrying(&session.pinned_rows(), second);
+        let left: Vec<OutlineRow> = carrying
+            .into_iter()
+            .filter(|row| match row {
+                OutlineRow::Folder { folder, .. } => folder.id() != second,
+                OutlineRow::Tab { id, .. } => *id != ids[1],
+            })
+            .collect();
+        assert_eq!(left.len(), 3, "what it holds is carried with it");
+        // Before every row, with what it holds.
+        session.place_folder(second, place_between(&left, 0));
+        assert_eq!(urls(&session), ["b", "c", "a"]);
+        // After the row of an open folder: into it.
+        session.place_folder(second, place_between(&left, 2));
+        assert_eq!(urls(&session), ["c", "b", "a"]);
+        // Not into itself, nor into a folder it holds.
+        session.place_folder(first, inside(second, 0));
+        assert_eq!(urls(&session), ["c", "b", "a"]);
     }
 
     #[test]

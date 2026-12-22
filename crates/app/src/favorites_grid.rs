@@ -83,7 +83,7 @@ pub fn grid(
     window: &mut Window,
     cx: &mut App,
 ) -> Option<AnyElement> {
-    let carrying = tab_drag::in_progress(window, cx);
+    let carrying = tab_drag::carrying_tab(window, cx);
     let empty = favorites.is_empty();
     // With no favorite, a place to let a tab go shows while one is carried.
     let offered = motion::follow(
