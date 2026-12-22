@@ -2165,7 +2165,11 @@ fn tab_row(
         .font_weight(FontWeight::MEDIUM)
         .bg(sidebar_folders::onto_fill(
             TabFace::picked_fill(
-                mix(faded(colors.hover, beside), colors.hover_2, active),
+                mix(
+                    faded(colors.hover, beside),
+                    crate::material::chosen(cx),
+                    active,
+                ),
                 picked,
                 cx,
             ),

@@ -1066,7 +1066,13 @@ not have is passed over. `material` is `solid` (the default) or `blur`:
 with `blur`, what is behind the window shows through around the pages,
 blurred, under the theme's `canvas` colour, while the pages stay opaque.
 Windows 11 (22H2 and later) draws it with its Mica material and macOS
-blurs it; elsewhere the window stays solid.
+blurs it; elsewhere the window stays solid. It is what the window has until
+the user turns **Translucent window** on or off in Settings → Appearance:
+their choice then goes over the layout's, whichever layout they take. How
+much of the `canvas` colour covers it is theirs too (**Tint**, there). The
+frame's fills, lines and dimmer inks are made from the theme's `ink`,
+`canvas` and `surface` while it is translucent, so that they read over any
+wallpaper.
 
 A layout that cannot be followed refuses its whole mod, which says why as
 any other mistake does.

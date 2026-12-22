@@ -1234,6 +1234,20 @@ and Navi's own is used.
   none of it can be had back.
 - Light and dark, following the system or the settings. Sites are told the
   same, so those with a dark version show it.
+- Translucent window, off by default (Settings → Appearance): what is
+  behind the window shows through its frame, blurred: the sidebar, the bar
+  at the top, the gutters, and the bars of the small windows and of the
+  installed apps. Pages, the browser's own among them, the command bar,
+  menus and popups stay opaque, and so does a sidebar or a bar that hides
+  and comes over the page. **Tint** says how much of the theme's colour
+  covers it: Clear, Balanced or Subtle. The frame's text and icons are
+  strengthened to read over any wallpaper (4.5:1 for text, 3:1 for icons),
+  in the themes of mods too, whose ink may ask for more tint. A window is
+  solid while it is not the active one, and while the system is asked for
+  less transparency ("Reduce transparency" on a Mac, "Transparency effects"
+  on Windows): the settings then say so. macOS, and Windows 11 22H2 or
+  later (Mica); on Windows it has not been tried since the tint can be
+  chosen.
 - Languages: sites are told the languages the user listed in their system,
   in their order, and answer in them where they can; spelling is checked in
   the same. A choice in the settings has every site told English instead,
@@ -1596,8 +1610,7 @@ macOS: see [architecture.md](architecture.md).
 
 ## Not built yet
 
-Not built yet: extensions on macOS; a layout's window material (blur),
-which is read but not drawn; asking macOS that it is the user before a
+Not built yet: extensions on macOS; asking macOS that it is the user before a
 password or a card number is shown; Linux.
 On macOS the menus are the system's own, as its users expect of every
 application; on Windows and Linux they are the browser's, as they are in
